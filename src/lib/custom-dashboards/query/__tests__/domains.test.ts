@@ -248,4 +248,70 @@ describe("domain projections", () => {
     expect(mergeOverviews([site(10, 1), undefined])).toBeNull();
     expect(mergeOverviews([])).toBeNull();
   });
+
+  it("covers every team metric and missing references", () => {
+    const overview = (views: number) => ({
+      views,
+      sessions: views / 2,
+      visitors: 1,
+      bounces: 2,
+      totalDurationMs: views * 100,
+      avgDurationMs: 0,
+      bounceRate: 0,
+      approximateVisitors: false,
+    });
+    const data = { sites: [{ overview: overview(10) }], trend: [] } as never;
+    const value = (id: string) => projectTeamTraffic(id, data)?.value;
+    expect(value("traffic.sessions")).toBe(5);
+    expect(value("traffic.visitors")).toBe(1);
+    expect(value("traffic.bounces")).toBe(2);
+    expect(value("traffic.avg-duration")).toBe(200);
+    expect(value("traffic.views-per-session")).toBe(2);
+    expect(projectTeamTraffic("traffic.views", data)?.reference).toBeNull();
+    expect(projectTeamTraffic("traffic.views", undefined)).toBeNull();
+    const empty = {
+      sites: [{ overview: { ...overview(0), sessions: 0 } }],
+      trend: [],
+    } as never;
+    expect(projectTeamTraffic("traffic.bounce-rate", empty)?.value).toBeNull();
+    expect(projectTeamTraffic("traffic.avg-duration", empty)?.value).toBeNull();
+    expect(
+      projectTeamTraffic("traffic.views-per-session", empty)?.value,
+    ).toBeNull();
+    expect(
+      projectGoal("goal.total", "sessions", undefined, undefined, undefined),
+    ).toBeNull();
+    expect(
+      projectGoal("nope", "sessions", {} as never, undefined, undefined),
+    ).toBeNull();
+    expect(
+      projectPerformance("performance.lcp", "p75", undefined, undefined),
+    ).toBeNull();
+    const noSamples = {
+      summaries: { lcp: { avg: 1, p50: 1, p75: 1, p95: 1, samples: 0 } },
+      trends: {},
+    } as never;
+    expect(
+      projectPerformance("performance.lcp", "p75", noSamples, noSamples),
+    ).toEqual({ value: null, reference: null, points: [] });
+    expect(
+      projectEvents("event.count", undefined, undefined, undefined),
+    ).toBeNull();
+    const point = {
+      bucket: 0,
+      timestampMs: Date.UTC(2024, 0, 7, 23),
+      views: 1,
+      sessions: 4,
+      visitors: 1,
+      bounces: 0,
+      totalDurationMs: 0,
+      avgDurationMs: 0,
+      source: "detail",
+    } as const;
+    expect(
+      hourlyMatrix([point], "sessions", "Asia/Shanghai").find(
+        (cell) => cell.value > 0,
+      ),
+    ).toMatchObject({ day: 0, hour: 7, value: 4 });
+  });
 });

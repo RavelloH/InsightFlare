@@ -124,4 +124,17 @@ describe("dashboard draft edits", () => {
     expect(ranking.layout.items[0]?.size).toBe("bigCube");
     expect(ranking.layout.overrides["2"]?.sizes.a).toBe("bigCube");
   });
+
+  it("ignores edits to unknown cards and no-op moves", () => {
+    const config = base();
+    expect(updateCard(config, metric("ghost"))).toBe(config);
+    expect(duplicateCard(config, "ghost")).toBe(config);
+    expect(moveCard(config, "ghost", 0, 4)).toBe(config);
+    expect(moveCard(config, "a", 0, 4)).toBe(config);
+    expect(setCardSize(config, "ghost", "fat", 4)).toBe(config);
+    // Moves clamp to the ends of the order.
+    expect(order(moveCard(config, "a", 99, 6), 6)[2]).toBe("a:cube");
+    const removed = removeCard(setCardSize(config, "a", "fat", 6), "b");
+    expect(removed.layout.overrides["6"]).toEqual({ sizes: { a: "fat" } });
+  });
 });

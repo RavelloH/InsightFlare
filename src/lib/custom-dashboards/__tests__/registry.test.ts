@@ -1,0 +1,130 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  dataDefinition,
+  definitionsForShape,
+} from "@/lib/custom-dashboards/contract/definitions";
+import {
+  isCardSize,
+  isLayoutColumnCount,
+} from "@/lib/custom-dashboards/contract/sizes";
+import {
+  categoryMeasure,
+  dimensionsFor,
+  isCategoryDimension,
+  projectCategory,
+} from "@/lib/custom-dashboards/query/category";
+import {
+  isTrafficDefinition,
+  projectTraffic,
+} from "@/lib/custom-dashboards/query/traffic";
+
+describe("data registry", () => {
+  it("lists definitions per shape and source kind", () => {
+    const ids = (
+      shape: Parameters<typeof definitionsForShape>[0],
+      source?: "site" | "team" | "sites",
+    ) => definitionsForShape(shape, source).map((definition) => definition.id);
+    expect(ids("scalar")).toEqual(
+      expect.arrayContaining(["traffic.views", "event.count", "calculated"]),
+    );
+    expect(ids("time-series", "team")).toEqual([
+      "traffic.visitors",
+      "traffic.views",
+    ]);
+    expect(ids("scalar", "team")).toContain("traffic.bounce-rate");
+    expect(ids("scalar", "team")).not.toContain("event.count");
+    expect(ids("time-series", "sites")).toContain("traffic.sessions");
+    expect(ids("matrix")).toEqual(["traffic.views", "traffic.sessions"]);
+    expect(ids("ordered-steps")).toEqual(["funnel.steps"]);
+    expect(dataDefinition("traffic.views")?.polarity).toBe("higher-better");
+    expect(dataDefinition("performance.lcp")?.polarity).toBe("lower-better");
+    expect(dataDefinition("toString")).toBeUndefined();
+  });
+
+  it("guards sizes and column counts", () => {
+    expect(isCardSize("bigCube")).toBe(true);
+    expect(isCardSize("huge")).toBe(false);
+    expect(isCardSize(1)).toBe(false);
+    expect(isLayoutColumnCount(6)).toBe(true);
+    expect(isLayoutColumnCount(3)).toBe(false);
+    expect(isLayoutColumnCount("4")).toBe(false);
+  });
+});
+
+describe("category data", () => {
+  it("offers dimensions that match the measure", () => {
+    expect(dimensionsFor("event.count")).toEqual(["event.name"]);
+    expect(dimensionsFor("traffic.views")).toContain("client.browser");
+    expect(dimensionsFor("traffic.views")).not.toContain("event.name");
+    expect(dimensionsFor("traffic.bounce-rate")).toEqual([]);
+    expect(isCategoryDimension("geo.country")).toBe(true);
+    expect(isCategoryDimension("constructor")).toBe(false);
+    expect(isCategoryDimension(3)).toBe(false);
+    expect(categoryMeasure("event.count")).toBe("views");
+    expect(categoryMeasure("goal.total")).toBeUndefined();
+  });
+
+  it("projects rows by stable key with the chosen measure", () => {
+    const row = (
+      key: string | undefined,
+      value: string | undefined,
+      label: string,
+    ) => ({
+      key,
+      value,
+      label,
+      views: 10,
+      sessions: 5,
+      visitors: 2,
+    });
+    expect(
+      projectCategory(
+        "client.browser",
+        "traffic.visitors",
+        [
+          row("chrome", undefined, "Chrome"),
+          row(undefined, "ff", "Firefox"),
+          row(undefined, undefined, "Safari"),
+        ],
+        true,
+      ),
+    ).toEqual({
+      dimension: "client.browser",
+      items: [
+        { key: "chrome", label: "Chrome", value: 2 },
+        { key: "ff", label: "Firefox", value: 2 },
+        { key: "Safari", label: "Safari", value: 2 },
+      ],
+      truncated: true,
+    });
+    expect(
+      projectCategory("client.browser", "traffic.bounce-rate", [], false),
+    ).toBeNull();
+  });
+});
+
+describe("traffic projection", () => {
+  it("returns null without samples and for other definitions", () => {
+    const empty = {
+      views: 0,
+      sessions: 0,
+      visitors: 0,
+      bounces: 0,
+      totalDurationMs: 0,
+      avgDurationMs: 0,
+      bounceRate: 0,
+    };
+    const data = { ok: true, data: empty };
+    expect(projectTraffic("traffic.avg-duration", data)).toEqual({
+      value: null,
+      reference: null,
+      points: [],
+    });
+    expect(projectTraffic("traffic.views-per-session", data)?.value).toBeNull();
+    expect(projectTraffic("traffic.bounces", data)?.value).toBe(0);
+    expect(projectTraffic("event.count", data)).toBeNull();
+    expect(isTrafficDefinition("traffic.views")).toBe(true);
+    expect(isTrafficDefinition("hasOwnProperty")).toBe(false);
+  });
+});

@@ -324,4 +324,137 @@ describe("dashboard resource API", () => {
     ).toBe(400);
     expect((await call(env, "member", "PUT")).status).toBe(405);
   });
+
+  it("scopes team and multi-site sources", async () => {
+    const { env } = fixture();
+    const withSource = (source: object) => {
+      const config = configFor("site-a1");
+      return {
+        ...config,
+        cards: config.cards.map((card) => ({
+          ...card,
+          slots: Object.fromEntries(
+            Object.entries(card.slots).map(([key, slot]) => [
+              key,
+              {
+                ...slot,
+                bindings: slot.bindings.map((binding) => ({
+                  ...binding,
+                  source,
+                })),
+              },
+            ]),
+          ),
+        })),
+      };
+    };
+    const post = (userId: string, teamId: string | null, source: object) =>
+      call(env, userId, "POST", {
+        body: { teamId, name: "x", config: withSource(source) },
+      });
+    expect(
+      (await post("member", "team-a", { type: "team", teamId: "team-a" }))
+        .status,
+    ).toBe(201);
+    expect(
+      (await post("member", "team-a", { type: "team", teamId: "team-b" })).json
+        .error.code,
+    ).toBe("dashboard_source_out_of_scope");
+    expect(
+      (
+        await post("member", null, {
+          type: "sites",
+          siteIds: ["site-a1", "site-a2"],
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await post("limited", null, {
+          type: "sites",
+          siteIds: ["site-a1", "site-a2"],
+        })
+      ).json.error.code,
+    ).toBe("dashboard_source_out_of_scope");
+    expect(
+      (await post("member", null, { type: "team", teamId: "team-b" })).json
+        .error.code,
+    ).toBe("dashboard_source_out_of_scope");
+  });
+
+  it("validates updates: sharing, sources, completeness and bodies", async () => {
+    const { env } = fixture();
+    const personal = await call(env, "member", "POST", {
+      body: { teamId: null, name: "Mine", config: configFor("site-a1") },
+    });
+    const id = personal.json.dashboard.id as string;
+    const patch = (body: unknown) => call(env, "member", "PATCH", { id, body });
+    expect(
+      (await patch({ expectedRevision: 1, visibility: "team" })).status,
+    ).toBe(400);
+    expect(
+      (await patch({ expectedRevision: 1, config: configFor("site-b1") })).json
+        .error.code,
+    ).toBe("dashboard_source_out_of_scope");
+    const config = configFor("site-a1");
+    expect(
+      (
+        await patch({
+          expectedRevision: 1,
+          config: {
+            ...config,
+            cards: config.cards.map((card, index) =>
+              index
+                ? card
+                : { ...card, slots: { value: { type: null, bindings: [] } } },
+            ),
+          },
+        })
+      ).json.error.code,
+    ).toBe("dashboard_incomplete_card");
+    expect((await patch({ expectedRevision: 0 })).status).toBe(400);
+    const team = await createTeamDashboard(env, "member", "private");
+    const shared = await call(env, "member", "PATCH", {
+      id: team.id,
+      body: {
+        expectedRevision: 1,
+        visibility: "team",
+        description: "d",
+        icon: "chart",
+      },
+    });
+    expect(shared.json.dashboard).toMatchObject({
+      visibility: "team",
+      description: "d",
+      icon: "chart",
+    });
+
+    const raw = (body: string, headers: Record<string, string> = {}) =>
+      handleDashboards(
+        new Request("https://app.test/api/private/dashboards", {
+          method: "POST",
+          headers: { "content-type": "application/json", ...headers },
+          body,
+        }),
+        env,
+        { session: session("member") },
+      );
+    expect((await raw("{not json")).status).toBe(400);
+    expect((await raw("x".repeat(300 * 1024))).status).toBe(413);
+  });
+
+  it("reports corrupted stored configs instead of crashing", async () => {
+    const { database, env } = fixture();
+    const dashboard = await createTeamDashboard(env, "member", "private");
+    database
+      .prepare("UPDATE dashboards SET config_json = ? WHERE id = ?")
+      .run('{"cards":1}', dashboard.id);
+    expect(
+      (await call(env, "member", "GET", { id: dashboard.id })).status,
+    ).toBe(422);
+    expect(
+      (await call(env, "member", "GET", { query: "?teamId=team-a" })).json
+        .items,
+    ).toHaveLength(1);
+  });
 });
