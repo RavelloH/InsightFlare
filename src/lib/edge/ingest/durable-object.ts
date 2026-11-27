@@ -29,6 +29,10 @@ import type {
   TrackerPerformancePayload,
 } from "@/lib/edge/types";
 import { resolveSessionWindowMinutes } from "@/lib/edge/utils";
+import {
+  type RealtimeSnapshotProtocol,
+  resolveSnapshotProtocol,
+} from "@/lib/realtime/snapshot-codec";
 
 import {
   attachPerformanceToVisit as attachPerformanceToVisitInBufferStore,
@@ -383,7 +387,7 @@ export class IngestDurableObject extends DurableObject {
         this.pushInitialSnapshotToSocket(
           server,
           logger,
-          url.searchParams.get("snapshot") === "bounded-v1",
+          resolveSnapshotProtocol(url.searchParams.get("snapshot")),
         ),
       )
     ) {
@@ -1906,7 +1910,7 @@ export class IngestDurableObject extends DurableObject {
   private async pushInitialSnapshotToSocket(
     socket: WebSocket,
     logger: InvocationLogger,
-    bounded: boolean,
+    protocol: RealtimeSnapshotProtocol,
   ): Promise<boolean> {
     return pushInitialRealtimeSnapshot(
       {
@@ -1914,7 +1918,7 @@ export class IngestDurableObject extends DurableObject {
           this.sql.measuredSqlAll<T>(logger, query, ...bindings),
       },
       socket,
-      bounded,
+      protocol,
     );
   }
 

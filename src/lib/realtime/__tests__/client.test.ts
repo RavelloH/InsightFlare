@@ -250,7 +250,7 @@ describe("realtime client", () => {
 
     expect(sockets).toHaveLength(1);
     expect(sockets[0]?.url).toBe(
-      "ws://localhost:3000/api/private/realtime/ws?siteId=site+url&snapshot=bounded-v1",
+      "ws://localhost:3000/api/private/realtime/ws?siteId=site+url&snapshot=compact-v1",
     );
     expect(latestBroadcastState().status).toBe("connecting");
   });
@@ -263,7 +263,7 @@ describe("realtime client", () => {
     releases.push(client.acquireRealtimeChannel("site-local"));
 
     expect(sockets[0]?.url).toBe(
-      "ws://localhost:3000/api/private/realtime/ws?siteId=site-local&snapshot=bounded-v1",
+      "ws://localhost:3000/api/private/realtime/ws?siteId=site-local&snapshot=compact-v1",
     );
   });
 
@@ -351,6 +351,99 @@ describe("realtime client", () => {
     expect(listener).not.toHaveBeenCalled();
     expect(broadcastRealtimeMessageMock).not.toHaveBeenCalled();
     unsubscribe();
+  });
+
+  it("decodes compact snapshots identically to the bounded object protocol and rejects malformed collections", async () => {
+    const client = await importClientWithEnv();
+    const { encodeCompactRealtimeSnapshot } =
+      await import("@/lib/realtime/snapshot-codec");
+    vi.stubGlobal("WebSocket", FakeSocket);
+    releases.push(
+      client.acquireRealtimeChannel("site-compact"),
+      client.acquireRealtimeChannel("site-bounded"),
+    );
+    const [compact, bounded] = sockets;
+    compact!.open();
+    bounded!.open();
+    const now = Date.now(),
+      events = [
+        {
+          id: "a",
+          eventType: "visit",
+          eventAt: now,
+          visitorId: "v1",
+          visitId: "a",
+          title: "中文",
+          eventData: { nested: { x: 1 } },
+        },
+        {
+          id: "b",
+          eventType: "visit",
+          eventAt: now - 1,
+          visitorId: "v2",
+          visitId: "b",
+          title: "中文",
+          eventData: { nested: { x: 2 } },
+        },
+      ];
+    const coverage = {
+      fromMs: now - 1800000,
+      toMs: now,
+      eventsComplete: true,
+      visitsComplete: true,
+    };
+    const encoded = JSON.parse(
+      encodeCompactRealtimeSnapshot(
+        events,
+        [],
+        2,
+        coverage.fromMs,
+        coverage.toMs,
+      ),
+    ).data;
+    compact!.message(realtimeMessage("snapshot", encoded));
+    bounded!.message(
+      realtimeMessage("snapshot", {
+        activeNow: 2,
+        events,
+        visits: [],
+        coverage,
+      }),
+    );
+    expect(client.getRealtimeChannelState("site-compact")).toEqual(
+      client.getRealtimeChannelState("site-bounded"),
+    );
+    compact!.message(
+      realtimeMessage("snapshot", {
+        ...encoded,
+        eventBlocks: [[events[0], [999, "invalid"]]],
+      }),
+    );
+    expect(client.getRealtimeChannelSnapshot("site-compact")).toMatchObject({
+      snapshotCoverage: { eventsComplete: false, visitsComplete: true },
+      events: [],
+    });
+  });
+
+  it("fails closed when a snapshot declares an unsupported encoding", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    releases.push(client.acquireRealtimeChannel("unknown-encoding"));
+    sockets[0]!.open();
+    sockets[0]!.message(
+      realtimeMessage("snapshot", {
+        encoding: "future-v9",
+        activeNow: 4,
+        events: [],
+        visits: [],
+      }),
+    );
+    expect(client.getRealtimeChannelSnapshot("unknown-encoding")).toMatchObject(
+      {
+        snapshotCoverage: { eventsComplete: false, visitsComplete: false },
+        events: [],
+      },
+    );
   });
 
   it("retains explicit incomplete snapshot coverage and does not synthesize omitted events", async () => {

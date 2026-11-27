@@ -3,6 +3,12 @@ import {
   broadcastRealtimeMessage,
   getRealtimeBroadcastCallbackCount,
 } from "@/lib/realtime/broadcast-store";
+import {
+  COMPACT_SNAPSHOT_PROTOCOL,
+  decodeSnapshotBlocks,
+  WS_SNAPSHOT_EVENT_LIMIT,
+  WS_SNAPSHOT_VISIT_LIMIT,
+} from "@/lib/realtime/snapshot-codec";
 import type {
   RealtimeChannelState,
   RealtimeConnectionState,
@@ -1551,7 +1557,19 @@ function normalizeRealtimeSnapshot(payload: unknown): RealtimeSnapshot {
   }
 
   const record = payload as Record<string, unknown>;
-  const eventsRaw = Array.isArray(record.events) ? record.events : [];
+  const compact = record.encoding === COMPACT_SNAPSHOT_PROTOCOL;
+  const unknownEncoding = record.encoding !== undefined && !compact;
+  const rawEvents = compact
+    ? decodeSnapshotBlocks(record.eventBlocks, WS_SNAPSHOT_EVENT_LIMIT)
+    : unknownEncoding
+      ? null
+      : record.events;
+  const rawVisits = compact
+    ? decodeSnapshotBlocks(record.visitBlocks, WS_SNAPSHOT_VISIT_LIMIT)
+    : unknownEncoding
+      ? null
+      : record.visits;
+  const eventsRaw = Array.isArray(rawEvents) ? rawEvents : [];
   const events = eventsRaw
     .map((item) => normalizeRealtimeEvent(item))
     .filter((item): item is RealtimeEvent => item !== null);
@@ -1559,7 +1577,7 @@ function normalizeRealtimeSnapshot(payload: unknown): RealtimeSnapshot {
   const points = pointsRaw
     .map((item) => normalizeRealtimePoint(item))
     .filter((item): item is RealtimeVisitorPoint => item !== null);
-  const visitsRaw = Array.isArray(record.visits) ? record.visits : [];
+  const visitsRaw = Array.isArray(rawVisits) ? rawVisits : [];
   const visits = visitsRaw
     .map((item) => normalizeRealtimeVisit(item))
     .filter((item): item is RealtimeVisit => item !== null);
@@ -1572,7 +1590,7 @@ function normalizeRealtimeSnapshot(payload: unknown): RealtimeSnapshot {
       : null;
 
   let coverage: RealtimeSnapshotCoverage | undefined;
-  if (record.coverage !== undefined) {
+  if (record.coverage !== undefined || compact || unknownEncoding) {
     const raw = record.coverage as Partial<RealtimeSnapshotCoverage> | null;
     const fromMs =
       typeof raw?.fromMs === "number" && Number.isFinite(raw.fromMs)
@@ -1587,12 +1605,12 @@ function normalizeRealtimeSnapshot(payload: unknown): RealtimeSnapshot {
       eventsComplete:
         valid &&
         raw?.eventsComplete === true &&
-        Array.isArray(record.events) &&
+        Array.isArray(rawEvents) &&
         events.length === eventsRaw.length,
       visitsComplete:
         valid &&
         raw?.visitsComplete === true &&
-        Array.isArray(record.visits) &&
+        Array.isArray(rawVisits) &&
         visits.length === visitsRaw.length,
     };
   }
@@ -1735,7 +1753,7 @@ function decodeRealtimeEnvelope(data: unknown): {
 function toRealtimeWsUrl(siteId: string): string {
   const url = new URL("/api/private/realtime/ws", window.location.origin);
   url.searchParams.set("siteId", siteId);
-  url.searchParams.set("snapshot", "bounded-v1");
+  url.searchParams.set("snapshot", COMPACT_SNAPSHOT_PROTOCOL);
 
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   return url.toString();

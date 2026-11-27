@@ -1,4 +1,13 @@
 import {
+  COMPACT_SNAPSHOT_PROTOCOL,
+  encodeCompactRealtimeSnapshot,
+  type RealtimeSnapshotProtocol,
+  WS_SNAPSHOT_BYTES_LIMIT,
+  WS_SNAPSHOT_EVENT_LIMIT,
+  WS_SNAPSHOT_VISIT_LIMIT,
+} from "@/lib/realtime/snapshot-codec";
+
+import {
   ACTIVE_NOW_WINDOW_MS,
   RECENT_EVENT_QUERY_SCAN_LIMIT,
   RECENT_EVENT_RETENTION_MS,
@@ -501,9 +510,11 @@ export function readActiveRealtimeVisits(
 }
 // Output budgets, not SQLite scan limits. The existing query plans may
 // still scan more rows. Do not add an ingest-side index for this purpose.
-export const WS_SNAPSHOT_EVENT_LIMIT = 5000;
-export const WS_SNAPSHOT_VISIT_LIMIT = 1000;
-export const WS_SNAPSHOT_BYTES_LIMIT = 2 * 1024 * 1024;
+export {
+  WS_SNAPSHOT_BYTES_LIMIT,
+  WS_SNAPSHOT_EVENT_LIMIT,
+  WS_SNAPSHOT_VISIT_LIMIT,
+};
 
 export function encodeInitialRealtimeSnapshot(
   events: readonly Record<string, unknown>[],
@@ -556,9 +567,10 @@ export function encodeInitialRealtimeSnapshot(
 export async function pushInitialRealtimeSnapshot(
   context: RealtimeContext,
   socket: WebSocket,
-  bounded = false,
+  protocol: RealtimeSnapshotProtocol = "legacy",
 ): Promise<boolean> {
   try {
+    const bounded = protocol !== "legacy";
     const now = Date.now();
     const fromMs = Math.max(0, now - RECENT_EVENT_RETENTION_MS);
     const events = readRecentRealtimeEvents(
@@ -575,12 +587,20 @@ export async function pushInitialRealtimeSnapshot(
     const activeNow = countActiveRealtimeVisitors(visits);
 
     socket.send(
-      bounded
-        ? encodeInitialRealtimeSnapshot(events, visits, activeNow, fromMs, now)
-        : JSON.stringify({
-            type: "snapshot",
-            data: { activeNow, events, visits },
-          }),
+      protocol === COMPACT_SNAPSHOT_PROTOCOL
+        ? encodeCompactRealtimeSnapshot(events, visits, activeNow, fromMs, now)
+        : bounded
+          ? encodeInitialRealtimeSnapshot(
+              events,
+              visits,
+              activeNow,
+              fromMs,
+              now,
+            )
+          : JSON.stringify({
+              type: "snapshot",
+              data: { activeNow, events, visits },
+            }),
     );
     return true;
   } catch {

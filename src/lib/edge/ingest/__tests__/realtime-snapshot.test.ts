@@ -7,6 +7,7 @@ import {
   WS_SNAPSHOT_EVENT_LIMIT,
   WS_SNAPSHOT_VISIT_LIMIT,
 } from "@/lib/edge/ingest/realtime";
+import { decodeSnapshotBlocks } from "@/lib/realtime/snapshot-codec";
 
 describe("bounded WebSocket snapshot", () => {
   const now = 1800000;
@@ -83,9 +84,9 @@ describe("bounded WebSocket snapshot", () => {
     const sqlAll = vi.fn().mockReturnValue([]);
     const send = vi.fn();
     const socket = { send } as unknown as WebSocket;
-    expect(await pushInitialRealtimeSnapshot({ sqlAll }, socket, true)).toBe(
-      true,
-    );
+    expect(
+      await pushInitialRealtimeSnapshot({ sqlAll }, socket, "bounded-v1"),
+    ).toBe(true);
     expect(sqlAll).toHaveBeenCalledTimes(2);
     expect(sqlAll.mock.calls[0].at(-1)).toBe(WS_SNAPSHOT_EVENT_LIMIT + 1);
     expect(sqlAll.mock.calls[1].at(-1)).toBe(WS_SNAPSHOT_VISIT_LIMIT + 1);
@@ -94,6 +95,19 @@ describe("bounded WebSocket snapshot", () => {
       eventsComplete: true,
       visitsComplete: true,
     });
+    sqlAll.mockClear();
+    send.mockClear();
+    expect(
+      await pushInitialRealtimeSnapshot({ sqlAll }, socket, "compact-v1"),
+    ).toBe(true);
+    expect(sqlAll).toHaveBeenCalledTimes(2);
+    expect(sqlAll.mock.calls[0].at(-1)).toBe(WS_SNAPSHOT_EVENT_LIMIT + 1);
+    expect(sqlAll.mock.calls[1].at(-1)).toBe(WS_SNAPSHOT_VISIT_LIMIT + 1);
+    const compact = JSON.parse(send.mock.calls[0][0]).data;
+    expect(compact.encoding).toBe("compact-v1");
+    expect(
+      decodeSnapshotBlocks(compact.eventBlocks, WS_SNAPSHOT_EVENT_LIMIT),
+    ).toEqual([]);
     sqlAll.mockClear();
     send.mockClear();
     expect(await pushInitialRealtimeSnapshot({ sqlAll }, socket)).toBe(true);

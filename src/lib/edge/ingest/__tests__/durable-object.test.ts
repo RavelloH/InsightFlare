@@ -9,6 +9,7 @@ import type {
   IngestEnvelopePayload,
   TrackerClientPayload,
 } from "@/lib/edge/types";
+import { decodeSnapshotBlocks } from "@/lib/realtime/snapshot-codec";
 const NOW = Date.UTC(2026, 4, 25, 12, 0, 0);
 const VISIT_TIMEOUT_MS = 12 * 60 * 60 * 1000;
 const RECENT_EVENT_RETENTION_MS = 30 * 60 * 1000;
@@ -2657,7 +2658,7 @@ describe("IngestDurableObject", () => {
       wsRequest("https://ingest.internal/ws?siteId=site-1"),
     );
     const thirdUpgrade = await ctx.object.fetch(
-      wsRequest("https://ingest.internal/ws?siteId=site-1"),
+      wsRequest("https://ingest.internal/ws?siteId=site-1&snapshot=compact-v1"),
     );
     vi.stubGlobal("Response", RealResponse);
 
@@ -2670,6 +2671,14 @@ describe("IngestDurableObject", () => {
     const [, errorServer] = issuedPairs[2]!;
 
     expect(healthyServer.accepted).toBe(true);
+    const compact = JSON.parse(errorServer.sent[0] ?? "{}").data;
+    expect(compact.encoding).toBe("compact-v1");
+    expect(decodeSnapshotBlocks(compact.eventBlocks, 5000)).toEqual(
+      JSON.parse(healthyServer.sent[0] ?? "{}").data.events,
+    );
+    expect(decodeSnapshotBlocks(compact.visitBlocks, 1000)).toEqual(
+      JSON.parse(healthyServer.sent[0] ?? "{}").data.visits,
+    );
     expect(JSON.parse(staleServer.sent[0] ?? "{}").data).not.toHaveProperty(
       "coverage",
     );
