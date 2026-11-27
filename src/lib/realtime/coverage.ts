@@ -84,6 +84,212 @@ export function mergeObservedOverviewViews(
   return Number.isSafeInteger(views) ? { views, additionalViews } : null;
 }
 
+export interface ObservedViewsScope {
+  siteId: string;
+  fromMs: number;
+  tailFromMs: number;
+  endExclusiveMs: number;
+}
+
+export type ObservedViewsResult =
+  | { phase: "collecting" }
+  | {
+      phase: "observed";
+      views: number;
+      additionalViews: number;
+      endExclusiveMs: number;
+    }
+  | {
+      phase: "invalid";
+      reason: "scope" | "baseline" | "fact" | "budget" | "gap" | "disposed";
+    };
+
+const MAX_OBSERVED_IDENTITIES = 30_000;
+// Conservative logical UTF-16 identity budget, not JS heap measurement.
+const MAX_OBSERVED_ID_BYTES = 2 * 1024 * 1024;
+
+/**
+ * One generation of an observed identity union. No source-completeness
+ * assertion: even an uninterrupted connection cannot prove every D1 write
+ * was observed. The caller must dispose this generation on scope/auth changes.
+ * Only the initial baseline and deferred future timestamps are scanned;
+ * ordinary batches use keyed insertions and scalar counters.
+ */
+export function createObservedOverviewViews(scope: ObservedViewsScope) {
+  const fixed = { ...scope };
+  let endExclusiveMs = fixed.endExclusiveMs;
+  let result: ObservedViewsResult = { phase: "collecting" };
+  const identities = new Map<string, number>();
+  const future = new Map<string, number>();
+  let idBytes = 0;
+  let count = 0;
+  let historicalViews = 0;
+  let persistedCount = 0;
+
+  const invalidate = (
+    reason: Extract<ObservedViewsResult, { phase: "invalid" }>["reason"],
+  ) => {
+    if (result.phase === "invalid") return;
+    identities.clear();
+    future.clear();
+    idBytes = count = historicalViews = persistedCount = 0;
+    result = { phase: "invalid", reason };
+  };
+  if (
+    !fixed.siteId ||
+    ![fixed.fromMs, fixed.tailFromMs, endExclusiveMs].every(
+      Number.isSafeInteger,
+    ) ||
+    fixed.fromMs < 0 ||
+    fixed.tailFromMs < fixed.fromMs ||
+    endExclusiveMs <= fixed.tailFromMs ||
+    endExclusiveMs - fixed.tailFromMs > 30 * 60_000
+  )
+    invalidate("scope");
+
+  const isInvalid = () => result.phase === "invalid";
+  const remember = (id: string, at: number) => {
+    const previous = identities.get(id);
+    if (previous !== undefined) {
+      if (previous !== at) invalidate("fact");
+      return;
+    }
+    const bytes = id.length * 2;
+    if (
+      identities.size >= MAX_OBSERVED_IDENTITIES ||
+      idBytes + bytes > MAX_OBSERVED_ID_BYTES
+    ) {
+      invalidate("budget");
+      return;
+    }
+    identities.set(id, at);
+    idBytes += bytes;
+    if (at < endExclusiveMs) count++;
+    else future.set(id, at);
+  };
+  const publish = () => {
+    if (result.phase !== "observed") return;
+    const views = historicalViews + count;
+    if (!Number.isSafeInteger(views) || count < persistedCount) {
+      invalidate("fact");
+      return;
+    }
+    if (result.views !== views || result.endExclusiveMs !== endExclusiveMs) {
+      result = {
+        phase: "observed",
+        views,
+        additionalViews: count - persistedCount,
+        endExclusiveMs,
+      };
+    }
+  };
+  const advanceEnd = (next: number) => {
+    if (result.phase === "invalid") return;
+    if (!Number.isSafeInteger(next) || next < endExclusiveMs) {
+      invalidate("scope");
+      return;
+    }
+    if (next === endExclusiveMs) return;
+    endExclusiveMs = next;
+    for (const [id, at] of future) {
+      if (at < next) {
+        future.delete(id);
+        count++;
+      }
+    }
+  };
+  const observe = (fact: ObservedPageview) => {
+    if (result.phase === "invalid" || fact.eventKind !== "pageview") return;
+    if (
+      fact.siteId !== fixed.siteId ||
+      typeof fact.visitId !== "string" ||
+      !fact.visitId ||
+      typeof fact.startedAt !== "number" ||
+      !Number.isSafeInteger(fact.startedAt) ||
+      fact.startedAt !== fact.eventAt
+    ) {
+      invalidate("fact");
+      return;
+    }
+    if (fact.startedAt < fixed.fromMs) return;
+    if (fact.startedAt < fixed.tailFromMs) {
+      invalidate("fact");
+      return;
+    }
+    remember(fact.visitId, fact.startedAt);
+  };
+
+  return {
+    read: () => result,
+    observeBatch(
+      facts: Iterable<ObservedPageview>,
+      nextEndExclusiveMs = endExclusiveMs,
+    ) {
+      if (isInvalid()) return;
+      advanceEnd(nextEndExclusiveMs);
+      let processed = 0;
+      for (const fact of facts) {
+        if (isInvalid()) break;
+        if (++processed > MAX_OBSERVED_IDENTITIES) {
+          invalidate("budget");
+          break;
+        }
+        observe(fact);
+      }
+      publish();
+    },
+    advanceEnd(next: number) {
+      advanceEnd(next);
+      publish();
+    },
+    installBaseline(baseline: RealtimeViewsBaseline) {
+      // One response only per generation; a delayed response after invalidation
+      // or a second response must never revive/replace the old generation.
+      if (result.phase !== "collecting") return false;
+      if (
+        baseline.tailFromMs !== fixed.tailFromMs ||
+        baseline.endExclusiveMs < fixed.endExclusiveMs ||
+        !mergeObservedOverviewViews(
+          baseline,
+          {
+            siteId: fixed.siteId,
+            fromMs: fixed.fromMs,
+            endExclusiveMs: Math.max(endExclusiveMs, baseline.endExclusiveMs),
+          },
+          [],
+        )
+      ) {
+        invalidate("baseline");
+        return false;
+      }
+      advanceEnd(Math.max(endExclusiveMs, baseline.endExclusiveMs));
+      for (const [id, at] of baseline.persistedTail) {
+        if (result.phase !== "collecting") return false;
+        remember(id, at);
+      }
+      if (result.phase !== "collecting") return false;
+      historicalViews = baseline.historicalViews;
+      persistedCount = baseline.persistedTail.length;
+      if (
+        !Number.isSafeInteger(historicalViews + count) ||
+        count < persistedCount
+      ) {
+        invalidate("baseline");
+        return false;
+      }
+      result = {
+        phase: "observed",
+        views: historicalViews + count,
+        additionalViews: count - persistedCount,
+        endExclusiveMs,
+      };
+      return true;
+    },
+    invalidate,
+    dispose: () => invalidate("disposed"),
+  };
+}
+
 /** The visit compatibility collection is not a source of complete event statistics. */
 export function selectRealtimeCoverage(state: RealtimeChannelState) {
   const coverage = state.snapshotCoverage;

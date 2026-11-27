@@ -21,7 +21,10 @@ import {
   selectRealtimeHeaderState,
 } from "@/components/dashboard/shell/dashboard-header-controls/realtime-badge";
 import { getMessages } from "@/lib/i18n/messages";
-import { mergeObservedOverviewViews } from "@/lib/realtime/coverage";
+import {
+  createObservedOverviewViews,
+  mergeObservedOverviewViews,
+} from "@/lib/realtime/coverage";
 import type { RealtimeViewsBaseline } from "@/lib/realtime/types";
 
 // happy-dom cannot cancel native animations; motion falls back to JS animations without WAAPI.
@@ -165,6 +168,124 @@ describe("observed overview views union", () => {
       ),
     ).toBeNull();
   });
+  it("buffers before baseline, deduplicates later batches and advances only deferred future facts", () => {
+    const session = createObservedOverviewViews({
+      ...scope,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+    });
+    session.observeBatch([view("a", 110), view("c", 130), view("future", 250)]);
+    expect(session.read()).toEqual({ phase: "collecting" });
+    expect(session.installBaseline(baseline)).toBe(true);
+    expect(session.read()).toEqual({
+      phase: "observed",
+      views: 10,
+      additionalViews: 1,
+      endExclusiveMs: 200,
+    });
+    const previous = session.read();
+    session.observeBatch([
+      view("a", 110),
+      view("c", 130),
+      { ...view("custom", 150), eventKind: "custom_event" },
+    ]);
+    expect(session.read()).toBe(previous);
+    session.observeBatch([view("d", 210)], 230);
+    expect(session.read()).toEqual({
+      phase: "observed",
+      views: 11,
+      additionalViews: 2,
+      endExclusiveMs: 230,
+    });
+    session.advanceEnd(250);
+    expect(session.read()).toMatchObject({ views: 11 });
+    session.advanceEnd(251);
+    expect(session.read()).toEqual({
+      phase: "observed",
+      views: 12,
+      additionalViews: 3,
+      endExclusiveMs: 251,
+    });
+    expect(previous).toEqual({
+      phase: "observed",
+      views: 10,
+      additionalViews: 1,
+      endExclusiveMs: 200,
+    });
+    expect(session.installBaseline(baseline)).toBe(false);
+  });
+
+  it("never revives invalid or disposed generations and rejects conflicting or excessive facts", () => {
+    const make = () =>
+      createObservedOverviewViews({
+        ...scope,
+        tailFromMs: 100,
+        endExclusiveMs: 200,
+      });
+    for (const reason of ["gap", "disposed"] as const) {
+      const session = make();
+      session.observeBatch([view("a", 110)]);
+      if (reason === "gap") session.invalidate(reason);
+      else session.dispose();
+      expect(session.installBaseline(baseline)).toBe(false);
+      session.observeBatch([view("new", 120)]);
+      expect(session.read()).toEqual({ phase: "invalid", reason });
+    }
+    const bad = make();
+    bad.observeBatch([view("a", 111)]);
+    expect(bad.installBaseline(baseline)).toBe(false);
+    expect(bad.read()).toMatchObject({ phase: "invalid", reason: "fact" });
+    const wrong = make();
+    expect(wrong.installBaseline({ ...baseline, tailFromMs: 101 })).toBe(false);
+    expect(wrong.read()).toMatchObject({
+      phase: "invalid",
+      reason: "baseline",
+    });
+    const budget = make();
+    budget.observeBatch([view("x".repeat(1048577), 150)]);
+    expect(budget.read()).toMatchObject({ phase: "invalid", reason: "budget" });
+    const count = make();
+    count.observeBatch(
+      Array.from({ length: 30000 }, (_, i) => view("id" + i, 150)),
+    );
+    count.observeBatch([view("extra", 150)]);
+    expect(count.read()).toMatchObject({ phase: "invalid", reason: "budget" });
+    const shrink = make();
+    expect(shrink.installBaseline(baseline)).toBe(true);
+    shrink.advanceEnd(199);
+    expect(shrink.read()).toMatchObject({ phase: "invalid", reason: "scope" });
+  });
+
+  it("matches the full-union oracle on every growing-window batch", () => {
+    const session = createObservedOverviewViews({
+      ...scope,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+    });
+    const all = [view("first", 140)];
+    session.observeBatch(all);
+    expect(session.installBaseline(baseline)).toBe(true);
+    for (let step = 0; step < 100; step++) {
+      const batch = Array.from({ length: 20 }, (_, i) => {
+        const id = (step * 17 + i * 13) % 257;
+        return view("v" + id, 100 + id);
+      });
+      all.push(...batch);
+      const endExclusiveMs = 200 + step * 2;
+      session.observeBatch(batch, endExclusiveMs);
+      const expected = mergeObservedOverviewViews(
+        baseline,
+        { ...scope, endExclusiveMs },
+        all,
+      );
+      expect(session.read()).toEqual({
+        phase: "observed",
+        ...expected,
+        endExclusiveMs,
+      });
+    }
+  });
+
   it("matches a deterministic full identity oracle across mixed duplicates and overlap", () => {
     for (let round = 0; round < 40; round++) {
       const persisted = Array.from(

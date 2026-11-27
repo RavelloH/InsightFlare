@@ -4,6 +4,10 @@ import {
   getRealtimeBroadcastCallbackCount,
 } from "@/lib/realtime/broadcast-store";
 import {
+  createObservedOverviewViews,
+  type ObservedViewsScope,
+} from "@/lib/realtime/coverage";
+import {
   COMPACT_SNAPSHOT_PROTOCOL,
   decodeSnapshotBlocks,
   WS_SNAPSHOT_EVENT_LIMIT,
@@ -17,6 +21,7 @@ import type {
   RealtimeEventKind,
   RealtimeSnapshot,
   RealtimeSnapshotCoverage,
+  RealtimeViewsBaseline,
   RealtimeVisit,
   RealtimeVisitorPoint,
 } from "@/lib/realtime/types";
@@ -130,18 +135,95 @@ export function subscribeRealtimeChannel(
 export function subscribeRealtimeActivity(
   siteId: string,
   listener: ActivityListener,
+  options?: { includePending?: boolean },
 ): () => void {
   const listeners =
     activityListeners.get(siteId) ?? new Map<ActivityListener, number>();
   activityListeners.set(siteId, listeners);
   const channel = channels.get(siteId);
-  listeners.set(listener, channel?.pendingEvents.length ?? 0);
+  listeners.set(
+    listener,
+    options?.includePending ? 0 : (channel?.pendingEvents.length ?? 0),
+  );
   if (channel?.state.hasConnected && channel.state.status !== "connected") {
     listener({ type: "gap" });
   }
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0) activityListeners.delete(siteId);
+  };
+}
+
+/**
+ * Internal P2 handoff. Starts observing before the caller requests its
+ * baseline. Reuses the existing socket and consumes only the retained
+ * snapshot plus subsequent batches, including already queued events.
+ * It deliberately exposes an observed union, never a live guarantee.
+ */
+export function beginObservedOverviewViews(scope: ObservedViewsScope) {
+  const reducer = createObservedOverviewViews(scope);
+  let unsubscribe = () => {};
+  const stopIfInvalid = () => {
+    if (reducer.read().phase === "invalid") unsubscribe();
+  };
+
+  if (reducer.read().phase !== "invalid") {
+    const snapshot = getRealtimeChannelSnapshot(scope.siteId);
+    const coverage = snapshot.snapshotCoverage;
+    const retention = snapshot.retentionCoverage;
+    const now = Date.now();
+    if (
+      USE_REALTIME_MOCK ||
+      snapshot.status !== "connected" ||
+      snapshot.snapshotActiveNow === null ||
+      !coverage ||
+      !Number.isSafeInteger(coverage.fromMs) ||
+      !Number.isSafeInteger(coverage.toMs) ||
+      coverage.toMs < coverage.fromMs ||
+      scope.tailFromMs < Math.max(coverage.fromMs, now - RECORD_WINDOW_MS) ||
+      (!coverage.eventsComplete &&
+        (coverage.eventPrefixAfterMs === undefined ||
+          scope.tailFromMs <= coverage.eventPrefixAfterMs)) ||
+      (retention && scope.tailFromMs <= retention.afterMs)
+    ) {
+      reducer.invalidate("gap");
+    } else {
+      // The snapshot read and listener registration are synchronous; no
+      // socket callback can run between them in this JS realm.
+      unsubscribe = subscribeRealtimeActivity(
+        scope.siteId,
+        (update) => {
+          if (update.type === "gap") reducer.invalidate("gap");
+          else reducer.observeBatch(update.events);
+          stopIfInvalid();
+        },
+        { includePending: true },
+      );
+      if (snapshot.eventCollection) {
+        snapshot.eventCollection.forEach((event) =>
+          reducer.observeBatch([event]),
+        );
+      } else {
+        reducer.observeBatch(snapshot.events);
+      }
+      stopIfInvalid();
+    }
+  }
+  return {
+    read: reducer.read,
+    installBaseline(baseline: RealtimeViewsBaseline) {
+      const installed = reducer.installBaseline(baseline);
+      stopIfInvalid();
+      return installed;
+    },
+    advanceEnd(next: number) {
+      reducer.advanceEnd(next);
+      stopIfInvalid();
+    },
+    dispose() {
+      unsubscribe();
+      reducer.dispose();
+    },
   };
 }
 

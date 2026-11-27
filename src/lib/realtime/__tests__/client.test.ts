@@ -859,6 +859,155 @@ describe("realtime client", () => {
     unsubscribe();
   });
 
+  it("hands off retained and queued facts to an observed overview before baseline completion without another socket", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const siteId = "observed-site",
+      now = Date.now(),
+      tailFromMs = now - 60000;
+    const scope = {
+      siteId,
+      fromMs: now - 86400000,
+      tailFromMs,
+      endExclusiveMs: now + 1,
+    };
+    const fact = (visitId: string, at: number) => ({
+      id: visitId,
+      visitId,
+      eventType: "visit",
+      eventKind: "pageview",
+      siteId,
+      eventAt: at,
+      startedAt: at,
+      visitorId: "v",
+    });
+    const baseline = {
+      version: 1 as const,
+      ...scope,
+      capturedAtMs: now,
+      historicalViews: 10,
+      persistedTail: [
+        ["old", now - 1000],
+        ["persisted", now - 900],
+      ] as const,
+    };
+    expect(client.beginObservedOverviewViews(scope).read()).toEqual({
+      phase: "invalid",
+      reason: "gap",
+    });
+    expect(sockets).toHaveLength(0);
+    releases.push(client.acquireRealtimeChannel(siteId));
+    const socket = sockets[0]!;
+    socket.open();
+    socket.message(
+      realtimeMessage("snapshot", {
+        activeNow: 1,
+        events: [fact("old", now - 1000)],
+        visits: [],
+        coverage: {
+          fromMs: now - 1800000,
+          toMs: now,
+          eventsComplete: true,
+          visitsComplete: true,
+        },
+      }),
+    );
+    socket.message(realtimeMessage("event", fact("queued", now - 800)));
+    const observer = client.beginObservedOverviewViews(scope);
+    releases.push(observer.dispose);
+    expect(observer.read()).toEqual({ phase: "collecting" });
+    socket.message(realtimeMessage("event", fact("during", now - 700)));
+    vi.advanceTimersByTime(80);
+    expect(observer.installBaseline(baseline)).toBe(true);
+    expect(observer.read()).toEqual({
+      phase: "observed",
+      views: 14,
+      additionalViews: 2,
+      endExclusiveMs: now + 1,
+    });
+    socket.message(realtimeMessage("event", fact("queued", now - 800)));
+    socket.message(realtimeMessage("event", fact("future", now + 100)));
+    vi.advanceTimersByTime(80);
+    expect(observer.read()).toMatchObject({ views: 14 });
+    observer.advanceEnd(now + 101);
+    expect(observer.read()).toMatchObject({ views: 15, additionalViews: 3 });
+    expect(sockets).toHaveLength(1);
+    socket.closeFromServer();
+    expect(observer.read()).toEqual({ phase: "invalid", reason: "gap" });
+    expect(observer.installBaseline(baseline)).toBe(false);
+  });
+
+  it("invalidates the baseline handoff on replacement snapshots and rejects uncovered tails", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const siteId = "replacement-site",
+      now = Date.now(),
+      tailFromMs = now - 1000;
+    const scope = {
+      siteId,
+      fromMs: now - 86400000,
+      tailFromMs,
+      endExclusiveMs: now + 1,
+    };
+    releases.push(client.acquireRealtimeChannel(siteId));
+    const socket = sockets[0]!;
+    socket.open();
+    const complete = {
+      fromMs: now - 1800000,
+      toMs: now,
+      eventsComplete: true,
+      visitsComplete: true,
+    };
+    socket.message(
+      realtimeMessage("snapshot", {
+        activeNow: 0,
+        events: [],
+        visits: [],
+        coverage: { ...complete, eventsComplete: false },
+      }),
+    );
+    expect(client.beginObservedOverviewViews(scope).read()).toEqual({
+      phase: "invalid",
+      reason: "gap",
+    });
+    socket.message(
+      realtimeMessage("snapshot", {
+        activeNow: 0,
+        events: [],
+        visits: [],
+        coverage: complete,
+      }),
+    );
+    const previous = client.beginObservedOverviewViews(scope);
+    releases.push(previous.dispose);
+    expect(previous.read()).toEqual({ phase: "collecting" });
+    socket.message(
+      realtimeMessage("snapshot", {
+        activeNow: 0,
+        events: [],
+        visits: [],
+        coverage: complete,
+      }),
+    );
+    const baseline = {
+      version: 1 as const,
+      ...scope,
+      capturedAtMs: now,
+      historicalViews: 0,
+      persistedTail: [],
+    };
+    expect(previous.read()).toEqual({ phase: "invalid", reason: "gap" });
+    expect(previous.installBaseline(baseline)).toBe(false);
+    const current = client.beginObservedOverviewViews(scope);
+    releases.push(current.dispose);
+    expect(current.installBaseline(baseline)).toBe(true);
+    expect(current.read()).toMatchObject({ phase: "observed", views: 0 });
+    current.dispose();
+    expect(current.read()).toEqual({ phase: "invalid", reason: "disposed" });
+    expect(current.installBaseline(baseline)).toBe(false);
+    expect(sockets).toHaveLength(1);
+  });
+
   it("marks activity uncertain when a snapshot replaces pending live messages", async () => {
     const client = await importClientWithEnv();
     vi.stubGlobal("WebSocket", FakeSocket);
