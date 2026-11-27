@@ -413,6 +413,46 @@ describe("dashboard resource API", () => {
       ).json.error.code,
     ).toBe("dashboard_incomplete_card");
     expect((await patch({ expectedRevision: 0 })).status).toBe(400);
+    // Revision-only updates would bump the revision without a change.
+    expect((await patch({ expectedRevision: 1 })).status).toBe(400);
+    // Fixed operand sources are scope-checked like binding sources.
+    const calculated = (operandSiteId: string) => ({
+      ...config,
+      cards: config.cards.map((card, index) =>
+        index
+          ? card
+          : {
+              ...card,
+              slots: {
+                value: {
+                  type: {
+                    definitionId: "calculated",
+                    shape: "scalar",
+                    semanticParams: {
+                      operands: {
+                        A: { definitionId: "traffic.views" },
+                        B: {
+                          definitionId: "traffic.visitors",
+                          source: { type: "site", siteId: operandSiteId },
+                        },
+                      },
+                      formula: "A / B",
+                    },
+                  },
+                  bindings: card.slots.value?.bindings ?? [],
+                },
+              },
+            },
+      ),
+    });
+    expect(
+      (await patch({ expectedRevision: 1, config: calculated("site-b1") })).json
+        .error.code,
+    ).toBe("dashboard_source_out_of_scope");
+    expect(
+      (await patch({ expectedRevision: 1, config: calculated("site-a1") }))
+        .status,
+    ).toBe(200);
     const team = await createTeamDashboard(env, "member", "private");
     const shared = await call(env, "member", "PATCH", {
       id: team.id,

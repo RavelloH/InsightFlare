@@ -7,6 +7,7 @@ import type {
   DashboardResponse,
   UpdateDashboardInput,
 } from "@/lib/custom-dashboards/contract/resource";
+import { consumeManagementSnapshot } from "@/lib/dashboard/management-data";
 
 const BASE = "/api/private/dashboards";
 
@@ -108,10 +109,18 @@ export function dashboardListQueryOptions(
   });
 }
 
-export function dashboardDetailQueryOptions(userId: string, id: string) {
+/** deferred is the SSR snapshot; it seeds the first fetch only once. */
+export function dashboardDetailQueryOptions(
+  userId: string,
+  id: string,
+  deferred?: Promise<DashboardResponse | null> | null,
+) {
+  const queryKey = dashboardKeys.detail(userId, id);
   return queryOptions({
-    queryKey: dashboardKeys.detail(userId, id),
-    queryFn: ({ signal }) => getDashboard(id, signal),
+    queryKey,
+    queryFn: async ({ client, signal }) =>
+      (await consumeManagementSnapshot(client, queryKey, deferred)) ??
+      getDashboard(id, signal),
     staleTime: 30_000,
     retry: (count, error) =>
       !(error instanceof DashboardRequestError && error.status < 500) &&

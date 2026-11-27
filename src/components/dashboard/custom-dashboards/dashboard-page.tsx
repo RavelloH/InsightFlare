@@ -63,7 +63,10 @@ import type {
   DashboardCard,
   DashboardConfig,
 } from "@/lib/custom-dashboards/contract/config";
-import type { DashboardDetail } from "@/lib/custom-dashboards/contract/resource";
+import type {
+  DashboardDetail,
+  DashboardResponse,
+} from "@/lib/custom-dashboards/contract/resource";
 import {
   BASE_LAYOUT_COLUMNS,
   type CardSize,
@@ -791,6 +794,7 @@ function DashboardBody({
 
 export function CustomDashboardPage({
   dashboardId,
+  deferred,
   userId,
   locale,
   messages,
@@ -798,6 +802,8 @@ export function CustomDashboardPage({
   links,
 }: {
   readonly dashboardId: string;
+  /** SSR snapshot of the config; null on client navigation. */
+  readonly deferred?: Promise<DashboardResponse | null> | null;
   readonly userId: string;
   readonly locale: Locale;
   readonly messages: AppMessages;
@@ -806,7 +812,9 @@ export function CustomDashboardPage({
   readonly links: DashboardPageLinks;
 }) {
   const copy = messages.customDashboards;
-  const query = useQuery(dashboardDetailQueryOptions(userId, dashboardId));
+  const query = useQuery(
+    dashboardDetailQueryOptions(userId, dashboardId, deferred),
+  );
   const teamId = query.data?.dashboard.teamId;
   const catalogTeams = useMemo(
     () => (teamId ? teams.filter((team) => team.id === teamId) : teams),

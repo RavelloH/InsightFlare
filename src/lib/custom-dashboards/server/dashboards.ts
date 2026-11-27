@@ -1,4 +1,5 @@
 import { readBoundedBody } from "@/lib/api-v1/application/request-budget";
+import { calculatedParamsSchema } from "@/lib/custom-dashboards/calc/formula";
 import {
   DASHBOARD_CONFIG_VERSION,
   DASHBOARD_LIMITS,
@@ -224,11 +225,19 @@ function sourceKey(source: DataSource): string {
   return `sites:${[...source.siteIds].sort().join(",")}`;
 }
 
+/** Binding sources plus fixed sources pinned by calculated operands. */
 function configSources(config: DashboardConfig): DataSource[] {
   const sources: DataSource[] = [];
   for (const card of config.cards)
-    for (const slot of Object.values(card.slots))
+    for (const slot of Object.values(card.slots)) {
       for (const binding of slot.bindings) sources.push(binding.source);
+      if (slot.type?.definitionId !== "calculated") continue;
+      const params = calculatedParamsSchema.safeParse(slot.type.semanticParams);
+      if (!params.success) continue;
+      for (const operand of Object.values(params.data.operands))
+        if (operand && operand.source !== "inherit")
+          sources.push(operand.source);
+    }
   return sources;
 }
 
@@ -465,6 +474,9 @@ async function patch(
   const parsed = updateDashboardInputSchema.safeParse(body);
   if (!parsed.success) return fail(request, 400, "invalid_dashboard");
   const input = parsed.data;
+  // A revision-only request would bump the revision without any change.
+  if (Object.keys(input).length < 2)
+    return fail(request, 400, "invalid_dashboard");
   if (row.teamId === null && input.visibility === "team")
     return fail(request, 400, "invalid_dashboard");
   let configJson: string | undefined;
