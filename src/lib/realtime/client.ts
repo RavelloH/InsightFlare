@@ -1389,6 +1389,9 @@ function createEventCollection(blocks: EventBlocks): RealtimeEventCollection {
         for (const event of block) callback(event);
       }
     },
+    forEachBlock(callback) {
+      for (const block of blocks) callback(block);
+    },
   };
 }
 

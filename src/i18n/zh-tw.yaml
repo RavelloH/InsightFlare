@@ -1137,6 +1137,8 @@ realtime:
   panelModeNative: "即時活動正在自動更新。"
   panelModeFiltered: "已套用篩選，分析資料使用一般查詢。"
   panelModeSnapshot: "目前頁面使用一般查詢。"
+  panelViewsTrend: "每分鐘瀏覽量 · 最近 30 分鐘"
+  panelOpenRealtime: "開啟即時分析"
   panelConnection: "連線狀態"
   title: 即時
   subtitle: 檢視最近 30 分鐘的造訪情況

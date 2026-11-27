@@ -138,6 +138,7 @@ interface DashboardHeaderControlsProps {
   /** Concrete scope selected by the active dashboard page for Auto filters. */
   resolvedScope?: FilterScope;
   showRealtimeBadge?: boolean;
+  realtimeHref?: string;
 }
 const USE_REALTIME_MOCK = isRealtimeMockEnabled();
 function FilterTrigger({
@@ -300,6 +301,7 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
   filterAudience = "private-dashboard",
   resolvedScope,
   showRealtimeBadge: shouldShowRealtimeBadge = true,
+  realtimeHref,
 }: DashboardHeaderControlsProps) {
   const searchParams = useLiveSearchParams();
   const livePathname = usePathname() || "/";
@@ -687,6 +689,9 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
                       siteId={realtimeSiteId}
                       messages={messages}
                       mode={realtimeMode}
+                      locale={locale}
+                      realtimeHref={realtimeHref}
+                      onNavigate={() => setMobileRealtimeOpen(false)}
                     />
                   ) : null}
                 </DrawerScrollArea>
@@ -949,6 +954,9 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
                       siteId={realtimeSiteId}
                       messages={messages}
                       mode={realtimeMode}
+                      locale={locale}
+                      realtimeHref={realtimeHref}
+                      onNavigate={() => setDesktopRealtimeOpen(false)}
                     />
                   ) : null}
                 </div>

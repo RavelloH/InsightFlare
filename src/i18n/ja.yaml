@@ -1136,6 +1136,8 @@ realtime:
   panelModeNative: "リアルタイム活動を自動更新しています。"
   panelModeFiltered: "フィルターが適用されているため通常のクエリを使用します。"
   panelModeSnapshot: "このページは通常のクエリを使用します。"
+  panelViewsTrend: "分ごとの閲覧数 · 直近30分"
+  panelOpenRealtime: "リアルタイム分析を開く"
   panelConnection: "接続状態"
   title: リアルタイム
   subtitle: 直近 30 分間のトラフィックを確認します。

@@ -1940,6 +1940,11 @@ describe("realtime client", () => {
     const collected: string[] = [];
     view.forEach((e) => collected.push(e.id));
     expect(collected).toEqual(previous.events.map((e) => e.id));
+    const previousBlocks: Array<readonly (typeof previous.events)[number][]> =
+      [];
+    view.forEachBlock!((block) => previousBlocks.push(block));
+    expect(previousBlocks.flat()).toEqual(previous.events);
+    expect(previousBlocks.length).toBeGreaterThan(1);
     socket.message(
       realtimeMessage("event", {
         id: "next",
@@ -1952,6 +1957,12 @@ describe("realtime client", () => {
     const current = client.getRealtimeChannelSnapshot("site-event-view");
     expect(current.eventCollection?.length).toBe(101);
     expect(current.eventCollection?.slice(0, 1)[0].id).toBe("next");
+    const currentBlocks: typeof previousBlocks = [];
+    current.eventCollection!.forEachBlock!((block) =>
+      currentBlocks.push(block),
+    );
+    expect(currentBlocks.flat()).toEqual(current.events);
+    expect(currentBlocks.at(-1)).toBe(previousBlocks.at(-1));
     expect(view.length).toBe(100);
     expect(view.slice(0, 1)[0].id).toBe("e0");
     socket.closeFromServer();

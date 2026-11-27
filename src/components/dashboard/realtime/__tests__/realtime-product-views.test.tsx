@@ -16,7 +16,9 @@ import { TooltipProvider } from "@insightflare/ui/tooltip";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  buildPanelMinuteViews,
   RealtimeActiveBadge,
+  RealtimePanelTrend,
   resolveHeaderAnalysisMode,
   selectRealtimeHeaderState,
 } from "@/components/dashboard/shell/dashboard-header-controls/realtime-badge";
@@ -25,7 +27,11 @@ import {
   createObservedOverviewViews,
   mergeObservedOverviewViews,
 } from "@/lib/realtime/coverage";
-import type { RealtimeViewsBaseline } from "@/lib/realtime/types";
+import type {
+  RealtimeEvent,
+  RealtimeEventCollection,
+  RealtimeViewsBaseline,
+} from "@/lib/realtime/types";
 
 // happy-dom cannot cancel native animations; motion falls back to JS animations without WAAPI.
 vi.hoisted(() => {
@@ -732,6 +738,57 @@ describe("observed overview views union", () => {
 });
 
 describe("realtime product views", () => {
+  it("projects 30 calendar-minute view buckets with identical array and cached-block results", () => {
+    const now = 60 * 60000 + 500,
+      first = 31 * 60000;
+    const event = (id: string, eventAt: number, eventType = "visit") =>
+      ({ id, eventAt, eventType }) as RealtimeEvent;
+    const old = [
+      event("old", first - 1),
+      event("start", first),
+      event("custom", first + 1, "custom"),
+    ];
+    const recent = [
+      event("last", 60 * 60000),
+      event("last2", 60 * 60000 + 300, "pageview"),
+      event("next", 61 * 60000),
+    ];
+    const all = [...recent, ...old];
+    const forEach = vi.fn((callback: (event: RealtimeEvent) => void) =>
+      all.forEach(callback),
+    );
+    const collection: RealtimeEventCollection = {
+      length: all.length,
+      slice: (start, end) => all.slice(start, end),
+      find: (predicate) => all.find(predicate),
+      forEach,
+      forEachBlock: (callback) => {
+        callback(recent);
+        callback(old);
+      },
+    };
+    const firstRead = buildPanelMinuteViews(collection, now);
+    expect(firstRead).toEqual(buildPanelMinuteViews(all, now));
+    expect(firstRead).toHaveLength(30);
+    expect(firstRead[0]).toBe(1);
+    expect(firstRead[29]).toBe(2);
+    expect(firstRead.reduce((a, b) => a + b, 0)).toBe(3);
+    expect(forEach).not.toHaveBeenCalled();
+    expect(buildPanelMinuteViews(collection, now + 60000)).toEqual(
+      buildPanelMinuteViews(all, now + 60000),
+    );
+    const newRecent = [...recent, event("new", 60 * 60000 + 400)];
+    const updated = {
+      ...collection,
+      forEachBlock: (callback: (block: readonly RealtimeEvent[]) => void) => {
+        callback(newRecent);
+        callback(old);
+      },
+    };
+    expect(buildPanelMinuteViews(updated, now)[29]).toBe(3);
+    expect(buildPanelMinuteViews(collection, now)[29]).toBe(2);
+  });
+
   it("suppresses header readiness when the initial snapshot is incomplete", () => {
     const state = {
       status: "connected" as const,
@@ -855,6 +912,19 @@ describe("realtime product views", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
+  });
+
+  it("renders an accessible compact trend with 30 bars", async () => {
+    const events = [
+      { eventType: "visit", eventAt: Date.now() } as RealtimeEvent,
+    ];
+    await render(
+      <RealtimePanelTrend events={events} label="Recent views" locale="en" />,
+    );
+    const chart = container.querySelector("[data-realtime-panel-trend]");
+    expect(chart?.getAttribute("role")).toBe("img");
+    expect(chart?.getAttribute("aria-label")).toContain("Recent views");
+    expect(chart?.children).toHaveLength(30);
   });
 
   afterEach(async () => {

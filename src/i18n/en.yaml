@@ -1139,6 +1139,8 @@ realtime:
   panelModeNative: "Live activity is updating automatically."
   panelModeFiltered: "Filters are applied; analysis uses standard queries."
   panelModeSnapshot: "This page uses standard queries."
+  panelViewsTrend: "Views by minute · last 30 minutes"
+  panelOpenRealtime: "Open real-time analytics"
   panelConnection: "Connection"
   title: Real-time
   subtitle: View traffic from the last 30 minutes.

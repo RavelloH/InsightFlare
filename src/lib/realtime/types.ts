@@ -77,6 +77,8 @@ export interface RealtimeEventCollection {
   slice(start: number, end?: number): RealtimeEvent[];
   find(predicate: (event: RealtimeEvent) => boolean): RealtimeEvent | undefined;
   forEach(callback: (event: RealtimeEvent) => void): void;
+  /** Optional stable blocks for bounded, lazy projections. */
+  forEachBlock?(callback: (block: readonly RealtimeEvent[]) => void): void;
 }
 
 export interface RealtimeRetentionCoverage {
