@@ -65,12 +65,17 @@ function Probe(props: {
   enabled?: boolean;
   alternate?: boolean;
   visitProjection?: boolean;
+  publishIntervalMs?: number;
 }) {
   const state = useRealtimeChannelSelector(
     props.siteId,
     props.alternate ? selectProbeStateAlternate : selectProbeState,
     areProbeStatesEqual,
-    { enabled: props.enabled, visitProjection: props.visitProjection },
+    {
+      enabled: props.enabled,
+      visitProjection: props.visitProjection,
+      publishIntervalMs: props.publishIntervalMs,
+    },
   );
   return createElement("span", null, `${state.status}:${state.activeNow}`);
 }
@@ -82,6 +87,7 @@ function renderProbe(
     enabled?: boolean;
     alternate?: boolean;
     visitProjection?: boolean;
+    publishIntervalMs?: number;
   } = {},
 ) {
   act(() => {
@@ -209,6 +215,61 @@ describe("useRealtimeChannelSelector", () => {
     expect(releaseB).toHaveBeenCalledTimes(1);
     expect(retain).toHaveBeenCalledTimes(2);
     retain.mockReset();
+  });
+
+  it("coalesces detail snapshots without allowing parent renders to bypass the interval", () => {
+    vi.useFakeTimers();
+    try {
+      const props = { siteId: "site-a", publishIntervalMs: 500 };
+      renderProbe(root, props);
+      expect(container.textContent).toBe("connected:3");
+      let reads = 0;
+      for (let index = 1; index <= 25; index++) {
+        act(() => {
+          vi.advanceTimersByTime(80);
+          const state = channelState("connected", index + 3);
+          Object.defineProperty(state, "activeNow", {
+            get: () => {
+              reads++;
+              return index + 3;
+            },
+          });
+          publish("site-a", state);
+        });
+        if (index === 1) {
+          renderProbe(root, props);
+          expect(container.textContent).toBe("connected:3");
+          expect(reads).toBe(0);
+        }
+      }
+      expect(reads).toBe(4);
+      act(() => vi.advanceTimersByTime(500));
+      expect(container.textContent).toBe("connected:28");
+      expect(reads).toBe(5);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("publishes connection transitions immediately and cancels the pending publication on a site change", () => {
+    vi.useFakeTimers();
+    try {
+      renderProbe(root, { siteId: "site-a", publishIntervalMs: 500 });
+      act(() => publish("site-a", channelState("connected", 9)));
+      expect(container.textContent).toBe("connected:3");
+      act(() => publish("site-a", channelState("failed", 9)));
+      expect(container.textContent).toBe("failed:9");
+      expect(vi.getTimerCount()).toBe(0);
+      act(() => publish("site-a", channelState("failed", 10)));
+      renderProbe(root, { siteId: "site-b", publishIntervalMs: 500 });
+      expect(container.textContent).toBe("connected:7");
+      act(() => vi.advanceTimersByTime(1000));
+      expect(container.textContent).toBe("connected:7");
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("updates from channel snapshots for the active site only", () => {

@@ -37,7 +37,7 @@ const selectRealtimePageState = (state: RealtimeChannelState) => ({
   activeNow: state.activeNow,
   visitorsLast30m: state.visitorsLast30m,
   viewsLast30m: state.viewsLast30m,
-  events: state.events,
+  events: state.eventCollection ?? state.events,
   points: state.points,
   visits: state.visits,
 });
@@ -76,7 +76,7 @@ export function RealtimeClientPage({
     siteId,
     selectRealtimePageState,
     areRealtimePageStatesEqual,
-    { enabled: Boolean(siteId), visitProjection: true },
+    { enabled: Boolean(siteId), visitProjection: true, publishIntervalMs: 500 },
   );
   const { resolvedTheme } = useTheme();
   const searchParamsKey = searchParams.toString();

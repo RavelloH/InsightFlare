@@ -7,6 +7,7 @@ import type {
   RealtimeChannelState,
   RealtimeConnectionState,
   RealtimeEvent,
+  RealtimeEventCollection,
   RealtimeEventKind,
   RealtimeSnapshot,
   RealtimeVisit,
@@ -563,6 +564,9 @@ function createPublishedSnapshot(
     snapshotActiveNow: state.snapshotActiveNow,
     get events() {
       return (events ??= flattenEventBlocks(sourceBlocks));
+    },
+    get eventCollection() {
+      return getEventCollection(sourceBlocks);
     },
     get points() {
       return (points ??= [...sourcePoints]);
@@ -1139,6 +1143,60 @@ function sortAndPruneEvents(
 }
 const EVENT_BLOCK_MS = 10_000;
 type EventBlocks = readonly (readonly RealtimeEvent[])[];
+
+const eventCollections = new WeakMap<EventBlocks, RealtimeEventCollection>();
+function getEventCollection(blocks: EventBlocks): RealtimeEventCollection {
+  let collection = eventCollections.get(blocks);
+  if (!collection) {
+    collection = createEventCollection(blocks);
+    eventCollections.set(blocks, collection);
+  }
+  return collection;
+}
+
+/** Read a stable generation without copying its full event array. */
+function createEventCollection(blocks: EventBlocks): RealtimeEventCollection {
+  let length = 0;
+  for (const block of blocks) length += block.length;
+  const normalizeIndex = (index: number) => {
+    const integer = Math.trunc(index) || 0;
+    return integer < 0
+      ? Math.max(0, length + integer)
+      : Math.min(length, integer);
+  };
+  return {
+    length,
+    slice(start, end = length) {
+      const from = normalizeIndex(start);
+      const to = normalizeIndex(end);
+      if (to <= from) return [];
+      const result: RealtimeEvent[] = [];
+      let offset = 0;
+      for (const block of blocks) {
+        const blockEnd = offset + block.length;
+        if (blockEnd > from) {
+          const first = Math.max(0, from - offset);
+          const last = Math.min(block.length, to - offset);
+          for (let i = first; i < last; i++) result.push(block[i]);
+        }
+        if (blockEnd >= to) break;
+        offset = blockEnd;
+      }
+      return result;
+    },
+    find(predicate) {
+      for (const block of blocks) {
+        for (const event of block) if (predicate(event)) return event;
+      }
+      return undefined;
+    },
+    forEach(callback) {
+      for (const block of blocks) {
+        for (const event of block) callback(event);
+      }
+    },
+  };
+}
 
 function flattenEventBlocks(blocks: EventBlocks): RealtimeEvent[] {
   let length = 0;

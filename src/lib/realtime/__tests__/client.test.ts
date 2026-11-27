@@ -1337,6 +1337,56 @@ describe("realtime client", () => {
       activeNow: 0,
     });
   });
+  it("exposes an immutable block-backed event collection compatible with array reads", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    getRealtimeBroadcastCallbackCountMock.mockReturnValue(0);
+    releases.push(client.acquireRealtimeChannel("site-event-view"));
+    const socket = sockets[0]!;
+    socket.open();
+    const now = Date.now();
+    const events = Array.from({ length: 100 }, (_, i) => ({
+      id: "e" + i,
+      eventType: "visit",
+      eventAt: now - i * 3000,
+      visitorId: "v" + i,
+      visitId: "visit" + i,
+    }));
+    socket.message(realtimeMessage("snapshot", { activeNow: 100, events }));
+    const previous = client.getRealtimeChannelSnapshot("site-event-view");
+    const view = previous.eventCollection!;
+    expect(view.length).toBe(100);
+    expect(view).toBe(previous.eventCollection);
+    expect(view.slice(0, 24)).toEqual(previous.events.slice(0, 24));
+    expect(view.slice(13, 61)).toEqual(previous.events.slice(13, 61));
+    expect(view.slice(-5)).toEqual(previous.events.slice(-5));
+    expect(view.slice(95, 200)).toEqual(previous.events.slice(95, 200));
+    expect(view.slice(12, 5)).toEqual([]);
+    expect(view.find((e) => e.id === "e75")).toBe(previous.events[75]);
+    expect(view.find((e) => e.id === "missing")).toBeUndefined();
+    const collected: string[] = [];
+    view.forEach((e) => collected.push(e.id));
+    expect(collected).toEqual(previous.events.map((e) => e.id));
+    socket.message(
+      realtimeMessage("event", {
+        id: "next",
+        eventType: "visit",
+        eventAt: now + 1,
+        visitorId: "next",
+      }),
+    );
+    vi.advanceTimersByTime(80);
+    const current = client.getRealtimeChannelSnapshot("site-event-view");
+    expect(current.eventCollection?.length).toBe(101);
+    expect(current.eventCollection?.slice(0, 1)[0].id).toBe("next");
+    expect(view.length).toBe(100);
+    expect(view.slice(0, 1)[0].id).toBe("e0");
+    socket.closeFromServer();
+    expect(
+      client.getRealtimeChannelSnapshot("site-event-view").eventCollection,
+    ).toBe(current.eventCollection);
+  });
+
   it("moves event identities between time blocks without mutating previously published snapshots", async () => {
     const client = await importClientWithEnv();
     vi.stubGlobal("WebSocket", FakeSocket);

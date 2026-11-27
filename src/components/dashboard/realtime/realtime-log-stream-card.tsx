@@ -92,10 +92,10 @@ export const RealtimeLogStreamCard = memo(function RealtimeLogStreamCard({
       }),
     [locale, messages, timeZone, visibleEvents],
   );
-  const eventsRef = useRef(events);
+  const eventsRef = useRef(visibleEvents);
   useEffect(() => {
-    eventsRef.current = events;
-  }, [events]);
+    eventsRef.current = visibleEvents;
+  }, [visibleEvents]);
 
   useEffect(() => {
     setVisibleCount((previous) => {

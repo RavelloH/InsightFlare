@@ -10,12 +10,12 @@ import {
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { buildRealtimeTrafficTrendLabels } from "@/lib/product-ui-labels/realtime";
-import type { RealtimeEvent } from "@/lib/realtime/types";
+import type { RealtimeEventCollection } from "@/lib/realtime/types";
 interface RealtimeTrafficTrendCardProps {
   locale: Locale;
   messages: AppMessages;
   hasConnected: boolean;
-  events: RealtimeEvent[];
+  events: RealtimeEventCollection;
 }
 const TREND_WINDOW_MINUTES = 30;
 const MINUTE_MS = 60 * 1000;
@@ -24,7 +24,7 @@ function floorToMinute(timestampMs: number): number {
   return Math.floor(timestampMs / MINUTE_MS) * MINUTE_MS;
 }
 function buildRealtimeTrendData(
-  events: RealtimeEvent[],
+  events: RealtimeEventCollection,
   now: number,
 ): TrafficPairDataPoint[] {
   const rangeEnd = floorToMinute(now);
@@ -42,22 +42,22 @@ function buildRealtimeTrendData(
     () => new Set<string>(),
   );
 
-  for (const event of events) {
-    if (!VIEW_EVENT_TYPES.has(event.eventType)) continue;
+  events.forEach((event) => {
+    if (!VIEW_EVENT_TYPES.has(event.eventType)) return;
 
     const bucketTimestamp = floorToMinute(event.eventAt);
     const pointIndex = pointIndexByTimestamp.get(bucketTimestamp);
-    if (pointIndex === undefined) continue;
+    if (pointIndex === undefined) return;
 
     const point = points[pointIndex];
-    if (!point) continue;
+    if (!point) return;
 
     point.views += 1;
     const visitorId = event.visitorId.trim();
     if (visitorId) {
       bucketVisitors[pointIndex]?.add(visitorId);
     }
-  }
+  });
 
   return points.map((point, index) => ({
     ...point,

@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -19,10 +20,77 @@ import type { RealtimeChannelState } from "@/lib/realtime/types";
 interface UseRealtimeChannelOptions {
   enabled?: boolean;
   visitProjection?: boolean;
+  /** Minimum interval between detailed data publications; connection state bypasses it. */
+  publishIntervalMs?: number;
 }
 
 type RealtimeStateSelector<T> = (state: RealtimeChannelState) => T;
 type RealtimeStateEquality<T> = (left: T, right: T) => boolean;
+
+/** A per-consumer snapshot gate, not a debounce of React notifications.
+ * Keep getSnapshot stable even when a parent renders during the interval.
+ * Only retain one published snapshot; the trailing read uses the latest facts.
+ */
+function createRealtimeSnapshotView(
+  siteId: string | undefined,
+  enabled: boolean,
+  intervalMs: number,
+) {
+  const read = () =>
+    enabled ? getRealtimeChannelSnapshot(siteId) : getRealtimeChannelSnapshot();
+  let published: RealtimeChannelState | undefined;
+  let subscribed = false;
+
+  return {
+    getSnapshot: () => (subscribed && intervalMs > 0 ? published! : read()),
+    subscribe(listener: () => void) {
+      if (!enabled || !siteId) return () => {};
+      if (intervalMs <= 0) return subscribeRealtimeChannel(siteId, listener);
+      subscribed = true;
+      published = read();
+      let lastPublishedAt = Date.now();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let disposed = false;
+      const cancel = () => {
+        if (timer !== undefined) clearTimeout(timer);
+        timer = undefined;
+      };
+      const publish = () => {
+        cancel();
+        if (disposed) return;
+        const next = read();
+        if (next === published) return;
+        published = next;
+        lastPublishedAt = Date.now();
+        listener();
+      };
+      const onChange = () => {
+        if (disposed) return;
+        const next = read();
+        if (next === published) return;
+        const urgent =
+          next.status !== published!.status ||
+          next.hasConnected !== published!.hasConnected ||
+          (next.snapshotActiveNow === null) !==
+            (published!.snapshotActiveNow === null);
+        const elapsed = Date.now() - lastPublishedAt;
+        if (urgent || elapsed >= intervalMs || elapsed < 0) {
+          publish();
+        } else if (timer === undefined) {
+          timer = setTimeout(publish, intervalMs - elapsed);
+        }
+      };
+      const unsubscribe = subscribeRealtimeChannel(siteId, onChange);
+      return () => {
+        disposed = true;
+        cancel();
+        unsubscribe();
+        subscribed = false;
+        published = undefined;
+      };
+    },
+  };
+}
 
 export function useRealtimeChannelSelector<T>(
   siteId: string | undefined,
@@ -32,6 +100,11 @@ export function useRealtimeChannelSelector<T>(
 ): T {
   const enabled = options?.enabled ?? true;
   const visitProjection = options?.visitProjection ?? false;
+  const publishIntervalMs = options?.publishIntervalMs ?? 0;
+  const view = useMemo(
+    () => createRealtimeSnapshotView(siteId, enabled, publishIntervalMs),
+    [siteId, enabled, publishIntervalMs],
+  );
   const selectedRef = useRef<{
     snapshot: RealtimeChannelState | null;
     hasValue: boolean;
@@ -52,9 +125,7 @@ export function useRealtimeChannelSelector<T>(
   equalityRef.current = isEqual;
 
   const getSelectedSnapshot = useCallback(() => {
-    const snapshot = enabled
-      ? getRealtimeChannelSnapshot(siteId)
-      : getRealtimeChannelSnapshot();
+    const snapshot = view.getSnapshot();
     const previous = selectedRef.current;
     if (previous.snapshot === snapshot && previous.hasValue) {
       return previous.value as T;
@@ -72,16 +143,10 @@ export function useRealtimeChannelSelector<T>(
 
     selectedRef.current = { snapshot, hasValue: true, value: next };
     return next;
-  }, [enabled, siteId]);
-
-  const subscribe = useCallback(
-    (listener: () => void) =>
-      enabled ? subscribeRealtimeChannel(siteId, listener) : () => {},
-    [enabled, siteId],
-  );
+  }, [view]);
 
   const selected = useSyncExternalStore(
-    subscribe,
+    view.subscribe,
     getSelectedSnapshot,
     getSelectedSnapshot,
   );

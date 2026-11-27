@@ -25,6 +25,14 @@ export interface RealtimeVisitorPoint {
   country: string;
 }
 
+/** Immutable logical event sequence; arrays remain structurally compatible. */
+export interface RealtimeEventCollection {
+  readonly length: number;
+  slice(start: number, end?: number): RealtimeEvent[];
+  find(predicate: (event: RealtimeEvent) => boolean): RealtimeEvent | undefined;
+  forEach(callback: (event: RealtimeEvent) => void): void;
+}
+
 export interface RealtimeChannelState {
   status: RealtimeConnectionState;
   hasConnected: boolean;
@@ -33,6 +41,7 @@ export interface RealtimeChannelState {
   viewsLast30m: number;
   snapshotActiveNow: number | null;
   events: RealtimeEvent[];
+  eventCollection?: RealtimeEventCollection;
   points: RealtimeVisitorPoint[];
   visits: RealtimeVisit[];
 }

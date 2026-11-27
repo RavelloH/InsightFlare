@@ -12,12 +12,16 @@ import {
 } from "@/lib/i18n/code-labels";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
-import type { RealtimeEvent, RealtimeVisit } from "@/lib/realtime/types";
+import type {
+  RealtimeEvent,
+  RealtimeEventCollection,
+  RealtimeVisit,
+} from "@/lib/realtime/types";
 export interface RealtimeLogStreamCardProps {
   locale: Locale;
   messages: AppMessages;
   hasConnected: boolean;
-  events: RealtimeEvent[];
+  events: RealtimeEventCollection;
   visits: RealtimeVisit[];
   siteId?: string;
   pathname?: string;
