@@ -1,0 +1,66 @@
+import type { DashboardCard } from "@/lib/custom-dashboards/contract/config";
+import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
+import type { Locale } from "@/lib/i18n/config";
+import type { AppMessages } from "@/lib/i18n/messages";
+
+import { CardShell } from "./card-shell";
+import { DonutCard, RankingCard } from "./category-cards";
+import { MetricCard } from "./metric-card";
+import type { SourceCatalog } from "./source-catalog";
+import { TimeSeriesCard } from "./time-series-card";
+
+export interface CardRenderProps {
+  readonly card: DashboardCard;
+  readonly size: CardSize;
+  readonly locale: Locale;
+  readonly messages: AppMessages;
+  readonly showComparison: boolean;
+  readonly catalog: SourceCatalog;
+}
+
+function TextCard({ card, messages }: CardRenderProps) {
+  const body =
+    typeof card.visualization.options.text === "string"
+      ? card.visualization.options.text
+      : "";
+  return (
+    <CardShell title={card.title} status="ready" messages={messages}>
+      {/* Plain text only: never interpreted as HTML or Markdown. */}
+      <p className="h-full overflow-hidden whitespace-pre-wrap break-words px-3 pb-3 text-sm text-foreground/90">
+        {body}
+      </p>
+    </CardShell>
+  );
+}
+
+/** Picks the renderer for a card; unknown types show "unsupported". */
+export function CardRenderer(props: CardRenderProps) {
+  const { card, messages, catalog } = props;
+  switch (card.visualization.type) {
+    case "metric":
+      return <MetricCard {...props} />;
+    case "time-series":
+      return (
+        <TimeSeriesCard
+          {...props}
+          sourceName={(binding) => catalog.label(binding.source)}
+        />
+      );
+    case "ranking":
+      return <RankingCard {...props} />;
+    case "donut":
+      return <DonutCard {...props} />;
+    case "text":
+      return <TextCard {...props} />;
+    default:
+      return (
+        <CardShell
+          title={card.title || card.visualization.type}
+          status="unsupported"
+          messages={messages}
+        >
+          {null}
+        </CardShell>
+      );
+  }
+}

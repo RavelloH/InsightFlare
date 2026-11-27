@@ -22,6 +22,7 @@ export const Route = createFileRoute(
 function TeamDashboardPage() {
   const { locale, messages, teamContext } = Route.useRouteContext();
   const { dashboardId } = Route.useParams();
+  const teamBase = `/${locale}/app/${teamContext.activeTeam.slug}`;
   return (
     <CustomDashboardPage
       key={dashboardId}
@@ -29,6 +30,13 @@ function TeamDashboardPage() {
       userId={teamContext.user.id}
       locale={locale}
       messages={messages}
+      teams={[
+        { id: teamContext.activeTeam.id, name: teamContext.activeTeam.name },
+      ]}
+      links={{
+        home: teamBase,
+        dashboard: (id) => `${teamBase}/dashboards/${id}`,
+      }}
     />
   );
 }

@@ -1,6 +1,7 @@
 import {
   type CSSProperties,
   type ReactNode,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -29,9 +30,11 @@ const GAP_PX = 12;
 export function DashboardGrid({
   layout,
   renderCard,
+  onColumnsChange,
 }: {
   readonly layout: DashboardLayout;
   readonly renderCard: (placement: PlacedCard) => ReactNode;
+  readonly onColumnsChange?: (columns: LayoutColumnCount) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [columns, setColumns] =
@@ -51,6 +54,10 @@ export function DashboardGrid({
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+
+  useEffect(() => {
+    onColumnsChange?.(columns);
+  }, [columns, onColumnsChange]);
 
   const solved = useMemo(
     () => solveLayout(effectiveLayoutItems(layout, columns), columns),

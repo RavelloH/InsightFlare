@@ -98,13 +98,14 @@ export function CustomDashboardsSidebarGroup({
             ) : null}
             <SidebarMenuItem>
               <SidebarMenuButton
-                type="button"
-                aria-disabled="true"
+                asChild
+                isActive={activeDashboardId === "new"}
                 tooltip={createLabel}
-                className="aria-disabled:pointer-events-auto aria-disabled:opacity-100"
               >
-                <RiAddLine />
-                <span>{createLabel}</span>
+                <Link href={hrefFor("new")}>
+                  <RiAddLine />
+                  <span>{createLabel}</span>
+                </Link>
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>

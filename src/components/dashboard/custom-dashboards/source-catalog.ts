@@ -1,0 +1,73 @@
+import { useMemo } from "react";
+import { useQueries } from "@tanstack/react-query";
+
+import type { DataSource } from "@/lib/custom-dashboards/contract/config";
+import { fetchAdminSites } from "@/lib/dashboard-api/client/edge";
+
+export interface CatalogTeam {
+  readonly id: string;
+  readonly name: string;
+}
+
+export interface CatalogSite {
+  readonly id: string;
+  readonly name: string;
+  readonly domain: string;
+  readonly teamId: string;
+}
+
+export interface SourceCatalog {
+  readonly teams: readonly CatalogTeam[];
+  readonly sites: readonly CatalogSite[];
+  readonly loading: boolean;
+  /** Human label for a stored source; unknown ids stay visible as ids. */
+  readonly label: (source: DataSource) => string;
+}
+
+/**
+ * Sites the viewer can read, grouped by team. Personal dashboards pass every
+ * team the user belongs to; team dashboards pass only their own team. The
+ * admin sites API applies the member's site restrictions.
+ */
+export function useSourceCatalog(
+  userId: string,
+  teams: readonly CatalogTeam[],
+): SourceCatalog {
+  const results = useQueries({
+    queries: teams.map((team) => ({
+      queryKey: ["custom-dashboard", "sites", userId, team.id],
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        fetchAdminSites(team.id, { signal }),
+      staleTime: 5 * 60_000,
+    })),
+  });
+  const sites = useMemo(
+    () =>
+      results.flatMap((result, index) =>
+        (result.data ?? []).map((site) => ({
+          id: site.id,
+          name: site.name || site.domain,
+          domain: site.domain,
+          teamId: teams[index]?.id ?? "",
+        })),
+      ),
+    [results, teams],
+  );
+  const loading = results.some((result) => result.isPending);
+  return useMemo(() => {
+    const siteNames = new Map(sites.map((site) => [site.id, site.name]));
+    const teamNames = new Map(teams.map((team) => [team.id, team.name]));
+    return {
+      teams,
+      sites,
+      loading,
+      label: (source) => {
+        if (source.type === "site")
+          return siteNames.get(source.siteId) ?? source.siteId;
+        if (source.type === "team")
+          return teamNames.get(source.teamId) ?? source.teamId;
+        return source.siteIds.map((id) => siteNames.get(id) ?? id).join(" + ");
+      },
+    };
+  }, [loading, sites, teams]);
+}

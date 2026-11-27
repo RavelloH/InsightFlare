@@ -1,77 +1,682 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@insightflare/ui/alert-dialog";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
+import { Button } from "@insightflare/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@insightflare/ui/dropdown-menu";
 import { PageHeading } from "@insightflare/ui/page-heading";
+import {
+  ResponsiveDialog,
+  ResponsiveDialogBody,
+  ResponsiveDialogContent,
+  ResponsiveDialogFooter,
+  ResponsiveDialogHeader,
+  ResponsiveDialogTitle,
+} from "@insightflare/ui/responsive-dialog";
 import { Spinner } from "@insightflare/ui/spinner";
-import { useQuery } from "@tanstack/react-query";
+import {
+  RiAddLine,
+  RiArrowGoBackLine,
+  RiCheckLine,
+  RiCloseLine,
+  RiDeleteBinLine,
+  RiDraggable,
+  RiEditLine,
+  RiFileCopyLine,
+  RiMoreLine,
+  RiSettings3Line,
+} from "@remixicon/react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 
 import {
+  createDashboard,
   dashboardDetailQueryOptions,
+  dashboardKeys,
   DashboardRequestError,
+  deleteDashboard,
+  updateDashboard,
 } from "@/lib/custom-dashboards/client/api";
+import type {
+  DashboardCard,
+  DashboardConfig,
+} from "@/lib/custom-dashboards/contract/config";
 import type { DashboardDetail } from "@/lib/custom-dashboards/contract/resource";
+import {
+  BASE_LAYOUT_COLUMNS,
+  type CardSize,
+  type LayoutColumnCount,
+} from "@/lib/custom-dashboards/contract/sizes";
+import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
+import {
+  addCard,
+  duplicateCard,
+  moveCard,
+  removeCard,
+  resetLayoutOverride,
+  setCardSize,
+  updateCard,
+} from "@/lib/custom-dashboards/editor/draft";
+import {
+  effectiveLayoutItems,
+  isAutomaticLayout,
+} from "@/lib/custom-dashboards/layout/solver";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
+import { navigateWithTransition } from "@/lib/page-transition";
+import { useRouter, useSearchParams } from "@/lib/router";
+import { cn } from "@/lib/utils";
 
-import { CardShell } from "./card-shell";
+import { CardEditorDialog } from "./card-editor-dialog";
+import { CardRenderer } from "./card-renderer";
 import { DashboardGrid } from "./dashboard-grid";
-import { MetricCard } from "./metric-card";
+import {
+  DashboardSettingsFields,
+  type DashboardSettingsForm,
+} from "./settings-fields";
+import {
+  type CatalogTeam,
+  type SourceCatalog,
+  useSourceCatalog,
+} from "./source-catalog";
+
+export interface DashboardPageLinks {
+  /** Where to go after deleting (workspace or team home). */
+  readonly home: string;
+  readonly dashboard: (id: string) => string;
+}
+
+function errorToast(messages: AppMessages, error: unknown) {
+  const copy = messages.customDashboards.toasts;
+  if (error instanceof DashboardRequestError) {
+    if (error.code === "dashboard_source_out_of_scope")
+      return toast.error(copy.outOfScope);
+    if (error.code === "dashboard_incomplete_card")
+      return toast.error(copy.incomplete);
+  }
+  return toast.error(copy.saveFailed);
+}
+
+function EditableCard({
+  card,
+  size,
+  columns,
+  config,
+  messages,
+  onChange,
+  onEdit,
+  onDragStart,
+  onDrop,
+  children,
+}: {
+  readonly card: DashboardCard;
+  readonly size: CardSize;
+  readonly columns: LayoutColumnCount;
+  readonly config: DashboardConfig;
+  readonly messages: AppMessages;
+  readonly onChange: (config: DashboardConfig) => void;
+  readonly onEdit: () => void;
+  readonly onDragStart: () => void;
+  readonly onDrop: () => void;
+  readonly children: React.ReactNode;
+}) {
+  const copy = messages.customDashboards;
+  const order = effectiveLayoutItems(config.layout, columns).map(
+    (item) => item.cardId,
+  );
+  const index = order.indexOf(card.id);
+  const [over, setOver] = useState(false);
+  return (
+    <div
+      className={cn(
+        "group/card relative h-full outline-offset-2",
+        over && "outline-2 outline-dashed outline-primary",
+      )}
+      draggable
+      onDragStart={(event) => {
+        event.dataTransfer.effectAllowed = "move";
+        onDragStart();
+      }}
+      onDragOver={(event) => {
+        event.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(event) => {
+        event.preventDefault();
+        setOver(false);
+        onDrop();
+      }}
+    >
+      {/* Arranging never reloads data: the card body is inert while editing. */}
+      <div className="pointer-events-none h-full select-none">{children}</div>
+      <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5 bg-background/90 shadow-xs">
+        <span
+          className="flex size-6 cursor-grab items-center justify-center text-muted-foreground"
+          aria-hidden
+        >
+          <RiDraggable className="size-3.5" />
+        </span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label={copy.cardActions.edit}
+          onClick={onEdit}
+        >
+          <RiEditLine />
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={copy.actions.more}
+            >
+              <RiMoreLine />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                {copy.cardActions.size}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                {VISUALIZATIONS[card.visualization.type].sizes.map((item) => (
+                  <DropdownMenuItem
+                    key={item}
+                    onSelect={() =>
+                      onChange(setCardSize(config, card.id, item, columns))
+                    }
+                  >
+                    {item === size ? (
+                      <RiCheckLine />
+                    ) : (
+                      <span className="size-4" />
+                    )}
+                    {(copy.sizes as Record<string, string>)[item]}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuItem
+              disabled={index <= 0}
+              onSelect={() =>
+                onChange(moveCard(config, card.id, index - 1, columns))
+              }
+            >
+              {copy.cardActions.moveEarlier}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={index < 0 || index >= order.length - 1}
+              onSelect={() =>
+                onChange(moveCard(config, card.id, index + 1, columns))
+              }
+            >
+              {copy.cardActions.moveLater}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() => onChange(duplicateCard(config, card.id))}
+            >
+              <RiFileCopyLine />
+              {copy.cardActions.duplicate}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              variant="destructive"
+              onSelect={() => onChange(removeCard(config, card.id))}
+            >
+              <RiDeleteBinLine />
+              {copy.cardActions.remove}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </div>
+  );
+}
 
 function DashboardBody({
   dashboard,
+  userId,
   locale,
   messages,
+  catalog,
+  links,
 }: {
   readonly dashboard: DashboardDetail;
+  readonly userId: string;
   readonly locale: Locale;
   readonly messages: AppMessages;
+  readonly catalog: SourceCatalog;
+  readonly links: DashboardPageLinks;
 }) {
   const copy = messages.customDashboards;
-  const cards = new Map(dashboard.config.cards.map((card) => [card.id, card]));
-  const showComparison = dashboard.config.defaults.comparison.mode !== "off";
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const queryClient = useQueryClient();
+  const [draft, setDraft] = useState<DashboardConfig | null>(() =>
+    dashboard.canEdit && searchParams.get("edit") === "1"
+      ? dashboard.config
+      : null,
+  );
+  const [columns, setColumns] =
+    useState<LayoutColumnCount>(BASE_LAYOUT_COLUMNS);
+  const [editorTarget, setEditorTarget] = useState<{
+    card?: DashboardCard;
+    size?: CardSize;
+  } | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settings, setSettings] = useState<DashboardSettingsForm>({
+    name: dashboard.name,
+    description: dashboard.description,
+    visibility: dashboard.visibility,
+  });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [dragging, setDragging] = useState<string | null>(null);
+
+  const editing = draft !== null;
+  const config = draft ?? dashboard.config;
+  const dirty = editing && draft !== dashboard.config;
+  const cards = useMemo(
+    () => new Map(config.cards.map((card) => [card.id, card])),
+    [config.cards],
+  );
+  const showComparison = config.defaults.comparison.mode !== "off";
+
+  // ?edit=1 only opens the editor once (after creation); drop it so a reload
+  // or a shared link shows the saved dashboard.
+  useEffect(() => {
+    if (searchParams.get("edit") === "1")
+      router.replace(links.dashboard(dashboard.id), { scroll: false });
+  }, [dashboard.id, links, router, searchParams]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  const store = useCallback(
+    (next: DashboardDetail) => {
+      queryClient.setQueryData(dashboardKeys.detail(userId, next.id), {
+        dashboard: next,
+      });
+      void queryClient.invalidateQueries({
+        queryKey: [...dashboardKeys.all(userId), "list"],
+      });
+    },
+    [queryClient, userId],
+  );
+  const onConflict = useCallback(() => {
+    // Keep the draft: the user decides whether to reload and lose it.
+    toast.error(copy.toasts.conflict, {
+      action: {
+        label: copy.toasts.reload,
+        onClick: () => {
+          setDraft(null);
+          void queryClient.invalidateQueries({
+            queryKey: dashboardKeys.detail(userId, dashboard.id),
+          });
+        },
+      },
+    });
+  }, [copy.toasts, dashboard.id, queryClient, userId]);
+
+  const save = useMutation({
+    mutationFn: (input: Parameters<typeof updateDashboard>[1]) =>
+      updateDashboard(dashboard.id, input),
+    onSuccess: ({ dashboard: next }) => {
+      store(next);
+      toast.success(copy.toasts.saved);
+    },
+    onError: (error) =>
+      error instanceof DashboardRequestError &&
+      error.code === "dashboard_revision_conflict"
+        ? onConflict()
+        : errorToast(messages, error),
+  });
+  const remove = useMutation({
+    mutationFn: () => deleteDashboard(dashboard.id),
+    onSuccess: () => {
+      queryClient.removeQueries({
+        queryKey: dashboardKeys.detail(userId, dashboard.id),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: [...dashboardKeys.all(userId), "list"],
+      });
+      toast.success(copy.toasts.deleted);
+      navigateWithTransition(router, links.home);
+    },
+    onError: (error) => errorToast(messages, error),
+  });
+  const duplicate = useMutation({
+    mutationFn: () =>
+      createDashboard({
+        teamId: dashboard.teamId,
+        name: formatI18nTemplate(copy.copySuffix, {
+          name: dashboard.name,
+        }).slice(0, 120),
+        description: dashboard.description,
+        icon: dashboard.icon,
+        visibility: "private",
+        config: dashboard.config,
+      }),
+    onSuccess: ({ dashboard: next }) => {
+      store(next);
+      toast.success(copy.toasts.duplicated);
+      navigateWithTransition(router, links.dashboard(next.id));
+    },
+    onError: (error) => errorToast(messages, error),
+  });
+
   const meta = [
-    dashboard.visibility === "team" ? copy.shared : null,
+    dashboard.description,
+    dashboard.visibility === "team" ? copy.shared : "",
     dashboard.isOwner
-      ? null
+      ? ""
       : formatI18nTemplate(copy.owner, { name: dashboard.ownerName }),
   ].filter(Boolean);
+  const automatic = isAutomaticLayout(config.layout, columns);
+
+  const viewActions = (
+    <>
+      {dashboard.canEdit ? (
+        <Button type="button" onClick={() => setDraft(dashboard.config)}>
+          <RiEditLine data-icon="inline-start" />
+          {copy.actions.edit}
+        </Button>
+      ) : null}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            aria-label={copy.actions.more}
+          >
+            <RiMoreLine />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {dashboard.canEdit ? (
+            <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
+              <RiSettings3Line />
+              {copy.actions.settings}
+            </DropdownMenuItem>
+          ) : null}
+          <DropdownMenuItem
+            disabled={duplicate.isPending}
+            onSelect={() => duplicate.mutate()}
+          >
+            <RiFileCopyLine />
+            {copy.actions.duplicate}
+          </DropdownMenuItem>
+          {dashboard.canDelete ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                variant="destructive"
+                onSelect={() => setDeleteOpen(true)}
+              >
+                <RiDeleteBinLine />
+                {copy.actions.delete}
+              </DropdownMenuItem>
+            </>
+          ) : null}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
+  );
+  const editActions = (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        onClick={() => setEditorTarget({})}
+      >
+        <RiAddLine data-icon="inline-start" />
+        {copy.actions.addCard}
+      </Button>
+      <Button
+        type="button"
+        variant="outline"
+        disabled={save.isPending}
+        onClick={() => {
+          if (dirty && !window.confirm(copy.unsavedChanges)) return;
+          setDraft(null);
+        }}
+      >
+        <RiCloseLine data-icon="inline-start" />
+        {copy.actions.cancel}
+      </Button>
+      <Button
+        type="button"
+        disabled={save.isPending}
+        onClick={() => {
+          if (!draft) return;
+          if (!dirty) {
+            setDraft(null);
+            return;
+          }
+          save.mutate(
+            { expectedRevision: dashboard.revision, config: draft },
+            { onSuccess: () => setDraft(null) },
+          );
+        }}
+      >
+        {save.isPending ? (
+          <Spinner data-icon="inline-start" />
+        ) : (
+          <RiCheckLine data-icon="inline-start" />
+        )}
+        {save.isPending ? copy.actions.saving : copy.actions.save}
+      </Button>
+    </>
+  );
+
   return (
     <div className="space-y-4">
       <PageHeading
         title={dashboard.name}
-        subtitle={[dashboard.description, ...meta].filter(Boolean).join(" · ")}
+        subtitle={meta.join(" · ")}
+        actions={editing ? editActions : viewActions}
       />
-      {dashboard.config.cards.length === 0 ? (
+      {editing ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
+          <span>
+            {formatI18nTemplate(copy.editing, {
+              columns,
+              mode: automatic ? copy.layoutAuto : copy.layoutCustom,
+            })}
+            {" · "}
+            {copy.editingHint}
+          </span>
+          {!automatic ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() =>
+                setDraft((current) =>
+                  current ? resetLayoutOverride(current, columns) : current,
+                )
+              }
+            >
+              <RiArrowGoBackLine data-icon="inline-start" />
+              {copy.actions.resetLayout}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {config.cards.length === 0 ? (
         <p className="border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">
           {copy.empty}
         </p>
       ) : (
         <DashboardGrid
-          layout={dashboard.config.layout}
+          layout={config.layout}
+          onColumnsChange={setColumns}
           renderCard={(placement) => {
             const card = cards.get(placement.cardId);
             if (!card) return null;
-            if (card.visualization.type === "metric")
-              return (
-                <MetricCard
-                  card={card}
-                  size={placement.size}
-                  locale={locale}
-                  messages={messages}
-                  showComparison={showComparison}
-                />
-              );
-            return (
-              <CardShell
-                title={card.title || card.visualization.type}
-                status="unsupported"
+            const body = (
+              <CardRenderer
+                card={card}
+                size={placement.size}
+                locale={locale}
                 messages={messages}
+                showComparison={showComparison}
+                catalog={catalog}
+              />
+            );
+            if (!draft) return body;
+            return (
+              <EditableCard
+                card={card}
+                size={placement.size}
+                columns={columns}
+                config={draft}
+                messages={messages}
+                onChange={setDraft}
+                onEdit={() => setEditorTarget({ card, size: placement.size })}
+                onDragStart={() => setDragging(card.id)}
+                onDrop={() => {
+                  if (!dragging || dragging === card.id) return;
+                  const order = effectiveLayoutItems(draft.layout, columns).map(
+                    (item) => item.cardId,
+                  );
+                  setDraft(
+                    moveCard(draft, dragging, order.indexOf(card.id), columns),
+                  );
+                  setDragging(null);
+                }}
               >
-                {null}
-              </CardShell>
+                {body}
+              </EditableCard>
             );
           }}
         />
       )}
+
+      {editorTarget ? (
+        <CardEditorDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setEditorTarget(null);
+          }}
+          card={editorTarget.card}
+          size={editorTarget.size}
+          catalog={catalog}
+          locale={locale}
+          messages={messages}
+          onSubmit={(card, size) => {
+            setDraft((current) => {
+              const base = current ?? dashboard.config;
+              if (!editorTarget.card) return addCard(base, card, size);
+              const updated = updateCard(base, card);
+              return size === editorTarget.size
+                ? updated
+                : setCardSize(updated, card.id, size, columns);
+            });
+            setEditorTarget(null);
+          }}
+        />
+      ) : null}
+
+      <ResponsiveDialog open={settingsOpen} onOpenChange={setSettingsOpen}>
+        <ResponsiveDialogContent desktopClassName="max-w-md">
+          <ResponsiveDialogHeader>
+            <ResponsiveDialogTitle icon={RiSettings3Line}>
+              {copy.settings.title}
+            </ResponsiveDialogTitle>
+          </ResponsiveDialogHeader>
+          <ResponsiveDialogBody>
+            <DashboardSettingsFields
+              form={settings}
+              onChange={setSettings}
+              canShare={dashboard.teamId !== null}
+              messages={messages}
+            />
+          </ResponsiveDialogBody>
+          <ResponsiveDialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setSettingsOpen(false)}
+            >
+              {copy.actions.cancel}
+            </Button>
+            <Button
+              type="button"
+              disabled={save.isPending || !settings.name.trim()}
+              onClick={() =>
+                save.mutate(
+                  {
+                    expectedRevision: dashboard.revision,
+                    name: settings.name.trim(),
+                    description: settings.description,
+                    ...(dashboard.teamId !== null
+                      ? { visibility: settings.visibility }
+                      : {}),
+                  },
+                  { onSuccess: () => setSettingsOpen(false) },
+                )
+              }
+            >
+              {copy.settings.save}
+            </Button>
+          </ResponsiveDialogFooter>
+        </ResponsiveDialogContent>
+      </ResponsiveDialog>
+
+      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <AlertDialogContent size="sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle icon={RiDeleteBinLine}>
+              {copy.deleteDialog.title}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {dashboard.visibility === "team"
+                ? copy.deleteDialog.sharedDescription
+                : copy.deleteDialog.description}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={remove.isPending}>
+              {copy.actions.cancel}
+            </AlertDialogCancel>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={remove.isPending}
+              onClick={() => remove.mutate()}
+            >
+              {remove.isPending ? <Spinner /> : <RiDeleteBinLine />}
+              {copy.deleteDialog.confirm}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
@@ -81,14 +686,25 @@ export function CustomDashboardPage({
   userId,
   locale,
   messages,
+  teams,
+  links,
 }: {
   readonly dashboardId: string;
   readonly userId: string;
   readonly locale: Locale;
   readonly messages: AppMessages;
+  /** Teams whose sites this dashboard may read (one team for team scope). */
+  readonly teams: readonly CatalogTeam[];
+  readonly links: DashboardPageLinks;
 }) {
   const copy = messages.customDashboards;
   const query = useQuery(dashboardDetailQueryOptions(userId, dashboardId));
+  const teamId = query.data?.dashboard.teamId;
+  const catalogTeams = useMemo(
+    () => (teamId ? teams.filter((team) => team.id === teamId) : teams),
+    [teamId, teams],
+  );
+  const catalog = useSourceCatalog(userId, catalogTeams);
   const state = query.data
     ? "ready"
     : query.isError
@@ -101,9 +717,13 @@ export function CustomDashboardPage({
     <AutoTransition transitionKey={state} type="fade" duration={0.18}>
       {state === "ready" && query.data ? (
         <DashboardBody
+          key={`${query.data.dashboard.id}:${query.data.dashboard.revision}`}
           dashboard={query.data.dashboard}
+          userId={userId}
           locale={locale}
           messages={messages}
+          catalog={catalog}
+          links={links}
         />
       ) : state === "loading" ? (
         <div className="flex min-h-64 items-center justify-center">

@@ -24,6 +24,7 @@ function PersonalDashboardPage() {
   const { locale, messages, dashboardRoot } = Route.useRouteContext();
   const { dashboardId } = Route.useParams();
   if (!dashboardRoot) throw notFound();
+  const appRoot = `/${locale}/app`;
   return (
     <CustomDashboardPage
       key={dashboardId}
@@ -31,6 +32,14 @@ function PersonalDashboardPage() {
       userId={dashboardRoot.user.id}
       locale={locale}
       messages={messages}
+      teams={dashboardRoot.teams.map((team) => ({
+        id: team.id,
+        name: team.name,
+      }))}
+      links={{
+        home: appRoot,
+        dashboard: (id) => `${appRoot}/dashboards/${id}`,
+      }}
     />
   );
 }

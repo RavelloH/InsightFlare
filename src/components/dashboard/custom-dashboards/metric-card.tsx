@@ -3,9 +3,8 @@ import { MetricAreaChart } from "@insightflare/product-ui/charts";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Spinner } from "@insightflare/ui/spinner";
 import { RiArrowDownLine, RiArrowUpLine } from "@remixicon/react";
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
-import { useDashboardQuery } from "@/components/dashboard/shell/dashboard-query-provider";
 import type { DashboardCard } from "@/lib/custom-dashboards/contract/config";
 import {
   changeTone,
@@ -14,77 +13,20 @@ import {
   relativeChange,
 } from "@/lib/custom-dashboards/contract/definitions";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
-import { effectiveBindingFilters } from "@/lib/custom-dashboards/query/effective-filters";
 import {
   isTrafficDefinition,
   projectTraffic,
 } from "@/lib/custom-dashboards/query/traffic";
-import { fetchOverview } from "@/lib/dashboard/client/data";
-import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
-import {
-  durationFormat,
-  intlLocale,
-  numberFormat,
-  percentFormatWithOneDecimal,
-} from "@/lib/dashboard/format";
-import type { TimeWindow } from "@/lib/dashboard/query-state";
-import type { FilterDocument } from "@/lib/filter-contract";
+import { FILTER_DOCUMENT_VERSION } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { cn } from "@/lib/utils";
 
+import { siteOverviewQueryOptions, useBindingContext } from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
+import { definitionLabel, formatDefinitionValue } from "./format";
 
 const AREA_COLOR = "var(--color-chart-1)";
-const COMPARISON_COLOR = "var(--color-chart-secondary-1)";
-
-function siteOverviewQueryOptions(
-  siteId: string,
-  window: TimeWindow,
-  filters: FilterDocument,
-  enabled: boolean,
-) {
-  return queryOptions({
-    // Shared by every traffic card on the same source, window and filter.
-    queryKey: [
-      "custom-dashboard",
-      "site-overview",
-      siteId,
-      window.from,
-      window.to,
-      window.interval,
-      window.timeZone,
-      filterQueryKey(filters),
-    ],
-    queryFn: ({ signal }) =>
-      fetchOverview(siteId, window, filters, {
-        includeChange: true,
-        includeDetail: true,
-        signal,
-      }),
-    enabled,
-    staleTime: 60_000,
-  });
-}
-
-export function formatDefinitionValue(
-  locale: Locale,
-  definition: DataDefinition | undefined,
-  value: number,
-): string {
-  switch (definition?.unit) {
-    case "ratio":
-      return percentFormatWithOneDecimal(locale, value);
-    case "duration-ms":
-      return durationFormat(locale, value);
-    case "decimal":
-      return new Intl.NumberFormat(intlLocale(locale), {
-        maximumFractionDigits: 2,
-      }).format(value);
-    default:
-      return numberFormat(locale, Math.round(value));
-  }
-}
 
 function ChangeBadge({
   change,
@@ -132,21 +74,18 @@ export function MetricCard({
   const binding = slot?.bindings[0];
   const definitionId = slot?.type?.definitionId ?? "";
   const definition = dataDefinition(definitionId);
-  const { window, filters, scopePreference, queryReady } = useDashboardQuery();
-  const effective = binding
-    ? effectiveBindingFilters(filters, scopePreference, binding.context)
-    : null;
-  const siteId =
-    binding?.source.type === "site" ? binding.source.siteId : undefined;
+  const context = useBindingContext(binding)();
   const supported = Boolean(
-    siteId && definition && isTrafficDefinition(definitionId),
+    context.siteId && definition && isTrafficDefinition(definitionId),
   );
   const query = useQuery(
     siteOverviewQueryOptions(
-      siteId ?? "",
-      window,
-      effective?.ok ? effective.filters : filters,
-      queryReady && supported && effective?.ok === true,
+      context.siteId ?? "",
+      context.window,
+      context.effective.ok
+        ? context.effective.filters
+        : { version: FILTER_DOCUMENT_VERSION, root: null },
+      context.queryReady && supported && context.effective.ok,
     ),
   );
   const series = useMemo(
@@ -156,19 +95,16 @@ export function MetricCard({
 
   const label =
     card.title ||
-    (copy.definitions as Record<string, string>)[definitionId] ||
-    definitionId;
+    definitionLabel(copy.definitions as Record<string, string>, definitionId);
   const status: CardStatus = !supported
     ? "unsupported"
-    : effective && !effective.ok
+    : !context.effective.ok || query.isError
       ? "error"
-      : query.isError
-        ? "error"
-        : query.isPending
-          ? "loading"
-          : series?.value === null || series === null
-            ? "empty"
-            : "ready";
+      : query.isPending
+        ? "loading"
+        : series === null || series.value === null
+          ? "empty"
+          : "ready";
   const trend = (card.visualization.options.trend as string) ?? "area";
   const showArea = trend === "area" && status === "ready";
   const showSparkline = trend === "sparkline" && status === "ready";
@@ -219,20 +155,19 @@ export function MetricCard({
           className={cn(
             "min-h-0",
             showArea && "mt-2 flex-1",
-            showSparkline && "mt-auto h-10 pb-2",
+            showSparkline && "mt-auto h-12 pb-2",
           )}
         >
           {(showArea || showSparkline) && series ? (
             <MetricAreaChart
               points={series.points}
               color={AREA_COLOR}
-              comparisonColor={COMPARISON_COLOR}
               locale={locale}
-              timeZone={window.timeZone}
-              interval={window.interval}
+              timeZone={context.window.timeZone}
+              interval={context.window.interval}
               label={label}
               formatValue={formatValue}
-              animationKey={`${card.id}:${window.from}:${window.to}`}
+              animationKey={`${card.id}:${context.window.from}:${context.window.to}`}
             />
           ) : null}
         </div>

@@ -33,6 +33,7 @@ import { Route as LocaleAppTeamSlugPublicLinksRouteImport } from './routes/$loca
 import { Route as LocaleAppTeamSlugSettingsRouteImport } from './routes/$locale.app.$teamSlug.settings'
 import { Route as LocaleAppTeamSlugWidgetsRouteImport } from './routes/$locale.app.$teamSlug.widgets'
 import { Route as LocaleAppDashboardsDashboardIdRouteImport } from './routes/$locale.app.dashboards.$dashboardId'
+import { Route as LocaleAppDashboardsNewRouteImport } from './routes/$locale.app.dashboards.new'
 import { Route as LocaleAppManageRequestObservationRouteImport } from './routes/$locale.app.manage.request-observation'
 import { Route as LocaleAppManageScheduledTasksRouteImport } from './routes/$locale.app.manage.scheduled-tasks'
 import { Route as LocaleAppManageSystemPerformanceRouteImport } from './routes/$locale.app.manage.system-performance'
@@ -67,6 +68,7 @@ import { Route as LocaleAppTeamSlugSiteSlugSettingsRouteImport } from './routes/
 import { Route as LocaleAppTeamSlugSiteSlugVisitorsRouteImport } from './routes/$locale.app.$teamSlug.$siteSlug.visitors'
 import { Route as LocaleAppTeamSlugAccountNotificationsRouteImport } from './routes/$locale.app.$teamSlug.account.notifications'
 import { Route as LocaleAppTeamSlugDashboardsDashboardIdRouteImport } from './routes/$locale.app.$teamSlug.dashboards.$dashboardId'
+import { Route as LocaleAppTeamSlugDashboardsNewRouteImport } from './routes/$locale.app.$teamSlug.dashboards.new'
 import { Route as LocaleAppTeamSlugManageSitesRouteImport } from './routes/$locale.app.$teamSlug.manage.sites'
 import { Route as LocaleAppTeamSlugNotificationsEmailPreviewRouteImport } from './routes/$locale.app.$teamSlug.notifications_.email-preview'
 import { Route as LocaleAppTeamSlugSiteSlugEventsDetailRouteImport } from './routes/$locale.app.$teamSlug.$siteSlug.events_.detail'
@@ -202,6 +204,11 @@ const LocaleAppDashboardsDashboardIdRoute =
     path: '/dashboards/$dashboardId',
     getParentRoute: () => LocaleAppRoute,
   } as any)
+const LocaleAppDashboardsNewRoute = LocaleAppDashboardsNewRouteImport.update({
+  id: '/dashboards/new',
+  path: '/dashboards/new',
+  getParentRoute: () => LocaleAppRoute,
+} as any)
 const LocaleAppManageRequestObservationRoute =
   LocaleAppManageRequestObservationRouteImport.update({
     id: '/manage/request-observation',
@@ -399,6 +406,12 @@ const LocaleAppTeamSlugDashboardsDashboardIdRoute =
     path: '/dashboards/$dashboardId',
     getParentRoute: () => LocaleAppTeamSlugRoute,
   } as any)
+const LocaleAppTeamSlugDashboardsNewRoute =
+  LocaleAppTeamSlugDashboardsNewRouteImport.update({
+    id: '/dashboards/new',
+    path: '/dashboards/new',
+    getParentRoute: () => LocaleAppTeamSlugRoute,
+  } as any)
 const LocaleAppTeamSlugManageSitesRoute =
   LocaleAppTeamSlugManageSitesRouteImport.update({
     id: '/manage/sites',
@@ -454,6 +467,7 @@ export interface FileRoutesByFullPath {
   '/$locale/app/$teamSlug/settings': typeof LocaleAppTeamSlugSettingsRoute
   '/$locale/app/$teamSlug/widgets': typeof LocaleAppTeamSlugWidgetsRoute
   '/$locale/app/dashboards/$dashboardId': typeof LocaleAppDashboardsDashboardIdRoute
+  '/$locale/app/dashboards/new': typeof LocaleAppDashboardsNewRoute
   '/$locale/app/manage/request-observation': typeof LocaleAppManageRequestObservationRoute
   '/$locale/app/manage/scheduled-tasks': typeof LocaleAppManageScheduledTasksRoute
   '/$locale/app/manage/system-performance': typeof LocaleAppManageSystemPerformanceRoute
@@ -488,6 +502,7 @@ export interface FileRoutesByFullPath {
   '/$locale/app/$teamSlug/$siteSlug/visitors': typeof LocaleAppTeamSlugSiteSlugVisitorsRoute
   '/$locale/app/$teamSlug/account/notifications': typeof LocaleAppTeamSlugAccountNotificationsRoute
   '/$locale/app/$teamSlug/dashboards/$dashboardId': typeof LocaleAppTeamSlugDashboardsDashboardIdRoute
+  '/$locale/app/$teamSlug/dashboards/new': typeof LocaleAppTeamSlugDashboardsNewRoute
   '/$locale/app/$teamSlug/manage/sites': typeof LocaleAppTeamSlugManageSitesRoute
   '/$locale/app/$teamSlug/notifications/email-preview': typeof LocaleAppTeamSlugNotificationsEmailPreviewRoute
   '/$locale/app/$teamSlug/$siteSlug/': typeof LocaleAppTeamSlugSiteSlugIndexRoute
@@ -514,6 +529,7 @@ export interface FileRoutesByTo {
   '/$locale/app/$teamSlug/settings': typeof LocaleAppTeamSlugSettingsRoute
   '/$locale/app/$teamSlug/widgets': typeof LocaleAppTeamSlugWidgetsRoute
   '/$locale/app/dashboards/$dashboardId': typeof LocaleAppDashboardsDashboardIdRoute
+  '/$locale/app/dashboards/new': typeof LocaleAppDashboardsNewRoute
   '/$locale/app/manage/request-observation': typeof LocaleAppManageRequestObservationRoute
   '/$locale/app/manage/scheduled-tasks': typeof LocaleAppManageScheduledTasksRoute
   '/$locale/app/manage/system-performance': typeof LocaleAppManageSystemPerformanceRoute
@@ -548,6 +564,7 @@ export interface FileRoutesByTo {
   '/$locale/app/$teamSlug/$siteSlug/visitors': typeof LocaleAppTeamSlugSiteSlugVisitorsRoute
   '/$locale/app/$teamSlug/account/notifications': typeof LocaleAppTeamSlugAccountNotificationsRoute
   '/$locale/app/$teamSlug/dashboards/$dashboardId': typeof LocaleAppTeamSlugDashboardsDashboardIdRoute
+  '/$locale/app/$teamSlug/dashboards/new': typeof LocaleAppTeamSlugDashboardsNewRoute
   '/$locale/app/$teamSlug/manage/sites': typeof LocaleAppTeamSlugManageSitesRoute
   '/$locale/app/$teamSlug/notifications/email-preview': typeof LocaleAppTeamSlugNotificationsEmailPreviewRoute
   '/$locale/app/$teamSlug/$siteSlug': typeof LocaleAppTeamSlugSiteSlugIndexRoute
@@ -580,6 +597,7 @@ export interface FileRoutesById {
   '/$locale/app/$teamSlug/settings': typeof LocaleAppTeamSlugSettingsRoute
   '/$locale/app/$teamSlug/widgets': typeof LocaleAppTeamSlugWidgetsRoute
   '/$locale/app/dashboards/$dashboardId': typeof LocaleAppDashboardsDashboardIdRoute
+  '/$locale/app/dashboards/new': typeof LocaleAppDashboardsNewRoute
   '/$locale/app/manage/request-observation': typeof LocaleAppManageRequestObservationRoute
   '/$locale/app/manage/scheduled-tasks': typeof LocaleAppManageScheduledTasksRoute
   '/$locale/app/manage/system-performance': typeof LocaleAppManageSystemPerformanceRoute
@@ -614,6 +632,7 @@ export interface FileRoutesById {
   '/$locale/app/$teamSlug/$siteSlug/visitors': typeof LocaleAppTeamSlugSiteSlugVisitorsRoute
   '/$locale/app/$teamSlug/account/notifications': typeof LocaleAppTeamSlugAccountNotificationsRoute
   '/$locale/app/$teamSlug/dashboards/$dashboardId': typeof LocaleAppTeamSlugDashboardsDashboardIdRoute
+  '/$locale/app/$teamSlug/dashboards/new': typeof LocaleAppTeamSlugDashboardsNewRoute
   '/$locale/app/$teamSlug/manage/sites': typeof LocaleAppTeamSlugManageSitesRoute
   '/$locale/app/$teamSlug/notifications_/email-preview': typeof LocaleAppTeamSlugNotificationsEmailPreviewRoute
   '/$locale/app/$teamSlug/$siteSlug/': typeof LocaleAppTeamSlugSiteSlugIndexRoute
@@ -647,6 +666,7 @@ export interface FileRouteTypes {
     | '/$locale/app/$teamSlug/settings'
     | '/$locale/app/$teamSlug/widgets'
     | '/$locale/app/dashboards/$dashboardId'
+    | '/$locale/app/dashboards/new'
     | '/$locale/app/manage/request-observation'
     | '/$locale/app/manage/scheduled-tasks'
     | '/$locale/app/manage/system-performance'
@@ -681,6 +701,7 @@ export interface FileRouteTypes {
     | '/$locale/app/$teamSlug/$siteSlug/visitors'
     | '/$locale/app/$teamSlug/account/notifications'
     | '/$locale/app/$teamSlug/dashboards/$dashboardId'
+    | '/$locale/app/$teamSlug/dashboards/new'
     | '/$locale/app/$teamSlug/manage/sites'
     | '/$locale/app/$teamSlug/notifications/email-preview'
     | '/$locale/app/$teamSlug/$siteSlug/'
@@ -707,6 +728,7 @@ export interface FileRouteTypes {
     | '/$locale/app/$teamSlug/settings'
     | '/$locale/app/$teamSlug/widgets'
     | '/$locale/app/dashboards/$dashboardId'
+    | '/$locale/app/dashboards/new'
     | '/$locale/app/manage/request-observation'
     | '/$locale/app/manage/scheduled-tasks'
     | '/$locale/app/manage/system-performance'
@@ -741,6 +763,7 @@ export interface FileRouteTypes {
     | '/$locale/app/$teamSlug/$siteSlug/visitors'
     | '/$locale/app/$teamSlug/account/notifications'
     | '/$locale/app/$teamSlug/dashboards/$dashboardId'
+    | '/$locale/app/$teamSlug/dashboards/new'
     | '/$locale/app/$teamSlug/manage/sites'
     | '/$locale/app/$teamSlug/notifications/email-preview'
     | '/$locale/app/$teamSlug/$siteSlug'
@@ -772,6 +795,7 @@ export interface FileRouteTypes {
     | '/$locale/app/$teamSlug/settings'
     | '/$locale/app/$teamSlug/widgets'
     | '/$locale/app/dashboards/$dashboardId'
+    | '/$locale/app/dashboards/new'
     | '/$locale/app/manage/request-observation'
     | '/$locale/app/manage/scheduled-tasks'
     | '/$locale/app/manage/system-performance'
@@ -806,6 +830,7 @@ export interface FileRouteTypes {
     | '/$locale/app/$teamSlug/$siteSlug/visitors'
     | '/$locale/app/$teamSlug/account/notifications'
     | '/$locale/app/$teamSlug/dashboards/$dashboardId'
+    | '/$locale/app/$teamSlug/dashboards/new'
     | '/$locale/app/$teamSlug/manage/sites'
     | '/$locale/app/$teamSlug/notifications_/email-preview'
     | '/$locale/app/$teamSlug/$siteSlug/'
@@ -987,6 +1012,13 @@ declare module '@tanstack/react-router' {
       path: '/dashboards/$dashboardId'
       fullPath: '/$locale/app/dashboards/$dashboardId'
       preLoaderRoute: typeof LocaleAppDashboardsDashboardIdRouteImport
+      parentRoute: typeof LocaleAppRoute
+    }
+    '/$locale/app/dashboards/new': {
+      id: '/$locale/app/dashboards/new'
+      path: '/dashboards/new'
+      fullPath: '/$locale/app/dashboards/new'
+      preLoaderRoute: typeof LocaleAppDashboardsNewRouteImport
       parentRoute: typeof LocaleAppRoute
     }
     '/$locale/app/manage/request-observation': {
@@ -1227,6 +1259,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LocaleAppTeamSlugDashboardsDashboardIdRouteImport
       parentRoute: typeof LocaleAppTeamSlugRoute
     }
+    '/$locale/app/$teamSlug/dashboards/new': {
+      id: '/$locale/app/$teamSlug/dashboards/new'
+      path: '/dashboards/new'
+      fullPath: '/$locale/app/$teamSlug/dashboards/new'
+      preLoaderRoute: typeof LocaleAppTeamSlugDashboardsNewRouteImport
+      parentRoute: typeof LocaleAppTeamSlugRoute
+    }
     '/$locale/app/$teamSlug/manage/sites': {
       id: '/$locale/app/$teamSlug/manage/sites'
       path: '/manage/sites'
@@ -1340,6 +1379,7 @@ interface LocaleAppTeamSlugRouteChildren {
   LocaleAppTeamSlugIndexRoute: typeof LocaleAppTeamSlugIndexRoute
   LocaleAppTeamSlugAccountNotificationsRoute: typeof LocaleAppTeamSlugAccountNotificationsRoute
   LocaleAppTeamSlugDashboardsDashboardIdRoute: typeof LocaleAppTeamSlugDashboardsDashboardIdRoute
+  LocaleAppTeamSlugDashboardsNewRoute: typeof LocaleAppTeamSlugDashboardsNewRoute
   LocaleAppTeamSlugManageSitesRoute: typeof LocaleAppTeamSlugManageSitesRoute
   LocaleAppTeamSlugNotificationsEmailPreviewRoute: typeof LocaleAppTeamSlugNotificationsEmailPreviewRoute
 }
@@ -1357,6 +1397,7 @@ const LocaleAppTeamSlugRouteChildren: LocaleAppTeamSlugRouteChildren = {
     LocaleAppTeamSlugAccountNotificationsRoute,
   LocaleAppTeamSlugDashboardsDashboardIdRoute:
     LocaleAppTeamSlugDashboardsDashboardIdRoute,
+  LocaleAppTeamSlugDashboardsNewRoute: LocaleAppTeamSlugDashboardsNewRoute,
   LocaleAppTeamSlugManageSitesRoute: LocaleAppTeamSlugManageSitesRoute,
   LocaleAppTeamSlugNotificationsEmailPreviewRoute:
     LocaleAppTeamSlugNotificationsEmailPreviewRoute,
@@ -1371,6 +1412,7 @@ interface LocaleAppRouteChildren {
   LocaleAppInboxRoute: typeof LocaleAppInboxRoute
   LocaleAppIndexRoute: typeof LocaleAppIndexRoute
   LocaleAppDashboardsDashboardIdRoute: typeof LocaleAppDashboardsDashboardIdRoute
+  LocaleAppDashboardsNewRoute: typeof LocaleAppDashboardsNewRoute
   LocaleAppManageRequestObservationRoute: typeof LocaleAppManageRequestObservationRoute
   LocaleAppManageScheduledTasksRoute: typeof LocaleAppManageScheduledTasksRoute
   LocaleAppManageSystemPerformanceRoute: typeof LocaleAppManageSystemPerformanceRoute
@@ -1386,6 +1428,7 @@ const LocaleAppRouteChildren: LocaleAppRouteChildren = {
   LocaleAppInboxRoute: LocaleAppInboxRoute,
   LocaleAppIndexRoute: LocaleAppIndexRoute,
   LocaleAppDashboardsDashboardIdRoute: LocaleAppDashboardsDashboardIdRoute,
+  LocaleAppDashboardsNewRoute: LocaleAppDashboardsNewRoute,
   LocaleAppManageRequestObservationRoute:
     LocaleAppManageRequestObservationRoute,
   LocaleAppManageScheduledTasksRoute: LocaleAppManageScheduledTasksRoute,
