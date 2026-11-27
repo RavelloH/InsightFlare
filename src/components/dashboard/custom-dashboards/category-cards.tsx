@@ -31,7 +31,7 @@ const RANKING_ROWS: Record<CardSize, number> = {
   bigCube: 10,
 };
 
-function useCategory(card: DashboardCard, slotId: string) {
+export function useCategory(card: DashboardCard, slotId: string) {
   const slot = card.slots[slotId];
   const binding = slot?.bindings[0];
   const definitionId = slot?.type?.definitionId ?? "";
@@ -74,10 +74,17 @@ function useCategory(card: DashboardCard, slotId: string) {
         : !series || series.items.length === 0
           ? "empty"
           : "ready";
-  return { definitionId, dimension, series, status };
+  return {
+    definitionId,
+    dimension,
+    series,
+    status,
+    /** All measures per row, for tables. */
+    raw: query.data?.items,
+  };
 }
 
-function cardTitle(
+export function cardTitle(
   card: DashboardCard,
   messages: AppMessages,
   definitionId: string,

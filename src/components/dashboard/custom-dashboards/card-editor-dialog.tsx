@@ -49,14 +49,19 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { cn } from "@/lib/utils";
 
 import { CardRenderer } from "./card-renderer";
+import { metricListSlots } from "./metric-list-card";
 import type { SourceCatalog } from "./source-catalog";
 
 /** Visualizations the editor can create today (others render read-only). */
 export const EDITABLE_VISUALIZATIONS: readonly VisualizationType[] = [
   "metric",
+  "metric-list",
   "time-series",
   "ranking",
+  "category-bar",
   "donut",
+  "ratio-bar",
+  "table",
   "text",
 ];
 
@@ -64,9 +69,14 @@ const SLOT_FOR: Partial<
   Record<VisualizationType, { id: string; shape: DataShape }>
 > = {
   metric: { id: "value", shape: "scalar" },
+  // Repeatable: each row is its own slot `metric-<n>` (see buildCard).
+  "metric-list": { id: "metric", shape: "scalar" },
   "time-series": { id: "series", shape: "time-series" },
   ranking: { id: "items", shape: "category-series" },
+  "category-bar": { id: "series", shape: "category-series" },
   donut: { id: "distribution", shape: "category-series" },
+  "ratio-bar": { id: "distribution", shape: "category-series" },
+  table: { id: "data", shape: "category-series" },
 };
 
 interface BindingDraft {
@@ -75,6 +85,8 @@ interface BindingDraft {
   readonly label: string;
   readonly filterMode: "inherit" | "independent";
   readonly filterDsl: string;
+  /** metric-list rows choose their own metric. */
+  readonly definitionId?: string;
 }
 
 interface CardDraft {
@@ -121,6 +133,32 @@ function draftFromCard(
   const slot = SLOT_FOR[card.visualization.type];
   const value = slot ? card.slots[slot.id] : undefined;
   const options = card.visualization.options;
+  if (card.visualization.type === "metric-list") {
+    const rows = metricListSlots(card);
+    return {
+      ...draftFromCard(undefined, size, defaultSiteId),
+      id: card.id,
+      type: "metric-list",
+      title: card.title,
+      bindings: rows.flatMap(([, row]) => {
+        const binding = row.bindings[0];
+        return binding
+          ? [
+              {
+                id: binding.id,
+                siteId:
+                  binding.source.type === "site" ? binding.source.siteId : "",
+                label: binding.label ?? "",
+                filterMode: binding.context.filterMode,
+                filterDsl: binding.context.filterDsl,
+                definitionId: row.type?.definitionId,
+              },
+            ]
+          : [];
+      }),
+      size: size ?? VISUALIZATIONS["metric-list"].defaultSize,
+    };
+  }
   return {
     id: card.id,
     type: card.visualization.type,
@@ -171,6 +209,28 @@ function buildCard(draft: CardDraft): DashboardCard {
         scopePreference: "auto",
       },
     }));
+  if (draft.type === "metric-list")
+    return {
+      id: draft.id,
+      title: draft.title.trim(),
+      description: "",
+      visualization: { type: "metric-list", options: {} },
+      slots: Object.fromEntries(
+        bindings.map((binding, index) => [
+          `metric-${index + 1}`,
+          {
+            type: {
+              definitionId:
+                draft.bindings.find((item) => item.id === binding.id)
+                  ?.definitionId ?? draft.definitionId,
+              shape: "scalar",
+              semanticParams: {},
+            },
+            bindings: [binding],
+          },
+        ]),
+      ),
+    };
   const options: Record<string, unknown> =
     draft.type === "metric"
       ? { trend: draft.trend }
@@ -259,7 +319,11 @@ export function CardEditorDialog({
   );
   const complete = cardIssues(built).length === 0 && !invalidFilters;
   const definition = VISUALIZATIONS[draft.type];
-  const maxBindings = definition.slots[0]?.maxBindings ?? 0;
+  const firstSlot = definition.slots[0];
+  const maxBindings = firstSlot?.repeatable
+    ? firstSlot.repeatable.max
+    : (firstSlot?.maxBindings ?? 0);
+  const perRowMetric = draft.type === "metric-list";
   const span = CARD_SIZE_SPANS[draft.size];
   const update = (patch: Partial<CardDraft>) =>
     setDraft((current) => ({ ...current, ...patch }));
@@ -274,7 +338,10 @@ export function CardEditorDialog({
     setDraft((current) => {
       const options = definitionsFor(type);
       const sizes = VISUALIZATIONS[type].sizes;
-      const maxNext = VISUALIZATIONS[type].slots[0]?.maxBindings ?? 0;
+      const nextSlot = VISUALIZATIONS[type].slots[0];
+      const maxNext = nextSlot?.repeatable
+        ? nextSlot.repeatable.max
+        : (nextSlot?.maxBindings ?? 0);
       return {
         ...current,
         type,
@@ -360,7 +427,12 @@ export function CardEditorDialog({
                   <h3 className="border-b border-border pb-1 text-xs font-medium text-muted-foreground">
                     {editor.data}
                   </h3>
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <div
+                    className={cn(
+                      "grid gap-3 sm:grid-cols-2",
+                      perRowMetric && "hidden",
+                    )}
+                  >
                     <div className="space-y-1.5">
                       <Label>{editor.metric}</Label>
                       <Select
@@ -468,6 +540,30 @@ export function CardEditorDialog({
                           </Button>
                         ) : null}
                       </div>
+                      {perRowMetric ? (
+                        <div className="space-y-1.5">
+                          <Label>{editor.metric}</Label>
+                          <Select
+                            value={binding.definitionId ?? draft.definitionId}
+                            onValueChange={(definitionId) =>
+                              updateBinding(binding.id, { definitionId })
+                            }
+                          >
+                            <SelectTrigger className="w-full">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {definitionsFor("metric").map((id) => (
+                                <SelectItem key={id} value={id}>
+                                  {(copy.definitions as Record<string, string>)[
+                                    id
+                                  ] ?? id}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      ) : null}
                       {maxBindings > 1 ? (
                         <div className="space-y-1.5">
                           <Label>{editor.seriesLabel}</Label>
@@ -544,7 +640,15 @@ export function CardEditorDialog({
                       size="sm"
                       onClick={() =>
                         update({
-                          bindings: [...draft.bindings, emptyBinding()],
+                          bindings: [
+                            ...draft.bindings,
+                            {
+                              ...emptyBinding(defaultSiteId),
+                              ...(perRowMetric
+                                ? { definitionId: draft.definitionId }
+                                : {}),
+                            },
+                          ],
                         })
                       }
                     >

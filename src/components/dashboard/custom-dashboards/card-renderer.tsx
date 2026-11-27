@@ -5,7 +5,13 @@ import type { AppMessages } from "@/lib/i18n/messages";
 
 import { CardShell } from "./card-shell";
 import { DonutCard, RankingCard } from "./category-cards";
+import {
+  CategoryBarCard,
+  RatioBarCard,
+  TableCard,
+} from "./category-extra-cards";
 import { MetricCard } from "./metric-card";
+import { MetricListCard } from "./metric-list-card";
 import type { SourceCatalog } from "./source-catalog";
 import { TimeSeriesCard } from "./time-series-card";
 
@@ -46,8 +52,16 @@ export function CardRenderer(props: CardRenderProps) {
           sourceName={(binding) => catalog.label(binding.source)}
         />
       );
+    case "metric-list":
+      return <MetricListCard {...props} />;
     case "ranking":
       return <RankingCard {...props} />;
+    case "category-bar":
+      return <CategoryBarCard {...props} />;
+    case "ratio-bar":
+      return <RatioBarCard {...props} />;
+    case "table":
+      return <TableCard {...props} />;
     case "donut":
       return <DonutCard {...props} />;
     case "text":
