@@ -4,6 +4,7 @@ import { runWithStaticSqlTemplate } from "@/lib/edge/analytics-engine/query-regi
 import { sitePksFromSiteIdsSql } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 import { ONE_HOUR_MS } from "@/lib/edge/utils";
+import type { RealtimeViewsBaseline } from "@/lib/realtime/types";
 
 import { buildTimeBuckets, timeBucketTimestamp } from "./core-time";
 import type {
@@ -52,6 +53,7 @@ interface OverviewDetailVisitRow {
 }
 interface DetailVisitRow extends OverviewDetailVisitRow {
   startedAt: number;
+  visitId?: string | null;
 }
 interface ObservationAccumulator {
   views: number;
@@ -610,12 +612,13 @@ async function queryDetailVisitsForSites(
   siteIds: string[],
   window: QueryWindow,
   diagnostics?: D1ReadDiagnostics,
+  tailFromMs?: number,
 ): Promise<DetailVisitRow[]> {
   if (siteIds.length === 0 || window.endExclusiveMs <= window.startMs) {
     return [];
   }
   const visits: DetailVisitRow[] = [];
-  for (const chunk of siteIdChunks(siteIds, 2)) {
+  for (const chunk of siteIdChunks(siteIds, tailFromMs === undefined ? 2 : 3)) {
     const result = await runWithStaticSqlTemplate(
       { id: "analytics.rollup.trend_visit_details", variant: "raw.unfiltered" },
       () =>
@@ -624,6 +627,7 @@ async function queryDetailVisitsForSites(
       SELECT
         site_id AS siteId,
         started_at AS startedAt,
+        ${tailFromMs === undefined ? "" : "CASE WHEN started_at >= ? THEN visit_id ELSE NULL END AS visitId,"}
         COALESCE(visitor_id, '') AS visitorId,
         COALESCE(session_id, '') AS sessionId,
         duration_ms AS durationMs
@@ -632,7 +636,12 @@ async function queryDetailVisitsForSites(
         AND started_at >= ? AND started_at < ?
       ORDER BY started_at ASC
     `,
-          bindings: [...chunk, window.startMs, window.endExclusiveMs],
+          bindings: [
+            ...(tailFromMs === undefined ? [] : [tailFromMs]),
+            ...chunk,
+            window.startMs,
+            window.endExclusiveMs,
+          ],
           tag: "analytics.visits.all",
         }),
     );
@@ -651,6 +660,8 @@ export interface SiteTrendRow extends TrendAggregateRow {
 export interface HourlyRollupOverviewAndTrend {
   overview: Map<string, OverviewAggregateRow>;
   trend: Map<string, SiteTrendRow[]> | null;
+  /** Only present for explicitly requested, eligible single-site candidates. */
+  viewsBaseline?: RealtimeViewsBaseline;
 }
 function trendRowsFromAccumulator(
   siteId: string,
@@ -691,12 +702,16 @@ function trendRowsFromAccumulator(
  * trend data for the same window. The regular overview/trend helpers remain
  * available for callers that only need one representation.
  */
+const MAX_VIEWS_BASELINE_TAIL = 5000;
+const MAX_VIEWS_BASELINE_BYTES = 512 * 1024;
+
 export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
   env: Env,
   siteIds: string[],
   window: QueryWindow,
   interval: Interval,
   diagnostics?: D1ReadDiagnostics,
+  options?: { viewsBaselineTailFromMs: number },
 ): Promise<HourlyRollupOverviewAndTrend> {
   const overview = new Map<string, OverviewAggregateRow>();
   if (siteIds.length === 0) return { overview, trend: new Map() };
@@ -706,8 +721,30 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
     ? new Map<string, SiteTrendRow[]>()
     : null;
   const states = await queryAggregationStates(env, siteIds, diagnostics);
+  let viewsBaseline: RealtimeViewsBaseline | undefined;
+  const requestedTail = options?.viewsBaselineTailFromMs;
 
   for (const group of groupSitesByRollupWindow(siteIds, states, window)) {
+    // The tail must be wholly inside the already-read raw suffix. Never
+    // synthesize identity membership from a rollup or trigger another query.
+    const tailFromMs =
+      siteIds.length === 1 &&
+      group.siteIds.length === 1 &&
+      requestedTail !== undefined &&
+      Number.isSafeInteger(requestedTail) &&
+      Number.isSafeInteger(window.startMs) &&
+      Number.isSafeInteger(window.endExclusiveMs) &&
+      Number.isSafeInteger(window.nowMs) &&
+      group.split.suffix &&
+      requestedTail >= group.split.suffix.startMs &&
+      requestedTail >= window.startMs &&
+      requestedTail < window.endExclusiveMs &&
+      window.endExclusiveMs - requestedTail <= 30 * 60_000
+        ? requestedTail
+        : undefined;
+    const persistedTail: Array<[string, number]> = [];
+    const tailIds = tailFromMs === undefined ? null : new Set<string>();
+    let invalidTail = false;
     const overviewBySite = new Map<string, MetricAccumulator>();
     const trendBySite = trend ? new Map<string, SiteTrendAccumulator>() : null;
     const ensureOverview = (siteId: string) => {
@@ -744,12 +781,37 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
 
     for (const detailWindow of [group.split.prefix, group.split.suffix]) {
       if (!detailWindow) continue;
+      const captureTail =
+        detailWindow === group.split.suffix ? tailFromMs : undefined;
       for (const row of await queryDetailVisitsForSites(
         env,
         group.siteIds,
         detailWindow,
         diagnostics,
+        captureTail,
       )) {
+        if (captureTail !== undefined && tailIds && !invalidTail) {
+          if (
+            !Number.isSafeInteger(row.startedAt) ||
+            row.siteId !== siteIds[0] ||
+            row.startedAt < detailWindow.startMs ||
+            row.startedAt >= detailWindow.endExclusiveMs
+          ) {
+            invalidTail = true;
+          } else if (row.startedAt >= captureTail) {
+            if (
+              typeof row.visitId !== "string" ||
+              !row.visitId ||
+              tailIds.has(row.visitId) ||
+              persistedTail.length >= MAX_VIEWS_BASELINE_TAIL
+            ) {
+              invalidTail = true;
+            } else {
+              tailIds.add(row.visitId);
+              persistedTail.push([row.visitId, row.startedAt]);
+            }
+          }
+        }
         addDetailVisit(ensureOverview(row.siteId), row);
         const trendAccumulator = ensureTrend(row.siteId);
         if (trendAccumulator) addDetailToTrend(trendAccumulator, row, buckets);
@@ -757,12 +819,32 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
     }
 
     for (const siteId of group.siteIds) {
-      overview.set(
-        siteId,
-        overviewFromAccumulator(
-          overviewBySite.get(siteId) ?? createMetricAccumulator(),
-        ),
+      const aggregate = overviewFromAccumulator(
+        overviewBySite.get(siteId) ?? createMetricAccumulator(),
       );
+      overview.set(siteId, aggregate);
+      if (
+        tailFromMs !== undefined &&
+        !invalidTail &&
+        Number.isSafeInteger(aggregate.views) &&
+        aggregate.views >= persistedTail.length
+      ) {
+        const candidate: RealtimeViewsBaseline = {
+          version: 1,
+          siteId,
+          fromMs: window.startMs,
+          tailFromMs,
+          endExclusiveMs: window.endExclusiveMs,
+          capturedAtMs: window.nowMs,
+          historicalViews: aggregate.views - persistedTail.length,
+          persistedTail,
+        };
+        if (
+          new TextEncoder().encode(JSON.stringify(candidate)).byteLength <=
+          MAX_VIEWS_BASELINE_BYTES
+        )
+          viewsBaseline = candidate;
+      }
       if (trend) {
         trend.set(
           siteId,
@@ -776,7 +858,7 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
     }
   }
 
-  return { overview, trend };
+  return { overview, trend, ...(viewsBaseline ? { viewsBaseline } : {}) };
 }
 export async function queryTrendForSitesFromHourlyRollupsPartial(
   env: Env,

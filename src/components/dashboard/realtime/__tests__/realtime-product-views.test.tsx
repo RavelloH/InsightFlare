@@ -21,6 +21,8 @@ import {
   selectRealtimeHeaderState,
 } from "@/components/dashboard/shell/dashboard-header-controls/realtime-badge";
 import { getMessages } from "@/lib/i18n/messages";
+import { mergeObservedOverviewViews } from "@/lib/realtime/coverage";
+import type { RealtimeViewsBaseline } from "@/lib/realtime/types";
 
 // happy-dom cannot cancel native animations; motion falls back to JS animations without WAAPI.
 vi.hoisted(() => {
@@ -67,6 +69,129 @@ const enStatusLabels = {
   reconnecting: "Reconnecting",
   failed: "Failed",
 };
+
+describe("observed overview views union", () => {
+  const baseline: RealtimeViewsBaseline = {
+    version: 1,
+    siteId: "s",
+    fromMs: 0,
+    tailFromMs: 100,
+    endExclusiveMs: 200,
+    capturedAtMs: 200,
+    historicalViews: 7,
+    persistedTail: [
+      ["a", 110],
+      ["b", 150],
+    ],
+  };
+  const scope = { siteId: "s", fromMs: 0, endExclusiveMs: 250 };
+  const view = (visitId: string, startedAt: number) => ({
+    siteId: "s",
+    eventKind: "pageview" as const,
+    eventType: "visit",
+    visitId,
+    startedAt,
+    eventAt: startedAt,
+  });
+  it("merges only distinct actual pageview identities inside the growing window", () => {
+    const facts = [
+      view("a", 110),
+      view("c", 130),
+      view("c", 130),
+      view("d", 200),
+      view("future", 250),
+      { ...view("custom", 180), eventKind: "custom_event" as const },
+    ];
+    expect(mergeObservedOverviewViews(baseline, scope, facts)).toEqual({
+      views: 11,
+      additionalViews: 2,
+    });
+    expect(mergeObservedOverviewViews(baseline, scope, [])).toEqual({
+      views: 9,
+      additionalViews: 0,
+    });
+    expect(baseline.persistedTail).toEqual([
+      ["a", 110],
+      ["b", 150],
+    ]);
+  });
+  it("rejects out-of-tail late facts, incompatible scope and immutable ID conflicts", () => {
+    for (const facts of [
+      [view("late", 99)],
+      [view("a", 111)],
+      [view("c", 130), view("c", 131)],
+      [{ ...view("foreign", 120), siteId: "x" }],
+      [{ ...view("bad", 120), startedAt: null }],
+      [{ ...view("bad", 120), eventAt: 121 }],
+      [view("", 120)],
+    ]) {
+      expect(mergeObservedOverviewViews(baseline, scope, facts)).toBeNull();
+    }
+    expect(
+      mergeObservedOverviewViews(baseline, { ...scope, fromMs: 1 }, []),
+    ).toBeNull();
+    expect(
+      mergeObservedOverviewViews(
+        baseline,
+        { ...scope, endExclusiveMs: 199 },
+        [],
+      ),
+    ).toBeNull();
+    expect(
+      mergeObservedOverviewViews(
+        {
+          ...baseline,
+          persistedTail: [
+            ["a", 110],
+            ["a", 110],
+          ],
+        },
+        scope,
+        [],
+      ),
+    ).toBeNull();
+    expect(
+      mergeObservedOverviewViews(
+        { ...baseline, persistedTail: [["a", 99]] },
+        scope,
+        [],
+      ),
+    ).toBeNull();
+    expect(
+      mergeObservedOverviewViews(
+        baseline,
+        scope,
+        Array.from({ length: 30001 }, () => view("a", 110)),
+      ),
+    ).toBeNull();
+  });
+  it("matches a deterministic full identity oracle across mixed duplicates and overlap", () => {
+    for (let round = 0; round < 40; round++) {
+      const persisted = Array.from(
+        { length: 20 },
+        (_, i) => ["id" + i, 100 + i] as const,
+      );
+      const facts = Array.from({ length: 100 }, (_, i) => {
+        const id = (i * 17 + round * 13) % 63;
+        return view("id" + id, 100 + id);
+      });
+      const oracle = new Set([
+        ...persisted.map((r) => r[0]),
+        ...facts.map((f) => f.visitId),
+      ]);
+      expect(
+        mergeObservedOverviewViews(
+          { ...baseline, persistedTail: persisted },
+          scope,
+          facts,
+        ),
+      ).toEqual({
+        views: baseline.historicalViews + oracle.size,
+        additionalViews: oracle.size - persisted.length,
+      });
+    }
+  });
+});
 
 describe("realtime product views", () => {
   it("suppresses header readiness when the initial snapshot is incomplete", () => {

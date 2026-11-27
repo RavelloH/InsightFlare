@@ -12,6 +12,25 @@ export type RealtimeEventKind = RealtimeEntityEventKind;
 export type RealtimeEvent = RealtimeEntityEvent;
 export type RealtimeVisit = RealtimeEntityVisit;
 
+/**
+ * Internal P2 candidate, derived from the same D1 suffix rows as the
+ * ordinary rollup overview. This is not a commit watermark or a proof
+ * that all subsequent writes are observable by WebSocket.
+ */
+export interface RealtimeViewsBaseline {
+  readonly version: 1;
+  readonly siteId: string;
+  readonly fromMs: number;
+  readonly tailFromMs: number;
+  readonly endExclusiveMs: number;
+  readonly capturedAtMs: number;
+  readonly historicalViews: number;
+  readonly persistedTail: readonly (readonly [
+    visitId: string,
+    startedAt: number,
+  ])[];
+}
+
 export interface RealtimeSnapshotCoverage {
   fromMs: number;
   toMs: number;

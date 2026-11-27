@@ -240,6 +240,160 @@ describe("queryTrendForSitesFromHourlyRollups", () => {
   });
 });
 describe("queryOverviewAndTrendForSitesFromHourlyRollupsPartial", () => {
+  const baselineHour = 3_600_000;
+  const baselineWindow = {
+    startMs: baselineHour,
+    endExclusiveMs: 3 * baselineHour,
+    nowMs: 3 * baselineHour,
+    timeZone: "UTC",
+  };
+  const baselineTail = baselineWindow.endExclusiveMs - 30 * 60_000;
+  const baselineFixture = (tailRows: Record<string, unknown>[]) => {
+    const db = makeDbMock();
+    db.all
+      .mockResolvedValueOnce({
+        results: [{ siteId: "site-1", aggregatedUntilHour: 1 }],
+      })
+      .mockResolvedValueOnce({
+        results: [
+          {
+            siteId: "site-1",
+            hourBucket: 1,
+            views: 3,
+            durationMsSum: 0,
+            durationMsCount: 0,
+            visitorSetJson: '["u"]',
+            sessionCountsJson: '[["s",3]]',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        results: [
+          {
+            siteId: "site-1",
+            startedAt: 2 * baselineHour,
+            visitorId: "u",
+            sessionId: "s",
+            durationMs: null,
+          },
+          ...tailRows,
+        ],
+      });
+    return db;
+  };
+  const tailRow = (visitId: string, startedAt: number) => ({
+    siteId: "site-1",
+    visitId,
+    startedAt,
+    visitorId: "u",
+    sessionId: "s",
+    durationMs: null,
+  });
+
+  it("captures bounded visit identities from the same suffix read, without another query", async () => {
+    const rows = [
+      tailRow("a", baselineTail),
+      tailRow("b", baselineWindow.endExclusiveMs - 1),
+    ];
+    const regular = baselineFixture(rows),
+      candidate = baselineFixture(rows);
+    const ordinary =
+      await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+        { DB: regular } as unknown as Env,
+        ["site-1"],
+        baselineWindow,
+        "hour",
+      );
+    const result = await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+      { DB: candidate } as unknown as Env,
+      ["site-1"],
+      baselineWindow,
+      "hour",
+      undefined,
+      { viewsBaselineTailFromMs: baselineTail },
+    );
+    expect(result.overview).toEqual(ordinary.overview);
+    expect(result.trend).toEqual(ordinary.trend);
+    expect(ordinary).not.toHaveProperty("viewsBaseline");
+    expect(result.viewsBaseline).toEqual({
+      version: 1,
+      siteId: "site-1",
+      fromMs: baselineWindow.startMs,
+      tailFromMs: baselineTail,
+      endExclusiveMs: baselineWindow.endExclusiveMs,
+      capturedAtMs: baselineWindow.nowMs,
+      historicalViews: 4,
+      persistedTail: [
+        ["a", baselineTail],
+        ["b", baselineWindow.endExclusiveMs - 1],
+      ],
+    });
+    expect(regular.all).toHaveBeenCalledTimes(3);
+    expect(candidate.all).toHaveBeenCalledTimes(3);
+    expect(String(regular.prepare.mock.calls[2][0])).not.toContain(
+      "AS visitId",
+    );
+    expect(String(candidate.prepare.mock.calls[2][0])).toContain(
+      "CASE WHEN started_at >= ? THEN visit_id ELSE NULL END AS visitId",
+    );
+    expect(candidate.bind.mock.calls[2]).toEqual([
+      baselineTail,
+      "site-1",
+      2 * baselineHour,
+      3 * baselineHour,
+    ]);
+  });
+
+  it("declines unsupported tails without adding a read or changing ordinary aggregation", async () => {
+    for (const tail of [
+      baselineTail - 1,
+      baselineWindow.startMs,
+      baselineWindow.endExclusiveMs,
+      NaN,
+    ]) {
+      const db = baselineFixture([]);
+      const result =
+        await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+          { DB: db } as unknown as Env,
+          ["site-1"],
+          baselineWindow,
+          "hour",
+          undefined,
+          { viewsBaselineTailFromMs: tail },
+        );
+      expect(result.viewsBaseline).toBeUndefined();
+      expect(result.overview.get("site-1")?.views).toBe(4);
+      expect(db.all).toHaveBeenCalledTimes(3);
+      expect(String(db.prepare.mock.calls[2][0])).not.toContain("AS visitId");
+    }
+  });
+
+  it("rejects missing, duplicate, oversized and excessive tail identities without truncating the baseline", async () => {
+    const cases = [
+      [tailRow("", baselineTail)],
+      [tailRow("dup", baselineTail), tailRow("dup", baselineTail + 1)],
+      [tailRow("界".repeat(180000), baselineTail)],
+      Array.from({ length: 5001 }, (_, i) =>
+        tailRow("id" + i, baselineTail + i),
+      ),
+    ];
+    for (const rows of cases) {
+      const db = baselineFixture(rows);
+      const result =
+        await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+          { DB: db } as unknown as Env,
+          ["site-1"],
+          baselineWindow,
+          "hour",
+          undefined,
+          { viewsBaselineTailFromMs: baselineTail },
+        );
+      expect(result.viewsBaseline).toBeUndefined();
+      expect(result.overview.get("site-1")?.views).toBe(4 + rows.length);
+      expect(db.all).toHaveBeenCalledTimes(3);
+    }
+  });
+
   it.each(["overview", "trend", "both"] as const)(
     "reads only the metrics used by %s, preserving hot/cold identity deduplication",
     async (mode) => {
