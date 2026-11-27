@@ -50,6 +50,7 @@ interface ChannelContext {
   pendingEvents: RealtimeEvent[];
   activeEventTimes: number[];
   records: RecentEventStore;
+  visitProjection: VisitProjectionLease;
   eventFlushTimer: ReturnType<typeof setTimeout> | null;
   releaseTimer: ReturnType<typeof setTimeout> | null;
   running: boolean;
@@ -87,6 +88,22 @@ export function getRealtimeChannelSnapshot(
   if (!siteId) return EMPTY_REALTIME_CHANNEL_STATE;
   return channels.get(siteId)?.snapshot ?? EMPTY_REALTIME_CHANNEL_STATE;
 }
+/** Retain the optional visit projection only while a detailed view is mounted. */
+export function retainRealtimeVisitProjection(siteId: string): () => void {
+  const lease = getOrCreateChannel(siteId).visitProjection;
+  lease.consumers++;
+  lease.projection ??= new RecentVisitProjection();
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    if (--lease.consumers === 0) {
+      lease.projection = undefined;
+      lease.blocks = undefined;
+    }
+  };
+}
+
 export function subscribeRealtimeChannel(
   siteId: string | undefined,
   listener: () => void,
@@ -181,6 +198,7 @@ function getOrCreateChannel(siteId: string): ChannelContext {
     pendingEvents: [],
     activeEventTimes: [],
     records: new RecentEventStore(),
+    visitProjection: { consumers: 0 },
     eventFlushTimer: null,
     releaseTimer: null,
     running: false,
@@ -209,6 +227,8 @@ function startChannel(channel: ChannelContext): void {
   channel.state = createIdleRealtimeChannelState("connecting");
   channel.activeEventTimes = [];
   channel.records = new RecentEventStore();
+  if (channel.visitProjection.consumers > 0)
+    channel.visitProjection.projection = new RecentVisitProjection();
   publishChannelState(channel);
 
   connect(channel);
@@ -218,6 +238,8 @@ function startChannel(channel: ChannelContext): void {
   }, RECORD_RECOMPUTE_INTERVAL_MS);
 }
 function stopChannel(channel: ChannelContext): void {
+  channel.visitProjection.projection = undefined;
+  channel.visitProjection.blocks = undefined;
   if (activityListeners.has(channel.siteId))
     notifyActivity(channel, { type: "gap" });
   channel.running = false;
@@ -394,6 +416,8 @@ function applySnapshot(channel: ChannelContext, payload: unknown): void {
   channel.records = new RecentEventStore(
     sortAndPruneEvents(snapshotEvents, now),
   );
+  if (channel.visitProjection.consumers > 0)
+    channel.visitProjection.projection = new RecentVisitProjection();
   channel.state.snapshotActiveNow = snapshot.activeNow;
   recomputeDerivedState(channel, now);
 }
@@ -494,10 +518,13 @@ function setChannelStatus(
   publishChannelState(channel);
 }
 function publishChannelState(channel: ChannelContext): void {
-  channel.snapshot = createPublishedSnapshot(
-    channel.state,
-    channel.records.snapshot(),
-  );
+  const blocks = channel.records.snapshot();
+  const lease = channel.visitProjection;
+  if (lease.consumers > 0) {
+    lease.projection ??= new RecentVisitProjection();
+    lease.blocks = blocks;
+  }
+  channel.snapshot = createPublishedSnapshot(channel.state, blocks, lease);
   for (const subscriber of channel.subscribers) {
     try {
       subscriber();
@@ -521,6 +548,7 @@ function publishChannelState(channel: ChannelContext): void {
 function createPublishedSnapshot(
   state: Omit<RealtimeChannelState, "events" | "visits">,
   sourceBlocks: EventBlocks,
+  lease?: VisitProjectionLease,
 ): RealtimeChannelState {
   const sourcePoints = state.points;
   let events: RealtimeEvent[] | undefined;
@@ -540,7 +568,10 @@ function createPublishedSnapshot(
       return (points ??= [...sourcePoints]);
     },
     get visits() {
-      return (visits ??= materializeVisits(sourceBlocks));
+      return (visits ??=
+        lease?.blocks === sourceBlocks && lease.projection
+          ? lease.projection.read(sourceBlocks)
+          : materializeVisits(sourceBlocks));
     },
   };
 }
@@ -767,6 +798,203 @@ function materializeVisits(blocks: EventBlocks): RealtimeVisit[] {
     visit.userName = identity.userName;
   }
   return Array.from(visitsById.values());
+}
+
+interface VisitProjectionLease {
+  consumers: number;
+  projection?: RecentVisitProjection;
+  blocks?: EventBlocks;
+}
+interface VisitProjectionEntry {
+  events: RealtimeEvent | RealtimeEvent[];
+  head?: RealtimeEvent;
+  visit?: RealtimeVisit;
+}
+
+function eventBlockKey(event: RealtimeEvent): number {
+  return Math.floor(event.eventAt / EVENT_BLOCK_MS);
+}
+
+function visitProjectionKind(event: RealtimeEvent): RealtimeEventKind {
+  return (
+    event.eventKind ?? normalizeRealtimeEventKind(undefined, event.eventType)
+  );
+}
+
+/** The optional detailed-view index never mutates a published visit.
+ * A changed block contributes only affected visit identities, and identical
+ * event sequences reuse the previous object. Output ordering follows the
+ * first non-identify record in the canonical event stream, including ties.
+ */
+class RecentVisitProjection {
+  private blocks = new Map<number, readonly RealtimeEvent[]>();
+  private entries = new Map<string, VisitProjectionEntry>();
+  private rowsByBlock = new Map<number, RealtimeVisit[]>();
+  private previous: EventBlocks | undefined;
+  private result: RealtimeVisit[] = [];
+
+  private initialize(blocks: EventBlocks): RealtimeVisit[] {
+    const visits = new Map<string, RealtimeVisit>();
+    const identities = new Map<string, RealtimeEvent>();
+    for (const block of blocks) {
+      if (block.length === 0) continue;
+      const key = eventBlockKey(block[0]);
+      this.blocks.set(key, block);
+      const rows: RealtimeVisit[] = [];
+      for (const event of block) {
+        const kind = visitProjectionKind(event);
+        const id = event.visitId;
+        if (!id || kind === "visibility") continue;
+        let entry = this.entries.get(id);
+        if (!entry) {
+          entry = { events: event };
+          this.entries.set(id, entry);
+        } else if (Array.isArray(entry.events)) {
+          entry.events.push(event);
+        } else {
+          entry.events = [entry.events, event];
+        }
+        if (kind === "identify") {
+          if (!identities.has(id)) identities.set(id, event);
+          continue;
+        }
+        upsertRecentVisit(visits, event);
+        if (!entry.head) {
+          entry.head = event;
+          entry.visit = visits.get(id)!;
+          rows.push(entry.visit);
+        }
+      }
+      this.rowsByBlock.set(key, rows);
+    }
+    for (const [id, identity] of identities) {
+      const visit = visits.get(id);
+      if (visit) {
+        visit.userId = identity.userId;
+        visit.userName = identity.userName;
+      }
+    }
+    this.previous = blocks;
+    return (this.result = Array.from(visits.values()));
+  }
+
+  read(blocks: EventBlocks): RealtimeVisit[] {
+    if (this.previous === blocks) return this.result;
+    if (!this.previous) return this.initialize(blocks);
+    const next = new Map<number, readonly RealtimeEvent[]>();
+    for (const block of blocks) {
+      if (block.length) next.set(eventBlockKey(block[0]), block);
+    }
+    const changed = new Set<number>();
+    for (const [key, block] of this.blocks)
+      if (next.get(key) !== block) changed.add(key);
+    for (const [key, block] of next)
+      if (this.blocks.get(key) !== block) changed.add(key);
+    const dirty = new Map<string, RealtimeEvent[]>();
+    for (const key of changed) {
+      for (const event of this.blocks.get(key) ?? []) {
+        if (
+          event.visitId &&
+          visitProjectionKind(event) !== "visibility" &&
+          !dirty.has(event.visitId)
+        )
+          dirty.set(event.visitId, []);
+      }
+      for (const event of next.get(key) ?? []) {
+        if (!event.visitId || visitProjectionKind(event) === "visibility")
+          continue;
+        let events = dirty.get(event.visitId);
+        if (!events) {
+          events = [];
+          dirty.set(event.visitId, events);
+        }
+        events.push(event);
+      }
+    }
+    const invalidated = new Set(changed);
+    // Reuse the temporary map for each single-visit reduction.
+    const scratch = new Map<string, RealtimeVisit>();
+    for (const [id, incoming] of dirty) {
+      const old = this.entries.get(id);
+      const previous = old?.events;
+      // Most visits have one record. Keep that record directly instead of
+      // allocating and retaining a per-visit array.
+      if (
+        previous &&
+        !Array.isArray(previous) &&
+        incoming.length === 1 &&
+        incoming[0] === previous
+      )
+        continue;
+      const events = Array.isArray(previous)
+        ? previous
+            .filter((event) => !changed.has(eventBlockKey(event)))
+            .concat(incoming)
+        : previous && !changed.has(eventBlockKey(previous))
+          ? [previous, ...incoming]
+          : incoming;
+      if (events.length > 1) events.sort(compareRealtimeEventsDesc);
+      if (
+        Array.isArray(previous) &&
+        previous.length === events.length &&
+        previous.every((event, index) => event === events[index])
+      )
+        continue;
+      if (old?.head) invalidated.add(eventBlockKey(old.head));
+      if (events.length === 0) {
+        this.entries.delete(id);
+        continue;
+      }
+      let head: RealtimeEvent | undefined;
+      let identity: RealtimeEvent | undefined;
+      for (const event of events) {
+        if (visitProjectionKind(event) === "identify") {
+          identity ??= event;
+          continue;
+        }
+        head ??= event;
+        upsertRecentVisit(scratch, event);
+      }
+      const visit = scratch.get(id);
+      scratch.delete(id);
+      if (visit && identity) {
+        visit.userId = identity.userId;
+        visit.userName = identity.userName;
+      }
+      if (head) invalidated.add(eventBlockKey(head));
+      this.entries.set(id, {
+        events: events.length === 1 ? events[0] : events,
+        head,
+        visit,
+      });
+    }
+
+    for (const key of invalidated) {
+      const block = next.get(key);
+      if (!block) {
+        this.rowsByBlock.delete(key);
+        continue;
+      }
+      const rows: RealtimeVisit[] = [];
+      for (const event of block) {
+        const entry = this.entries.get(event.visitId);
+        if (entry?.head === event && entry.visit) rows.push(entry.visit);
+      }
+      this.rowsByBlock.set(key, rows);
+    }
+    this.blocks = next;
+    this.previous = blocks;
+    let length = 0;
+    for (const key of next.keys())
+      length += this.rowsByBlock.get(key)?.length ?? 0;
+    const result = new Array<RealtimeVisit>(length);
+    let cursor = 0;
+    for (const key of next.keys()) {
+      for (const visit of this.rowsByBlock.get(key) ?? [])
+        result[cursor++] = visit;
+    }
+    return (this.result = result);
+  }
 }
 
 function upsertRecentVisit(

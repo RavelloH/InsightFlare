@@ -10,6 +10,7 @@ import {
 import {
   acquireRealtimeChannel,
   getRealtimeChannelSnapshot,
+  retainRealtimeVisitProjection,
   subscribeRealtimeActivity,
   subscribeRealtimeChannel,
 } from "@/lib/realtime/client";
@@ -20,6 +21,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 vi.mock("@/lib/realtime/client", () => ({
   acquireRealtimeChannel: vi.fn(),
   getRealtimeChannelSnapshot: vi.fn(),
+  retainRealtimeVisitProjection: vi.fn(),
   subscribeRealtimeChannel: vi.fn(),
   subscribeRealtimeActivity: vi.fn(),
 }));
@@ -62,19 +64,25 @@ function Probe(props: {
   siteId?: string;
   enabled?: boolean;
   alternate?: boolean;
+  visitProjection?: boolean;
 }) {
   const state = useRealtimeChannelSelector(
     props.siteId,
     props.alternate ? selectProbeStateAlternate : selectProbeState,
     areProbeStatesEqual,
-    { enabled: props.enabled },
+    { enabled: props.enabled, visitProjection: props.visitProjection },
   );
   return createElement("span", null, `${state.status}:${state.activeNow}`);
 }
 
 function renderProbe(
   root: Root,
-  props: { siteId?: string; enabled?: boolean; alternate?: boolean } = {},
+  props: {
+    siteId?: string;
+    enabled?: boolean;
+    alternate?: boolean;
+    visitProjection?: boolean;
+  } = {},
 ) {
   act(() => {
     root.render(createElement(Probe, props));
@@ -178,6 +186,29 @@ describe("useRealtimeChannelSelector", () => {
     });
 
     expect(activeSiteBRelease).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains the detailed visit projection only while the opted-in view is enabled", () => {
+    const retain = vi.mocked(retainRealtimeVisitProjection);
+    retain.mockClear();
+    const releaseA = vi.fn();
+    const releaseB = vi.fn();
+    retain.mockReturnValueOnce(releaseA).mockReturnValueOnce(releaseB);
+    renderProbe(root, { siteId: "site-a" });
+    expect(retain).not.toHaveBeenCalled();
+    renderProbe(root, { siteId: "site-a", visitProjection: true });
+    expect(retain).toHaveBeenLastCalledWith("site-a");
+    renderProbe(root, { siteId: "site-b", visitProjection: true });
+    expect(releaseA).toHaveBeenCalledTimes(1);
+    expect(retain).toHaveBeenLastCalledWith("site-b");
+    renderProbe(root, {
+      siteId: "site-b",
+      visitProjection: true,
+      enabled: false,
+    });
+    expect(releaseB).toHaveBeenCalledTimes(1);
+    expect(retain).toHaveBeenCalledTimes(2);
+    retain.mockReset();
   });
 
   it("updates from channel snapshots for the active site only", () => {

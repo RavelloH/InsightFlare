@@ -10,6 +10,7 @@ import {
   acquireRealtimeChannel,
   getRealtimeChannelSnapshot,
   type RealtimeActivityUpdate,
+  retainRealtimeVisitProjection,
   subscribeRealtimeActivity,
   subscribeRealtimeChannel,
 } from "@/lib/realtime/client";
@@ -17,6 +18,7 @@ import type { RealtimeChannelState } from "@/lib/realtime/types";
 
 interface UseRealtimeChannelOptions {
   enabled?: boolean;
+  visitProjection?: boolean;
 }
 
 type RealtimeStateSelector<T> = (state: RealtimeChannelState) => T;
@@ -29,6 +31,7 @@ export function useRealtimeChannelSelector<T>(
   options?: UseRealtimeChannelOptions,
 ): T {
   const enabled = options?.enabled ?? true;
+  const visitProjection = options?.visitProjection ?? false;
   const selectedRef = useRef<{
     snapshot: RealtimeChannelState | null;
     hasValue: boolean;
@@ -85,8 +88,15 @@ export function useRealtimeChannelSelector<T>(
 
   useEffect(() => {
     if (!enabled || !siteId) return;
-    return acquireRealtimeChannel(siteId);
-  }, [enabled, siteId]);
+    const releaseProjection = visitProjection
+      ? retainRealtimeVisitProjection(siteId)
+      : undefined;
+    const releaseChannel = acquireRealtimeChannel(siteId);
+    return () => {
+      releaseProjection?.();
+      releaseChannel();
+    };
+  }, [enabled, siteId, visitProjection]);
 
   return selected;
 }

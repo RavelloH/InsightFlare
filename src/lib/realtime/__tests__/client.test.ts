@@ -1414,6 +1414,132 @@ describe("realtime client", () => {
       visitorsLast30m: 4,
     });
   });
+  it("shares unchanged visit objects only while detailed consumers retain the projection", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    getRealtimeBroadcastCallbackCountMock.mockReturnValue(0);
+    releases.push(client.acquireRealtimeChannel("projection"));
+    const release = client.retainRealtimeVisitProjection("projection");
+    const releaseSecond = client.retainRealtimeVisitProjection("projection");
+    releases.push(release, releaseSecond);
+    const socket = sockets[0]!;
+    socket.open();
+    const now = Date.now();
+    const fact = (
+      id: string,
+      visitId: string,
+      eventAt: number,
+      eventType = "visit",
+      userName = "",
+    ) => ({ id, visitId, eventAt, eventType, visitorId: visitId, userName });
+    socket.message(
+      realtimeMessage("snapshot", {
+        activeNow: 2,
+        events: [
+          fact("a", "a", now - 20_000),
+          fact("b", "b", now - 10_000),
+          fact("c", "c", now - 30 * 60_000 + 1000),
+        ],
+      }),
+    );
+    const before = client.getRealtimeChannelSnapshot("projection");
+    const unchanged = before.visits.find((v) => v.visitId === "a");
+    const oldB = before.visits.find((v) => v.visitId === "b");
+    socket.message(
+      realtimeMessage("event", fact("identity", "b", now, "identify", "New")),
+    );
+    vi.advanceTimersByTime(80);
+    const after = client.getRealtimeChannelSnapshot("projection");
+    expect(after.visits.find((v) => v.visitId === "a")).toBe(unchanged);
+    expect(after.visits.find((v) => v.visitId === "b")).not.toBe(oldB);
+    expect(after.visits.find((v) => v.visitId === "b")?.userName).toBe("New");
+    expect(oldB?.userName).not.toBe("New");
+    release();
+    vi.advanceTimersByTime(5000);
+    const expired = client.getRealtimeChannelSnapshot("projection");
+    expect(expired.visits.map((v) => v.visitId)).toEqual(["b", "a"]);
+    expect(expired.visits.find((v) => v.visitId === "a")).toBe(unchanged);
+    expect(before.visits).toHaveLength(3);
+    releaseSecond();
+    socket.message(realtimeMessage("event", fact("d", "d", Date.now())));
+    vi.advanceTimersByTime(80);
+    expect(
+      client
+        .getRealtimeChannelSnapshot("projection")
+        .visits.find((v) => v.visitId === "a"),
+    ).not.toBe(unchanged);
+  });
+
+  it("matches the full visit reducer through mixed revisions, skipped reads, snapshot resets and expiry", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    getRealtimeBroadcastCallbackCountMock.mockReturnValue(0);
+    releases.push(
+      client.acquireRealtimeChannel("cached"),
+      client.acquireRealtimeChannel("reference"),
+    );
+    releases.push(client.retainRealtimeVisitProjection("cached"));
+    const [cached, reference] = sockets;
+    cached!.open();
+    reference!.open();
+    const start = Date.now();
+    const send = (type: "snapshot" | "event", payload: unknown) => {
+      const message = realtimeMessage(type, payload);
+      cached!.message(message);
+      reference!.message(message);
+    };
+    let seed = 9103;
+    const random = (limit: number) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return Math.floor((seed / 4294967296) * limit);
+    };
+    const generate = () =>
+      Array.from({ length: 30 }, () => {
+        const id = String(random(150));
+        const kind = [
+          "visit",
+          "visit",
+          "custom",
+          "identify",
+          "visibility",
+          "__presence_leave",
+        ][random(6)];
+        return {
+          id,
+          visitId: "visit" + random(25),
+          visitorId: "visitor" + random(15),
+          eventType: kind,
+          eventAt: start - random(190) * 10_000,
+          pathname: random(2) ? "/path" : "",
+          userName: random(2) ? "name" + random(3) : "",
+          visibilityState: random(2) ? "hidden" : "visible",
+        };
+      });
+    send("snapshot", { activeNow: 0, events: generate() });
+    let old: ReturnType<typeof client.getRealtimeChannelSnapshot> | undefined;
+    let expectedOld: typeof old;
+    for (let batch = 0; batch < 60; batch++) {
+      for (const event of generate()) send("event", event);
+      vi.advanceTimersByTime(80);
+      if (batch % 9 === 0) {
+        old = client.getRealtimeChannelSnapshot("cached");
+        expectedOld = client.getRealtimeChannelSnapshot("reference");
+      }
+      if (batch % 3 === 0) {
+        expect(client.getRealtimeChannelSnapshot("cached").visits).toEqual(
+          client.getRealtimeChannelSnapshot("reference").visits,
+        );
+      }
+      if (batch === 30) send("snapshot", { activeNow: 0, events: generate() });
+      if (batch % 9 === 5) expect(old?.visits).toEqual(expectedOld?.visits);
+    }
+    vi.advanceTimersByTime(35 * 60_000);
+    expect(client.getRealtimeChannelSnapshot("cached").visits).toEqual(
+      client.getRealtimeChannelSnapshot("reference").visits,
+    );
+    expect(client.getRealtimeChannelSnapshot("cached").visits).toEqual([]);
+  });
+
   it("matches stable full-sort semantics across overlapping, out-of-order batches", async () => {
     const client = await importClientWithEnv();
     vi.stubGlobal("WebSocket", FakeSocket);

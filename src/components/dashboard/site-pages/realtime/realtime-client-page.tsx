@@ -76,7 +76,7 @@ export function RealtimeClientPage({
     siteId,
     selectRealtimePageState,
     areRealtimePageStatesEqual,
-    { enabled: Boolean(siteId) },
+    { enabled: Boolean(siteId), visitProjection: true },
   );
   const { resolvedTheme } = useTheme();
   const searchParamsKey = searchParams.toString();
