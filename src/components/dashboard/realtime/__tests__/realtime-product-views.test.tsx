@@ -608,6 +608,71 @@ describe("observed overview views union", () => {
     expect(shrink.read()).toMatchObject({ phase: "invalid", reason: "scope" });
   });
 
+  it("releases out-of-order pending facts exactly once across growing boundaries", () => {
+    const session = createObservedOverviewViews({
+      ...scope,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+    });
+    const facts = Array.from({ length: 1600 }, (_, i) =>
+      view("queued-" + i, 200 + ((i * 173) % 401)),
+    );
+    const duplicate = facts.filter((_, i) => i % 3 === 0);
+    const tied = [view("tie-a", 400), view("tie-b", 400), view("tie-c", 400)];
+    const all = [...facts, ...duplicate, ...tied];
+    session.observeBatch(all.slice(0, 800));
+    expect(session.installBaseline(baseline)).toBe(true);
+    session.observeBatch(all.slice(800));
+    expect(session.read()).toMatchObject({ views: 9 });
+    for (let end = 200; end <= 650; end += 5) {
+      session.advanceEnd(end);
+      const expected = mergeObservedOverviewViews(
+        baseline,
+        { ...scope, endExclusiveMs: end },
+        all,
+      );
+      expect(session.read()).toEqual({
+        phase: "observed",
+        ...expected,
+        endExclusiveMs: end,
+      });
+    }
+    expect(session.read()).toMatchObject({
+      views: 1612,
+      additionalViews: 1603,
+    });
+    const previous = session.read();
+    session.observeBatch(all);
+    expect(session.read()).toBe(previous);
+    session.dispose();
+    expect(session.read()).toEqual({ phase: "invalid", reason: "disposed" });
+  });
+
+  it("drains an entire pending queue after a large jump and then accepts new future visits", () => {
+    const session = createObservedOverviewViews({
+      ...scope,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+    });
+    expect(session.installBaseline(baseline)).toBe(true);
+    const pending = Array.from({ length: 29000 }, (_, i) =>
+      view("pending-" + i, 400 + ((i * 179) % 1000)),
+    );
+    session.observeBatch(pending);
+    session.advanceEnd(2000);
+    expect(session.read()).toMatchObject({
+      views: 29009,
+      additionalViews: 29000,
+    });
+    session.observeBatch([view("new-future", 2000), view("new-future", 2000)]);
+    expect(session.read()).toMatchObject({ views: 29009 });
+    session.advanceEnd(2001);
+    expect(session.read()).toMatchObject({
+      views: 29010,
+      additionalViews: 29001,
+    });
+  });
+
   it("matches the full-union oracle on every growing-window batch", () => {
     const session = createObservedOverviewViews({
       ...scope,

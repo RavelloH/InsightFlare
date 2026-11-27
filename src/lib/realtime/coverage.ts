@@ -247,6 +247,50 @@ function createObservedTrend(baseline: RealtimeViewsBaseline) {
   };
 }
 
+/** Each accepted identity contributes exactly one pending timestamp. */
+class FutureVisitTimes {
+  private readonly heap: number[] = [];
+
+  add(at: number) {
+    const heap = this.heap;
+    let i = heap.length;
+    heap.push(at);
+    while (i > 0) {
+      const parent = (i - 1) >>> 1;
+      if (heap[parent] <= at) break;
+      heap[i] = heap[parent];
+      i = parent;
+    }
+    heap[i] = at;
+  }
+
+  drainBefore(end: number, consume: (at: number) => void) {
+    const heap = this.heap;
+    while (heap.length && heap[0] < end) {
+      const at = heap[0];
+      const last = heap.pop()!;
+      if (heap.length) {
+        let i = 0;
+        while (2 * i + 1 < heap.length) {
+          const left = 2 * i + 1;
+          const right = left + 1;
+          const child =
+            right < heap.length && heap[right] < heap[left] ? right : left;
+          if (heap[child] >= last) break;
+          heap[i] = heap[child];
+          i = child;
+        }
+        heap[i] = last;
+      }
+      consume(at);
+    }
+  }
+
+  clear() {
+    this.heap.length = 0;
+  }
+}
+
 const MAX_OBSERVED_IDENTITIES = 30_000;
 // Conservative logical UTF-16 identity budget, not JS heap measurement.
 const MAX_OBSERVED_ID_BYTES = 2 * 1024 * 1024;
@@ -255,15 +299,15 @@ const MAX_OBSERVED_ID_BYTES = 2 * 1024 * 1024;
  * One generation of an observed identity union. No source-completeness
  * assertion: even an uninterrupted connection cannot prove every D1 write
  * was observed. The caller must dispose this generation on scope/auth changes.
- * Only the initial baseline and deferred future timestamps are scanned;
- * ordinary batches use keyed insertions and scalar counters.
+ * Ordinary batches use keyed insertions and scalar counters; deferred facts
+ * are released in timestamp order without scanning the pending population.
  */
 export function createObservedOverviewViews(scope: ObservedViewsScope) {
   const fixed = { ...scope };
   let endExclusiveMs = fixed.endExclusiveMs;
   let result: ObservedViewsResult = { phase: "collecting" };
   const identities = new Map<string, number>();
-  const future = new Map<string, number>();
+  const future = new FutureVisitTimes();
   let idBytes = 0;
   let count = 0;
   let historicalViews = 0;
@@ -314,7 +358,7 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     identities.set(id, at);
     idBytes += bytes;
     if (at < endExclusiveMs) countActive(at);
-    else future.set(id, at);
+    else future.add(at);
   };
   const publish = () => {
     if (result.phase !== "observed") return;
@@ -341,12 +385,7 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     if (next === endExclusiveMs) return;
     endExclusiveMs = next;
     if (trend && !trend.extendTo(next)) trend = null;
-    for (const [id, at] of future) {
-      if (at < next) {
-        future.delete(id);
-        countActive(at);
-      }
-    }
+    future.drainBefore(next, countActive);
   };
   const observe = (fact: ObservedPageview) => {
     if (result.phase === "invalid" || fact.eventKind !== "pageview") return;
