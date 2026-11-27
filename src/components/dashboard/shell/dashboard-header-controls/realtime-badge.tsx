@@ -32,6 +32,7 @@ export const areRealtimeHeaderStatesEqual = (
   left.presenceReady === right.presenceReady &&
   left.snapshotReady === right.snapshotReady &&
   left.coverageLimited === right.coverageLimited &&
+  left.retentionLimited === right.retentionLimited &&
   left.presenceLimited === right.presenceLimited;
 export function RealtimeActiveBadge({
   activeNow,
@@ -181,19 +182,23 @@ export function RealtimeStatusPanel({
         <AutoTransition type="fade" initial={false}>
           <p
             key={
-              state.coverageLimited
-                ? "limited"
-                : state.presenceLimited
-                  ? "presence-limited"
-                  : mode
+              state.retentionLimited
+                ? "retention-limited"
+                : state.coverageLimited
+                  ? "limited"
+                  : state.presenceLimited
+                    ? "presence-limited"
+                    : mode
             }
             className="text-sm text-muted-foreground"
           >
-            {state.coverageLimited
-              ? labels.snapshotLimited
-              : state.presenceLimited
-                ? labels.presenceUnavailable
-                : modeText}
+            {state.retentionLimited
+              ? labels.retentionLimited
+              : state.coverageLimited
+                ? labels.snapshotLimited
+                : state.presenceLimited
+                  ? labels.presenceUnavailable
+                  : modeText}
           </p>
         </AutoTransition>
       </div>

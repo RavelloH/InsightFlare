@@ -113,6 +113,81 @@ describe("realtime product views", () => {
       coverageLimited: false,
     });
   });
+  it("requires both server and local coverage before publishing complete live statistics", () => {
+    const state = {
+      status: "connected" as const,
+      hasConnected: true,
+      activeNow: 3,
+      visitorsLast30m: 3,
+      viewsLast30m: 4,
+      snapshotActiveNow: 3,
+      events: [],
+      points: [],
+      visits: [],
+      snapshotCoverage: {
+        fromMs: 1,
+        toMs: 2,
+        eventsComplete: false,
+        visitsComplete: true,
+        presenceWindowComplete: true,
+        recentWindowComplete: false,
+      },
+      retentionCoverage: {
+        afterMs: 2,
+        presenceWindowComplete: true,
+        recentWindowComplete: false,
+      },
+    };
+    expect(selectRealtimeHeaderState(state)).toMatchObject({
+      presenceReady: true,
+      snapshotReady: false,
+      retentionLimited: true,
+    });
+    expect(
+      selectRealtimeHeaderState({
+        ...state,
+        retentionCoverage: {
+          ...state.retentionCoverage,
+          recentWindowComplete: true,
+        },
+      }),
+    ).toMatchObject({
+      presenceReady: true,
+      snapshotReady: false,
+      retentionLimited: false,
+    });
+    expect(
+      selectRealtimeHeaderState({
+        ...state,
+        snapshotCoverage: {
+          ...state.snapshotCoverage,
+          recentWindowComplete: true,
+        },
+      }),
+    ).toMatchObject({
+      presenceReady: true,
+      snapshotReady: false,
+      retentionLimited: true,
+    });
+    expect(
+      selectRealtimeHeaderState({
+        ...state,
+        snapshotCoverage: {
+          ...state.snapshotCoverage,
+          recentWindowComplete: true,
+        },
+        retentionCoverage: {
+          ...state.retentionCoverage,
+          recentWindowComplete: true,
+        },
+      }),
+    ).toMatchObject({
+      presenceReady: true,
+      snapshotReady: true,
+      retentionLimited: false,
+    });
+  });
+
   beforeEach(() => {
     container = document.createElement("div");
     document.body.appendChild(container);

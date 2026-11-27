@@ -46,6 +46,13 @@ export interface RealtimeEventCollection {
   forEach(callback: (event: RealtimeEvent) => void): void;
 }
 
+export interface RealtimeRetentionCoverage {
+  /** Newest timestamp omitted by the local fact budget, not a server watermark. */
+  afterMs: number;
+  presenceWindowComplete: boolean;
+  recentWindowComplete: boolean;
+}
+
 export interface RealtimeChannelState {
   status: RealtimeConnectionState;
   hasConnected: boolean;
@@ -54,6 +61,7 @@ export interface RealtimeChannelState {
   viewsLast30m: number;
   snapshotActiveNow: number | null;
   snapshotCoverage?: RealtimeSnapshotCoverage;
+  retentionCoverage?: RealtimeRetentionCoverage;
   events: RealtimeEvent[];
   eventCollection?: RealtimeEventCollection;
   points: RealtimeVisitorPoint[];

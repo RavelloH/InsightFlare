@@ -21,6 +21,8 @@ import type {
   RealtimeVisitorPoint,
 } from "@/lib/realtime/types";
 const RECORD_WINDOW_MS = 30 * 60 * 1000;
+// A per-channel retained-record guard, not an estimate of total JS heap.
+export const MAX_RETAINED_REALTIME_EVENTS = 30_000;
 const ACTIVE_WINDOW_MS = 5 * 60 * 1000;
 const MAX_RECONNECT_ATTEMPTS = 5;
 const RECONNECT_DELAY_MS = 2_000;
@@ -421,9 +423,15 @@ function applySnapshot(channel: ChannelContext, payload: unknown): void {
   const now = Date.now();
   const snapshotEvents = resolveSnapshotEvents(snapshot);
 
+  const sorted = sortAndPruneEvents(snapshotEvents, now);
+  channel.state.retentionCoverage = undefined;
+  const omittedAt = sorted[MAX_RETAINED_REALTIME_EVENTS]?.eventAt;
   channel.records = new RecentEventStore(
-    sortAndPruneEvents(snapshotEvents, now),
+    sorted.length > MAX_RETAINED_REALTIME_EVENTS
+      ? sorted.slice(0, MAX_RETAINED_REALTIME_EVENTS)
+      : sorted,
   );
+  if (omittedAt !== undefined) noteRetentionBoundary(channel, omittedAt, now);
   if (channel.visitProjection.consumers > 0)
     channel.visitProjection.projection = new RecentVisitProjection();
   channel.state.snapshotActiveNow = snapshot.activeNow;
@@ -447,6 +455,8 @@ function flushPendingEvents(channel: ChannelContext): void {
   channel.pendingEvents = [];
   const now = Date.now();
   channel.records.merge(pendingEvents, now);
+  const omittedAt = channel.records.retainNewest(MAX_RETAINED_REALTIME_EVENTS);
+  if (omittedAt !== undefined) noteRetentionBoundary(channel, omittedAt, now);
   recomputeDerivedState(channel, now);
   if (activityListeners.has(channel.siteId)) {
     if (
@@ -508,7 +518,53 @@ function retainedPrefixLength<T>(
   return low;
 }
 
+function noteRetentionBoundary(
+  channel: ChannelContext,
+  omittedAt: number,
+  now: number,
+): void {
+  const previous = channel.state.retentionCoverage;
+  const afterMs = Math.max(previous?.afterMs ?? -Infinity, omittedAt);
+  if (!previous || previous.recentWindowComplete) {
+    // A detailed view must not keep a stale full visit index when coverage falls.
+    channel.visitProjection.projection = undefined;
+    channel.visitProjection.blocks = undefined;
+  }
+  channel.state.retentionCoverage = {
+    afterMs,
+    presenceWindowComplete: now - ACTIVE_WINDOW_MS > afterMs,
+    recentWindowComplete: now - RECORD_WINDOW_MS > afterMs,
+  };
+}
+
+function updateLocalRetentionCoverage(
+  channel: ChannelContext,
+  now: number,
+): boolean {
+  const retention = channel.state.retentionCoverage;
+  if (
+    !retention ||
+    channel.state.status !== "connected" ||
+    channel.state.snapshotActiveNow === null
+  )
+    return false;
+  const presenceWindowComplete = now - ACTIVE_WINDOW_MS > retention.afterMs;
+  const recentWindowComplete = now - RECORD_WINDOW_MS > retention.afterMs;
+  if (
+    retention.presenceWindowComplete === presenceWindowComplete &&
+    retention.recentWindowComplete === recentWindowComplete
+  )
+    return false;
+  channel.state.retentionCoverage = {
+    ...retention,
+    presenceWindowComplete,
+    recentWindowComplete,
+  };
+  return true;
+}
+
 function updateRollingCoverage(channel: ChannelContext, now: number): boolean {
+  const retentionChanged = updateLocalRetentionCoverage(channel, now);
   const coverage = channel.state.snapshotCoverage;
   if (
     !coverage ||
@@ -516,7 +572,7 @@ function updateRollingCoverage(channel: ChannelContext, now: number): boolean {
     channel.state.status !== "connected" ||
     channel.state.snapshotActiveNow === null
   )
-    return false;
+    return retentionChanged;
   const presenceWindowComplete =
     now - ACTIVE_WINDOW_MS > coverage.eventPrefixAfterMs;
   const recentWindowComplete =
@@ -525,7 +581,7 @@ function updateRollingCoverage(channel: ChannelContext, now: number): boolean {
     coverage.presenceWindowComplete === presenceWindowComplete &&
     coverage.recentWindowComplete === recentWindowComplete
   )
-    return false;
+    return retentionChanged;
   channel.state.snapshotCoverage = {
     ...coverage,
     presenceWindowComplete,
@@ -604,6 +660,9 @@ function createPublishedSnapshot(
     ...(state.snapshotCoverage
       ? { snapshotCoverage: state.snapshotCoverage }
       : {}),
+    ...(state.retentionCoverage
+      ? { retentionCoverage: state.retentionCoverage }
+      : {}),
     get events() {
       return (events ??= flattenEventBlocks(sourceBlocks));
     },
@@ -635,6 +694,9 @@ function cloneState(
     snapshotActiveNow: state.snapshotActiveNow,
     ...(state.snapshotCoverage
       ? { snapshotCoverage: state.snapshotCoverage }
+      : {}),
+    ...(state.retentionCoverage
+      ? { retentionCoverage: state.retentionCoverage }
       : {}),
     events: copyCollections ? [...state.events] : state.events,
     points: copyCollections ? [...state.points] : state.points,
@@ -1321,6 +1383,30 @@ class RecentEventStore {
     }
     if (changed) this.publishedBlocks = undefined;
     return changed;
+  }
+
+  /** Drop the oldest facts after deduplication, without mutating old snapshots. */
+  retainNewest(limit: number): number | undefined {
+    let excess = this.byId.size - limit;
+    if (excess <= 0) return undefined;
+    let newestOmitted: number | undefined;
+    const blocks = this.snapshot();
+    for (let i = blocks.length - 1; i >= 0 && excess > 0; i--) {
+      const block = blocks[i];
+      const retained = Math.max(0, block.length - excess);
+      for (let j = retained; j < block.length; j++) {
+        const event = block[j];
+        this.byId.delete(event.id);
+        this.counters.remove(event);
+      }
+      newestOmitted = block[retained].eventAt;
+      const key = this.blockKey(block[0]);
+      if (retained === 0) this.blocks.delete(key);
+      else this.blocks.set(key, block.slice(0, retained));
+      excess -= block.length - retained;
+    }
+    this.publishedBlocks = undefined;
+    return newestOmitted;
   }
 
   merge(next: readonly RealtimeEvent[], now: number): void {

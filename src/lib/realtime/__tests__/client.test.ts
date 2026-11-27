@@ -446,6 +446,110 @@ describe("realtime client", () => {
     );
   });
 
+  it("bounds retained live facts, preserves old snapshots and independently restores window coverage", async () => {
+    const client = await importClientWithEnv();
+    const { selectRealtimeCoverage } = await import("@/lib/realtime/coverage");
+    vi.stubGlobal("WebSocket", FakeSocket);
+    getRealtimeBroadcastCallbackCountMock.mockReturnValue(0);
+    releases.push(client.acquireRealtimeChannel("local-retention"));
+    const socket = sockets[0]!;
+    socket.open();
+    const now = Date.now(),
+      limit = client.MAX_RETAINED_REALTIME_EVENTS;
+    const at = now - 5 * 60_000 + 1000;
+    const fact = (id: string, eventAt: number) => ({
+      id,
+      eventType: "visit",
+      eventAt,
+      visitorId: id,
+      visitId: id,
+    });
+    const events = Array.from({ length: limit }, (_, i) => fact("e" + i, at));
+    socket.message(realtimeMessage("snapshot", { activeNow: limit, events }));
+    const before = client.getRealtimeChannelSnapshot("local-retention");
+    expect(before.eventCollection?.length).toBe(limit);
+    expect(selectRealtimeCoverage(before)).toMatchObject({
+      snapshotReady: true,
+      presenceReady: true,
+      retentionLimited: false,
+    });
+    socket.message(realtimeMessage("event", fact("new", now)));
+    socket.message(realtimeMessage("event", fact("new", now)));
+    socket.message(realtimeMessage("event", fact("newer", now + 1)));
+    vi.advanceTimersByTime(80);
+    const read = () => client.getRealtimeChannelSnapshot("local-retention");
+    const limited = read();
+    expect(limited.eventCollection?.length).toBe(limit);
+    expect(limited.viewsLast30m).toBe(limit);
+    expect(limited.visitorsLast30m).toBe(limit);
+    expect(limited.eventCollection?.slice(0, 2).map((e) => e.id)).toEqual([
+      "newer",
+      "new",
+    ]);
+    expect(limited.retentionCoverage).toEqual({
+      afterMs: at,
+      presenceWindowComplete: false,
+      recentWindowComplete: false,
+    });
+    expect(selectRealtimeCoverage(limited)).toMatchObject({
+      snapshotReady: false,
+      presenceReady: false,
+      retentionLimited: true,
+    });
+    expect(before.eventCollection?.length).toBe(limit);
+    expect(before.eventCollection?.find((e) => e.id === "new")).toBeUndefined();
+    expect(before.retentionCoverage).toBeUndefined();
+    socket.message(realtimeMessage("event", fact("older", at - 1000)));
+    vi.advanceTimersByTime(80);
+    expect(read().eventCollection?.length).toBe(limit);
+    expect(
+      read().eventCollection?.find((e) => e.id === "older"),
+    ).toBeUndefined();
+    expect(read().retentionCoverage?.afterMs).toBe(at);
+    vi.advanceTimersByTime(5000);
+    expect(selectRealtimeCoverage(read())).toMatchObject({
+      snapshotReady: false,
+      presenceReady: true,
+      retentionLimited: true,
+    });
+    expect(read().activeNow).toBe(2);
+    vi.advanceTimersByTime(25 * 60_000);
+    expect(selectRealtimeCoverage(read())).toMatchObject({
+      snapshotReady: true,
+      presenceReady: true,
+      retentionLimited: false,
+    });
+    expect(read().eventCollection?.length).toBe(2);
+    expect(limited.retentionCoverage?.recentWindowComplete).toBe(false);
+    expect(sockets).toHaveLength(1);
+    socket.message(realtimeMessage("snapshot", { activeNow: 0, events: [] }));
+    expect(read().retentionCoverage).toBeUndefined();
+  });
+
+  it("bounds oversized legacy snapshots before building the retained fact index", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    getRealtimeBroadcastCallbackCountMock.mockReturnValue(0);
+    releases.push(client.acquireRealtimeChannel("large-legacy"));
+    const socket = sockets[0]!;
+    socket.open();
+    const now = Date.now(),
+      limit = client.MAX_RETAINED_REALTIME_EVENTS;
+    const events = Array.from({ length: limit + 2 }, (_, i) => ({
+      id: "legacy" + i,
+      eventAt: now - i,
+      eventType: "visit",
+      visitorId: "v" + i,
+    }));
+    socket.message(
+      realtimeMessage("snapshot", { activeNow: limit + 2, events }),
+    );
+    const state = client.getRealtimeChannelSnapshot("large-legacy");
+    expect(state.eventCollection?.length).toBe(limit);
+    expect(state.retentionCoverage?.afterMs).toBe(now - limit);
+    expect(state.viewsLast30m).toBe(limit);
+  });
+
   it("recovers independent rolling windows from a strict compact prefix without requesting another snapshot", async () => {
     const client = await importClientWithEnv();
     const { encodeCompactRealtimeSnapshot } =

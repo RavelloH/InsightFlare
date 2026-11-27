@@ -72,6 +72,10 @@ function createRealtimeSnapshotView(
           next.status !== published!.status ||
           next.hasConnected !== published!.hasConnected ||
           next.snapshotCoverage !== published!.snapshotCoverage ||
+          next.retentionCoverage?.presenceWindowComplete !==
+            published!.retentionCoverage?.presenceWindowComplete ||
+          next.retentionCoverage?.recentWindowComplete !==
+            published!.retentionCoverage?.recentWindowComplete ||
           (next.snapshotActiveNow === null) !==
             (published!.snapshotActiveNow === null);
         const elapsed = Date.now() - lastPublishedAt;

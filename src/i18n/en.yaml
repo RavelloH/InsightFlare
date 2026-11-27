@@ -1133,6 +1133,7 @@ realtime:
   panelViews30m: "Views in last 30m"
   panelAnalysisMode: "Analysis mode"
   presenceUnavailable: "The current online count cannot be confirmed from the received activity records."
+  retentionLimited: "The local live activity limit was reached. Recent logs remain available; affected statistics will resume when their windows are complete."
   snapshotLimited: "The initial activity snapshot exceeded its resource budget. Recent logs remain available, but complete live statistics are temporarily unavailable."
   panelModeNative: "Live activity is updating automatically."
   panelModeFiltered: "Filters are applied; analysis uses standard queries."

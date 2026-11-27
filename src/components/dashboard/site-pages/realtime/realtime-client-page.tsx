@@ -56,6 +56,7 @@ const areRealtimePageStatesEqual = (
   left.presenceReady === right.presenceReady &&
   left.snapshotReady === right.snapshotReady &&
   left.coverageLimited === right.coverageLimited &&
+  left.retentionLimited === right.retentionLimited &&
   left.presenceLimited === right.presenceLimited &&
   left.activeNow === right.activeNow &&
   left.visitorsLast30m === right.visitorsLast30m &&
@@ -126,9 +127,11 @@ export function RealtimeClientPage({
           role="status"
           className="rounded-md border mx-4 px-3 py-2 text-sm text-muted-foreground"
         >
-          {realtime.coverageLimited
-            ? messages.realtime.snapshotLimited
-            : messages.realtime.presenceUnavailable}
+          {realtime.retentionLimited
+            ? messages.realtime.retentionLimited
+            : realtime.coverageLimited
+              ? messages.realtime.snapshotLimited
+              : messages.realtime.presenceUnavailable}
         </p>
       ) : null}
       <div className="relative h-[min(72svh,calc(100svh-10.5rem))] min-h-[18rem] sm:min-h-[22rem] overflow-hidden">
