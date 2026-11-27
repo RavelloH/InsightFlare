@@ -92,7 +92,11 @@ describe("realtime product views", () => {
           visitsComplete: true,
         },
       }),
-    ).toMatchObject({ snapshotReady: false, coverageLimited: true });
+    ).toMatchObject({
+      snapshotReady: false,
+      presenceReady: false,
+      coverageLimited: true,
+    });
     expect(
       selectRealtimeHeaderState({
         ...state,
@@ -103,7 +107,11 @@ describe("realtime product views", () => {
           visitsComplete: false,
         },
       }),
-    ).toMatchObject({ snapshotReady: false, coverageLimited: true });
+    ).toMatchObject({
+      snapshotReady: true,
+      presenceReady: true,
+      coverageLimited: false,
+    });
   });
   beforeEach(() => {
     container = document.createElement("div");

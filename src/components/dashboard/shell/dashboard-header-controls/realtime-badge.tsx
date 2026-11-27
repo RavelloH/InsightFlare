@@ -10,6 +10,7 @@ import {
 import { realtimeStatusText } from "@/components/dashboard/realtime/realtime-status-indicator";
 import { useRealtimeChannelSelector } from "@/hooks/use-realtime-channel";
 import type { AppMessages } from "@/lib/i18n/messages";
+import { selectRealtimeCoverage } from "@/lib/realtime/coverage";
 import type {
   RealtimeChannelState,
   RealtimeConnectionState,
@@ -18,16 +19,7 @@ export const selectRealtimeHeaderState = (state: RealtimeChannelState) => ({
   activeNow: state.activeNow,
   status: state.status,
   hasConnected: state.hasConnected,
-  coverageLimited: Boolean(
-    state.snapshotCoverage &&
-    (!state.snapshotCoverage.eventsComplete ||
-      !state.snapshotCoverage.visitsComplete),
-  ),
-  snapshotReady:
-    state.snapshotActiveNow !== null &&
-    (!state.snapshotCoverage ||
-      (state.snapshotCoverage.eventsComplete &&
-        state.snapshotCoverage.visitsComplete)),
+  ...selectRealtimeCoverage(state),
 });
 export type RealtimeHeaderState = ReturnType<typeof selectRealtimeHeaderState>;
 export const areRealtimeHeaderStatesEqual = (
@@ -37,8 +29,10 @@ export const areRealtimeHeaderStatesEqual = (
   left.activeNow === right.activeNow &&
   left.status === right.status &&
   left.hasConnected === right.hasConnected &&
+  left.presenceReady === right.presenceReady &&
   left.snapshotReady === right.snapshotReady &&
-  left.coverageLimited === right.coverageLimited;
+  left.coverageLimited === right.coverageLimited &&
+  left.presenceLimited === right.presenceLimited;
 export function RealtimeActiveBadge({
   activeNow,
   status,
@@ -152,6 +146,7 @@ export function RealtimeStatusPanel({
         ? labels.panelModeFiltered
         : labels.panelModeSnapshot;
   const ready = state.snapshotReady && state.status === "connected";
+  const presenceReady = state.presenceReady && state.status === "connected";
 
   return (
     <div className="space-y-5">
@@ -159,7 +154,11 @@ export function RealtimeStatusPanel({
         <p className="text-xs text-muted-foreground">{labels.panelSiteScope}</p>
         <p className="text-sm text-muted-foreground">{labels.activeNow}</p>
         <div className="font-mono text-3xl font-semibold tabular-nums">
-          {ready ? <AnimatedNumber value={state.activeNow} continuous /> : "--"}
+          {presenceReady ? (
+            <AnimatedNumber value={state.activeNow} continuous />
+          ) : (
+            "--"
+          )}
         </div>
       </div>
       <div className="grid grid-cols-2 gap-3">
@@ -181,10 +180,20 @@ export function RealtimeStatusPanel({
         <h3 className="text-sm font-medium">{labels.panelAnalysisMode}</h3>
         <AutoTransition type="fade" initial={false}>
           <p
-            key={state.coverageLimited ? "limited" : mode}
+            key={
+              state.coverageLimited
+                ? "limited"
+                : state.presenceLimited
+                  ? "presence-limited"
+                  : mode
+            }
             className="text-sm text-muted-foreground"
           >
-            {state.coverageLimited ? labels.snapshotLimited : modeText}
+            {state.coverageLimited
+              ? labels.snapshotLimited
+              : state.presenceLimited
+                ? labels.presenceUnavailable
+                : modeText}
           </p>
         </AutoTransition>
       </div>

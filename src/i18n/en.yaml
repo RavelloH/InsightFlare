@@ -1132,6 +1132,7 @@ realtime:
   panelVisitors30m: "Visitors in last 30m"
   panelViews30m: "Views in last 30m"
   panelAnalysisMode: "Analysis mode"
+  presenceUnavailable: "The current online count cannot be confirmed from the received activity records."
   snapshotLimited: "The initial activity snapshot exceeded its resource budget. Recent logs remain available, but complete live statistics are temporarily unavailable."
   panelModeNative: "Live activity is updating automatically."
   panelModeFiltered: "Filters are applied; analysis uses standard queries."

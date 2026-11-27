@@ -47,16 +47,37 @@ export function readRecentRealtimeEvents(
   fromMs: number,
   toMs: number,
   limit?: number,
+  narrowCandidates = false,
 ): Array<Record<string, unknown>> {
+  const narrow = narrowCandidates && typeof limit === "number";
   const limitClause =
-    typeof limit === "number" ? "\n        LIMIT ?\n      " : "";
+    typeof limit === "number" && !narrow ? "\n        LIMIT ?\n      " : "";
   const bindings: SqlBinding[] = [fromMs, toMs, fromMs, toMs, fromMs, toMs];
   if (typeof limit === "number") {
     bindings.push(limit);
   }
 
+  // Materialize only row identifiers and ordering keys before fetching wide
+  // payloads and evaluating previous-visit lookups. This bounds projection,
+  // not the underlying scan of unindexed started_at / ended_at predicates.
+  const candidates = narrow
+    ? `WITH candidates AS MATERIALIZED (
+      SELECT rowid AS row_id, 0 AS source, started_at AS event_at, 1 AS priority
+      FROM buffered_visits WHERE started_at BETWEEN ? AND ?
+      UNION ALL
+      SELECT rowid, 1, occurred_at, CASE WHEN event_name = '${WS_PRESENCE_LEAVE_EVENT}' THEN 0 ELSE 1 END FROM buffered_custom_events
+      WHERE occurred_at BETWEEN ? AND ?
+      UNION ALL
+      SELECT rowid, 2, ended_at, 0 FROM buffered_visits
+      WHERE status NOT IN ('open', 'hidden_pending')
+        AND ended_at IS NOT NULL AND ended_at BETWEEN ? AND ?
+      ORDER BY event_at DESC, priority DESC, source ASC, row_id ASC
+      LIMIT ?
+    )`
+    : "";
   const rows = context.sqlAll<RealtimeSnapshotRecord>(
     `
+      ${candidates}
       SELECT
         id,
         eventType,
@@ -217,9 +238,9 @@ export function readRecentRealtimeEvents(
             ELSE ''
           END AS visibilityState,
           latitude,
-          longitude
+          longitude${narrow ? ", 0 AS sourceOrder, v.rowid AS rowOrder" : ""}
         FROM buffered_visits v
-        WHERE started_at BETWEEN ? AND ?
+        WHERE ${narrow ? "v.rowid IN (SELECT row_id FROM candidates WHERE source = 0)" : "started_at BETWEEN ? AND ?"}
         UNION ALL
         SELECT
           event_id AS id,
@@ -317,12 +338,12 @@ export function readRecentRealtimeEvents(
             ELSE ''
           END AS visibilityState,
           v.latitude AS latitude,
-          v.longitude AS longitude
+          v.longitude AS longitude${narrow ? ", 1 AS sourceOrder, e.rowid AS rowOrder" : ""}
         FROM buffered_custom_events e
         LEFT JOIN buffered_visits v
           ON v.site_id = e.site_id
          AND v.visit_id = e.visit_id
-        WHERE e.occurred_at BETWEEN ? AND ?
+        WHERE ${narrow ? "e.rowid IN (SELECT row_id FROM candidates WHERE source = 1)" : "e.occurred_at BETWEEN ? AND ?"}
         UNION ALL
         SELECT
           'leave:' || visit_id AS id,
@@ -416,17 +437,15 @@ export function readRecentRealtimeEvents(
           END AS performance,
           '' AS visibilityState,
           latitude,
-          longitude
+          longitude${narrow ? ", 2 AS sourceOrder, v.rowid AS rowOrder" : ""}
         FROM buffered_visits v
-        WHERE status NOT IN ('open', 'hidden_pending')
-          AND ended_at IS NOT NULL
-          AND ended_at BETWEEN ? AND ?
+        WHERE ${narrow ? "v.rowid IN (SELECT row_id FROM candidates WHERE source = 2)" : "status NOT IN ('open', 'hidden_pending') AND ended_at IS NOT NULL AND ended_at BETWEEN ? AND ?"}
       )
       ORDER BY eventAt DESC
              , CASE
                  WHEN eventType = '${WS_PRESENCE_LEAVE_EVENT}' THEN 0
                  ELSE 1
-               END DESC${limitClause}
+               END DESC${narrow ? ", sourceOrder ASC, rowOrder ASC" : ""}${limitClause}
     `,
     ...bindings,
   );
@@ -578,6 +597,7 @@ export async function pushInitialRealtimeSnapshot(
       fromMs,
       now,
       bounded ? WS_SNAPSHOT_EVENT_LIMIT + 1 : undefined,
+      protocol === COMPACT_SNAPSHOT_PROTOCOL,
     );
     const visits = readActiveRealtimeVisits(
       context,

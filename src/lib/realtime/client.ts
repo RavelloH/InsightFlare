@@ -473,7 +473,10 @@ function pruneExpiredChannelState(channel: ChannelContext): void {
     now - ACTIVE_WINDOW_MS,
     (time) => time,
   );
-  if (activeCount === times.length) return;
+  if (activeCount === times.length) {
+    if (updateRollingCoverage(channel, now)) publishChannelState(channel);
+    return;
+  }
   channel.activeEventTimes = times.slice(0, activeCount);
   channel.state.activeNow = activeCount;
   const points = channel.state.points;
@@ -484,6 +487,7 @@ function pruneExpiredChannelState(channel: ChannelContext): void {
   );
   if (pointCount !== points.length)
     channel.state.points = points.slice(0, pointCount);
+  updateRollingCoverage(channel, now);
   publishChannelState(channel);
 }
 
@@ -504,7 +508,34 @@ function retainedPrefixLength<T>(
   return low;
 }
 
+function updateRollingCoverage(channel: ChannelContext, now: number): boolean {
+  const coverage = channel.state.snapshotCoverage;
+  if (
+    !coverage ||
+    coverage.eventPrefixAfterMs === undefined ||
+    channel.state.status !== "connected" ||
+    channel.state.snapshotActiveNow === null
+  )
+    return false;
+  const presenceWindowComplete =
+    now - ACTIVE_WINDOW_MS > coverage.eventPrefixAfterMs;
+  const recentWindowComplete =
+    now - RECORD_WINDOW_MS > coverage.eventPrefixAfterMs;
+  if (
+    coverage.presenceWindowComplete === presenceWindowComplete &&
+    coverage.recentWindowComplete === recentWindowComplete
+  )
+    return false;
+  channel.state.snapshotCoverage = {
+    ...coverage,
+    presenceWindowComplete,
+    recentWindowComplete,
+  };
+  return true;
+}
+
 function recomputeDerivedState(channel: ChannelContext, now: number): void {
+  updateRollingCoverage(channel, now);
   const derived = buildPresenceState(channel.records.snapshot(), now);
   channel.activeEventTimes = derived.activeEventTimes;
   channel.state.activeNow = derived.activeNow;
@@ -615,7 +646,9 @@ function resolveSnapshotEvents(snapshot: RealtimeSnapshot): RealtimeEvent[] {
     return snapshot.events;
   }
 
-  if (snapshot.coverage && !snapshot.coverage.eventsComplete) return [];
+  // An explicit event collection is authoritative, even when empty. Only
+  // legacy snapshots without coverage may use synthetic compatibility visits.
+  if (snapshot.coverage) return [];
 
   if (snapshot.visits.length > 0) {
     return snapshot.visits.map((visit) => ({
@@ -1613,6 +1646,43 @@ function normalizeRealtimeSnapshot(payload: unknown): RealtimeSnapshot {
         Array.isArray(rawVisits) &&
         visits.length === visitsRaw.length,
     };
+    // Active visits can outlive the event window. Do not synthesize pageviews
+    // or report a false zero from an empty event collection in that case.
+    if (
+      coverage.eventsComplete &&
+      events.length === 0 &&
+      ((activeNow ?? 0) > 0 || !coverage.visitsComplete)
+    ) {
+      coverage.presenceWindowComplete = false;
+    }
+    // The compact encoder retains a newest-first prefix. Only prove a
+    // strict time bound if every retained raw timestamp is valid and ordered.
+    // Do not infer a boundary from a normalized fallback timestamp.
+    if (
+      compact &&
+      valid &&
+      raw?.eventsComplete === false &&
+      Array.isArray(rawEvents) &&
+      events.length > 0 &&
+      events.length === eventsRaw.length
+    ) {
+      let previous = toMs;
+      let ordered = true;
+      for (const item of eventsRaw) {
+        const at = (item as Record<string, unknown>)?.eventAt;
+        if (
+          typeof at !== "number" ||
+          !Number.isFinite(at) ||
+          at < fromMs ||
+          at > previous
+        ) {
+          ordered = false;
+          break;
+        }
+        previous = at;
+      }
+      if (ordered) coverage.eventPrefixAfterMs = previous;
+    }
   }
   return { activeNow, events, points, visits, coverage };
 }

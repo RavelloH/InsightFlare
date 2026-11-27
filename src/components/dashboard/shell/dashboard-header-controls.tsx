@@ -406,6 +406,7 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
     activeNow,
     status: realtimeStatus,
     snapshotReady: realtimeSnapshotReady,
+    presenceReady: realtimePresenceReady,
   } = realtimeHeaderState;
 
   const orderedAllowedIntervals = INTERVAL_ORDER.filter((value) =>
@@ -661,11 +662,15 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
                 activeNow={activeNow}
                 status={realtimeStatus}
                 showValue={
-                  realtimeSnapshotReady && realtimeStatus === "connected"
+                  realtimePresenceReady && realtimeStatus === "connected"
                 }
                 label={messages.realtime.activeNow}
                 messages={messages}
-                pulse={realtimeMode === "native" && realtimeSnapshotReady}
+                pulse={
+                  realtimeMode === "native" &&
+                  realtimeSnapshotReady &&
+                  realtimePresenceReady
+                }
                 open={mobileRealtimeOpen}
                 onClick={() => setMobileRealtimeOpen(true)}
               />
@@ -916,11 +921,15 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
                 activeNow={activeNow}
                 status={realtimeStatus}
                 showValue={
-                  realtimeSnapshotReady && realtimeStatus === "connected"
+                  realtimePresenceReady && realtimeStatus === "connected"
                 }
                 label={messages.realtime.activeNow}
                 messages={messages}
-                pulse={realtimeMode === "native" && realtimeSnapshotReady}
+                pulse={
+                  realtimeMode === "native" &&
+                  realtimeSnapshotReady &&
+                  realtimePresenceReady
+                }
                 open={desktopRealtimeOpen}
                 onClick={() => setDesktopRealtimeOpen(true)}
               />

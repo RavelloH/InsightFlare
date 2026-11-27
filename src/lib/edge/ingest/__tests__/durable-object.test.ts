@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AnalyticsEnginePoint } from "@/lib/edge/analytics-engine/schema";
 import { IngestDurableObject } from "@/lib/edge/ingest/durable-object";
+import { readRecentRealtimeEvents } from "@/lib/edge/ingest/realtime";
 import type {
   Env,
   IngestEnvelopePayload,
@@ -2610,6 +2611,151 @@ describe("IngestDurableObject", () => {
       perf_ttfb_ms: 12.346,
       perf_lcp_ms: 999.4,
     });
+  });
+
+  it("projects the same bounded realtime payloads from narrow candidate rows in SQLite", () => {
+    const ctx = createTestDo();
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "previous",
+      session_id: "journey",
+      started_at: NOW - 1900000,
+      last_activity_at: NOW - 1900000,
+      dirty: 0,
+    });
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "old",
+      session_id: "journey",
+      started_at: NOW - 16000,
+      last_activity_at: NOW - 16000,
+      dirty: 0,
+      status: "complete",
+      ended_at: NOW - 9000,
+      finalized_at: NOW - 9000,
+    });
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "new",
+      session_id: "journey",
+      started_at: NOW - 6000,
+      last_activity_at: NOW - 6000,
+      dirty: 0,
+      title: "new page",
+      pathname: "/new",
+    });
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "hidden",
+      session_id: "other",
+      started_at: NOW - 12000,
+      last_activity_at: NOW - 12000,
+      status: "hidden_pending",
+      hidden_at: NOW - 10000,
+      dirty: 0,
+    });
+    insertBufferedCustomEvent(ctx.sql, {
+      event_id: "custom",
+      visit_id: "new",
+      occurred_at: NOW - 3000,
+      event_data_json: '{"value":42}',
+      user_id: "custom-user",
+    });
+    insertBufferedCustomEvent(ctx.sql, {
+      event_id: "orphan",
+      visit_id: "missing",
+      occurred_at: NOW - 1000,
+      event_data_json: '{"x":"中文"}',
+    });
+    const queries: string[] = [];
+    const context = {
+      sqlAll: <T>(query: string, ...bindings: SqlBinding[]) => {
+        queries.push(query);
+        return localRows(ctx.sql, query, ...bindings) as T[];
+      },
+    };
+    const from = NOW - 1800000;
+    const legacy = readRecentRealtimeEvents(context, from, NOW);
+    expect(legacy.map((row) => row.id)).toEqual([
+      "orphan",
+      "custom",
+      "new",
+      "leave:old",
+      "hidden",
+      "old",
+    ]);
+    expect(legacy.find((row) => row.id === "new")).toMatchObject({
+      previousVisitId: "old",
+      previousVisitStartedAt: NOW - 16000,
+    });
+    expect(legacy.find((row) => row.id === "old")).toMatchObject({
+      previousVisitId: "previous",
+      previousVisitStartedAt: NOW - 1900000,
+    });
+    for (const limit of [1, 2, 3, 5, 6, 7, 5001]) {
+      const narrow = readRecentRealtimeEvents(context, from, NOW, limit, true);
+      expect(narrow).toEqual(legacy.slice(0, limit));
+      expect(queries.at(-1)).toContain("WITH candidates AS MATERIALIZED");
+    }
+  });
+
+  it("uses a deterministic compact prefix for timestamp ties and leave priority", () => {
+    const ctx = createTestDo();
+    const at = NOW - 1000;
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "first",
+      started_at: at,
+      last_activity_at: at,
+      status: "open",
+      dirty: 0,
+    });
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "second",
+      started_at: at,
+      last_activity_at: at,
+      status: "open",
+      dirty: 0,
+    });
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "ended",
+      started_at: at - 2000,
+      last_activity_at: at - 2000,
+      status: "complete",
+      ended_at: at,
+      finalized_at: at,
+      dirty: 0,
+    });
+    insertBufferedCustomEvent(ctx.sql, {
+      event_id: "event",
+      visit_id: "first",
+      occurred_at: at,
+    });
+    insertBufferedCustomEvent(ctx.sql, {
+      event_id: "reserved",
+      visit_id: "first",
+      occurred_at: at,
+      event_name: "__presence_leave",
+    });
+    const context = {
+      sqlAll: <T>(query: string, ...bindings: SqlBinding[]) =>
+        localRows(ctx.sql, query, ...bindings) as T[],
+    };
+    const full = readRecentRealtimeEvents(
+      context,
+      NOW - 1800000,
+      NOW,
+      10,
+      true,
+    );
+    expect(full.map((row) => row.id)).toEqual([
+      "first",
+      "second",
+      "event",
+      "reserved",
+      "leave:ended",
+      "ended",
+    ]);
+    for (let limit = 1; limit <= full.length; limit++) {
+      expect(
+        readRecentRealtimeEvents(context, NOW - 1800000, NOW, limit, true),
+      ).toEqual(full.slice(0, limit));
+    }
   });
 
   it("pushes snapshots and realtime events to websocket clients and prunes stale sockets", async () => {

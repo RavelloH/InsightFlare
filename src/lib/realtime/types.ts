@@ -17,6 +17,11 @@ export interface RealtimeSnapshotCoverage {
   toMs: number;
   eventsComplete: boolean;
   visitsComplete: boolean;
+  /** Strictly newer timestamps are covered by the retained compact prefix. */
+  eventPrefixAfterMs?: number;
+  /** Client rolling-window readiness, not a durable-data watermark. */
+  presenceWindowComplete?: boolean;
+  recentWindowComplete?: boolean;
 }
 
 export type RealtimeSnapshot = Omit<RealtimeEntitySnapshotData, "activeNow"> & {

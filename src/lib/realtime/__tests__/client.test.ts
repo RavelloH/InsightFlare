@@ -446,6 +446,144 @@ describe("realtime client", () => {
     );
   });
 
+  it("recovers independent rolling windows from a strict compact prefix without requesting another snapshot", async () => {
+    const client = await importClientWithEnv();
+    const { encodeCompactRealtimeSnapshot } =
+      await import("@/lib/realtime/snapshot-codec");
+    const { selectRealtimeCoverage } = await import("@/lib/realtime/coverage");
+    vi.stubGlobal("WebSocket", FakeSocket);
+    releases.push(client.acquireRealtimeChannel("prefix-coverage"));
+    const socket = sockets[0]!;
+    socket.open();
+    const now = Date.now();
+    const boundary = now - 5 * 60_000;
+    const events = [
+      {
+        id: "new",
+        eventType: "visit",
+        eventAt: now,
+        visitorId: "new",
+        visitId: "new",
+      },
+      {
+        id: "boundary",
+        eventType: "visit",
+        eventAt: boundary,
+        visitorId: "old",
+        visitId: "old",
+      },
+    ];
+    const encoded = JSON.parse(
+      encodeCompactRealtimeSnapshot(events, [], 2, now - 1800000, now),
+    ).data;
+    encoded.coverage.eventsComplete = false;
+    socket.message(realtimeMessage("snapshot", encoded));
+    const read = () => client.getRealtimeChannelSnapshot("prefix-coverage");
+    expect(read().snapshotCoverage).toMatchObject({
+      eventPrefixAfterMs: boundary,
+      presenceWindowComplete: false,
+      recentWindowComplete: false,
+    });
+    expect(selectRealtimeCoverage(read())).toMatchObject({
+      presenceReady: false,
+      snapshotReady: false,
+    });
+    vi.advanceTimersByTime(5000);
+    expect(selectRealtimeCoverage(read())).toMatchObject({
+      presenceReady: true,
+      snapshotReady: false,
+    });
+    expect(read().activeNow).toBe(1);
+    const partial = read();
+    vi.advanceTimersByTime(25 * 60_000);
+    expect(selectRealtimeCoverage(read())).toMatchObject({
+      presenceReady: true,
+      snapshotReady: true,
+      coverageLimited: false,
+    });
+    expect(read().snapshotCoverage?.eventsComplete).toBe(false);
+    expect(partial.snapshotCoverage?.recentWindowComplete).toBe(false);
+    expect(sockets).toHaveLength(1);
+    socket.closeFromServer();
+    vi.advanceTimersByTime(2000);
+    sockets[1]!.open();
+    expect(selectRealtimeCoverage(read())).toMatchObject({
+      presenceReady: false,
+      snapshotReady: false,
+    });
+  });
+
+  it("does not infer coverage from unordered, missing, or invalid raw compact timestamps", async () => {
+    const client = await importClientWithEnv();
+    const { encodeCompactRealtimeSnapshot } =
+      await import("@/lib/realtime/snapshot-codec");
+    const { selectRealtimeCoverage } = await import("@/lib/realtime/coverage");
+    vi.stubGlobal("WebSocket", FakeSocket);
+    releases.push(client.acquireRealtimeChannel("bad-prefix"));
+    sockets[0]!.open();
+    const now = Date.now();
+    for (const events of [
+      [
+        { id: "a", eventAt: now - 600000 },
+        { id: "b", eventAt: now },
+      ],
+      [{ id: "a", eventAt: now }, { id: "b" }],
+      [
+        { id: "a", eventAt: now },
+        { id: "b", eventAt: now - 1900000 },
+      ],
+    ]) {
+      const encoded = JSON.parse(
+        encodeCompactRealtimeSnapshot(events, [], 1, now - 1800000, now),
+      ).data;
+      encoded.coverage.eventsComplete = false;
+      sockets[0]!.message(realtimeMessage("snapshot", encoded));
+      const state = client.getRealtimeChannelSnapshot("bad-prefix");
+      expect(state.snapshotCoverage?.eventPrefixAfterMs).toBeUndefined();
+      expect(selectRealtimeCoverage(state)).toMatchObject({
+        presenceReady: false,
+        snapshotReady: false,
+      });
+    }
+  });
+
+  it("uses the explicit empty event collection rather than fabricating pageviews from compatibility visits", async () => {
+    const client = await importClientWithEnv();
+    const { selectRealtimeCoverage } = await import("@/lib/realtime/coverage");
+    vi.stubGlobal("WebSocket", FakeSocket);
+    releases.push(client.acquireRealtimeChannel("empty-covered"));
+    sockets[0]!.open();
+    const now = Date.now();
+    sockets[0]!.message(
+      realtimeMessage("snapshot", {
+        activeNow: 1,
+        events: [],
+        visits: [
+          {
+            visitId: "v1",
+            visitorId: "visitor",
+            startedAt: now - 3600000,
+            lastActivityAt: now,
+          },
+        ],
+        coverage: {
+          fromMs: now - 1800000,
+          toMs: now,
+          eventsComplete: true,
+          visitsComplete: false,
+        },
+      }),
+    );
+    const state = client.getRealtimeChannelSnapshot("empty-covered");
+    expect(state.viewsLast30m).toBe(0);
+    expect(state.events).toEqual([]);
+    expect(selectRealtimeCoverage(state)).toMatchObject({
+      presenceReady: false,
+      snapshotReady: true,
+      presenceLimited: true,
+    });
+  });
+
   it("retains explicit incomplete snapshot coverage and does not synthesize omitted events", async () => {
     const client = await importClientWithEnv();
     vi.stubGlobal("WebSocket", FakeSocket);
