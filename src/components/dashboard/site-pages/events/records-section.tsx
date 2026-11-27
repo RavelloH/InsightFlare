@@ -14,6 +14,9 @@ import {
   AnalyticsTableColumnSettings,
   useAnalyticsTableColumns,
 } from "@insightflare/product-ui/tables";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
+import { Button } from "@insightflare/ui/button";
 import { Input } from "@insightflare/ui/input";
 import { Skeleton } from "@insightflare/ui/skeleton";
 import { TableCell, TableHead, TableRow } from "@insightflare/ui/table";
@@ -46,7 +49,12 @@ import {
   VisitorAvatar,
 } from "@/components/dashboard/journeys/journey-display";
 import { useDashboardQueryReady } from "@/components/dashboard/shell/dashboard-query-provider";
+import {
+  isLiveListWindow,
+  useListActivityRefresh,
+} from "@/components/dashboard/site-pages/common/use-dashboard-query";
 import { EventDetailDrawer } from "@/components/dashboard/site-pages/events/event-detail-drawer";
+import { useRealtimeListActivity } from "@/hooks/use-realtime-channel";
 import {
   fetchEventRecordDetail,
   fetchEventsRecords,
@@ -61,7 +69,10 @@ import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
 import { numberFormat } from "@/lib/dashboard/format";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
-import type { EventRecord } from "@/lib/dashboard-api/client/edge";
+import type {
+  EventRecord,
+  EventsRecordsData,
+} from "@/lib/dashboard-api/client/edge";
 import type { FilterDocument } from "@/lib/filter-contract/index";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -720,6 +731,69 @@ export const EventRecordsSection = memo(function EventRecordsSection({
     return () => window.clearTimeout(timeoutId);
   }, [query]);
 
+  const listGeneration = JSON.stringify([
+    siteId,
+    timeWindow.preset,
+    timeWindow.from,
+    timeWindow.to,
+    timeWindow.interval,
+    timeWindow.timeZone,
+    filterQueryKey(filters),
+    eventName ?? "",
+    debouncedQuery,
+    sort.key,
+    sort.direction,
+    queryReady,
+  ]);
+  // Named event details, custom bounds and arbitrary filters keep SQL semantics.
+  const activityEnabled =
+    queryReady &&
+    Boolean(siteId) &&
+    !siteId.startsWith("public:") &&
+    filters.root === null &&
+    !eventName?.trim() &&
+    !query.trim() &&
+    !debouncedQuery &&
+    timeWindow.preset !== "custom" &&
+    isLiveListWindow(timeWindow);
+  const activity = useRealtimeListActivity(
+    siteId,
+    "event",
+    listGeneration,
+    timeWindow.from,
+    activityEnabled,
+  );
+  const listRefresh = useListActivityRefresh<EventsRecordsData>({
+    generation: listGeneration,
+    enabled: activityEnabled,
+    baseWindow: timeWindow,
+    queryKey: (window) =>
+      eventRecordsQueryOptions({
+        siteId,
+        window,
+        filters,
+        eventName,
+        search: debouncedQuery,
+        sort,
+      }).queryKey,
+    fetchFirstPage: (window, signal) =>
+      fetchEventsRecords(siteId, window, filters, {
+        limit: EVENT_PAGE_SIZE,
+        sortBy: sort.key,
+        sortDir: sort.direction,
+        search: debouncedQuery,
+        eventName,
+        signal,
+        strict: true,
+      }),
+    onSuccess: (page, window) =>
+      activity.acknowledge(
+        new Map(page.data.items.map((row) => [row.eventId, row.occurredAt])),
+        window.from,
+        window.to,
+      ),
+  });
+
   const {
     data,
     error: queryError,
@@ -732,7 +806,7 @@ export const EventRecordsSection = memo(function EventRecordsSection({
   } = useInfiniteQuery(
     eventRecordsQueryOptions({
       siteId,
-      window: timeWindow,
+      window: listRefresh.window,
       filters,
       eventName,
       search: debouncedQuery,
@@ -756,9 +830,23 @@ export const EventRecordsSection = memo(function EventRecordsSection({
   const replacingRows = isPending || (isFetching && !isFetchingNextPage);
   const hasMore = hasNextPage ?? false;
   const loadNextPage = useCallback(() => {
-    if (loadingInitial || loadingMore || appendError || !hasMore) return;
+    if (
+      loadingInitial ||
+      loadingMore ||
+      appendError ||
+      !hasMore ||
+      listRefresh.refreshing
+    )
+      return;
     void fetchNextPage();
-  }, [appendError, fetchNextPage, hasMore, loadingInitial, loadingMore]);
+  }, [
+    appendError,
+    fetchNextPage,
+    hasMore,
+    loadingInitial,
+    loadingMore,
+    listRefresh.refreshing,
+  ]);
 
   const detailQuery = useQuery({
     queryKey: [
@@ -766,11 +854,11 @@ export const EventRecordsSection = memo(function EventRecordsSection({
       "event-record-detail",
       siteId,
       selectedEventId,
-      timeWindow.from,
-      timeWindow.to,
+      listRefresh.window.from,
+      listRefresh.window.to,
     ],
     queryFn: ({ signal }) =>
-      fetchEventRecordDetail(siteId, selectedEventId, timeWindow, {
+      fetchEventRecordDetail(siteId, selectedEventId, listRefresh.window, {
         signal,
         preserveErrors: true,
       }),
@@ -850,22 +938,58 @@ export const EventRecordsSection = memo(function EventRecordsSection({
         </div>
       </div>
 
-      <EventRecordsTable
-        locale={locale}
-        messages={messages}
-        labels={labels}
-        rows={rows}
-        sort={sort}
-        onSort={toggleSort}
-        onOpenRecord={openRecord}
-        loadingRows={replacingRows}
-        loadingMore={loadingMore}
-        error={error}
-        appendError={appendError}
-        hasMore={hasMore}
-        onLoadMore={loadNextPage}
-        visibleColumnIds={eventColumns.visibleIds}
-      />
+      <div>
+        <AutoResizer initial={false}>
+          <AutoTransition initial={false} type="fade">
+            {activityEnabled && (activity.count > 0 || activity.unknown) ? (
+              <div
+                key="live-activity-notice"
+                className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm"
+              >
+                <div role="status" className="min-w-0">
+                  {activity.unknown
+                    ? messages.realtime.listActivityUnknown
+                    : formatI18nTemplate(messages.realtime.listEventsActivity, {
+                        count: activity.count > 99 ? "99+" : activity.count,
+                      })}
+                  {listRefresh.refreshError ? (
+                    <p className="text-xs text-destructive">
+                      {messages.realtime.listRefreshError}
+                    </p>
+                  ) : null}
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={listRefresh.refreshing || isFetching}
+                  onClick={() => void listRefresh.refresh()}
+                >
+                  {listRefresh.refreshing
+                    ? messages.realtime.listRefreshing
+                    : messages.realtime.listRefresh}
+                </Button>
+              </div>
+            ) : null}
+          </AutoTransition>
+        </AutoResizer>
+
+        <EventRecordsTable
+          locale={locale}
+          messages={messages}
+          labels={labels}
+          rows={rows}
+          sort={sort}
+          onSort={toggleSort}
+          onOpenRecord={openRecord}
+          loadingRows={replacingRows}
+          loadingMore={loadingMore}
+          error={error}
+          appendError={appendError}
+          hasMore={hasMore}
+          onLoadMore={loadNextPage}
+          visibleColumnIds={eventColumns.visibleIds}
+        />
+      </div>
 
       <EventDetailDrawer
         locale={locale}

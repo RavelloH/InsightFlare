@@ -1120,6 +1120,7 @@ filterBuilder:
 realtime:
   listVisitorsActivity: "{count} 位訪客有新活動"
   listSessionsActivity: "{count} 個工作階段有新活動"
+  listEventsActivity: "收到 {count} 個新事件"
   listActivityUnknown: "可能有新活動"
   listRefresh: "重新整理"
   listRefreshing: "重新整理中…"

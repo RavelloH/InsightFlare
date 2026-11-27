@@ -1122,6 +1122,7 @@ filterBuilder:
 realtime:
   listVisitorsActivity: "{count} visitors with new activity"
   listSessionsActivity: "{count} sessions with new activity"
+  listEventsActivity: "{count} new events received"
   listActivityUnknown: "There may be new activity"
   listRefresh: "Refresh"
   listRefreshing: "Refreshing…"

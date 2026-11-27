@@ -755,6 +755,49 @@ describe("fetchEventsTrend", () => {
   });
 });
 describe("fetchEventsRecords", () => {
+  it("propagates strict refresh failures instead of silently returning an empty page", async () => {
+    const options = { strict: true, limit: 20 };
+    fetchPrivateJsonMock.mockRejectedValueOnce(new Error("network failure"));
+    await expect(
+      fetchEventsRecords("site-1", window, undefined, options),
+    ).rejects.toThrow("network failure");
+    const pagination = {
+      limit: 20,
+      returned: 1,
+      hasMore: false,
+      nextCursor: null,
+    };
+    fetchPrivateJsonMock.mockResolvedValueOnce({
+      ok: false,
+      data: { items: [], pagination },
+    } as any);
+    await expect(
+      fetchEventsRecords("site-1", window, undefined, options),
+    ).rejects.toThrow("List refresh failed");
+    fetchPrivateJsonMock.mockResolvedValueOnce({
+      ok: true,
+      data: { items: [{ eventId: "x" }], pagination },
+    } as any);
+    await expect(
+      fetchEventsRecords("site-1", window, undefined, options),
+    ).rejects.toThrow("List refresh failed");
+    fetchPrivateJsonMock.mockResolvedValueOnce({
+      ok: true,
+      data: { items: [{ eventId: "", occurredAt: 123 }], pagination },
+    } as any);
+    await expect(
+      fetchEventsRecords("site-1", window, undefined, options),
+    ).rejects.toThrow("List refresh failed");
+    const valid = {
+      ok: true,
+      data: { items: [{ eventId: "a", occurredAt: 123 }], pagination },
+    };
+    fetchPrivateJsonMock.mockResolvedValueOnce(valid as any);
+    await expect(
+      fetchEventsRecords("site-1", window, undefined, options),
+    ).resolves.toEqual(valid);
+  });
+
   it("assembles search and eventName parameters", async () => {
     fetchPrivateJsonMock.mockResolvedValueOnce({
       ok: true,

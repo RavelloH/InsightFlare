@@ -171,7 +171,7 @@ export function useRealtimeChannelSelector<T>(
   return selected;
 }
 
-export type ListActivityKind = "visitor" | "session";
+export type ListActivityKind = "visitor" | "session" | "event";
 const MAX_ACTIVITY_ENTITIES = 512;
 
 export class RealtimeListActivity {
@@ -191,11 +191,29 @@ export class RealtimeListActivity {
       return;
     }
     for (const event of update.events) {
-      // Presence/identity/visibility are not proof of a new persisted visit.
-      if (event.eventKind !== "pageview" || event.eventAt < this.from) continue;
-      const id = this.kind === "visitor" ? event.visitorId : event.sessionId;
-      if (!id) continue;
+      // Custom events have their own persisted identity. Do not confuse an
+      // event named "visit" with a pageview, or count presence/identify facts.
+      const expected = this.kind === "event" ? "custom_event" : "pageview";
+      if (event.eventKind !== expected || event.eventAt < this.from) continue;
+      const id =
+        this.kind === "event"
+          ? event.eventId
+          : this.kind === "visitor"
+            ? event.visitorId
+            : event.sessionId;
+      if (!id || !Number.isSafeInteger(event.eventAt)) {
+        if (this.kind === "event") this.unknown = true;
+        continue;
+      }
       const previous = this.seen.get(id);
+      if (
+        this.kind === "event" &&
+        previous !== undefined &&
+        previous !== event.eventAt
+      ) {
+        this.unknown = true;
+        continue;
+      }
       if (previous !== undefined && previous >= event.eventAt) continue;
       if (previous === undefined && this.seen.size >= this.capacity) {
         this.unknown = true;

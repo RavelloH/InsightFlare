@@ -1119,6 +1119,7 @@ filterBuilder:
 realtime:
   listVisitorsActivity: "{count} 人の訪問者に新しいアクティビティ"
   listSessionsActivity: "{count} 件のセッションに新しいアクティビティ"
+  listEventsActivity: "新しいイベントを {count} 件受信しました"
   listActivityUnknown: "新しいアクティビティがある可能性があります"
   listRefresh: "更新"
   listRefreshing: "更新中…"

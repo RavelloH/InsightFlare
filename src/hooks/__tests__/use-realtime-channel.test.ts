@@ -373,6 +373,48 @@ describe("RealtimeListActivity", () => {
     expect(activity.state.count).toBe(1);
   });
 
+  it("counts only custom event IDs and acknowledges only matching returned records", () => {
+    const activity = new RealtimeListActivity("event", 100);
+    const custom = (eventId: string, eventAt: number) => ({
+      ...pageview("v1", "s1", eventAt, "custom_event"),
+      eventId,
+      eventName: "visit",
+    });
+    activity.update({
+      type: "events",
+      events: [
+        custom("old", 99),
+        custom("a", 110),
+        custom("a", 110),
+        custom("b", 120),
+        { ...pageview("v1", "s1", 130), eventId: "pageview" },
+        { ...pageview("v1", "s1", 130, "identify"), eventId: "identity" },
+      ],
+    });
+    expect(activity.state).toEqual({ count: 2, unknown: false });
+    activity.acknowledge(
+      new Map([
+        ["a", 110],
+        ["b", 119],
+      ]),
+      100,
+      125,
+    );
+    expect(activity.state).toEqual({ count: 1, unknown: false });
+    activity.update({
+      type: "events",
+      events: [custom("a", 110), custom("b", 120)],
+    });
+    expect(activity.state.count).toBe(1);
+    activity.update({
+      type: "events",
+      events: [custom("b", 121), custom("", 130)],
+    });
+    expect(activity.state).toEqual({ count: 1, unknown: true });
+    activity.acknowledge(new Map([["b", 120]]), 100, 125);
+    expect(activity.state).toEqual({ count: 0, unknown: true });
+  });
+
   it("uses session identities, advances the lower bound, and never clears uncertainty on a partial response", () => {
     const activity = new RealtimeListActivity("session", 100, 2);
     activity.update({
