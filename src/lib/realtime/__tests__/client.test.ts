@@ -458,6 +458,71 @@ describe("realtime client", () => {
     unsubscribe();
   });
 
+  it("publishes lazy collections while preserving the previous snapshot across later events", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    getRealtimeBroadcastCallbackCountMock.mockReturnValue(0);
+    releases.push(client.acquireRealtimeChannel("site-lazy"));
+    const socket = sockets[0]!;
+    socket.open();
+    const now = Date.now();
+    socket.message(
+      realtimeMessage("snapshot", {
+        activeNow: 1,
+        events: [
+          {
+            id: "initial",
+            eventType: "visit",
+            eventAt: now,
+            visitorId: "v1",
+            visitId: "visit1",
+            latitude: 1,
+            longitude: 2,
+          },
+        ],
+      }),
+    );
+    const previous = client.getRealtimeChannelSnapshot("site-lazy");
+    expect(previous.activeNow).toBe(1);
+    expect(previous.viewsLast30m).toBe(1);
+    for (const key of ["events", "visits", "points"]) {
+      expect(typeof Object.getOwnPropertyDescriptor(previous, key)?.get).toBe(
+        "function",
+      );
+    }
+    expect(broadcastRealtimeMessageMock).not.toHaveBeenCalled();
+    socket.message(
+      realtimeMessage("event", {
+        id: "next",
+        eventType: "visit",
+        eventAt: now + 1,
+        visitorId: "v2",
+        visitId: "visit2",
+        latitude: 3,
+        longitude: 4,
+      }),
+    );
+    vi.advanceTimersByTime(80);
+    const current = client.getRealtimeChannelSnapshot("site-lazy");
+    expect(current.activeNow).toBe(2);
+    expect(current.viewsLast30m).toBe(2);
+    expect(previous.events.map((e) => e.id)).toEqual(["initial"]);
+    expect(previous.visits.map((v) => v.visitId)).toEqual(["visit1"]);
+    expect(previous.points.map((p) => p.visitorId)).toEqual(["v1"]);
+    expect(current.events.map((e) => e.id)).toEqual(["next", "initial"]);
+    expect(current.visits.map((v) => v.visitId)).toEqual(["visit2", "visit1"]);
+    expect(current.points.map((p) => p.visitorId)).toEqual(["v2", "v1"]);
+    expect(current.events).toBe(current.events);
+    expect(current.visits).toBe(current.visits);
+    expect(current.points).toBe(current.points);
+    const copy = client.getRealtimeChannelState("site-lazy");
+    copy.events.length = 0;
+    copy.visits.length = 0;
+    copy.points.length = 0;
+    expect(current.events).toHaveLength(2);
+    expect(current.visits).toHaveLength(2);
+    expect(current.points).toHaveLength(2);
+  });
   it("keeps returned states and broadcasts cloned from internal state", async () => {
     const client = await importClientWithEnv();
     vi.stubGlobal("WebSocket", FakeSocket);
@@ -1192,6 +1257,86 @@ describe("realtime client", () => {
     expect(latestBroadcastState().activeNow).toBe(0);
   });
 
+  it("maintains exact recent counts across expiry, identity replacements and snapshot resets", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    getRealtimeBroadcastCallbackCountMock.mockReturnValue(0);
+    releases.push(client.acquireRealtimeChannel("site-count-delta"));
+    const socket = sockets[0]!;
+    socket.open();
+    const now = Date.now();
+    socket.message(
+      realtimeMessage("snapshot", {
+        activeNow: 2,
+        events: [
+          {
+            id: "expiring",
+            eventType: "visit",
+            eventAt: now - 30 * 60_000 + 1000,
+            visitorId: "v1",
+          },
+          {
+            id: "other",
+            eventType: "visit",
+            eventAt: now - 100,
+            visitorId: "v1",
+          },
+          {
+            id: "replace",
+            eventType: "visit",
+            eventAt: now - 100,
+            visitorId: "v2",
+          },
+          {
+            id: "identity",
+            eventType: "identify",
+            eventAt: now,
+            visitorId: "ignored",
+          },
+        ],
+      }),
+    );
+    const summary = () => client.getRealtimeChannelSnapshot("site-count-delta");
+    expect(summary()).toMatchObject({ viewsLast30m: 3, visitorsLast30m: 2 });
+    vi.advanceTimersByTime(5000);
+    expect(summary()).toMatchObject({ viewsLast30m: 2, visitorsLast30m: 2 });
+    socket.message(
+      realtimeMessage("event", {
+        id: "replace",
+        eventType: "identify",
+        eventAt: Date.now(),
+        visitorId: "ignored",
+      }),
+    );
+    vi.advanceTimersByTime(80);
+    expect(summary()).toMatchObject({ viewsLast30m: 1, visitorsLast30m: 1 });
+    socket.message(
+      realtimeMessage("event", {
+        id: "other",
+        eventType: "custom",
+        eventAt: Date.now(),
+        visitorId: "v3",
+      }),
+    );
+    vi.advanceTimersByTime(80);
+    expect(summary()).toMatchObject({ viewsLast30m: 0, visitorsLast30m: 1 });
+    socket.message(
+      realtimeMessage("event", {
+        id: "other",
+        eventType: "visit",
+        eventAt: now,
+        visitorId: "stale",
+      }),
+    );
+    vi.advanceTimersByTime(80);
+    expect(summary()).toMatchObject({ viewsLast30m: 0, visitorsLast30m: 1 });
+    socket.message(realtimeMessage("snapshot", { activeNow: 0, events: [] }));
+    expect(summary()).toMatchObject({
+      viewsLast30m: 0,
+      visitorsLast30m: 0,
+      activeNow: 0,
+    });
+  });
   it("matches stable full-sort semantics across overlapping, out-of-order batches", async () => {
     const client = await importClientWithEnv();
     vi.stubGlobal("WebSocket", FakeSocket);
