@@ -1,6 +1,4 @@
-import { useMemo } from "react";
 import { ChartContainer, ChartTooltip } from "@insightflare/ui/chart";
-import { useQueries } from "@tanstack/react-query";
 import {
   Area,
   AreaChart,
@@ -16,17 +14,14 @@ import {
 import type { DashboardCard } from "@/lib/custom-dashboards/contract/config";
 import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
-import {
-  isTrafficDefinition,
-  projectTraffic,
-} from "@/lib/custom-dashboards/query/traffic";
 import { shortDate, shortDateTime } from "@/lib/dashboard/format";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
-import { siteOverviewQueryOptions, useBindingContext } from "./card-data";
+import { useBindingContext } from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
 import { formatDefinitionValue } from "./format";
+import { useScalarSeries } from "./scalar-data";
 
 /** Alternates the theme's green and complementary amber scales. */
 export const SERIES_COLORS = [
@@ -60,32 +55,20 @@ export function TimeSeriesCard({
   const definitionId = slot?.type?.definitionId ?? "";
   const definition = dataDefinition(definitionId);
   const bindings = slot?.bindings ?? [];
-  const contextFor = useBindingContext(bindings[0]);
-  const contexts = bindings.map((binding) => contextFor(binding));
-  const supported =
-    isTrafficDefinition(definitionId) &&
-    contexts.length > 0 &&
-    contexts.every((context) => context.siteId);
-  const results = useQueries({
-    queries: contexts.map((context) =>
-      siteOverviewQueryOptions(
-        context.siteId ?? "",
-        context.window,
-        context.effective.ok
-          ? context.effective.filters
-          : { version: 1, root: null },
-        supported && context.queryReady && context.effective.ok,
-      ),
-    ),
-  });
-  const window = contexts[0]?.window;
-  const data = useMemo(() => {
+  const window = useBindingContext(bindings[0])().window;
+  // Bindings are stable while mounted: the renderer keys this card by the
+  // binding count, so this loop keeps a fixed hook order.
+  const results = bindings.map((binding) =>
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    useScalarSeries(binding, slot?.type, {
+      withSeries: true,
+      withReference: false,
+    }),
+  );
+  const data = (() => {
     const rows = new Map<number, Record<string, number>>();
     results.forEach((result, index) => {
-      const series = result.data
-        ? projectTraffic(definitionId, result.data)
-        : null;
-      for (const point of series?.points ?? []) {
+      for (const point of result.series?.points ?? []) {
         const row = rows.get(point.timestampMs) ?? {
           timestampMs: point.timestampMs,
         };
@@ -94,19 +77,18 @@ export function TimeSeriesCard({
       }
     });
     return [...rows.values()].sort((a, b) => a.timestampMs - b.timestampMs);
-  }, [definitionId, results]);
+  })();
 
-  const failed = results.some((result) => result.isError);
-  const loading = results.some((result) => result.isPending);
-  const status: CardStatus = !supported
-    ? "unsupported"
-    : contexts.some((context) => !context.effective.ok) || failed
-      ? "error"
-      : loading
-        ? "loading"
-        : data.length === 0
-          ? "empty"
-          : "ready";
+  const status: CardStatus =
+    results.length === 0 || results.some((r) => r.status === "unsupported")
+      ? "unsupported"
+      : results.some((r) => r.status === "error")
+        ? "error"
+        : results.some((r) => r.status === "loading")
+          ? "loading"
+          : data.length === 0
+            ? "empty"
+            : "ready";
   const label =
     card.title ||
     (copy.definitions as Record<string, string>)[definitionId] ||

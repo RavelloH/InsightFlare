@@ -1,0 +1,306 @@
+import type { TeamDashboardData } from "@/lib/dashboard/team-dashboard-query";
+import type {
+  EventsSummaryData,
+  EventsTrendData,
+  GoalSummaryData,
+  GoalTimeseriesData,
+  OverviewDetailPoint,
+  PerformanceData,
+  PerformanceMetricKey,
+} from "@/lib/dashboard-api/contract/types";
+
+import type { ScalarSeries, SeriesPoint } from "./traffic";
+
+/**
+ * Projections from existing private endpoints onto the dashboard's scalar /
+ * series shapes. Every function returns null for definitions it does not
+ * own, and null values (not zero) where a statistic has no sample.
+ */
+
+export const EVENT_DEFINITIONS = [
+  "event.count",
+  "event.types",
+  "event.sessions",
+  "event.visitors",
+  "event.avg-per-session",
+] as const;
+
+export function isEventDefinition(id: string): boolean {
+  return (EVENT_DEFINITIONS as readonly string[]).includes(id);
+}
+
+const EVENT_TOTAL: Record<string, keyof EventsSummaryData["summary"]> = {
+  "event.count": "events",
+  "event.types": "eventTypes",
+  "event.sessions": "sessions",
+  "event.visitors": "visitors",
+  "event.avg-per-session": "avgEventsPerSession",
+};
+
+/** Only total event counts have a per-bucket series. */
+export function eventHasSeries(id: string): boolean {
+  return id === "event.count";
+}
+
+export function projectEvents(
+  definitionId: string,
+  current: EventsSummaryData | undefined,
+  reference: EventsSummaryData | undefined,
+  trend: EventsTrendData | undefined,
+): ScalarSeries | null {
+  const key = EVENT_TOTAL[definitionId];
+  if (!key || !current) return null;
+  return {
+    value: current.summary[key] ?? null,
+    reference: reference ? (reference.summary[key] ?? null) : null,
+    points:
+      eventHasSeries(definitionId) && trend
+        ? trend.data.map((point) => ({
+            timestampMs: point.timestampMs,
+            value: point.totalEvents,
+          }))
+        : [],
+  };
+}
+
+export const GOAL_DEFINITIONS = [
+  "goal.conversion-rate",
+  "goal.converted",
+  "goal.total",
+] as const;
+
+export function isGoalDefinition(id: string): boolean {
+  return (GOAL_DEFINITIONS as readonly string[]).includes(id);
+}
+
+export type GoalBasis = "sessions" | "visitors";
+
+export function goalBasis(value: unknown): GoalBasis {
+  return value === "visitors" ? "visitors" : "sessions";
+}
+
+const GOAL_FIELD = {
+  "goal.conversion-rate": "conversionRate",
+  "goal.converted": "converted",
+  "goal.total": "total",
+} as const;
+
+export function projectGoal(
+  definitionId: string,
+  basis: GoalBasis,
+  current: GoalSummaryData | undefined,
+  reference: GoalSummaryData | undefined,
+  series: GoalTimeseriesData | undefined,
+): ScalarSeries | null {
+  const field = GOAL_FIELD[definitionId as keyof typeof GOAL_FIELD];
+  if (!field || !current) return null;
+  const read = (metric: {
+    total: number;
+    converted: number;
+    conversionRate: number;
+  }) =>
+    field === "conversionRate" && metric.total === 0 ? null : metric[field];
+  return {
+    value: read(current.data.summary[basis]),
+    reference: reference ? read(reference.data.summary[basis]) : null,
+    points: (series?.data.timeseries ?? []).flatMap((point) => {
+      const value = read(point[basis]);
+      return value === null ? [] : [{ timestampMs: point.timestampMs, value }];
+    }),
+  };
+}
+
+export const PERFORMANCE_METRICS: readonly PerformanceMetricKey[] = [
+  "ttfb",
+  "fcp",
+  "lcp",
+  "inp",
+  "cls",
+];
+export type PerformanceStatistic = "avg" | "p50" | "p75" | "p95";
+export const PERFORMANCE_STATISTICS: readonly PerformanceStatistic[] = [
+  "p75",
+  "p50",
+  "p95",
+  "avg",
+];
+
+export function performanceMetric(id: string): PerformanceMetricKey | null {
+  const key = id.startsWith("performance.") ? id.slice(12) : "";
+  return (PERFORMANCE_METRICS as readonly string[]).includes(key)
+    ? (key as PerformanceMetricKey)
+    : null;
+}
+
+export function performanceStatistic(value: unknown): PerformanceStatistic {
+  return (PERFORMANCE_STATISTICS as readonly unknown[]).includes(value)
+    ? (value as PerformanceStatistic)
+    : "p75";
+}
+
+export function projectPerformance(
+  definitionId: string,
+  statistic: PerformanceStatistic,
+  current: PerformanceData | undefined,
+  reference: PerformanceData | undefined,
+): ScalarSeries | null {
+  const metric = performanceMetric(definitionId);
+  if (!metric || !current) return null;
+  const read = (data: PerformanceData) => {
+    const summary = data.summaries[metric];
+    return summary && summary.samples > 0 ? (summary[statistic] ?? null) : null;
+  };
+  return {
+    value: read(current),
+    reference: reference ? read(reference) : null,
+    points: (current.trends[metric] ?? []).flatMap((point) => {
+      const value = point.samples > 0 ? point[statistic] : null;
+      return value === null || value === undefined
+        ? []
+        : [{ timestampMs: point.timestampMs, value }];
+    }),
+  };
+}
+
+/**
+ * Team totals sum each site's own distinct counts (a visitor of two sites
+ * counts twice); ratios are recomputed from the summed parts. The team
+ * endpoint only has per-bucket views and visitors.
+ */
+export function projectTeamTraffic(
+  definitionId: string,
+  data: TeamDashboardData | undefined,
+): ScalarSeries | null {
+  if (!data) return null;
+  const sum = (pick: "overview" | "previousOverview") => {
+    const totals = {
+      views: 0,
+      sessions: 0,
+      visitors: 0,
+      bounces: 0,
+      totalDurationMs: 0,
+    };
+    let present = false;
+    for (const site of data.sites) {
+      const overview = site[pick];
+      if (!overview) continue;
+      present = true;
+      totals.views += overview.views;
+      totals.sessions += overview.sessions;
+      totals.visitors += overview.visitors;
+      totals.bounces += overview.bounces;
+      totals.totalDurationMs += overview.totalDurationMs;
+    }
+    return present ? totals : null;
+  };
+  const value = (totals: ReturnType<typeof sum>): number | null => {
+    if (!totals) return null;
+    switch (definitionId) {
+      case "traffic.views":
+        return totals.views;
+      case "traffic.sessions":
+        return totals.sessions;
+      case "traffic.visitors":
+        return totals.visitors;
+      case "traffic.bounces":
+        return totals.bounces;
+      case "traffic.bounce-rate":
+        return totals.sessions > 0 ? totals.bounces / totals.sessions : null;
+      case "traffic.avg-duration":
+        return totals.sessions > 0
+          ? totals.totalDurationMs / totals.sessions
+          : null;
+      case "traffic.views-per-session":
+        return totals.sessions > 0 ? totals.views / totals.sessions : null;
+      default:
+        return null;
+    }
+  };
+  if (value(sum("overview")) === null && !teamTrafficSupported(definitionId))
+    return null;
+  const measure =
+    definitionId === "traffic.views"
+      ? "views"
+      : definitionId === "traffic.visitors"
+        ? "visitors"
+        : null;
+  return {
+    value: value(sum("overview")),
+    reference: value(sum("previousOverview")),
+    points: measure
+      ? data.trend.map((bucket) => ({
+          timestampMs: bucket.timestampMs,
+          value: bucket.sites.reduce((total, site) => total + site[measure], 0),
+        }))
+      : [],
+  };
+}
+
+export function teamTrafficSupported(definitionId: string): boolean {
+  return [
+    "traffic.views",
+    "traffic.sessions",
+    "traffic.visitors",
+    "traffic.bounces",
+    "traffic.bounce-rate",
+    "traffic.avg-duration",
+    "traffic.views-per-session",
+  ].includes(definitionId);
+}
+
+export function teamTrafficHasSeries(definitionId: string): boolean {
+  return (
+    definitionId === "traffic.views" || definitionId === "traffic.visitors"
+  );
+}
+
+/** The window right before `window`, with the same length. */
+export function previousWindow<T extends { from: number; to: number }>(
+  window: T,
+): T {
+  const length = window.to - window.from;
+  return { ...window, from: window.from - length, to: window.from };
+}
+
+export interface HeatmapCell {
+  readonly day: number;
+  readonly hour: number;
+  readonly value: number;
+}
+
+/**
+ * Day-of-week × hour matrix from hourly overview buckets, in the dashboard
+ * time zone. Only additive measures (views, sessions) are summed across
+ * days; distinct visitors per hour cannot be added without double counting.
+ */
+export function hourlyMatrix(
+  points: readonly OverviewDetailPoint[],
+  measure: "views" | "sessions",
+  timeZone: string,
+): HeatmapCell[] {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    weekday: "short",
+    hour: "numeric",
+    hourCycle: "h23",
+  });
+  const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const grid = new Map<string, number>();
+  for (const point of points) {
+    const formatted = parts.formatToParts(new Date(point.timestampMs));
+    const day = days.indexOf(
+      formatted.find((part) => part.type === "weekday")?.value ?? "",
+    );
+    const hour = Number(formatted.find((part) => part.type === "hour")?.value);
+    if (day < 0 || !Number.isInteger(hour)) continue;
+    const key = `${day}:${hour}`;
+    grid.set(key, (grid.get(key) ?? 0) + point[measure]);
+  }
+  const cells: HeatmapCell[] = [];
+  for (let day = 0; day < 7; day++)
+    for (let hour = 0; hour < 24; hour++)
+      cells.push({ day, hour, value: grid.get(`${day}:${hour}`) ?? 0 });
+  return cells;
+}
+
+export type { SeriesPoint };

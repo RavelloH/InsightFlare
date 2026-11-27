@@ -1,9 +1,7 @@
-import { useMemo } from "react";
 import { MetricAreaChart } from "@insightflare/product-ui/charts";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Spinner } from "@insightflare/ui/spinner";
 import { RiArrowDownLine, RiArrowUpLine } from "@remixicon/react";
-import { useQuery } from "@tanstack/react-query";
 
 import type { DashboardCard } from "@/lib/custom-dashboards/contract/config";
 import {
@@ -13,18 +11,14 @@ import {
   relativeChange,
 } from "@/lib/custom-dashboards/contract/definitions";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
-import {
-  isTrafficDefinition,
-  projectTraffic,
-} from "@/lib/custom-dashboards/query/traffic";
-import { FILTER_DOCUMENT_VERSION } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { cn } from "@/lib/utils";
 
-import { siteOverviewQueryOptions, useBindingContext } from "./card-data";
-import { CardShell, type CardStatus } from "./card-shell";
+import { useBindingContext } from "./card-data";
+import { CardShell } from "./card-shell";
 import { definitionLabel, formatDefinitionValue } from "./format";
+import { useScalarSeries } from "./scalar-data";
 
 const AREA_COLOR = "var(--color-chart-1)";
 
@@ -74,38 +68,16 @@ export function MetricCard({
   const binding = slot?.bindings[0];
   const definitionId = slot?.type?.definitionId ?? "";
   const definition = dataDefinition(definitionId);
+  const trend = (card.visualization.options.trend as string) ?? "area";
+  const { status, series } = useScalarSeries(binding, slot?.type, {
+    withSeries: trend !== "off",
+    withReference: showComparison,
+  });
   const context = useBindingContext(binding)();
-  const supported = Boolean(
-    context.siteId && definition && isTrafficDefinition(definitionId),
-  );
-  const query = useQuery(
-    siteOverviewQueryOptions(
-      context.siteId ?? "",
-      context.window,
-      context.effective.ok
-        ? context.effective.filters
-        : { version: FILTER_DOCUMENT_VERSION, root: null },
-      context.queryReady && supported && context.effective.ok,
-    ),
-  );
-  const series = useMemo(
-    () => (query.data ? projectTraffic(definitionId, query.data) : null),
-    [definitionId, query.data],
-  );
 
   const label =
     card.title ||
     definitionLabel(copy.definitions as Record<string, string>, definitionId);
-  const status: CardStatus = !supported
-    ? "unsupported"
-    : !context.effective.ok || query.isError
-      ? "error"
-      : query.isPending
-        ? "loading"
-        : series === null || series.value === null
-          ? "empty"
-          : "ready";
-  const trend = (card.visualization.options.trend as string) ?? "area";
   const showArea = trend === "area" && status === "ready";
   const showSparkline = trend === "sparkline" && status === "ready";
   const change =

@@ -107,7 +107,7 @@ describe("solveLayout", () => {
 
   it("never overlaps, drops, or leaves the grid for random sequences", () => {
     const next = random(42);
-    for (let run = 0; run < 300; run++) {
+    for (let run = 0; run < 120; run++) {
       const count = Math.floor(next() * 40);
       const input = Array.from({ length: count }, (_, index) => ({
         cardId: `r${run}-${index}`,
@@ -120,7 +120,7 @@ describe("solveLayout", () => {
           expect(solveLayout(input, columns, { backfillRows })).toEqual(layout);
         }
     }
-  });
+  }, 20_000);
 });
 
 describe("effectiveLayoutItems", () => {

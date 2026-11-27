@@ -3,6 +3,13 @@ import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
+import {
+  FunnelCard,
+  GeoMapCard,
+  HeatmapCard,
+  RadarCard,
+  RetentionCard,
+} from "./analysis-cards";
 import { CardShell } from "./card-shell";
 import { DonutCard, RankingCard } from "./category-cards";
 import {
@@ -48,6 +55,8 @@ export function CardRenderer(props: CardRenderProps) {
     case "time-series":
       return (
         <TimeSeriesCard
+          // Remount when bindings change so per-binding hooks stay ordered.
+          key={card.slots.series?.bindings.length ?? 0}
           {...props}
           sourceName={(binding) => catalog.label(binding.source)}
         />
@@ -64,6 +73,16 @@ export function CardRenderer(props: CardRenderProps) {
       return <TableCard {...props} />;
     case "donut":
       return <DonutCard {...props} />;
+    case "funnel":
+      return <FunnelCard {...props} />;
+    case "retention":
+      return <RetentionCard {...props} />;
+    case "geo-map":
+      return <GeoMapCard {...props} />;
+    case "heatmap":
+      return <HeatmapCard {...props} />;
+    case "radar":
+      return <RadarCard {...props} />;
     case "text":
       return <TextCard {...props} />;
     default:

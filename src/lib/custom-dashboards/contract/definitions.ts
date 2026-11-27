@@ -5,69 +5,235 @@ export type DataUnit = "count" | "ratio" | "duration-ms" | "decimal";
 export type DataPolarity = "higher-better" | "lower-better" | "neutral";
 export type DataSourceKind = "site" | "team" | "sites";
 
+/** Extra configuration a definition needs in the editor. */
+export type DefinitionParam =
+  | "goal" // sourceParams.goalId
+  | "funnel" // sourceParams.funnelId
+  | "goal-basis" // semanticParams.basis
+  | "statistic"; // semanticParams.statistic
+
 export interface DataDefinition {
   readonly id: string;
+  readonly category:
+    | "traffic"
+    | "events"
+    | "goals"
+    | "funnels"
+    | "performance"
+    | "realtime"
+    | "retention";
   readonly unit: DataUnit;
   readonly polarity: DataPolarity;
   readonly shapes: readonly DataShape[];
   readonly sources: readonly DataSourceKind[];
+  /** Shapes available for team sources (subset of `shapes`). */
+  readonly teamShapes?: readonly DataShape[];
+  readonly params?: readonly DefinitionParam[];
+  /** Live data: ignores the dashboard window and filters. */
+  readonly realtime?: boolean;
 }
+
+function define(
+  id: string,
+  category: DataDefinition["category"],
+  unit: DataUnit,
+  polarity: DataPolarity,
+  shapes: readonly DataShape[],
+  extra: Partial<DataDefinition> = {},
+): [string, DataDefinition] {
+  return [
+    id,
+    { id, category, unit, polarity, shapes, sources: ["site"], ...extra },
+  ];
+}
+
+const COUNT_SHAPES: readonly DataShape[] = [
+  "scalar",
+  "time-series",
+  "category-series",
+  "geo-series",
+  "matrix",
+];
+const TEAM_ALL: Partial<DataDefinition> = {
+  sources: ["site", "team"],
+  teamShapes: ["scalar"],
+};
+const TEAM_SERIES: Partial<DataDefinition> = {
+  sources: ["site", "team"],
+  teamShapes: ["scalar", "time-series"],
+};
 
 /**
  * Data the dashboard can bind today. Only entries with a working adapter are
  * listed: an unlisted definition renders "unsupported" instead of a guess.
+ * Team totals sum each site's own distinct counts.
  */
-export const DATA_DEFINITIONS: Readonly<Record<string, DataDefinition>> = {
-  "traffic.visitors": {
-    id: "traffic.visitors",
-    unit: "count",
-    polarity: "higher-better",
-    shapes: ["scalar", "time-series", "category-series"],
-    sources: ["site"],
-  },
-  "traffic.views": {
-    id: "traffic.views",
-    unit: "count",
-    polarity: "higher-better",
-    shapes: ["scalar", "time-series", "category-series"],
-    sources: ["site"],
-  },
-  "traffic.sessions": {
-    id: "traffic.sessions",
-    unit: "count",
-    polarity: "higher-better",
-    shapes: ["scalar", "time-series", "category-series"],
-    sources: ["site"],
-  },
-  "traffic.bounces": {
-    id: "traffic.bounces",
-    unit: "count",
-    polarity: "lower-better",
-    shapes: ["scalar", "time-series"],
-    sources: ["site"],
-  },
-  "traffic.bounce-rate": {
-    id: "traffic.bounce-rate",
-    unit: "ratio",
-    polarity: "lower-better",
-    shapes: ["scalar", "time-series"],
-    sources: ["site"],
-  },
-  "traffic.avg-duration": {
-    id: "traffic.avg-duration",
-    unit: "duration-ms",
-    polarity: "higher-better",
-    shapes: ["scalar", "time-series"],
-    sources: ["site"],
-  },
-  "traffic.views-per-session": {
-    id: "traffic.views-per-session",
-    unit: "decimal",
-    polarity: "higher-better",
-    shapes: ["scalar", "time-series"],
-    sources: ["site"],
-  },
-};
+export const DATA_DEFINITIONS: Readonly<Record<string, DataDefinition>> =
+  Object.fromEntries([
+    define(
+      "traffic.visitors",
+      "traffic",
+      "count",
+      "higher-better",
+      COUNT_SHAPES.filter((shape) => shape !== "matrix"),
+      TEAM_SERIES,
+    ),
+    define(
+      "traffic.views",
+      "traffic",
+      "count",
+      "higher-better",
+      COUNT_SHAPES,
+      TEAM_SERIES,
+    ),
+    define(
+      "traffic.sessions",
+      "traffic",
+      "count",
+      "higher-better",
+      COUNT_SHAPES,
+      TEAM_ALL,
+    ),
+    define(
+      "traffic.bounces",
+      "traffic",
+      "count",
+      "lower-better",
+      ["scalar", "time-series"],
+      TEAM_ALL,
+    ),
+    define(
+      "traffic.bounce-rate",
+      "traffic",
+      "ratio",
+      "lower-better",
+      ["scalar", "time-series"],
+      TEAM_ALL,
+    ),
+    define(
+      "traffic.avg-duration",
+      "traffic",
+      "duration-ms",
+      "higher-better",
+      ["scalar", "time-series"],
+      TEAM_ALL,
+    ),
+    define(
+      "traffic.views-per-session",
+      "traffic",
+      "decimal",
+      "higher-better",
+      ["scalar", "time-series"],
+      TEAM_ALL,
+    ),
+    define("event.count", "events", "count", "higher-better", [
+      "scalar",
+      "time-series",
+      "category-series",
+    ]),
+    define("event.types", "events", "count", "neutral", ["scalar"]),
+    define("event.sessions", "events", "count", "higher-better", ["scalar"]),
+    define("event.visitors", "events", "count", "higher-better", ["scalar"]),
+    define("event.avg-per-session", "events", "decimal", "neutral", ["scalar"]),
+    define(
+      "goal.conversion-rate",
+      "goals",
+      "ratio",
+      "higher-better",
+      ["scalar", "time-series"],
+      { params: ["goal", "goal-basis"] },
+    ),
+    define(
+      "goal.converted",
+      "goals",
+      "count",
+      "higher-better",
+      ["scalar", "time-series"],
+      { params: ["goal", "goal-basis"] },
+    ),
+    define(
+      "goal.total",
+      "goals",
+      "count",
+      "neutral",
+      ["scalar", "time-series"],
+      { params: ["goal", "goal-basis"] },
+    ),
+    define(
+      "funnel.steps",
+      "funnels",
+      "count",
+      "higher-better",
+      ["ordered-steps"],
+      { params: ["funnel"] },
+    ),
+    define(
+      "performance.lcp",
+      "performance",
+      "duration-ms",
+      "lower-better",
+      ["scalar", "time-series"],
+      { params: ["statistic"] },
+    ),
+    define(
+      "performance.fcp",
+      "performance",
+      "duration-ms",
+      "lower-better",
+      ["scalar", "time-series"],
+      { params: ["statistic"] },
+    ),
+    define(
+      "performance.ttfb",
+      "performance",
+      "duration-ms",
+      "lower-better",
+      ["scalar", "time-series"],
+      { params: ["statistic"] },
+    ),
+    define(
+      "performance.inp",
+      "performance",
+      "duration-ms",
+      "lower-better",
+      ["scalar", "time-series"],
+      { params: ["statistic"] },
+    ),
+    define(
+      "performance.cls",
+      "performance",
+      "decimal",
+      "lower-better",
+      ["scalar", "time-series"],
+      { params: ["statistic"] },
+    ),
+    define(
+      "realtime.active-visitors",
+      "realtime",
+      "count",
+      "neutral",
+      ["scalar"],
+      { realtime: true },
+    ),
+    define("retention.cohorts", "retention", "ratio", "higher-better", [
+      "cohort-matrix",
+    ]),
+  ]);
+
+/** Definitions that can fill `shape` for a source kind. */
+export function definitionsForShape(
+  shape: DataShape,
+  source: DataSourceKind = "site",
+): DataDefinition[] {
+  return Object.values(DATA_DEFINITIONS).filter(
+    (definition) =>
+      definition.sources.includes(source) &&
+      (source === "team"
+        ? (definition.teamShapes ?? [])
+        : definition.shapes
+      ).includes(shape),
+  );
+}
 
 export function dataDefinition(id: string): DataDefinition | undefined {
   return Object.hasOwn(DATA_DEFINITIONS, id) ? DATA_DEFINITIONS[id] : undefined;

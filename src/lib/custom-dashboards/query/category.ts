@@ -24,6 +24,7 @@ export const CATEGORY_DIMENSIONS = {
   "geo.continent": "overview-geo-continent",
   "geo.timezone": "overview-geo-timezone",
   "geo.organization": "overview-geo-organization",
+  "event.name": "events-compare-name",
 } as const;
 export type CategoryDimension = keyof typeof CATEGORY_DIMENSIONS;
 
@@ -38,7 +39,18 @@ const CATEGORY_MEASURES: Record<string, "views" | "visitors" | "sessions"> = {
   "traffic.views": "views",
   "traffic.visitors": "visitors",
   "traffic.sessions": "sessions",
+  // Event breakdown rows count events in `views`.
+  "event.count": "views",
 };
+
+/** Dimensions a definition can be broken down by. */
+export function dimensionsFor(definitionId: string): CategoryDimension[] {
+  const all = Object.keys(CATEGORY_DIMENSIONS) as CategoryDimension[];
+  if (definitionId === "event.count") return ["event.name"];
+  return categoryMeasure(definitionId)
+    ? all.filter((dimension) => dimension !== "event.name")
+    : [];
+}
 
 export function categoryMeasure(
   definitionId: string,

@@ -1,7 +1,5 @@
-import { useMemo } from "react";
 import { Spinner } from "@insightflare/ui/spinner";
 import { RiArrowDownLine, RiArrowUpLine } from "@remixicon/react";
-import { useQuery } from "@tanstack/react-query";
 
 import type {
   DashboardCard,
@@ -13,18 +11,13 @@ import {
   relativeChange,
 } from "@/lib/custom-dashboards/contract/definitions";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
-import {
-  isTrafficDefinition,
-  projectTraffic,
-} from "@/lib/custom-dashboards/query/traffic";
-import { FILTER_DOCUMENT_VERSION } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { cn } from "@/lib/utils";
 
-import { siteOverviewQueryOptions, useBindingContext } from "./card-data";
 import { CardShell } from "./card-shell";
 import { definitionLabel, formatDefinitionValue } from "./format";
+import { useScalarSeries } from "./scalar-data";
 import type { SourceCatalog } from "./source-catalog";
 
 /** metric-list keeps independent repeatable slots: metric-1 … metric-6. */
@@ -56,24 +49,10 @@ function MetricRow({
   const binding = slot.bindings[0];
   const definitionId = slot.type?.definitionId ?? "";
   const definition = dataDefinition(definitionId);
-  const context = useBindingContext(binding)();
-  const supported = Boolean(
-    context.siteId && isTrafficDefinition(definitionId),
-  );
-  const query = useQuery(
-    siteOverviewQueryOptions(
-      context.siteId ?? "",
-      context.window,
-      context.effective.ok
-        ? context.effective.filters
-        : { version: FILTER_DOCUMENT_VERSION, root: null },
-      context.queryReady && supported && context.effective.ok,
-    ),
-  );
-  const series = useMemo(
-    () => (query.data ? projectTraffic(definitionId, query.data) : null),
-    [definitionId, query.data],
-  );
+  const { status, series } = useScalarSeries(binding, slot.type, {
+    withSeries: false,
+    withReference: showComparison,
+  });
   const change =
     showComparison && series
       ? relativeChange(series.value, series.reference)
@@ -93,9 +72,9 @@ function MetricRow({
         ) : null}
       </span>
       <span className="flex shrink-0 items-baseline gap-1.5">
-        {!supported || query.isError || !context.effective.ok ? (
+        {status === "error" || status === "unsupported" ? (
           <span className="text-xs text-muted-foreground">—</span>
-        ) : query.isPending ? (
+        ) : status === "loading" ? (
           <Spinner className="size-3.5" />
         ) : (
           <>

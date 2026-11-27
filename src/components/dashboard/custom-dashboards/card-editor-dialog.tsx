@@ -21,14 +21,19 @@ import {
   SelectValue,
 } from "@insightflare/ui/select";
 import { RiAddLine, RiDeleteBinLine, RiLayoutGridLine } from "@remixicon/react";
+import { useQuery } from "@tanstack/react-query";
 
 import type {
   Binding,
   DashboardCard,
   DataShape,
+  DataSource,
   VisualizationType,
 } from "@/lib/custom-dashboards/contract/config";
-import { DATA_DEFINITIONS } from "@/lib/custom-dashboards/contract/definitions";
+import {
+  dataDefinition,
+  definitionsForShape,
+} from "@/lib/custom-dashboards/contract/definitions";
 import {
   CARD_SIZE_SPANS,
   type CardSize,
@@ -38,11 +43,12 @@ import {
   VISUALIZATIONS,
 } from "@/lib/custom-dashboards/contract/visualizations";
 import { newEditorId } from "@/lib/custom-dashboards/editor/draft";
+import { dimensionsFor } from "@/lib/custom-dashboards/query/category";
 import {
-  CATEGORY_DIMENSIONS,
-  categoryMeasure,
-} from "@/lib/custom-dashboards/query/category";
-import { isTrafficDefinition } from "@/lib/custom-dashboards/query/traffic";
+  PERFORMANCE_STATISTICS,
+  performanceStatistic,
+} from "@/lib/custom-dashboards/query/domains";
+import { fetchFunnels, fetchGoals } from "@/lib/dashboard/client/data";
 import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -52,7 +58,7 @@ import { CardRenderer } from "./card-renderer";
 import { metricListSlots } from "./metric-list-card";
 import type { SourceCatalog } from "./source-catalog";
 
-/** Visualizations the editor can create today (others render read-only). */
+/** Every visualization the dashboard renders can be created and edited. */
 export const EDITABLE_VISUALIZATIONS: readonly VisualizationType[] = [
   "metric",
   "metric-list",
@@ -62,6 +68,11 @@ export const EDITABLE_VISUALIZATIONS: readonly VisualizationType[] = [
   "donut",
   "ratio-bar",
   "table",
+  "funnel",
+  "geo-map",
+  "heatmap",
+  "retention",
+  "radar",
   "text",
 ];
 
@@ -77,16 +88,24 @@ const SLOT_FOR: Partial<
   donut: { id: "distribution", shape: "category-series" },
   "ratio-bar": { id: "distribution", shape: "category-series" },
   table: { id: "data", shape: "category-series" },
+  funnel: { id: "steps", shape: "ordered-steps" },
+  "geo-map": { id: "geo", shape: "geo-series" },
+  heatmap: { id: "cells", shape: "matrix" },
+  retention: { id: "cohorts", shape: "cohort-matrix" },
+  radar: { id: "axes", shape: "category-series" },
 };
 
 interface BindingDraft {
   readonly id: string;
-  readonly siteId: string;
+  /** "site:<id>", "team:<id>" or "" while unset. */
+  readonly source: string;
   readonly label: string;
   readonly filterMode: "inherit" | "independent";
   readonly filterDsl: string;
   /** metric-list rows choose their own metric. */
   readonly definitionId?: string;
+  readonly goalId: string;
+  readonly funnelId: string;
 }
 
 interface CardDraft {
@@ -95,6 +114,9 @@ interface CardDraft {
   readonly title: string;
   readonly definitionId: string;
   readonly dimension: string;
+  readonly basis: string;
+  readonly statistic: string;
+  readonly granularity: string;
   readonly bindings: readonly BindingDraft[];
   readonly trend: string;
   readonly style: string;
@@ -102,83 +124,101 @@ interface CardDraft {
   readonly size: CardSize;
 }
 
-function emptyBinding(siteId = ""): BindingDraft {
+function sourceKey(source: DataSource): string {
+  if (source.type === "site") return `site:${source.siteId}`;
+  if (source.type === "team") return `team:${source.teamId}`;
+  return "";
+}
+
+function sourceFromKey(key: string): DataSource | null {
+  if (key.startsWith("site:")) return { type: "site", siteId: key.slice(5) };
+  if (key.startsWith("team:")) return { type: "team", teamId: key.slice(5) };
+  return null;
+}
+
+function emptyBinding(source = ""): BindingDraft {
   return {
     id: newEditorId("b"),
-    siteId,
+    source,
     label: "",
     filterMode: "inherit",
     filterDsl: "",
+    goalId: "",
+    funnelId: "",
+  };
+}
+
+function bindingDraft(binding: Binding, definitionId?: string): BindingDraft {
+  const param = (name: string) =>
+    typeof binding.sourceParams[name] === "string"
+      ? (binding.sourceParams[name] as string)
+      : "";
+  return {
+    id: binding.id,
+    source: sourceKey(binding.source),
+    label: binding.label ?? "",
+    filterMode: binding.context.filterMode,
+    filterDsl: binding.context.filterDsl,
+    definitionId,
+    goalId: param("goalId"),
+    funnelId: param("funnelId"),
   };
 }
 
 function draftFromCard(
   card: DashboardCard | undefined,
   size: CardSize | undefined,
-  defaultSiteId: string,
+  defaultSource: string,
 ): CardDraft {
-  if (!card)
-    return {
-      id: newEditorId("c"),
-      type: "metric",
-      title: "",
-      definitionId: "traffic.visitors",
-      dimension: "page.path",
-      bindings: [emptyBinding(defaultSiteId)],
-      trend: "area",
-      style: "line",
-      text: "",
-      size: VISUALIZATIONS.metric.defaultSize,
-    };
-  const slot = SLOT_FOR[card.visualization.type];
-  const value = slot ? card.slots[slot.id] : undefined;
+  const base: CardDraft = {
+    id: newEditorId("c"),
+    type: "metric",
+    title: "",
+    definitionId: "traffic.visitors",
+    dimension: "page.path",
+    basis: "sessions",
+    statistic: "p75",
+    granularity: "week",
+    bindings: [emptyBinding(defaultSource)],
+    trend: "area",
+    style: "line",
+    text: "",
+    size: VISUALIZATIONS.metric.defaultSize,
+  };
+  if (!card) return base;
   const options = card.visualization.options;
-  if (card.visualization.type === "metric-list") {
-    const rows = metricListSlots(card);
-    return {
-      ...draftFromCard(undefined, size, defaultSiteId),
-      id: card.id,
-      type: "metric-list",
-      title: card.title,
-      bindings: rows.flatMap(([, row]) => {
-        const binding = row.bindings[0];
-        return binding
-          ? [
-              {
-                id: binding.id,
-                siteId:
-                  binding.source.type === "site" ? binding.source.siteId : "",
-                label: binding.label ?? "",
-                filterMode: binding.context.filterMode,
-                filterDsl: binding.context.filterDsl,
-                definitionId: row.type?.definitionId,
-              },
-            ]
-          : [];
-      }),
-      size: size ?? VISUALIZATIONS["metric-list"].defaultSize,
-    };
-  }
-  return {
+  const common = {
+    ...base,
     id: card.id,
     type: card.visualization.type,
     title: card.title,
-    definitionId: value?.type?.definitionId ?? "traffic.visitors",
-    dimension:
-      typeof value?.type?.semanticParams.dimension === "string"
-        ? value.type.semanticParams.dimension
-        : "page.path",
-    bindings: (value?.bindings ?? []).map((binding) => ({
-      id: binding.id,
-      siteId: binding.source.type === "site" ? binding.source.siteId : "",
-      label: binding.label ?? "",
-      filterMode: binding.context.filterMode,
-      filterDsl: binding.context.filterDsl,
-    })),
     trend: typeof options.trend === "string" ? options.trend : "area",
     style: typeof options.style === "string" ? options.style : "line",
     text: typeof options.text === "string" ? options.text : "",
     size: size ?? VISUALIZATIONS[card.visualization.type].defaultSize,
+  };
+  if (card.visualization.type === "metric-list")
+    return {
+      ...common,
+      bindings: metricListSlots(card).flatMap(([, row]) =>
+        row.bindings[0]
+          ? [bindingDraft(row.bindings[0], row.type?.definitionId)]
+          : [],
+      ),
+    };
+  const slot = SLOT_FOR[card.visualization.type];
+  const value = slot ? card.slots[slot.id] : undefined;
+  const params = value?.type?.semanticParams ?? {};
+  const text = (name: string, fallback: string) =>
+    typeof params[name] === "string" ? (params[name] as string) : fallback;
+  return {
+    ...common,
+    definitionId: value?.type?.definitionId ?? base.definitionId,
+    dimension: text("dimension", base.dimension),
+    basis: text("basis", base.basis),
+    statistic: text("statistic", base.statistic),
+    granularity: text("granularity", base.granularity),
+    bindings: (value?.bindings ?? []).map((binding) => bindingDraft(binding)),
   };
 }
 
@@ -194,43 +234,71 @@ function filterValid(dsl: string): boolean {
   }
 }
 
+function toBinding(draft: BindingDraft): Binding | null {
+  const source = sourceFromKey(draft.source);
+  if (!source) return null;
+  const sourceParams: Record<string, string> = {};
+  if (draft.goalId) sourceParams.goalId = draft.goalId;
+  if (draft.funnelId) sourceParams.funnelId = draft.funnelId;
+  return {
+    id: draft.id,
+    ...(draft.label.trim() ? { label: draft.label.trim() } : {}),
+    source,
+    sourceParams,
+    context: {
+      filterMode: draft.filterMode,
+      filterDsl: draft.filterDsl,
+      scopePreference: "auto",
+    },
+  };
+}
+
+function semanticParams(draft: CardDraft, shape: DataShape) {
+  const params = dataDefinition(draft.definitionId)?.params ?? [];
+  return {
+    ...(shape === "category-series" ? { dimension: draft.dimension } : {}),
+    ...(params.includes("goal-basis") ? { basis: draft.basis } : {}),
+    ...(params.includes("statistic") ? { statistic: draft.statistic } : {}),
+    ...(shape === "cohort-matrix" ? { granularity: draft.granularity } : {}),
+  };
+}
+
 function buildCard(draft: CardDraft): DashboardCard {
-  const slot = SLOT_FOR[draft.type];
-  const bindings: Binding[] = draft.bindings
-    .filter((binding) => binding.siteId)
-    .map((binding) => ({
-      id: binding.id,
-      ...(binding.label.trim() ? { label: binding.label.trim() } : {}),
-      source: { type: "site", siteId: binding.siteId },
-      sourceParams: {},
-      context: {
-        filterMode: binding.filterMode,
-        filterDsl: binding.filterDsl,
-        scopePreference: "auto",
-      },
-    }));
+  const base = {
+    id: draft.id,
+    title: draft.title.trim(),
+    description: "",
+  };
   if (draft.type === "metric-list")
     return {
-      id: draft.id,
-      title: draft.title.trim(),
-      description: "",
+      ...base,
       visualization: { type: "metric-list", options: {} },
       slots: Object.fromEntries(
-        bindings.map((binding, index) => [
-          `metric-${index + 1}`,
-          {
-            type: {
-              definitionId:
-                draft.bindings.find((item) => item.id === binding.id)
-                  ?.definitionId ?? draft.definitionId,
-              shape: "scalar",
-              semanticParams: {},
-            },
-            bindings: [binding],
-          },
-        ]),
+        draft.bindings.flatMap((row, index) => {
+          const binding = toBinding(row);
+          return binding
+            ? [
+                [
+                  `metric-${index + 1}`,
+                  {
+                    type: {
+                      definitionId: row.definitionId ?? draft.definitionId,
+                      shape: "scalar" as const,
+                      semanticParams: {},
+                    },
+                    bindings: [binding],
+                  },
+                ],
+              ]
+            : [];
+        }),
       ),
     };
+  const slot = SLOT_FOR[draft.type];
+  const bindings = draft.bindings.flatMap((row) => {
+    const binding = toBinding(row);
+    return binding ? [binding] : [];
+  });
   const options: Record<string, unknown> =
     draft.type === "metric"
       ? { trend: draft.trend }
@@ -240,9 +308,7 @@ function buildCard(draft: CardDraft): DashboardCard {
           ? { text: draft.text }
           : {};
   return {
-    id: draft.id,
-    title: draft.title.trim(),
-    description: "",
+    ...base,
     visualization: { type: draft.type, options },
     slots: slot
       ? {
@@ -251,10 +317,7 @@ function buildCard(draft: CardDraft): DashboardCard {
               ? {
                   definitionId: draft.definitionId,
                   shape: slot.shape,
-                  semanticParams:
-                    slot.shape === "category-series"
-                      ? { dimension: draft.dimension }
-                      : {},
+                  semanticParams: semanticParams(draft, slot.shape),
                 }
               : null,
             bindings,
@@ -266,20 +329,236 @@ function buildCard(draft: CardDraft): DashboardCard {
 
 function definitionsFor(type: VisualizationType): string[] {
   const shape = SLOT_FOR[type]?.shape;
-  return Object.values(DATA_DEFINITIONS)
-    .filter((definition) =>
-      shape === "category-series"
-        ? Boolean(categoryMeasure(definition.id))
-        : shape
-          ? definition.shapes.includes(shape) &&
-            isTrafficDefinition(definition.id)
-          : false,
-    )
-    .map((definition) => definition.id);
+  return shape
+    ? definitionsForShape(shape).map((definition) => definition.id)
+    : [];
+}
+
+/** Required source-local references are part of completeness. */
+function missingReferences(draft: CardDraft): boolean {
+  if (draft.type === "text") return false;
+  return draft.bindings.some((binding) => {
+    const params =
+      dataDefinition(binding.definitionId ?? draft.definitionId)?.params ?? [];
+    return (
+      (params.includes("goal") && !binding.goalId) ||
+      (params.includes("funnel") && !binding.funnelId)
+    );
+  });
 }
 
 const PREVIEW_CELL = 132;
 const PREVIEW_GAP = 12;
+
+function OptionSelect({
+  label,
+  value,
+  options,
+  onChange,
+  placeholder,
+}: {
+  label: string;
+  value: string;
+  options: readonly { value: string; label: string }[];
+  onChange: (value: string) => void;
+  placeholder?: string;
+}) {
+  return (
+    <div className="min-w-0 space-y-1.5">
+      <Label>{label}</Label>
+      <Select value={value || undefined} onValueChange={onChange}>
+        <SelectTrigger className="w-full">
+          <SelectValue placeholder={placeholder} />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map((option) => (
+            <SelectItem key={option.value} value={option.value}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
+function BindingEditor({
+  binding,
+  draft,
+  catalog,
+  messages,
+  removable,
+  showLabel,
+  onChange,
+  onRemove,
+}: {
+  binding: BindingDraft;
+  draft: CardDraft;
+  catalog: SourceCatalog;
+  messages: AppMessages;
+  removable: boolean;
+  showLabel: boolean;
+  onChange: (patch: Partial<BindingDraft>) => void;
+  onRemove: () => void;
+}) {
+  const copy = messages.customDashboards;
+  const editor = copy.editor;
+  const definitionId = binding.definitionId ?? draft.definitionId;
+  const definition = dataDefinition(definitionId);
+  const shape = SLOT_FOR[draft.type]?.shape ?? "scalar";
+  const teamAllowed = Boolean(definition?.teamShapes?.includes(shape));
+  const siteId = binding.source.startsWith("site:")
+    ? binding.source.slice(5)
+    : "";
+  const params = definition?.params ?? [];
+  const goals = useQuery({
+    queryKey: ["custom-dashboard", "editor-goals", siteId],
+    queryFn: ({ signal }) => fetchGoals(siteId, { signal }),
+    enabled: Boolean(siteId) && params.includes("goal"),
+    staleTime: 60_000,
+  });
+  const funnels = useQuery({
+    queryKey: ["custom-dashboard", "editor-funnels", siteId],
+    queryFn: ({ signal }) => fetchFunnels(siteId, { signal }),
+    enabled: Boolean(siteId) && params.includes("funnel"),
+    staleTime: 60_000,
+  });
+  const invalidFilter = !filterValid(binding.filterDsl);
+  const selected = sourceFromKey(binding.source);
+  return (
+    <div className="space-y-2 border border-border p-3">
+      <div className="flex items-end gap-2">
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <Label>{editor.source}</Label>
+          <Select
+            value={binding.source || undefined}
+            onValueChange={(source) =>
+              // Goals and funnels are site-local: never carry an id across.
+              onChange({ source, goalId: "", funnelId: "" })
+            }
+          >
+            <SelectTrigger className="w-full">
+              <SelectValue placeholder={editor.sourcePlaceholder} />
+            </SelectTrigger>
+            <SelectContent>
+              {catalog.teams.map((team) => {
+                const sites = catalog.sites.filter(
+                  (site) => site.teamId === team.id,
+                );
+                return (
+                  <SelectGroup key={team.id}>
+                    {catalog.teams.length > 1 ? (
+                      <SelectLabel>{team.name}</SelectLabel>
+                    ) : null}
+                    {teamAllowed ? (
+                      <SelectItem value={`team:${team.id}`}>
+                        {catalog.teams.length > 1
+                          ? `${team.name} · ${editor.wholeTeam}`
+                          : editor.wholeTeam}
+                      </SelectItem>
+                    ) : null}
+                    {sites.map((site) => (
+                      <SelectItem key={site.id} value={`site:${site.id}`}>
+                        {site.name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                );
+              })}
+            </SelectContent>
+          </Select>
+        </div>
+        {removable ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            aria-label={editor.removeSource}
+            onClick={onRemove}
+          >
+            <RiDeleteBinLine />
+          </Button>
+        ) : null}
+      </div>
+      {draft.type === "metric-list" ? (
+        <OptionSelect
+          label={editor.metric}
+          value={definitionId}
+          options={definitionsFor("metric").map((id) => ({
+            value: id,
+            label: (copy.definitions as Record<string, string>)[id] ?? id,
+          }))}
+          onChange={(value) => onChange({ definitionId: value })}
+        />
+      ) : null}
+      {params.includes("goal") ? (
+        <OptionSelect
+          label={editor.goal}
+          value={binding.goalId}
+          placeholder={editor.goalPlaceholder}
+          options={(goals.data?.data.items ?? []).map((goal) => ({
+            value: goal.id,
+            label: goal.name,
+          }))}
+          onChange={(goalId) => onChange({ goalId })}
+        />
+      ) : null}
+      {params.includes("funnel") ? (
+        <OptionSelect
+          label={editor.funnel}
+          value={binding.funnelId}
+          placeholder={editor.funnelPlaceholder}
+          options={(funnels.data?.data.items ?? []).map((funnel) => ({
+            value: funnel.id,
+            label: funnel.name,
+          }))}
+          onChange={(funnelId) => onChange({ funnelId })}
+        />
+      ) : null}
+      {showLabel ? (
+        <div className="space-y-1.5">
+          <Label>{editor.seriesLabel}</Label>
+          <Input
+            maxLength={80}
+            value={binding.label}
+            placeholder={selected ? catalog.label(selected) : ""}
+            onChange={(event) => onChange({ label: event.target.value })}
+          />
+        </div>
+      ) : null}
+      {definition?.realtime ? null : (
+        <div className="grid gap-2 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
+          <OptionSelect
+            label={editor.filterMode}
+            value={binding.filterMode}
+            options={[
+              { value: "inherit", label: editor.filterInherit },
+              { value: "independent", label: editor.filterIndependent },
+            ]}
+            onChange={(filterMode) =>
+              onChange({
+                filterMode: filterMode as BindingDraft["filterMode"],
+              })
+            }
+          />
+          <div className="space-y-1.5">
+            <Label>{editor.filterDsl}</Label>
+            <Input
+              className="font-mono"
+              value={binding.filterDsl}
+              placeholder={editor.filterDslPlaceholder}
+              aria-invalid={invalidFilter}
+              onChange={(event) => onChange({ filterDsl: event.target.value })}
+            />
+            {invalidFilter ? (
+              <p className="text-xs text-destructive">{editor.filterInvalid}</p>
+            ) : null}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function CardEditorDialog({
   open,
@@ -303,27 +582,28 @@ export function CardEditorDialog({
 }) {
   const copy = messages.customDashboards;
   const editor = copy.editor;
-  const defaultSiteId =
-    catalog.sites.length === 1 ? (catalog.sites[0]?.id ?? "") : "";
+  const defaultSource =
+    catalog.sites.length === 1 ? `site:${catalog.sites[0]?.id}` : "";
   const [draft, setDraft] = useState(() =>
-    draftFromCard(card, size, defaultSiteId),
+    draftFromCard(card, size, defaultSource),
   );
   useEffect(() => {
-    if (open) setDraft(draftFromCard(card, size, defaultSiteId));
+    if (open) setDraft(draftFromCard(card, size, defaultSource));
     // Reset only when the dialog opens for a (new) card.
   }, [open, card?.id]);
 
   const built = useMemo(() => buildCard(draft), [draft]);
-  const invalidFilters = draft.bindings.some(
-    (binding) => !filterValid(binding.filterDsl),
-  );
-  const complete = cardIssues(built).length === 0 && !invalidFilters;
-  const definition = VISUALIZATIONS[draft.type];
-  const firstSlot = definition.slots[0];
+  const shape = SLOT_FOR[draft.type]?.shape;
+  const definition = dataDefinition(draft.definitionId);
+  const visualization = VISUALIZATIONS[draft.type];
+  const firstSlot = visualization.slots[0];
   const maxBindings = firstSlot?.repeatable
     ? firstSlot.repeatable.max
     : (firstSlot?.maxBindings ?? 0);
-  const perRowMetric = draft.type === "metric-list";
+  const complete =
+    cardIssues(built).length === 0 &&
+    !draft.bindings.some((binding) => !filterValid(binding.filterDsl)) &&
+    !missingReferences(draft);
   const span = CARD_SIZE_SPANS[draft.size];
   const update = (patch: Partial<CardDraft>) =>
     setDraft((current) => ({ ...current, ...patch }));
@@ -334,35 +614,63 @@ export function CardEditorDialog({
         binding.id === id ? { ...binding, ...patch } : binding,
       ),
     }));
+  const pickDimension = (definitionId: string, current: string) => {
+    const dimensions = dimensionsFor(definitionId) as string[];
+    return dimensions.includes(current) ? current : (dimensions[0] ?? current);
+  };
+  const setDefinition = (definitionId: string) =>
+    setDraft((current) => ({
+      ...current,
+      definitionId,
+      dimension: pickDimension(definitionId, current.dimension),
+    }));
   const setType = (type: VisualizationType) =>
     setDraft((current) => {
       const options = definitionsFor(type);
-      const sizes = VISUALIZATIONS[type].sizes;
+      const definitionId = options.includes(current.definitionId)
+        ? current.definitionId
+        : (options[0] ?? current.definitionId);
       const nextSlot = VISUALIZATIONS[type].slots[0];
       const maxNext = nextSlot?.repeatable
         ? nextSlot.repeatable.max
         : (nextSlot?.maxBindings ?? 0);
+      const sizes = VISUALIZATIONS[type].sizes;
       return {
         ...current,
         type,
-        definitionId: options.includes(current.definitionId)
-          ? current.definitionId
-          : (options[0] ?? current.definitionId),
-        // Keep compatible bindings; drop the extras a single-source chart
-        // cannot show.
+        definitionId,
+        dimension: pickDimension(definitionId, current.dimension),
+        // Keep compatible bindings; drop extras a single-source chart cannot
+        // show, and the per-row metric outside metric groups.
         bindings:
           maxNext === 0
             ? []
             : (current.bindings.length
                 ? current.bindings
-                : [emptyBinding(defaultSiteId)]
-              ).slice(0, maxNext),
+                : [emptyBinding(defaultSource)]
+              )
+                .slice(0, maxNext)
+                .map((binding) => ({
+                  ...binding,
+                  definitionId:
+                    type === "metric-list"
+                      ? (binding.definitionId ?? definitionId)
+                      : undefined,
+                })),
         size: sizes.includes(current.size)
           ? current.size
           : VISUALIZATIONS[type].defaultSize,
       };
     });
-  const teamsById = new Map(catalog.teams.map((team) => [team.id, team.name]));
+  const notices = [
+    draft.bindings.some((binding) => binding.source.startsWith("team:"))
+      ? editor.teamNotice
+      : null,
+    definition?.realtime ? editor.realtimeNotice : null,
+    draft.type === "heatmap" ? editor.heatmapNotice : null,
+  ].filter((notice): notice is string => Boolean(notice));
+  const params = definition?.params ?? [];
+  const definitionLabels = copy.definitions as Record<string, string>;
 
   return (
     <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
@@ -427,211 +735,87 @@ export function CardEditorDialog({
                   <h3 className="border-b border-border pb-1 text-xs font-medium text-muted-foreground">
                     {editor.data}
                   </h3>
-                  <div
-                    className={cn(
-                      "grid gap-3 sm:grid-cols-2",
-                      perRowMetric && "hidden",
-                    )}
-                  >
-                    <div className="space-y-1.5">
-                      <Label>{editor.metric}</Label>
-                      <Select
+                  {draft.type !== "metric-list" ? (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <OptionSelect
+                        label={editor.metric}
                         value={draft.definitionId}
-                        onValueChange={(definitionId) =>
-                          update({ definitionId })
-                        }
-                      >
-                        <SelectTrigger className="w-full">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {definitionsFor(draft.type).map((id) => (
-                            <SelectItem key={id} value={id}>
-                              {(copy.definitions as Record<string, string>)[
-                                id
-                              ] ?? id}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    {SLOT_FOR[draft.type]?.shape === "category-series" ? (
-                      <div className="space-y-1.5">
-                        <Label>{editor.dimension}</Label>
-                        <Select
+                        options={definitionsFor(draft.type).map((id) => ({
+                          value: id,
+                          label: definitionLabels[id] ?? id,
+                        }))}
+                        onChange={setDefinition}
+                      />
+                      {shape === "category-series" ? (
+                        <OptionSelect
+                          label={editor.dimension}
                           value={draft.dimension}
-                          onValueChange={(dimension) => update({ dimension })}
-                        >
-                          <SelectTrigger className="w-full">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {Object.keys(CATEGORY_DIMENSIONS).map((id) => (
-                              <SelectItem key={id} value={id}>
-                                {(copy.dimensions as Record<string, string>)[
+                          options={dimensionsFor(draft.definitionId).map(
+                            (id) => ({
+                              value: id,
+                              label:
+                                (copy.dimensions as Record<string, string>)[
                                   id
-                                ] ?? id}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    ) : null}
-                  </div>
-
-                  {draft.bindings.map((binding, index) => (
-                    <div
-                      key={binding.id}
-                      className="space-y-2 border border-border p-3"
-                    >
-                      <div className="flex items-end gap-2">
-                        <div className="min-w-0 flex-1 space-y-1.5">
-                          <Label>{editor.source}</Label>
-                          <Select
-                            value={binding.siteId || undefined}
-                            onValueChange={(siteId) =>
-                              updateBinding(binding.id, { siteId })
-                            }
-                          >
-                            <SelectTrigger className="w-full">
-                              <SelectValue
-                                placeholder={editor.sourcePlaceholder}
-                              />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {catalog.teams.map((team) => {
-                                const sites = catalog.sites.filter(
-                                  (site) => site.teamId === team.id,
-                                );
-                                if (sites.length === 0) return null;
-                                return (
-                                  <SelectGroup key={team.id}>
-                                    {catalog.teams.length > 1 ? (
-                                      <SelectLabel>
-                                        {teamsById.get(team.id)}
-                                      </SelectLabel>
-                                    ) : null}
-                                    {sites.map((site) => (
-                                      <SelectItem key={site.id} value={site.id}>
-                                        {site.name}
-                                      </SelectItem>
-                                    ))}
-                                  </SelectGroup>
-                                );
-                              })}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        {draft.bindings.length > 1 ? (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="icon"
-                            aria-label={editor.removeSource}
-                            onClick={() =>
-                              update({
-                                bindings: draft.bindings.filter(
-                                  (item) => item.id !== binding.id,
-                                ),
-                              })
-                            }
-                          >
-                            <RiDeleteBinLine />
-                          </Button>
-                        ) : null}
-                      </div>
-                      {perRowMetric ? (
-                        <div className="space-y-1.5">
-                          <Label>{editor.metric}</Label>
-                          <Select
-                            value={binding.definitionId ?? draft.definitionId}
-                            onValueChange={(definitionId) =>
-                              updateBinding(binding.id, { definitionId })
-                            }
-                          >
-                            <SelectTrigger className="w-full">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {definitionsFor("metric").map((id) => (
-                                <SelectItem key={id} value={id}>
-                                  {(copy.definitions as Record<string, string>)[
-                                    id
-                                  ] ?? id}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
+                                ] ?? id,
+                            }),
+                          )}
+                          onChange={(dimension) => update({ dimension })}
+                        />
                       ) : null}
-                      {maxBindings > 1 ? (
-                        <div className="space-y-1.5">
-                          <Label>{editor.seriesLabel}</Label>
-                          <Input
-                            maxLength={80}
-                            value={binding.label}
-                            placeholder={
-                              binding.siteId
-                                ? catalog.label({
-                                    type: "site",
-                                    siteId: binding.siteId,
-                                  })
-                                : String(index + 1)
-                            }
-                            onChange={(event) =>
-                              updateBinding(binding.id, {
-                                label: event.target.value,
-                              })
-                            }
-                          />
-                        </div>
+                      {params.includes("goal-basis") ? (
+                        <OptionSelect
+                          label={editor.basis}
+                          value={draft.basis}
+                          options={[
+                            { value: "sessions", label: editor.basisSessions },
+                            { value: "visitors", label: editor.basisVisitors },
+                          ]}
+                          onChange={(basis) => update({ basis })}
+                        />
                       ) : null}
-                      <div className="grid gap-2 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
-                        <div className="space-y-1.5">
-                          <Label>{editor.filterMode}</Label>
-                          <Select
-                            value={binding.filterMode}
-                            onValueChange={(filterMode) =>
-                              updateBinding(binding.id, {
-                                filterMode:
-                                  filterMode as BindingDraft["filterMode"],
-                              })
-                            }
-                          >
-                            <SelectTrigger className="w-full">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="inherit">
-                                {editor.filterInherit}
-                              </SelectItem>
-                              <SelectItem value="independent">
-                                {editor.filterIndependent}
-                              </SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div className="space-y-1.5">
-                          <Label>{editor.filterDsl}</Label>
-                          <Input
-                            className="font-mono"
-                            value={binding.filterDsl}
-                            placeholder={editor.filterDslPlaceholder}
-                            aria-invalid={!filterValid(binding.filterDsl)}
-                            onChange={(event) =>
-                              updateBinding(binding.id, {
-                                filterDsl: event.target.value,
-                              })
-                            }
-                          />
-                          {!filterValid(binding.filterDsl) ? (
-                            <p className="text-xs text-destructive">
-                              {editor.filterInvalid}
-                            </p>
-                          ) : null}
-                        </div>
-                      </div>
+                      {params.includes("statistic") ? (
+                        <OptionSelect
+                          label={editor.statistic}
+                          value={performanceStatistic(draft.statistic)}
+                          options={PERFORMANCE_STATISTICS.map((value) => ({
+                            value,
+                            label: value.toUpperCase(),
+                          }))}
+                          onChange={(statistic) => update({ statistic })}
+                        />
+                      ) : null}
+                      {shape === "cohort-matrix" ? (
+                        <OptionSelect
+                          label={editor.granularity}
+                          value={draft.granularity}
+                          options={[
+                            { value: "day", label: editor.granularityDay },
+                            { value: "week", label: editor.granularityWeek },
+                          ]}
+                          onChange={(granularity) => update({ granularity })}
+                        />
+                      ) : null}
                     </div>
+                  ) : null}
+
+                  {draft.bindings.map((binding) => (
+                    <BindingEditor
+                      key={binding.id}
+                      binding={binding}
+                      draft={draft}
+                      catalog={catalog}
+                      messages={messages}
+                      removable={draft.bindings.length > 1}
+                      showLabel={maxBindings > 1}
+                      onChange={(patch) => updateBinding(binding.id, patch)}
+                      onRemove={() =>
+                        update({
+                          bindings: draft.bindings.filter(
+                            (item) => item.id !== binding.id,
+                          ),
+                        })
+                      }
+                    />
                   ))}
                   {draft.bindings.length < maxBindings ? (
                     <Button
@@ -643,8 +827,8 @@ export function CardEditorDialog({
                           bindings: [
                             ...draft.bindings,
                             {
-                              ...emptyBinding(defaultSiteId),
-                              ...(perRowMetric
+                              ...emptyBinding(defaultSource),
+                              ...(draft.type === "metric-list"
                                 ? { definitionId: draft.definitionId }
                                 : {}),
                             },
@@ -656,66 +840,48 @@ export function CardEditorDialog({
                       {editor.addSource}
                     </Button>
                   ) : null}
+                  {notices.map((notice) => (
+                    <p key={notice} className="text-xs text-muted-foreground">
+                      {notice}
+                    </p>
+                  ))}
                 </section>
               )}
 
               <section className="grid gap-3 sm:grid-cols-2">
                 {draft.type === "metric" ? (
-                  <div className="space-y-1.5">
-                    <Label>{editor.trend}</Label>
-                    <Select
-                      value={draft.trend}
-                      onValueChange={(trend) => update({ trend })}
-                    >
-                      <SelectTrigger className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="area">{editor.trendArea}</SelectItem>
-                        <SelectItem value="sparkline">
-                          {editor.trendSparkline}
-                        </SelectItem>
-                        <SelectItem value="off">{editor.trendOff}</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  <OptionSelect
+                    label={editor.trend}
+                    value={draft.trend}
+                    options={[
+                      { value: "area", label: editor.trendArea },
+                      { value: "sparkline", label: editor.trendSparkline },
+                      { value: "off", label: editor.trendOff },
+                    ]}
+                    onChange={(trend) => update({ trend })}
+                  />
                 ) : null}
                 {draft.type === "time-series" ? (
-                  <div className="space-y-1.5">
-                    <Label>{editor.style}</Label>
-                    <Select
-                      value={draft.style}
-                      onValueChange={(style) => update({ style })}
-                    >
-                      <SelectTrigger className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="line">{editor.styleLine}</SelectItem>
-                        <SelectItem value="area">{editor.styleArea}</SelectItem>
-                        <SelectItem value="bar">{editor.styleBar}</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  <OptionSelect
+                    label={editor.style}
+                    value={draft.style}
+                    options={[
+                      { value: "line", label: editor.styleLine },
+                      { value: "area", label: editor.styleArea },
+                      { value: "bar", label: editor.styleBar },
+                    ]}
+                    onChange={(style) => update({ style })}
+                  />
                 ) : null}
-                <div className="space-y-1.5">
-                  <Label>{editor.size}</Label>
-                  <Select
-                    value={draft.size}
-                    onValueChange={(next) => update({ size: next as CardSize })}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {definition.sizes.map((item) => (
-                        <SelectItem key={item} value={item}>
-                          {(copy.sizes as Record<string, string>)[item]}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
+                <OptionSelect
+                  label={editor.size}
+                  value={draft.size}
+                  options={visualization.sizes.map((item) => ({
+                    value: item,
+                    label: (copy.sizes as Record<string, string>)[item] ?? item,
+                  }))}
+                  onChange={(next) => update({ size: next as CardSize })}
+                />
               </section>
             </div>
 
@@ -732,6 +898,7 @@ export function CardEditorDialog({
                   }}
                 >
                   <CardRenderer
+                    key={`${built.visualization.type}:${draft.definitionId}`}
                     card={built}
                     size={draft.size}
                     locale={locale}
