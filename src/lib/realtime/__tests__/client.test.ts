@@ -1337,6 +1337,83 @@ describe("realtime client", () => {
       activeNow: 0,
     });
   });
+  it("moves event identities between time blocks without mutating previously published snapshots", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    getRealtimeBroadcastCallbackCountMock.mockReturnValue(0);
+    releases.push(client.acquireRealtimeChannel("site-blocks"));
+    const socket = sockets[0]!;
+    socket.open();
+    const now = Date.now();
+    const event = (
+      id: string,
+      eventAt: number,
+      visitorId = id,
+      eventType = "visit",
+    ) => ({ id, eventAt, visitorId, eventType, visitId: id });
+    const nearExpiry = now - 30 * 60_000 + 1_000;
+    socket.message(
+      realtimeMessage("snapshot", {
+        activeNow: 3,
+        events: [
+          event("new", now),
+          event("same-time", now),
+          event("moving", now - 20_000),
+          event("old", nearExpiry),
+        ],
+      }),
+    );
+    const before = client.getRealtimeChannelSnapshot("site-blocks");
+    expect(before.viewsLast30m).toBe(4);
+    socket.message(realtimeMessage("event", event("moving", now, "changed")));
+    socket.message(
+      realtimeMessage("event", event("new", now - 60_000, "stale")),
+    );
+    socket.message(
+      realtimeMessage(
+        "event",
+        event("same-time", now, "same-time", "__presence_leave"),
+      ),
+    );
+    vi.advanceTimersByTime(80);
+    const after = client.getRealtimeChannelSnapshot("site-blocks");
+    expect(after.events.map((e) => [e.id, e.visitorId])).toEqual([
+      ["moving", "changed"],
+      ["new", "new"],
+      ["same-time", "same-time"],
+      ["old", "old"],
+    ]);
+    expect(after.viewsLast30m).toBe(4);
+    expect(after.visitorsLast30m).toBe(4);
+    expect(before.events.map((e) => [e.id, e.visitorId])).toEqual([
+      ["new", "new"],
+      ["same-time", "same-time"],
+      ["moving", "moving"],
+      ["old", "old"],
+    ]);
+    vi.advanceTimersByTime(5000);
+    const pruned = client.getRealtimeChannelSnapshot("site-blocks");
+    expect(pruned.events.map((e) => e.id)).toEqual([
+      "moving",
+      "new",
+      "same-time",
+    ]);
+    expect(pruned.viewsLast30m).toBe(3);
+    expect(pruned.visitorsLast30m).toBe(3);
+    expect(after.events).toHaveLength(4);
+    expect(before.visits).toHaveLength(4);
+    socket.message(realtimeMessage("event", event("old", nearExpiry)));
+    vi.advanceTimersByTime(80);
+    expect(
+      client.getRealtimeChannelSnapshot("site-blocks").events,
+    ).toHaveLength(3);
+    socket.message(realtimeMessage("event", event("old", Date.now())));
+    vi.advanceTimersByTime(80);
+    expect(client.getRealtimeChannelSnapshot("site-blocks")).toMatchObject({
+      viewsLast30m: 4,
+      visitorsLast30m: 4,
+    });
+  });
   it("matches stable full-sort semantics across overlapping, out-of-order batches", async () => {
     const client = await importClientWithEnv();
     vi.stubGlobal("WebSocket", FakeSocket);
@@ -1367,7 +1444,7 @@ describe("realtime client", () => {
         return {
           id,
           eventType: next() % 3 === 0 ? "__presence_leave" : "visit",
-          eventAt: start - (next() % 12) * 100,
+          eventAt: start - (next() % 12) * 10_000,
           visitorId: "v" + (next() % 25),
           visitId: "visit" + id,
         };

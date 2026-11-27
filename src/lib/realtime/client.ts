@@ -44,12 +44,12 @@ interface ChannelContext {
   heartbeatTimer: ReturnType<typeof setInterval> | null;
   connectWatchdog: ReturnType<typeof setTimeout> | null;
   reconnectFailures: number;
-  state: Omit<RealtimeChannelState, "visits">;
+  state: Omit<RealtimeChannelState, "events" | "visits">;
   snapshot: RealtimeChannelState;
   subscribers: Set<() => void>;
   pendingEvents: RealtimeEvent[];
   activeEventTimes: number[];
-  counters: RecentActivityCounters;
+  records: RecentEventStore;
   eventFlushTimer: ReturnType<typeof setTimeout> | null;
   releaseTimer: ReturnType<typeof setTimeout> | null;
   running: boolean;
@@ -180,7 +180,7 @@ function getOrCreateChannel(siteId: string): ChannelContext {
     subscribers: new Set(),
     pendingEvents: [],
     activeEventTimes: [],
-    counters: new RecentActivityCounters(),
+    records: new RecentEventStore(),
     eventFlushTimer: null,
     releaseTimer: null,
     running: false,
@@ -208,7 +208,7 @@ function startChannel(channel: ChannelContext): void {
   channel.reconnectFailures = 0;
   channel.state = createIdleRealtimeChannelState("connecting");
   channel.activeEventTimes = [];
-  channel.counters = new RecentActivityCounters();
+  channel.records = new RecentEventStore();
   publishChannelState(channel);
 
   connect(channel);
@@ -391,9 +391,9 @@ function applySnapshot(channel: ChannelContext, payload: unknown): void {
   const now = Date.now();
   const snapshotEvents = resolveSnapshotEvents(snapshot);
 
-  channel.state.events = sortAndPruneEvents(snapshotEvents, now);
-  channel.counters = new RecentActivityCounters();
-  for (const event of channel.state.events) channel.counters.add(event);
+  channel.records = new RecentEventStore(
+    sortAndPruneEvents(snapshotEvents, now),
+  );
   channel.state.snapshotActiveNow = snapshot.activeNow;
   recomputeDerivedState(channel, now);
 }
@@ -413,12 +413,7 @@ function flushPendingEvents(channel: ChannelContext): void {
   const pendingEvents = channel.pendingEvents;
   channel.pendingEvents = [];
   const now = Date.now();
-  channel.state.events = mergeEvents(
-    pendingEvents,
-    channel.state.events,
-    now,
-    channel.counters,
-  );
+  channel.records.merge(pendingEvents, now);
   recomputeDerivedState(channel, now);
   if (activityListeners.has(channel.siteId)) {
     if (
@@ -434,16 +429,7 @@ function flushPendingEvents(channel: ChannelContext): void {
 }
 function pruneExpiredChannelState(channel: ChannelContext): void {
   const now = Date.now();
-  const events = channel.state.events;
-  const retained = retainedPrefixLength(
-    events,
-    now - RECORD_WINDOW_MS,
-    (event) => event.eventAt,
-  );
-  if (retained !== events.length) {
-    for (let index = retained; index < events.length; index++)
-      channel.counters.remove(events[index]);
-    channel.state.events = events.slice(0, retained);
+  if (channel.records.prune(now)) {
     recomputeDerivedState(channel, now);
     publishChannelState(channel);
     return;
@@ -486,11 +472,11 @@ function retainedPrefixLength<T>(
 }
 
 function recomputeDerivedState(channel: ChannelContext, now: number): void {
-  const derived = buildPresenceState(channel.state.events, now);
+  const derived = buildPresenceState(channel.records.snapshot(), now);
   channel.activeEventTimes = derived.activeEventTimes;
   channel.state.activeNow = derived.activeNow;
-  channel.state.visitorsLast30m = channel.counters.visitorCount;
-  channel.state.viewsLast30m = channel.counters.views;
+  channel.state.visitorsLast30m = channel.records.counters.visitorCount;
+  channel.state.viewsLast30m = channel.records.counters.views;
   channel.state.points = derived.points;
 }
 function setChannelStatus(
@@ -508,7 +494,10 @@ function setChannelStatus(
   publishChannelState(channel);
 }
 function publishChannelState(channel: ChannelContext): void {
-  channel.snapshot = createPublishedSnapshot(channel.state);
+  channel.snapshot = createPublishedSnapshot(
+    channel.state,
+    channel.records.snapshot(),
+  );
   for (const subscriber of channel.subscribers) {
     try {
       subscriber();
@@ -530,9 +519,9 @@ function publishChannelState(channel: ChannelContext): void {
  * The source arrays are replaced, never mutated, by subsequent channel updates.
  */
 function createPublishedSnapshot(
-  state: Omit<RealtimeChannelState, "visits">,
+  state: Omit<RealtimeChannelState, "events" | "visits">,
+  sourceBlocks: EventBlocks,
 ): RealtimeChannelState {
-  const sourceEvents = state.events;
   const sourcePoints = state.points;
   let events: RealtimeEvent[] | undefined;
   let points: RealtimeVisitorPoint[] | undefined;
@@ -545,13 +534,13 @@ function createPublishedSnapshot(
     viewsLast30m: state.viewsLast30m,
     snapshotActiveNow: state.snapshotActiveNow,
     get events() {
-      return (events ??= [...sourceEvents]);
+      return (events ??= flattenEventBlocks(sourceBlocks));
     },
     get points() {
       return (points ??= [...sourcePoints]);
     },
     get visits() {
-      return (visits ??= materializeVisits(sourceEvents));
+      return (visits ??= materializeVisits(sourceBlocks));
     },
   };
 }
@@ -685,70 +674,61 @@ class RecentActivityCounters {
 }
 
 function buildPresenceState(
-  events: RealtimeEvent[],
+  blocks: EventBlocks,
   now: number,
 ): Pick<RealtimeChannelState, "activeNow" | "points"> & {
   activeEventTimes: number[];
 } {
   const activeCutoff = now - ACTIVE_WINDOW_MS;
-  const latestVisitorEvents = new Map<string, RealtimeEvent>();
+  const seenVisitors = new Set<string>();
   const latestVisitVisibility = new Map<string, "hidden" | "visible">();
-
-  // Events are sorted descending. Older visibility records cannot affect
-  // a newer eligible activity, so the remaining history is irrelevant here.
-  for (const event of events) {
-    if (event.eventAt < activeCutoff) break;
-    const eventKind =
-      event.eventKind ?? normalizeRealtimeEventKind(undefined, event.eventType);
-    if (eventKind === "visibility") {
-      if (event.visitId && !latestVisitVisibility.has(event.visitId)) {
-        latestVisitVisibility.set(
-          event.visitId,
-          event.visibilityState === "visible" ? "visible" : "hidden",
-        );
-      }
-      continue;
-    }
-    if (eventKind === "identify") continue;
-
-    if (
-      !event.visitorId ||
-      event.status === "hidden_pending" ||
-      latestVisitVisibility.get(event.visitId) === "hidden"
-    ) {
-      continue;
-    }
-    const existing = latestVisitorEvents.get(event.visitorId);
-    if (!existing || compareRealtimeEventsDesc(event, existing) < 0) {
-      latestVisitorEvents.set(event.visitorId, event);
-    }
-  }
-
   const points: RealtimeVisitorPoint[] = [];
   const activeEventTimes: number[] = [];
-  for (const event of latestVisitorEvents.values()) {
-    if (event.eventType === PRESENCE_LEAVE_EVENT) continue;
-    activeEventTimes.push(event.eventAt);
 
-    if (
-      points.length >= MAX_RENDERABLE_POINTS ||
-      !isValidCoordinate(event.latitude, event.longitude)
-    ) {
-      continue;
+  // Sorted blocks guarantee that the first eligible record is the latest
+  // for this visitor. A leave consumes the visitor without making it active.
+  // Older visibility records cannot affect a newer eligible activity.
+  presence: for (const block of blocks) {
+    for (const event of block) {
+      if (event.eventAt < activeCutoff) break presence;
+      const eventKind =
+        event.eventKind ??
+        normalizeRealtimeEventKind(undefined, event.eventType);
+      if (eventKind === "visibility") {
+        if (event.visitId && !latestVisitVisibility.has(event.visitId)) {
+          latestVisitVisibility.set(
+            event.visitId,
+            event.visibilityState === "visible" ? "visible" : "hidden",
+          );
+        }
+        continue;
+      }
+      if (eventKind === "identify") continue;
+      if (
+        !event.visitorId ||
+        event.status === "hidden_pending" ||
+        latestVisitVisibility.get(event.visitId) === "hidden" ||
+        seenVisitors.has(event.visitorId)
+      ) {
+        continue;
+      }
+      seenVisitors.add(event.visitorId);
+      if (event.eventType === PRESENCE_LEAVE_EVENT) continue;
+      activeEventTimes.push(event.eventAt);
+      if (
+        points.length >= MAX_RENDERABLE_POINTS ||
+        !isValidCoordinate(event.latitude, event.longitude)
+      )
+        continue;
+      points.push({
+        visitorId: event.visitorId,
+        eventAt: event.eventAt,
+        latitude: Number(event.latitude),
+        longitude: Number(event.longitude),
+        country: event.country,
+      });
     }
-
-    points.push({
-      visitorId: event.visitorId,
-      eventAt: event.eventAt,
-      latitude: Number(event.latitude),
-      longitude: Number(event.longitude),
-      country: event.country,
-    });
   }
-
-  // Maps are populated from the descending event sequence. The first
-  // eligible event of a visitor, or first event of a visit, is its latest.
-  // Their insertion order already matches the previous stable sorts.
 
   return {
     activeNow: activeEventTimes.length,
@@ -756,26 +736,29 @@ function buildPresenceState(
     points,
   };
 }
-function materializeVisits(events: readonly RealtimeEvent[]): RealtimeVisit[] {
+function materializeVisits(blocks: EventBlocks): RealtimeVisit[] {
   const visitsById = new Map<string, RealtimeVisit>();
   const identityPatches = new Map<
     string,
     Pick<RealtimeEvent, "userId" | "userName">
   >();
-  for (const event of events) {
-    const eventKind =
-      event.eventKind ?? normalizeRealtimeEventKind(undefined, event.eventType);
-    if (eventKind === "visibility") continue;
-    if (eventKind === "identify") {
-      if (event.visitId && !identityPatches.has(event.visitId)) {
-        identityPatches.set(event.visitId, {
-          userId: event.userId,
-          userName: event.userName,
-        });
+  for (const block of blocks) {
+    for (const event of block) {
+      const eventKind =
+        event.eventKind ??
+        normalizeRealtimeEventKind(undefined, event.eventType);
+      if (eventKind === "visibility") continue;
+      if (eventKind === "identify") {
+        if (event.visitId && !identityPatches.has(event.visitId)) {
+          identityPatches.set(event.visitId, {
+            userId: event.userId,
+            userName: event.userName,
+          });
+        }
+        continue;
       }
-      continue;
+      upsertRecentVisit(visitsById, event);
     }
-    upsertRecentVisit(visitsById, event);
   }
   for (const [visitId, identity] of identityPatches) {
     const visit = visitsById.get(visitId);
@@ -926,62 +909,145 @@ function sortAndPruneEvents(
 
   return Array.from(deduped.values()).sort(compareRealtimeEventsDesc);
 }
-function mergeEvents(
-  next: RealtimeEvent[],
-  previous: RealtimeEvent[],
-  now: number,
-  counters: RecentActivityCounters,
-): RealtimeEvent[] {
-  const cutoff = now - RECORD_WINDOW_MS;
-  const touched = new Map<string, RealtimeEvent>();
-  for (const event of next) {
-    if (!event.id || !Number.isFinite(event.eventAt) || event.eventAt < cutoff)
-      continue;
-    const existing = touched.get(event.id);
-    if (!existing || compareRealtimeEventsDesc(event, existing) < 0) {
-      touched.set(event.id, event);
-    }
-  }
-  const retained = retainedPrefixLength(
-    previous,
-    cutoff,
-    (event) => event.eventAt,
-  );
-  for (let index = retained; index < previous.length; index++)
-    counters.remove(previous[index]);
-  if (touched.size === 0)
-    return retained === previous.length
-      ? previous
-      : previous.slice(0, retained);
+const EVENT_BLOCK_MS = 10_000;
+type EventBlocks = readonly (readonly RealtimeEvent[])[];
 
-  // Preserve stable ordering of the original [next, ...previous] sort even
-  // when a touched identity keeps its newer previous value.
-  for (let index = 0; index < retained; index++) {
-    const old = previous[index];
-    const incoming = touched.get(old.id);
-    if (incoming) {
-      counters.remove(old);
-      if (compareRealtimeEventsDesc(old, incoming) < 0)
-        touched.set(old.id, old);
+function flattenEventBlocks(blocks: EventBlocks): RealtimeEvent[] {
+  let length = 0;
+  for (const block of blocks) length += block.length;
+  const events = new Array<RealtimeEvent>(length);
+  let index = 0;
+  for (const block of blocks) {
+    for (const event of block) events[index++] = event;
+  }
+  return events;
+}
+
+interface EventBlockUpdate {
+  remove: Set<string>;
+  insert: RealtimeEvent[];
+}
+
+/**
+ * ID lookup plus immutable time blocks. Only modified blocks are copied.
+ * Published snapshots keep the block references from their own generation.
+ * Within equal timestamps, incoming identities precede untouched ones, as in
+ * the original stable sort of [next, ...previous].
+ */
+class RecentEventStore {
+  readonly counters = new RecentActivityCounters();
+  private readonly byId = new Map<string, RealtimeEvent>();
+  private readonly blocks = new Map<number, RealtimeEvent[]>();
+  private publishedBlocks: EventBlocks | undefined;
+
+  constructor(sortedEvents: readonly RealtimeEvent[] = []) {
+    for (const event of sortedEvents) {
+      const key = this.blockKey(event);
+      let block = this.blocks.get(key);
+      if (!block) {
+        block = [];
+        this.blocks.set(key, block);
+      }
+      block.push(event);
+      this.byId.set(event.id, event);
+      this.counters.add(event);
     }
   }
-  const changed = Array.from(touched.values()).sort(compareRealtimeEventsDesc);
-  for (const event of changed) counters.add(event);
-  const merged: RealtimeEvent[] = [];
-  let cursor = 0;
-  for (let index = 0; index < retained; index++) {
-    const old = previous[index];
-    if (touched.has(old.id)) continue;
-    while (
-      cursor < changed.length &&
-      compareRealtimeEventsDesc(changed[cursor], old) <= 0
-    ) {
-      merged.push(changed[cursor++]);
-    }
-    merged.push(old);
+
+  private blockKey(event: RealtimeEvent): number {
+    return Math.floor(event.eventAt / EVENT_BLOCK_MS);
   }
-  while (cursor < changed.length) merged.push(changed[cursor++]);
-  return merged;
+
+  snapshot(): EventBlocks {
+    return (this.publishedBlocks ??= Array.from(this.blocks.keys())
+      .sort((left, right) => right - left)
+      .map((key) => this.blocks.get(key)!));
+  }
+
+  prune(now: number): boolean {
+    const cutoff = now - RECORD_WINDOW_MS;
+    const cutoffBlock = Math.floor(cutoff / EVENT_BLOCK_MS);
+    let changed = false;
+    for (const [key, block] of this.blocks) {
+      if (key > cutoffBlock) continue;
+      const retained =
+        key < cutoffBlock
+          ? 0
+          : retainedPrefixLength(block, cutoff, (event) => event.eventAt);
+      if (retained === block.length) continue;
+      for (let index = retained; index < block.length; index++) {
+        const event = block[index];
+        this.byId.delete(event.id);
+        this.counters.remove(event);
+      }
+      if (retained === 0) this.blocks.delete(key);
+      else this.blocks.set(key, block.slice(0, retained));
+      changed = true;
+    }
+    if (changed) this.publishedBlocks = undefined;
+    return changed;
+  }
+
+  merge(next: readonly RealtimeEvent[], now: number): void {
+    this.prune(now);
+    const cutoff = now - RECORD_WINDOW_MS;
+    const touched = new Map<string, RealtimeEvent>();
+    for (const event of next) {
+      if (
+        !event.id ||
+        !Number.isFinite(event.eventAt) ||
+        event.eventAt < cutoff
+      )
+        continue;
+      const existing = touched.get(event.id);
+      if (!existing || compareRealtimeEventsDesc(event, existing) < 0)
+        touched.set(event.id, event);
+    }
+    if (touched.size === 0) return;
+
+    const updates = new Map<number, EventBlockUpdate>();
+    const getUpdate = (key: number): EventBlockUpdate => {
+      let update = updates.get(key);
+      if (!update) {
+        update = { remove: new Set(), insert: [] };
+        updates.set(key, update);
+      }
+      return update;
+    };
+    for (const [id, incoming] of touched) {
+      const old = this.byId.get(id);
+      const winner =
+        old && compareRealtimeEventsDesc(old, incoming) < 0 ? old : incoming;
+      if (old) getUpdate(this.blockKey(old)).remove.add(id);
+      if (old !== winner) {
+        if (old) this.counters.remove(old);
+        this.counters.add(winner);
+        this.byId.set(id, winner);
+      }
+      getUpdate(this.blockKey(winner)).insert.push(winner);
+    }
+
+    for (const [key, update] of updates) {
+      const old = this.blocks.get(key) ?? [];
+      const incoming = update.insert.sort(compareRealtimeEventsDesc);
+      const merged: RealtimeEvent[] = [];
+      let cursor = 0;
+      for (const event of old) {
+        if (update.remove.has(event.id)) continue;
+        while (
+          cursor < incoming.length &&
+          compareRealtimeEventsDesc(incoming[cursor], event) <= 0
+        ) {
+          merged.push(incoming[cursor++]);
+        }
+        merged.push(event);
+      }
+      while (cursor < incoming.length) merged.push(incoming[cursor++]);
+      if (merged.length === 0) this.blocks.delete(key);
+      else this.blocks.set(key, merged);
+    }
+    this.publishedBlocks = undefined;
+  }
 }
 function compareRealtimeEventsDesc(
   left: Pick<RealtimeEvent, "eventAt" | "eventType">,
