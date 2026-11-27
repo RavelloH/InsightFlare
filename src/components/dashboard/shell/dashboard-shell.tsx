@@ -46,7 +46,10 @@ import { AppShellLayout } from "@/components/app-shell-layout";
 import { AppSidebarBrand } from "@/components/app-sidebar-brand";
 import { TeamSelect } from "@/components/dashboard/admin/team-select";
 import { AnalyticsTabs } from "@/components/dashboard/common/analytics-tabs";
-import { CustomDashboardsSidebarGroup } from "@/components/dashboard/custom-dashboards/sidebar-group";
+import {
+  CustomDashboardsSidebarGroup,
+  useDashboardBreadcrumbName,
+} from "@/components/dashboard/custom-dashboards/sidebar-group";
 import { GlobalPerceptionSearch } from "@/components/dashboard/search/global-search";
 import { DashboardHeaderControls } from "@/components/dashboard/shell/dashboard-header-controls";
 import { DashboardQueryProvider } from "@/components/dashboard/shell/dashboard-query-provider";
@@ -346,6 +349,12 @@ export function DashboardShell({
   );
   const isWorkspace = livePathname.replace(/\/$/, "") === appRootHref;
   const isCustomDashboardRoute = Boolean(routeState.activeDashboardId);
+  const activeDashboardName = useDashboardBreadcrumbName({
+    userId: user.id,
+    teamId: routeState.mode === "team" ? activeTeamId || null : null,
+    dashboardId: routeState.activeDashboardId,
+    createLabel: workspace.newDashboard,
+  });
   const backLabel =
     routeState.mode === "site"
       ? messages.common.backToTeam
@@ -498,7 +507,7 @@ export function DashboardShell({
       : "mx-auto min-w-0 w-full max-w-[1400px] p-4 md:p-6";
   const mobileCurrentLevelName = hasActiveSite
     ? activeSiteName
-    : activeTeamName || messages.appName;
+    : activeDashboardName || activeTeamName || messages.appName;
   const teamOptions = useMemo(
     () =>
       teams.map((team) => ({
@@ -1135,13 +1144,13 @@ export function DashboardShell({
                   <Breadcrumb className="hidden md:block">
                     <BreadcrumbList className="flex-nowrap">
                       <BreadcrumbItem className="min-w-0">
-                        {hasActiveSite ? (
+                        {hasActiveSite || activeDashboardName ? (
                           <BreadcrumbLink asChild>
                             <Link
                               href={teamRootHref}
                               className="block max-w-[28vw] truncate"
                             >
-                              {activeTeamName}
+                              {activeTeamName || messages.appName}
                             </Link>
                           </BreadcrumbLink>
                         ) : activeTeamName ? (
@@ -1154,6 +1163,17 @@ export function DashboardShell({
                           </BreadcrumbPage>
                         )}
                       </BreadcrumbItem>
+
+                      {activeDashboardName ? (
+                        <>
+                          <BreadcrumbSeparator />
+                          <BreadcrumbItem className="min-w-0">
+                            <BreadcrumbPage className="block max-w-[28vw] truncate">
+                              {activeDashboardName}
+                            </BreadcrumbPage>
+                          </BreadcrumbItem>
+                        </>
+                      ) : null}
 
                       {hasActiveSite ? (
                         <>

@@ -17,13 +17,13 @@ CREATE TABLE IF NOT EXISTS dashboards (
   icon TEXT NOT NULL DEFAULT ''
     CHECK (length(icon) <= 64),
 
-  -- Cards, bindings, defaults and layout, validated by the application
-  -- contract for config_version.
+  -- Cards with bindings plus defaults and layout. The application contract
+  -- for config_version validates it.
   config_json TEXT NOT NULL
     CHECK (length(config_json) <= 262144),
   config_version INTEGER NOT NULL DEFAULT 1
     CHECK (config_version >= 1),
-  -- Optimistic concurrency token, incremented on every write.
+  -- Optimistic concurrency token incremented on every write.
   revision INTEGER NOT NULL DEFAULT 1
     CHECK (revision >= 1),
 

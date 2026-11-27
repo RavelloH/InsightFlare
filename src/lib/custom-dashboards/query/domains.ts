@@ -250,12 +250,6 @@ export function teamTrafficSupported(definitionId: string): boolean {
   ].includes(definitionId);
 }
 
-export function teamTrafficHasSeries(definitionId: string): boolean {
-  return (
-    definitionId === "traffic.views" || definitionId === "traffic.visitors"
-  );
-}
-
 /**
  * Several sites' overview responses as one: counts are summed (each site's
  * own distinct counts, like team totals), average duration is weighted by

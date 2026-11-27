@@ -132,6 +132,13 @@ describe("demo dashboard store", () => {
       body: { teamId: null, name: "Mine", config: demoOverviewConfig() },
     });
     expect(created.status).toBe(201);
+    const listed = handleDemoDashboards({
+      method: "GET",
+      teamId: null,
+      body: undefined,
+    }).body as { items: { name: string }[] };
+    expect(listed.items.length).toBeGreaterThan(1);
+    expect(listed.items[0]?.name).toBe("Mine");
     const id = (created.body as { dashboard: { id: string } }).dashboard.id;
 
     const stale = handleDemoDashboards({

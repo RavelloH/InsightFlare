@@ -114,3 +114,29 @@ export function CustomDashboardsSidebarGroup({
     </SidebarGroup>
   );
 }
+
+/**
+ * Header breadcrumb label for the open dashboard. Reads the list the sidebar
+ * already loaded, so it adds no request.
+ */
+export function useDashboardBreadcrumbName({
+  userId,
+  teamId,
+  dashboardId,
+  createLabel,
+}: {
+  readonly userId: string;
+  readonly teamId: string | null;
+  readonly dashboardId: string | undefined;
+  readonly createLabel: string;
+}): string | null {
+  const query = useQuery({
+    ...dashboardListQueryOptions(userId, teamId),
+    enabled: Boolean(dashboardId),
+  });
+  if (!dashboardId) return null;
+  if (dashboardId === "new") return createLabel;
+  return (
+    query.data?.items.find((item) => item.id === dashboardId)?.name ?? null
+  );
+}

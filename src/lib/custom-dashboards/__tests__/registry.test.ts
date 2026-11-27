@@ -123,6 +123,7 @@ describe("traffic projection", () => {
     });
     expect(projectTraffic("traffic.views-per-session", data)?.value).toBeNull();
     expect(projectTraffic("traffic.bounces", data)?.value).toBe(0);
+    expect(projectTraffic("traffic.sessions", data)?.value).toBe(0);
     expect(projectTraffic("event.count", data)).toBeNull();
     expect(isTrafficDefinition("traffic.views")).toBe(true);
     expect(isTrafficDefinition("hasOwnProperty")).toBe(false);
