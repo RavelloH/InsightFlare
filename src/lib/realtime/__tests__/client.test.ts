@@ -1141,6 +1141,148 @@ describe("realtime client", () => {
     expect(state.viewsLast30m).toBe(0);
   });
 
+  it("expires presence independently while preserving the 30-minute history", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    releases.push(client.acquireRealtimeChannel("site-active-expiry"));
+    const socket = sockets[0]!;
+    socket.open();
+    const now = Date.now();
+    socket.message(
+      realtimeMessage("snapshot", {
+        activeNow: 2,
+        events: [
+          {
+            id: "recent",
+            eventType: "visit",
+            eventAt: now,
+            visitorId: "recent",
+            visitId: "r",
+            latitude: 1,
+            longitude: 2,
+          },
+          {
+            id: "older",
+            eventType: "visit",
+            eventAt: now - 4 * 60_000,
+            visitorId: "older",
+            visitId: "o",
+            latitude: 3,
+            longitude: 4,
+          },
+        ],
+      }),
+    );
+    expect(client.getRealtimeChannelState("site-active-expiry").activeNow).toBe(
+      2,
+    );
+    vi.advanceTimersByTime(65_000);
+    let state = client.getRealtimeChannelState("site-active-expiry");
+    expect(state.activeNow).toBe(1);
+    expect(state.points.map((point) => point.visitorId)).toEqual(["recent"]);
+    expect(state.events).toHaveLength(2);
+    expect(state.visits).toHaveLength(2);
+    expect(state.viewsLast30m).toBe(2);
+    expect(state.visitorsLast30m).toBe(2);
+    vi.advanceTimersByTime(240_000);
+    state = client.getRealtimeChannelState("site-active-expiry");
+    expect(state.activeNow).toBe(0);
+    expect(state.points).toEqual([]);
+    expect(state.events).toHaveLength(2);
+    expect(latestBroadcastState().activeNow).toBe(0);
+  });
+
+  it("matches stable full-sort semantics across overlapping, out-of-order batches", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    releases.push(client.acquireRealtimeChannel("site-merge-oracle"));
+    const socket = sockets[0]!;
+    socket.open();
+    const start = Date.now();
+    type Fact = {
+      id: string;
+      eventType: string;
+      eventAt: number;
+      visitorId: string;
+      visitId: string;
+    };
+    const compare = (a: Fact, b: Fact) =>
+      b.eventAt - a.eventAt ||
+      Number(b.eventType !== "__presence_leave") -
+        Number(a.eventType !== "__presence_leave");
+    let expected: Fact[] = [];
+    let random = 123;
+    const next = () => {
+      random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
+      return random;
+    };
+    for (let batch = 0; batch < 50; batch++) {
+      const facts: Fact[] = Array.from({ length: 20 }, () => {
+        const id = String(next() % 100);
+        return {
+          id,
+          eventType: next() % 3 === 0 ? "__presence_leave" : "visit",
+          eventAt: start - (next() % 12) * 100,
+          visitorId: "v" + (next() % 25),
+          visitId: "visit" + id,
+        };
+      });
+      const map = new Map<string, Fact>();
+      for (const fact of [...facts, ...expected]) {
+        const old = map.get(fact.id);
+        if (!old || compare(fact, old) < 0) map.set(fact.id, fact);
+      }
+      expected = [...map.values()].sort(compare);
+      for (const fact of facts) socket.message(realtimeMessage("event", fact));
+      vi.advanceTimersByTime(80);
+      const state = client.getRealtimeChannelState("site-merge-oracle");
+      expect(
+        state.events.map(({ id, eventType, eventAt, visitorId, visitId }) => ({
+          id,
+          eventType,
+          eventAt,
+          visitorId,
+          visitId,
+        })),
+      ).toEqual(expected);
+      expect(state.viewsLast30m).toBe(
+        expected.filter((e) => e.eventType === "visit").length,
+      );
+      expect(state.visitorsLast30m).toBe(
+        new Set(expected.map((e) => e.visitorId)).size,
+      );
+    }
+  });
+
+  it("caps the newest valid geographic points without capping online visitors", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    releases.push(client.acquireRealtimeChannel("site-map-cap"));
+    const socket = sockets[0]!;
+    socket.open();
+    const now = Date.now();
+    const events = Array.from({ length: 1000 }, (_, index) => ({
+      id: String(index),
+      eventType: "visit",
+      eventAt: now - index,
+      visitorId: "v" + index,
+      visitId: "visit" + index,
+      latitude: index % 10 === 0 ? null : 0,
+      longitude: 2,
+    })).reverse();
+    socket.message(realtimeMessage("snapshot", { activeNow: 1000, events }));
+    const state = client.getRealtimeChannelState("site-map-cap");
+    expect(state.activeNow).toBe(1000);
+    expect(state.points.map((point) => point.visitorId)).toEqual(
+      Array.from({ length: 1000 }, (_, index) => index)
+        .filter((index) => index % 10 !== 0)
+        .slice(0, 800)
+        .map((index) => "v" + index),
+    );
+    expect(state.visits.map((visit) => visit.visitId)).toEqual(
+      Array.from({ length: 1000 }, (_, index) => "visit" + index),
+    );
+  });
   it("periodically prunes stale activity and publishes the recomputed state", async () => {
     const client = await importClientWithEnv();
     vi.stubGlobal("WebSocket", FakeSocket);

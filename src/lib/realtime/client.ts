@@ -48,6 +48,7 @@ interface ChannelContext {
   snapshot: RealtimeChannelState;
   subscribers: Set<() => void>;
   pendingEvents: RealtimeEvent[];
+  activeEventTimes: number[];
   eventFlushTimer: ReturnType<typeof setTimeout> | null;
   releaseTimer: ReturnType<typeof setTimeout> | null;
   running: boolean;
@@ -177,6 +178,7 @@ function getOrCreateChannel(siteId: string): ChannelContext {
     snapshot: EMPTY_REALTIME_CHANNEL_STATE,
     subscribers: new Set(),
     pendingEvents: [],
+    activeEventTimes: [],
     eventFlushTimer: null,
     releaseTimer: null,
     running: false,
@@ -203,6 +205,7 @@ function startChannel(channel: ChannelContext): void {
   channel.running = true;
   channel.reconnectFailures = 0;
   channel.state = createIdleRealtimeChannelState("connecting");
+  channel.activeEventTimes = [];
   publishChannelState(channel);
 
   connect(channel);
@@ -404,12 +407,9 @@ function flushPendingEvents(channel: ChannelContext): void {
   if (channel.pendingEvents.length === 0) return;
   const pendingEvents = channel.pendingEvents;
   channel.pendingEvents = [];
-  channel.state.events = mergeEvents(
-    pendingEvents,
-    channel.state.events,
-    Date.now(),
-  );
-  recomputeDerivedState(channel, Date.now());
+  const now = Date.now();
+  channel.state.events = mergeEvents(pendingEvents, channel.state.events, now);
+  recomputeDerivedState(channel, now);
   if (activityListeners.has(channel.siteId)) {
     if (
       channel.state.status === "connected" &&
@@ -423,26 +423,59 @@ function flushPendingEvents(channel: ChannelContext): void {
   publishChannelState(channel);
 }
 function pruneExpiredChannelState(channel: ChannelContext): void {
-  const events = sortAndPruneEvents(channel.state.events, Date.now());
-  if (events === channel.state.events) return;
-
-  channel.state.events = events;
-  const derived = buildDerivedState(events, Date.now());
-  channel.state.activeNow = derived.activeNow;
-  channel.state.visitorsLast30m = derived.visitorsLast30m;
-  channel.state.viewsLast30m = derived.viewsLast30m;
-  channel.state.points = derived.points;
-  channel.state.visits = derived.visits;
+  const now = Date.now();
+  const events = channel.state.events;
+  const retained = retainedPrefixLength(
+    events,
+    now - RECORD_WINDOW_MS,
+    (event) => event.eventAt,
+  );
+  if (retained !== events.length) {
+    channel.state.events = events.slice(0, retained);
+    recomputeDerivedState(channel, now);
+    publishChannelState(channel);
+    return;
+  }
+  const times = channel.activeEventTimes;
+  const activeCount = retainedPrefixLength(
+    times,
+    now - ACTIVE_WINDOW_MS,
+    (time) => time,
+  );
+  if (activeCount === times.length) return;
+  channel.activeEventTimes = times.slice(0, activeCount);
+  channel.state.activeNow = activeCount;
+  const points = channel.state.points;
+  const pointCount = retainedPrefixLength(
+    points,
+    now - ACTIVE_WINDOW_MS,
+    (point) => point.eventAt,
+  );
+  if (pointCount !== points.length)
+    channel.state.points = points.slice(0, pointCount);
   publishChannelState(channel);
 }
-function recomputeDerivedState(
-  channel: ChannelContext,
-  now = Date.now(),
-): void {
-  const events = sortAndPruneEvents(channel.state.events, now);
-  const derived = buildDerivedState(events, now);
 
-  channel.state.events = events;
+function retainedPrefixLength<T>(
+  values: readonly T[],
+  cutoff: number,
+  timestamp: (value: T) => number,
+): number {
+  if (values.length === 0 || timestamp(values[values.length - 1]) >= cutoff)
+    return values.length;
+  let low = 0;
+  let high = values.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (timestamp(values[middle]) >= cutoff) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+function recomputeDerivedState(channel: ChannelContext, now: number): void {
+  const derived = buildDerivedState(channel.state.events, now);
+  channel.activeEventTimes = derived.activeEventTimes;
   channel.state.activeNow = derived.activeNow;
   channel.state.visitorsLast30m = derived.visitorsLast30m;
   channel.state.viewsLast30m = derived.viewsLast30m;
@@ -585,7 +618,7 @@ function buildDerivedState(
 ): Pick<
   RealtimeChannelState,
   "activeNow" | "visitorsLast30m" | "viewsLast30m" | "points" | "visits"
-> {
+> & { activeEventTimes: number[] } {
   const activeCutoff = now - ACTIVE_WINDOW_MS;
   const latestVisitorEvents = new Map<string, RealtimeEvent>();
   const latestVisitVisibility = new Map<string, "hidden" | "visible">();
@@ -648,12 +681,15 @@ function buildDerivedState(
   }
 
   const points: RealtimeVisitorPoint[] = [];
-  let activeNow = 0;
+  const activeEventTimes: number[] = [];
   for (const event of latestVisitorEvents.values()) {
     if (event.eventType === PRESENCE_LEAVE_EVENT) continue;
-    activeNow += 1;
+    activeEventTimes.push(event.eventAt);
 
-    if (!isValidCoordinate(event.latitude, event.longitude)) {
+    if (
+      points.length >= MAX_RENDERABLE_POINTS ||
+      !isValidCoordinate(event.latitude, event.longitude)
+    ) {
       continue;
     }
 
@@ -666,16 +702,17 @@ function buildDerivedState(
     });
   }
 
-  points.sort((left, right) => right.eventAt - left.eventAt);
+  // Maps are populated from the descending event sequence. The first
+  // eligible event of a visitor, or first event of a visit, is its latest.
+  // Their insertion order already matches the previous stable sorts.
 
   return {
-    activeNow,
+    activeNow: activeEventTimes.length,
+    activeEventTimes,
     visitorsLast30m: visitorsLast30m.size,
     viewsLast30m,
-    points: points.slice(0, MAX_RENDERABLE_POINTS),
-    visits: Array.from(visitsById.values()).sort(
-      (left, right) => right.lastActivityAt - left.lastActivityAt,
-    ),
+    points,
+    visits: Array.from(visitsById.values()),
   };
 }
 function upsertRecentVisit(
@@ -823,7 +860,51 @@ function mergeEvents(
   previous: RealtimeEvent[],
   now = Date.now(),
 ): RealtimeEvent[] {
-  return sortAndPruneEvents([...next, ...previous], now);
+  const cutoff = now - RECORD_WINDOW_MS;
+  const touched = new Map<string, RealtimeEvent>();
+  for (const event of next) {
+    if (!event.id || !Number.isFinite(event.eventAt) || event.eventAt < cutoff)
+      continue;
+    const existing = touched.get(event.id);
+    if (!existing || compareRealtimeEventsDesc(event, existing) < 0) {
+      touched.set(event.id, event);
+    }
+  }
+  const retained = retainedPrefixLength(
+    previous,
+    cutoff,
+    (event) => event.eventAt,
+  );
+  if (touched.size === 0)
+    return retained === previous.length
+      ? previous
+      : previous.slice(0, retained);
+
+  // Preserve stable ordering of the original [next, ...previous] sort even
+  // when a touched identity keeps its newer previous value.
+  for (let index = 0; index < retained; index++) {
+    const old = previous[index];
+    const incoming = touched.get(old.id);
+    if (incoming && compareRealtimeEventsDesc(old, incoming) < 0) {
+      touched.set(old.id, old);
+    }
+  }
+  const changed = Array.from(touched.values()).sort(compareRealtimeEventsDesc);
+  const merged: RealtimeEvent[] = [];
+  let cursor = 0;
+  for (let index = 0; index < retained; index++) {
+    const old = previous[index];
+    if (touched.has(old.id)) continue;
+    while (
+      cursor < changed.length &&
+      compareRealtimeEventsDesc(changed[cursor], old) <= 0
+    ) {
+      merged.push(changed[cursor++]);
+    }
+    merged.push(old);
+  }
+  while (cursor < changed.length) merged.push(changed[cursor++]);
+  return merged;
 }
 function compareRealtimeEventsDesc(
   left: Pick<RealtimeEvent, "eventAt" | "eventType">,
@@ -1007,6 +1088,8 @@ function normalizeCoordinate(
   min: number,
   max: number,
 ): number | null {
+  if (value == null || (typeof value === "string" && value.trim() === ""))
+    return null;
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) return null;
   if (numeric < min || numeric > max) return null;
