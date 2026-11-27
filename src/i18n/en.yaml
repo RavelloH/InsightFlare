@@ -1120,6 +1120,12 @@ filterBuilder:
   addGroup: Add group
   invalid: Complete each filter condition before applying.
 realtime:
+  listVisitorsActivity: "{count} visitors with new activity"
+  listSessionsActivity: "{count} sessions with new activity"
+  listActivityUnknown: "There may be new activity"
+  listRefresh: "Refresh"
+  listRefreshing: "Refreshing…"
+  listRefreshError: "Refresh failed. Existing rows have been kept."
   panelTitle: "Live status"
   panelDescription: "Site-wide live activity and current analysis mode."
   panelSiteScope: "All site activity · independent of filters"

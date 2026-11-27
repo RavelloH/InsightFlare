@@ -44,6 +44,7 @@ export async function fetchVisitors(
     analysisContext?: JourneyAnalysisContext;
     signal?: AbortSignal;
     transport?: PrivateReadTransport;
+    strict?: boolean;
   },
 ): Promise<VisitorsData> {
   const params: Record<string, string | number> = {
@@ -82,6 +83,16 @@ export async function fetchVisitors(
           ...(options.transport ? { transport: options.transport } : {}),
         })
       : fetchPrivateJson<VisitorsData>("/api/private/visitors", requestParams);
+  if (options?.strict) {
+    const result = await request;
+    if (
+      !result?.ok ||
+      !Array.isArray(result.data?.items) ||
+      !result.data.pagination
+    )
+      throw new Error("List refresh failed");
+    return result;
+  }
   return request.catch(emptyVisitorsUnlessAborted);
 }
 export async function fetchVisitorDetail(

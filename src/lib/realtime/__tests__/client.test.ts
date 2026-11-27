@@ -378,6 +378,86 @@ describe("realtime client", () => {
     ).toBeNull();
   });
 
+  it("passively delivers only new activity batches, never snapshot replay or pre-subscription events", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const first = vi.fn();
+    const unsubscribe = client.subscribeRealtimeActivity(
+      "site-activity",
+      first,
+    );
+    expect(sockets).toHaveLength(0);
+    releases.push(client.acquireRealtimeChannel("site-activity"));
+    const socket = sockets[0]!;
+    socket.open();
+    const event = (id: string) => ({
+      id,
+      eventType: "pageview",
+      eventAt: Date.now(),
+      visitorId: "v",
+      sessionId: "s",
+    });
+    socket.message(
+      realtimeMessage("snapshot", {
+        activeNow: 1,
+        events: [event("snapshot")],
+      }),
+    );
+    expect(first).not.toHaveBeenCalled();
+    socket.message(realtimeMessage("event", event("before")));
+    const late = vi.fn();
+    const unsubscribeLate = client.subscribeRealtimeActivity(
+      "site-activity",
+      late,
+    );
+    socket.message(realtimeMessage("event", event("after")));
+    vi.advanceTimersByTime(80);
+    expect(first).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "events",
+        events: [
+          expect.objectContaining({ id: "before" }),
+          expect.objectContaining({ id: "after" }),
+        ],
+      }),
+    );
+    expect(late).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "events",
+        events: [expect.objectContaining({ id: "after" })],
+      }),
+    );
+    expect(sockets).toHaveLength(1);
+    unsubscribeLate();
+    socket.closeFromServer();
+    expect(first).toHaveBeenLastCalledWith({ type: "gap" });
+    expect(late).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+
+  it("marks activity uncertain when a snapshot replaces pending live messages", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const listener = vi.fn();
+    const unsubscribe = client.subscribeRealtimeActivity("site-gap", listener);
+    releases.push(client.acquireRealtimeChannel("site-gap"));
+    sockets[0]!.open();
+    sockets[0]!.message(
+      realtimeMessage("event", {
+        id: "pending",
+        eventType: "pageview",
+        eventAt: Date.now(),
+        visitorId: "v",
+      }),
+    );
+    sockets[0]!.message(
+      realtimeMessage("snapshot", { activeNow: 1, events: [] }),
+    );
+    vi.advanceTimersByTime(80);
+    expect(listener).toHaveBeenCalledExactlyOnceWith({ type: "gap" });
+    unsubscribe();
+  });
+
   it("keeps returned states and broadcasts cloned from internal state", async () => {
     const client = await importClientWithEnv();
     vi.stubGlobal("WebSocket", FakeSocket);

@@ -30,6 +30,11 @@ const SOCKET_STATE = {
   OPEN: 1,
 } as const;
 const USE_REALTIME_MOCK = import.meta.env.VITE_DEMO_MODE === "1";
+export type RealtimeActivityUpdate =
+  { type: "events"; events: readonly RealtimeEvent[] } | { type: "gap" };
+
+type ActivityListener = (update: RealtimeActivityUpdate) => void;
+
 interface ChannelContext {
   siteId: string;
   refCount: number;
@@ -48,6 +53,7 @@ interface ChannelContext {
   running: boolean;
 }
 const channels = new Map<string, ChannelContext>();
+const activityListeners = new Map<string, Map<ActivityListener, number>>();
 export function isRealtimeMockEnabled(): boolean {
   return USE_REALTIME_MOCK;
 }
@@ -90,6 +96,45 @@ export function subscribeRealtimeChannel(
   return () => {
     channel.subscribers.delete(listener);
   };
+}
+/** Passive subscription: the existing site header owns the socket. */
+export function subscribeRealtimeActivity(
+  siteId: string,
+  listener: ActivityListener,
+): () => void {
+  const listeners =
+    activityListeners.get(siteId) ?? new Map<ActivityListener, number>();
+  activityListeners.set(siteId, listeners);
+  const channel = channels.get(siteId);
+  listeners.set(listener, channel?.pendingEvents.length ?? 0);
+  if (channel?.state.hasConnected && channel.state.status !== "connected") {
+    listener({ type: "gap" });
+  }
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) activityListeners.delete(siteId);
+  };
+}
+
+function notifyActivity(
+  channel: ChannelContext,
+  update: RealtimeActivityUpdate,
+) {
+  const listeners = activityListeners.get(channel.siteId);
+  if (!listeners) return;
+  for (const [listener, skip] of listeners) {
+    listeners.set(listener, 0);
+    if (update.type === "events" && skip >= update.events.length) continue;
+    const value =
+      update.type === "events" && skip > 0
+        ? { type: "events" as const, events: update.events.slice(skip) }
+        : update;
+    try {
+      listener(value);
+    } catch {
+      // One consumer must not interrupt the socket.
+    }
+  }
 }
 export function acquireRealtimeChannel(siteId: string): () => void {
   if (!siteId) {
@@ -167,6 +212,8 @@ function startChannel(channel: ChannelContext): void {
   }, RECORD_RECOMPUTE_INTERVAL_MS);
 }
 function stopChannel(channel: ChannelContext): void {
+  if (activityListeners.has(channel.siteId))
+    notifyActivity(channel, { type: "gap" });
   channel.running = false;
   if (channel.releaseTimer) {
     clearTimeout(channel.releaseTimer);
@@ -322,11 +369,18 @@ function stopHeartbeat(channel: ChannelContext): void {
   channel.heartbeatTimer = null;
 }
 function applySnapshot(channel: ChannelContext, payload: unknown): void {
+  const hadPending = channel.pendingEvents.length > 0;
   if (channel.eventFlushTimer) {
     clearTimeout(channel.eventFlushTimer);
     channel.eventFlushTimer = null;
   }
   channel.pendingEvents = [];
+  if (
+    (hadPending || channel.state.snapshotActiveNow !== null) &&
+    activityListeners.has(channel.siteId)
+  ) {
+    notifyActivity(channel, { type: "gap" });
+  }
   const snapshot = normalizeRealtimeSnapshot(payload);
   const now = Date.now();
   const snapshotEvents = resolveSnapshotEvents(snapshot);
@@ -356,6 +410,16 @@ function flushPendingEvents(channel: ChannelContext): void {
     Date.now(),
   );
   recomputeDerivedState(channel, Date.now());
+  if (activityListeners.has(channel.siteId)) {
+    if (
+      channel.state.status === "connected" &&
+      channel.state.snapshotActiveNow !== null
+    ) {
+      notifyActivity(channel, { type: "events", events: pendingEvents });
+    } else {
+      notifyActivity(channel, { type: "gap" });
+    }
+  }
   publishChannelState(channel);
 }
 function pruneExpiredChannelState(channel: ChannelContext): void {
@@ -389,6 +453,13 @@ function setChannelStatus(
   channel: ChannelContext,
   status: RealtimeConnectionState,
 ): void {
+  if (
+    channel.state.status === "connected" &&
+    status !== "connected" &&
+    activityListeners.has(channel.siteId)
+  ) {
+    notifyActivity(channel, { type: "gap" });
+  }
   channel.state.status = status;
   publishChannelState(channel);
 }

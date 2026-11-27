@@ -2,13 +2,18 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useRealtimeChannelSelector } from "@/hooks/use-realtime-channel";
+import {
+  RealtimeListActivity,
+  useRealtimeChannelSelector,
+  useRealtimeListActivity,
+} from "@/hooks/use-realtime-channel";
 import {
   acquireRealtimeChannel,
   getRealtimeChannelSnapshot,
+  subscribeRealtimeActivity,
   subscribeRealtimeChannel,
 } from "@/lib/realtime/client";
-import type { RealtimeChannelState } from "@/lib/realtime/types";
+import type { RealtimeChannelState, RealtimeEvent } from "@/lib/realtime/types";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -16,6 +21,7 @@ vi.mock("@/lib/realtime/client", () => ({
   acquireRealtimeChannel: vi.fn(),
   getRealtimeChannelSnapshot: vi.fn(),
   subscribeRealtimeChannel: vi.fn(),
+  subscribeRealtimeActivity: vi.fn(),
 }));
 
 const acquireRealtimeChannelMock = vi.mocked(acquireRealtimeChannel);
@@ -234,5 +240,127 @@ describe("useRealtimeChannelSelector", () => {
 
     expect(release).toHaveBeenCalledTimes(1);
     expect(container.textContent).toBe("disconnected:0");
+  });
+});
+
+const pageview = (
+  visitorId: string,
+  sessionId: string,
+  eventAt: number,
+  kind: RealtimeEvent["eventKind"] = "pageview",
+) => ({ visitorId, sessionId, eventAt, eventKind: kind }) as RealtimeEvent;
+
+describe("RealtimeListActivity", () => {
+  it("deduplicates visitor identities, ignores unrelated activity, and retains events after an older refresh", () => {
+    const activity = new RealtimeListActivity("visitor", 100);
+    activity.update({
+      type: "events",
+      events: [
+        pageview("v1", "s1", 99),
+        pageview("v1", "s1", 110),
+        pageview("v1", "s2", 120),
+        pageview("v2", "s3", 130, "identify"),
+        pageview("v3", "s3", 140),
+      ],
+    });
+    expect(activity.state).toEqual({ count: 2, unknown: false });
+    activity.acknowledge(
+      new Map([
+        ["v1", 110],
+        ["v3", 140],
+      ]),
+      100,
+      150,
+    );
+    expect(activity.state.count).toBe(1);
+    activity.acknowledge(new Map([["v1", 120]]), 100, 150);
+    expect(activity.state.count).toBe(0);
+    activity.update({ type: "events", events: [pageview("v1", "s2", 120)] });
+    expect(activity.state.count).toBe(0);
+    activity.update({ type: "events", events: [pageview("v1", "s2", 151)] });
+    expect(activity.state.count).toBe(1);
+  });
+
+  it("uses session identities, advances the lower bound, and never clears uncertainty on a partial response", () => {
+    const activity = new RealtimeListActivity("session", 100, 2);
+    activity.update({
+      type: "events",
+      events: [
+        pageview("v1", "s1", 110),
+        pageview("v1", "s2", 120),
+        pageview("v2", "s3", 130),
+      ],
+    });
+    expect(activity.state).toEqual({ count: 2, unknown: true });
+    activity.acknowledge(new Map([["s2", 120]]), 115, 150);
+    expect(activity.state).toEqual({ count: 0, unknown: true });
+    activity.update({ type: "events", events: [pageview("v1", "s1", 114)] });
+    expect(activity.state.count).toBe(0);
+    const disconnected = new RealtimeListActivity("session", 100);
+    disconnected.update({ type: "gap" });
+    expect(disconnected.state).toEqual({ count: 0, unknown: true });
+  });
+});
+
+describe("useRealtimeListActivity", () => {
+  it("subscribes passively, resets on generation change and ignores stale callbacks", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const subscribe = vi.mocked(subscribeRealtimeActivity);
+    const callbacks: Parameters<typeof subscribeRealtimeActivity>[1][] = [];
+    const unsub = vi.fn();
+    subscribe.mockImplementation((_site, cb) => {
+      callbacks.push(cb);
+      return unsub;
+    });
+    function ListProbe({
+      generation,
+      enabled,
+    }: {
+      generation: string;
+      enabled: boolean;
+    }) {
+      const state = useRealtimeListActivity(
+        "site-a",
+        "visitor",
+        generation,
+        100,
+        enabled,
+      );
+      return createElement("span", null, state.count + ":" + state.unknown);
+    }
+    try {
+      await act(async () =>
+        root.render(
+          createElement(ListProbe, { generation: "a", enabled: true }),
+        ),
+      );
+      await act(async () =>
+        callbacks[0]!({ type: "events", events: [pageview("v1", "s1", 110)] }),
+      );
+      expect(host.textContent).toBe("1:false");
+      await act(async () =>
+        root.render(
+          createElement(ListProbe, { generation: "b", enabled: true }),
+        ),
+      );
+      expect(unsub).toHaveBeenCalledTimes(1);
+      await act(async () => callbacks[0]!({ type: "gap" }));
+      expect(host.textContent).toBe("0:false");
+      await act(async () => callbacks[1]!({ type: "gap" }));
+      expect(host.textContent).toBe("0:true");
+      await act(async () =>
+        root.render(
+          createElement(ListProbe, { generation: "b", enabled: false }),
+        ),
+      );
+      expect(host.textContent).toBe("0:false");
+      expect(unsub).toHaveBeenCalledTimes(2);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      subscribe.mockReset();
+    }
   });
 });

@@ -1116,6 +1116,12 @@ filterBuilder:
   addGroup: 添加分组
   invalid: 请先完成每一条筛选条件。
 realtime:
+  listVisitorsActivity: "{count} 个访客有新活动"
+  listSessionsActivity: "{count} 个会话有新活动"
+  listActivityUnknown: "可能有新活动"
+  listRefresh: "刷新"
+  listRefreshing: "刷新中…"
+  listRefreshError: "刷新失败，已保留当前列表。"
   panelTitle: "实时状态"
   panelDescription: "查看全站实时活动及当前分析模式。"
   panelSiteScope: "全站活动 · 不受筛选影响"

@@ -1118,6 +1118,12 @@ filterBuilder:
   addGroup: 新增分組
   invalid: 請先完成每一條篩選條件。
 realtime:
+  listVisitorsActivity: "{count} 位訪客有新活動"
+  listSessionsActivity: "{count} 個工作階段有新活動"
+  listActivityUnknown: "可能有新活動"
+  listRefresh: "重新整理"
+  listRefreshing: "重新整理中…"
+  listRefreshError: "重新整理失敗，已保留目前清單。"
   panelTitle: "即時狀態"
   panelDescription: "查看全站即時活動及目前分析模式。"
   panelSiteScope: "全站活動 · 不受篩選影響"

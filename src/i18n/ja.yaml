@@ -1117,6 +1117,12 @@ filterBuilder:
   addGroup: グループを追加
   invalid: 適用する前に、すべての条件を入力してください。
 realtime:
+  listVisitorsActivity: "{count} 人の訪問者に新しいアクティビティ"
+  listSessionsActivity: "{count} 件のセッションに新しいアクティビティ"
+  listActivityUnknown: "新しいアクティビティがある可能性があります"
+  listRefresh: "更新"
+  listRefreshing: "更新中…"
+  listRefreshError: "更新に失敗しました。現在の一覧を保持しました。"
   panelTitle: "リアルタイム状態"
   panelDescription: "サイト全体のリアルタイム活動と現在の分析モードを表示します。"
   panelSiteScope: "サイト全体の活動 · フィルター対象外"

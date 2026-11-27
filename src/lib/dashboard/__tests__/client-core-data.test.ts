@@ -826,3 +826,23 @@ describe("fetchPerformance", () => {
     expect(result).toEqual(emptyPerformance(window.interval));
   });
 });
+
+describe("strict list refresh", () => {
+  it.each([fetchVisitors, fetchSessions])(
+    "propagates failed reads instead of returning an empty successful list",
+    async (fetchList) => {
+      fetchPrivateJsonMock.mockRejectedValueOnce(new Error("offline"));
+      await expect(
+        fetchList("site-1", window, undefined, { strict: true }),
+      ).rejects.toThrow("offline");
+      fetchPrivateJsonMock.mockResolvedValueOnce({ ok: false } as any);
+      await expect(
+        fetchList("site-1", window, undefined, { strict: true }),
+      ).rejects.toThrow("List refresh failed");
+      fetchPrivateJsonMock.mockResolvedValueOnce({ ok: true } as any);
+      await expect(
+        fetchList("site-1", window, undefined, { strict: true }),
+      ).rejects.toThrow("List refresh failed");
+    },
+  );
+});

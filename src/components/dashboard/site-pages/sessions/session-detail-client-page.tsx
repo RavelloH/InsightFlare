@@ -24,6 +24,7 @@ interface SessionDetailClientPageProps {
   siteId: string;
   pathname: string;
   sessionId: string;
+  timeWindow?: TimeWindow;
   onOpenVisitor?: (visitorId: string) => void;
 }
 function DetailContent({
@@ -241,10 +242,12 @@ export const SessionDetailClientPage = memo(function SessionDetailClientPage({
   siteId,
   pathname,
   sessionId,
+  timeWindow,
   onOpenVisitor,
 }: SessionDetailClientPageProps) {
   const labels = messages.sessionDetail;
-  const { window, queryReady } = useDashboardTimeQuery();
+  const { window: selectedWindow, queryReady } = useDashboardTimeQuery();
+  const window = timeWindow ?? selectedWindow;
   const timeZone = window.timeZone;
   const options = sessionDetailQueryOptions({
     siteId,

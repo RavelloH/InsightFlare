@@ -1,8 +1,16 @@
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import {
   acquireRealtimeChannel,
   getRealtimeChannelSnapshot,
+  type RealtimeActivityUpdate,
+  subscribeRealtimeActivity,
   subscribeRealtimeChannel,
 } from "@/lib/realtime/client";
 import type { RealtimeChannelState } from "@/lib/realtime/types";
@@ -81,4 +89,119 @@ export function useRealtimeChannelSelector<T>(
   }, [enabled, siteId]);
 
   return selected;
+}
+
+export type ListActivityKind = "visitor" | "session";
+const MAX_ACTIVITY_ENTITIES = 512;
+
+export class RealtimeListActivity {
+  private readonly seen = new Map<string, number>();
+  private readonly pending = new Map<string, number>();
+  private unknown = false;
+
+  constructor(
+    private readonly kind: ListActivityKind,
+    private from: number,
+    private readonly capacity = MAX_ACTIVITY_ENTITIES,
+  ) {}
+
+  update(update: RealtimeActivityUpdate) {
+    if (update.type === "gap") {
+      this.unknown = true;
+      return;
+    }
+    for (const event of update.events) {
+      // Presence/identity/visibility are not proof of a new persisted visit.
+      if (event.eventKind !== "pageview" || event.eventAt < this.from) continue;
+      const id = this.kind === "visitor" ? event.visitorId : event.sessionId;
+      if (!id) continue;
+      const previous = this.seen.get(id);
+      if (previous !== undefined && previous >= event.eventAt) continue;
+      if (previous === undefined && this.seen.size >= this.capacity) {
+        this.unknown = true;
+        continue;
+      }
+      this.seen.set(id, event.eventAt);
+      this.pending.set(id, event.eventAt);
+    }
+  }
+
+  acknowledge(covered: ReadonlyMap<string, number>, from: number, to: number) {
+    this.from = from;
+    for (const [id, at] of this.pending) {
+      if (at < from || (at <= to && (covered.get(id) ?? -Infinity) >= at)) {
+        this.pending.delete(id);
+      }
+    }
+  }
+
+  get state() {
+    return { count: this.pending.size, unknown: this.unknown };
+  }
+}
+
+export function useRealtimeListActivity(
+  siteId: string,
+  kind: ListActivityKind,
+  generation: string,
+  from: number,
+  enabled: boolean,
+) {
+  const current = useRef<{
+    generation: string;
+    activity: RealtimeListActivity;
+  } | null>(null);
+  const [notice, setNotice] = useState({
+    generation: "",
+    count: 0,
+    unknown: false,
+  });
+  const publish = useCallback(() => {
+    const value = current.current;
+    if (!value) return;
+    const next = { generation: value.generation, ...value.activity.state };
+    setNotice((previous) =>
+      previous.generation === next.generation &&
+      previous.count === next.count &&
+      previous.unknown === next.unknown
+        ? previous
+        : next,
+    );
+  }, []);
+  useEffect(() => {
+    if (!enabled || !siteId) {
+      current.current = null;
+      return;
+    }
+    const value = {
+      generation,
+      activity: new RealtimeListActivity(kind, from),
+    };
+    current.current = value;
+    publish();
+    const unsubscribe = subscribeRealtimeActivity(siteId, (update) => {
+      if (current.current !== value) return;
+      value.activity.update(update);
+      publish();
+    });
+    return () => {
+      unsubscribe();
+      if (current.current === value) current.current = null;
+    };
+  }, [siteId, kind, generation, from, enabled, publish]);
+
+  const acknowledge = useCallback(
+    (covered: ReadonlyMap<string, number>, from: number, to: number) => {
+      if (current.current?.generation !== generation) return;
+      current.current.activity.acknowledge(covered, from, to);
+      publish();
+    },
+    [generation, publish],
+  );
+
+  return {
+    count: enabled && notice.generation === generation ? notice.count : 0,
+    unknown: enabled && notice.generation === generation && notice.unknown,
+    acknowledge,
+  };
 }

@@ -43,6 +43,7 @@ export async function fetchSessions(
     analysisContext?: JourneyAnalysisContext;
     signal?: AbortSignal;
     transport?: PrivateReadTransport;
+    strict?: boolean;
   },
 ): Promise<SessionsData> {
   const params: Record<string, string | number> = {
@@ -81,6 +82,16 @@ export async function fetchSessions(
           ...(options.transport ? { transport: options.transport } : {}),
         })
       : fetchPrivateJson<SessionsData>("/api/private/sessions", requestParams);
+  if (options?.strict) {
+    const result = await request;
+    if (
+      !result?.ok ||
+      !Array.isArray(result.data?.items) ||
+      !result.data.pagination
+    )
+      throw new Error("List refresh failed");
+    return result;
+  }
   return request.catch(emptySessionsUnlessAborted);
 }
 export async function fetchSessionDetail(

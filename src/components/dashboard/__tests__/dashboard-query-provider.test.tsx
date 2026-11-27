@@ -1,7 +1,8 @@
 import { act, createElement, type ReactNode, useEffect } from "react";
 import { createRoot, hydrateRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   DashboardQueryProvider,
@@ -14,6 +15,11 @@ import {
   useDashboardTimeWindow,
   useDashboardTimeZone,
 } from "@/components/dashboard/shell/dashboard-query-provider";
+import {
+  isLiveListWindow,
+  resolveListRefreshWindow,
+  useListActivityRefresh,
+} from "@/components/dashboard/site-pages/common/use-dashboard-query";
 import { TimeZoneProvider } from "@/components/time-zone-provider";
 import { replaceUrlWithoutNavigation } from "@/lib/dashboard/client/history";
 import {
@@ -451,5 +457,135 @@ describe("DashboardQueryProvider", () => {
     });
 
     expect(container.textContent).toBe("filtered:visitor");
+  });
+});
+
+describe("live list refresh", () => {
+  const now = Date.UTC(2026, 10, 27, 12, 0, 0);
+  const base = resolveTimeWindow("30d", now - 120_000, { timeZone: "UTC" });
+  const target = resolveTimeWindow("30d", now, {
+    timeZone: "UTC",
+    interval: base.interval,
+  });
+  const key = (window: TimeWindow) => [
+    "live-list-test",
+    window.from,
+    window.to,
+  ];
+  type Page = { name: string };
+  it("advances rolling time windows and disables completed custom or yesterday windows", () => {
+    expect(resolveListRefreshWindow(base, now)).toEqual(target);
+    expect(isLiveListWindow(base, now)).toBe(true);
+    expect(isLiveListWindow({ ...base, preset: "yesterday" }, now)).toBe(false);
+    const custom = { ...base, preset: "custom" as const, to: now - 1 };
+    expect(isLiveListWindow(custom, now)).toBe(false);
+    expect(resolveListRefreshWindow(custom, now)).toBe(custom);
+    expect(isLiveListWindow({ ...custom, to: now + 1000 }, now)).toBe(true);
+  });
+
+  it("replaces only the new first page, preserves old data on failure, and ignores an obsolete request", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const original = {
+      pages: [{ name: "old-first" }, { name: "old-second" }],
+      pageParams: [null, "cursor"],
+    };
+    client.setQueryData(key(base), original);
+    const fetchFirstPage =
+      vi.fn<(window: TimeWindow, signal: AbortSignal) => Promise<Page>>();
+    const onSuccess = vi.fn();
+    let state: ReturnType<typeof useListActivityRefresh<Page>>;
+    function Probe({
+      generation,
+      enabled,
+    }: {
+      generation: string;
+      enabled: boolean;
+    }) {
+      state = useListActivityRefresh<Page>({
+        generation,
+        enabled,
+        baseWindow: base,
+        queryKey: key,
+        fetchFirstPage,
+        onSuccess,
+      });
+      return (
+        <span>
+          {String(state.refreshing)}:{String(state.refreshError)}
+        </span>
+      );
+    }
+    const render = (generation: string, enabled = true) =>
+      act(async () =>
+        root.render(
+          <QueryClientProvider client={client}>
+            <Probe generation={generation} enabled={enabled} />
+          </QueryClientProvider>,
+        ),
+      );
+    try {
+      await render("a");
+      fetchFirstPage.mockRejectedValueOnce(new Error("offline"));
+      await act(async () => {
+        await state.refresh();
+      });
+      expect(state!.refreshError).toBe(true);
+      expect(client.getQueryData(key(base))).toEqual(original);
+      expect(onSuccess).not.toHaveBeenCalled();
+
+      fetchFirstPage.mockResolvedValueOnce({ name: "new" });
+      await act(async () => {
+        await state.refresh();
+      });
+      expect(state!.window).toEqual(target);
+      expect(client.getQueryData(key(target))).toEqual({
+        pages: [{ name: "new" }],
+        pageParams: [null],
+      });
+      expect(client.getQueryData(key(base))).toEqual(original);
+      expect(fetchFirstPage).toHaveBeenLastCalledWith(
+        target,
+        expect.any(AbortSignal),
+      );
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+
+      let finish!: (page: Page) => void;
+      fetchFirstPage.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      let pending!: Promise<void>;
+      await act(async () => {
+        pending = state.refresh();
+        await Promise.resolve();
+      });
+      expect(state!.refreshing).toBe(true);
+      const signal = fetchFirstPage.mock.calls.at(-1)![1];
+      await render("b");
+      expect(signal.aborted).toBe(true);
+      await act(async () => {
+        finish({ name: "obsolete" });
+        await pending;
+      });
+      expect(client.getQueryData(key(target))).toEqual({
+        pages: [{ name: "new" }],
+        pageParams: [null],
+      });
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+      expect(state!.window).toEqual(base);
+    } finally {
+      await act(async () => root.unmount());
+      client.clear();
+      host.remove();
+      clock.mockRestore();
+    }
   });
 });
