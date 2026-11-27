@@ -3,7 +3,11 @@ import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Spinner } from "@insightflare/ui/spinner";
 import { RiArrowDownLine, RiArrowUpLine } from "@remixicon/react";
 
-import type { DashboardCard } from "@/lib/custom-dashboards/contract/config";
+import { CALCULATED_DEFINITION_ID } from "@/lib/custom-dashboards/calc/formula";
+import type {
+  DashboardCard,
+  SlotType,
+} from "@/lib/custom-dashboards/contract/config";
 import {
   changeTone,
   type DataDefinition,
@@ -15,6 +19,11 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { cn } from "@/lib/utils";
 
+import {
+  calculatedParams,
+  formatCalculated,
+  useCalculatedSeries,
+} from "./calc-data";
 import { useBindingContext } from "./card-data";
 import { CardShell } from "./card-shell";
 import { definitionLabel, formatDefinitionValue } from "./format";
@@ -50,30 +59,73 @@ function ChangeBadge({
   );
 }
 
-export function MetricCard({
-  card,
-  size,
-  locale,
-  messages,
-  showComparison,
-}: {
+interface MetricCardProps {
   readonly card: DashboardCard;
   readonly size: CardSize;
   readonly locale: Locale;
   readonly messages: AppMessages;
   readonly showComparison: boolean;
-}) {
+}
+
+/** Picks the data hook; remounts when switching so hook order is fixed. */
+export function MetricCard(props: MetricCardProps) {
+  const calculated =
+    props.card.slots.value?.type?.definitionId === CALCULATED_DEFINITION_ID;
+  return (
+    <MetricCardBody
+      key={calculated ? "calculated" : "plain"}
+      {...props}
+      useData={calculated ? useCalculatedSeries : useScalarSeries}
+    />
+  );
+}
+
+/** Formatting and polarity for both plain and calculated definitions. */
+export function useValuePresentation(
+  definitionId: string,
+  type: SlotType | null | undefined,
+  locale: Locale,
+) {
+  const calculated = definitionId === CALCULATED_DEFINITION_ID;
+  const params = calculated ? calculatedParams(type) : null;
+  const definition: DataDefinition | undefined = calculated
+    ? params
+      ? ({
+          ...dataDefinition(definitionId),
+          polarity: params.polarity,
+        } as DataDefinition)
+      : undefined
+    : dataDefinition(definitionId);
+  const formatValue = (value: number) =>
+    calculated
+      ? formatCalculated(locale, params, value)
+      : formatDefinitionValue(locale, definition, value);
+  return { definition, formatValue };
+}
+
+function MetricCardBody({
+  card,
+  size,
+  locale,
+  messages,
+  showComparison,
+  useData,
+}: MetricCardProps & { readonly useData: typeof useScalarSeries }) {
   const copy = messages.customDashboards;
   const slot = card.slots.value;
   const binding = slot?.bindings[0];
   const definitionId = slot?.type?.definitionId ?? "";
-  const definition = dataDefinition(definitionId);
   const trend = (card.visualization.options.trend as string) ?? "area";
-  const { status, series } = useScalarSeries(binding, slot?.type, {
+  const { status, series } = useData(binding, slot?.type, {
     withSeries: trend !== "off",
     withReference: showComparison,
   });
   const context = useBindingContext(binding)();
+  const { definition, formatValue: present } = useValuePresentation(
+    definitionId,
+    slot?.type,
+    locale,
+  );
 
   const label =
     card.title ||
@@ -84,8 +136,7 @@ export function MetricCard({
     showComparison && series
       ? relativeChange(series.value, series.reference)
       : null;
-  const formatValue = (value: number) =>
-    formatDefinitionValue(locale, definition, value);
+  const formatValue = present;
   const large = size === "bigCube";
 
   return (

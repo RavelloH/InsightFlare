@@ -21,7 +21,8 @@ export interface DataDefinition {
     | "funnels"
     | "performance"
     | "realtime"
-    | "retention";
+    | "retention"
+    | "calculated";
   readonly unit: DataUnit;
   readonly polarity: DataPolarity;
   readonly shapes: readonly DataShape[];
@@ -217,6 +218,11 @@ export const DATA_DEFINITIONS: Readonly<Record<string, DataDefinition>> =
     ),
     define("retention.cohorts", "retention", "ratio", "higher-better", [
       "cohort-matrix",
+    ]),
+    // Unit and polarity come from the card's own format settings.
+    define("calculated", "calculated", "decimal", "neutral", [
+      "scalar",
+      "time-series",
     ]),
   ]);
 

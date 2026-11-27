@@ -56,7 +56,7 @@ export function CardRenderer(props: CardRenderProps) {
       return (
         <TimeSeriesCard
           // Remount when bindings change so per-binding hooks stay ordered.
-          key={card.slots.series?.bindings.length ?? 0}
+          key={`${card.slots.series?.bindings.length ?? 0}:${card.slots.series?.type?.definitionId === "calculated"}`}
           {...props}
           sourceName={(binding) => catalog.label(binding.source)}
         />

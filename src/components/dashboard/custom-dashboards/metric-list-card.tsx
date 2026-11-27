@@ -1,13 +1,13 @@
 import { Spinner } from "@insightflare/ui/spinner";
 import { RiArrowDownLine, RiArrowUpLine } from "@remixicon/react";
 
+import { CALCULATED_DEFINITION_ID } from "@/lib/custom-dashboards/calc/formula";
 import type {
   DashboardCard,
   Slot,
 } from "@/lib/custom-dashboards/contract/config";
 import {
   changeTone,
-  dataDefinition,
   relativeChange,
 } from "@/lib/custom-dashboards/contract/definitions";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
@@ -15,8 +15,10 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { cn } from "@/lib/utils";
 
+import { useCalculatedSeries } from "./calc-data";
 import { CardShell } from "./card-shell";
-import { definitionLabel, formatDefinitionValue } from "./format";
+import { definitionLabel } from "./format";
+import { useValuePresentation } from "./metric-card";
 import { useScalarSeries } from "./scalar-data";
 import type { SourceCatalog } from "./source-catalog";
 
@@ -31,6 +33,7 @@ export function metricListSlots(card: DashboardCard): [string, Slot][] {
 }
 
 function MetricRow({
+  useData,
   slot,
   locale,
   messages,
@@ -44,12 +47,17 @@ function MetricRow({
   readonly showComparison: boolean;
   readonly showSource: boolean;
   readonly catalog: SourceCatalog;
+  readonly useData: typeof useScalarSeries;
 }) {
   const copy = messages.customDashboards;
   const binding = slot.bindings[0];
   const definitionId = slot.type?.definitionId ?? "";
-  const definition = dataDefinition(definitionId);
-  const { status, series } = useScalarSeries(binding, slot.type, {
+  const { definition, formatValue } = useValuePresentation(
+    definitionId,
+    slot.type,
+    locale,
+  );
+  const { status, series } = useData(binding, slot.type, {
     withSeries: false,
     withReference: showComparison,
   });
@@ -79,9 +87,7 @@ function MetricRow({
         ) : (
           <>
             <span className="font-mono text-sm font-semibold tabular-nums">
-              {series?.value == null
-                ? "—"
-                : formatDefinitionValue(locale, definition, series.value)}
+              {series?.value == null ? "—" : formatValue(series.value)}
             </span>
             {change !== null ? (
               <span
@@ -134,7 +140,12 @@ export function MetricListCard({
       <ul className="flex h-full min-h-0 flex-col px-3 pb-1">
         {slots.map(([key, slot]) => (
           <MetricRow
-            key={key}
+            key={`${key}:${slot.type?.definitionId === CALCULATED_DEFINITION_ID}`}
+            useData={
+              slot.type?.definitionId === CALCULATED_DEFINITION_ID
+                ? useCalculatedSeries
+                : useScalarSeries
+            }
             slot={slot}
             locale={locale}
             messages={messages}

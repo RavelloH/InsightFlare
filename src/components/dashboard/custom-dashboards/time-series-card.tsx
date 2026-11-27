@@ -11,16 +11,17 @@ import {
   YAxis,
 } from "recharts";
 
+import { CALCULATED_DEFINITION_ID } from "@/lib/custom-dashboards/calc/formula";
 import type { DashboardCard } from "@/lib/custom-dashboards/contract/config";
-import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import { shortDate, shortDateTime } from "@/lib/dashboard/format";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
+import { useCalculatedSeries } from "./calc-data";
 import { useBindingContext } from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
-import { formatDefinitionValue } from "./format";
+import { useValuePresentation } from "./metric-card";
 import { useScalarSeries } from "./scalar-data";
 
 /** Alternates the theme's green and complementary amber scales. */
@@ -53,14 +54,19 @@ export function TimeSeriesCard({
   const copy = messages.customDashboards;
   const slot = card.slots.series;
   const definitionId = slot?.type?.definitionId ?? "";
-  const definition = dataDefinition(definitionId);
   const bindings = slot?.bindings ?? [];
+  // The renderer remounts this card when it switches to or from a
+  // calculation, so the chosen hook is stable for this instance.
+  const useData =
+    definitionId === CALCULATED_DEFINITION_ID
+      ? useCalculatedSeries
+      : useScalarSeries;
   const window = useBindingContext(bindings[0])().window;
   // Bindings are stable while mounted: the renderer keys this card by the
   // binding count, so this loop keeps a fixed hook order.
   const results = bindings.map((binding) =>
     // eslint-disable-next-line react-hooks/rules-of-hooks
-    useScalarSeries(binding, slot?.type, {
+    useData(binding, slot?.type, {
       withSeries: true,
       withReference: false,
     }),
@@ -104,8 +110,11 @@ export function TimeSeriesCard({
       },
     ]),
   );
-  const formatValue = (value: number) =>
-    formatDefinitionValue(locale, definition, value);
+  const { formatValue } = useValuePresentation(
+    definitionId,
+    slot?.type,
+    locale,
+  );
   const formatTick = (value: number) =>
     window?.interval === "hour" || window?.interval === "minute"
       ? shortDateTime(locale, value, window.timeZone)

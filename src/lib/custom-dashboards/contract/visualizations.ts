@@ -1,3 +1,8 @@
+import {
+  CALCULATED_DEFINITION_ID,
+  calculatedParamsSchema,
+} from "@/lib/custom-dashboards/calc/formula";
+
 import type {
   DashboardCard,
   DashboardConfig,
@@ -140,7 +145,8 @@ export type CardIssue =
   | { readonly kind: "too-many-bindings"; readonly slotId: string }
   | { readonly kind: "unsupported-shape"; readonly slotId: string }
   | { readonly kind: "unknown-slot"; readonly slotId: string }
-  | { readonly kind: "repeat-count"; readonly slotId: string };
+  | { readonly kind: "repeat-count"; readonly slotId: string }
+  | { readonly kind: "invalid-calculation"; readonly slotId: string };
 
 /**
  * Structural completeness of one card against its visualization. Runtime
@@ -173,6 +179,11 @@ export function cardIssues(card: DashboardCard): CardIssue[] {
         issues.push({ kind: "too-many-bindings", slotId: key });
       if (!slotDefinition.shapes.includes(value.type.shape))
         issues.push({ kind: "unsupported-shape", slotId: key });
+      if (
+        value.type.definitionId === CALCULATED_DEFINITION_ID &&
+        !calculatedParamsSchema.safeParse(value.type.semanticParams).success
+      )
+        issues.push({ kind: "invalid-calculation", slotId: key });
     }
   }
   for (const key of Object.keys(card.slots))

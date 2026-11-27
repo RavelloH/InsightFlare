@@ -23,6 +23,7 @@ import {
 import { RiAddLine, RiDeleteBinLine, RiLayoutGridLine } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
+import { CALCULATED_DEFINITION_ID } from "@/lib/custom-dashboards/calc/formula";
 import type {
   Binding,
   DashboardCard,
@@ -54,6 +55,13 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { cn } from "@/lib/utils";
 
+import type { CalcDraft } from "./calculation-editor";
+import {
+  calcDraftFromParams,
+  calcParamsFromDraft,
+  CalculationEditor,
+  emptyCalcDraft,
+} from "./calculation-editor";
 import { CardRenderer } from "./card-renderer";
 import { metricListSlots } from "./metric-list-card";
 import type { SourceCatalog } from "./source-catalog";
@@ -117,6 +125,7 @@ interface CardDraft {
   readonly basis: string;
   readonly statistic: string;
   readonly granularity: string;
+  readonly calc: CalcDraft;
   readonly bindings: readonly BindingDraft[];
   readonly trend: string;
   readonly style: string;
@@ -179,6 +188,7 @@ function draftFromCard(
     basis: "sessions",
     statistic: "p75",
     granularity: "week",
+    calc: emptyCalcDraft(),
     bindings: [emptyBinding(defaultSource)],
     trend: "area",
     style: "line",
@@ -218,6 +228,10 @@ function draftFromCard(
     basis: text("basis", base.basis),
     statistic: text("statistic", base.statistic),
     granularity: text("granularity", base.granularity),
+    calc:
+      value?.type?.definitionId === CALCULATED_DEFINITION_ID
+        ? calcDraftFromParams(params)
+        : base.calc,
     bindings: (value?.bindings ?? []).map((binding) => bindingDraft(binding)),
   };
 }
@@ -254,6 +268,8 @@ function toBinding(draft: BindingDraft): Binding | null {
 }
 
 function semanticParams(draft: CardDraft, shape: DataShape) {
+  if (draft.definitionId === CALCULATED_DEFINITION_ID)
+    return calcParamsFromDraft(draft.calc);
   const params = dataDefinition(draft.definitionId)?.params ?? [];
   return {
     ...(shape === "category-series" ? { dimension: draft.dimension } : {}),
@@ -484,10 +500,13 @@ function BindingEditor({
         <OptionSelect
           label={editor.metric}
           value={definitionId}
-          options={definitionsFor("metric").map((id) => ({
-            value: id,
-            label: (copy.definitions as Record<string, string>)[id] ?? id,
-          }))}
+          options={definitionsFor("metric")
+            // Metric groups keep rows simple: no calculations per row.
+            .filter((id) => id !== CALCULATED_DEFINITION_ID)
+            .map((id) => ({
+              value: id,
+              label: (copy.definitions as Record<string, string>)[id] ?? id,
+            }))}
           onChange={(value) => onChange({ definitionId: value })}
         />
       ) : null}
@@ -783,6 +802,16 @@ export function CardEditorDialog({
                           }))}
                           onChange={(statistic) => update({ statistic })}
                         />
+                      ) : null}
+                      {draft.definitionId === CALCULATED_DEFINITION_ID ? (
+                        <div className="sm:col-span-2">
+                          <CalculationEditor
+                            value={draft.calc}
+                            onChange={(calc) => update({ calc })}
+                            catalog={catalog}
+                            messages={messages}
+                          />
+                        </div>
                       ) : null}
                       {shape === "cohort-matrix" ? (
                         <OptionSelect
