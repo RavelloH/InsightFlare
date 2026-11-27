@@ -2893,7 +2893,7 @@ teamManagement:
     remove: Remove member
     removeMemberAction: Remove member "{target}"
     removeMemberConfirm: Remove "{target}" from this team? They will lose access immediately.
-    removeMemberImpact: "{deleted} private filters in this team will be deleted and {transferred} shared filters will be transferred to the team owner."
+    removeMemberImpact: "{deleted} private filters or dashboards in this team will be deleted and {transferred} shared items will be transferred to the team owner."
     noMembers: No members found for this team.
     invitesTitle: Create invite link
     invitesSubtitle: Users join this team only after accepting an invite.
@@ -3085,7 +3085,7 @@ adminUsers:
   creating: Creating...
   delete: Delete
   deleting: Deleting...
-  deleteConfirm: Delete this user account? Their private filters will be deleted and shared filters transferred to each team owner.
+  deleteConfirm: Delete this user account? Their private filters and dashboards will be deleted and shared items transferred to each team owner.
   deleteSuccess: User deleted.
   deleteFailed: Failed to delete user.
   generateResetLink: Generate password reset link

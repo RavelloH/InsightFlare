@@ -2810,7 +2810,7 @@ teamManagement:
     remove: メンバーを削除
     removeMemberAction: '"{target}" をメンバーから削除'
     removeMemberConfirm: '"{target}" をこのチームから削除しますか？直ちにアクセスできなくなります。'
-    removeMemberImpact: このチームの非公開フィルター {deleted} 件は削除され、共有フィルター {transferred} 件はチームオーナーに移管されます。
+    removeMemberImpact: このチームの非公開フィルターまたはダッシュボード {deleted} 件は削除され、共有項目 {transferred} 件はチームオーナーに移管されます。
     noMembers: このチームにはメンバーがいません。
     invitesTitle: 招待リンクを作成
     invitesSubtitle: ユーザーは招待を承認した後にのみこのチームへ参加します。
@@ -2993,7 +2993,7 @@ adminUsers:
   creating: 作成中...
   delete: 削除
   deleting: 削除中...
-  deleteConfirm: このユーザーアカウントを削除しますか？非公開フィルターは削除され、共有フィルターは各チームのオーナーに移管されます。
+  deleteConfirm: このユーザーアカウントを削除しますか？非公開のフィルターとダッシュボードは削除され、共有項目は各チームのオーナーに移管されます。
   deleteSuccess: ユーザーを削除しました。
   deleteFailed: ユーザーを削除できません。
   generateResetLink: パスワードリセットリンクを生成

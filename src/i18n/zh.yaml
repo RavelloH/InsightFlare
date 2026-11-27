@@ -2799,7 +2799,7 @@ teamManagement:
     remove: 移除成员
     removeMemberAction: 移除成员「{target}」
     removeMemberConfirm: 确认将「{target}」从该团队移除吗？移除后将立即失去访问权限。
-    removeMemberImpact: 其在本团队的 {deleted} 个私有筛选将被删除，{transferred} 个共享筛选将转交给团队所有者。
+    removeMemberImpact: 其在本团队的 {deleted} 个私有筛选或仪表盘将被删除，{transferred} 个共享项将转交给团队所有者。
     noMembers: 当前团队暂无成员。
     invitesTitle: 创建邀请链接
     invitesSubtitle: 用户接受邀请后才会加入此团队。
@@ -2982,7 +2982,7 @@ adminUsers:
   creating: 创建中...
   delete: 删除
   deleting: 删除中...
-  deleteConfirm: 确认删除该用户账号吗？其私有筛选将被删除，共享筛选将转交给对应团队的所有者。
+  deleteConfirm: 确认删除该用户账号吗？其私有筛选与仪表盘将被删除，共享项将转交给对应团队的所有者。
   deleteSuccess: 用户已删除。
   deleteFailed: 删除用户失败。
   generateResetLink: 生成重置密码链接
