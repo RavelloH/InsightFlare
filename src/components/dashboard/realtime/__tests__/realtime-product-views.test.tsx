@@ -96,6 +96,204 @@ describe("observed overview views union", () => {
     startedAt,
     eventAt: startedAt,
   });
+  it("extends the observed trend across real DST day boundaries without requesting a new baseline", () => {
+    // New York: spring-forward day has 23 hours; the following day has 24.
+    const fromMs = Date.UTC(2026, 2, 7, 5);
+    const march8 = Date.UTC(2026, 2, 8, 5);
+    const march9 = Date.UTC(2026, 2, 9, 4);
+    const march10 = Date.UTC(2026, 2, 10, 4);
+    const endExclusiveMs = march8 - 60_000;
+    const tailFromMs = endExclusiveMs - 60_000;
+    const session = createObservedOverviewViews({
+      siteId: "s",
+      fromMs,
+      tailFromMs,
+      endExclusiveMs,
+    });
+    const initial: RealtimeViewsBaseline = {
+      version: 1,
+      siteId: "s",
+      fromMs,
+      tailFromMs,
+      endExclusiveMs,
+      capturedAtMs: endExclusiveMs,
+      historicalViews: 4,
+      persistedTail: [["persisted", tailFromMs]],
+      trend: [[fromMs, march8, 5]],
+      trendCalendar: { interval: "day", timeZone: "America/New_York" },
+    };
+    session.observeBatch([view("future", march8), view("future", march8)]);
+    expect(session.installBaseline(initial)).toBe(true);
+    const first = session.readTrend()!;
+    session.advanceEnd(march8);
+    expect(session.readTrend()).toBe(first);
+    session.advanceEnd(march8 + 1);
+    const second = session.readTrend()!;
+    expect(second).toEqual([
+      [fromMs, march8, 5],
+      [march8, march9, 1],
+    ]);
+    expect(second[0]).toBe(first[0]);
+    expect(march9 - march8).toBe(23 * 3_600_000);
+    session.observeBatch(
+      [view("next", march9), view("late", march8 - 1)],
+      march9 + 1,
+    );
+    expect(session.readTrend()).toEqual([
+      [fromMs, march8, 6],
+      [march8, march9, 1],
+      [march9, march10, 1],
+    ]);
+    expect(session.read()).toMatchObject({ phase: "observed", views: 8 });
+    expect(first[0][2]).toBe(5);
+  });
+
+  it("extends a delayed baseline across the autumn DST boundary before publishing buffered facts", () => {
+    const fromMs = Date.UTC(2026, 9, 31, 4),
+      nov1 = Date.UTC(2026, 10, 1, 4),
+      nov2 = Date.UTC(2026, 10, 2, 5);
+    const endExclusiveMs = nov1 - 60_000,
+      tailFromMs = endExclusiveMs - 60_000;
+    const session = createObservedOverviewViews({
+      siteId: "s",
+      fromMs,
+      tailFromMs,
+      endExclusiveMs,
+    });
+    session.observeBatch(
+      [view("first", nov1), view("second", nov1 + 24 * 3_600_000)],
+      nov2,
+    );
+    expect(session.read()).toEqual({ phase: "collecting" });
+    expect(
+      session.installBaseline({
+        version: 1,
+        siteId: "s",
+        fromMs,
+        tailFromMs,
+        endExclusiveMs,
+        capturedAtMs: endExclusiveMs,
+        historicalViews: 3,
+        persistedTail: [],
+        trend: [[fromMs, nov1, 3]],
+        trendCalendar: { interval: "day", timeZone: "America/New_York" },
+      }),
+    ).toBe(true);
+    expect(nov2 - nov1).toBe(25 * 3_600_000);
+    expect(session.readTrend()).toEqual([
+      [fromMs, nov1, 3],
+      [nov1, nov2, 2],
+    ]);
+    expect(session.read()).toMatchObject({
+      phase: "observed",
+      views: 5,
+      additionalViews: 2,
+      endExclusiveMs: nov2,
+    });
+  });
+
+  it("handles month boundaries and inserts empty observed buckets after a bounded jump", () => {
+    const fromMs = Date.UTC(2026, 0, 1),
+      feb = Date.UTC(2026, 1, 1),
+      mar = Date.UTC(2026, 2, 1),
+      apr = Date.UTC(2026, 3, 1);
+    const endExclusiveMs = feb - 1000,
+      tailFromMs = endExclusiveMs - 1000;
+    const session = createObservedOverviewViews({
+      siteId: "s",
+      fromMs,
+      tailFromMs,
+      endExclusiveMs,
+    });
+    expect(
+      session.installBaseline({
+        version: 1,
+        siteId: "s",
+        fromMs,
+        tailFromMs,
+        endExclusiveMs,
+        capturedAtMs: endExclusiveMs,
+        historicalViews: 0,
+        persistedTail: [],
+        trend: [[fromMs, feb, 0]],
+        trendCalendar: { interval: "month", timeZone: "UTC" },
+      }),
+    ).toBe(true);
+    session.observeBatch([view("march", mar)], mar + 1);
+    expect(session.readTrend()).toEqual([
+      [fromMs, feb, 0],
+      [feb, mar, 0],
+      [mar, apr, 1],
+    ]);
+  });
+
+  it("fails closed for mismatched calendars and bounded extension overflow while preserving observed totals", () => {
+    const minute = 60000,
+      fromMs = 0,
+      endExclusiveMs = minute,
+      tailFromMs = 0;
+    const initial: RealtimeViewsBaseline = {
+      version: 1,
+      siteId: "s",
+      fromMs,
+      tailFromMs,
+      endExclusiveMs,
+      capturedAtMs: endExclusiveMs,
+      historicalViews: 0,
+      persistedTail: [],
+      trend: [[0, minute, 0]],
+      trendCalendar: { interval: "minute", timeZone: "UTC" },
+    };
+    for (const trendCalendar of [
+      { interval: "hour", timeZone: "UTC" },
+      { interval: "minute", timeZone: "Invalid/Zone" },
+    ] as const) {
+      const session = createObservedOverviewViews({
+        siteId: "s",
+        fromMs,
+        tailFromMs,
+        endExclusiveMs,
+      });
+      expect(session.installBaseline({ ...initial, trendCalendar })).toBe(true);
+      expect(session.readTrend()).toBeNull();
+      expect(session.read()).toMatchObject({ phase: "observed", views: 0 });
+    }
+    const session = createObservedOverviewViews({
+      siteId: "s",
+      fromMs,
+      tailFromMs,
+      endExclusiveMs,
+    });
+    expect(session.installBaseline(initial)).toBe(true);
+    session.advanceEnd(65 * minute);
+    expect(session.readTrend()?.length).toBe(65);
+    session.observeBatch([view("far", 130 * minute)], 130 * minute + 1);
+    expect(session.readTrend()).toBeNull();
+    expect(session.read()).toMatchObject({ phase: "observed", views: 1 });
+    // Total budget also applies when the baseline already contains 2000 buckets.
+    const fullEnd = 2000 * minute;
+    const full = createObservedOverviewViews({
+      siteId: "s",
+      fromMs,
+      tailFromMs: fullEnd - minute,
+      endExclusiveMs: fullEnd,
+    });
+    expect(
+      full.installBaseline({
+        ...initial,
+        tailFromMs: fullEnd - minute,
+        endExclusiveMs: fullEnd,
+        trend: Array.from(
+          { length: 2000 },
+          (_, i) => [i * minute, (i + 1) * minute, 0] as const,
+        ),
+      }),
+    ).toBe(true);
+    full.advanceEnd(fullEnd + 1);
+    expect(full.readTrend()).toBeNull();
+    expect(full.read()).toMatchObject({ phase: "observed", views: 0 });
+  });
+
   it("projects observed view buckets from the same identity union and shares unchanged buckets", () => {
     const initial = {
       ...baseline,

@@ -1,3 +1,4 @@
+import { addZonedInterval, isValidTimeZone } from "@/lib/analytics/time-zone";
 import type {
   RealtimeChannelState,
   RealtimeEvent,
@@ -106,6 +107,8 @@ export type ObservedViewsResult =
     };
 
 const MAX_TREND_BUCKETS = 2000;
+// Bound synchronous calendar work after suspension or a large clock jump.
+const MAX_TREND_EXTENSION_BUCKETS = 64;
 
 /**
  * A view-only projection of an already validated baseline. Bucket boundaries
@@ -140,13 +143,38 @@ function createObservedTrend(baseline: RealtimeViewsBaseline) {
     if (!Number.isSafeInteger(sum)) return null;
     counts.push(views);
   }
-  const limit = rows[rows.length - 1][1];
+  let limit = rows[rows.length - 1][1];
   if (
     limit < baseline.endExclusiveMs ||
     sum !== baseline.historicalViews + baseline.persistedTail.length
   )
     return null;
   const bounds = rows.map(([start, end]) => [start, end] as const);
+  const calendar = baseline.trendCalendar;
+  if (calendar !== undefined) {
+    if (
+      !calendar ||
+      !["minute", "hour", "day", "week", "month"].includes(calendar.interval) ||
+      typeof calendar.timeZone !== "string" ||
+      !isValidTimeZone(calendar.timeZone)
+    )
+      return null;
+    try {
+      if (
+        addZonedInterval(
+          bounds[bounds.length - 1][0],
+          calendar.interval,
+          calendar.timeZone,
+        ) !== limit
+      )
+        return null;
+    } catch {
+      return null;
+    }
+  }
+  // Copy the metadata so the caller cannot mutate the installed calendar.
+  const interval = calendar?.interval;
+  const timeZone = calendar?.timeZone;
   const find = (at: number) => {
     let lo = 0,
       hi = bounds.length;
@@ -170,7 +198,32 @@ function createObservedTrend(baseline: RealtimeViewsBaseline) {
   let published: readonly RealtimeViewsTrendBucket[] | undefined;
   let changed = true;
   return {
-    limit,
+    extendTo(nextEndExclusiveMs: number) {
+      if (nextEndExclusiveMs <= limit) return true;
+      if (!interval || !timeZone) return false;
+      // The initial buckets are authoritative. New empty buckets represent
+      // only the observed stream, never a claim of zero persisted traffic.
+      let appended = 0;
+      try {
+        while (limit < nextEndExclusiveMs) {
+          if (
+            bounds.length >= MAX_TREND_BUCKETS ||
+            appended >= MAX_TREND_EXTENSION_BUCKETS
+          )
+            return false;
+          const next = addZonedInterval(limit, interval, timeZone);
+          if (!Number.isSafeInteger(next) || next <= limit) return false;
+          bounds.push([limit, next]);
+          counts.push(0);
+          limit = next;
+          appended++;
+          changed = true;
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
     add(at: number) {
       const index = find(at);
       if (index < 0 || !Number.isSafeInteger(counts[index] + 1)) return false;
@@ -287,7 +340,7 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     }
     if (next === endExclusiveMs) return;
     endExclusiveMs = next;
-    if (trend && next > trend.limit) trend = null;
+    if (trend && !trend.extendTo(next)) trend = null;
     for (const [id, at] of future) {
       if (at < next) {
         future.delete(id);
@@ -377,7 +430,7 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
         return false;
       }
       trend = createObservedTrend(baseline);
-      if (trend && endExclusiveMs > trend.limit) trend = null;
+      if (trend && !trend.extendTo(endExclusiveMs)) trend = null;
       if (trend) {
         const persistedIds = new Set(baseline.persistedTail.map(([id]) => id));
         for (const [id, at] of identities) {

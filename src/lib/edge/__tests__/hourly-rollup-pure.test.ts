@@ -317,6 +317,11 @@ describe("queryOverviewAndTrendForSitesFromHourlyRollupsPartial", () => {
     expect(result.overview).toEqual(ordinary.overview);
     expect(result.trend).toEqual(ordinary.trend);
     expect(ordinary.viewsBaseline?.trend).toBeUndefined();
+    expect(ordinary.viewsBaseline?.trendCalendar).toBeUndefined();
+    expect(result.viewsBaseline?.trendCalendar).toEqual({
+      interval: "hour",
+      timeZone: "UTC",
+    });
     expect(result.viewsBaseline?.trend).toEqual([
       [baselineHour, 2 * baselineHour, 3],
       [2 * baselineHour, 3 * baselineHour, 3],

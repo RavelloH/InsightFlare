@@ -1,3 +1,4 @@
+import { normalizeTimeZone } from "@/lib/analytics/time-zone";
 import { createDatabaseRuntime, D1_MAX_BOUND_PARAMETERS } from "@/lib/db";
 import { type StoredRollupRow } from "@/lib/edge/analytics/contract/hourly-rollup";
 import { runWithStaticSqlTemplate } from "@/lib/edge/analytics-engine/query-registry";
@@ -877,7 +878,14 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
             if (
               captured.reduce((sum, row) => sum + row[2], 0) === aggregate.views
             ) {
-              const withTrend = { ...candidate, trend: captured };
+              const withTrend = {
+                ...candidate,
+                trend: captured,
+                trendCalendar: {
+                  interval,
+                  timeZone: normalizeTimeZone(window.timeZone),
+                },
+              };
               if (
                 encoder.encode(JSON.stringify(withTrend)).byteLength <=
                 MAX_VIEWS_BASELINE_BYTES

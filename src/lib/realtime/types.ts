@@ -1,3 +1,4 @@
+import type { ZonedInterval } from "@/lib/analytics/time-zone";
 import type {
   RealtimeEvent as RealtimeEntityEvent,
   RealtimeEventKind as RealtimeEntityEventKind,
@@ -33,6 +34,11 @@ export interface RealtimeViewsBaseline {
   readonly historicalViews: number;
   /** Optional same-query calendar buckets; counts are limited to the baseline window. */
   readonly trend?: readonly RealtimeViewsTrendBucket[];
+  /** Optional calendar contract for local extension of the observed projection. */
+  readonly trendCalendar?: {
+    readonly interval: ZonedInterval;
+    readonly timeZone: string;
+  };
   readonly persistedTail: readonly (readonly [
     visitId: string,
     startedAt: number,
