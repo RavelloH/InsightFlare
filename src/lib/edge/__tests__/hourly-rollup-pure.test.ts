@@ -290,6 +290,41 @@ describe("queryOverviewAndTrendForSitesFromHourlyRollupsPartial", () => {
     durationMs: null,
   });
 
+  it("captures calendar bucket views from the same overview and trend query only on opt-in", async () => {
+    const rows = [
+      tailRow("a", baselineTail),
+      tailRow("b", baselineWindow.endExclusiveMs - 1),
+    ];
+    const standard = baselineFixture(rows),
+      candidate = baselineFixture(rows);
+    const args = [
+      ["site-1"] as string[],
+      baselineWindow,
+      "hour",
+      undefined,
+    ] as const;
+    const ordinary =
+      await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+        { DB: standard } as unknown as Env,
+        ...args,
+        { viewsBaselineTailFromMs: baselineTail },
+      );
+    const result = await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+      { DB: candidate } as unknown as Env,
+      ...args,
+      { viewsBaselineTailFromMs: baselineTail, includeViewsTrend: true },
+    );
+    expect(result.overview).toEqual(ordinary.overview);
+    expect(result.trend).toEqual(ordinary.trend);
+    expect(ordinary.viewsBaseline?.trend).toBeUndefined();
+    expect(result.viewsBaseline?.trend).toEqual([
+      [baselineHour, 2 * baselineHour, 3],
+      [2 * baselineHour, 3 * baselineHour, 3],
+    ]);
+    expect(candidate.all).toHaveBeenCalledTimes(3);
+    expect(standard.all).toHaveBeenCalledTimes(3);
+  });
+
   it("captures bounded visit identities from the same suffix read, without another query", async () => {
     const rows = [
       tailRow("a", baselineTail),

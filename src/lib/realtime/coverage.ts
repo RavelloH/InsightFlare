@@ -2,6 +2,7 @@ import type {
   RealtimeChannelState,
   RealtimeEvent,
   RealtimeViewsBaseline,
+  RealtimeViewsTrendBucket,
 } from "@/lib/realtime/types";
 
 type ObservedPageview = Pick<
@@ -104,6 +105,95 @@ export type ObservedViewsResult =
       reason: "scope" | "baseline" | "fact" | "budget" | "gap" | "disposed";
     };
 
+const MAX_TREND_BUCKETS = 2000;
+
+/**
+ * A view-only projection of an already validated baseline. Bucket boundaries
+ * are supplied by the same calendar aggregation, including DST boundaries.
+ * No independent identity index or event history is maintained.
+ */
+function createObservedTrend(baseline: RealtimeViewsBaseline) {
+  const rows = baseline.trend;
+  if (
+    !Array.isArray(rows) ||
+    rows.length === 0 ||
+    rows.length > MAX_TREND_BUCKETS
+  )
+    return null;
+  const counts: number[] = [];
+  let sum = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!Array.isArray(row) || row.length !== 3) return null;
+    const [start, end, views] = row;
+    if (
+      ![start, end, views].every(Number.isSafeInteger) ||
+      start >= end ||
+      views < 0 ||
+      start >= baseline.endExclusiveMs ||
+      (i === 0
+        ? start > baseline.fromMs || end <= baseline.fromMs
+        : start !== rows[i - 1][1])
+    )
+      return null;
+    sum += views;
+    if (!Number.isSafeInteger(sum)) return null;
+    counts.push(views);
+  }
+  const limit = rows[rows.length - 1][1];
+  if (
+    limit < baseline.endExclusiveMs ||
+    sum !== baseline.historicalViews + baseline.persistedTail.length
+  )
+    return null;
+  const bounds = rows.map(([start, end]) => [start, end] as const);
+  const find = (at: number) => {
+    let lo = 0,
+      hi = bounds.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (bounds[mid][1] <= at) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo < bounds.length && bounds[lo][0] <= at ? lo : -1;
+  };
+  // A consistent total alone is insufficient: each persisted tail identity
+  // must fit into its own bucket's already-counted views.
+  const persistedCounts = new Map<number, number>();
+  for (const [, at] of baseline.persistedTail) {
+    const index = find(at);
+    if (index < 0) return null;
+    const next = (persistedCounts.get(index) ?? 0) + 1;
+    if (next > counts[index]) return null;
+    persistedCounts.set(index, next);
+  }
+  let published: readonly RealtimeViewsTrendBucket[] | undefined;
+  let changed = true;
+  return {
+    limit,
+    add(at: number) {
+      const index = find(at);
+      if (index < 0 || !Number.isSafeInteger(counts[index] + 1)) return false;
+      counts[index]++;
+      changed = true;
+      return true;
+    },
+    read() {
+      if (!published || changed) {
+        const previous = published;
+        published = bounds.map(([start, end], i) => {
+          const old = previous?.[i];
+          return old && old[2] === counts[i]
+            ? old
+            : ([start, end, counts[i]] as const);
+        });
+        changed = false;
+      }
+      return published;
+    },
+  };
+}
+
 const MAX_OBSERVED_IDENTITIES = 30_000;
 // Conservative logical UTF-16 identity budget, not JS heap measurement.
 const MAX_OBSERVED_ID_BYTES = 2 * 1024 * 1024;
@@ -125,6 +215,11 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
   let count = 0;
   let historicalViews = 0;
   let persistedCount = 0;
+  let trend: ReturnType<typeof createObservedTrend> = null;
+  const countActive = (at: number) => {
+    count++;
+    if (trend && !trend.add(at)) trend = null;
+  };
 
   const invalidate = (
     reason: Extract<ObservedViewsResult, { phase: "invalid" }>["reason"],
@@ -132,6 +227,7 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     if (result.phase === "invalid") return;
     identities.clear();
     future.clear();
+    trend = null;
     idBytes = count = historicalViews = persistedCount = 0;
     result = { phase: "invalid", reason };
   };
@@ -164,7 +260,7 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     }
     identities.set(id, at);
     idBytes += bytes;
-    if (at < endExclusiveMs) count++;
+    if (at < endExclusiveMs) countActive(at);
     else future.set(id, at);
   };
   const publish = () => {
@@ -191,10 +287,11 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     }
     if (next === endExclusiveMs) return;
     endExclusiveMs = next;
+    if (trend && next > trend.limit) trend = null;
     for (const [id, at] of future) {
       if (at < next) {
         future.delete(id);
-        count++;
+        countActive(at);
       }
     }
   };
@@ -221,6 +318,8 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
 
   return {
     read: () => result,
+    readTrend: () =>
+      result.phase === "observed" ? (trend?.read() ?? null) : null,
     observeBatch(
       facts: Iterable<ObservedPageview>,
       nextEndExclusiveMs = endExclusiveMs,
@@ -276,6 +375,17 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
       ) {
         invalidate("baseline");
         return false;
+      }
+      trend = createObservedTrend(baseline);
+      if (trend && endExclusiveMs > trend.limit) trend = null;
+      if (trend) {
+        const persistedIds = new Set(baseline.persistedTail.map(([id]) => id));
+        for (const [id, at] of identities) {
+          if (at < endExclusiveMs && !persistedIds.has(id) && !trend.add(at)) {
+            trend = null;
+            break;
+          }
+        }
       }
       result = {
         phase: "observed",

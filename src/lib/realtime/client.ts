@@ -211,6 +211,7 @@ export function beginObservedOverviewViews(scope: ObservedViewsScope) {
   }
   return {
     read: reducer.read,
+    readTrend: reducer.readTrend,
     installBaseline(baseline: RealtimeViewsBaseline) {
       const installed = reducer.installBaseline(baseline);
       stopIfInvalid();

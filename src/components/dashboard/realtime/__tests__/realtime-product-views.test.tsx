@@ -96,6 +96,160 @@ describe("observed overview views union", () => {
     startedAt,
     eventAt: startedAt,
   });
+  it("projects observed view buckets from the same identity union and shares unchanged buckets", () => {
+    const initial = {
+      ...baseline,
+      trend: [
+        [0, 100, 7],
+        [100, 150, 1],
+        [150, 300, 1],
+      ] as const,
+    };
+    const session = createObservedOverviewViews({
+      ...scope,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+    });
+    session.observeBatch([
+      view("a", 110),
+      view("c", 130),
+      view("future", 250),
+      view("future", 250),
+    ]);
+    expect(session.readTrend()).toBeNull();
+    expect(session.installBaseline(initial)).toBe(true);
+    const first = session.readTrend()!;
+    expect(first).toEqual([
+      [0, 100, 7],
+      [100, 150, 2],
+      [150, 300, 1],
+    ]);
+    expect(first.reduce((n, row) => n + row[2], 0)).toBe(10);
+    session.observeBatch([view("a", 110), view("b", 150), view("c", 130)]);
+    expect(session.readTrend()).toBe(first);
+    session.observeBatch([view("d", 150), view("d", 150)]);
+    const second = session.readTrend()!;
+    expect(second).toEqual([
+      [0, 100, 7],
+      [100, 150, 2],
+      [150, 300, 2],
+    ]);
+    expect(second[0]).toBe(first[0]);
+    expect(second[1]).toBe(first[1]);
+    expect(first[2][2]).toBe(1);
+    session.advanceEnd(250);
+    expect(session.readTrend()).toBe(second);
+    session.advanceEnd(251);
+    expect(session.readTrend()).toEqual([
+      [0, 100, 7],
+      [100, 150, 2],
+      [150, 300, 3],
+    ]);
+    session.advanceEnd(300);
+    expect(session.readTrend()).not.toBeNull();
+    session.advanceEnd(301);
+    expect(session.readTrend()).toBeNull();
+    expect(session.read()).toMatchObject({ phase: "observed", views: 12 });
+    session.dispose();
+    expect(session.readTrend()).toBeNull();
+  });
+
+  it("keeps total views available but refuses malformed or incompatible trend projections", () => {
+    const variants = [
+      [
+        [0, 100, 7],
+        [101, 300, 2],
+      ],
+      [
+        [0, 100, 9],
+        [100, 300, 0],
+      ],
+      [
+        [0, 100, 7],
+        [100, 199, 2],
+      ],
+      [
+        [1, 100, 7],
+        [100, 300, 2],
+      ],
+      [
+        [0, 100, 7],
+        [100, 300, 3],
+      ],
+      [
+        [0, 100, 7],
+        [100, 300, 2],
+        [300, 400, 0],
+      ],
+      [
+        [0, 100, 7],
+        [100, 300, 2.5],
+      ],
+    ] as const;
+    for (const trend of variants) {
+      const session = createObservedOverviewViews({
+        ...scope,
+        tailFromMs: 100,
+        endExclusiveMs: 200,
+      });
+      expect(session.installBaseline({ ...baseline, trend })).toBe(true);
+      expect(session.readTrend()).toBeNull();
+      expect(session.read()).toMatchObject({ phase: "observed", views: 9 });
+    }
+  });
+
+  it("matches a full per-bucket identity oracle across irregular calendar boundaries", () => {
+    const fromMs = 100,
+      tailFromMs = 300,
+      endExclusiveMs = 500;
+    const buckets = [
+      [0, 123, 2],
+      [123, 300, 5],
+      [300, 413, 2],
+      [413, 700, 1],
+    ] as const;
+    const persisted = [
+      ["a", 301],
+      ["b", 412],
+      ["c", 413],
+    ] as const;
+    const initial = {
+      ...baseline,
+      fromMs,
+      tailFromMs,
+      endExclusiveMs,
+      historicalViews: 7,
+      persistedTail: persisted,
+      trend: buckets,
+    };
+    const session = createObservedOverviewViews({
+      siteId: "s",
+      fromMs,
+      tailFromMs,
+      endExclusiveMs,
+    });
+    const seen = new Map<string, number>(persisted);
+    expect(session.installBaseline(initial)).toBe(true);
+    for (let step = 0; step < 100; step++) {
+      const batch = Array.from({ length: 12 }, (_, i) => {
+        const id = (step * 17 + i * 13) % 333;
+        return view("v" + id, 300 + id);
+      });
+      for (const fact of batch) seen.set(fact.visitId, fact.startedAt);
+      const end = endExclusiveMs + step * 2;
+      session.observeBatch(batch, end);
+      const counts = buckets.map(([start, stop, base]) => [start, stop, base]);
+      for (const [id, at] of seen) {
+        if (persisted.some(([key]) => key === id) || at >= end) continue;
+        counts.find((row) => row[0] <= at && at < row[1])![2]++;
+      }
+      expect(session.readTrend()).toEqual(counts);
+      expect(session.read()).toMatchObject({
+        views: counts.reduce((n, row) => n + row[2], 0),
+      });
+    }
+  });
+
   it("merges only distinct actual pageview identities inside the growing window", () => {
     const facts = [
       view("a", 110),

@@ -17,6 +17,12 @@ export type RealtimeVisit = RealtimeEntityVisit;
  * ordinary rollup overview. This is not a commit watermark or a proof
  * that all subsequent writes are observable by WebSocket.
  */
+export type RealtimeViewsTrendBucket = readonly [
+  startMs: number,
+  endExclusiveMs: number,
+  views: number,
+];
+
 export interface RealtimeViewsBaseline {
   readonly version: 1;
   readonly siteId: string;
@@ -25,6 +31,8 @@ export interface RealtimeViewsBaseline {
   readonly endExclusiveMs: number;
   readonly capturedAtMs: number;
   readonly historicalViews: number;
+  /** Optional same-query calendar buckets; counts are limited to the baseline window. */
+  readonly trend?: readonly RealtimeViewsTrendBucket[];
   readonly persistedTail: readonly (readonly [
     visitId: string,
     startedAt: number,

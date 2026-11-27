@@ -4,7 +4,10 @@ import { runWithStaticSqlTemplate } from "@/lib/edge/analytics-engine/query-regi
 import { sitePksFromSiteIdsSql } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 import { ONE_HOUR_MS } from "@/lib/edge/utils";
-import type { RealtimeViewsBaseline } from "@/lib/realtime/types";
+import type {
+  RealtimeViewsBaseline,
+  RealtimeViewsTrendBucket,
+} from "@/lib/realtime/types";
 
 import { buildTimeBuckets, timeBucketTimestamp } from "./core-time";
 import type {
@@ -711,7 +714,7 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
   window: QueryWindow,
   interval: Interval,
   diagnostics?: D1ReadDiagnostics,
-  options?: { viewsBaselineTailFromMs: number },
+  options?: { viewsBaselineTailFromMs: number; includeViewsTrend?: boolean },
 ): Promise<HourlyRollupOverviewAndTrend> {
   const overview = new Map<string, OverviewAggregateRow>();
   if (siteIds.length === 0) return { overview, trend: new Map() };
@@ -823,6 +826,14 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
         overviewBySite.get(siteId) ?? createMetricAccumulator(),
       );
       overview.set(siteId, aggregate);
+      const trendRows = trend
+        ? trendRowsFromAccumulator(
+            siteId,
+            trendBySite?.get(siteId) ?? createSiteTrendAccumulator(),
+            buckets,
+          )
+        : undefined;
+      if (trendRows) trend?.set(siteId, trendRows);
       if (
         tailFromMs !== undefined &&
         !invalidTail &&
@@ -839,21 +850,42 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
           historicalViews: aggregate.views - persistedTail.length,
           persistedTail,
         };
+        const encoder = new TextEncoder();
         if (
-          new TextEncoder().encode(JSON.stringify(candidate)).byteLength <=
+          encoder.encode(JSON.stringify(candidate)).byteLength <=
           MAX_VIEWS_BASELINE_BYTES
-        )
+        ) {
           viewsBaseline = candidate;
-      }
-      if (trend) {
-        trend.set(
-          siteId,
-          trendRowsFromAccumulator(
-            siteId,
-            trendBySite?.get(siteId) ?? createSiteTrendAccumulator(),
-            buckets,
-          ),
-        );
+          if (
+            options?.includeViewsTrend &&
+            trendRows &&
+            buckets.length > 0 &&
+            buckets.length <= 2000 &&
+            buckets[0].startMs <= window.startMs &&
+            buckets[buckets.length - 1].endExclusiveMs >= window.endExclusiveMs
+          ) {
+            const byBucket = new Map(
+              trendRows.map((row) => [row.bucket, row.views]),
+            );
+            const captured: RealtimeViewsTrendBucket[] = buckets.map(
+              (bucket) => [
+                bucket.startMs,
+                bucket.endExclusiveMs,
+                byBucket.get(bucket.index) ?? 0,
+              ],
+            );
+            if (
+              captured.reduce((sum, row) => sum + row[2], 0) === aggregate.views
+            ) {
+              const withTrend = { ...candidate, trend: captured };
+              if (
+                encoder.encode(JSON.stringify(withTrend)).byteLength <=
+                MAX_VIEWS_BASELINE_BYTES
+              )
+                viewsBaseline = withTrend;
+            }
+          }
+        }
       }
     }
   }
