@@ -1116,6 +1116,16 @@ filterBuilder:
   addGroup: 添加分组
   invalid: 请先完成每一条筛选条件。
 realtime:
+  panelTitle: "实时状态"
+  panelDescription: "查看全站实时活动及当前分析模式。"
+  panelSiteScope: "全站活动 · 不受筛选影响"
+  panelVisitors30m: "近 30 分钟访客"
+  panelViews30m: "近 30 分钟浏览量"
+  panelAnalysisMode: "分析模式"
+  panelModeNative: "实时活动正在自动更新。"
+  panelModeFiltered: "已应用筛选，分析数据使用普通查询。"
+  panelModeSnapshot: "当前页面使用普通查询。"
+  panelConnection: "连接状态"
   title: 实时
   subtitle: 查看最近 30 分钟的访问情况
   logTitleSeparator: "："

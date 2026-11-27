@@ -1120,6 +1120,16 @@ filterBuilder:
   addGroup: Add group
   invalid: Complete each filter condition before applying.
 realtime:
+  panelTitle: "Live status"
+  panelDescription: "Site-wide live activity and current analysis mode."
+  panelSiteScope: "All site activity · independent of filters"
+  panelVisitors30m: "Visitors in last 30m"
+  panelViews30m: "Views in last 30m"
+  panelAnalysisMode: "Analysis mode"
+  panelModeNative: "Live activity is updating automatically."
+  panelModeFiltered: "Filters are applied; analysis uses standard queries."
+  panelModeSnapshot: "This page uses standard queries."
+  panelConnection: "Connection"
   title: Real-time
   subtitle: View traffic from the last 30 minutes.
   logTitleSeparator: ":"

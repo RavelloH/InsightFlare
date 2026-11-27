@@ -15,6 +15,12 @@ import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
 import { TooltipProvider } from "@insightflare/ui/tooltip";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  RealtimeActiveBadge,
+  resolveHeaderAnalysisMode,
+} from "@/components/dashboard/shell/dashboard-header-controls/realtime-badge";
+import { getMessages } from "@/lib/i18n/messages";
+
 // happy-dom cannot cancel native animations; motion falls back to JS animations without WAAPI.
 vi.hoisted(() => {
   Reflect.deleteProperty(Element.prototype, "animate");
@@ -178,6 +184,37 @@ describe("realtime product views", () => {
     });
   });
 
+  describe("RealtimeActiveBadge", () => {
+    it("opens the status panel through an accessible button and does not pulse for ordinary queries", async () => {
+      const messages = getMessages("en");
+      const onClick = vi.fn();
+      await render(
+        <RealtimeActiveBadge
+          activeNow={0}
+          status="connected"
+          showValue
+          label={messages.realtime.activeNow}
+          messages={messages}
+          open={false}
+          onClick={onClick}
+        />,
+      );
+      const button = container.querySelector("button");
+      expect(button?.getAttribute("aria-expanded")).toBe("false");
+      expect(button?.getAttribute("aria-label")).toContain("Active now: 0");
+      expect(container.innerHTML).not.toContain("animate-ping");
+      await act(async () => button?.click());
+      expect(onClick).toHaveBeenCalledTimes(1);
+    });
+
+    it("distinguishes native realtime, filtered and ordinary modes", () => {
+      expect(resolveHeaderAnalysisMode(true, false)).toBe("native");
+      expect(resolveHeaderAnalysisMode(true, true)).toBe("native");
+      expect(resolveHeaderAnalysisMode(false, true)).toBe("filtered");
+      expect(resolveHeaderAnalysisMode(false, false)).toBe("snapshot");
+    });
+  });
+
   describe("RealtimeStatusDot", () => {
     const expectations: ReadonlyArray<[RealtimeConnectionState, string]> = [
       ["connected", "bg-emerald-500"],
@@ -192,6 +229,24 @@ describe("realtime product views", () => {
         expect(container.innerHTML).toContain(colorClass);
       });
     }
+
+    it("can suppress the connection ripple without changing its color", async () => {
+      await render(<RealtimeStatusDot status="connected" pulse={false} />);
+      expect(container.innerHTML).toContain("bg-emerald-500");
+      expect(container.innerHTML).not.toContain("animate-ping");
+    });
+
+    it("preserves the default ripple for existing consumers", async () => {
+      await render(<RealtimeStatusDot status="connected" />);
+      expect(container.innerHTML).toContain("animate-ping");
+    });
+
+    it("can suppress reconnect and failure ripples", async () => {
+      for (const status of ["disconnected", "failed"] as const) {
+        await render(<RealtimeStatusDot status={status} pulse={false} />);
+        expect(container.innerHTML).not.toContain("animate-ping");
+      }
+    });
 
     it("maps statuses to localized labels", () => {
       expect(realtimeStatusLabel(enStatusLabels, "connected")).toBe(

@@ -6,15 +6,21 @@ import type { RealtimeChannelState } from "@/lib/realtime/types";
 type MessageHandler = (event: { data: unknown }) => void;
 type EmptyHandler = () => void;
 
-const { broadcastRealtimeMessageMock, createMockRealtimeSocketMock, sockets } =
-  vi.hoisted(() => ({
-    broadcastRealtimeMessageMock: vi.fn(),
-    createMockRealtimeSocketMock: vi.fn(),
-    sockets: [] as FakeSocket[],
-  }));
+const {
+  broadcastRealtimeMessageMock,
+  getRealtimeBroadcastCallbackCountMock,
+  createMockRealtimeSocketMock,
+  sockets,
+} = vi.hoisted(() => ({
+  broadcastRealtimeMessageMock: vi.fn(),
+  getRealtimeBroadcastCallbackCountMock: vi.fn(),
+  createMockRealtimeSocketMock: vi.fn(),
+  sockets: [] as FakeSocket[],
+}));
 
 vi.mock("@/lib/realtime/broadcast-store", () => ({
   broadcastRealtimeMessage: broadcastRealtimeMessageMock,
+  getRealtimeBroadcastCallbackCount: getRealtimeBroadcastCallbackCountMock,
 }));
 
 vi.mock("@/lib/demo/realtime/socket", () => ({
@@ -102,6 +108,7 @@ describe("realtime client", () => {
     releases = [];
     sockets.length = 0;
     broadcastRealtimeMessageMock.mockReset();
+    getRealtimeBroadcastCallbackCountMock.mockReturnValue(1);
     broadcastRealtimeMessageMock.mockResolvedValue(undefined);
     createMockRealtimeSocketMock.mockReset();
     vi.unstubAllEnvs();
@@ -324,6 +331,51 @@ describe("realtime client", () => {
     expect(client.getRealtimeChannelState("site-closing-release").status).toBe(
       "disconnected",
     );
+  });
+
+  it("does not clone and broadcast state when acquiring an existing channel without broadcast consumers", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    getRealtimeBroadcastCallbackCountMock.mockReturnValue(0);
+    releases.push(client.acquireRealtimeChannel("site-no-broadcast"));
+    sockets[0]!.open();
+    const before = client.getRealtimeChannelSnapshot("site-no-broadcast");
+    const listener = vi.fn();
+    const unsubscribe = client.subscribeRealtimeChannel(
+      "site-no-broadcast",
+      listener,
+    );
+    releases.push(client.acquireRealtimeChannel("site-no-broadcast"));
+    expect(sockets).toHaveLength(1);
+    expect(client.getRealtimeChannelSnapshot("site-no-broadcast")).toBe(before);
+    expect(listener).not.toHaveBeenCalled();
+    expect(broadcastRealtimeMessageMock).not.toHaveBeenCalled();
+    unsubscribe();
+  });
+
+  it("resets snapshot readiness while reconnecting", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    releases.push(client.acquireRealtimeChannel("site-snapshot-ready"));
+    sockets[0]!.open();
+    expect(
+      client.getRealtimeChannelSnapshot("site-snapshot-ready")
+        .snapshotActiveNow,
+    ).toBeNull();
+    sockets[0]!.message(
+      realtimeMessage("snapshot", { activeNow: 0, events: [], visits: [] }),
+    );
+    expect(
+      client.getRealtimeChannelSnapshot("site-snapshot-ready")
+        .snapshotActiveNow,
+    ).toBe(0);
+    sockets[0]!.closeFromServer();
+    vi.advanceTimersByTime(2000);
+    sockets[1]!.open();
+    expect(
+      client.getRealtimeChannelSnapshot("site-snapshot-ready")
+        .snapshotActiveNow,
+    ).toBeNull();
   });
 
   it("keeps returned states and broadcasts cloned from internal state", async () => {

@@ -1117,6 +1117,16 @@ filterBuilder:
   addGroup: グループを追加
   invalid: 適用する前に、すべての条件を入力してください。
 realtime:
+  panelTitle: "リアルタイム状態"
+  panelDescription: "サイト全体のリアルタイム活動と現在の分析モードを表示します。"
+  panelSiteScope: "サイト全体の活動 · フィルター対象外"
+  panelVisitors30m: "直近30分の訪問者"
+  panelViews30m: "直近30分の閲覧数"
+  panelAnalysisMode: "分析モード"
+  panelModeNative: "リアルタイム活動を自動更新しています。"
+  panelModeFiltered: "フィルターが適用されているため通常のクエリを使用します。"
+  panelModeSnapshot: "このページは通常のクエリを使用します。"
+  panelConnection: "接続状態"
   title: リアルタイム
   subtitle: 直近 30 分間のトラフィックを確認します。
   logTitleSeparator: ":"

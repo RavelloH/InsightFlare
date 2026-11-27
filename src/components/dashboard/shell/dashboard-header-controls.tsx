@@ -122,6 +122,8 @@ import {
 import {
   areRealtimeHeaderStatesEqual,
   RealtimeActiveBadge,
+  RealtimeStatusPanel,
+  resolveHeaderAnalysisMode,
   selectRealtimeHeaderState,
 } from "./dashboard-header-controls/realtime-badge";
 interface DashboardHeaderControlsProps {
@@ -367,6 +369,8 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
   const [mobileFilterDrawerOpen, setMobileFilterDrawerOpen] = useState(false);
   const [desktopFilterSheetOpen, setDesktopFilterSheetOpen] = useState(false);
   const [mobileTimeDrawerOpen, setMobileTimeDrawerOpen] = useState(false);
+  const [mobileRealtimeOpen, setMobileRealtimeOpen] = useState(false);
+  const [desktopRealtimeOpen, setDesktopRealtimeOpen] = useState(false);
   const customDialogAfterCloseRef = useRef<"desktop" | "mobile" | null>(null);
   const [periodForwardStack, setPeriodForwardStack] = useState<
     CustomTimeRange[]
@@ -388,6 +392,10 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
     showFilterSheet &&
     (Boolean(siteId) || USE_REALTIME_MOCK);
   const realtimeEnabled = showControls && showRealtimeBadge;
+  const realtimeMode = resolveHeaderAnalysisMode(
+    filterDisabled,
+    hasActiveFilters,
+  );
   const realtimeHeaderState = useRealtimeChannelSelector(
     realtimeSiteId,
     selectRealtimeHeaderState,
@@ -397,7 +405,7 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
   const {
     activeNow,
     status: realtimeStatus,
-    hasConnected: hasRealtimeConnected,
+    snapshotReady: realtimeSnapshotReady,
   } = realtimeHeaderState;
 
   const orderedAllowedIntervals = INTERVAL_ORDER.filter((value) =>
@@ -645,13 +653,40 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
       <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
         <div className="flex items-center justify-end gap-2 lg:hidden">
           {showRealtimeBadge ? (
-            <RealtimeActiveBadge
-              activeNow={activeNow}
-              status={realtimeStatus}
-              showValue={hasRealtimeConnected}
-              label={messages.realtime.activeNow}
-              messages={messages}
-            />
+            <Drawer
+              open={mobileRealtimeOpen}
+              onOpenChange={setMobileRealtimeOpen}
+            >
+              <RealtimeActiveBadge
+                activeNow={activeNow}
+                status={realtimeStatus}
+                showValue={
+                  realtimeSnapshotReady && realtimeStatus === "connected"
+                }
+                label={messages.realtime.activeNow}
+                messages={messages}
+                pulse={realtimeMode === "native" && realtimeSnapshotReady}
+                open={mobileRealtimeOpen}
+                onClick={() => setMobileRealtimeOpen(true)}
+              />
+              <DrawerContent className="h-[80dvh] max-h-[80dvh] flex flex-col overflow-hidden">
+                <DrawerHeader>
+                  <DrawerTitle>{messages.realtime.panelTitle}</DrawerTitle>
+                  <DrawerDescription>
+                    {messages.realtime.panelDescription}
+                  </DrawerDescription>
+                </DrawerHeader>
+                <DrawerScrollArea contentClassName="space-y-4 px-4 pb-6">
+                  {mobileRealtimeOpen ? (
+                    <RealtimeStatusPanel
+                      siteId={realtimeSiteId}
+                      messages={messages}
+                      mode={realtimeMode}
+                    />
+                  ) : null}
+                </DrawerScrollArea>
+              </DrawerContent>
+            </Drawer>
           ) : null}
           {showFilterSheet ? (
             <Drawer
@@ -872,13 +907,44 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
 
         <div className="hidden min-w-0 max-w-full flex-wrap items-center justify-end gap-2 lg:flex">
           {showRealtimeBadge ? (
-            <RealtimeActiveBadge
-              activeNow={activeNow}
-              status={realtimeStatus}
-              showValue={hasRealtimeConnected}
-              label={messages.realtime.activeNow}
-              messages={messages}
-            />
+            <Sheet
+              modal={false}
+              open={desktopRealtimeOpen}
+              onOpenChange={setDesktopRealtimeOpen}
+            >
+              <RealtimeActiveBadge
+                activeNow={activeNow}
+                status={realtimeStatus}
+                showValue={
+                  realtimeSnapshotReady && realtimeStatus === "connected"
+                }
+                label={messages.realtime.activeNow}
+                messages={messages}
+                pulse={realtimeMode === "native" && realtimeSnapshotReady}
+                open={desktopRealtimeOpen}
+                onClick={() => setDesktopRealtimeOpen(true)}
+              />
+              <SheetContent
+                side="right"
+                className="flex h-full max-h-screen w-full flex-col data-[side=right]:sm:max-w-md"
+              >
+                <SheetHeader>
+                  <SheetTitle>{messages.realtime.panelTitle}</SheetTitle>
+                  <SheetDescription>
+                    {messages.realtime.panelDescription}
+                  </SheetDescription>
+                </SheetHeader>
+                <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
+                  {desktopRealtimeOpen ? (
+                    <RealtimeStatusPanel
+                      siteId={realtimeSiteId}
+                      messages={messages}
+                      mode={realtimeMode}
+                    />
+                  ) : null}
+                </div>
+              </SheetContent>
+            </Sheet>
           ) : null}
           {showFilterSheet ? (
             <Sheet

@@ -1,5 +1,8 @@
 import type { RealtimeSocketLike } from "@/lib/demo/realtime/socket";
-import { broadcastRealtimeMessage } from "@/lib/realtime/broadcast-store";
+import {
+  broadcastRealtimeMessage,
+  getRealtimeBroadcastCallbackCount,
+} from "@/lib/realtime/broadcast-store";
 import type {
   RealtimeChannelState,
   RealtimeConnectionState,
@@ -104,7 +107,7 @@ export function acquireRealtimeChannel(siteId: string): () => void {
   channel.refCount += 1;
   if (wasIdle && !channel.running) {
     startChannel(channel);
-  } else {
+  } else if (getRealtimeBroadcastCallbackCount() > 0) {
     publishChannelState(channel);
   }
 
@@ -199,6 +202,7 @@ function stopChannel(channel: ChannelContext): void {
 function connect(channel: ChannelContext): void {
   if (channel.refCount <= 0) return;
 
+  channel.state.snapshotActiveNow = null;
   setChannelStatus(channel, "connecting");
 
   if (USE_REALTIME_MOCK) {
@@ -398,10 +402,12 @@ function publishChannelState(channel: ChannelContext): void {
     }
   }
 
-  void broadcastRealtimeMessage({
-    siteId: channel.siteId,
-    state: cloneState(channel.snapshot, true),
-  });
+  if (getRealtimeBroadcastCallbackCount() > 0) {
+    void broadcastRealtimeMessage({
+      siteId: channel.siteId,
+      state: cloneState(channel.snapshot, true),
+    });
+  }
 }
 function cloneState(
   state: RealtimeChannelState,
