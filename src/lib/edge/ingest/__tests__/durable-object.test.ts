@@ -2651,7 +2651,7 @@ describe("IngestDurableObject", () => {
     vi.stubGlobal("Response", FakeUpgradeResponse);
 
     const firstUpgrade = await ctx.object.fetch(
-      wsRequest("https://ingest.internal/ws?siteId=site-1"),
+      wsRequest("https://ingest.internal/ws?siteId=site-1&snapshot=bounded-v1"),
     );
     const secondUpgrade = await ctx.object.fetch(
       wsRequest("https://ingest.internal/ws?siteId=site-1"),
@@ -2670,11 +2670,20 @@ describe("IngestDurableObject", () => {
     const [, errorServer] = issuedPairs[2]!;
 
     expect(healthyServer.accepted).toBe(true);
+    expect(JSON.parse(staleServer.sent[0] ?? "{}").data).not.toHaveProperty(
+      "coverage",
+    );
     const initialSnapshot = JSON.parse(healthyServer.sent[0] ?? "{}");
     expect(initialSnapshot).toMatchObject({
       type: "snapshot",
       data: {
         activeNow: 1,
+        coverage: {
+          fromMs: NOW - RECENT_EVENT_RETENTION_MS,
+          toMs: NOW,
+          eventsComplete: true,
+          visitsComplete: true,
+        },
         visits: [
           {
             visitId: "socket-active",

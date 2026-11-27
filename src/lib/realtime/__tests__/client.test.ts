@@ -250,7 +250,7 @@ describe("realtime client", () => {
 
     expect(sockets).toHaveLength(1);
     expect(sockets[0]?.url).toBe(
-      "ws://localhost:3000/api/private/realtime/ws?siteId=site+url",
+      "ws://localhost:3000/api/private/realtime/ws?siteId=site+url&snapshot=bounded-v1",
     );
     expect(latestBroadcastState().status).toBe("connecting");
   });
@@ -263,7 +263,7 @@ describe("realtime client", () => {
     releases.push(client.acquireRealtimeChannel("site-local"));
 
     expect(sockets[0]?.url).toBe(
-      "ws://localhost:3000/api/private/realtime/ws?siteId=site-local",
+      "ws://localhost:3000/api/private/realtime/ws?siteId=site-local&snapshot=bounded-v1",
     );
   });
 
@@ -351,6 +351,95 @@ describe("realtime client", () => {
     expect(listener).not.toHaveBeenCalled();
     expect(broadcastRealtimeMessageMock).not.toHaveBeenCalled();
     unsubscribe();
+  });
+
+  it("retains explicit incomplete snapshot coverage and does not synthesize omitted events", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    releases.push(client.acquireRealtimeChannel("site-limited"));
+    const socket = sockets[0]!;
+    socket.open();
+    const now = Date.now();
+    const coverage = {
+      fromMs: now - 1800000,
+      toMs: now,
+      eventsComplete: false,
+      visitsComplete: true,
+    };
+    socket.message(
+      realtimeMessage("snapshot", {
+        activeNow: 1,
+        coverage,
+        events: [],
+        visits: [
+          {
+            visitId: "v1",
+            visitorId: "visitor",
+            startedAt: now,
+            lastActivityAt: now,
+          },
+        ],
+      }),
+    );
+    const limited = client.getRealtimeChannelSnapshot("site-limited");
+    expect(limited.snapshotCoverage).toEqual(coverage);
+    expect(limited.events).toEqual([]);
+    socket.message(
+      realtimeMessage("event", {
+        id: "new",
+        eventType: "visit",
+        eventAt: now,
+        visitorId: "visitor",
+      }),
+    );
+    vi.advanceTimersByTime(80);
+    expect(client.getRealtimeChannelSnapshot("site-limited")).toMatchObject({
+      snapshotCoverage: coverage,
+      viewsLast30m: 1,
+    });
+    socket.closeFromServer();
+    vi.advanceTimersByTime(2000);
+    sockets[1]!.open();
+    expect(
+      client.getRealtimeChannelSnapshot("site-limited").snapshotCoverage,
+    ).toEqual(coverage);
+    const complete = { ...coverage, eventsComplete: true };
+    sockets[1]!.message(
+      realtimeMessage("snapshot", {
+        activeNow: 0,
+        coverage: complete,
+        events: [],
+        visits: [],
+      }),
+    );
+    expect(
+      client.getRealtimeChannelSnapshot("site-limited").snapshotCoverage,
+    ).toEqual(complete);
+    expect(limited.snapshotCoverage).toEqual(coverage);
+  });
+
+  it("does not trust malformed explicit snapshot coverage or null active counts", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    releases.push(client.acquireRealtimeChannel("site-malformed-coverage"));
+    sockets[0]!.open();
+    sockets[0]!.message(
+      realtimeMessage("snapshot", {
+        activeNow: null,
+        coverage: {
+          fromMs: 100,
+          toMs: 200,
+          eventsComplete: true,
+          visitsComplete: true,
+        },
+      }),
+    );
+    expect(
+      client.getRealtimeChannelSnapshot("site-malformed-coverage"),
+    ).toMatchObject({
+      snapshotActiveNow: null,
+      snapshotCoverage: { eventsComplete: false, visitsComplete: false },
+    });
   });
 
   it("resets snapshot readiness while reconnecting", async () => {

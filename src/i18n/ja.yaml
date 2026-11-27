@@ -1129,6 +1129,7 @@ realtime:
   panelVisitors30m: "直近30分の訪問者"
   panelViews30m: "直近30分の閲覧数"
   panelAnalysisMode: "分析モード"
+  snapshotLimited: "初期アクティビティのスナップショットがリソース上限を超えました。最近のログは閲覧できますが、完全なリアルタイム統計は一時的に利用できません。"
   panelModeNative: "リアルタイム活動を自動更新しています。"
   panelModeFiltered: "フィルターが適用されているため通常のクエリを使用します。"
   panelModeSnapshot: "このページは通常のクエリを使用します。"

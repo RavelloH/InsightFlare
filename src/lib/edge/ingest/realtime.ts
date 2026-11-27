@@ -426,6 +426,7 @@ export function readRecentRealtimeEvents(
 export function readActiveRealtimeVisits(
   context: Pick<SqlReader, "sqlAll">,
   cutoffMs: number,
+  limit?: number,
 ): Array<Record<string, unknown>> {
   const rows = context.sqlAll<
     VisitRow & {
@@ -490,36 +491,96 @@ export function readActiveRealtimeVisits(
       FROM buffered_visits
       WHERE status = 'open'
         AND last_activity_at >= ?
-      ORDER BY last_activity_at DESC, started_at DESC
+      ORDER BY last_activity_at DESC, started_at DESC${typeof limit === "number" ? " LIMIT ?" : ""}
     `,
     cutoffMs,
+    ...(typeof limit === "number" ? [limit] : []),
   );
 
   return rows.map((row) => toRealtimeVisitPayload(row));
 }
+// Output budgets, not SQLite scan limits. The existing query plans may
+// still scan more rows. Do not add an ingest-side index for this purpose.
+export const WS_SNAPSHOT_EVENT_LIMIT = 5000;
+export const WS_SNAPSHOT_VISIT_LIMIT = 1000;
+export const WS_SNAPSHOT_BYTES_LIMIT = 2 * 1024 * 1024;
+
+export function encodeInitialRealtimeSnapshot(
+  events: readonly Record<string, unknown>[],
+  visits: readonly Record<string, unknown>[],
+  activeNow: number,
+  fromMs: number,
+  toMs: number,
+  byteLimit = WS_SNAPSHOT_BYTES_LIMIT,
+): string {
+  const encoder = new TextEncoder();
+  const eventParts: string[] = [];
+  const visitParts: string[] = [];
+  // Reserve space for the envelope, bounded timestamps, flags and counts.
+  let remaining = byteLimit - 512;
+  const append = (
+    rows: readonly Record<string, unknown>[],
+    parts: string[],
+    countLimit: number,
+  ) => {
+    for (const row of rows) {
+      if (parts.length >= countLimit) break;
+      const json = JSON.stringify(row);
+      const bytes = encoder.encode(json).byteLength + (parts.length ? 1 : 0);
+      if (bytes > remaining) break;
+      remaining -= bytes;
+      parts.push(json);
+    }
+    return parts.length === rows.length;
+  };
+  // Preserve recent activity first; active visits are compatibility data.
+  const eventsComplete = append(events, eventParts, WS_SNAPSHOT_EVENT_LIMIT);
+  const visitsComplete = append(visits, visitParts, WS_SNAPSHOT_VISIT_LIMIT);
+  const coverage = { fromMs, toMs, eventsComplete, visitsComplete };
+  const envelope = JSON.stringify({
+    type: "snapshot",
+    data: { activeNow, coverage },
+  });
+  const payload =
+    envelope.slice(0, -2) +
+    ',"events":[' +
+    eventParts.join(",") +
+    '],"visits":[' +
+    visitParts.join(",") +
+    "]}}";
+  if (encoder.encode(payload).byteLength > byteLimit)
+    throw new Error("Snapshot envelope exceeds budget");
+  return payload;
+}
+
 export async function pushInitialRealtimeSnapshot(
   context: RealtimeContext,
   socket: WebSocket,
+  bounded = false,
 ): Promise<boolean> {
   try {
-    const cutoffMs = Date.now() - ACTIVE_NOW_WINDOW_MS;
+    const now = Date.now();
+    const fromMs = Math.max(0, now - RECENT_EVENT_RETENTION_MS);
     const events = readRecentRealtimeEvents(
       context,
-      Math.max(0, Date.now() - RECENT_EVENT_RETENTION_MS),
-      Date.now(),
+      fromMs,
+      now,
+      bounded ? WS_SNAPSHOT_EVENT_LIMIT + 1 : undefined,
     );
-    const visits = readActiveRealtimeVisits(context, cutoffMs);
+    const visits = readActiveRealtimeVisits(
+      context,
+      now - ACTIVE_NOW_WINDOW_MS,
+      bounded ? WS_SNAPSHOT_VISIT_LIMIT + 1 : undefined,
+    );
     const activeNow = countActiveRealtimeVisitors(visits);
 
     socket.send(
-      JSON.stringify({
-        type: "snapshot",
-        data: {
-          activeNow,
-          events,
-          visits,
-        },
-      }),
+      bounded
+        ? encodeInitialRealtimeSnapshot(events, visits, activeNow, fromMs, now)
+        : JSON.stringify({
+            type: "snapshot",
+            data: { activeNow, events, visits },
+          }),
     );
     return true;
   } catch {

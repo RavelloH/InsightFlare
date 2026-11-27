@@ -31,15 +31,27 @@ const NUMBER_FLOW_BASELINE_STYLE = {
   "--number-flow-mask-height": "0px",
   "--number-flow-mask-width": "0px",
 } as const;
+const EMPTY_VISITS: RealtimeChannelState["visits"] = [];
 const selectRealtimePageState = (state: RealtimeChannelState) => ({
   status: state.status,
   hasConnected: state.hasConnected,
+  snapshotReady: state.snapshotActiveNow !== null,
+  coverageLimited: Boolean(
+    state.snapshotCoverage &&
+    (!state.snapshotCoverage.eventsComplete ||
+      !state.snapshotCoverage.visitsComplete),
+  ),
   activeNow: state.activeNow,
   visitorsLast30m: state.visitorsLast30m,
   viewsLast30m: state.viewsLast30m,
   events: state.eventCollection ?? state.events,
   points: state.points,
-  visits: state.visits,
+  visits:
+    state.snapshotCoverage &&
+    (!state.snapshotCoverage.eventsComplete ||
+      !state.snapshotCoverage.visitsComplete)
+      ? EMPTY_VISITS
+      : state.visits,
 });
 type RealtimePageState = ReturnType<typeof selectRealtimePageState>;
 const areRealtimePageStatesEqual = (
@@ -48,6 +60,8 @@ const areRealtimePageStatesEqual = (
 ) =>
   left.status === right.status &&
   left.hasConnected === right.hasConnected &&
+  left.snapshotReady === right.snapshotReady &&
+  left.coverageLimited === right.coverageLimited &&
   left.activeNow === right.activeNow &&
   left.visitorsLast30m === right.visitorsLast30m &&
   left.viewsLast30m === right.viewsLast30m &&
@@ -104,11 +118,22 @@ export function RealtimeClientPage({
     };
   }, [realtime.hasConnected]);
 
-  const showRealtimeMetrics = realtime.hasConnected;
+  const showRealtimeMetrics =
+    realtime.snapshotReady &&
+    realtime.status === "connected" &&
+    !realtime.coverageLimited;
   const statusLabel = realtimeStatusText(messages, realtime.status);
 
   return (
     <div className="space-y-6 pb-6">
+      {realtime.coverageLimited ? (
+        <p
+          role="status"
+          className="rounded-md border mx-4 px-3 py-2 text-sm text-muted-foreground"
+        >
+          {messages.realtime.snapshotLimited}
+        </p>
+      ) : null}
       <div className="relative h-[min(72svh,calc(100svh-10.5rem))] min-h-[18rem] sm:min-h-[22rem] overflow-hidden">
         <RealtimeMapStage
           locale={locale}
@@ -209,12 +234,14 @@ export function RealtimeClientPage({
 
       <div className="mx-auto w-full max-w-[1400px] px-4 md:px-6">
         <div className="space-y-6">
-          <RealtimeTrafficTrendCard
-            locale={locale}
-            messages={messages}
-            hasConnected={realtime.hasConnected}
-            events={realtime.events}
-          />
+          {!realtime.coverageLimited ? (
+            <RealtimeTrafficTrendCard
+              locale={locale}
+              messages={messages}
+              hasConnected={realtime.hasConnected}
+              events={realtime.events}
+            />
+          ) : null}
           <RealtimeLogStreamCard
             locale={locale}
             messages={messages}
@@ -224,14 +251,16 @@ export function RealtimeClientPage({
             siteId={siteId}
             pathname={pathname}
           />
-          <RealtimeSummaryCardsSection
-            locale={locale}
-            messages={messages}
-            siteId={siteId}
-            siteDomain={siteDomain}
-            visits={realtime.visits}
-            filters={filters}
-          />
+          {!realtime.coverageLimited ? (
+            <RealtimeSummaryCardsSection
+              locale={locale}
+              messages={messages}
+              siteId={siteId}
+              siteDomain={siteDomain}
+              visits={realtime.visits}
+              filters={filters}
+            />
+          ) : null}
         </div>
       </div>
     </div>

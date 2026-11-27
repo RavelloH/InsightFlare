@@ -1128,6 +1128,7 @@ realtime:
   panelVisitors30m: "近 30 分钟访客"
   panelViews30m: "近 30 分钟浏览量"
   panelAnalysisMode: "分析模式"
+  snapshotLimited: "初始活动快照超出资源预算。仍可查看近期日志，但暂时无法提供完整实时统计。"
   panelModeNative: "实时活动正在自动更新。"
   panelModeFiltered: "已应用筛选，分析数据使用普通查询。"
   panelModeSnapshot: "当前页面使用普通查询。"

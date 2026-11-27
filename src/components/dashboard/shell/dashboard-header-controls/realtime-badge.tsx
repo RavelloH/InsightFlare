@@ -18,7 +18,16 @@ export const selectRealtimeHeaderState = (state: RealtimeChannelState) => ({
   activeNow: state.activeNow,
   status: state.status,
   hasConnected: state.hasConnected,
-  snapshotReady: state.snapshotActiveNow !== null,
+  coverageLimited: Boolean(
+    state.snapshotCoverage &&
+    (!state.snapshotCoverage.eventsComplete ||
+      !state.snapshotCoverage.visitsComplete),
+  ),
+  snapshotReady:
+    state.snapshotActiveNow !== null &&
+    (!state.snapshotCoverage ||
+      (state.snapshotCoverage.eventsComplete &&
+        state.snapshotCoverage.visitsComplete)),
 });
 export type RealtimeHeaderState = ReturnType<typeof selectRealtimeHeaderState>;
 export const areRealtimeHeaderStatesEqual = (
@@ -28,7 +37,8 @@ export const areRealtimeHeaderStatesEqual = (
   left.activeNow === right.activeNow &&
   left.status === right.status &&
   left.hasConnected === right.hasConnected &&
-  left.snapshotReady === right.snapshotReady;
+  left.snapshotReady === right.snapshotReady &&
+  left.coverageLimited === right.coverageLimited;
 export function RealtimeActiveBadge({
   activeNow,
   status,
@@ -170,8 +180,11 @@ export function RealtimeStatusPanel({
       <div className="space-y-2 border-t pt-4">
         <h3 className="text-sm font-medium">{labels.panelAnalysisMode}</h3>
         <AutoTransition type="fade" initial={false}>
-          <p key={mode} className="text-sm text-muted-foreground">
-            {modeText}
+          <p
+            key={state.coverageLimited ? "limited" : mode}
+            className="text-sm text-muted-foreground"
+          >
+            {state.coverageLimited ? labels.snapshotLimited : modeText}
           </p>
         </AutoTransition>
       </div>

@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   RealtimeActiveBadge,
   resolveHeaderAnalysisMode,
+  selectRealtimeHeaderState,
 } from "@/components/dashboard/shell/dashboard-header-controls/realtime-badge";
 import { getMessages } from "@/lib/i18n/messages";
 
@@ -68,6 +69,42 @@ const enStatusLabels = {
 };
 
 describe("realtime product views", () => {
+  it("suppresses header readiness when the initial snapshot is incomplete", () => {
+    const state = {
+      status: "connected" as const,
+      hasConnected: true,
+      activeNow: 3,
+      visitorsLast30m: 3,
+      viewsLast30m: 4,
+      snapshotActiveNow: 3,
+      events: [],
+      points: [],
+      visits: [],
+    };
+    expect(selectRealtimeHeaderState(state).snapshotReady).toBe(true);
+    expect(
+      selectRealtimeHeaderState({
+        ...state,
+        snapshotCoverage: {
+          fromMs: 1,
+          toMs: 2,
+          eventsComplete: false,
+          visitsComplete: true,
+        },
+      }),
+    ).toMatchObject({ snapshotReady: false, coverageLimited: true });
+    expect(
+      selectRealtimeHeaderState({
+        ...state,
+        snapshotCoverage: {
+          fromMs: 1,
+          toMs: 2,
+          eventsComplete: true,
+          visitsComplete: false,
+        },
+      }),
+    ).toMatchObject({ snapshotReady: false, coverageLimited: true });
+  });
   beforeEach(() => {
     container = document.createElement("div");
     document.body.appendChild(container);

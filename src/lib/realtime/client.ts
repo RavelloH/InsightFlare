@@ -10,6 +10,7 @@ import type {
   RealtimeEventCollection,
   RealtimeEventKind,
   RealtimeSnapshot,
+  RealtimeSnapshotCoverage,
   RealtimeVisit,
   RealtimeVisitorPoint,
 } from "@/lib/realtime/types";
@@ -420,6 +421,7 @@ function applySnapshot(channel: ChannelContext, payload: unknown): void {
   if (channel.visitProjection.consumers > 0)
     channel.visitProjection.projection = new RecentVisitProjection();
   channel.state.snapshotActiveNow = snapshot.activeNow;
+  channel.state.snapshotCoverage = snapshot.coverage;
   recomputeDerivedState(channel, now);
 }
 function applyEvent(channel: ChannelContext, payload: unknown): void {
@@ -562,6 +564,9 @@ function createPublishedSnapshot(
     visitorsLast30m: state.visitorsLast30m,
     viewsLast30m: state.viewsLast30m,
     snapshotActiveNow: state.snapshotActiveNow,
+    ...(state.snapshotCoverage
+      ? { snapshotCoverage: state.snapshotCoverage }
+      : {}),
     get events() {
       return (events ??= flattenEventBlocks(sourceBlocks));
     },
@@ -591,6 +596,9 @@ function cloneState(
     visitorsLast30m: state.visitorsLast30m,
     viewsLast30m: state.viewsLast30m,
     snapshotActiveNow: state.snapshotActiveNow,
+    ...(state.snapshotCoverage
+      ? { snapshotCoverage: state.snapshotCoverage }
+      : {}),
     events: copyCollections ? [...state.events] : state.events,
     points: copyCollections ? [...state.points] : state.points,
     visits: copyCollections ? [...state.visits] : state.visits,
@@ -600,6 +608,8 @@ function resolveSnapshotEvents(snapshot: RealtimeSnapshot): RealtimeEvent[] {
   if (snapshot.events.length > 0) {
     return snapshot.events;
   }
+
+  if (snapshot.coverage && !snapshot.coverage.eventsComplete) return [];
 
   if (snapshot.visits.length > 0) {
     return snapshot.visits.map((visit) => ({
@@ -1554,13 +1564,39 @@ function normalizeRealtimeSnapshot(payload: unknown): RealtimeSnapshot {
     .map((item) => normalizeRealtimeVisit(item))
     .filter((item): item is RealtimeVisit => item !== null);
 
-  const activeNowRaw = Number(record.activeNow);
+  const activeNowRaw =
+    record.activeNow == null ? NaN : Number(record.activeNow);
   const activeNow =
     Number.isFinite(activeNowRaw) && activeNowRaw >= 0
       ? Math.floor(activeNowRaw)
       : null;
 
-  return { activeNow, events, points, visits };
+  let coverage: RealtimeSnapshotCoverage | undefined;
+  if (record.coverage !== undefined) {
+    const raw = record.coverage as Partial<RealtimeSnapshotCoverage> | null;
+    const fromMs =
+      typeof raw?.fromMs === "number" && Number.isFinite(raw.fromMs)
+        ? raw.fromMs
+        : 0;
+    const toMs =
+      typeof raw?.toMs === "number" && Number.isFinite(raw.toMs) ? raw.toMs : 0;
+    const valid = fromMs >= 0 && toMs >= fromMs && toMs > 0;
+    coverage = {
+      fromMs,
+      toMs,
+      eventsComplete:
+        valid &&
+        raw?.eventsComplete === true &&
+        Array.isArray(record.events) &&
+        events.length === eventsRaw.length,
+      visitsComplete:
+        valid &&
+        raw?.visitsComplete === true &&
+        Array.isArray(record.visits) &&
+        visits.length === visitsRaw.length,
+    };
+  }
+  return { activeNow, events, points, visits, coverage };
 }
 function normalizeRealtimePoint(payload: unknown): RealtimeVisitorPoint | null {
   if (!payload || typeof payload !== "object") return null;
@@ -1699,6 +1735,7 @@ function decodeRealtimeEnvelope(data: unknown): {
 function toRealtimeWsUrl(siteId: string): string {
   const url = new URL("/api/private/realtime/ws", window.location.origin);
   url.searchParams.set("siteId", siteId);
+  url.searchParams.set("snapshot", "bounded-v1");
 
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   return url.toString();

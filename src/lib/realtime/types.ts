@@ -12,8 +12,16 @@ export type RealtimeEventKind = RealtimeEntityEventKind;
 export type RealtimeEvent = RealtimeEntityEvent;
 export type RealtimeVisit = RealtimeEntityVisit;
 
+export interface RealtimeSnapshotCoverage {
+  fromMs: number;
+  toMs: number;
+  eventsComplete: boolean;
+  visitsComplete: boolean;
+}
+
 export type RealtimeSnapshot = Omit<RealtimeEntitySnapshotData, "activeNow"> & {
   activeNow: number | null;
+  coverage?: RealtimeSnapshotCoverage;
   points: RealtimeVisitorPoint[];
 };
 
@@ -40,6 +48,7 @@ export interface RealtimeChannelState {
   visitorsLast30m: number;
   viewsLast30m: number;
   snapshotActiveNow: number | null;
+  snapshotCoverage?: RealtimeSnapshotCoverage;
   events: RealtimeEvent[];
   eventCollection?: RealtimeEventCollection;
   points: RealtimeVisitorPoint[];

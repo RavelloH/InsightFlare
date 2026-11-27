@@ -357,7 +357,7 @@ export class IngestDurableObject extends DurableObject {
 
   private async handleWebSocket(
     request: Request,
-    _url: URL,
+    url: URL,
     logger: InvocationLogger,
   ): Promise<Response> {
     const upgradeHeader = request.headers.get("Upgrade");
@@ -380,7 +380,11 @@ export class IngestDurableObject extends DurableObject {
     logger.info("do.websocket.connected");
     if (
       await logger.measure("do.websocket.initial_snapshot", () =>
-        this.pushInitialSnapshotToSocket(server, logger),
+        this.pushInitialSnapshotToSocket(
+          server,
+          logger,
+          url.searchParams.get("snapshot") === "bounded-v1",
+        ),
       )
     ) {
       logger.info("do.websocket.snapshot_sent");
@@ -1902,6 +1906,7 @@ export class IngestDurableObject extends DurableObject {
   private async pushInitialSnapshotToSocket(
     socket: WebSocket,
     logger: InvocationLogger,
+    bounded: boolean,
   ): Promise<boolean> {
     return pushInitialRealtimeSnapshot(
       {
@@ -1909,6 +1914,7 @@ export class IngestDurableObject extends DurableObject {
           this.sql.measuredSqlAll<T>(logger, query, ...bindings),
       },
       socket,
+      bounded,
     );
   }
 
