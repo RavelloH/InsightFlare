@@ -480,7 +480,7 @@ describe("supporting hooks and helpers", () => {
         sort: "visitors",
         direction: "desc",
       }),
-      expect.anything(),
+      expect.objectContaining({ batchOverview: true }),
     );
   });
 

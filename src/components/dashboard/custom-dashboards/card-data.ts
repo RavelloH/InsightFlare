@@ -88,7 +88,8 @@ export function siteCategoryQueryOptions(
           },
           filters,
         ),
-        { signal },
+        // Filtered breakdowns of one site share the existing query-batch.
+        { signal, batchOverview: true },
       );
       return response.data;
     },
