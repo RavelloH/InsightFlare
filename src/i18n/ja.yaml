@@ -3592,6 +3592,7 @@ customDashboards:
     unavailable: ソースが利用できないか、アクセス権がありません
     unsupported: このデータはまだサポートされていません
     noData: データなし
+    expand: 拡大表示
   definitions:
     traffic.visitors: 訪問者
     traffic.views: 閲覧数

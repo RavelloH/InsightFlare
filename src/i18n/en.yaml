@@ -3704,6 +3704,7 @@ customDashboards:
     unavailable: Source unavailable or access denied
     unsupported: This data isn't supported yet
     noData: No data
+    expand: Expand
   definitions:
     traffic.visitors: Visitors
     traffic.views: Views

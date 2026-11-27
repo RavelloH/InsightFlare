@@ -3576,6 +3576,7 @@ customDashboards:
     unavailable: 来源不可用或无权访问
     unsupported: 暂不支持此数据
     noData: 暂无数据
+    expand: 放大查看
   definitions:
     traffic.visitors: 访客
     traffic.views: 浏览量

@@ -40,6 +40,7 @@ import {
   RiDraggable,
   RiEditLine,
   RiFileCopyLine,
+  RiFullscreenLine,
   RiMoreLine,
   RiSettings3Line,
 } from "@remixicon/react";
@@ -302,6 +303,7 @@ function DashboardBody({
   });
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [dragging, setDragging] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<DashboardCard | null>(null);
 
   const editing = draft !== null;
   const config = draft ?? dashboard.config;
@@ -604,7 +606,24 @@ function DashboardBody({
                 catalog={catalog}
               />
             );
-            if (!draft) return body;
+            if (!draft) {
+              return (
+                <div className="group/card relative h-full">
+                  {body}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="absolute top-1 right-1 opacity-0 transition-opacity group-hover/card:opacity-100 focus-visible:opacity-100"
+                    aria-label={copy.card.expand}
+                    title={copy.card.expand}
+                    onClick={() => setExpanded(card)}
+                  >
+                    <RiFullscreenLine />
+                  </Button>
+                </div>
+              );
+            }
             return (
               <EditableCard
                 card={card}
@@ -657,6 +676,40 @@ function DashboardBody({
           }}
         />
       ) : null}
+
+      <ResponsiveDialog
+        open={expanded !== null}
+        onOpenChange={(open) => {
+          if (!open) setExpanded(null);
+        }}
+      >
+        <ResponsiveDialogContent desktopClassName="max-w-5xl">
+          <ResponsiveDialogHeader>
+            <ResponsiveDialogTitle icon={RiFullscreenLine}>
+              {expanded?.title ||
+                (copy.visualizations as Record<string, string>)[
+                  expanded?.visualization.type ?? ""
+                ] ||
+                copy.card.expand}
+            </ResponsiveDialogTitle>
+          </ResponsiveDialogHeader>
+          <ResponsiveDialogBody>
+            {expanded ? (
+              // The densest size keeps every renderer readable when enlarged.
+              <div className="h-[min(70dvh,40rem)]">
+                <CardRenderer
+                  card={expanded}
+                  size="bigCube"
+                  locale={locale}
+                  messages={messages}
+                  showComparison={showComparison}
+                  catalog={catalog}
+                />
+              </div>
+            ) : null}
+          </ResponsiveDialogBody>
+        </ResponsiveDialogContent>
+      </ResponsiveDialog>
 
       <ResponsiveDialog open={settingsOpen} onOpenChange={setSettingsOpen}>
         <ResponsiveDialogContent desktopClassName="max-w-md">
