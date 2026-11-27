@@ -387,7 +387,7 @@ describe("realtime client", () => {
         },
       ];
     const coverage = {
-      fromMs: now - 1800000,
+      fromMs: now - 1860000,
       toMs: now,
       eventsComplete: true,
       visitsComplete: true,
@@ -864,7 +864,7 @@ describe("realtime client", () => {
     vi.stubGlobal("WebSocket", FakeSocket);
     const siteId = "observed-site",
       now = Date.now(),
-      tailFromMs = now - 60000;
+      tailFromMs = now - 1740000;
     const scope = {
       siteId,
       fromMs: now - 86400000,
@@ -902,13 +902,14 @@ describe("realtime client", () => {
     socket.message(
       realtimeMessage("snapshot", {
         activeNow: 1,
-        events: [fact("old", now - 1000)],
+        events: [fact("old", now - 1000), fact("overlap", now - 1750000)],
         visits: [],
         coverage: {
           fromMs: now - 1800000,
           toMs: now,
           eventsComplete: true,
           visitsComplete: true,
+          pendingOlderVisitsComplete: true,
         },
       }),
     );
@@ -937,12 +938,138 @@ describe("realtime client", () => {
     expect(observer.installBaseline(baseline)).toBe(false);
   });
 
+  it("requires a clean older DO buffer only when the report has a historical prefix", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const siteId = "historical-coverage",
+      now = Date.now();
+    releases.push(client.acquireRealtimeChannel(siteId));
+    const socket = sockets[0]!;
+    socket.open();
+    const coverage = {
+      fromMs: now - 1800000,
+      toMs: now,
+      eventsComplete: true,
+      visitsComplete: true,
+    };
+    socket.message(
+      realtimeMessage("snapshot", {
+        activeNow: 0,
+        events: [],
+        visits: [],
+        coverage,
+      }),
+    );
+    const longScope = {
+      siteId,
+      fromMs: now - 86400000,
+      tailFromMs: now - 1740000,
+      endExclusiveMs: now + 1,
+    };
+    expect(client.beginObservedOverviewViews(longScope).read()).toEqual({
+      phase: "invalid",
+      reason: "gap",
+    });
+    const shortScope = {
+      siteId,
+      fromMs: now - 10000,
+      tailFromMs: now - 10000,
+      endExclusiveMs: now + 1,
+    };
+    const short = client.beginObservedOverviewViews(shortScope);
+    releases.push(short.dispose);
+    expect(short.read()).toEqual({ phase: "collecting" });
+    const baseline = {
+      version: 1 as const,
+      ...shortScope,
+      capturedAtMs: now,
+      historicalViews: 0,
+      persistedTail: [],
+    };
+    expect(short.installBaseline(baseline)).toBe(true);
+    expect(short.read()).toMatchObject({ phase: "observed", views: 0 });
+  });
+
+  it("requires a fresh snapshot generation and rejects late facts before its exact tail", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const siteId = "site-expired-baseline",
+      initialNow = Date.now();
+    releases.push(client.acquireRealtimeChannel(siteId));
+    const socket = sockets[0]!;
+    socket.open();
+    const snapshotCoverage = (now: number) => ({
+      fromMs: now - 1800000,
+      toMs: now,
+      eventsComplete: true,
+      visitsComplete: true,
+      pendingOlderVisitsComplete: true,
+    });
+    const scopeFor = (now: number) => ({
+      siteId,
+      fromMs: initialNow - 86400000,
+      tailFromMs: now - 1740000,
+      endExclusiveMs: now + 1,
+    });
+    const fact = (at: number) => ({
+      id: "late",
+      visitId: "late",
+      eventType: "visit",
+      eventKind: "pageview",
+      siteId,
+      eventAt: at,
+      startedAt: at,
+      visitorId: "v",
+    });
+    socket.message(
+      realtimeMessage("snapshot", {
+        activeNow: 0,
+        events: [fact(initialNow - 1740000)],
+        visits: [],
+        coverage: snapshotCoverage(initialNow),
+      }),
+    );
+    const initialScope = scopeFor(initialNow);
+    const initial = client.beginObservedOverviewViews(initialScope);
+    releases.push(initial.dispose);
+    expect(initial.read()).toEqual({ phase: "collecting" });
+    expect(
+      client
+        .beginObservedOverviewViews({
+          ...initialScope,
+          tailFromMs: initialScope.tailFromMs + 1,
+        })
+        .read(),
+    ).toEqual({ phase: "invalid", reason: "gap" });
+    vi.advanceTimersByTime(31_000);
+    expect(client.beginObservedOverviewViews(initialScope).read()).toEqual({
+      phase: "invalid",
+      reason: "gap",
+    });
+    const freshNow = Date.now();
+    socket.message(
+      realtimeMessage("snapshot", {
+        activeNow: 0,
+        events: [],
+        visits: [],
+        coverage: snapshotCoverage(freshNow),
+      }),
+    );
+    const freshScope = scopeFor(freshNow);
+    const fresh = client.beginObservedOverviewViews(freshScope);
+    releases.push(fresh.dispose);
+    expect(fresh.read()).toEqual({ phase: "collecting" });
+    socket.message(realtimeMessage("event", fact(freshScope.tailFromMs - 1)));
+    vi.advanceTimersByTime(80);
+    expect(fresh.read()).toEqual({ phase: "invalid", reason: "fact" });
+  });
+
   it("invalidates the baseline handoff on replacement snapshots and rejects uncovered tails", async () => {
     const client = await importClientWithEnv();
     vi.stubGlobal("WebSocket", FakeSocket);
     const siteId = "replacement-site",
       now = Date.now(),
-      tailFromMs = now - 1000;
+      tailFromMs = now - 1740000;
     const scope = {
       siteId,
       fromMs: now - 86400000,
@@ -957,6 +1084,7 @@ describe("realtime client", () => {
       toMs: now,
       eventsComplete: true,
       visitsComplete: true,
+      pendingOlderVisitsComplete: true,
     };
     socket.message(
       realtimeMessage("snapshot", {

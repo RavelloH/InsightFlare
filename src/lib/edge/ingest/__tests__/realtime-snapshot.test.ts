@@ -108,6 +108,22 @@ describe("bounded WebSocket snapshot", () => {
     expect(
       decodeSnapshotBlocks(compact.eventBlocks, WS_SNAPSHOT_EVENT_LIMIT),
     ).toEqual([]);
+    expect(compact.coverage.pendingOlderVisitsComplete).toBe(false);
+    expect(sqlAll.mock.calls[1][0]).toContain(
+      "INDEXED BY idx_buffered_visits_dirty_flush_due",
+    );
+    sqlAll.mockImplementation((sql: string) =>
+      sql.includes("pending_older")
+        ? [{ pendingOlderVisitsComplete: 1, visitId: null }]
+        : [],
+    );
+    send.mockClear();
+    expect(
+      await pushInitialRealtimeSnapshot({ sqlAll }, socket, "compact-v1"),
+    ).toBe(true);
+    expect(JSON.parse(send.mock.calls[0][0]).data.coverage).toMatchObject({
+      pendingOlderVisitsComplete: true,
+    });
     sqlAll.mockClear();
     send.mockClear();
     expect(await pushInitialRealtimeSnapshot({ sqlAll }, socket)).toBe(true);

@@ -297,7 +297,19 @@ for (const path of DASHBOARD_QUERY_PATHS) {
   privateQueryRoutes.all(
     `/${path}`,
     resolvePrivateSiteMiddleware(),
-    dashboardCacheMiddleware(),
+    dashboardCacheMiddleware(
+      path === "overview"
+        ? {
+            bypass: (request) =>
+              ["1", "true", "yes"].includes(
+                new URL(request.url).searchParams
+                  .get("includeViewsBaseline")
+                  ?.trim()
+                  .toLowerCase() ?? "",
+              ),
+          }
+        : undefined,
+    ),
     privateQuery(path),
   );
 }

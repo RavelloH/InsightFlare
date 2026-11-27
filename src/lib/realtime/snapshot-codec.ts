@@ -67,6 +67,7 @@ export function encodeCompactRealtimeSnapshot(
   fromMs: number,
   toMs: number,
   byteLimit = WS_SNAPSHOT_BYTES_LIMIT,
+  pendingOlderVisitsComplete?: boolean,
 ): string {
   const encoder = new TextEncoder();
   const eventParts: string[] = [];
@@ -113,7 +114,15 @@ export function encodeCompactRealtimeSnapshot(
   };
   const eventsComplete = append(events, eventParts, WS_SNAPSHOT_EVENT_LIMIT);
   const visitsComplete = append(visits, visitParts, WS_SNAPSHOT_VISIT_LIMIT);
-  const coverage = { fromMs, toMs, eventsComplete, visitsComplete };
+  const coverage = {
+    fromMs,
+    toMs,
+    eventsComplete,
+    visitsComplete,
+    ...(pendingOlderVisitsComplete === undefined
+      ? {}
+      : { pendingOlderVisitsComplete }),
+  };
   const envelope = JSON.stringify({
     type: "snapshot",
     data: { encoding: COMPACT_SNAPSHOT_PROTOCOL, activeNow, coverage },

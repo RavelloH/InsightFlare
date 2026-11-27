@@ -8,6 +8,7 @@ export function overviewProvider(reader: OverviewReader) {
     const current = await reader.readOverview({
       time: query.time,
       filters,
+      viewsBaselineTailFromMs: query.viewsBaselineTailFromMs,
     });
     const previous = query.previousTime
       ? await reader.readOverview({
@@ -31,6 +32,9 @@ export function overviewProvider(reader: OverviewReader) {
     return {
       value: {
         current: current.value,
+        ...(current.viewsBaseline
+          ? { viewsBaseline: current.viewsBaseline }
+          : {}),
         ...(previous ? { previous: previous.value } : {}),
         ...(detailResult ? { detail: detailResult } : {}),
       },

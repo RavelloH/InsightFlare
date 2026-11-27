@@ -6,6 +6,7 @@ import {
   WS_SNAPSHOT_EVENT_LIMIT,
   WS_SNAPSHOT_VISIT_LIMIT,
 } from "@/lib/realtime/snapshot-codec";
+import { REALTIME_BASELINE_SNAPSHOT_OVERLAP_MS } from "@/lib/realtime/types";
 
 import {
   ACTIVE_NOW_WINDOW_MS,
@@ -451,81 +452,141 @@ export function readRecentRealtimeEvents(
   );
   return rows.map((row) => toRealtimePayload(row));
 }
+const ACTIVE_REALTIME_VISIT_COLUMNS = `
+  v.visit_id AS visitId,
+  v.status,
+  v.site_id AS siteId,
+  v.visitor_id AS visitorId,
+  v.user_id AS userId,
+  v.user_name AS userName,
+  v.session_id AS sessionId,
+  v.started_at AS startedAt,
+  v.last_activity_at AS lastActivityAt,
+  v.pathname,
+  v.query_string AS queryString,
+  v.hash_fragment AS hashFragment,
+  v.hostname,
+  v.title,
+  v.referrer_url AS referrerUrl,
+  v.referrer_host AS referrerHost,
+  v.utm_source AS utmSource,
+  v.utm_medium AS utmMedium,
+  v.utm_campaign AS utmCampaign,
+  v.utm_term AS utmTerm,
+  v.utm_content AS utmContent,
+  v.is_eu AS isEU,
+  v.country,
+  v.region,
+  v.region_code AS regionCode,
+  v.city,
+  v.continent,
+  v.latitude,
+  v.longitude,
+  v.postal_code AS postalCode,
+  v.metro_code AS metroCode,
+  v.timezone,
+  v.as_organization AS asOrganization,
+  v.ua_raw AS uaRaw,
+  v.browser,
+  v.browser_version AS browserVersion,
+  v.os,
+  v.os_version AS osVersion,
+  v.device_type AS deviceType,
+  v.screen_width AS screenWidth,
+  v.screen_height AS screenHeight,
+  v.language,
+  v.hidden_at AS hiddenAt,
+  v.ended_at AS endedAt,
+  v.finalized_at AS finalizedAt,
+  v.duration_ms AS durationMs,
+  v.duration_source AS durationSource,
+  v.exit_reason AS exitReason,
+  v.perf_ttfb_ms AS perfTtfbMs,
+  v.perf_fcp_ms AS perfFcpMs,
+  v.perf_lcp_ms AS perfLcpMs,
+  v.perf_cls AS perfCls,
+  v.perf_inp_ms AS perfInpMs
+`;
+
+type ActiveRealtimeVisitRow = VisitRow & {
+  lastActivityAt: number;
+  visitId: string | null;
+};
+
 export function readActiveRealtimeVisits(
   context: Pick<SqlReader, "sqlAll">,
   cutoffMs: number,
   limit?: number,
 ): Array<Record<string, unknown>> {
-  const rows = context.sqlAll<
-    VisitRow & {
-      lastActivityAt: number;
-    }
-  >(
+  const rows = context.sqlAll<ActiveRealtimeVisitRow>(
     `
-      SELECT
-        visit_id AS visitId,
-        status,
-        site_id AS siteId,
-        visitor_id AS visitorId,
-        user_id AS userId,
-        user_name AS userName,
-        session_id AS sessionId,
-        started_at AS startedAt,
-        last_activity_at AS lastActivityAt,
-        pathname,
-        query_string AS queryString,
-        hash_fragment AS hashFragment,
-        hostname,
-        title,
-        referrer_url AS referrerUrl,
-        referrer_host AS referrerHost,
-        utm_source AS utmSource,
-        utm_medium AS utmMedium,
-        utm_campaign AS utmCampaign,
-        utm_term AS utmTerm,
-        utm_content AS utmContent,
-        is_eu AS isEU,
-        country,
-        region,
-        region_code AS regionCode,
-        city,
-        continent,
-        latitude,
-        longitude,
-        postal_code AS postalCode,
-        metro_code AS metroCode,
-        timezone,
-        as_organization AS asOrganization,
-        ua_raw AS uaRaw,
-        browser,
-        browser_version AS browserVersion,
-        os,
-        os_version AS osVersion,
-        device_type AS deviceType,
-        screen_width AS screenWidth,
-        screen_height AS screenHeight,
-        language,
-        hidden_at AS hiddenAt,
-        ended_at AS endedAt,
-        finalized_at AS finalizedAt,
-        duration_ms AS durationMs,
-        duration_source AS durationSource,
-        exit_reason AS exitReason,
-        perf_ttfb_ms AS perfTtfbMs,
-        perf_fcp_ms AS perfFcpMs,
-        perf_lcp_ms AS perfLcpMs,
-        perf_cls AS perfCls,
-        perf_inp_ms AS perfInpMs
-      FROM buffered_visits
-      WHERE status = 'open'
-        AND last_activity_at >= ?
-      ORDER BY last_activity_at DESC, started_at DESC${typeof limit === "number" ? " LIMIT ?" : ""}
+      SELECT ${ACTIVE_REALTIME_VISIT_COLUMNS}
+      FROM buffered_visits v
+      WHERE v.status = 'open'
+        AND v.last_activity_at >= ?
+      ORDER BY v.last_activity_at DESC, v.started_at DESC${typeof limit === "number" ? " LIMIT ?" : ""}
     `,
     cutoffMs,
     ...(typeof limit === "number" ? [limit] : []),
   );
-
   return rows.map((row) => toRealtimeVisitPayload(row));
+}
+
+/**
+ * Snapshot-only completeness probe. It reuses the existing active-visits
+ * statement and the existing dirty/flush index; no ingest writes, indexes,
+ * alarms or persisted analysis state are added. The cutoff must cover the
+ * historical prefix. Probe at most 1001 dirty candidates; exhaustion is
+ * unknown, not evidence of a clean historical prefix.
+ */
+export function readActiveRealtimeVisitsWithCoverage(
+  context: Pick<SqlReader, "sqlAll">,
+  cutoffMs: number,
+  pendingBeforeMs: number,
+  limit?: number,
+): {
+  visits: Array<Record<string, unknown>>;
+  pendingOlderVisitsComplete: boolean;
+} {
+  const rows = context.sqlAll<
+    ActiveRealtimeVisitRow & { pendingOlderVisitsComplete: number | boolean }
+  >(
+    `
+      WITH pending_older AS (
+        SELECT CASE WHEN COUNT(*) <= 1000
+                     AND (MIN(started_at) IS NULL OR MIN(started_at) >= ?)
+               THEN 1 ELSE 0 END AS pendingOlderVisitsComplete
+        FROM (
+          SELECT started_at
+          FROM buffered_visits INDEXED BY idx_buffered_visits_dirty_flush_due
+          WHERE dirty = 1
+          LIMIT 1001
+        )
+      )
+      SELECT
+        pending_older.pendingOlderVisitsComplete AS pendingOlderVisitsComplete,
+        ${ACTIVE_REALTIME_VISIT_COLUMNS}
+      FROM pending_older
+      LEFT JOIN buffered_visits v
+        ON v.status = 'open'
+       AND v.last_activity_at >= ?
+      ORDER BY v.last_activity_at DESC, v.started_at DESC${typeof limit === "number" ? " LIMIT ?" : ""}
+    `,
+    pendingBeforeMs,
+    cutoffMs,
+    ...(typeof limit === "number" ? [limit] : []),
+  );
+  const pendingOlderVisitsComplete =
+    rows[0]?.pendingOlderVisitsComplete === 1 ||
+    rows[0]?.pendingOlderVisitsComplete === true;
+  return {
+    visits: rows
+      .filter(
+        (row) => typeof row.visitId === "string" && row.visitId.length > 0,
+      )
+      .map((row) => toRealtimeVisitPayload(row)),
+    pendingOlderVisitsComplete,
+  };
 }
 // Output budgets, not SQLite scan limits. The existing query plans may
 // still scan more rows. Do not add an ingest-side index for this purpose.
@@ -599,16 +660,35 @@ export async function pushInitialRealtimeSnapshot(
       bounded ? WS_SNAPSHOT_EVENT_LIMIT + 1 : undefined,
       protocol === COMPACT_SNAPSHOT_PROTOCOL,
     );
-    const visits = readActiveRealtimeVisits(
-      context,
-      now - ACTIVE_NOW_WINDOW_MS,
-      bounded ? WS_SNAPSHOT_VISIT_LIMIT + 1 : undefined,
-    );
+    const activeVisitSnapshot =
+      protocol === COMPACT_SNAPSHOT_PROTOCOL
+        ? readActiveRealtimeVisitsWithCoverage(
+            context,
+            now - ACTIVE_NOW_WINDOW_MS,
+            fromMs + REALTIME_BASELINE_SNAPSHOT_OVERLAP_MS,
+            WS_SNAPSHOT_VISIT_LIMIT + 1,
+          )
+        : undefined;
+    const visits =
+      activeVisitSnapshot?.visits ??
+      readActiveRealtimeVisits(
+        context,
+        now - ACTIVE_NOW_WINDOW_MS,
+        bounded ? WS_SNAPSHOT_VISIT_LIMIT + 1 : undefined,
+      );
     const activeNow = countActiveRealtimeVisitors(visits);
 
     socket.send(
       protocol === COMPACT_SNAPSHOT_PROTOCOL
-        ? encodeCompactRealtimeSnapshot(events, visits, activeNow, fromMs, now)
+        ? encodeCompactRealtimeSnapshot(
+            events,
+            visits,
+            activeNow,
+            fromMs,
+            now,
+            WS_SNAPSHOT_BYTES_LIMIT,
+            activeVisitSnapshot?.pendingOlderVisitsComplete ?? false,
+          )
         : bounded
           ? encodeInitialRealtimeSnapshot(
               events,

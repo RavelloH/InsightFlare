@@ -35,11 +35,21 @@ function cacheIdentity(
 
   return undefined;
 }
+export interface DashboardCacheMiddlewareOptions extends DashboardCacheOptions {
+  /** Skip Cache API for an explicitly requested time-sensitive response. */
+  bypass?: (request: Request) => boolean;
+}
 export function dashboardCacheMiddleware(
-  options?: DashboardCacheOptions,
+  options?: DashboardCacheMiddlewareOptions,
 ): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
+    if (options?.bypass?.(c.req.raw)) {
+      await next();
+      return c.res;
+    }
     const identity = cacheIdentity(c);
+    const cacheOptions = { ...options };
+    delete cacheOptions.bypass;
     const response = await withDashboardCache(
       executionContext(c),
       requestUrl(c),
@@ -47,7 +57,9 @@ export function dashboardCacheMiddleware(
         await next();
         return c.res;
       },
-      identity ? { ...options, identity, request: c.req.raw } : options,
+      identity
+        ? { ...cacheOptions, identity, request: c.req.raw }
+        : cacheOptions,
     );
     c.res = response;
     return response;

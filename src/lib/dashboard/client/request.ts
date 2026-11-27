@@ -354,6 +354,7 @@ export async function fetchPrivateJson<T>(
     const res = await fetch(url, {
       method: "GET",
       credentials: publicSlug ? "omit" : "include",
+      cache: options?.cache,
       signal: options?.signal,
     });
     if (!res.ok) {

@@ -61,6 +61,9 @@ export function OverviewMetricsSection({
   });
   const loading = isPending || isFetching;
   const overview = metricsData?.overview ?? emptyOverviewData();
+  // Observed identities do not yet prove complete historical coverage.
+  // Keep the SQL snapshot and all derived metrics on the same generation.
+  const currentViews = overview.data.views;
   const previousOverview = metricsData?.previousOverview ?? emptyOverviewData();
   const detailSeries = metricsData?.trendData.data ?? EMPTY_TREND_POINTS;
   const comparisonOverview = metricsData?.comparisonOverview;
@@ -76,9 +79,7 @@ export function OverviewMetricsSection({
   );
   const previous = previousOverview.data;
   const currentPagesPerSession =
-    overview.data.sessions > 0
-      ? overview.data.views / overview.data.sessions
-      : 0;
+    overview.data.sessions > 0 ? currentViews / overview.data.sessions : 0;
   const previousPagesPerSession =
     previous.sessions > 0 ? previous.views / previous.sessions : 0;
 
@@ -127,8 +128,8 @@ export function OverviewMetricsSection({
     return [
       {
         key: "views",
-        value: numberFormat(locale, overview.data.views),
-        delta: toDeltaPercent(overview.data.views, reference.views),
+        value: numberFormat(locale, currentViews),
+        delta: toDeltaPercent(currentViews, reference.views),
         trend: metricSeries.views,
         comparisonTrend: comparisonTrend("views"),
         formatTrendValue: formatCount,
@@ -189,7 +190,7 @@ export function OverviewMetricsSection({
     overview.data.bounceRate,
     overview.data.sessions,
     overview.data.visitors,
-    overview.data.views,
+    currentViews,
     pagesPerSessionFormatter,
     reference.avgDurationMs,
     reference.bounceRate,

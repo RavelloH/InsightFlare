@@ -144,4 +144,10 @@ describe("compact realtime snapshot", () => {
     ]);
     expect(decodeSnapshotBlocks([], 0)).toEqual([]);
   });
+  it("preserves the optional dirty-history completeness marker", () => {
+    const payload = JSON.parse(
+      encodeCompactRealtimeSnapshot([], [], 0, 1, 2, undefined, true),
+    );
+    expect(payload.data.coverage.pendingOlderVisitsComplete).toBe(true);
+  });
 });

@@ -9,6 +9,10 @@ import type {
 export type RealtimeConnectionState =
   "connecting" | "connected" | "disconnected" | "failed";
 
+export const REALTIME_BASELINE_TAIL_MAX_MS = 32 * 60_000;
+export const REALTIME_BASELINE_SNAPSHOT_MAX_AGE_MS = 30_000;
+export const REALTIME_BASELINE_SNAPSHOT_OVERLAP_MS = 60_000;
+
 export type RealtimeEventKind = RealtimeEntityEventKind;
 export type RealtimeEvent = RealtimeEntityEvent;
 export type RealtimeVisit = RealtimeEntityVisit;
@@ -55,6 +59,8 @@ export interface RealtimeSnapshotCoverage {
   /** Client rolling-window readiness, not a durable-data watermark. */
   presenceWindowComplete?: boolean;
   recentWindowComplete?: boolean;
+  /** True only when the DO had no unflushed visit older than the safe baseline tail boundary. */
+  pendingOlderVisitsComplete?: boolean;
 }
 
 export type RealtimeSnapshot = Omit<RealtimeEntitySnapshotData, "activeNow"> & {

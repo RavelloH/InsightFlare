@@ -5,6 +5,7 @@ import type {
   RealtimeViewsBaseline,
   RealtimeViewsTrendBucket,
 } from "@/lib/realtime/types";
+import { REALTIME_BASELINE_TAIL_MAX_MS } from "@/lib/realtime/types";
 
 type ObservedPageview = Pick<
   RealtimeEvent,
@@ -37,7 +38,8 @@ export function mergeObservedOverviewViews(
     ].every(Number.isSafeInteger) ||
     baseline.tailFromMs < baseline.fromMs ||
     baseline.tailFromMs >= baseline.endExclusiveMs ||
-    baseline.endExclusiveMs - baseline.tailFromMs > 30 * 60_000 ||
+    baseline.endExclusiveMs - baseline.tailFromMs >
+      REALTIME_BASELINE_TAIL_MAX_MS ||
     scope.endExclusiveMs < baseline.endExclusiveMs ||
     !Number.isSafeInteger(baseline.historicalViews) ||
     baseline.historicalViews < 0 ||
@@ -336,7 +338,7 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     fixed.fromMs < 0 ||
     fixed.tailFromMs < fixed.fromMs ||
     endExclusiveMs <= fixed.tailFromMs ||
-    endExclusiveMs - fixed.tailFromMs > 30 * 60_000
+    endExclusiveMs - fixed.tailFromMs > REALTIME_BASELINE_TAIL_MAX_MS
   )
     invalidate("scope");
 

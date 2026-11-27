@@ -1,3 +1,5 @@
+import type { RealtimeViewsBaseline } from "@/lib/realtime/types";
+
 import type { PaginatedCollection } from "./pagination";
 
 export interface OverviewMetrics {
@@ -40,6 +42,7 @@ export interface OverviewDetailData {
 export interface OverviewData {
   ok: boolean;
   data: OverviewMetrics;
+  viewsBaseline?: RealtimeViewsBaseline;
   previousData?: OverviewMetrics;
   changeRates?: OverviewChangeRates;
   detail?: OverviewDetailData;

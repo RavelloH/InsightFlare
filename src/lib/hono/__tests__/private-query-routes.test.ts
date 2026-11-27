@@ -144,6 +144,27 @@ describe("Hono private query routes", () => {
     expect(dispatchQueryRoute).not.toHaveBeenCalled();
   });
 
+  it("bypasses response caching for the explicit time-sensitive views baseline opt-in", async () => {
+    const app = createApp();
+    vi.mocked(executePrivateQuery).mockResolvedValueOnce(
+      Response.json(
+        { ok: true, viewsBaseline: { version: 1 } },
+        { headers: { "cache-control": "private, no-store" } },
+      ),
+    );
+    const response = await app.fetch(
+      request("/api/private/overview?siteId=site-1&includeViewsBaseline=1"),
+      env as never,
+      ctx,
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(withDashboardCache).not.toHaveBeenCalled();
+    expect(executePrivateQuery).toHaveBeenCalledWith(
+      expect.objectContaining({ pathname: "overview", siteId: "site-1" }),
+    );
+  });
+
   it("does not enter the cache generator when private site resolution fails", async () => {
     vi.mocked(resolvePrivateSiteForSession).mockResolvedValueOnce(
       new Response("denied", { status: 404 }),

@@ -386,7 +386,7 @@ describe("queryOverviewAndTrendForSitesFromHourlyRollupsPartial", () => {
 
   it("declines unsupported tails without adding a read or changing ordinary aggregation", async () => {
     for (const tail of [
-      baselineTail - 1,
+      baselineTail - 2 * 60_000 - 1,
       baselineWindow.startMs,
       baselineWindow.endExclusiveMs,
       NaN,

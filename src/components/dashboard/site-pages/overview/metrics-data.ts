@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { type MetricAreaPoint } from "@insightflare/product-ui/charts";
 import {
   keepPreviousData,
@@ -6,6 +6,7 @@ import {
   useQuery,
 } from "@tanstack/react-query";
 
+import { useRealtimeChannelSelector } from "@/hooks/use-realtime-channel";
 import { fetchOverview, fetchTrend } from "@/lib/dashboard/client/data/index";
 import { useLiveSearchParams } from "@/lib/dashboard/client/history";
 import {
@@ -17,6 +18,17 @@ import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { OverviewData, TrendData } from "@/lib/dashboard-api/client/edge";
 import { type FilterDocument } from "@/lib/filter-contract/index";
 import type { AppMessages } from "@/lib/i18n/messages";
+import { beginObservedOverviewViews } from "@/lib/realtime/client";
+import {
+  type ObservedViewsResult,
+  selectRealtimeCoverage,
+} from "@/lib/realtime/coverage";
+import type { RealtimeChannelState } from "@/lib/realtime/types";
+import {
+  REALTIME_BASELINE_SNAPSHOT_MAX_AGE_MS,
+  REALTIME_BASELINE_SNAPSHOT_OVERLAP_MS,
+  REALTIME_BASELINE_TAIL_MAX_MS,
+} from "@/lib/realtime/types";
 
 import {
   emptyOverviewData,
@@ -270,4 +282,164 @@ export function useOverviewSummaryQuery(
   input: Parameters<typeof overviewSummaryQueryOptions>[0],
 ) {
   return useQuery(overviewSummaryQueryOptions(input));
+}
+
+type OverviewRealtimeReadiness = {
+  status: RealtimeChannelState["status"];
+  snapshotReady: boolean;
+  fromMs: number | null;
+  toMs: number | null;
+  pendingOlderVisitsComplete: boolean;
+};
+
+function selectOverviewRealtimeReadiness(
+  state: RealtimeChannelState,
+): OverviewRealtimeReadiness {
+  const coverage = selectRealtimeCoverage(state);
+  return {
+    status: state.status,
+    snapshotReady: Boolean(state.snapshotCoverage && coverage.snapshotReady),
+    fromMs: state.snapshotCoverage?.fromMs ?? null,
+    toMs: state.snapshotCoverage?.toMs ?? null,
+    pendingOlderVisitsComplete:
+      state.snapshotCoverage?.pendingOlderVisitsComplete === true,
+  };
+}
+
+function equalOverviewRealtimeReadiness(
+  left: OverviewRealtimeReadiness,
+  right: OverviewRealtimeReadiness,
+): boolean {
+  return (
+    left.status === right.status &&
+    left.snapshotReady === right.snapshotReady &&
+    left.fromMs === right.fromMs &&
+    left.toMs === right.toMs &&
+    left.pendingOlderVisitsComplete === right.pendingOlderVisitsComplete
+  );
+}
+
+/**
+ * Initializes one exact view-count generation after the existing DO snapshot
+ * is ready. The listener is attached before the D1 baseline request, so all
+ * events during that request are retained and merged without another socket.
+ */
+export function useOverviewRealtimeViews(
+  siteId: string,
+  timeWindow: TimeWindow,
+  filters: FilterDocument,
+  comparisonQuery: DashboardComparisonQuery | null,
+  enabled = true,
+): ObservedViewsResult | null {
+  const filtersKey = useMemo(() => filterQueryKey(filters), [filters]);
+  const stableFilters = useMemo(() => filters, [filtersKey]);
+  const now = Date.now();
+  const eligible =
+    enabled &&
+    Boolean(siteId) &&
+    !siteId.startsWith("public:") &&
+    !comparisonQuery &&
+    filters.root === null &&
+    timeWindow.preset !== "custom" &&
+    timeWindow.to >= now - 60_000 &&
+    timeWindow.to <= now + 60_000;
+  const readiness = useRealtimeChannelSelector(
+    siteId,
+    selectOverviewRealtimeReadiness,
+    equalOverviewRealtimeReadiness,
+    { enabled: eligible },
+  );
+  const [result, setResult] = useState<ObservedViewsResult | null>(null);
+
+  useEffect(() => {
+    setResult(null);
+    if (
+      !eligible ||
+      readiness.status !== "connected" ||
+      !readiness.snapshotReady ||
+      readiness.fromMs === null ||
+      readiness.toMs === null
+    )
+      return;
+
+    const tailFromMs =
+      timeWindow.from >= readiness.fromMs
+        ? timeWindow.from
+        : readiness.fromMs + REALTIME_BASELINE_SNAPSHOT_OVERLAP_MS;
+    if (
+      tailFromMs >= timeWindow.to ||
+      timeWindow.to - tailFromMs > REALTIME_BASELINE_TAIL_MAX_MS
+    )
+      return;
+    const historicalPrefix = timeWindow.from < tailFromMs;
+    if (
+      historicalPrefix &&
+      (!readiness.pendingOlderVisitsComplete ||
+        Date.now() - readiness.toMs > REALTIME_BASELINE_SNAPSHOT_MAX_AGE_MS)
+    )
+      return;
+
+    const controller = new AbortController();
+    let active = true;
+    const session = beginObservedOverviewViews(
+      {
+        siteId,
+        fromMs: timeWindow.from,
+        tailFromMs,
+        endExclusiveMs: timeWindow.to,
+      },
+      (next) => {
+        if (active) setResult(next);
+      },
+    );
+    setResult(session.read());
+    if (session.read().phase === "invalid") {
+      session.dispose();
+      return () => {
+        active = false;
+        controller.abort();
+      };
+    }
+
+    void fetchOverview(siteId, timeWindow, stableFilters, {
+      includeViewsBaseline: true,
+      viewsBaselineTailFromMs: tailFromMs,
+      signal: controller.signal,
+    })
+      .then((overview) => {
+        if (!active) return;
+        if (!overview.ok || !overview.viewsBaseline) {
+          session.invalidate("baseline");
+          return;
+        }
+        session.installBaseline(overview.viewsBaseline);
+      })
+      .catch(() => {
+        if (active) session.invalidate("baseline");
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+      session.dispose();
+      setResult(null);
+    };
+  }, [
+    eligible,
+    filtersKey,
+    stableFilters,
+    readiness.fromMs,
+    readiness.pendingOlderVisitsComplete,
+    readiness.snapshotReady,
+    readiness.status,
+    readiness.toMs,
+    siteId,
+    timeWindow.from,
+    timeWindow.interval,
+    timeWindow.preset,
+    timeWindow.timeZone,
+    timeWindow.to,
+  ]);
+
+  return result;
 }

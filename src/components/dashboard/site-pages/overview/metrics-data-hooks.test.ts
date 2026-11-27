@@ -7,11 +7,27 @@ const mocks = vi.hoisted(() => ({
   searchParams: vi.fn(),
   fetchOverview: vi.fn(),
   fetchTrend: vi.fn(),
+  useRealtimeChannelSelector: vi.fn(),
+  beginObservedOverviewViews: vi.fn(),
+  realtimeState: null as unknown,
+  selectorOptions: null as unknown,
+  cleanup: null as (() => void) | null,
+  stateUpdates: [] as unknown[],
 }));
 
 vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<typeof ReactModule>();
-  return { ...actual, useMemo: (factory: () => unknown) => factory() };
+  return {
+    ...actual,
+    useMemo: (factory: () => unknown) => factory(),
+    useEffect: (effect: () => undefined | (() => void)) => {
+      mocks.cleanup = effect() ?? null;
+    },
+    useState: (initial: unknown) => [
+      initial,
+      (value: unknown) => mocks.stateUpdates.push(value),
+    ],
+  };
 });
 vi.mock("@tanstack/react-query", async (importOriginal) => {
   const actual = await importOriginal<typeof ReactQueryModule>();
@@ -28,12 +44,27 @@ vi.mock("@/lib/dashboard/client/data/index", () => ({
 vi.mock("@/lib/dashboard/client/history", () => ({
   useLiveSearchParams: mocks.searchParams,
 }));
+vi.mock("@/hooks/use-realtime-channel", () => ({
+  useRealtimeChannelSelector: (
+    _siteId: string,
+    selector: (state: unknown) => unknown,
+    _equal: unknown,
+    options: unknown,
+  ) => {
+    mocks.selectorOptions = options;
+    return selector(mocks.realtimeState);
+  },
+}));
+vi.mock("@/lib/realtime/client", () => ({
+  beginObservedOverviewViews: mocks.beginObservedOverviewViews,
+}));
 
 import { EMPTY_DASHBOARD_FILTER_DOCUMENT } from "@/lib/dashboard/filter-state";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 
 import {
   useOverviewComparisonQuery,
+  useOverviewRealtimeViews,
   useOverviewSummaryQuery,
 } from "./metrics-data";
 
@@ -73,9 +104,142 @@ beforeEach(() => {
   mocks.searchParams.mockReset();
   mocks.fetchOverview.mockReset();
   mocks.fetchTrend.mockReset();
+  mocks.useRealtimeChannelSelector.mockReset();
+  mocks.beginObservedOverviewViews.mockReset();
+  mocks.realtimeState = null;
+  mocks.selectorOptions = null;
+  mocks.cleanup = null;
+  mocks.stateUpdates = [];
 });
 
 describe("overview query hooks", () => {
+  it("starts observing before the private D1 baseline request and disposes its generation", async () => {
+    const now = Date.now();
+    const window = {
+      preset: "30d" as const,
+      from: now - 86400000,
+      to: now + 30000,
+      interval: "day" as const,
+      timeZone: "UTC",
+    };
+    mocks.realtimeState = {
+      status: "connected",
+      hasConnected: true,
+      activeNow: 0,
+      visitorsLast30m: 0,
+      viewsLast30m: 0,
+      snapshotActiveNow: 0,
+      events: [],
+      points: [],
+      visits: [],
+      snapshotCoverage: {
+        fromMs: now - 1800000,
+        toMs: now,
+        eventsComplete: true,
+        visitsComplete: true,
+        pendingOlderVisitsComplete: true,
+      },
+    };
+    const baseline = {
+      version: 1 as const,
+      siteId: "site-1",
+      fromMs: window.from,
+      tailFromMs: now - 1740000,
+      endExclusiveMs: window.to,
+      capturedAtMs: now,
+      historicalViews: 100,
+      persistedTail: [] as const,
+    };
+    let onChange: ((value: unknown) => void) | undefined;
+    const installBaseline = vi.fn((_value: unknown) => {
+      onChange?.({
+        phase: "observed",
+        views: 101,
+        additionalViews: 1,
+        endExclusiveMs: window.to,
+      });
+      return true;
+    });
+    const session = {
+      read: () => ({ phase: "collecting" as const }),
+      installBaseline,
+      invalidate: vi.fn(),
+      advanceEnd: vi.fn(),
+      dispose: vi.fn(),
+    };
+    mocks.beginObservedOverviewViews.mockImplementation((scope, onUpdate) => {
+      expect(scope).toEqual({
+        siteId: "site-1",
+        fromMs: window.from,
+        tailFromMs: now - 1740000,
+        endExclusiveMs: window.to,
+      });
+      onChange = onUpdate;
+      return session;
+    });
+    mocks.fetchOverview.mockResolvedValue({
+      ok: true,
+      viewsBaseline: baseline,
+    });
+    const result = useOverviewRealtimeViews("site-1", window, filters, null);
+    expect(result).toBeNull();
+    expect(mocks.selectorOptions).toEqual({ enabled: true });
+    expect(mocks.beginObservedOverviewViews).toHaveBeenCalledTimes(1);
+    expect(mocks.fetchOverview).toHaveBeenCalledWith(
+      "site-1",
+      window,
+      filters,
+      expect.objectContaining({
+        includeViewsBaseline: true,
+        viewsBaselineTailFromMs: now - 1740000,
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(installBaseline).toHaveBeenCalledWith(baseline);
+    expect(mocks.stateUpdates).toContainEqual({
+      phase: "observed",
+      views: 101,
+      additionalViews: 1,
+      endExclusiveMs: window.to,
+    });
+    mocks.cleanup?.();
+    expect(session.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not request a long-window baseline when DO reports dirty older visits", () => {
+    const now = Date.now();
+    const window = {
+      preset: "30d" as const,
+      from: now - 86400000,
+      to: now + 30000,
+      interval: "day" as const,
+      timeZone: "UTC",
+    };
+    mocks.realtimeState = {
+      status: "connected",
+      hasConnected: true,
+      activeNow: 0,
+      visitorsLast30m: 0,
+      viewsLast30m: 0,
+      snapshotActiveNow: 0,
+      events: [],
+      points: [],
+      visits: [],
+      snapshotCoverage: {
+        fromMs: now - 1800000,
+        toMs: now,
+        eventsComplete: true,
+        visitsComplete: true,
+        pendingOlderVisitsComplete: false,
+      },
+    };
+    useOverviewRealtimeViews("site-1", window, filters, null);
+    expect(mocks.beginObservedOverviewViews).not.toHaveBeenCalled();
+    expect(mocks.fetchOverview).not.toHaveBeenCalled();
+  });
+
   it("resolves comparison state from live search params and respects disabled queries", () => {
     const comparableWindow = { ...timeWindow, from: 1_000, to: 2_000 };
     mocks.searchParams.mockReturnValue(new URLSearchParams("compare=previous"));

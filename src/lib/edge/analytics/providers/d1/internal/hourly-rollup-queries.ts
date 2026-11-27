@@ -9,6 +9,7 @@ import type {
   RealtimeViewsBaseline,
   RealtimeViewsTrendBucket,
 } from "@/lib/realtime/types";
+import { REALTIME_BASELINE_TAIL_MAX_MS } from "@/lib/realtime/types";
 
 import { buildTimeBuckets, timeBucketTimestamp } from "./core-time";
 import type {
@@ -617,6 +618,7 @@ async function queryDetailVisitsForSites(
   window: QueryWindow,
   diagnostics?: D1ReadDiagnostics,
   tailFromMs?: number,
+  ordered = true,
 ): Promise<DetailVisitRow[]> {
   if (siteIds.length === 0 || window.endExclusiveMs <= window.startMs) {
     return [];
@@ -638,7 +640,7 @@ async function queryDetailVisitsForSites(
       FROM visits
       WHERE site_pk IN ${sitePksFromSiteIdsSql(chunk.length)}
         AND started_at >= ? AND started_at < ?
-      ORDER BY started_at ASC
+      ${ordered ? "ORDER BY started_at ASC" : ""}
     `,
           bindings: [
             ...(tailFromMs === undefined ? [] : [tailFromMs]),
@@ -650,8 +652,9 @@ async function queryDetailVisitsForSites(
         }),
     );
     recordD1RowsRead(diagnostics, result);
-    visits.push(...result.results);
+    for (const row of result.results) visits.push(row);
   }
+  if (!ordered) return visits;
   return visits.sort(
     (left, right) =>
       left.startedAt - right.startedAt ||
@@ -713,17 +716,18 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
   env: Env,
   siteIds: string[],
   window: QueryWindow,
-  interval: Interval,
+  interval: Interval | null,
   diagnostics?: D1ReadDiagnostics,
   options?: { viewsBaselineTailFromMs: number; includeViewsTrend?: boolean },
 ): Promise<HourlyRollupOverviewAndTrend> {
   const overview = new Map<string, OverviewAggregateRow>();
   if (siteIds.length === 0) return { overview, trend: new Map() };
 
-  const buckets = buildTimeBuckets(window, interval);
-  const trend = canUseHourlyRollupsForTrend(buckets)
-    ? new Map<string, SiteTrendRow[]>()
-    : null;
+  const buckets = interval ? buildTimeBuckets(window, interval) : [];
+  const trend =
+    interval && canUseHourlyRollupsForTrend(buckets)
+      ? new Map<string, SiteTrendRow[]>()
+      : null;
   const states = await queryAggregationStates(env, siteIds, diagnostics);
   let viewsBaseline: RealtimeViewsBaseline | undefined;
   const requestedTail = options?.viewsBaselineTailFromMs;
@@ -743,7 +747,7 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
       requestedTail >= group.split.suffix.startMs &&
       requestedTail >= window.startMs &&
       requestedTail < window.endExclusiveMs &&
-      window.endExclusiveMs - requestedTail <= 30 * 60_000
+      window.endExclusiveMs - requestedTail <= REALTIME_BASELINE_TAIL_MAX_MS
         ? requestedTail
         : undefined;
     const persistedTail: Array<[string, number]> = [];
@@ -793,6 +797,7 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
         detailWindow,
         diagnostics,
         captureTail,
+        interval !== null,
       )) {
         if (captureTail !== undefined && tailIds && !invalidTail) {
           if (
@@ -859,6 +864,7 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
           viewsBaseline = candidate;
           if (
             options?.includeViewsTrend &&
+            interval !== null &&
             trendRows &&
             buckets.length > 0 &&
             buckets.length <= 2000 &&

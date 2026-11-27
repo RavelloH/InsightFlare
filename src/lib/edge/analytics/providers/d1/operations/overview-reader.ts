@@ -46,6 +46,9 @@ export function createOverviewReader(
         },
         input.filters,
         diagnostics,
+        input.viewsBaselineTailFromMs === undefined
+          ? undefined
+          : { viewsBaselineTailFromMs: input.viewsBaselineTailFromMs },
       );
       return {
         value: {
@@ -58,6 +61,9 @@ export function createOverviewReader(
         },
         source: sourceFromDiagnostic(result),
         approximateVisitors: Boolean(result.approximateVisitors),
+        ...(result.viewsBaseline
+          ? { viewsBaseline: result.viewsBaseline }
+          : {}),
       };
     },
     async readTrend(input: TrendReaderInput): Promise<TrendReaderResult> {

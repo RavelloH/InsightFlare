@@ -4,7 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AnalyticsEnginePoint } from "@/lib/edge/analytics-engine/schema";
 import { IngestDurableObject } from "@/lib/edge/ingest/durable-object";
-import { readRecentRealtimeEvents } from "@/lib/edge/ingest/realtime";
+import {
+  readActiveRealtimeVisits,
+  readActiveRealtimeVisitsWithCoverage,
+  readRecentRealtimeEvents,
+} from "@/lib/edge/ingest/realtime";
 import type {
   Env,
   IngestEnvelopePayload,
@@ -2693,6 +2697,84 @@ describe("IngestDurableObject", () => {
       expect(narrow).toEqual(legacy.slice(0, limit));
       expect(queries.at(-1)).toContain("WITH candidates AS MATERIALIZED");
     }
+  });
+
+  it("probes older dirty visits even with no active rows and preserves active projection", () => {
+    const ctx = createTestDo();
+    const queries: string[] = [];
+    const context = {
+      sqlAll: <T>(query: string, ...bindings: SqlBinding[]) => {
+        queries.push(query);
+        return localRows(ctx.sql, query, ...bindings) as T[];
+      },
+    };
+    const from = NOW - 1800000,
+      active = NOW - 300000;
+    const capture = () =>
+      readActiveRealtimeVisitsWithCoverage(context, active, from, 1001);
+    expect(capture()).toEqual({ visits: [], pendingOlderVisitsComplete: true });
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "old-dirty",
+      started_at: from - 1,
+      last_activity_at: from - 1,
+      dirty: 1,
+      status: "complete",
+      ended_at: from - 1,
+      finalized_at: from - 1,
+    });
+    expect(capture()).toEqual({
+      visits: [],
+      pendingOlderVisitsComplete: false,
+    });
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "old-clean",
+      started_at: from - 2,
+      last_activity_at: from - 2,
+      dirty: 0,
+      status: "complete",
+      ended_at: from - 2,
+      finalized_at: from - 2,
+    });
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "active",
+      started_at: NOW - 1000,
+      last_activity_at: NOW - 1000,
+      dirty: 1,
+      status: "open",
+    });
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "boundary",
+      started_at: from,
+      last_activity_at: from,
+      dirty: 1,
+      status: "complete",
+      ended_at: from,
+      finalized_at: from,
+    });
+    expect(capture()).toEqual({
+      visits: readActiveRealtimeVisits(context, active, 1001),
+      pendingOlderVisitsComplete: false,
+    });
+    ctx.sql.exec(
+      "UPDATE buffered_visits SET dirty=0 WHERE visit_id=?",
+      "old-dirty",
+    );
+    expect(capture()).toEqual({
+      visits: readActiveRealtimeVisits(context, active, 1001),
+      pendingOlderVisitsComplete: true,
+    });
+    expect(queries.filter((q) => q.includes("pending_older"))).toHaveLength(4);
+    for (let i = 0; i < 1001; i++)
+      insertBufferedVisit(ctx.sql, {
+        visit_id: "busy-" + i,
+        started_at: from + 1,
+        last_activity_at: from + 1,
+        dirty: 1,
+        status: "complete",
+        ended_at: from + 1,
+        finalized_at: from + 1,
+      });
+    expect(capture().pendingOlderVisitsComplete).toBe(false);
   });
 
   it("uses a deterministic compact prefix for timestamp ties and leave priority", () => {

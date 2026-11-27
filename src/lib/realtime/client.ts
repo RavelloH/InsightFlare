@@ -5,6 +5,7 @@ import {
 } from "@/lib/realtime/broadcast-store";
 import {
   createObservedOverviewViews,
+  type ObservedViewsResult,
   type ObservedViewsScope,
 } from "@/lib/realtime/coverage";
 import {
@@ -24,6 +25,11 @@ import type {
   RealtimeViewsBaseline,
   RealtimeVisit,
   RealtimeVisitorPoint,
+} from "@/lib/realtime/types";
+import {
+  REALTIME_BASELINE_SNAPSHOT_MAX_AGE_MS,
+  REALTIME_BASELINE_SNAPSHOT_OVERLAP_MS,
+  REALTIME_BASELINE_TAIL_MAX_MS,
 } from "@/lib/realtime/types";
 const RECORD_WINDOW_MS = 30 * 60 * 1000;
 // A per-channel retained-record guard, not an estimate of total JS heap.
@@ -160,14 +166,24 @@ export function subscribeRealtimeActivity(
  * snapshot plus subsequent batches, including already queued events.
  * It deliberately exposes an observed union, never a live guarantee.
  */
-export function beginObservedOverviewViews(scope: ObservedViewsScope) {
+export function beginObservedOverviewViews(
+  scope: ObservedViewsScope,
+  onChange?: (result: ObservedViewsResult) => void,
+) {
   const reducer = createObservedOverviewViews(scope);
   let unsubscribe = () => {};
-  const stopIfInvalid = () => {
-    if (reducer.read().phase === "invalid") unsubscribe();
+  let previousResult = reducer.read();
+  const notify = () => {
+    const next = reducer.read();
+    if (next !== previousResult) {
+      previousResult = next;
+      onChange?.(next);
+    }
+    if (next.phase === "invalid") unsubscribe();
   };
 
   if (reducer.read().phase !== "invalid") {
+    const channel = channels.get(scope.siteId);
     const snapshot = getRealtimeChannelSnapshot(scope.siteId);
     const coverage = snapshot.snapshotCoverage;
     const retention = snapshot.retentionCoverage;
@@ -180,7 +196,18 @@ export function beginObservedOverviewViews(scope: ObservedViewsScope) {
       !Number.isSafeInteger(coverage.fromMs) ||
       !Number.isSafeInteger(coverage.toMs) ||
       coverage.toMs < coverage.fromMs ||
-      scope.tailFromMs < Math.max(coverage.fromMs, now - RECORD_WINDOW_MS) ||
+      !channel ||
+      scope.tailFromMs < coverage.fromMs ||
+      scope.tailFromMs <= channel.records.latestExpiredAt ||
+      (scope.fromMs < scope.tailFromMs &&
+        (now - coverage.toMs > REALTIME_BASELINE_SNAPSHOT_MAX_AGE_MS ||
+          coverage.pendingOlderVisitsComplete !== true)) ||
+      coverage.toMs > now + REALTIME_BASELINE_SNAPSHOT_MAX_AGE_MS ||
+      scope.endExclusiveMs - scope.tailFromMs > REALTIME_BASELINE_TAIL_MAX_MS ||
+      scope.tailFromMs !==
+        (scope.fromMs >= coverage.fromMs
+          ? scope.fromMs
+          : coverage.fromMs + REALTIME_BASELINE_SNAPSHOT_OVERLAP_MS) ||
       (!coverage.eventsComplete &&
         (coverage.eventPrefixAfterMs === undefined ||
           scope.tailFromMs <= coverage.eventPrefixAfterMs)) ||
@@ -195,35 +222,50 @@ export function beginObservedOverviewViews(scope: ObservedViewsScope) {
         (update) => {
           if (update.type === "gap") reducer.invalidate("gap");
           else reducer.observeBatch(update.events);
-          stopIfInvalid();
+          notify();
         },
         { includePending: true },
       );
+      const observeSnapshotPageview = (event: RealtimeEvent) => {
+        if (
+          event.eventKind === "pageview" &&
+          typeof event.startedAt === "number" &&
+          event.startedAt >= scope.tailFromMs
+        ) {
+          reducer.observeBatch([event]);
+        }
+      };
       if (snapshot.eventCollection) {
-        snapshot.eventCollection.forEach((event) =>
-          reducer.observeBatch([event]),
-        );
+        snapshot.eventCollection.forEach(observeSnapshotPageview);
       } else {
-        reducer.observeBatch(snapshot.events);
+        snapshot.events.forEach(observeSnapshotPageview);
       }
-      stopIfInvalid();
+      notify();
     }
   }
+  notify();
   return {
     read: reducer.read,
     readTrend: reducer.readTrend,
     installBaseline(baseline: RealtimeViewsBaseline) {
       const installed = reducer.installBaseline(baseline);
-      stopIfInvalid();
+      notify();
       return installed;
     },
     advanceEnd(next: number) {
       reducer.advanceEnd(next);
-      stopIfInvalid();
+      notify();
+    },
+    invalidate(
+      reason: "scope" | "baseline" | "fact" | "budget" | "gap" | "disposed",
+    ) {
+      reducer.invalidate(reason);
+      notify();
     },
     dispose() {
       unsubscribe();
       reducer.dispose();
+      notify();
     },
   };
 }
@@ -506,13 +548,17 @@ function applySnapshot(channel: ChannelContext, payload: unknown): void {
   const now = Date.now();
   const snapshotEvents = resolveSnapshotEvents(snapshot);
 
-  const sorted = sortAndPruneEvents(snapshotEvents, now);
+  let latestExpiredAt = -Infinity;
+  const sorted = sortAndPruneEvents(snapshotEvents, now, (at) => {
+    latestExpiredAt = Math.max(latestExpiredAt, at);
+  });
   channel.state.retentionCoverage = undefined;
   const omittedAt = sorted[MAX_RETAINED_REALTIME_EVENTS]?.eventAt;
   channel.records = new RecentEventStore(
     sorted.length > MAX_RETAINED_REALTIME_EVENTS
       ? sorted.slice(0, MAX_RETAINED_REALTIME_EVENTS)
       : sorted,
+    latestExpiredAt,
   );
   if (omittedAt !== undefined) noteRetentionBoundary(channel, omittedAt, now);
   if (channel.visitProjection.consumers > 0)
@@ -1300,6 +1346,7 @@ function upsertRecentVisit(
 function sortAndPruneEvents(
   events: RealtimeEvent[],
   now = Date.now(),
+  onExpired?: (at: number) => void,
 ): RealtimeEvent[] {
   const cutoff = now - RECORD_WINDOW_MS;
   const deduped = new Map<string, RealtimeEvent>();
@@ -1312,6 +1359,7 @@ function sortAndPruneEvents(
       continue;
     }
     if (!Number.isFinite(event.eventAt) || event.eventAt < cutoff) {
+      if (Number.isFinite(event.eventAt)) onExpired?.(event.eventAt);
       changed = true;
       continue;
     }
@@ -1423,7 +1471,17 @@ class RecentEventStore {
   private readonly blocks = new Map<number, RealtimeEvent[]>();
   private publishedBlocks: EventBlocks | undefined;
 
-  constructor(sortedEvents: readonly RealtimeEvent[] = []) {
+  // Record actual omissions, not merely the moving time cutoff. An observer
+  // must not claim a historical tail after these facts have been discarded.
+  private expiredAt: number;
+  get latestExpiredAt(): number {
+    return this.expiredAt;
+  }
+  constructor(
+    sortedEvents: readonly RealtimeEvent[] = [],
+    latestExpiredAt = -Infinity,
+  ) {
+    this.expiredAt = latestExpiredAt;
     for (const event of sortedEvents) {
       const key = this.blockKey(event);
       let block = this.blocks.get(key);
@@ -1458,6 +1516,7 @@ class RecentEventStore {
           ? 0
           : retainedPrefixLength(block, cutoff, (event) => event.eventAt);
       if (retained === block.length) continue;
+      this.expiredAt = Math.max(this.expiredAt, block[retained].eventAt);
       for (let index = retained; index < block.length; index++) {
         const event = block[index];
         this.byId.delete(event.id);
@@ -1504,8 +1563,11 @@ class RecentEventStore {
         !event.id ||
         !Number.isFinite(event.eventAt) ||
         event.eventAt < cutoff
-      )
+      ) {
+        if (Number.isFinite(event.eventAt) && event.eventAt < cutoff)
+          this.expiredAt = Math.max(this.expiredAt, event.eventAt);
         continue;
+      }
       const existing = touched.get(event.id);
       if (!existing || compareRealtimeEventsDesc(event, existing) < 0)
         touched.set(event.id, event);
@@ -1817,6 +1879,9 @@ function normalizeRealtimeSnapshot(payload: unknown): RealtimeSnapshot {
         raw?.visitsComplete === true &&
         Array.isArray(rawVisits) &&
         visits.length === visitsRaw.length,
+      ...(typeof raw?.pendingOlderVisitsComplete === "boolean"
+        ? { pendingOlderVisitsComplete: raw.pendingOlderVisitsComplete }
+        : {}),
     };
     // Active visits can outlive the event window. Do not synthesize pageviews
     // or report a false zero from an empty event collection in that case.

@@ -1,10 +1,12 @@
 import { scopedFilterMetadata } from "@/lib/edge/analytics/contract";
 import {
+  queryOverviewAndTrendForSitesFromHourlyRollupsPartial,
   queryOverviewForSitesFromHourlyRollups,
   queryTrendForSitesFromHourlyRollups,
 } from "@/lib/edge/analytics/providers/d1/internal/hourly-rollup-queries";
 import { canUseHourlyRollupsForFilter } from "@/lib/edge/analytics/providers/d1/internal/rollup-eligibility";
 import type { Env } from "@/lib/edge/types";
+import type { RealtimeViewsBaseline } from "@/lib/realtime/types";
 
 import type {
   ClientDimensionKey,
@@ -376,7 +378,46 @@ export async function queryOverviewAggregate(
   window: QueryWindow,
   filters: FilterDocument,
   diagnostics?: D1ReadDiagnostics,
-): Promise<PreferredSourceResult<OverviewAggregateRow>> {
+  options?: { viewsBaselineTailFromMs: number },
+): Promise<
+  PreferredSourceResult<OverviewAggregateRow> & {
+    viewsBaseline?: RealtimeViewsBaseline;
+  }
+> {
+  if (options && canUseHourlyRollupsForFilter(filters)) {
+    const partial = await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+      env,
+      [siteId],
+      window,
+      null,
+      diagnostics,
+      options,
+    );
+    const value = partial.overview.get(siteId);
+    if (value) {
+      return {
+        value,
+        source: "d1",
+        diagnosticSource: "rollup",
+        approximateVisitors: false,
+        ...(partial.viewsBaseline
+          ? { viewsBaseline: partial.viewsBaseline }
+          : {}),
+      };
+    }
+    return {
+      value: await queryOverviewFromD1(
+        env,
+        siteId,
+        window,
+        filters,
+        diagnostics,
+      ),
+      source: "d1",
+      diagnosticSource: "raw",
+      approximateVisitors: false,
+    };
+  }
   if (canUseHourlyRollupsForFilter(filters)) {
     const rollup = await queryOverviewForSitesFromHourlyRollups(
       env,
