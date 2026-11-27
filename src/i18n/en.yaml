@@ -3688,6 +3688,29 @@ workspace:
   apiReference: API reference
   github: GitHub
   feedback: Send feedback
+customDashboards:
+  showMore: "Show {count} more"
+  showLess: Show less
+  shared: Shared with team
+  owner: "Owner: {name}"
+  loadFailed: Couldn't load this dashboard. Please try again later.
+  notFound: This dashboard doesn't exist, or you no longer have access.
+  empty: This dashboard has no cards yet.
+  emptyList: No dashboards yet
+  comparedToPrevious: vs previous period
+  card:
+    error: Data is temporarily unavailable
+    unavailable: Source unavailable or access denied
+    unsupported: This data isn't supported yet
+    noData: No data
+  definitions:
+    traffic.visitors: Visitors
+    traffic.views: Views
+    traffic.sessions: Sessions
+    traffic.bounces: Bounces
+    traffic.bounce-rate: Bounce rate
+    traffic.avg-duration: Avg. visit duration
+    traffic.views-per-session: Views per session
 search:
   title: Search
   description: Search analytics pages, metrics, sites and data.

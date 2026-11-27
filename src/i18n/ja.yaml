@@ -3576,6 +3576,29 @@ workspace:
   apiReference: API リファレンス
   github: GitHub
   feedback: フィードバック
+customDashboards:
+  showMore: "さらに {count} 件を表示"
+  showLess: 折りたたむ
+  shared: チームと共有中
+  owner: "所有者: {name}"
+  loadFailed: ダッシュボードを読み込めませんでした。しばらくしてから再試行してください。
+  notFound: ダッシュボードが存在しないか、アクセス権がありません。
+  empty: このダッシュボードにはまだカードがありません。
+  emptyList: ダッシュボードはまだありません
+  comparedToPrevious: 前期間比
+  card:
+    error: データを一時的に読み込めません
+    unavailable: ソースが利用できないか、アクセス権がありません
+    unsupported: このデータはまだサポートされていません
+    noData: データなし
+  definitions:
+    traffic.visitors: 訪問者
+    traffic.views: 閲覧数
+    traffic.sessions: セッション
+    traffic.bounces: 直帰数
+    traffic.bounce-rate: 直帰率
+    traffic.avg-duration: 平均滞在時間
+    traffic.views-per-session: セッションあたり閲覧数
 search:
   title: 検索
   description: 分析ページ・指標・サイト・データを検索します。

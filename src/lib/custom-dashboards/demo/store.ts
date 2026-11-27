@@ -58,7 +58,7 @@ function metricCard(
 
 export function demoOverviewConfig(): DashboardConfig {
   return dashboardConfigSchema.parse({
-    defaults: { range: { preset: "7d" } },
+    defaults: { range: { preset: "7d" }, comparison: { mode: "previous" } },
     cards: [
       metricCard("visitors", "", "traffic.visitors"),
       metricCard("views", "", "traffic.views"),

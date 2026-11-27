@@ -3560,6 +3560,29 @@ workspace:
   apiReference: API 参考
   github: GitHub
   feedback: 问题反馈
+customDashboards:
+  showMore: "展开另外 {count} 个"
+  showLess: 收起
+  shared: 已共享给团队
+  owner: "所有者：{name}"
+  loadFailed: 无法加载仪表盘，请稍后重试。
+  notFound: 仪表盘不存在，或你已无权访问。
+  empty: 这个仪表盘还没有卡片。
+  emptyList: 暂无仪表盘
+  comparedToPrevious: 较上一周期
+  card:
+    error: 数据暂时无法加载
+    unavailable: 来源不可用或无权访问
+    unsupported: 暂不支持此数据
+    noData: 暂无数据
+  definitions:
+    traffic.visitors: 访客
+    traffic.views: 浏览量
+    traffic.sessions: 会话
+    traffic.bounces: 跳出次数
+    traffic.bounce-rate: 跳出率
+    traffic.avg-duration: 平均访问时长
+    traffic.views-per-session: 每次会话浏览量
 search:
   title: 搜索
   description: 搜索分析页面、指标、站点和数据。

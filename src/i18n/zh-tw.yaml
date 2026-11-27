@@ -3560,6 +3560,29 @@ workspace:
   apiReference: API 參考
   github: GitHub
   feedback: 問題回饋
+customDashboards:
+  showMore: "展開另外 {count} 個"
+  showLess: 收合
+  shared: 已共享給團隊
+  owner: "擁有者：{name}"
+  loadFailed: 無法載入儀表板，請稍後再試。
+  notFound: 儀表板不存在，或你已無權存取。
+  empty: 這個儀表板還沒有卡片。
+  emptyList: 尚無儀表板
+  comparedToPrevious: 較上一週期
+  card:
+    error: 資料暫時無法載入
+    unavailable: 來源不可用或無權存取
+    unsupported: 暫不支援此資料
+    noData: 暫無資料
+  definitions:
+    traffic.visitors: 訪客
+    traffic.views: 瀏覽量
+    traffic.sessions: 工作階段
+    traffic.bounces: 跳出次數
+    traffic.bounce-rate: 跳出率
+    traffic.avg-duration: 平均造訪時長
+    traffic.views-per-session: 每個工作階段瀏覽量
 search:
   title: 搜尋
   description: 搜尋分析頁面、指標、網站和資料。

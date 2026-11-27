@@ -30,7 +30,6 @@ import {
 } from "@insightflare/ui/tooltip";
 import { VerticalScrollMask } from "@insightflare/ui/vertical-scroll-mask";
 import {
-  RiAddLine,
   RiArrowLeftLine,
   RiArrowRightLine,
   RiArrowRightUpLine,
@@ -47,6 +46,7 @@ import { AppShellLayout } from "@/components/app-shell-layout";
 import { AppSidebarBrand } from "@/components/app-sidebar-brand";
 import { TeamSelect } from "@/components/dashboard/admin/team-select";
 import { AnalyticsTabs } from "@/components/dashboard/common/analytics-tabs";
+import { CustomDashboardsSidebarGroup } from "@/components/dashboard/custom-dashboards/sidebar-group";
 import { GlobalPerceptionSearch } from "@/components/dashboard/search/global-search";
 import { DashboardHeaderControls } from "@/components/dashboard/shell/dashboard-header-controls";
 import { DashboardQueryProvider } from "@/components/dashboard/shell/dashboard-query-provider";
@@ -345,6 +345,7 @@ export function DashboardShell({
     </>
   );
   const isWorkspace = livePathname.replace(/\/$/, "") === appRootHref;
+  const isCustomDashboardRoute = Boolean(routeState.activeDashboardId);
   const backLabel =
     routeState.mode === "site"
       ? messages.common.backToTeam
@@ -920,9 +921,14 @@ export function DashboardShell({
                         </SidebarGroup>
                       ) : null}
 
-                      <DashboardSidebarEntry
+                      <CustomDashboardsSidebarGroup
                         label={workspace.personalDashboards}
                         createLabel={workspace.newDashboard}
+                        messages={messages}
+                        userId={user.id}
+                        teamId={null}
+                        hrefFor={(id) => `${appRootHref}/dashboards/${id}`}
+                        activeDashboardId={routeState.activeDashboardId}
                       />
                       <SidebarGroup>
                         <SidebarGroupLabel>
@@ -1049,10 +1055,19 @@ export function DashboardShell({
                                 </SidebarMenu>
                               </SidebarGroupContent>
                             </SidebarGroup>
-                            <DashboardSidebarEntry
-                              label={workspace.teamDashboards}
-                              createLabel={workspace.newDashboard}
-                            />
+                            {activeTeamId && liveActiveTeamSlug ? (
+                              <CustomDashboardsSidebarGroup
+                                label={workspace.teamDashboards}
+                                createLabel={workspace.newDashboard}
+                                messages={messages}
+                                userId={user.id}
+                                teamId={activeTeamId}
+                                hrefFor={(id) =>
+                                  `${appRootHref}/${liveActiveTeamSlug}/dashboards/${id}`
+                                }
+                                activeDashboardId={routeState.activeDashboardId}
+                              />
+                            ) : null}
                           </>
                         ) : (
                           <>
@@ -1162,7 +1177,8 @@ export function DashboardShell({
                     showControls={
                       Boolean(liveActiveTeamSlug) ||
                       isAdminObservabilityRoute ||
-                      isWorkspace
+                      isWorkspace ||
+                      isCustomDashboardRoute
                     }
                     showFilterSheet={hasActiveSite}
                     comparisonDisabled={
@@ -1208,34 +1224,5 @@ export function DashboardShell({
         {children}
       </AppShellLayout>
     </DashboardQueryProvider>
-  );
-}
-
-function DashboardSidebarEntry({
-  label,
-  createLabel,
-}: {
-  label: string;
-  createLabel: string;
-}) {
-  return (
-    <SidebarGroup>
-      <SidebarGroupLabel>{label}</SidebarGroupLabel>
-      <SidebarGroupContent>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              type="button"
-              aria-disabled="true"
-              tooltip={createLabel}
-              className="aria-disabled:pointer-events-auto aria-disabled:opacity-100"
-            >
-              <RiAddLine />
-              <span>{createLabel}</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarGroupContent>
-    </SidebarGroup>
   );
 }
