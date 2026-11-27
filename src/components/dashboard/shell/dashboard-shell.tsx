@@ -1180,12 +1180,15 @@ export function DashboardShell({
                       isWorkspace ||
                       isCustomDashboardRoute
                     }
-                    showFilterSheet={hasActiveSite}
+                    // Dashboards filter across their bindings' own sources.
+                    showFilterSheet={hasActiveSite || isCustomDashboardRoute}
                     comparisonDisabled={
                       hasActiveSite && isComparisonDisabledRoute
                     }
                     filterDisabled={isRealtimeRoute}
-                    showRealtimeBadge={!isAdminObservabilityRoute}
+                    showRealtimeBadge={
+                      !isAdminObservabilityRoute && !isCustomDashboardRoute
+                    }
                   />
                 </div>
               </div>

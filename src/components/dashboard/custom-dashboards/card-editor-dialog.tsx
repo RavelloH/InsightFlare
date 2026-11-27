@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@insightflare/ui/button";
+import { Checkbox } from "@insightflare/ui/checkbox";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 import {
@@ -136,12 +137,23 @@ interface CardDraft {
 function sourceKey(source: DataSource): string {
   if (source.type === "site") return `site:${source.siteId}`;
   if (source.type === "team") return `team:${source.teamId}`;
-  return "";
+  return `sites:${source.siteIds.join(",")}`;
+}
+
+/** "sites:" keys list the chosen site ids; fewer than two is incomplete. */
+function selectedSiteIds(key: string): string[] {
+  return key.startsWith("sites:")
+    ? key.slice(6).split(",").filter(Boolean)
+    : [];
 }
 
 function sourceFromKey(key: string): DataSource | null {
   if (key.startsWith("site:")) return { type: "site", siteId: key.slice(5) };
   if (key.startsWith("team:")) return { type: "team", teamId: key.slice(5) };
+  if (key.startsWith("sites:")) {
+    const siteIds = selectedSiteIds(key);
+    return siteIds.length >= 2 ? { type: "sites", siteIds } : null;
+  }
   return null;
 }
 
@@ -354,6 +366,8 @@ function definitionsFor(type: VisualizationType): string[] {
 function missingReferences(draft: CardDraft): boolean {
   if (draft.type === "text") return false;
   return draft.bindings.some((binding) => {
+    // Every binding needs a usable source; never drop one silently.
+    if (!sourceFromKey(binding.source)) return true;
     const params =
       dataDefinition(binding.definitionId ?? draft.definitionId)?.params ?? [];
     return (
@@ -423,6 +437,11 @@ function BindingEditor({
   const definition = dataDefinition(definitionId);
   const shape = SLOT_FOR[draft.type]?.shape ?? "scalar";
   const teamAllowed = Boolean(definition?.teamShapes?.includes(shape));
+  const sitesAllowed = Boolean(definition?.sitesShapes?.includes(shape));
+  // The select shows one "multiple sites" entry whatever is ticked.
+  const multiValue = binding.source.startsWith("sites:")
+    ? binding.source
+    : "sites:";
   const siteId = binding.source.startsWith("site:")
     ? binding.source.slice(5)
     : "";
@@ -457,6 +476,11 @@ function BindingEditor({
               <SelectValue placeholder={editor.sourcePlaceholder} />
             </SelectTrigger>
             <SelectContent>
+              {sitesAllowed ? (
+                <SelectItem value={multiValue}>
+                  {editor.multipleSites}
+                </SelectItem>
+              ) : null}
               {catalog.teams.map((team) => {
                 const sites = catalog.sites.filter(
                   (site) => site.teamId === team.id,
@@ -496,6 +520,33 @@ function BindingEditor({
           </Button>
         ) : null}
       </div>
+      {binding.source.startsWith("sites:") ? (
+        <fieldset className="grid max-h-40 gap-1 overflow-y-auto border border-border p-2 sm:grid-cols-2">
+          {catalog.sites.map((site) => {
+            const chosen = selectedSiteIds(binding.source);
+            const checked = chosen.includes(site.id);
+            return (
+              <label
+                key={site.id}
+                className="flex min-w-0 cursor-pointer items-center gap-2 text-xs"
+              >
+                <Checkbox
+                  checked={checked}
+                  onCheckedChange={(next) =>
+                    onChange({
+                      source: `sites:${(next
+                        ? [...chosen, site.id]
+                        : chosen.filter((id) => id !== site.id)
+                      ).join(",")}`,
+                    })
+                  }
+                />
+                <span className="truncate">{site.name}</span>
+              </label>
+            );
+          })}
+        </fieldset>
+      ) : null}
       {draft.type === "metric-list" ? (
         <OptionSelect
           label={editor.metric}
@@ -684,6 +735,9 @@ export function CardEditorDialog({
   const notices = [
     draft.bindings.some((binding) => binding.source.startsWith("team:"))
       ? editor.teamNotice
+      : null,
+    draft.bindings.some((binding) => binding.source.startsWith("sites:"))
+      ? editor.sitesNotice
       : null,
     definition?.realtime ? editor.realtimeNotice : null,
     draft.type === "heatmap" ? editor.heatmapNotice : null,

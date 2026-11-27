@@ -3571,6 +3571,7 @@ customDashboards:
   emptyList: 尚無儀表板
   comparedToPrevious: 較上一週期
   card:
+    filterUnsupported: "團隊來源不支援篩選條件"
     error: 資料暫時無法載入
     unavailable: 來源不可用或無權存取
     unsupported: 暫不支援此資料
@@ -3643,6 +3644,7 @@ customDashboards:
     tall: "高 1×2"
     bigCube: "大方塊 2×2"
   actions:
+    saveDefaultRange: "設為預設時間範圍"
     edit: "編輯"
     more: "更多操作"
     settings: "儀表板設定"
@@ -3666,6 +3668,8 @@ customDashboards:
     duplicate: "複製卡片"
     remove: "刪除卡片"
   editor:
+    multipleSites: "多個網站…"
+    sitesNotice: "多個網站的資料為各網站獨立統計之和，同一訪客造訪多個網站會被重複計入。"
     calculation: "計算"
     operands: "運算元"
     addOperand: "新增運算元"
@@ -3774,6 +3778,7 @@ customDashboards:
     sharedDescription: "刪除後無法復原，團隊成員也將無法再檢視它。"
     confirm: "刪除"
   toasts:
+    defaultRangeSaved: "預設時間範圍已更新"
     saved: "儀表板已儲存"
     conflict: "儀表板已在其他地方被修改，請重新載入後再儲存。"
     reload: "重新載入"

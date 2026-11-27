@@ -88,13 +88,15 @@ export function TimeSeriesCard({
   const status: CardStatus =
     results.length === 0 || results.some((r) => r.status === "unsupported")
       ? "unsupported"
-      : results.some((r) => r.status === "error")
-        ? "error"
-        : results.some((r) => r.status === "loading")
-          ? "loading"
-          : data.length === 0
-            ? "empty"
-            : "ready";
+      : results.some((r) => r.status === "filter-unsupported")
+        ? "filter-unsupported"
+        : results.some((r) => r.status === "error")
+          ? "error"
+          : results.some((r) => r.status === "loading")
+            ? "loading"
+            : data.length === 0
+              ? "empty"
+              : "ready";
   const label =
     card.title ||
     (copy.definitions as Record<string, string>)[definitionId] ||

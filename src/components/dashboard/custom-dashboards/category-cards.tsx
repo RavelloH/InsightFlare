@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { DonutChart } from "@insightflare/product-ui/charts";
 import { useQuery } from "@tanstack/react-query";
 
@@ -17,11 +17,49 @@ import {
 import { FILTER_DOCUMENT_VERSION } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+import { cn } from "@/lib/utils";
 
 import { siteCategoryQueryOptions, useBindingContext } from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
+import { useCategoryFilterAction } from "./filter-action";
 import { definitionLabel } from "./format";
 import { SERIES_COLORS } from "./time-series-card";
+
+/**
+ * A category that can filter the dashboard renders as a button; one that
+ * cannot (unmapped dimension, "other", empty key) stays plain text.
+ */
+export function CategoryButton({
+  onSelect,
+  label,
+  className,
+  children,
+}: {
+  readonly onSelect: (() => void) | null;
+  readonly label: string;
+  readonly className?: string;
+  readonly children: ReactNode;
+}) {
+  if (!onSelect)
+    return (
+      <div className={className} title={label}>
+        {children}
+      </div>
+    );
+  return (
+    <button
+      type="button"
+      className={cn(
+        className,
+        "cursor-pointer text-left hover:bg-muted/50 focus-visible:outline-1 focus-visible:outline-ring",
+      )}
+      title={label}
+      onClick={onSelect}
+    >
+      {children}
+    </button>
+  );
+}
 
 /** Rows that fit each size without scrolling. */
 const RANKING_ROWS: Record<CardSize, number> = {
@@ -120,6 +158,7 @@ export function RankingCard({
   );
   const rows = series?.items.slice(0, RANKING_ROWS[size]) ?? [];
   const max = Math.max(1, ...rows.map((row) => row.value));
+  const filterBy = useCategoryFilterAction(dimension);
   return (
     <CardShell
       title={cardTitle(card, messages, definitionId, dimension)}
@@ -129,22 +168,24 @@ export function RankingCard({
       {status === "ready" ? (
         <ol className="flex h-full min-h-0 flex-col gap-px px-2 pb-2">
           {rows.map((row) => (
-            <li
-              key={row.key}
-              className="relative flex min-h-0 flex-1 items-center justify-between gap-2 px-1.5 text-xs"
-              title={row.label}
-            >
-              <span
-                aria-hidden
-                className="absolute inset-y-0.5 left-0 bg-primary/10"
-                style={{ width: `${(row.value / max) * 100}%` }}
-              />
-              <span className="relative min-w-0 truncate">
-                {row.label || "—"}
-              </span>
-              <span className="relative shrink-0 font-mono tabular-nums text-muted-foreground">
-                {numberFormat(locale, row.value)}
-              </span>
+            <li key={row.key} className="flex min-h-0 flex-1">
+              <CategoryButton
+                onSelect={filterBy && row.key ? () => filterBy(row.key) : null}
+                label={row.label}
+                className="relative flex w-full items-center justify-between gap-2 px-1.5 text-xs"
+              >
+                <span
+                  aria-hidden
+                  className="absolute inset-y-0.5 left-0 bg-primary/10"
+                  style={{ width: `${(row.value / max) * 100}%` }}
+                />
+                <span className="relative min-w-0 truncate">
+                  {row.label || "—"}
+                </span>
+                <span className="relative shrink-0 font-mono tabular-nums text-muted-foreground">
+                  {numberFormat(locale, row.value)}
+                </span>
+              </CategoryButton>
             </li>
           ))}
         </ol>
@@ -191,6 +232,7 @@ export function DonutCard({
       color: SERIES_COLORS[index % SERIES_COLORS.length] as string,
     }));
   }, [copy.other, series]);
+  const filterBy = useCategoryFilterAction(dimension);
   return (
     <CardShell
       title={cardTitle(card, messages, definitionId, dimension)}
@@ -213,15 +255,25 @@ export function DonutCard({
           </div>
           <ul className="min-w-0 flex-1 space-y-1 text-xs">
             {data.map((slice) => (
-              <li key={slice.key} className="flex items-center gap-1.5">
-                <span
-                  className="size-2 shrink-0"
-                  style={{ background: slice.color }}
-                />
-                <span className="min-w-0 flex-1 truncate">{slice.label}</span>
-                <span className="font-mono tabular-nums text-muted-foreground">
-                  {percentFormatWithOneDecimal(locale, slice.share)}
-                </span>
+              <li key={slice.key}>
+                <CategoryButton
+                  onSelect={
+                    filterBy && slice.key !== "__other"
+                      ? () => filterBy(slice.key)
+                      : null
+                  }
+                  label={slice.label}
+                  className="flex w-full items-center gap-1.5"
+                >
+                  <span
+                    className="size-2 shrink-0"
+                    style={{ background: slice.color }}
+                  />
+                  <span className="min-w-0 flex-1 truncate">{slice.label}</span>
+                  <span className="font-mono tabular-nums text-muted-foreground">
+                    {percentFormatWithOneDecimal(locale, slice.share)}
+                  </span>
+                </CategoryButton>
               </li>
             ))}
           </ul>

@@ -18,7 +18,8 @@ import type { AppMessages } from "@/lib/i18n/messages";
 
 import { siteCategoryQueryOptions, useBindingContext } from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
-import { cardTitle, useCategory } from "./category-cards";
+import { cardTitle, CategoryButton, useCategory } from "./category-cards";
+import { useCategoryFilterAction } from "./filter-action";
 import type { SourceCatalog } from "./source-catalog";
 import { SERIES_COLORS } from "./time-series-card";
 
@@ -114,6 +115,7 @@ export function CategoryBarCard({
         : rows.length === 0
           ? "empty"
           : "ready";
+  const filterBy = useCategoryFilterAction(dimension);
   const max = Math.max(
     1,
     ...rows.flatMap((row) => row.values.map((value) => value ?? 0)),
@@ -146,11 +148,13 @@ export function CategoryBarCard({
           ) : null}
           {rows.map((row) => (
             <div key={row.key} className="min-h-0 flex-1 space-y-0.5">
-              <div className="flex justify-between gap-2 text-xs">
-                <span className="min-w-0 truncate" title={row.label}>
-                  {row.label || "—"}
-                </span>
-              </div>
+              <CategoryButton
+                onSelect={filterBy && row.key ? () => filterBy(row.key) : null}
+                label={row.label}
+                className="flex w-full justify-between gap-2 text-xs"
+              >
+                <span className="min-w-0 truncate">{row.label || "—"}</span>
+              </CategoryButton>
               {row.values.map((value, index) => (
                 <div
                   key={bindings[index]?.id ?? index}
@@ -188,6 +192,7 @@ export function RatioBarCard({ card, locale, messages }: CardProps) {
     card,
     "distribution",
   );
+  const ratioFilter = useCategoryFilterAction(dimension);
   const slices = useMemo(() => {
     const items = series?.items ?? [];
     const total = items.reduce((sum, item) => sum + item.value, 0);
@@ -225,17 +230,27 @@ export function RatioBarCard({ card, locale, messages }: CardProps) {
           </div>
           <ul className="min-h-0 space-y-1 overflow-hidden text-xs">
             {slices.map((slice) => (
-              <li key={slice.key} className="flex items-center gap-1.5">
-                <span
-                  className="size-2 shrink-0"
-                  style={{ background: slice.color }}
-                />
-                <span className="min-w-0 flex-1 truncate">
-                  {slice.label || "—"}
-                </span>
-                <span className="font-mono tabular-nums text-muted-foreground">
-                  {percentFormatWithOneDecimal(locale, slice.share)}
-                </span>
+              <li key={slice.key}>
+                <CategoryButton
+                  onSelect={
+                    ratioFilter && slice.key !== "__other" && slice.key
+                      ? () => ratioFilter(slice.key)
+                      : null
+                  }
+                  label={slice.label}
+                  className="flex w-full items-center gap-1.5"
+                >
+                  <span
+                    className="size-2 shrink-0"
+                    style={{ background: slice.color }}
+                  />
+                  <span className="min-w-0 flex-1 truncate">
+                    {slice.label || "—"}
+                  </span>
+                  <span className="font-mono tabular-nums text-muted-foreground">
+                    {percentFormatWithOneDecimal(locale, slice.share)}
+                  </span>
+                </CategoryButton>
               </li>
             ))}
           </ul>
@@ -256,6 +271,7 @@ const TABLE_ROWS: Record<CardSize, number> = {
 export function TableCard({ card, size, locale, messages }: CardProps) {
   const copy = messages.customDashboards;
   const { definitionId, dimension, status, raw } = useCategory(card, "data");
+  const tableFilter = useCategoryFilterAction(dimension);
   const rows = (raw ?? []).slice(0, TABLE_ROWS[size]);
   const definitions = copy.definitions as Record<string, string>;
   const columns = [
@@ -296,8 +312,18 @@ export function TableCard({ card, size, locale, messages }: CardProps) {
                   key={row.key ?? row.label}
                   className="border-b border-border/60 last:border-0"
                 >
-                  <td className="truncate py-1 pr-2" title={row.label}>
-                    {row.label || "—"}
+                  <td className="py-0 pr-2">
+                    <CategoryButton
+                      onSelect={
+                        tableFilter && row.key
+                          ? () => tableFilter(row.key as string)
+                          : null
+                      }
+                      label={row.label}
+                      className="block w-full truncate py-1"
+                    >
+                      {row.label || "—"}
+                    </CategoryButton>
                   </td>
                   <td className="py-1 text-right font-mono tabular-nums">
                     {numberFormat(locale, row.views)}

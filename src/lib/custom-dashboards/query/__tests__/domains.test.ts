@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   goalBasis,
   hourlyMatrix,
+  mergeOverviews,
   performanceMetric,
   performanceStatistic,
   previousWindow,
@@ -203,5 +204,48 @@ describe("domain projections", () => {
       7,
     );
     expect(cells.reduce((sum, cell) => sum + cell.value, 0)).toBe(7);
+  });
+
+  it("merges explicit site sets only when every site answered", () => {
+    const metrics = (views: number, sessions: number, avg: number) => ({
+      views,
+      sessions,
+      visitors: 2,
+      bounces: 1,
+      totalDurationMs: 0,
+      avgDurationMs: avg,
+      bounceRate: 0,
+    });
+    const site = (views: number, avg: number) => ({
+      ok: true,
+      data: metrics(views, 4, avg),
+      previousData: metrics(views / 2, 2, avg),
+      detail: {
+        interval: "day" as const,
+        data: [
+          {
+            bucket: 0,
+            timestampMs: 1,
+            ...metrics(views, 4, avg),
+            source: "detail" as const,
+          },
+        ],
+      },
+    });
+    const merged = mergeOverviews([site(10, 1_000), site(30, 3_000)]);
+    expect(merged?.data).toMatchObject({
+      views: 40,
+      sessions: 8,
+      visitors: 4,
+      bounces: 2,
+    });
+    // Views-weighted: (10*1000 + 30*3000) / 40.
+    expect(merged?.data.avgDurationMs).toBe(2_500);
+    expect(merged?.data.bounceRate).toBe(0.25);
+    expect(merged?.previousData?.views).toBe(20);
+    expect(merged?.detail?.data).toHaveLength(1);
+    expect(merged?.detail?.data[0]?.views).toBe(40);
+    expect(mergeOverviews([site(10, 1), undefined])).toBeNull();
+    expect(mergeOverviews([])).toBeNull();
   });
 });

@@ -33,6 +33,7 @@ import { Spinner } from "@insightflare/ui/spinner";
 import {
   RiAddLine,
   RiArrowGoBackLine,
+  RiCalendarCheckLine,
   RiCheckLine,
   RiCloseLine,
   RiDeleteBinLine,
@@ -45,6 +46,10 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import {
+  useDashboardQuery,
+  useDashboardQueryControls,
+} from "@/components/dashboard/shell/dashboard-query-provider";
 import {
   createDashboard,
   dashboardDetailQueryOptions,
@@ -77,6 +82,8 @@ import {
   effectiveLayoutItems,
   isAutomaticLayout,
 } from "@/lib/custom-dashboards/layout/solver";
+import { replaceUrlWithoutNavigation } from "@/lib/dashboard/client/history";
+import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
@@ -102,6 +109,9 @@ export interface DashboardPageLinks {
   readonly home: string;
   readonly dashboard: (id: string) => string;
 }
+
+/** Dashboards whose default range was applied in this session. */
+const appliedDefaultRanges = new Set<string>();
 
 function errorToast(messages: AppMessages, error: unknown) {
   const copy = messages.customDashboards.toasts;
@@ -302,12 +312,29 @@ function DashboardBody({
   );
   const showComparison = config.defaults.comparison.mode !== "off";
 
+  // The time range is the app-wide selection. Opening a dashboard applies
+  // its saved default once per session; later changes by the viewer are
+  // kept and never written back to the shared config.
+  const defaultRange = dashboard.config.defaults.range.preset;
+  const currentRange = useDashboardQuery().range;
+  const { setRange } = useDashboardQueryControls();
+  useEffect(() => {
+    if (appliedDefaultRanges.has(dashboard.id)) return;
+    appliedDefaultRanges.add(dashboard.id);
+    if (currentRange !== defaultRange) setRange(defaultRange);
+    // Only on the first view of this dashboard in the session.
+  }, [dashboard.id]);
+
   // ?edit=1 only opens the editor once (after creation); drop it so a reload
   // or a shared link shows the saved dashboard.
   useEffect(() => {
-    if (searchParams.get("edit") === "1")
-      router.replace(links.dashboard(dashboard.id), { scroll: false });
-  }, [dashboard.id, links, router, searchParams]);
+    if (searchParams.get("edit") !== "1") return;
+    const params = new URLSearchParams(searchParams);
+    params.delete("edit");
+    const query = serializeDashboardSearchParams(params);
+    const path = links.dashboard(dashboard.id);
+    replaceUrlWithoutNavigation(query ? `${path}?${query}` : path);
+  }, [dashboard.id, links, searchParams]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -418,6 +445,34 @@ function DashboardBody({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
+          {dashboard.canEdit &&
+          currentRange !== "custom" &&
+          currentRange !== dashboard.config.defaults.range.preset ? (
+            <DropdownMenuItem
+              disabled={save.isPending}
+              onSelect={() =>
+                save.mutate(
+                  {
+                    expectedRevision: dashboard.revision,
+                    config: {
+                      ...dashboard.config,
+                      defaults: {
+                        ...dashboard.config.defaults,
+                        range: { preset: currentRange },
+                      },
+                    },
+                  },
+                  {
+                    onSuccess: () =>
+                      toast.success(copy.toasts.defaultRangeSaved),
+                  },
+                )
+              }
+            >
+              <RiCalendarCheckLine />
+              {copy.actions.saveDefaultRange}
+            </DropdownMenuItem>
+          ) : null}
           {dashboard.canEdit ? (
             <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
               <RiSettings3Line />

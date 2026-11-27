@@ -5,7 +5,14 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { cn } from "@/lib/utils";
 
 export type CardStatus =
-  "loading" | "ready" | "empty" | "error" | "unavailable" | "unsupported";
+  | "loading"
+  | "ready"
+  | "empty"
+  | "error"
+  | "unavailable"
+  | "unsupported"
+  /** The source cannot apply the active filter; never silently ignored. */
+  | "filter-unsupported";
 
 /**
  * Fixed-size frame shared by every card. The outer box never changes size
@@ -26,13 +33,15 @@ export function CardShell({
   const notice =
     status === "error"
       ? copy.error
-      : status === "unavailable"
-        ? copy.unavailable
-        : status === "unsupported"
-          ? copy.unsupported
-          : status === "empty"
-            ? copy.noData
-            : null;
+      : status === "filter-unsupported"
+        ? copy.filterUnsupported
+        : status === "unavailable"
+          ? copy.unavailable
+          : status === "unsupported"
+            ? copy.unsupported
+            : status === "empty"
+              ? copy.noData
+              : null;
   const NoticeIcon =
     status === "unavailable" || status === "unsupported"
       ? RiForbidLine

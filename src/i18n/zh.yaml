@@ -3571,6 +3571,7 @@ customDashboards:
   emptyList: 暂无仪表盘
   comparedToPrevious: 较上一周期
   card:
+    filterUnsupported: "团队来源不支持筛选条件"
     error: 数据暂时无法加载
     unavailable: 来源不可用或无权访问
     unsupported: 暂不支持此数据
@@ -3643,6 +3644,7 @@ customDashboards:
     tall: "高 1×2"
     bigCube: "大方块 2×2"
   actions:
+    saveDefaultRange: "设为默认时间范围"
     edit: "编辑"
     more: "更多操作"
     settings: "仪表盘设置"
@@ -3666,6 +3668,8 @@ customDashboards:
     duplicate: "复制卡片"
     remove: "删除卡片"
   editor:
+    multipleSites: "多个站点…"
+    sitesNotice: "多个站点的数据为各站点独立统计之和，同一访客访问多个站点会被重复计入。"
     calculation: "计算"
     operands: "操作数"
     addOperand: "添加操作数"
@@ -3774,6 +3778,7 @@ customDashboards:
     sharedDescription: "删除后无法恢复，团队成员也将无法再查看它。"
     confirm: "删除"
   toasts:
+    defaultRangeSaved: "默认时间范围已更新"
     saved: "仪表盘已保存"
     conflict: "仪表盘已在其他地方被修改，请重新加载后再保存。"
     reload: "重新加载"

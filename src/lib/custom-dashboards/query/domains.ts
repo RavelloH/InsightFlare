@@ -4,7 +4,9 @@ import type {
   EventsTrendData,
   GoalSummaryData,
   GoalTimeseriesData,
+  OverviewData,
   OverviewDetailPoint,
+  OverviewMetrics,
   PerformanceData,
   PerformanceMetricKey,
 } from "@/lib/dashboard-api/contract/types";
@@ -252,6 +254,86 @@ export function teamTrafficHasSeries(definitionId: string): boolean {
   return (
     definitionId === "traffic.views" || definitionId === "traffic.visitors"
   );
+}
+
+/**
+ * Several sites' overview responses as one: counts are summed (each site's
+ * own distinct counts, like team totals), average duration is weighted by
+ * views, and the per-bucket detail is summed by timestamp. Returns null
+ * unless every site answered, so a partial set never looks complete.
+ */
+export function mergeOverviews(
+  responses: readonly (OverviewData | undefined)[],
+): OverviewData | null {
+  if (responses.length === 0 || responses.some((response) => !response))
+    return null;
+  const all = responses as OverviewData[];
+  type Summable = Pick<
+    OverviewMetrics,
+    | "views"
+    | "sessions"
+    | "visitors"
+    | "bounces"
+    | "totalDurationMs"
+    | "avgDurationMs"
+  >;
+  const sum = (list: readonly Summable[]): OverviewMetrics => {
+    const views = list.reduce((total, item) => total + item.views, 0);
+    const sessions = list.reduce((total, item) => total + item.sessions, 0);
+    const bounces = list.reduce((total, item) => total + item.bounces, 0);
+    return {
+      views,
+      sessions,
+      visitors: list.reduce((total, item) => total + item.visitors, 0),
+      bounces,
+      totalDurationMs: list.reduce(
+        (total, item) => total + item.totalDurationMs,
+        0,
+      ),
+      avgDurationMs:
+        views > 0
+          ? list.reduce(
+              (total, item) => total + item.avgDurationMs * item.views,
+              0,
+            ) / views
+          : 0,
+      bounceRate: sessions > 0 ? bounces / sessions : 0,
+    };
+  };
+  const previous = all.map((response) => response.previousData);
+  const buckets = new Map<number, OverviewDetailPoint[]>();
+  for (const response of all)
+    for (const point of response.detail?.data ?? []) {
+      const list = buckets.get(point.timestampMs) ?? [];
+      list.push(point);
+      buckets.set(point.timestampMs, list);
+    }
+  return {
+    ok: true,
+    data: sum(all.map((response) => response.data)),
+    previousData: previous.every(Boolean)
+      ? sum(previous as OverviewMetrics[])
+      : undefined,
+    detail: {
+      interval: all[0]?.detail?.interval ?? "day",
+      data: [...buckets.entries()]
+        .sort(([a], [b]) => a - b)
+        .map(([timestampMs, points], bucket) => {
+          const merged = sum(points);
+          return {
+            bucket,
+            timestampMs,
+            views: merged.views,
+            visitors: merged.visitors,
+            sessions: merged.sessions,
+            bounces: merged.bounces,
+            totalDurationMs: merged.totalDurationMs,
+            avgDurationMs: merged.avgDurationMs,
+            source: "detail" as const,
+          };
+        }),
+    },
+  };
 }
 
 /** The window right before `window`, with the same length. */

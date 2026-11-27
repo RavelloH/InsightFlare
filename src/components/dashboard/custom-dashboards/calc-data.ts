@@ -90,11 +90,13 @@ export function useCalculatedSeries(
   const statuses = used.map(([, result]) => result.status);
   const status: CardStatus = statuses.includes("unsupported")
     ? "unsupported"
-    : statuses.includes("error")
-      ? "error"
-      : statuses.includes("loading")
-        ? "loading"
-        : "ready";
+    : statuses.includes("filter-unsupported")
+      ? "filter-unsupported"
+      : statuses.includes("error")
+        ? "error"
+        : statuses.includes("loading")
+          ? "loading"
+          : "ready";
   if (status !== "ready") return { status, series: null };
   const pick = (read: (series: ScalarSeries) => number | null) =>
     Object.fromEntries(

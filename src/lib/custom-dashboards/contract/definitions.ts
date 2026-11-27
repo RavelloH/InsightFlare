@@ -29,6 +29,8 @@ export interface DataDefinition {
   readonly sources: readonly DataSourceKind[];
   /** Shapes available for team sources (subset of `shapes`). */
   readonly teamShapes?: readonly DataShape[];
+  /** Shapes available for explicit site sets (summed per site). */
+  readonly sitesShapes?: readonly DataShape[];
   readonly params?: readonly DefinitionParam[];
   /** Live data: ignores the dashboard window and filters. */
   readonly realtime?: boolean;
@@ -56,12 +58,14 @@ const COUNT_SHAPES: readonly DataShape[] = [
   "matrix",
 ];
 const TEAM_ALL: Partial<DataDefinition> = {
-  sources: ["site", "team"],
+  sources: ["site", "team", "sites"],
   teamShapes: ["scalar"],
+  sitesShapes: ["scalar", "time-series"],
 };
 const TEAM_SERIES: Partial<DataDefinition> = {
-  sources: ["site", "team"],
+  sources: ["site", "team", "sites"],
   teamShapes: ["scalar", "time-series"],
+  sitesShapes: ["scalar", "time-series"],
 };
 
 /**
@@ -236,7 +240,9 @@ export function definitionsForShape(
       definition.sources.includes(source) &&
       (source === "team"
         ? (definition.teamShapes ?? [])
-        : definition.shapes
+        : source === "sites"
+          ? (definition.sitesShapes ?? [])
+          : definition.shapes
       ).includes(shape),
   );
 }

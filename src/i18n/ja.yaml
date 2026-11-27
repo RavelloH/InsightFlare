@@ -3587,6 +3587,7 @@ customDashboards:
   emptyList: ダッシュボードはまだありません
   comparedToPrevious: 前期間比
   card:
+    filterUnsupported: "チームソースはフィルターに対応していません"
     error: データを一時的に読み込めません
     unavailable: ソースが利用できないか、アクセス権がありません
     unsupported: このデータはまだサポートされていません
@@ -3659,6 +3660,7 @@ customDashboards:
     tall: "縦長 1×2"
     bigCube: "大 2×2"
   actions:
+    saveDefaultRange: "現在の期間をデフォルトにする"
     edit: "編集"
     more: "その他の操作"
     settings: "ダッシュボード設定"
@@ -3682,6 +3684,8 @@ customDashboards:
     duplicate: "カードを複製"
     remove: "カードを削除"
   editor:
+    multipleSites: "複数のサイト…"
+    sitesNotice: "複数サイトのデータは各サイトの集計の合計で、複数サイトを訪れた訪問者は重複して数えられます。"
     calculation: "計算"
     operands: "オペランド"
     addOperand: "オペランドを追加"
@@ -3790,6 +3794,7 @@ customDashboards:
     sharedDescription: "この操作は取り消せません。チームメンバーも閲覧できなくなります。"
     confirm: "削除"
   toasts:
+    defaultRangeSaved: "デフォルト期間を更新しました"
     saved: "ダッシュボードを保存しました"
     conflict: "このダッシュボードは別の場所で変更されています。再読み込みしてから保存してください。"
     reload: "再読み込み"

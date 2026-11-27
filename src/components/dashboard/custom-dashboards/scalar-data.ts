@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 
 import { useRealtimeChannelSelector } from "@/hooks/use-realtime-channel";
 import type {
@@ -11,6 +11,7 @@ import {
   goalBasis,
   isEventDefinition,
   isGoalDefinition,
+  mergeOverviews,
   performanceMetric,
   performanceStatistic,
   previousWindow,
@@ -68,6 +69,8 @@ export function useScalarSeries(
   const teamId =
     binding?.source.type === "team" ? binding.source.teamId : undefined;
   const ready = queryReady && context.effective.ok;
+  const siteIds =
+    binding?.source.type === "sites" ? binding.source.siteIds : undefined;
   const reference = previousWindow(window);
 
   const family = !binding
@@ -76,17 +79,19 @@ export function useScalarSeries(
       ? "realtime"
       : teamId && teamTrafficSupported(definitionId)
         ? "team"
-        : !siteId
-          ? "none"
-          : isTrafficDefinition(definitionId)
-            ? "traffic"
-            : isEventDefinition(definitionId)
-              ? "event"
-              : isGoalDefinition(definitionId)
-                ? "goal"
-                : performanceMetric(definitionId)
-                  ? "performance"
-                  : "none";
+        : siteIds && isTrafficDefinition(definitionId)
+          ? "sites"
+          : !siteId
+            ? "none"
+            : isTrafficDefinition(definitionId)
+              ? "traffic"
+              : isEventDefinition(definitionId)
+                ? "event"
+                : isGoalDefinition(definitionId)
+                  ? "goal"
+                  : performanceMetric(definitionId)
+                    ? "performance"
+                    : "none";
   // The team endpoint cannot apply filters: refuse rather than ignore them.
   const teamFilterConflict = family === "team" && filters.root !== null;
   const goalId =
@@ -115,6 +120,17 @@ export function useScalarSeries(
       ready && family === "traffic",
     ),
   );
+  // Explicit site sets query each site (filters apply) and sum the results.
+  const sites = useQueries({
+    queries: (siteIds ?? []).map((id) =>
+      siteOverviewQueryOptions(
+        id,
+        window,
+        filters,
+        ready && family === "sites",
+      ),
+    ),
+  });
   const team = useQuery(
     teamDashboardQueryOptions({
       teamId: teamId ?? "",
@@ -194,8 +210,9 @@ export function useScalarSeries(
 
   return useMemo<ScalarResult>(() => {
     if (family === "none") return { status: "unsupported", series: null };
-    if (!context.effective.ok || teamFilterConflict)
-      return { status: "error", series: null };
+    if (teamFilterConflict)
+      return { status: "filter-unsupported", series: null };
+    if (!context.effective.ok) return { status: "error", series: null };
     const settle = (
       series: ScalarSeries | null,
       ...queries: { isPending: boolean; isError: boolean }[]
@@ -213,6 +230,13 @@ export function useScalarSeries(
           traffic.data ? projectTraffic(definitionId, traffic.data) : null,
           traffic,
         );
+      case "sites": {
+        const merged = mergeOverviews(sites.map((query) => query.data));
+        return settle(merged ? projectTraffic(definitionId, merged) : null, {
+          isPending: sites.some((query) => query.isPending),
+          isError: sites.some((query) => query.isError),
+        });
+      }
       case "team":
         return settle(projectTeamTraffic(definitionId, team.data?.data), team);
       case "event":
@@ -273,6 +297,7 @@ export function useScalarSeries(
     performance,
     performanceReference.data,
     statistic,
+    sites,
     team,
     teamFilterConflict,
     traffic,
