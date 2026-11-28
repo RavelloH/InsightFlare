@@ -30,9 +30,11 @@ import type {
 } from "@/lib/edge/types";
 import { resolveSessionWindowMinutes } from "@/lib/edge/utils";
 import {
+  COMPACT_SNAPSHOT_PROTOCOL,
   type RealtimeSnapshotProtocol,
   resolveSnapshotProtocol,
 } from "@/lib/realtime/snapshot-codec";
+import { REALTIME_REFRESH_SNAPSHOT } from "@/lib/realtime/types";
 
 import {
   attachPerformanceToVisit as attachPerformanceToVisitInBufferStore,
@@ -96,6 +98,7 @@ import {
   REALTIME_LEASE_MAX_MS,
   REALTIME_USER_HEADER,
   rememberWebSocketLease,
+  reserveRealtimeSnapshotRefresh,
   revokeRealtimeUserSockets,
   WEBSOCKET_ATTACHMENT_VERSION,
   type WebSocketAttachment,
@@ -401,22 +404,22 @@ export class IngestDurableObject extends DurableObject {
     const client = pair[0];
     const server = pair[1];
 
+    const protocol = resolveSnapshotProtocol(url.searchParams.get("snapshot"));
     this.doState.acceptWebSocket(server);
     server.serializeAttachment({
       version: WEBSOCKET_ATTACHMENT_VERSION,
       connectedAtMs: now,
       leaseUntilMs,
       userId,
+      ...(protocol === COMPACT_SNAPSHOT_PROTOCOL
+        ? { lastSnapshotAtMs: now }
+        : {}),
     } satisfies WebSocketAttachment);
     rememberWebSocketLease(server, leaseUntilMs);
     logger.info("do.websocket.connected");
     if (
       await logger.measure("do.websocket.initial_snapshot", () =>
-        this.pushInitialSnapshotToSocket(
-          server,
-          logger,
-          resolveSnapshotProtocol(url.searchParams.get("snapshot")),
-        ),
+        this.pushInitialSnapshotToSocket(server, logger, protocol),
       )
     ) {
       logger.info("do.websocket.snapshot_sent");
@@ -452,9 +455,45 @@ export class IngestDurableObject extends DurableObject {
     );
   }
 
-  webSocketMessage(_socket: WebSocket, _message: string | ArrayBuffer): void {
-    // The realtime channel is server-to-client only. Handling the event is
-    // intentionally a no-op so client messages cannot keep the object awake.
+  async webSocketMessage(
+    socket: WebSocket,
+    message: string | ArrayBuffer,
+  ): Promise<void> {
+    if (
+      message !== REALTIME_REFRESH_SNAPSHOT ||
+      !reserveRealtimeSnapshotRefresh(socket, Date.now())
+    )
+      return;
+    const logger = createInvocationLogger({
+      source: "do",
+      trigger: "websocket",
+      waitUntil: (work) => this.doState.waitUntil(work),
+    });
+    registerInvocationMetrics(this.doEnv, logger);
+    logger.setRouteKey("do.websocket.snapshot_refresh");
+    let ok = false;
+    try {
+      await runWithInvocationLogger(logger, async () => {
+        await this.schemaReady;
+        ok = await logger.measure("do.websocket.refresh_snapshot", () =>
+          this.pushInitialSnapshotToSocket(
+            socket,
+            logger,
+            COMPACT_SNAPSHOT_PROTOCOL,
+          ),
+        );
+      });
+    } catch (error) {
+      logger.error("do.websocket.snapshot_refresh_failed", errorLogData(error));
+    } finally {
+      logger.setRequest({
+        route: "/ws",
+        method: "WEBSOCKET",
+        status: ok ? 200 : 500,
+        outcome: ok ? "ok" : "error",
+      });
+      logger.emit();
+    }
   }
 
   webSocketClose(

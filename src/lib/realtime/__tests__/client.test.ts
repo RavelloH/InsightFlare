@@ -38,6 +38,7 @@ class FakeSocket {
   onmessage: MessageHandler | null = null;
   onerror: EmptyHandler | null = null;
   onclose: ((event?: { code: number }) => void) | null = null;
+  readonly send = vi.fn((_message: string) => {});
   readonly close = vi.fn(() => {
     if (this.readyState === FakeSocket.CLOSED) return;
     this.readyState = FakeSocket.CLOSED;
@@ -688,6 +689,68 @@ describe("realtime client", () => {
     });
   });
 
+  it("coalesces explicit stale snapshot refreshes on the shared socket, then invalidates old observation", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    expect(await client.requestRealtimeSnapshotRefresh("absent")).toBe(false);
+    releases.push(client.acquireRealtimeChannel("refresh-site"));
+    const socket = sockets[0]!;
+    socket.open();
+    const snapshot = (at: number) =>
+      socket.message(
+        realtimeMessage("snapshot", {
+          activeNow: 0,
+          coverage: {
+            fromMs: at - 1800000,
+            toMs: at,
+            eventsComplete: true,
+            visitsComplete: true,
+          },
+          events: [],
+          visits: [],
+        }),
+      );
+    snapshot(Date.now());
+    const activity = vi.fn();
+    const stop = client.subscribeRealtimeActivity("refresh-site", activity);
+    expect(await client.requestRealtimeSnapshotRefresh("refresh-site")).toBe(
+      true,
+    );
+    expect(socket.send).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(30_000);
+    const first = client.requestRealtimeSnapshotRefresh("refresh-site");
+    expect(client.requestRealtimeSnapshotRefresh("refresh-site")).toBe(first);
+    expect(
+      socket.send.mock.calls.filter(
+        ([value]) => value === "refresh-snapshot-v1",
+      ),
+    ).toHaveLength(1);
+    snapshot(Date.now());
+    expect(await first).toBe(true);
+    expect(activity).toHaveBeenCalledWith({ type: "gap" });
+    expect(sockets).toHaveLength(1);
+    vi.advanceTimersByTime(30_000);
+    const failed = client.requestRealtimeSnapshotRefresh("refresh-site");
+    vi.advanceTimersByTime(8000);
+    expect(await failed).toBe(false);
+    expect(await client.requestRealtimeSnapshotRefresh("refresh-site")).toBe(
+      false,
+    );
+    expect(
+      socket.send.mock.calls.filter(
+        ([value]) => value === "refresh-snapshot-v1",
+      ),
+    ).toHaveLength(2);
+    vi.advanceTimersByTime(22000);
+    const closing = client.requestRealtimeSnapshotRefresh("refresh-site");
+    socket.closeFromServer(4003);
+    expect(await closing).toBe(false);
+    expect(await client.requestRealtimeSnapshotRefresh("refresh-site")).toBe(
+      false,
+    );
+    expect(sockets).toHaveLength(1);
+    stop();
+  });
   it("retains explicit incomplete snapshot coverage and does not synthesize omitted events", async () => {
     const client = await importClientWithEnv();
     vi.stubGlobal("WebSocket", FakeSocket);

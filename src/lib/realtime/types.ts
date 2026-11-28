@@ -9,6 +9,8 @@ import type {
 export type RealtimeConnectionState =
   "connecting" | "connected" | "disconnected" | "failed";
 
+export const REALTIME_REFRESH_SNAPSHOT = "refresh-snapshot-v1";
+export const REALTIME_REFRESH_SNAPSHOT_INTERVAL_MS = 30_000;
 export const REALTIME_AUTHORIZATION_REVOKED = "authorization-revoked";
 export const REALTIME_AUTHORIZATION_REVOKED_CLOSE_CODE = 4003;
 

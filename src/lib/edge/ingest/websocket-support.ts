@@ -1,6 +1,7 @@
 import {
   REALTIME_AUTHORIZATION_REVOKED,
   REALTIME_AUTHORIZATION_REVOKED_CLOSE_CODE,
+  REALTIME_REFRESH_SNAPSHOT_INTERVAL_MS,
 } from "@/lib/realtime/types";
 
 export const WEBSOCKET_ATTACHMENT_VERSION = 2;
@@ -13,6 +14,8 @@ export interface WebSocketAttachment {
   connectedAtMs: number;
   leaseUntilMs: number;
   userId: string;
+  /** Present only on compact-protocol connections. */
+  lastSnapshotAtMs?: number;
 }
 
 // No SQL, alarm or periodic read. Hibernation reconstructs from the serialized
@@ -41,6 +44,31 @@ export function readWebSocketLease(socket: WebSocket): number {
   }
   rememberWebSocketLease(socket, until);
   return until;
+}
+/** Reserve an explicit refresh before reading SQL; persisted on the existing
+ * attachment so hibernation cannot reset the cooldown. Missing fields from
+ * old connections fail closed. This is never called by ingestion. */
+export function reserveRealtimeSnapshotRefresh(
+  socket: WebSocket,
+  now: number,
+): boolean {
+  if (readWebSocketLease(socket) <= now) return false;
+  try {
+    const attachment =
+      socket.deserializeAttachment() as Partial<WebSocketAttachment> | null;
+    if (
+      attachment?.version !== WEBSOCKET_ATTACHMENT_VERSION ||
+      !isRealtimeUserId(attachment.userId) ||
+      typeof attachment.lastSnapshotAtMs !== "number" ||
+      !Number.isSafeInteger(attachment.lastSnapshotAtMs) ||
+      now - attachment.lastSnapshotAtMs < REALTIME_REFRESH_SNAPSHOT_INTERVAL_MS
+    )
+      return false;
+    socket.serializeAttachment({ ...attachment, lastSnapshotAtMs: now });
+    return true;
+  } catch {
+    return false;
+  }
 }
 export function isRealtimeUserId(value: unknown): value is string {
   return (

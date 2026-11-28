@@ -22,6 +22,7 @@ import type {
   TrackerClientPayload,
 } from "@/lib/edge/types";
 import { decodeSnapshotBlocks } from "@/lib/realtime/snapshot-codec";
+import { REALTIME_REFRESH_SNAPSHOT } from "@/lib/realtime/types";
 const NOW = Date.UTC(2026, 4, 25, 12, 0, 0);
 const VISIT_TIMEOUT_MS = 12 * 60 * 60 * 1000;
 const RECENT_EVENT_RETENTION_MS = 30 * 60 * 1000;
@@ -947,6 +948,65 @@ describe("IngestDurableObject", () => {
       }),
     );
     expect(missing.status).toBe(400);
+  });
+  it("refreshes only the requesting compact socket, with persisted cooldown and no SQL on denied requests", async () => {
+    const ctx = createTestDo();
+    await ctx.object.fetch(new Request("https://ingest.internal/active"));
+    const attach = (fields: Record<string, unknown> = {}) => {
+      const socket = new FakeWebSocket();
+      socket.serializeAttachment({
+        version: WEBSOCKET_ATTACHMENT_VERSION,
+        connectedAtMs: NOW - 60_000,
+        leaseUntilMs: NOW + 120_000,
+        userId: "user-1",
+        lastSnapshotAtMs: NOW - 30_000,
+        ...fields,
+      });
+      ctx.state.acceptWebSocket(socket as unknown as WebSocket);
+      return socket;
+    };
+    const requester = attach(),
+      other = attach(),
+      legacy = attach({ lastSnapshotAtMs: undefined }),
+      expired = attach({ leaseUntilMs: NOW });
+    const sql = vi.spyOn(ctx.sql, "exec");
+    const request = (
+      socket: FakeWebSocket,
+      message = REALTIME_REFRESH_SNAPSHOT,
+    ) => ctx.object.webSocketMessage(socket as unknown as WebSocket, message);
+    await request(legacy);
+    await request(expired);
+    await request(other, "ignored");
+    expect(sql).not.toHaveBeenCalled();
+    await request(requester);
+    expect(sql).toHaveBeenCalledTimes(2);
+    expect(requester.sent).toHaveLength(1);
+    expect(JSON.parse(requester.sent[0]!).data.encoding).toBe("compact-v1");
+    expect(other.sent).toHaveLength(0);
+    expect(requester.deserializeAttachment()).toMatchObject({
+      lastSnapshotAtMs: NOW,
+    });
+    const recovered = attach(
+      requester.deserializeAttachment() as Record<string, unknown>,
+    );
+    await request(requester);
+    await request(recovered);
+    expect(sql).toHaveBeenCalledTimes(2);
+    vi.setSystemTime(NOW + 30_000);
+    await request(recovered);
+    expect(sql).toHaveBeenCalledTimes(4);
+    expect(recovered.sent).toHaveLength(1);
+    const revoked = await ctx.object.fetch(
+      new Request("https://ingest.internal/realtime-revoke", {
+        method: "POST",
+        headers: { [REALTIME_USER_HEADER]: "user-1" },
+      }),
+    );
+    expect(revoked.status).toBe(200);
+    vi.setSystemTime(NOW + 60_000);
+    await request(recovered);
+    expect(sql).toHaveBeenCalledTimes(4);
+    expect(ctx.getAlarmAt()).toBeNull();
   });
   it("uses snapshot defaults and accepts authenticated websocket upgrades", async () => {
     const ctx = createTestDo({ ADMIN_WS_TOKEN: "secret-token" });

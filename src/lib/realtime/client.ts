@@ -32,6 +32,8 @@ import {
   REALTIME_BASELINE_SNAPSHOT_MAX_AGE_MS,
   REALTIME_BASELINE_SNAPSHOT_OVERLAP_MS,
   REALTIME_BASELINE_TAIL_MAX_MS,
+  REALTIME_REFRESH_SNAPSHOT,
+  REALTIME_REFRESH_SNAPSHOT_INTERVAL_MS,
 } from "@/lib/realtime/types";
 const RECORD_WINDOW_MS = 30 * 60 * 1000;
 // A per-channel retained-record guard, not an estimate of total JS heap.
@@ -44,6 +46,7 @@ const RECORD_RECOMPUTE_INTERVAL_MS = 5_000;
 const REALTIME_HEARTBEAT_INTERVAL_MS = 30_000;
 const REALTIME_HEARTBEAT_MESSAGE = "ping";
 const EVENT_BATCH_INTERVAL_MS = 80;
+const SNAPSHOT_REFRESH_TIMEOUT_MS = 8_000;
 const CHANNEL_IDLE_GRACE_MS = 30_000;
 const MAX_RENDERABLE_POINTS = 800;
 const PRESENCE_LEAVE_EVENT = "__presence_leave";
@@ -77,6 +80,13 @@ interface ChannelContext {
   eventFlushTimer: ReturnType<typeof setTimeout> | null;
   releaseTimer: ReturnType<typeof setTimeout> | null;
   running: boolean;
+  lastSnapshotRefreshAttemptMs: number | null;
+  pendingSnapshotRefresh: {
+    promise: Promise<boolean>;
+    resolve: (ok: boolean) => void;
+    timer: ReturnType<typeof setTimeout>;
+    previousTo: number;
+  } | null;
 }
 const channels = new Map<string, ChannelContext>();
 const activityListeners = new Map<string, Map<ActivityListener, number>>();
@@ -339,6 +349,8 @@ function getOrCreateChannel(siteId: string): ChannelContext {
     eventFlushTimer: null,
     releaseTimer: null,
     running: false,
+    lastSnapshotRefreshAttemptMs: null,
+    pendingSnapshotRefresh: null,
   };
   channels.set(siteId, context);
   return context;
@@ -374,7 +386,73 @@ function startChannel(channel: ChannelContext): void {
     pruneExpiredChannelState(channel);
   }, RECORD_RECOMPUTE_INTERVAL_MS);
 }
+function finishSnapshotRefresh(channel: ChannelContext, ok: boolean) {
+  const pending = channel.pendingSnapshotRefresh;
+  if (!pending) return;
+  channel.pendingSnapshotRefresh = null;
+  clearTimeout(pending.timer);
+  pending.resolve(ok);
+}
+
+/** Explicit action only. No channel acquisition, reconnect or network retry.
+ * The existing snapshot replacement path invalidates old observation scopes. */
+export function requestRealtimeSnapshotRefresh(
+  siteId: string,
+): Promise<boolean> {
+  const channel = channels.get(siteId);
+  const socket = channel?.socket;
+  if (
+    USE_REALTIME_MOCK ||
+    !channel ||
+    channel.refCount <= 0 ||
+    !channel.running ||
+    channel.state.status !== "connected" ||
+    !socket ||
+    socket.readyState !== SOCKET_STATE.OPEN ||
+    typeof socket.send !== "function"
+  )
+    return Promise.resolve(false);
+  if (channel.pendingSnapshotRefresh)
+    return channel.pendingSnapshotRefresh.promise;
+  const now = Date.now(),
+    previousTo = channel.state.snapshotCoverage?.toMs;
+  if (
+    typeof previousTo !== "number" ||
+    !Number.isSafeInteger(previousTo) ||
+    channel.state.snapshotActiveNow === null
+  )
+    return Promise.resolve(false);
+  if (
+    now >= previousTo &&
+    now - previousTo < REALTIME_BASELINE_SNAPSHOT_MAX_AGE_MS
+  )
+    return Promise.resolve(true);
+  if (
+    now < previousTo ||
+    (channel.lastSnapshotRefreshAttemptMs !== null &&
+      now - channel.lastSnapshotRefreshAttemptMs <
+        REALTIME_REFRESH_SNAPSHOT_INTERVAL_MS)
+  )
+    return Promise.resolve(false);
+  channel.lastSnapshotRefreshAttemptMs = now;
+  let resolve!: (ok: boolean) => void;
+  const promise = new Promise<boolean>((done) => {
+    resolve = done;
+  });
+  const timer = setTimeout(
+    () => finishSnapshotRefresh(channel, false),
+    SNAPSHOT_REFRESH_TIMEOUT_MS,
+  );
+  channel.pendingSnapshotRefresh = { promise, resolve, timer, previousTo };
+  try {
+    socket.send(REALTIME_REFRESH_SNAPSHOT);
+  } catch {
+    finishSnapshotRefresh(channel, false);
+  }
+  return promise;
+}
 function stopChannel(channel: ChannelContext): void {
+  finishSnapshotRefresh(channel, false);
   channel.visitProjection.projection = undefined;
   channel.visitProjection.blocks = undefined;
   if (activityListeners.has(channel.siteId))
@@ -500,6 +578,18 @@ function attachSocketHandlers(channel: ChannelContext): void {
     if (payload.type === "snapshot") {
       applySnapshot(channel, payload.data);
       publishChannelState(channel);
+      const pending = channel.pendingSnapshotRefresh;
+      if (pending) {
+        const at = channel.state.snapshotCoverage?.toMs;
+        finishSnapshotRefresh(
+          channel,
+          typeof at === "number" &&
+            at > pending.previousTo &&
+            channel.state.snapshotActiveNow !== null &&
+            Date.now() - at < REALTIME_BASELINE_SNAPSHOT_MAX_AGE_MS &&
+            at <= Date.now() + 1000,
+        );
+      }
       return;
     }
 
@@ -514,6 +604,7 @@ function attachSocketHandlers(channel: ChannelContext): void {
   };
 
   channel.socket.onclose = (event) => {
+    finishSnapshotRefresh(channel, false);
     if (event?.code === REALTIME_AUTHORIZATION_REVOKED_CLOSE_CODE) {
       revokeChannelAuthorization(channel);
       return;
@@ -777,6 +868,7 @@ function setChannelStatus(
   ) {
     notifyActivity(channel, { type: "gap" });
   }
+  if (status !== "connected") finishSnapshotRefresh(channel, false);
   channel.state.status = status;
   publishChannelState(channel);
 }

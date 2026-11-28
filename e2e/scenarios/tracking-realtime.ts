@@ -657,7 +657,7 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
  * with the real browser/DO clock just for this isolated site. */
 export function registerOverviewPreviewScenario(context: E2eContext) {
   test("P2 isolated real overview preview", async ({ page, browser }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(210_000);
     const control = process.env.INSIGHTFLARE_E2E_CONTROL_TOKEN!;
     const ctl = async (path: string, body: Record<string, unknown>) => {
       const response = await page.request.post("/__e2e__/" + path, {
@@ -766,6 +766,9 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         await context.flushSite(page, id);
         const requests: string[] = [];
         let sockets = 0;
+        let snapshotReceivedAt = 0,
+          snapshotCount = 0,
+          refreshMessages = 0;
         const pageviews = new Map<
           string,
           { visitorId: string; sessionId: string }
@@ -777,10 +780,17 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         page.on("websocket", (ws) => {
           if (ws.url().includes("/api/private/realtime/ws")) {
             sockets++;
+            ws.on("framesent", ({ payload }) => {
+              if (payload === "refresh-snapshot-v1") refreshMessages++;
+            });
             ws.on("framereceived", ({ payload }) => {
               try {
                 const message = JSON.parse(String(payload));
                 const data = message.data;
+                if (message.type === "snapshot") {
+                  snapshotReceivedAt = Date.now();
+                  snapshotCount++;
+                }
                 if (message.type === "event" && data?.eventKind === "pageview")
                   pageviews.set(data.pathname, {
                     visitorId: data.visitorId,
@@ -940,11 +950,37 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         console.log(
           "P2 filter scope cleared without resurrecting old generation or querying a new baseline",
         );
-        // Start a separate valid generation with a true page reload.
+        // Rearm and capture on the same native socket, without reloading.
+        await card.getByRole("button", { name: "Pause observation" }).click();
+        await expect(
+          card.getByText("Observation paused.", { exact: false }),
+        ).toBeVisible();
+        await card.getByRole("button", { name: "Resume observation" }).click();
+        expect(countBaselines()).toBe(1);
+        await expect
+          .poll(() => snapshotReceivedAt, { timeout: 10000 })
+          .toBeGreaterThan(0);
+        await expect
+          .poll(() => Date.now() - snapshotReceivedAt, { timeout: 40000 })
+          .toBeGreaterThanOrEqual(30_500);
+        const priorSnapshots = snapshotCount;
+        const priorRequests = requests.length;
+        await card
+          .getByRole("button", { name: "Refresh shared snapshot", exact: true })
+          .click();
+        await expect(
+          card.locator("[data-preview-snapshot-refresh]"),
+        ).toHaveText("Shared snapshot is fresh.", { timeout: 15000 });
+        expect(refreshMessages).toBe(1);
+        expect(snapshotCount).toBe(priorSnapshots + 1);
+        expect(sockets).toBe(1);
+        expect(requests.length).toBe(priorRequests);
         await ctl("clock/set", { nowMs: Date.now() });
-        await page.reload({ waitUntil: "domcontentloaded" });
-        await expect(card).toBeVisible({ timeout: 30_000 });
-        await expect(button).toBeEnabled({ timeout: 20_000 });
+        await card
+          .getByRole("button", { name: "Refresh report window", exact: true })
+          .click();
+        await expect(button).toBeEnabled({ timeout: 20000 });
+        expect(countBaselines()).toBe(1);
         await ctl("clock/set", { nowMs: Date.now() });
         const recapture = page.waitForResponse((r) =>
           r.url().includes("includeViewsBaseline=1"),
@@ -952,6 +988,11 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         await button.click();
         expect((await recapture).status()).toBe(200);
         await expect(total).toHaveText("3", { timeout: 10_000 });
+        expect(sockets).toBe(1);
+        expect(countBaselines()).toBe(2);
+        console.log(
+          "P2 same-page recapture: one explicit compact snapshot refresh, no additional WebSocket",
+        );
         // Force a real native close, not a synthetic channel state.
         const closed = await page.evaluate(() => {
           const sockets =
@@ -968,7 +1009,7 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         await expect(card.getByRole("img")).toHaveCount(0);
         await expect
           .poll(() => sockets, { timeout: 15_000 })
-          .toBeGreaterThanOrEqual(3);
+          .toBeGreaterThanOrEqual(2);
         await expect(total).toHaveCount(0);
         expect(countBaselines()).toBe(2);
         console.log(

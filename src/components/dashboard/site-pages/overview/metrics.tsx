@@ -28,6 +28,7 @@ import {
   shortDateTime,
 } from "@/lib/dashboard/format";
 import { buildOverviewMetricsLabels } from "@/lib/product-ui-labels/overview";
+import { requestRealtimeSnapshotRefresh } from "@/lib/realtime/client";
 
 import {
   buildOverviewMetricSeries,
@@ -331,6 +332,29 @@ function OverviewRealtimeDevelopmentPreview({
     search.get("realtimePreview") === "1",
   );
   const [paused, setPaused] = useState(false);
+  const { refreshWindow } = useDashboardQueryControls();
+  const refreshScope = useMemo(
+    () => ({}),
+    [
+      siteId,
+      realtimeAuthorizationScope,
+      window.from,
+      window.to,
+      window.preset,
+      window.interval,
+      window.timeZone,
+      previewEnabled,
+      paused,
+      filters,
+      comparisonQuery,
+    ],
+  );
+  const [snapshotRefresh, setSnapshotRefresh] = useState<{
+    scope: typeof refreshScope;
+    status: "pending" | "ready" | "unavailable";
+  } | null>(null);
+  const refreshStatus =
+    snapshotRefresh?.scope === refreshScope ? snapshotRefresh.status : null;
   const preview = useOverviewRealtimeViews(
     siteId,
     window,
@@ -352,6 +376,7 @@ function OverviewRealtimeDevelopmentPreview({
       preview.result ||
       previewStarted.current ||
       startingPreview ||
+      refreshStatus === "pending" ||
       isFetching
     )
       return;
@@ -392,6 +417,24 @@ function OverviewRealtimeDevelopmentPreview({
       intent?.consume(null);
       setStartingPreview(false);
     }
+  };
+  const refreshSnapshot = async () => {
+    if (
+      !previewEnabled ||
+      paused ||
+      !preview.ready ||
+      startingPreview ||
+      refreshStatus === "pending" ||
+      preview.result?.phase === "observed"
+    )
+      return;
+    setSnapshotRefresh({ scope: refreshScope, status: "pending" });
+    const ok = await requestRealtimeSnapshotRefresh(siteId);
+    setSnapshotRefresh((current) =>
+      current?.scope === refreshScope
+        ? { scope: refreshScope, status: ok ? "ready" : "unavailable" }
+        : current,
+    );
   };
   return (
     <>
@@ -481,8 +524,8 @@ function OverviewRealtimeDevelopmentPreview({
             ) : preview.result?.phase === "invalid" ? (
               <p>
                 Preview unavailable ({preview.result.reason}). Pause and resume
-                to prepare a new capture, or reload if the shared snapshot is no
-                longer fresh.
+                to prepare a new capture. Refresh the report window or shared
+                snapshot if needed.
               </p>
             ) : (
               <Button
@@ -493,6 +536,7 @@ function OverviewRealtimeDevelopmentPreview({
                   Boolean(preview.result) ||
                   isFetching ||
                   startingPreview ||
+                  refreshStatus === "pending" ||
                   previewStarted.current
                 }
                 onClick={() => void startPreview()}
@@ -504,7 +548,44 @@ function OverviewRealtimeDevelopmentPreview({
                     : "Refresh summary and capture preview"}
               </Button>
             )}
+            {refreshStatus ? (
+              <p role="status" data-preview-snapshot-refresh>
+                {refreshStatus === "pending"
+                  ? "Refreshing shared snapshot…"
+                  : refreshStatus === "ready"
+                    ? "Shared snapshot is fresh."
+                    : "Shared snapshot refresh unavailable. No automatic retry."}
+              </p>
+            ) : null}
             <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={
+                  paused ||
+                  !preview.ready ||
+                  startingPreview ||
+                  refreshStatus === "pending" ||
+                  preview.result?.phase === "observed"
+                }
+                onClick={() => void refreshSnapshot()}
+              >
+                Refresh shared snapshot
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={
+                  paused ||
+                  !preview.ready ||
+                  startingPreview ||
+                  isFetching ||
+                  preview.result?.phase === "observed"
+                }
+                onClick={refreshWindow}
+              >
+                Refresh report window
+              </Button>
               <Button
                 variant="outline"
                 size="sm"
