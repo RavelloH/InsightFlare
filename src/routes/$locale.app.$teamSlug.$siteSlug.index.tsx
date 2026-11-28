@@ -82,6 +82,20 @@ function SiteOverviewPage() {
       messages={messages}
       siteId={siteContext.activeSite.id}
       siteDomain={siteContext.activeSite.domain}
+      realtimePreviewScope={
+        import.meta.env.DEV
+          ? JSON.stringify([
+              siteContext.user.id,
+              siteContext.user.systemRole,
+              siteContext.user.updatedAt,
+              siteContext.activeTeam.id,
+              siteContext.activeTeam.membershipRole,
+              siteContext.activeTeam.updatedAt,
+              siteContext.activeSite.id,
+              siteContext.activeSite.updatedAt,
+            ])
+          : undefined
+      }
       pathname={buildSitePath(
         locale,
         siteContext.activeTeam.slug,

@@ -37,6 +37,7 @@ export function OverviewClientPage({
   pathname,
   showSourceLinkTab,
   deferredReads,
+  realtimePreviewScope,
 }: OverviewClientPageProps) {
   const queryEnabled = useDashboardQueryReady();
   const transport = useDashboardDeferredReadTransport(deferredReads);
@@ -104,6 +105,7 @@ export function OverviewClientPage({
         subtitle={messages.overview.subtitle}
       />
       <OverviewMetricsSection
+        realtimePreviewScope={realtimePreviewScope}
         locale={locale}
         messages={messages}
         siteId={siteId}

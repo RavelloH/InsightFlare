@@ -62,10 +62,14 @@ vi.mock("@/lib/realtime/client", () => ({
 }));
 
 import { EMPTY_DASHBOARD_FILTER_DOCUMENT } from "@/lib/dashboard/filter-state";
-import type { TimeWindow } from "@/lib/dashboard/query-state";
+import {
+  resolveTimeWindow,
+  type TimeWindow,
+} from "@/lib/dashboard/query-state";
 
 import {
   overviewSummaryQueryOptions,
+  resolveObservedOverviewEnd,
   useOverviewComparisonQuery,
   useOverviewRealtimeViews,
   useOverviewSummaryQuery,
@@ -130,14 +134,118 @@ beforeEach(() => {
 });
 
 describe("overview query hooks", () => {
+  it("advances the local end without changing the report start, and stops on a day boundary or clock regression", () => {
+    const now = Date.UTC(2026, 10, 28, 23, 58, 20);
+    const window = resolveTimeWindow("30d", now, {
+      timeZone: "UTC",
+      interval: "day",
+    });
+    expect(resolveObservedOverviewEnd(window, window.to, now)).toBe(window.to);
+    const next = Date.UTC(2026, 10, 28, 23, 59, 30);
+    expect(resolveObservedOverviewEnd(window, window.to, next)).toBe(next + 1);
+    expect(
+      resolveObservedOverviewEnd(window, next + 1, Date.UTC(2026, 10, 29)),
+    ).toBeNull();
+    expect(
+      resolveObservedOverviewEnd(window, next + 1, now - 60000),
+    ).toBeNull();
+    expect(
+      resolveObservedOverviewEnd({ ...window, preset: "24h" }, window.to, now),
+    ).toBeNull();
+    const ny = Date.UTC(2026, 10, 1, 5, 30);
+    const nyWindow = resolveTimeWindow("today", ny, {
+      timeZone: "America/New_York",
+    });
+    expect(
+      resolveObservedOverviewEnd(nyWindow, nyWindow.to, ny + 3600000),
+    ).toBe(ny + 3600000 + 1);
+    expect(
+      resolveObservedOverviewEnd(
+        nyWindow,
+        nyWindow.to,
+        Date.UTC(2026, 10, 2, 5),
+      ),
+    ).toBeNull();
+  });
+  it("starts a local clock only after claiming, then expires without network or timer retention", () => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.UTC(2026, 10, 28, 12, 0, 30);
+      vi.setSystemTime(now);
+      const window = resolveTimeWindow("30d", now, {
+        timeZone: "UTC",
+        interval: "day",
+      });
+      mocks.realtimeState = {
+        status: "connected",
+        hasConnected: true,
+        snapshotActiveNow: 0,
+        events: [],
+        visits: [],
+        points: [],
+        snapshotCoverage: {
+          fromMs: now - 1800000,
+          toMs: now,
+          eventsComplete: true,
+          visitsComplete: true,
+          pendingOlderVisitsComplete: true,
+        },
+      };
+      let callback: ((value: unknown) => void) | undefined;
+      let state: unknown = { phase: "collecting" };
+      const session = {
+        read: () => state,
+        readTrend: () => null,
+        installBaseline: vi.fn(),
+        advanceEnd: vi.fn((end: number) => {
+          state = {
+            phase: "observed",
+            views: 100,
+            additionalViews: 1,
+            endExclusiveMs: end,
+          };
+        }),
+        invalidate: vi.fn((reason: string) => {
+          state = { phase: "invalid", reason };
+          callback?.(state);
+        }),
+        dispose: vi.fn(),
+      };
+      mocks.beginObservedOverviewViews.mockImplementation(
+        (_scope, onChange) => {
+          callback = onChange;
+          return session;
+        },
+      );
+      const generation = useOverviewRealtimeViews(
+        "site-1",
+        window,
+        filters,
+        null,
+        "auth-1",
+        true,
+      );
+      expect(vi.getTimerCount()).toBe(0);
+      expect(generation.takeBaselineIntent()).toBeDefined();
+      expect(vi.getTimerCount()).toBe(1);
+      vi.advanceTimersByTime(31000);
+      expect(session.advanceEnd).toHaveBeenLastCalledWith(now + 31000 + 1);
+      expect(mocks.fetchOverview).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(269000);
+      expect(session.invalidate).toHaveBeenCalledExactlyOnceWith("scope");
+      expect(vi.getTimerCount()).toBe(0);
+      mocks.cleanup?.();
+      expect(session.dispose).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("starts observing before the private D1 baseline request and disposes its generation", async () => {
     const now = Date.now();
     const window = {
-      preset: "30d" as const,
-      from: now - 86400000,
+      ...resolveTimeWindow("30d", now, { timeZone: "UTC", interval: "day" }),
       to: now + 30000,
-      interval: "day" as const,
-      timeZone: "UTC",
     };
     mocks.realtimeState = {
       status: "connected",
@@ -168,17 +276,20 @@ describe("overview query hooks", () => {
       persistedTail: [] as const,
     };
     let onChange: ((value: unknown) => void) | undefined;
+    let resultState: unknown = { phase: "collecting" };
     const installBaseline = vi.fn((_value: unknown) => {
-      onChange?.({
+      resultState = {
         phase: "observed",
         views: 101,
         additionalViews: 1,
         endExclusiveMs: window.to,
-      });
+      };
+      onChange?.(resultState);
       return true;
     });
     const session = {
-      read: () => ({ phase: "collecting" as const }),
+      read: () => resultState,
+      readTrend: () => null,
       installBaseline,
       invalidate: vi.fn(),
       advanceEnd: vi.fn(),

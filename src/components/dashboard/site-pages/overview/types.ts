@@ -19,6 +19,8 @@ export interface OverviewClientPageProps {
   pathname: string;
   showSourceLinkTab?: boolean;
   deferredReads?: DeferredPrivateReads | null;
+  /** Authorized route identity, for loopback development preview only. */
+  realtimePreviewScope?: string;
   transport?: PrivateReadTransport;
   queryEnabled?: boolean;
 }
@@ -226,6 +228,7 @@ export interface OverviewPagesSectionProps extends OverviewClientPageProps {
 }
 
 export interface OverviewDataSectionProps {
+  realtimePreviewScope?: string;
   transport?: PrivateReadTransport;
   queryEnabled?: boolean;
   locale: Locale;

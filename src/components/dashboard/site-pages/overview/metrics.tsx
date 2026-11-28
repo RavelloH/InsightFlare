@@ -1,10 +1,11 @@
-import { useMemo } from "react";
+import { useMemo, useRef, useState } from "react";
 import { TrafficPairBarChart } from "@insightflare/product-ui/charts";
 import {
   type OverviewMetricKey,
   OverviewMetricsView,
   type OverviewMetricsViewItem,
 } from "@insightflare/product-ui/overview";
+import { Button } from "@insightflare/ui/button";
 import {
   Card,
   CardContent,
@@ -12,7 +13,10 @@ import {
   CardTitle,
 } from "@insightflare/ui/card";
 import { RiLineChartLine } from "@remixicon/react";
+import { useQueryClient } from "@tanstack/react-query";
 
+import { useLiveSearchParams } from "@/lib/dashboard/client/history";
+import type { DashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
 import {
   durationFormat,
   intlLocale,
@@ -25,7 +29,9 @@ import { buildOverviewMetricsLabels } from "@/lib/product-ui-labels/overview";
 import {
   buildOverviewMetricSeries,
   comparisonLabelForQuery,
+  overviewSummaryQueryOptions,
   useOverviewComparisonQuery,
+  useOverviewRealtimeViews,
   useOverviewSummaryQuery,
 } from "./metrics-data";
 import {
@@ -45,6 +51,7 @@ export function OverviewMetricsSection({
   filters,
   transport,
   queryEnabled,
+  realtimePreviewScope,
 }: OverviewDataSectionProps) {
   const comparisonQuery = useOverviewComparisonQuery(window, filters);
   const {
@@ -201,16 +208,196 @@ export function OverviewMetricsSection({
   ]);
 
   return (
-    <OverviewMetricsView
-      items={items}
-      labels={labels}
-      loading={loading}
-      locale={locale}
-      timeZone={window.timeZone}
-      interval={window.interval}
-      animationKey={metricChartAnimationKey}
-      comparisonLabel={comparisonLabel}
-    />
+    <>
+      <OverviewMetricsView
+        items={items}
+        labels={labels}
+        loading={loading}
+        locale={locale}
+        timeZone={window.timeZone}
+        interval={window.interval}
+        animationKey={metricChartAnimationKey}
+        comparisonLabel={comparisonLabel}
+      />
+      {import.meta.env.DEV && realtimePreviewScope ? (
+        <OverviewRealtimeDevelopmentPreview
+          siteId={siteId}
+          locale={locale}
+          window={window}
+          filters={filters}
+          comparisonQuery={comparisonQuery}
+          queryEnabled={queryEnabled}
+          realtimePreviewScope={realtimePreviewScope}
+          isFetching={isFetching}
+        />
+      ) : null}
+    </>
+  );
+}
+// Kept outside the production metrics component so normal rendering does
+// not mount a candidate subscription, state machine, or timer.
+function OverviewRealtimeDevelopmentPreview({
+  siteId,
+  locale,
+  window,
+  filters,
+  comparisonQuery,
+  queryEnabled,
+  realtimePreviewScope,
+  isFetching,
+}: Pick<
+  OverviewDataSectionProps,
+  | "siteId"
+  | "locale"
+  | "window"
+  | "filters"
+  | "queryEnabled"
+  | "realtimePreviewScope"
+> & {
+  comparisonQuery: DashboardComparisonQuery | null;
+  isFetching: boolean;
+}) {
+  const search = useLiveSearchParams();
+  const previewEnabled = Boolean(
+    import.meta.env.DEV &&
+    realtimePreviewScope &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(
+      globalThis.location?.hostname,
+    ) &&
+    search.get("realtimePreview") === "1",
+  );
+  const preview = useOverviewRealtimeViews(
+    siteId,
+    window,
+    filters,
+    comparisonQuery,
+    realtimePreviewScope,
+    previewEnabled && queryEnabled !== false,
+  );
+  const queryClient = useQueryClient();
+  const [startingPreview, setStartingPreview] = useState(false);
+  const previewStarted = useRef(false);
+  const previewBuckets = preview.trend?.slice(-30) ?? [];
+  const previewMax = Math.max(1, ...previewBuckets.map((row) => row[2]));
+  const startPreview = async () => {
+    if (
+      !previewEnabled ||
+      !preview.ready ||
+      preview.result ||
+      previewStarted.current ||
+      startingPreview ||
+      isFetching
+    )
+      return;
+    const ordinary = overviewSummaryQueryOptions({
+      siteId,
+      window,
+      filters,
+      comparisonQuery,
+      queryEnabled,
+    });
+    if (queryClient.isFetching({ queryKey: ordinary.queryKey, exact: true }))
+      return;
+    previewStarted.current = true;
+    setStartingPreview(true);
+    // Validate coverage and attach the buffer before a manual query. A
+    // rejected intent must not trigger an unrelated ordinary refresh.
+    const intent = preview.takeBaselineIntent();
+    let pendingIntent = intent;
+    try {
+      if (!intent) return;
+      const options = overviewSummaryQueryOptions({
+        siteId,
+        window,
+        filters,
+        comparisonQuery,
+        queryEnabled,
+        takeBaselineIntent: () => {
+          const next = pendingIntent;
+          pendingIntent = undefined;
+          return next;
+        },
+      });
+      await queryClient.fetchQuery({ ...options, staleTime: 0, retry: false });
+    } catch {
+      /* Ordinary query error handling remains in charge. */
+    } finally {
+      pendingIntent = undefined;
+      intent?.consume(null);
+      setStartingPreview(false);
+    }
+  };
+  return (
+    <>
+      {previewEnabled ? (
+        <Card data-realtime-overview-preview>
+          <CardHeader>
+            <CardTitle>Development preview · observed views</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            <p className="text-muted-foreground">
+              Candidate only; historical coverage is not proven. SQL metrics
+              above remain unchanged. Preview expires after 5 minutes or when
+              leaving the visible page.
+            </p>
+            {preview.result?.phase === "observed" ? (
+              <>
+                <div className="text-2xl tabular-nums">
+                  {numberFormat(locale, preview.result.views)}
+                </div>
+                <p>
+                  Observed increment: +
+                  {numberFormat(locale, preview.result.additionalViews)}
+                </p>
+                {preview.trend && preview.trend.length > 0 ? (
+                  <div
+                    className="flex h-12 items-end gap-0.5"
+                    role="img"
+                    aria-label="Observed view trend, latest 30 calendar buckets"
+                  >
+                    {previewBuckets.map(([start, _end, views]) => (
+                      <div
+                        key={start}
+                        className="min-w-0 flex-1 rounded-sm bg-foreground/60"
+                        style={{
+                          height: Math.max(1, (views / previewMax) * 48) + "px",
+                        }}
+                        title={numberFormat(locale, views)}
+                        aria-hidden="true"
+                      />
+                    ))}
+                  </div>
+                ) : null}
+              </>
+            ) : preview.result?.phase === "invalid" ? (
+              <p>
+                Preview unavailable ({preview.result.reason}). Reload to try a
+                new generation.
+              </p>
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={
+                  !preview.ready ||
+                  Boolean(preview.result) ||
+                  isFetching ||
+                  startingPreview ||
+                  previewStarted.current
+                }
+                onClick={() => void startPreview()}
+              >
+                {preview.result?.phase === "collecting" || startingPreview
+                  ? "Collecting…"
+                  : previewStarted.current
+                    ? "Reload to try again"
+                    : "Refresh summary and capture preview"}
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
+    </>
   );
 }
 export function OverviewTrendSection({

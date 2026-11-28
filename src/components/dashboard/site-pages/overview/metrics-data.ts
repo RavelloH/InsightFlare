@@ -14,7 +14,10 @@ import {
   resolveDashboardComparisonQuery,
 } from "@/lib/dashboard/comparison-query";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
-import type { TimeWindow } from "@/lib/dashboard/query-state";
+import {
+  resolveTimeWindow,
+  type TimeWindow,
+} from "@/lib/dashboard/query-state";
 import type { OverviewData, TrendData } from "@/lib/dashboard-api/client/edge";
 import { type FilterDocument } from "@/lib/filter-contract/index";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -26,6 +29,7 @@ import {
 import type {
   RealtimeChannelState,
   RealtimeViewsBaseline,
+  RealtimeViewsTrendBucket,
 } from "@/lib/realtime/types";
 import {
   REALTIME_BASELINE_SNAPSHOT_MAX_AGE_MS,
@@ -126,6 +130,31 @@ const GROWING_PRESETS: readonly TimeWindow["preset"][] = [
   "6m",
   "12m",
 ];
+
+// The preview lifetime is intentionally bounded; no background repair or
+// automatic fresh historical query is allowed after a generation expires.
+const OVERVIEW_PREVIEW_MAX_AGE_MS = 5 * 60_000;
+const OVERVIEW_PREVIEW_TICK_MS = 1000;
+
+export function resolveObservedOverviewEnd(
+  timeWindow: TimeWindow,
+  previousEnd: number,
+  now: number,
+): number | null {
+  if (
+    !GROWING_PRESETS.includes(timeWindow.preset) ||
+    !Number.isSafeInteger(now) ||
+    !Number.isSafeInteger(previousEnd) ||
+    now < previousEnd - 60_000
+  )
+    return null;
+  const current = resolveTimeWindow(timeWindow.preset, now, {
+    timeZone: timeWindow.timeZone,
+    interval: timeWindow.interval,
+  });
+  if (current.from !== timeWindow.from) return null;
+  return Math.max(previousEnd, now + 1);
+}
 
 export type OverviewBaselineIntent = {
   tailFromMs: number;
@@ -468,6 +497,7 @@ export function useOverviewRealtimeViews(
   const [published, setPublished] = useState<{
     token: typeof token;
     result: ObservedViewsResult;
+    trend: readonly RealtimeViewsTrendBucket[] | null;
   } | null>(null);
 
   useEffect(() => {
@@ -486,6 +516,23 @@ export function useOverviewRealtimeViews(
     let active = true,
       claimed = false;
     let session: ReturnType<typeof beginObservedOverviewViews> | undefined;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const stopTimer = () => {
+      if (timer !== undefined) {
+        clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const stopForVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        stopTimer();
+        session?.invalidate("scope");
+      }
+    };
+    const stopForPageHide = () => {
+      stopTimer();
+      session?.invalidate("scope");
+    };
     const generation = {
       token,
       take: (): OverviewBaselineIntent | undefined => {
@@ -493,6 +540,8 @@ export function useOverviewRealtimeViews(
         claimed = true;
         const now = Date.now();
         if (
+          document.visibilityState === "hidden" ||
+          resolveObservedOverviewEnd(timeWindow, timeWindow.to, now) === null ||
           tailFromMs >= timeWindow.to ||
           timeWindow.to - tailFromMs > REALTIME_BASELINE_TAIL_MAX_MS ||
           Math.abs(timeWindow.to - now) > 60_000 ||
@@ -502,8 +551,16 @@ export function useOverviewRealtimeViews(
         )
           return;
         const isCurrent = () => active && owner.current === generation;
+        let lastResult: ObservedViewsResult | undefined;
+        let lastTrend: readonly RealtimeViewsTrendBucket[] | null = null;
         const publish = (result: ObservedViewsResult) => {
-          if (isCurrent()) setPublished({ token, result });
+          if (result.phase === "invalid") stopTimer();
+          if (!isCurrent()) return;
+          const trend = session?.readTrend() ?? null;
+          if (lastResult === result && lastTrend === trend) return;
+          lastResult = result;
+          lastTrend = trend;
+          setPublished({ token, result, trend });
         };
         session = beginObservedOverviewViews(
           {
@@ -512,7 +569,9 @@ export function useOverviewRealtimeViews(
             tailFromMs,
             endExclusiveMs: timeWindow.to,
           },
-          publish,
+          (result) => {
+            if (result.phase === "invalid") publish(result);
+          },
         );
         publish(session.read());
         if (session.read().phase === "invalid") {
@@ -521,14 +580,42 @@ export function useOverviewRealtimeViews(
           return;
         }
         let consumed = false;
+        let end = timeWindow.to;
+        const tick = () => {
+          if (!isCurrent() || !session) {
+            stopTimer();
+            return;
+          }
+          const at = Date.now();
+          const next = resolveObservedOverviewEnd(timeWindow, end, at);
+          if (
+            next === null ||
+            at < now ||
+            at - now >= OVERVIEW_PREVIEW_MAX_AGE_MS ||
+            document.visibilityState === "hidden"
+          ) {
+            session.invalidate("scope");
+            stopTimer();
+            return;
+          }
+          end = next;
+          session.advanceEnd(end);
+          publish(session.read());
+        };
+        timer = setInterval(tick, OVERVIEW_PREVIEW_TICK_MS);
+        document.addEventListener("visibilitychange", stopForVisibility);
+        window.addEventListener("pagehide", stopForPageHide);
         return {
           tailFromMs,
           isCurrent,
           consume(baseline) {
-            if (consumed || !isCurrent()) return;
+            if (consumed || !isCurrent() || session!.read().phase === "invalid")
+              return;
             consumed = true;
-            if (baseline) session!.installBaseline(baseline);
-            else session!.invalidate("baseline");
+            if (baseline) {
+              session!.installBaseline(baseline);
+              publish(session!.read());
+            } else session!.invalidate("baseline");
           },
         };
       },
@@ -536,6 +623,9 @@ export function useOverviewRealtimeViews(
     owner.current = generation;
     return () => {
       active = false;
+      stopTimer();
+      document.removeEventListener("visibilitychange", stopForVisibility);
+      window.removeEventListener("pagehide", stopForPageHide);
       if (owner.current === generation) owner.current = null;
       session?.dispose();
     };
@@ -554,6 +644,9 @@ export function useOverviewRealtimeViews(
 
   return {
     result: eligible && published?.token === token ? published.result : null,
+    trend: eligible && published?.token === token ? published.trend : null,
+    ready:
+      eligible && readiness.status === "connected" && readiness.snapshotReady,
     takeBaselineIntent: () =>
       owner.current?.token === token ? owner.current.take() : undefined,
   };
