@@ -73,6 +73,7 @@ import { RealtimeEventSchema } from "@/schemas/realtime";
 
 import {
   hasOverviewPageviewActivity,
+  isOverviewObservationEligible,
   overviewSummaryQueryOptions,
   resolveObservedOverviewEnd,
   useOverviewActivityNotice,
@@ -141,6 +142,72 @@ beforeEach(() => {
 });
 
 describe("overview query hooks", () => {
+  it("allows observation only for authorized, unfiltered growing private reports", () => {
+    const now = Date.now(),
+      window = resolveTimeWindow("today", now, {
+        timeZone: "UTC",
+        interval: "hour",
+      });
+    expect(
+      isOverviewObservationEligible("site-1", window, filters, null, "scope"),
+    ).toBe(true);
+    expect(
+      isOverviewObservationEligible(
+        "public:site-1",
+        window,
+        filters,
+        null,
+        "scope",
+      ),
+    ).toBe(false);
+    expect(
+      isOverviewObservationEligible("site-1", window, filters, null, undefined),
+    ).toBe(false);
+    expect(
+      isOverviewObservationEligible(
+        "site-1",
+        { ...window, preset: "yesterday" },
+        filters,
+        null,
+        "scope",
+      ),
+    ).toBe(false);
+    expect(
+      isOverviewObservationEligible(
+        "site-1",
+        { ...window, preset: "24h" },
+        filters,
+        null,
+        "scope",
+      ),
+    ).toBe(false);
+    expect(
+      isOverviewObservationEligible(
+        "site-1",
+        window,
+        filters,
+        {} as never,
+        "scope",
+      ),
+    ).toBe(false);
+    expect(
+      isOverviewObservationEligible(
+        "site-1",
+        window,
+        { ...filters, root: {} as never },
+        null,
+        "scope",
+      ),
+    ).toBe(false);
+    vi.stubEnv("VITE_DEMO_MODE", "1");
+    try {
+      expect(
+        isOverviewObservationEligible("site-1", window, filters, null, "scope"),
+      ).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it("recognizes only current scoped pageview activity, not custom visit names, future facts or gaps", () => {
     const now = Date.UTC(2026, 10, 28, 12);
     const window = resolveTimeWindow("today", now, {

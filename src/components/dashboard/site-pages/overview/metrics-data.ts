@@ -565,6 +565,23 @@ function equalOverviewRealtimeReadiness(
  * Callers must explicitly provide the current authenticated scope generation;
  * until the page has that capability the default remains disabled.
  */
+export function isOverviewObservationEligible(
+  siteId: string,
+  timeWindow: TimeWindow,
+  filters: FilterDocument,
+  comparisonQuery: DashboardComparisonQuery | null,
+  authorizationGeneration?: string,
+): boolean {
+  return (
+    import.meta.env.VITE_DEMO_MODE !== "1" &&
+    Boolean(authorizationGeneration) &&
+    Boolean(siteId) &&
+    !siteId.startsWith("public:") &&
+    !comparisonQuery &&
+    filters.root === null &&
+    GROWING_PRESETS.includes(timeWindow.preset)
+  );
+}
 export function useOverviewRealtimeViews(
   siteId: string,
   timeWindow: TimeWindow,
@@ -576,12 +593,13 @@ export function useOverviewRealtimeViews(
   const filtersKey = filterQueryKey(filters);
   const eligible =
     enabled &&
-    Boolean(authorizationGeneration) &&
-    Boolean(siteId) &&
-    !siteId.startsWith("public:") &&
-    !comparisonQuery &&
-    filters.root === null &&
-    GROWING_PRESETS.includes(timeWindow.preset);
+    isOverviewObservationEligible(
+      siteId,
+      timeWindow,
+      filters,
+      comparisonQuery,
+      authorizationGeneration,
+    );
   const readiness = useRealtimeChannelSelector(
     siteId,
     selectOverviewRealtimeReadiness,

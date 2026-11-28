@@ -1068,6 +1068,58 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         console.log(
           "P2 explicit report refresh: current precise window, ordinary SQL views=4, no new baseline",
         );
+        const entry = page.locator("[data-realtime-observation-entry]");
+        if (process.env.VITE_REALTIME_OBSERVATION_MODE === "1") {
+          const previousSockets = sockets,
+            previousBaselines = countBaselines();
+          await expect(entry).toBeVisible();
+          await entry.click();
+          await expect(
+            card.getByText("实时观测 · 实验性", { exact: true }),
+          ).toBeVisible();
+          await expect(
+            card.getByText("观测数据可能不完整", { exact: false }),
+          ).toBeVisible();
+          expect(countBaselines()).toBe(previousBaselines);
+          expect(sockets).toBe(previousSockets);
+          await card
+            .getByRole("button", { name: "刷新共享快照", exact: true })
+            .click();
+          await expect(
+            card.locator("[data-preview-snapshot-refresh]"),
+          ).toHaveText("共享快照已更新。", { timeout: 15000 });
+          const capture = card.getByRole("button", {
+            name: "刷新总览并开始观测",
+            exact: true,
+          });
+          await expect(capture).toBeEnabled({ timeout: 15000 });
+          await ctl("clock/set", { nowMs: Date.now() });
+          const result = page.waitForResponse((r) =>
+            r.url().includes("includeViewsBaseline=1"),
+          );
+          await capture.click();
+          expect((await result).status()).toBe(200);
+          await expect(total).toHaveText("4", { timeout: 10000 });
+          expect(countBaselines()).toBe(previousBaselines + 1);
+          expect(sockets).toBe(previousSockets);
+          await card
+            .getByRole("button", { name: "结束观测", exact: true })
+            .click();
+          await expect(card).toHaveCount(0);
+          await expect(entry).toBeVisible();
+          await entry.click();
+          await expect(card).toBeVisible();
+          await changeSearch("filter[page.path]", "/preview-next");
+          await expect(card).toHaveCount(0);
+          await expect(entry).toHaveCount(0);
+          await changeSearch("filter[page.path]", null);
+          await expect(entry).toBeVisible();
+          await expect(card).toHaveCount(0);
+          expect(countBaselines()).toBe(previousBaselines + 1);
+          console.log(
+            "P2 product observation opt-in, capture, stop and scope isolation verified",
+          );
+        } else await expect(entry).toHaveCount(0);
       } finally {
         await visitor.close();
       }

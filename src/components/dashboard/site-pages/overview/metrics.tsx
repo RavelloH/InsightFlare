@@ -33,6 +33,7 @@ import { requestRealtimeSnapshotRefresh } from "@/lib/realtime/client";
 import {
   buildOverviewMetricSeries,
   comparisonLabelForQuery,
+  isOverviewObservationEligible,
   overviewSummaryQueryOptions,
   useOverviewActivityNotice,
   useOverviewComparisonQuery,
@@ -245,8 +246,11 @@ export function OverviewMetricsSection({
           comparisonLabel={comparisonLabel}
         />
       </div>
-      {import.meta.env.DEV && realtimeAuthorizationScope ? (
-        <OverviewRealtimeDevelopmentPreview
+      {(import.meta.env.DEV ||
+        import.meta.env.VITE_REALTIME_OBSERVATION_MODE === "1") &&
+      realtimeAuthorizationScope ? (
+        <OverviewRealtimeObservationEntry
+          messages={messages}
           siteId={siteId}
           locale={locale}
           window={window}
@@ -299,9 +303,85 @@ function OverviewActivityNotice({
     </AutoResizer>
   );
 }
-// Kept outside the production metrics component so normal rendering does
-// not mount a candidate subscription, state machine, or timer.
-function OverviewRealtimeDevelopmentPreview({
+// The default build and ordinary page never arm the candidate. The product
+// switch is deliberately ephemeral and scoped to the current report.
+type ObservationProps = Pick<
+  OverviewDataSectionProps,
+  | "siteId"
+  | "locale"
+  | "messages"
+  | "window"
+  | "filters"
+  | "queryEnabled"
+  | "realtimeAuthorizationScope"
+> & { comparisonQuery: DashboardComparisonQuery | null; isFetching: boolean };
+function OverviewRealtimeObservationEntry(props: ObservationProps) {
+  const {
+    siteId,
+    window,
+    filters,
+    comparisonQuery,
+    realtimeAuthorizationScope,
+    queryEnabled,
+    messages,
+  } = props;
+  const search = useLiveSearchParams();
+  const development = Boolean(
+    import.meta.env.DEV &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(
+      globalThis.location?.hostname,
+    ) &&
+    search.get("realtimePreview") === "1",
+  );
+  const eligible =
+    import.meta.env.VITE_REALTIME_OBSERVATION_MODE === "1" &&
+    queryEnabled !== false &&
+    isOverviewObservationEligible(
+      siteId,
+      window,
+      filters,
+      comparisonQuery,
+      realtimeAuthorizationScope,
+    );
+  const scope = useMemo(
+    () => ({}),
+    [
+      siteId,
+      realtimeAuthorizationScope,
+      window.preset,
+      window.from,
+      window.interval,
+      window.timeZone,
+      eligible,
+    ],
+  );
+  const [enabled, setEnabled] = useState<typeof scope | null>(null);
+  if (development)
+    return (
+      <OverviewRealtimeObservation key="development" {...props} development />
+    );
+  if (!eligible) return null;
+  if (enabled === scope)
+    return (
+      <OverviewRealtimeObservation
+        key="product"
+        {...props}
+        development={false}
+        stop={() => setEnabled(null)}
+      />
+    );
+  return (
+    <Button
+      data-realtime-observation-entry
+      variant="outline"
+      size="sm"
+      onClick={() => setEnabled(scope)}
+    >
+      {messages.realtime.overviewObservationEnable}
+    </Button>
+  );
+}
+function OverviewRealtimeObservation({
   siteId,
   locale,
   window,
@@ -310,27 +390,12 @@ function OverviewRealtimeDevelopmentPreview({
   queryEnabled,
   realtimeAuthorizationScope,
   isFetching,
-}: Pick<
-  OverviewDataSectionProps,
-  | "siteId"
-  | "locale"
-  | "window"
-  | "filters"
-  | "queryEnabled"
-  | "realtimeAuthorizationScope"
-> & {
-  comparisonQuery: DashboardComparisonQuery | null;
-  isFetching: boolean;
-}) {
-  const search = useLiveSearchParams();
-  const previewEnabled = Boolean(
-    import.meta.env.DEV &&
-    realtimeAuthorizationScope &&
-    ["localhost", "127.0.0.1", "[::1]"].includes(
-      globalThis.location?.hostname,
-    ) &&
-    search.get("realtimePreview") === "1",
-  );
+  messages,
+  development,
+  stop,
+}: ObservationProps & { development: boolean; stop?: () => void }) {
+  const previewEnabled = Boolean(realtimeAuthorizationScope);
+  const copy = messages.realtime;
   const [paused, setPaused] = useState(false);
   const { refreshWindow } = useDashboardQueryControls();
   const refreshScope = useMemo(
@@ -441,27 +506,39 @@ function OverviewRealtimeDevelopmentPreview({
       {previewEnabled ? (
         <Card data-realtime-overview-preview>
           <CardHeader>
-            <CardTitle>Development preview · observed views</CardTitle>
+            <CardTitle>
+              {development
+                ? "Development preview · observed views"
+                : copy.overviewObservationTitle}
+            </CardTitle>
           </CardHeader>
           <CardContent className="space-y-2 text-sm">
             <p className="text-muted-foreground">
-              Candidate only; historical coverage is not proven. SQL metrics
-              above remain unchanged. Preview expires after 5 minutes or when
-              leaving the visible page.
+              {development
+                ? "Candidate only; historical coverage is not proven. SQL metrics above remain unchanged. Preview expires after 5 minutes or when leaving the visible page."
+                : copy.overviewObservationDescription}
             </p>
             {paused ? (
               <p role="status">
-                Observation paused. Resume to prepare a new capture; no
-                historical query is issued automatically.
+                {development
+                  ? "Observation paused. Resume to prepare a new capture; no historical query is issued automatically."
+                  : copy.overviewObservationPaused}
               </p>
             ) : preview.result?.phase === "observed" ? (
               <>
+                {!development ? (
+                  <p className="text-muted-foreground">
+                    {copy.overviewObservationViews}
+                  </p>
+                ) : null}
                 <div className="text-2xl tabular-nums">
                   {numberFormat(locale, preview.result.views)}
                 </div>
                 <p>
-                  Observed increment: +
-                  {numberFormat(locale, preview.result.additionalViews)}
+                  {development
+                    ? "Observed increment"
+                    : copy.overviewObservationIncrement}
+                  : +{numberFormat(locale, preview.result.additionalViews)}
                 </p>
                 {preview.result.distinct ? (
                   <div
@@ -469,15 +546,22 @@ function OverviewRealtimeDevelopmentPreview({
                     data-realtime-observed-distinct
                   >
                     <p>
-                      Observed visitors:{" "}
-                      {numberFormat(locale, preview.result.distinct.visitors)}
+                      {development
+                        ? "Observed visitors"
+                        : copy.overviewObservationVisitors}
+                      : {numberFormat(locale, preview.result.distinct.visitors)}
                     </p>
                     <p>
-                      Observed sessions:{" "}
-                      {numberFormat(locale, preview.result.distinct.sessions)}
+                      {development
+                        ? "Observed sessions"
+                        : copy.overviewObservationSessions}
+                      : {numberFormat(locale, preview.result.distinct.sessions)}
                     </p>
                     <p>
-                      Observed bounce rate:{" "}
+                      {development
+                        ? "Observed bounce rate"
+                        : copy.overviewObservationBounceRate}
+                      :{" "}
                       {preview.result.distinct.bounceRate == null
                         ? "—"
                         : percentFormat(
@@ -486,7 +570,10 @@ function OverviewRealtimeDevelopmentPreview({
                           )}
                     </p>
                     <p>
-                      Observed views / session:{" "}
+                      {development
+                        ? "Observed views / session"
+                        : copy.overviewObservationViewsPerSession}
+                      :{" "}
                       {preview.result.distinct.viewsPerSession == null
                         ? "—"
                         : numberFormat(
@@ -497,15 +584,20 @@ function OverviewRealtimeDevelopmentPreview({
                   </div>
                 ) : (
                   <p className="text-muted-foreground">
-                    Observed visitors and sessions unavailable (identity
-                    coverage or budget).
+                    {development
+                      ? "Observed visitors and sessions unavailable (identity coverage or budget)."
+                      : copy.overviewObservationDistinctUnavailable}
                   </p>
                 )}
                 {preview.trend && preview.trend.length > 0 ? (
                   <div
                     className="flex h-12 items-end gap-0.5"
                     role="img"
-                    aria-label="Observed view trend, latest 30 calendar buckets"
+                    aria-label={
+                      development
+                        ? "Observed view trend, latest 30 calendar buckets"
+                        : copy.overviewObservationTrend
+                    }
                   >
                     {previewBuckets.map(([start, _end, views]) => (
                       <div
@@ -523,9 +615,11 @@ function OverviewRealtimeDevelopmentPreview({
               </>
             ) : preview.result?.phase === "invalid" ? (
               <p>
-                Preview unavailable ({preview.result.reason}). Pause and resume
-                to prepare a new capture. Refresh the report window or shared
-                snapshot if needed.
+                {development
+                  ? "Preview unavailable (" +
+                    preview.result.reason +
+                    "). Pause and resume to prepare a new capture. Refresh the report window or shared snapshot if needed."
+                  : copy.overviewObservationUnavailable}
               </p>
             ) : (
               <Button
@@ -542,19 +636,31 @@ function OverviewRealtimeDevelopmentPreview({
                 onClick={() => void startPreview()}
               >
                 {preview.result?.phase === "collecting" || startingPreview
-                  ? "Collecting…"
+                  ? development
+                    ? "Collecting…"
+                    : copy.overviewObservationCollecting
                   : previewStarted.current
-                    ? "Pause and resume to try again"
-                    : "Refresh summary and capture preview"}
+                    ? development
+                      ? "Pause and resume to try again"
+                      : copy.overviewObservationRetry
+                    : development
+                      ? "Refresh summary and capture preview"
+                      : copy.overviewObservationCapture}
               </Button>
             )}
             {refreshStatus ? (
               <p role="status" data-preview-snapshot-refresh>
                 {refreshStatus === "pending"
-                  ? "Refreshing shared snapshot…"
+                  ? development
+                    ? "Refreshing shared snapshot…"
+                    : copy.overviewObservationSnapshotRefreshing
                   : refreshStatus === "ready"
-                    ? "Shared snapshot is fresh."
-                    : "Shared snapshot refresh unavailable. No automatic retry."}
+                    ? development
+                      ? "Shared snapshot is fresh."
+                      : copy.overviewObservationSnapshotFresh
+                    : development
+                      ? "Shared snapshot refresh unavailable. No automatic retry."
+                      : copy.overviewObservationSnapshotUnavailable}
               </p>
             ) : null}
             <div className="flex flex-wrap gap-2">
@@ -570,7 +676,9 @@ function OverviewRealtimeDevelopmentPreview({
                 }
                 onClick={() => void refreshSnapshot()}
               >
-                Refresh shared snapshot
+                {development
+                  ? "Refresh shared snapshot"
+                  : copy.overviewObservationRefreshSnapshot}
               </Button>
               <Button
                 variant="outline"
@@ -584,7 +692,9 @@ function OverviewRealtimeDevelopmentPreview({
                 }
                 onClick={refreshWindow}
               >
-                Refresh report window
+                {development
+                  ? "Refresh report window"
+                  : copy.overviewObservationRefreshWindow}
               </Button>
               <Button
                 variant="outline"
@@ -597,8 +707,19 @@ function OverviewRealtimeDevelopmentPreview({
                   } else setPaused(true);
                 }}
               >
-                {paused ? "Resume observation" : "Pause observation"}
+                {paused
+                  ? development
+                    ? "Resume observation"
+                    : copy.overviewObservationResume
+                  : development
+                    ? "Pause observation"
+                    : copy.overviewObservationPause}
               </Button>
+              {stop ? (
+                <Button variant="ghost" size="sm" onClick={stop}>
+                  {copy.overviewObservationStop}
+                </Button>
+              ) : null}
             </div>
           </CardContent>
         </Card>
