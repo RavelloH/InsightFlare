@@ -3620,7 +3620,6 @@ customDashboards:
     calculated: "計算指標"
   other: "その他"
   returnedCategoryShare: "取得したカテゴリ件数の割合（重複する場合があります）"
-  cohort: "コホート"
   fullCategoryOther: "その他 / 未分類"
   dimensions:
     site: "サイト"

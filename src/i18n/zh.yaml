@@ -3604,7 +3604,6 @@ customDashboards:
     calculated: "计算指标"
   other: "其他"
   returnedCategoryShare: "已返回分类计数的占比（分类可能重叠）"
-  cohort: "群组"
   fullCategoryOther: "其他 / 未分类"
   dimensions:
     site: "站点"

@@ -2,6 +2,13 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  DISTRIBUTION_COLORS,
+  distributionColor,
+  OTHER_COLOR,
+  SINGLE_SERIES_COLOR,
+  sourceColors,
+} from "@/components/dashboard/custom-dashboards/palette";
 import { useFitCount } from "@/components/dashboard/custom-dashboards/use-fit-count";
 import {
   headerIcon,
@@ -87,5 +94,23 @@ describe("useFitCount", () => {
     height = 96;
     act(() => root.render(createElement(Probe)));
     expect(count()).toBe(3);
+  });
+});
+
+describe("palette", () => {
+  it("shades shares with the green scale and greys out the remainder", () => {
+    expect(distributionColor(0, false)).toBe(DISTRIBUTION_COLORS[0]);
+    expect(distributionColor(DISTRIBUTION_COLORS.length, false)).toBe(
+      DISTRIBUTION_COLORS[0],
+    );
+    expect(distributionColor(2, true)).toBe(OTHER_COLOR);
+  });
+
+  it("keeps one source green and spreads several over the gradient", () => {
+    expect(sourceColors(0)).toEqual([SINGLE_SERIES_COLOR]);
+    expect(sourceColors(1)).toEqual([SINGLE_SERIES_COLOR]);
+    const three = sourceColors(3);
+    expect(three).toHaveLength(3);
+    expect(new Set(three).size).toBe(3);
   });
 });

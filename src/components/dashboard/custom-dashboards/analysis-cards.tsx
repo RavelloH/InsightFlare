@@ -1,10 +1,15 @@
 import { useCallback, useMemo, useState } from "react";
+import { RetentionMatrix } from "@insightflare/product-ui/retention";
 import { ChartContainer } from "@insightflare/ui/chart";
 import { useQuery } from "@tanstack/react-query";
 import { PolarAngleAxis, PolarGrid, Radar, RadarChart } from "recharts";
 
 import { GeoPointsMapIsland } from "@/components/dashboard/geo/geo-points-map-island";
-import { funnelStepLabel } from "@/components/dashboard/site-pages/funnels/funnel-visualization";
+import { FunnelVisualization } from "@/components/dashboard/site-pages/funnels/funnel-visualization";
+import {
+  buildRetentionViewModel,
+  retentionLoadingShape,
+} from "@/components/dashboard/site-pages/retention/model";
 import type { DashboardCard } from "@/lib/custom-dashboards/contract/config";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import { categoryMeasure } from "@/lib/custom-dashboards/query/category";
@@ -15,14 +20,12 @@ import {
   fetchRetention,
 } from "@/lib/dashboard/client/data";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
-import {
-  numberFormat,
-  percentFormatWithOneDecimal,
-} from "@/lib/dashboard/format";
+import { numberFormat } from "@/lib/dashboard/format";
+import type { FunnelDefinition } from "@/lib/dashboard-api/client/edge";
 import { FILTER_DOCUMENT_VERSION } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
-import { cn } from "@/lib/utils";
+import { buildRetentionLabels } from "@/lib/product-ui-labels/retention";
 
 import {
   scheduleCardRead,
@@ -42,6 +45,24 @@ interface CardProps {
 }
 
 const EMPTY = { version: FILTER_DOCUMENT_VERSION, root: null } as const;
+
+/** Shape-only funnel for the loading view before the definition arrives,
+ * like the funnel page's own skeleton. */
+const FUNNEL_PLACEHOLDER: FunnelDefinition = {
+  id: "funnel-skeleton",
+  siteId: "funnel-skeleton",
+  name: "",
+  filterDslVersion: 1,
+  progressionScope: "session",
+  conversionWindowMs: null,
+  steps: Array.from({ length: 3 }, (_, index) => ({
+    id: `funnel-skeleton-step-${index}`,
+    filterDsl: "",
+  })),
+  semanticFingerprint: "funnel-skeleton",
+  createdAt: 0,
+  updatedAt: 0,
+};
 
 function useSiteQueryInput(card: DashboardCard, slotId: string) {
   const slot = card.slots[slotId];
@@ -103,58 +124,32 @@ export function FunnelCard({ card, locale, messages }: CardProps) {
     enabled: input.ready && supported,
     staleTime: 60_000,
   });
-  const steps = query.data?.data.analysis.steps ?? [];
-  const names = new Map(
-    // Same naming as the funnel page: the configured name, else a readable
-    // description of the step condition.
-    (query.data?.data.funnel.steps ?? []).map((step) => [
-      step.id,
-      funnelStepLabel(step, messages),
-    ]),
+  const detail = query.data?.data;
+  const status = settle(
+    supported,
+    input.filterOk,
+    query,
+    (detail?.analysis.steps.length ?? 0) === 0,
   );
-  const first = steps[0]?.progression.count ?? 0;
-  const status = settle(supported, input.filterOk, query, steps.length === 0);
   return (
     <CardShell
-      title={card.title || query.data?.data.funnel.name || ""}
-      status={status}
+      title={card.title || detail?.funnel.name || ""}
+      status={status === "loading" ? "ready" : status}
       messages={messages}
     >
-      {status === "ready" ? (
-        <ol className="flex h-full min-h-0 flex-col justify-evenly gap-2 overflow-hidden px-4 pb-3">
-          {steps.map((step) => {
-            const share = first > 0 ? step.progression.count / first : 0;
-            return (
-              <li key={step.stepId} className="min-h-0 space-y-1.5">
-                <div className="flex items-center gap-2 text-xs">
-                  <span className="inline-flex size-5 shrink-0 items-center justify-center bg-muted font-mono text-[11px] text-muted-foreground">
-                    {step.index + 1}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate font-medium">
-                    {names.get(step.stepId)}
-                  </span>
-                  <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
-                    {numberFormat(locale, step.progression.count)}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <div className="relative h-3 min-w-0 flex-1 bg-muted">
-                    <div
-                      className="absolute inset-y-0 left-0 bg-primary transition-[width] duration-300 motion-reduce:transition-none"
-                      style={{
-                        width:
-                          share <= 0 ? "0%" : `${Math.max(2, share * 100)}%`,
-                      }}
-                    />
-                  </div>
-                  <span className="w-12 shrink-0 text-right font-mono text-[11px] leading-none text-muted-foreground tabular-nums">
-                    {percentFormatWithOneDecimal(locale, share)}
-                  </span>
-                </div>
-              </li>
-            );
-          })}
-        </ol>
+      {/* The funnel page's visualization (summary, numbered steps, drop-off,
+          bars) including its own loading placeholder. */}
+      {detail || status === "loading" ? (
+        <div className="h-full min-h-0 overflow-y-auto px-4 pb-4">
+          <FunnelVisualization
+            locale={locale}
+            labels={messages.funnels}
+            descriptionMessages={messages}
+            funnel={detail?.funnel ?? FUNNEL_PLACEHOLDER}
+            analysis={detail?.analysis}
+            loading={!detail}
+          />
+        </div>
       ) : null}
     </CardShell>
   );
@@ -186,12 +181,29 @@ export function RetentionCard({ card, locale, messages }: CardProps) {
     enabled: input.ready && supported,
     staleTime: 60_000,
   });
-  const cohorts = (query.data?.cohorts ?? []).slice(-8);
-  const periods = Math.min(
-    8,
-    Math.max(0, ...cohorts.map((cohort) => cohort.periods.length)),
+  const viewLabels = useMemo(() => buildRetentionLabels(messages), [messages]);
+  const viewModel = useMemo(
+    () =>
+      buildRetentionViewModel(
+        query.data ?? null,
+        locale,
+        messages,
+        messages.retention,
+        granularity,
+        input.window,
+      ),
+    [granularity, input.window, locale, messages, query.data],
   );
-  const status = settle(supported, input.filterOk, query, cohorts.length === 0);
+  const loadingShape = useMemo(
+    () => retentionLoadingShape(input.window, granularity, input.filters),
+    [granularity, input.filters, input.window],
+  );
+  const status = settle(
+    supported,
+    input.filterOk,
+    query,
+    viewModel.cohorts.length === 0,
+  );
   return (
     <CardShell
       title={
@@ -199,65 +211,18 @@ export function RetentionCard({ card, locale, messages }: CardProps) {
         (messages.customDashboards.visualizations as Record<string, string>)
           .retention
       }
-      status={status}
+      status={status === "loading" ? "ready" : status}
       messages={messages}
     >
-      {status === "ready" ? (
-        <div className="h-full min-h-0 overflow-hidden px-4 pb-3">
-          <table className="w-full table-fixed border-separate border-spacing-0.5 text-[11px]">
-            <thead>
-              <tr className="text-muted-foreground">
-                <th className="w-16 pb-1 text-left font-normal">
-                  {messages.customDashboards.cohort}
-                </th>
-                {Array.from({ length: periods }, (_, index) => (
-                  <th
-                    key={index}
-                    className="pb-1 text-center font-mono font-normal"
-                  >
-                    {granularity === "day" ? `D${index}` : `W${index}`}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {cohorts.map((cohort) => (
-                <tr key={cohort.bucket}>
-                  <td className="truncate pr-1 font-mono tabular-nums text-muted-foreground">
-                    {numberFormat(locale, cohort.size)}
-                  </td>
-                  {Array.from({ length: periods }, (_, index) => {
-                    const period = cohort.periods[index];
-                    // A future period has no data yet: blank, not 0%.
-                    if (!period) return <td key={index} />;
-                    const strength = Math.round(
-                      8 + Math.min(1, period.rate) * 72,
-                    );
-                    return (
-                      <td key={index}>
-                        <div
-                          className={cn(
-                            "flex h-6 items-center justify-center font-mono tabular-nums",
-                            strength > 50 && "text-white dark:text-background",
-                          )}
-                          style={{
-                            background: `color-mix(in srgb, var(--color-chart-4) ${strength}%, var(--color-muted))`,
-                          }}
-                          title={percentFormatWithOneDecimal(
-                            locale,
-                            period.rate,
-                          )}
-                        >
-                          {Math.round(period.rate * 100)}%
-                        </div>
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {status === "ready" || status === "loading" ? (
+        <RetentionMatrix
+          embedded
+          locale={locale}
+          labels={viewLabels}
+          viewModel={viewModel}
+          loading={status === "loading"}
+          loadingShape={loadingShape}
+        />
       ) : null}
     </CardShell>
   );

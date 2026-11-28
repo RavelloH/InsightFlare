@@ -1,6 +1,6 @@
 import { MetricAreaChart } from "@insightflare/product-ui/charts";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
-import { Skeleton } from "@insightflare/ui/skeleton";
+import { Spinner } from "@insightflare/ui/spinner";
 import { RiArrowDownLine, RiArrowUpLine } from "@remixicon/react";
 
 import { CALCULATED_DEFINITION_ID } from "@/lib/custom-dashboards/calc/formula";
@@ -160,7 +160,7 @@ function MetricCardBody({
       title={label}
       status={status}
       messages={messages}
-      loadingSkeleton={false}
+      loadingIndicator={false}
     >
       <div className="flex h-full min-h-0 flex-col">
         <div className="px-4">
@@ -187,7 +187,10 @@ function MetricCardBody({
                 />
               </p>
             ) : status === "loading" ? (
-              <Skeleton className={cn("h-7", large ? "w-32" : "w-24")} />
+              // The overview metric tiles show a spinner, not a skeleton.
+              <span className="inline-flex h-7 items-center">
+                <Spinner className="size-5" />
+              </span>
             ) : (
               <span className="block h-7" />
             )}

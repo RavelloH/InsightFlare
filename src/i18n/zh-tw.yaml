@@ -3604,7 +3604,6 @@ customDashboards:
     calculated: "計算指標"
   other: "其他"
   returnedCategoryShare: "已傳回分類計數的占比（分類可能重疊）"
-  cohort: "群組"
   fullCategoryOther: "其他 / 未分類"
   dimensions:
     site: "網站"

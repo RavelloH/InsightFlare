@@ -17,15 +17,20 @@ import {
 import { FILTER_DOCUMENT_VERSION } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
-import { cn } from "@/lib/utils";
 
 import { siteCategoryQueryOptions, useBindingContext } from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
-import { cardHeading, CategoryButton, useCategory } from "./category-cards";
+import {
+  cardHeading,
+  CategoryButton,
+  dimensionTitle,
+  useCategory,
+} from "./category-cards";
 import { CategoryLabel, useCategoryPresentation } from "./category-labels";
+import { CategoryTable, categoryTableState } from "./category-table";
 import { useCategoryFilterAction } from "./filter-action";
+import { distributionColor, MAX_NAMED_SLICES, sourceColors } from "./palette";
 import type { SourceCatalog } from "./source-catalog";
-import { SERIES_COLORS } from "./time-series-card";
 import { useFitCount } from "./use-fit-count";
 
 interface CardProps {
@@ -144,6 +149,7 @@ export function CategoryBarCard({
   const filterBy = useCategoryFilterAction(dimension);
   const present = useCategoryPresentation(dimension, locale, messages);
   const heading = cardHeading(card, messages, definitionId, dimension);
+  const colors = sourceColors(bindings.length);
   const max = Math.max(
     1,
     ...rows.flatMap((row) => row.values.map((value) => value ?? 0)),
@@ -167,7 +173,7 @@ export function CategoryBarCard({
                   <span
                     className="size-2 shrink-0"
                     style={{
-                      background: SERIES_COLORS[index % SERIES_COLORS.length],
+                      background: colors[index % colors.length],
                     }}
                   />
                   <span className="truncate">
@@ -198,11 +204,10 @@ export function CategoryBarCard({
                     <div className="h-2 min-w-0 flex-1 bg-muted/60">
                       {value !== null ? (
                         <div
-                          className="h-full"
+                          className="h-full transition-[width] duration-300 ease-out motion-reduce:transition-none"
                           style={{
                             width: `${(value / max) * 100}%`,
-                            background:
-                              SERIES_COLORS[index % SERIES_COLORS.length],
+                            background: colors[index % colors.length],
                           }}
                         />
                       ) : null}
@@ -244,7 +249,10 @@ export function RatioBarCard({ card, size, locale, messages }: CardProps) {
     28,
     RATIO_NAMED[size] + 1,
   );
-  const named = Math.max(1, Math.min(RATIO_NAMED[size], fit - 1));
+  const named = Math.max(
+    1,
+    Math.min(RATIO_NAMED[size], MAX_NAMED_SLICES, fit - 1),
+  );
   const slices = useMemo(() => {
     return categorySlices(
       series,
@@ -257,7 +265,7 @@ export function RatioBarCard({ card, size, locale, messages }: CardProps) {
       presentation: item.synthetic
         ? { label: item.label, icon: null, mono: false }
         : present(item.label),
-      color: SERIES_COLORS[index % SERIES_COLORS.length] as string,
+      color: distributionColor(index, item.synthetic),
     }));
   }, [copy.other, copy.fullCategoryOther, named, present, series]);
   return (
@@ -274,11 +282,14 @@ export function RatioBarCard({ card, size, locale, messages }: CardProps) {
     >
       {status === "ready" ? (
         <div className="flex h-full min-h-0 flex-col gap-3 px-4 pb-3">
-          <div className="flex h-2.5 w-full shrink-0 gap-px overflow-hidden">
+          {/* Same anatomy as the device share bars: a solid segmented bar
+              with hairline gaps, segments growing in on change. */}
+          <div className="flex h-5 w-full shrink-0 gap-px overflow-hidden">
             {slices.map((slice) => (
               <div
                 key={slice.key}
                 title={`${slice.presentation.label}: ${percentFormatWithOneDecimal(locale, slice.share)}`}
+                className="h-full transition-[width] duration-300 ease-out motion-reduce:transition-none"
                 style={{
                   width: `${slice.share * 100}%`,
                   background: slice.color,
@@ -309,7 +320,10 @@ export function RatioBarCard({ card, size, locale, messages }: CardProps) {
                     presentation={slice.presentation}
                     className="flex-1"
                   />
-                  <span className="font-mono tabular-nums text-muted-foreground">
+                  <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
+                    {numberFormat(locale, slice.value)}
+                  </span>
+                  <span className="w-12 shrink-0 text-right font-mono font-medium tabular-nums">
                     {percentFormatWithOneDecimal(locale, slice.share)}
                   </span>
                 </CategoryButton>
@@ -322,103 +336,51 @@ export function RatioBarCard({ card, size, locale, messages }: CardProps) {
   );
 }
 
-const TABLE_ROWS: Record<CardSize, number> = {
-  cube: 4,
-  fat: 4,
-  tall: 12,
-  bigCube: 12,
-};
-const TABLE_ROW_HEIGHT = 32;
-
 /** Aggregated table: the dimension with views, visitors and sessions. */
-export function TableCard({ card, size, locale, messages }: CardProps) {
+export function TableCard({ card, locale, messages }: CardProps) {
   const copy = messages.customDashboards;
   const { definitionId, dimension, status, raw } = useCategory(card, "data");
   const tableFilter = useCategoryFilterAction(dimension);
-  const present = useCategoryPresentation(dimension, locale, messages);
-  const [bodyRef, fit] = useFitCount<HTMLDivElement>(
-    TABLE_ROW_HEIGHT,
-    TABLE_ROWS[size] + 1,
-  );
-  // One row height goes to the column header.
-  const rows = (raw ?? []).slice(0, Math.max(1, fit - 1));
   const definitions = copy.definitions as Record<string, string>;
-  const columns = [
-    "traffic.views",
-    "traffic.visitors",
-    "traffic.sessions",
-  ] as const;
   const heading = cardHeading(card, messages, definitionId, dimension);
+  const rows = useMemo(
+    () =>
+      (raw ?? []).map((row) => ({
+        key: String(row.key ?? row.label),
+        label: row.label,
+        values: {
+          views: row.views,
+          visitors: row.visitors,
+          sessions: row.sessions,
+        },
+      })),
+    [raw],
+  );
+  const state = categoryTableState(status);
   return (
-    <CardShell title={heading.title} status={status} messages={messages}>
-      <div
-        ref={bodyRef}
-        className="@container/table h-full min-h-0 overflow-hidden px-4 pb-2"
-      >
-        {status === "ready" ? (
-          <table className="w-full table-fixed text-xs">
-            <thead>
-              <tr
-                style={{ height: TABLE_ROW_HEIGHT }}
-                className="border-b border-border text-muted-foreground"
-              >
-                <th className="text-left font-normal">
-                  {typeof dimension === "string"
-                    ? ((copy.dimensions as Record<string, string>)[dimension] ??
-                      dimension)
-                    : ""}
-                </th>
-                {columns.map((column, index) => (
-                  <th
-                    key={column}
-                    className={cn(
-                      "w-20 text-right font-normal",
-                      index === 2 && "hidden @sm/table:table-cell",
-                    )}
-                  >
-                    {definitions[column]}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => {
-                const presentation = present(row.label);
-                return (
-                  <tr
-                    key={row.key ?? row.label}
-                    style={{ height: TABLE_ROW_HEIGHT }}
-                    className="border-b border-border/60 last:border-0"
-                  >
-                    <td className="pr-2">
-                      <CategoryButton
-                        onSelect={
-                          tableFilter && row.key
-                            ? () => tableFilter(row.key as string)
-                            : null
-                        }
-                        label={presentation.label}
-                        className="flex h-7 w-full items-center"
-                      >
-                        <CategoryLabel presentation={presentation} />
-                      </CategoryButton>
-                    </td>
-                    <td className="text-right font-mono tabular-nums">
-                      {numberFormat(locale, row.views)}
-                    </td>
-                    <td className="text-right font-mono tabular-nums">
-                      {numberFormat(locale, row.visitors)}
-                    </td>
-                    <td className="hidden text-right font-mono tabular-nums @sm/table:table-cell">
-                      {numberFormat(locale, row.sessions)}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        ) : null}
-      </div>
+    <CardShell
+      title={heading.title}
+      status={state ? "ready" : status}
+      messages={messages}
+    >
+      {state ? (
+        <CategoryTable
+          rows={rows}
+          columns={[
+            { key: "views", label: definitions["traffic.views"] ?? "" },
+            { key: "visitors", label: definitions["traffic.visitors"] ?? "" },
+            { key: "sessions", label: definitions["traffic.sessions"] ?? "" },
+          ]}
+          dimension={dimension}
+          dimensionLabel={dimensionTitle(messages, dimension)}
+          state={state}
+          locale={locale}
+          messages={messages}
+          onSelect={
+            tableFilter ? (key) => (key ? tableFilter(key) : undefined) : null
+          }
+        />
+      ) : null}
     </CardShell>
   );
 }

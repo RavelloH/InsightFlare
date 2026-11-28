@@ -14,10 +14,7 @@ import {
   projectCategory,
 } from "@/lib/custom-dashboards/query/category";
 import { teamSiteRows } from "@/lib/custom-dashboards/query/domains";
-import {
-  numberFormat,
-  percentFormatWithOneDecimal,
-} from "@/lib/dashboard/format";
+import { percentFormatWithOneDecimal } from "@/lib/dashboard/format";
 import { teamDashboardQueryOptions } from "@/lib/dashboard/team-dashboard-query";
 import { FILTER_DOCUMENT_VERSION } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
@@ -31,10 +28,10 @@ import {
 } from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
 import { CategoryLabel, useCategoryPresentation } from "./category-labels";
+import { CategoryTable, categoryTableState } from "./category-table";
 import { useCategoryFilterAction } from "./filter-action";
 import { definitionLabel } from "./format";
-import { SERIES_COLORS } from "./time-series-card";
-import { useFitCount } from "./use-fit-count";
+import { distributionColor, MAX_NAMED_SLICES } from "./palette";
 
 /**
  * A category that can filter the dashboard renders as a button; one that
@@ -71,14 +68,6 @@ export function CategoryButton({
     </button>
   );
 }
-
-/** Rows that fit each size without scrolling. */
-const RANKING_ROWS: Record<CardSize, number> = {
-  cube: 4,
-  fat: 4,
-  tall: 10,
-  bigCube: 10,
-};
 
 export function useCategory(card: DashboardCard, slotId: string) {
   const slot = card.slots[slotId];
@@ -214,12 +203,8 @@ export function cardHeading(
   return { title: card.title || dimensionLabel || metric, metric };
 }
 
-/** Matches the analysis table row height. */
-const RANKING_ROW_HEIGHT = 32;
-
 export function RankingCard({
   card,
-  size,
   locale,
   messages,
 }: {
@@ -232,63 +217,54 @@ export function RankingCard({
     card,
     "items",
   );
-  const [listRef, fit] = useFitCount<HTMLOListElement>(
-    RANKING_ROW_HEIGHT,
-    RANKING_ROWS[size],
-  );
-  const rows = series?.items.slice(0, fit) ?? [];
-  const max = Math.max(1, ...rows.map((row) => row.value));
   const filterBy = useCategoryFilterAction(dimension);
-  const present = useCategoryPresentation(dimension, locale, messages);
   const heading = cardHeading(card, messages, definitionId, dimension);
+  const rows = useMemo(
+    () =>
+      (series?.items ?? []).map((item) => ({
+        key: item.key,
+        label: item.label,
+        values: { value: item.value },
+      })),
+    [series],
+  );
+  const state = categoryTableState(status);
   return (
     <CardShell
       title={heading.title}
-      meta={heading.metric}
-      status={status}
+      status={state ? "ready" : status}
       messages={messages}
     >
-      <ol ref={listRef} className="h-full min-h-0 overflow-hidden px-2 pb-2">
-        {status === "ready"
-          ? rows.map((row) => {
-              const presentation = present(row.label);
-              return (
-                <li
-                  key={row.key}
-                  style={{ height: RANKING_ROW_HEIGHT }}
-                  className="border-b border-border/60 last:border-0"
-                >
-                  <CategoryButton
-                    onSelect={
-                      filterBy && row.key ? () => filterBy(row.key) : null
-                    }
-                    label={presentation.label}
-                    className="relative flex h-full w-full items-center justify-between gap-3 px-2 text-xs"
-                  >
-                    <span
-                      aria-hidden
-                      className="absolute inset-y-1 left-0 bg-primary/10 transition-[width] duration-300"
-                      style={{ width: `${(row.value / max) * 100}%` }}
-                    />
-                    <CategoryLabel
-                      presentation={presentation}
-                      className="relative"
-                    />
-                    <span className="relative shrink-0 font-mono tabular-nums text-muted-foreground">
-                      {numberFormat(locale, row.value)}
-                    </span>
-                  </CategoryButton>
-                </li>
-              );
-            })
-          : null}
-      </ol>
+      {state ? (
+        <CategoryTable
+          rows={rows}
+          columns={[{ key: "value", label: heading.metric }]}
+          dimension={dimension}
+          dimensionLabel={dimensionTitle(messages, dimension)}
+          state={state}
+          locale={locale}
+          messages={messages}
+          onSelect={
+            filterBy ? (key) => (key ? filterBy(key) : undefined) : null
+          }
+        />
+      ) : null}
     </CardShell>
   );
 }
 
+/** The localized dimension name, used as the table's first column. */
+export function dimensionTitle(messages: AppMessages, dimension: unknown) {
+  if (typeof dimension !== "string") return "";
+  return (
+    (messages.customDashboards.dimensions as Record<string, string>)[
+      dimension
+    ] ?? dimension
+  );
+}
+
 /** Up to this many slices; the rest is grouped as "other". */
-const DONUT_SLICES = 6;
+const DONUT_SLICES = MAX_NAMED_SLICES;
 
 export function DonutCard({
   card,
@@ -319,7 +295,7 @@ export function DonutCard({
       presentation: item.synthetic
         ? { label: item.label, icon: null, mono: false }
         : present(item.label),
-      color: SERIES_COLORS[index % SERIES_COLORS.length] as string,
+      color: distributionColor(index, item.synthetic),
     }));
   }, [copy.other, copy.fullCategoryOther, present, series]);
   const chartData = useMemo(

@@ -3732,7 +3732,6 @@ customDashboards:
     calculated: "Calculated metric"
   other: "Other"
   returnedCategoryShare: "Share of returned category counts; categories may overlap"
-  cohort: "Cohort"
   fullCategoryOther: "Other / unclassified"
   dimensions:
     site: "Site"

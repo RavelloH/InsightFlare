@@ -4,7 +4,8 @@ import {
   type ReactNode,
   useContext,
 } from "react";
-import { Skeleton } from "@insightflare/ui/skeleton";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
+import { Spinner } from "@insightflare/ui/spinner";
 import {
   Tooltip,
   TooltipContent,
@@ -86,7 +87,7 @@ export function CardShell({
   children,
   note,
   meta,
-  loadingSkeleton = true,
+  loadingIndicator = true,
 }: {
   readonly title: string;
   readonly status: CardStatus;
@@ -97,13 +98,21 @@ export function CardShell({
   /** Short secondary text aligned to the end of the header. */
   readonly meta?: ReactNode;
   /** Cards that draw their own loading state opt out of the block. */
-  readonly loadingSkeleton?: boolean;
+  readonly loadingIndicator?: boolean;
 }) {
   const { icon: Icon, actions } = useContext(CardChromeContext);
   const notice = noticeFor(status, messages);
   // Untitled tiles (e.g. a bare metric group) spend no height on a header;
   // their actions float over the top edge instead.
   const headless = !title && !note && !meta;
+  const overlay =
+    status === "loading"
+      ? loadingIndicator
+        ? "loading"
+        : "none"
+      : notice
+        ? status
+        : "none";
   return (
     <section
       data-slot="card"
@@ -159,19 +168,38 @@ export function CardShell({
         </div>
       </header>
       <div className={cn("relative min-h-0 flex-1", headless && "pt-3")}>
-        {children}
-        {status === "loading" && loadingSkeleton ? (
-          <div className="absolute inset-0 flex flex-col gap-2 px-4 pt-1 pb-4">
-            <Skeleton className="h-4 w-2/3" />
-            <Skeleton className="min-h-0 flex-1" />
-          </div>
-        ) : null}
-        {notice ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-4 text-center text-xs text-muted-foreground">
-            <notice.Icon className="size-5 shrink-0 opacity-70" aria-hidden />
-            <span className="line-clamp-2">{notice.text}</span>
-          </div>
-        ) : null}
+        {/* Content fades in once, as on the analysis pages; a card whose
+            status does not change keeps its instance. */}
+        <AutoTransition
+          transitionKey={status === "ready" ? "ready" : "pending"}
+          type="fade"
+          duration={0.18}
+          initial={false}
+          className="h-full"
+        >
+          {children ?? <span />}
+        </AutoTransition>
+        <AutoTransition
+          transitionKey={overlay}
+          type="fade"
+          duration={0.18}
+          initial={false}
+          className="pointer-events-none absolute inset-0"
+        >
+          {overlay === "loading" ? (
+            // Same spinner the analysis charts and metric tiles show.
+            <div className="flex h-full items-center justify-center">
+              <Spinner className="size-5 text-muted-foreground" />
+            </div>
+          ) : notice ? (
+            <div className="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center text-xs text-muted-foreground">
+              <notice.Icon className="size-5 shrink-0 opacity-70" aria-hidden />
+              <span className="line-clamp-2">{notice.text}</span>
+            </div>
+          ) : (
+            <span />
+          )}
+        </AutoTransition>
       </div>
     </section>
   );

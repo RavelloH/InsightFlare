@@ -23,19 +23,8 @@ import { useCalculatedSeries } from "./calc-data";
 import { useBindingContext, useGoalName, withGoalName } from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
 import { useValuePresentation } from "./metric-card";
+import { sourceColors } from "./palette";
 import { useScalarSeries } from "./scalar-data";
-
-/** Alternates the theme's green and complementary amber scales. */
-export const SERIES_COLORS = [
-  "var(--color-chart-3)",
-  "var(--color-chart-secondary-3)",
-  "var(--color-chart-5)",
-  "var(--color-chart-secondary-5)",
-  "var(--color-chart-1)",
-  "var(--color-chart-secondary-1)",
-  "var(--color-chart-4)",
-  "var(--color-chart-secondary-4)",
-];
 
 export function TimeSeriesCard({
   card,
@@ -109,13 +98,14 @@ export function TimeSeriesCard({
       goalName,
     );
   const style = (card.visualization.options.style as string) ?? "line";
+  const colors = sourceColors(bindings.length);
   const showAxes = size === "bigCube";
   const config = Object.fromEntries(
     bindings.map((binding, index) => [
       `s${index}`,
       {
         label: binding.label || sourceName(binding),
-        color: SERIES_COLORS[index % SERIES_COLORS.length],
+        color: colors[index % colors.length],
       },
     ]),
   );
@@ -159,7 +149,7 @@ export function TimeSeriesCard({
             <span
               className="size-2 shrink-0"
               style={{
-                background: SERIES_COLORS[index % SERIES_COLORS.length],
+                background: colors[index % colors.length],
               }}
             />
             <span className="truncate">{config[`s${index}`]?.label}</span>
@@ -201,12 +191,12 @@ export function TimeSeriesCard({
                   >
                     <stop
                       offset="0%"
-                      stopColor={SERIES_COLORS[index % SERIES_COLORS.length]}
+                      stopColor={colors[index % colors.length]}
                       stopOpacity={bindings.length > 1 ? 0.2 : 0.36}
                     />
                     <stop
                       offset="100%"
-                      stopColor={SERIES_COLORS[index % SERIES_COLORS.length]}
+                      stopColor={colors[index % colors.length]}
                       stopOpacity={0.02}
                     />
                   </linearGradient>
@@ -274,7 +264,7 @@ export function TimeSeriesCard({
                 }
               />
               {bindings.map((binding, index) => {
-                const color = SERIES_COLORS[index % SERIES_COLORS.length];
+                const color = colors[index % colors.length];
                 const key = `s${index}`;
                 if (style === "bar")
                   return (
@@ -283,7 +273,8 @@ export function TimeSeriesCard({
                       dataKey={key}
                       fill={color}
                       maxBarSize={28}
-                      isAnimationActive={false}
+                      isAnimationActive
+                      animationDuration={280}
                     />
                   );
                 if (style === "area")
@@ -295,7 +286,8 @@ export function TimeSeriesCard({
                       strokeWidth={1.5}
                       fill={`url(#${gradientId}-${index})`}
                       type="linear"
-                      isAnimationActive={false}
+                      isAnimationActive
+                      animationDuration={280}
                       activeDot={{ r: 2, stroke: color, fill: color }}
                     />
                   );
@@ -307,7 +299,8 @@ export function TimeSeriesCard({
                     dot={false}
                     strokeWidth={1.5}
                     type="linear"
-                    isAnimationActive={false}
+                    isAnimationActive
+                    animationDuration={280}
                     activeDot={{ r: 2, stroke: color, fill: color }}
                   />
                 );
