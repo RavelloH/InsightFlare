@@ -103,9 +103,7 @@ export function generateDemoEventComparison(
     to = parseDemoNumber(params.to, Date.now());
   const filters = parseDemoFilters(params);
   const comparison = resolveDemoComparison(params, filters);
-  // Like the real contract, comparison is optional but must be valid when set.
-  if (!comparison && params.compare !== undefined)
-    return { ok: false, error: "invalid-input" };
+  if (!comparison) return { ok: false, error: "invalid-input" };
   const collect = (
     start: number,
     end: number,
@@ -132,15 +130,10 @@ export function generateDemoEventComparison(
               : event.visit.hostname,
     );
   };
-  const current = collect(from, to, filters);
-  const rows = (
-    comparison
-      ? buildDemoComparisonRows(
-          current,
-          collect(comparison.from, comparison.to, comparison.filters),
-          params,
-        )
-      : current
+  const rows = buildDemoComparisonRows(
+    collect(from, to, filters),
+    collect(comparison.from, comparison.to, comparison.filters),
+    params,
   ).map((row) => ({ ...row, key: row.label, value: row.label }));
   return {
     ok: true,

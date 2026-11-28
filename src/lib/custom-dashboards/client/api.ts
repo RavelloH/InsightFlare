@@ -118,9 +118,12 @@ export function dashboardDetailQueryOptions(
   const queryKey = dashboardKeys.detail(userId, id);
   return queryOptions({
     queryKey,
-    queryFn: async ({ client, signal }) =>
-      (await consumeManagementSnapshot(client, queryKey, deferred)) ??
-      getDashboard(id, signal),
+    // Read the signal only when fetching: touching it earlier lets an
+    // unmount cancel the query while it waits for the SSR snapshot, and the
+    // remount would then refetch what SSR already sent.
+    queryFn: async (context) =>
+      (await consumeManagementSnapshot(context.client, queryKey, deferred)) ??
+      getDashboard(id, context.signal),
     staleTime: 30_000,
     retry: (count, error) =>
       !(error instanceof DashboardRequestError && error.status < 500) &&

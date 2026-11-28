@@ -5,6 +5,7 @@ import type { Binding } from "@/lib/custom-dashboards/contract/config";
 import {
   CATEGORY_DIMENSIONS,
   type CategoryDimension,
+  categoryRequestsComparison,
 } from "@/lib/custom-dashboards/query/category";
 import {
   effectiveBindingFilters,
@@ -85,6 +86,9 @@ export function siteCategoryQueryOptions(
             limit: CATEGORY_LIMIT,
             sort: measure,
             direction: "desc",
+            ...(categoryRequestsComparison(dimension)
+              ? { compare: "previous" }
+              : {}),
           },
           filters,
         ),

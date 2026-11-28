@@ -28,6 +28,16 @@ export const CATEGORY_DIMENSIONS = {
 } as const;
 export type CategoryDimension = keyof typeof CATEGORY_DIMENSIONS;
 
+/**
+ * Event breakdowns are only served with a reference period (the private
+ * contract rejects them otherwise); cards read the current-period columns.
+ */
+export function categoryRequestsComparison(
+  dimension: CategoryDimension,
+): boolean {
+  return dimension.startsWith("event.");
+}
+
 export function isCategoryDimension(
   value: unknown,
 ): value is CategoryDimension {

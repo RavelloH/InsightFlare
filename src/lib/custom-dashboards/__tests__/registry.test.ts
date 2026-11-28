@@ -10,6 +10,7 @@ import {
 } from "@/lib/custom-dashboards/contract/sizes";
 import {
   categoryMeasure,
+  categoryRequestsComparison,
   dimensionsFor,
   isCategoryDimension,
   projectCategory,
@@ -63,6 +64,9 @@ describe("category data", () => {
     expect(isCategoryDimension(3)).toBe(false);
     expect(categoryMeasure("event.count")).toBe("views");
     expect(categoryMeasure("goal.total")).toBeUndefined();
+    // The private contract serves event breakdowns only with a reference.
+    expect(categoryRequestsComparison("event.name")).toBe(true);
+    expect(categoryRequestsComparison("client.browser")).toBe(false);
   });
 
   it("projects rows by stable key with the chosen measure", () => {
