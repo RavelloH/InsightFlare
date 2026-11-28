@@ -209,6 +209,7 @@ export async function queryShareTrendFromD1(
   limit: number,
   labelExpr: string,
   fallbackKeyBase: string,
+  options: { compressIdentities?: boolean } = {},
 ): Promise<ShareTrendResult> {
   const source = technologyVisitSource(siteId, window, filters);
   const buckets = buildTimeBuckets(window, interval);
@@ -216,23 +217,58 @@ export async function queryShareTrendFromD1(
     compactUniform: true,
   });
   const normalizedLimit = Math.min(Math.max(1, limit), 12);
-  // The input has a single consumer (the ranked visits). Reuse the top
-  // aggregates for named series; only Other needs cross-label identity counts.
-  const sql = `
-WITH
-${source.ctes},
-filtered_visits AS NOT MATERIALIZED (
+  // Enable weighted compression only for dimensions with measured benefit.
+  // Sparse labels (notably UTM) may not amortize the extra grouping.
+  const rankedName = options.compressIdentities
+    ? "ranked_raw AS ("
+    : "ranked_visits AS MATERIALIZED (";
+  const rankedCompression = options.compressIdentities
+    ? `ranked_visits AS MATERIALIZED (
   SELECT
-    ${bucket.sql} AS bucket,
-    visit_id AS visitId,
-    started_at AS startedAt,
-    ${labelExpr} AS labelValue,
-    visitor_id AS visitorId,
-    session_id AS sessionId
-  FROM ${source.relation}
-  ${source.filterClause}
+    bucket, visitorId, sessionId, globalLabel, bucketLabel,
+    COUNT(*) AS visitCount
+  FROM ranked_raw
+  GROUP BY bucket, visitorId, sessionId, globalLabel, bucketLabel
+),
+`
+    : "";
+  // A complete calendar lets the latest occupied bucket determine the
+  // global label. Truncated plans retain timestamp-based global ranking.
+  const bucketFirst =
+    options.compressIdentities &&
+    buckets.length > 0 &&
+    buckets[0]!.startMs <= window.startMs &&
+    buckets.at(-1)!.endExclusiveMs >= window.endExclusiveMs;
+  const rankedVisits = bucketFirst
+    ? `
+ranked_raw AS (
+  SELECT
+    bucket,
+    visitorId,
+    sessionId,
+    FIRST_VALUE(labelValue) OVER (
+      PARTITION BY visitorId, bucket
+      ORDER BY startedAt DESC, visitId DESC
+    ) AS bucketLabel
+  FROM filtered_visits
+  WHERE visitorId != ''
+),
+bucket_identity AS (
+  SELECT
+    bucket, visitorId, sessionId, bucketLabel,
+    COUNT(*) AS visitCount
+  FROM ranked_raw
+  GROUP BY bucket, visitorId, sessionId, bucketLabel
 ),
 ranked_visits AS MATERIALIZED (
+  SELECT *,
+    FIRST_VALUE(bucketLabel) OVER (
+      PARTITION BY visitorId ORDER BY bucket DESC
+    ) AS globalLabel
+  FROM bucket_identity
+),
+`
+    : `${rankedName}
   SELECT
     bucket,
     visitId,
@@ -249,10 +285,28 @@ ranked_visits AS MATERIALIZED (
   FROM filtered_visits
   WHERE visitorId != ''
 ),
-top_aggregate AS (
+${rankedCompression}`;
+  const viewCount = options.compressIdentities ? "SUM(visitCount)" : "count(*)";
+  // The input has a single consumer (the ranked visits). Reuse the top
+  // aggregates for named series; only Other needs cross-label identity counts.
+  const sql = `
+WITH
+${source.ctes},
+filtered_visits AS NOT MATERIALIZED (
+  SELECT
+    ${bucket.sql} AS bucket,
+    visit_id AS visitId,
+    started_at AS startedAt,
+    ${labelExpr} AS labelValue,
+    visitor_id AS visitorId,
+    session_id AS sessionId
+  FROM ${source.relation}
+  ${source.filterClause}
+),
+${rankedVisits}top_aggregate AS (
   SELECT
     globalLabel AS label,
-    count(*) AS views,
+    ${viewCount} AS views,
     count(DISTINCT visitorId) AS visitors,
     count(DISTINCT CASE WHEN sessionId != '' THEN sessionId ELSE NULL END) AS sessions
   FROM ranked_visits
@@ -279,7 +333,7 @@ series_rows AS (
   UNION ALL
   SELECT
     '${SHARE_TREND_OTHER_TOKEN}' AS label,
-    count(*) AS views,
+    ${viewCount} AS views,
     count(DISTINCT ranked_visits.visitorId) AS visitors,
     count(DISTINCT CASE WHEN ranked_visits.sessionId != '' THEN ranked_visits.sessionId ELSE NULL END) AS sessions
   FROM ranked_visits
@@ -292,7 +346,7 @@ bucket_rows AS (
   SELECT
     ranked_visits.bucket AS bucket,
     COALESCE(top_rows.label, '${SHARE_TREND_OTHER_TOKEN}') AS label,
-    count(*) AS views,
+    ${viewCount} AS views,
     count(DISTINCT ranked_visits.visitorId) AS visitors,
     count(DISTINCT CASE WHEN ranked_visits.sessionId != '' THEN ranked_visits.sessionId ELSE NULL END) AS sessions
   FROM ranked_visits
@@ -365,22 +419,60 @@ export async function queryReferrerAndChannelTrendFromD1(
   const normalizedLimit = Math.min(Math.max(1, limit), 12);
   const sourceDefinition = referrerDomainDimensionDefinition();
   const channelExpression = buildTrafficChannelSqlExpression();
-  const sql = `
-WITH
-${source.ctes},
-filtered_visits AS NOT MATERIALIZED (
+  // Preserve the latest labels before compressing repeated observations. Each
+  // identity group carries its original visit count; DISTINCT identity counts
+  // and the independent source/channel Other semantics remain unchanged.
+  // Calendar buckets are contiguous and ordered. If they cover the complete
+  // report window, the last occupied bucket also has the latest global label.
+  // Truncated plans can have visits with a NULL bucket, so retain the original
+  // timestamp-based global window for those plans.
+  const coversWindow =
+    buckets.length > 0 &&
+    buckets[0]!.startMs <= window.startMs &&
+    buckets.at(-1)!.endExclusiveMs >= window.endExclusiveMs;
+  const rankedVisits = coversWindow
+    ? `
+ranked_raw AS (
   SELECT
-    ${bucket.sql} AS bucket,
-    visit_id AS visitId,
-    started_at AS startedAt,
-    ${sourceDefinition.labelExpr} AS sourceLabelValue,
-    ${channelExpression} AS channelLabelValue,
-    visitor_id AS visitorId,
-    session_id AS sessionId
-  FROM ${source.relation}
-  ${source.filterClause}
+    bucket,
+    visitorId,
+    sessionId,
+    FIRST_VALUE(sourceLabelValue) OVER (
+      PARTITION BY visitorId, bucket
+      ORDER BY startedAt DESC, visitId DESC
+    ) AS sourceBucketLabel,
+    FIRST_VALUE(channelLabelValue) OVER (
+      PARTITION BY visitorId, bucket
+      ORDER BY startedAt DESC, visitId DESC
+    ) AS channelBucketLabel
+  FROM filtered_visits
+  WHERE visitorId != ''
+),
+bucket_identity AS (
+  SELECT
+    bucket,
+    visitorId,
+    sessionId,
+    sourceBucketLabel,
+    channelBucketLabel,
+    COUNT(*) AS visitCount
+  FROM ranked_raw
+  GROUP BY bucket, visitorId, sessionId, sourceBucketLabel, channelBucketLabel
 ),
 ranked_visits AS MATERIALIZED (
+  SELECT
+    *,
+    FIRST_VALUE(sourceBucketLabel) OVER (
+      PARTITION BY visitorId ORDER BY bucket DESC
+    ) AS sourceGlobalLabel,
+    FIRST_VALUE(channelBucketLabel) OVER (
+      PARTITION BY visitorId ORDER BY bucket DESC
+    ) AS channelGlobalLabel
+  FROM bucket_identity
+),
+`
+    : `
+ranked_raw AS (
   SELECT
     bucket,
     visitId,
@@ -405,10 +497,42 @@ ranked_visits AS MATERIALIZED (
   FROM filtered_visits
   WHERE visitorId != ''
 ),
+ranked_visits AS MATERIALIZED (
+  SELECT
+    bucket,
+    visitorId,
+    sessionId,
+    sourceGlobalLabel,
+    sourceBucketLabel,
+    channelGlobalLabel,
+    channelBucketLabel,
+    COUNT(*) AS visitCount
+  FROM ranked_raw
+  GROUP BY
+    bucket, visitorId, sessionId, sourceGlobalLabel, sourceBucketLabel,
+    channelGlobalLabel, channelBucketLabel
+),
+`;
+  const sql = `
+WITH
+${source.ctes},
+filtered_visits AS NOT MATERIALIZED (
+  SELECT
+    ${bucket.sql} AS bucket,
+    visit_id AS visitId,
+    started_at AS startedAt,
+    ${sourceDefinition.labelExpr} AS sourceLabelValue,
+    ${channelExpression} AS channelLabelValue,
+    visitor_id AS visitorId,
+    session_id AS sessionId
+  FROM ${source.relation}
+  ${source.filterClause}
+),
+${rankedVisits}
 source_top_aggregate AS (
   SELECT
     sourceGlobalLabel AS label,
-    count(*) AS views,
+    SUM(visitCount) AS views,
     count(DISTINCT visitorId) AS visitors,
     count(DISTINCT CASE WHEN sessionId != '' THEN sessionId ELSE NULL END) AS sessions
   FROM ranked_visits
@@ -435,7 +559,7 @@ source_series_rows AS (
   UNION ALL
   SELECT
     '${SHARE_TREND_OTHER_TOKEN}' AS label,
-    count(*) AS views,
+    SUM(visitCount) AS views,
     count(DISTINCT ranked_visits.visitorId) AS visitors,
     count(DISTINCT CASE WHEN ranked_visits.sessionId != '' THEN ranked_visits.sessionId ELSE NULL END) AS sessions
   FROM ranked_visits
@@ -448,7 +572,7 @@ source_bucket_rows AS (
   SELECT
     ranked_visits.bucket AS bucket,
     COALESCE(source_top_rows.label, '${SHARE_TREND_OTHER_TOKEN}') AS label,
-    count(*) AS views,
+    SUM(visitCount) AS views,
     count(DISTINCT ranked_visits.visitorId) AS visitors,
     count(DISTINCT CASE WHEN ranked_visits.sessionId != '' THEN ranked_visits.sessionId ELSE NULL END) AS sessions
   FROM ranked_visits
@@ -459,7 +583,7 @@ source_bucket_rows AS (
 channel_top_aggregate AS (
   SELECT
     channelGlobalLabel AS label,
-    count(*) AS views,
+    SUM(visitCount) AS views,
     count(DISTINCT visitorId) AS visitors,
     count(DISTINCT CASE WHEN sessionId != '' THEN sessionId ELSE NULL END) AS sessions
   FROM ranked_visits
@@ -486,7 +610,7 @@ channel_series_rows AS (
   UNION ALL
   SELECT
     '${SHARE_TREND_OTHER_TOKEN}' AS label,
-    count(*) AS views,
+    SUM(visitCount) AS views,
     count(DISTINCT ranked_visits.visitorId) AS visitors,
     count(DISTINCT CASE WHEN ranked_visits.sessionId != '' THEN ranked_visits.sessionId ELSE NULL END) AS sessions
   FROM ranked_visits
@@ -499,7 +623,7 @@ channel_bucket_rows AS (
   SELECT
     ranked_visits.bucket AS bucket,
     COALESCE(channel_top_rows.label, '${SHARE_TREND_OTHER_TOKEN}') AS label,
-    count(*) AS views,
+    SUM(visitCount) AS views,
     count(DISTINCT ranked_visits.visitorId) AS visitors,
     count(DISTINCT CASE WHEN ranked_visits.sessionId != '' THEN ranked_visits.sessionId ELSE NULL END) AS sessions
   FROM ranked_visits
@@ -622,6 +746,7 @@ export async function queryClientDimensionTrendFromD1(
     limit,
     definition.labelExpr,
     definition.fallbackKeyBase,
+    { compressIdentities: dimension === "browser" },
   );
 }
 
@@ -671,5 +796,6 @@ export async function queryReferrerTrendFromD1(
     limit,
     definition.labelExpr,
     definition.fallbackKeyBase,
+    { compressIdentities: true },
   );
 }
