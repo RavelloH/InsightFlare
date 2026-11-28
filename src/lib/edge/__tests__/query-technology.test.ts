@@ -18,6 +18,7 @@ import {
 } from "@/lib/edge/analytics/providers/d1/internal/core";
 import {
   queryBrowserCrossDimensionFromD1,
+  queryBrowserTrendFromD1,
   queryBrowserVersionBreakdownFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/technology/browser";
 import { queryCrossDimensionFromD1 } from "@/lib/edge/analytics/providers/d1/internal/technology/client-cross";
@@ -30,8 +31,11 @@ import {
   queryReferrerRadarFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/technology/radar";
 import {
+  queryClientDimensionTrendFromD1,
   queryReferrerAndChannelTrendFromD1,
+  queryReferrerTrendFromD1,
   queryShareTrendFromD1,
+  queryUtmDimensionTrendFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/technology/share-trend";
 import type { Env } from "@/lib/edge/types";
 
@@ -724,6 +728,118 @@ describe("edge query technology D1 mapping", () => {
           });
         }
       }
+    } finally {
+      d1.close();
+    }
+  });
+
+  it("compresses only measured standalone trend dimensions and preserves the original results", async () => {
+    const { env, d1 } = createSqliteTrendEnv();
+    const window = queryWindow();
+    try {
+      const insert = d1.database.prepare(
+        "INSERT INTO visits(visit_id,site_id,visitor_id,session_id,started_at,browser,referrer_host,country) VALUES(?,'site-1',?,?,?,?,?,?)",
+      );
+      const at = (minute: number) => Date.UTC(2026, 0, 1, 0, minute);
+      for (const [id, visitor, session, minute, browser, host, country] of [
+        ["a-1", "a", "shared", 15, "Safari", "news.example.com", "US"],
+        ["a-2", "a", "shared", 16, "Chrome", "www.google.com", "US"],
+        ["a-3", "a", "shared", 16, "Chrome", "www.google.com", "US"],
+        ["a-4", "a", "next", 65, "Firefox", "news.example.com", "US"],
+        ["a-5", "a", "next", 66, "Firefox", "news.example.com", "US"],
+        ["b-1", "b", "shared", 20, "Chrome", "www.google.com", "US"],
+        ["b-2", "b", "shared", 20, "Safari", "other.example.com", "US"],
+        ["c-1", "c", "", 25, "", "", "CA"],
+        ["c-2", "c", "", 26, "", "", "CA"],
+        ["empty", "", "anonymous", 25, "Chrome", "www.google.com", "US"],
+        ["right-bound", "a", "outside", 70, "Chrome", "www.google.com", "US"],
+      ] as const) {
+        insert.run(id, visitor, session, at(minute), browser, host, country);
+      }
+      for (const filters of [
+        EMPTY_FILTER_DOCUMENT,
+        filterFixture({ country: "US" }),
+      ]) {
+        for (const limit of [1, 3, 12]) {
+          const definition = clientDimensionDefinition("browser");
+          const baseline = await queryShareTrendFromD1(
+            env,
+            "site-1",
+            window,
+            "hour",
+            filters,
+            limit,
+            definition.labelExpr,
+            definition.fallbackKeyBase,
+          );
+          expect(d1.calls.at(-1)?.sql).not.toContain("visitCount");
+          expect(
+            await queryBrowserTrendFromD1(
+              env,
+              "site-1",
+              window,
+              "hour",
+              filters,
+              limit,
+            ),
+          ).toEqual(baseline);
+          expect(d1.calls.at(-1)?.sql).toContain("SUM(visitCount) AS views");
+          expect(
+            await queryClientDimensionTrendFromD1(
+              env,
+              "site-1",
+              window,
+              "hour",
+              filters,
+              "browser",
+              limit,
+            ),
+          ).toEqual(baseline);
+          expect(d1.calls.at(-1)?.sql).toContain("SUM(visitCount) AS views");
+          const referrer = referrerDomainDimensionDefinition();
+          const oldReferrer = await queryShareTrendFromD1(
+            env,
+            "site-1",
+            window,
+            "hour",
+            filters,
+            limit,
+            referrer.labelExpr,
+            referrer.fallbackKeyBase,
+          );
+          expect(
+            await queryReferrerTrendFromD1(
+              env,
+              "site-1",
+              window,
+              "hour",
+              filters,
+              limit,
+            ),
+          ).toEqual(oldReferrer);
+          expect(d1.calls.at(-1)?.sql).toContain("SUM(visitCount) AS views");
+        }
+      }
+      await queryClientDimensionTrendFromD1(
+        env,
+        "site-1",
+        window,
+        "hour",
+        EMPTY_FILTER_DOCUMENT,
+        "operatingSystem",
+        3,
+      );
+      expect(d1.calls.at(-1)?.sql).not.toContain("visitCount");
+      await queryUtmDimensionTrendFromD1(
+        env,
+        "site-1",
+        window,
+        "hour",
+        EMPTY_FILTER_DOCUMENT,
+        "source",
+        3,
+      );
+      expect(d1.calls.at(-1)?.sql).not.toContain("visitCount");
     } finally {
       d1.close();
     }

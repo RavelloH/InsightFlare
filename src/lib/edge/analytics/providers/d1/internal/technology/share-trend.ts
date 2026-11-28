@@ -209,6 +209,7 @@ export async function queryShareTrendFromD1(
   limit: number,
   labelExpr: string,
   fallbackKeyBase: string,
+  options: { compressIdentities?: boolean } = {},
 ): Promise<ShareTrendResult> {
   const source = technologyVisitSource(siteId, window, filters);
   const buckets = buildTimeBuckets(window, interval);
@@ -216,6 +217,22 @@ export async function queryShareTrendFromD1(
     compactUniform: true,
   });
   const normalizedLimit = Math.min(Math.max(1, limit), 12);
+  // Enable weighted compression only for dimensions with measured benefit.
+  // Sparse labels (notably UTM) may not amortize the extra grouping.
+  const rankedName = options.compressIdentities
+    ? "ranked_raw AS ("
+    : "ranked_visits AS MATERIALIZED (";
+  const rankedCompression = options.compressIdentities
+    ? `ranked_visits AS MATERIALIZED (
+  SELECT
+    bucket, visitorId, sessionId, globalLabel, bucketLabel,
+    COUNT(*) AS visitCount
+  FROM ranked_raw
+  GROUP BY bucket, visitorId, sessionId, globalLabel, bucketLabel
+),
+`
+    : "";
+  const viewCount = options.compressIdentities ? "SUM(visitCount)" : "count(*)";
   // The input has a single consumer (the ranked visits). Reuse the top
   // aggregates for named series; only Other needs cross-label identity counts.
   const sql = `
@@ -232,7 +249,7 @@ filtered_visits AS NOT MATERIALIZED (
   FROM ${source.relation}
   ${source.filterClause}
 ),
-ranked_visits AS MATERIALIZED (
+${rankedName}
   SELECT
     bucket,
     visitId,
@@ -249,10 +266,10 @@ ranked_visits AS MATERIALIZED (
   FROM filtered_visits
   WHERE visitorId != ''
 ),
-top_aggregate AS (
+${rankedCompression}top_aggregate AS (
   SELECT
     globalLabel AS label,
-    count(*) AS views,
+    ${viewCount} AS views,
     count(DISTINCT visitorId) AS visitors,
     count(DISTINCT CASE WHEN sessionId != '' THEN sessionId ELSE NULL END) AS sessions
   FROM ranked_visits
@@ -279,7 +296,7 @@ series_rows AS (
   UNION ALL
   SELECT
     '${SHARE_TREND_OTHER_TOKEN}' AS label,
-    count(*) AS views,
+    ${viewCount} AS views,
     count(DISTINCT ranked_visits.visitorId) AS visitors,
     count(DISTINCT CASE WHEN ranked_visits.sessionId != '' THEN ranked_visits.sessionId ELSE NULL END) AS sessions
   FROM ranked_visits
@@ -292,7 +309,7 @@ bucket_rows AS (
   SELECT
     ranked_visits.bucket AS bucket,
     COALESCE(top_rows.label, '${SHARE_TREND_OTHER_TOKEN}') AS label,
-    count(*) AS views,
+    ${viewCount} AS views,
     count(DISTINCT ranked_visits.visitorId) AS visitors,
     count(DISTINCT CASE WHEN ranked_visits.sessionId != '' THEN ranked_visits.sessionId ELSE NULL END) AS sessions
   FROM ranked_visits
@@ -640,6 +657,7 @@ export async function queryClientDimensionTrendFromD1(
     limit,
     definition.labelExpr,
     definition.fallbackKeyBase,
+    { compressIdentities: dimension === "browser" },
   );
 }
 
@@ -689,5 +707,6 @@ export async function queryReferrerTrendFromD1(
     limit,
     definition.labelExpr,
     definition.fallbackKeyBase,
+    { compressIdentities: true },
   );
 }
