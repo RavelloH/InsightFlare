@@ -73,6 +73,7 @@ export function CategoryBarCard({
         isCategoryDimension(dimension) ? dimension : "page.path",
         measure ?? "views",
         supported && context.queryReady && context.effective.ok,
+        context.transport,
       ),
     ),
   });

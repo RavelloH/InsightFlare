@@ -118,6 +118,7 @@ export function useScalarSeries(
       window,
       filters,
       ready && family === "traffic",
+      context.transport,
     ),
   );
   // Explicit site sets query each site (filters apply) and sum the results.
@@ -128,6 +129,7 @@ export function useScalarSeries(
         window,
         filters,
         ready && family === "sites",
+        context.transport,
       ),
     ),
   });

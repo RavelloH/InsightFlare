@@ -87,6 +87,7 @@ import {
   isAutomaticLayout,
 } from "@/lib/custom-dashboards/layout/solver";
 import { replaceUrlWithoutNavigation } from "@/lib/dashboard/client/history";
+import type { DeferredPrivateReads } from "@/lib/dashboard/client/request";
 import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -98,6 +99,7 @@ import { cn } from "@/lib/utils";
 import { CardEditorDialog } from "./card-editor-dialog";
 import { CardRenderer } from "./card-renderer";
 import { DashboardGrid } from "./dashboard-grid";
+import { DashboardReadTransportProvider } from "./read-transport";
 import {
   DashboardSettingsFields,
   type DashboardSettingsForm,
@@ -275,6 +277,7 @@ function DashboardBody({
   messages,
   catalog,
   links,
+  reads,
 }: {
   readonly dashboard: DashboardDetail;
   readonly userId: string;
@@ -282,6 +285,7 @@ function DashboardBody({
   readonly messages: AppMessages;
   readonly catalog: SourceCatalog;
   readonly links: DashboardPageLinks;
+  readonly reads?: DeferredPrivateReads | null;
 }) {
   const copy = messages.customDashboards;
   const router = useRouter();
@@ -323,10 +327,17 @@ function DashboardBody({
   const defaultRange = dashboard.config.defaults.range.preset;
   const currentRange = useDashboardQuery().range;
   const { setRange } = useDashboardQueryControls();
+  // Cards wait for the default range so they never load the previous
+  // selection first and then reload.
+  const [rangeApplied, setRangeApplied] = useState(() =>
+    appliedDefaultRanges.has(dashboard.id),
+  );
   useEffect(() => {
-    if (appliedDefaultRanges.has(dashboard.id)) return;
-    appliedDefaultRanges.add(dashboard.id);
-    if (currentRange !== defaultRange) setRange(defaultRange);
+    if (!appliedDefaultRanges.has(dashboard.id)) {
+      appliedDefaultRanges.add(dashboard.id);
+      if (currentRange !== defaultRange) setRange(defaultRange);
+    }
+    setRangeApplied(true);
     // Only on the first view of this dashboard in the session.
   }, [dashboard.id]);
 
@@ -593,66 +604,79 @@ function DashboardBody({
           {copy.empty}
         </p>
       ) : (
-        <DashboardGrid
-          layout={config.layout}
-          onColumnsChange={setColumns}
-          renderCard={(placement) => {
-            const card = cards.get(placement.cardId);
-            if (!card) return null;
-            const body = (
-              <CardRenderer
-                card={card}
-                size={placement.size}
-                locale={locale}
-                messages={messages}
-                showComparison={showComparison}
-                catalog={catalog}
-              />
-            );
-            if (!draft) {
-              return (
-                <div className="group/card relative h-full">
-                  {body}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="absolute top-1 right-1 opacity-0 transition-opacity group-hover/card:opacity-100 focus-visible:opacity-100"
-                    aria-label={copy.card.expand}
-                    title={copy.card.expand}
-                    onClick={() => setExpanded(card)}
-                  >
-                    <RiFullscreenLine />
-                  </Button>
-                </div>
+        // SSR planned card reads for the default range; hand them over only
+        // once that range is applied so the first render matches them.
+        <DashboardReadTransportProvider
+          ready={rangeApplied}
+          reads={rangeApplied && currentRange === defaultRange ? reads : null}
+        >
+          <DashboardGrid
+            layout={config.layout}
+            onColumnsChange={setColumns}
+            renderCard={(placement) => {
+              const card = cards.get(placement.cardId);
+              if (!card) return null;
+              const body = (
+                <CardRenderer
+                  card={card}
+                  size={placement.size}
+                  locale={locale}
+                  messages={messages}
+                  showComparison={showComparison}
+                  catalog={catalog}
+                />
               );
-            }
-            return (
-              <EditableCard
-                card={card}
-                size={placement.size}
-                columns={columns}
-                config={draft}
-                messages={messages}
-                onChange={setDraft}
-                onEdit={() => setEditorTarget({ card, size: placement.size })}
-                onDragStart={() => setDragging(card.id)}
-                onDrop={() => {
-                  if (!dragging || dragging === card.id) return;
-                  const order = effectiveLayoutItems(draft.layout, columns).map(
-                    (item) => item.cardId,
-                  );
-                  setDraft(
-                    moveCard(draft, dragging, order.indexOf(card.id), columns),
-                  );
-                  setDragging(null);
-                }}
-              >
-                {body}
-              </EditableCard>
-            );
-          }}
-        />
+              if (!draft) {
+                return (
+                  <div className="group/card relative h-full">
+                    {body}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="absolute top-1 right-1 opacity-0 transition-opacity group-hover/card:opacity-100 focus-visible:opacity-100"
+                      aria-label={copy.card.expand}
+                      title={copy.card.expand}
+                      onClick={() => setExpanded(card)}
+                    >
+                      <RiFullscreenLine />
+                    </Button>
+                  </div>
+                );
+              }
+              return (
+                <EditableCard
+                  card={card}
+                  size={placement.size}
+                  columns={columns}
+                  config={draft}
+                  messages={messages}
+                  onChange={setDraft}
+                  onEdit={() => setEditorTarget({ card, size: placement.size })}
+                  onDragStart={() => setDragging(card.id)}
+                  onDrop={() => {
+                    if (!dragging || dragging === card.id) return;
+                    const order = effectiveLayoutItems(
+                      draft.layout,
+                      columns,
+                    ).map((item) => item.cardId);
+                    setDraft(
+                      moveCard(
+                        draft,
+                        dragging,
+                        order.indexOf(card.id),
+                        columns,
+                      ),
+                    );
+                    setDragging(null);
+                  }}
+                >
+                  {body}
+                </EditableCard>
+              );
+            }}
+          />
+        </DashboardReadTransportProvider>
       )}
 
       {editorTarget ? (
@@ -795,6 +819,7 @@ function DashboardBody({
 export function CustomDashboardPage({
   dashboardId,
   deferred,
+  reads,
   userId,
   locale,
   messages,
@@ -804,6 +829,8 @@ export function CustomDashboardPage({
   readonly dashboardId: string;
   /** SSR snapshot of the config; null on client navigation. */
   readonly deferred?: Promise<DashboardResponse | null> | null;
+  /** First-screen card reads streamed by SSR. */
+  readonly reads?: DeferredPrivateReads | null;
   readonly userId: string;
   readonly locale: Locale;
   readonly messages: AppMessages;
@@ -840,6 +867,7 @@ export function CustomDashboardPage({
           messages={messages}
           catalog={catalog}
           links={links}
+          reads={reads}
         />
       ) : state === "loading" ? (
         <div className="flex min-h-64 items-center justify-center">

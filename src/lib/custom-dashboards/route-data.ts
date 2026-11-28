@@ -1,33 +1,55 @@
 import { createServerFn } from "@tanstack/react-start";
 
+import type { DeferredPrivateReads } from "@/lib/dashboard/client/request";
 import { getDashboardRuntime } from "@/lib/dashboard/server";
 
 const isDemoBuild = import.meta.env.VITE_DEMO_MODE === "1";
 
+export interface CustomDashboardPageData {
+  /**
+   * JSON body of GET /api/private/dashboards/:id (the config holds open
+   * records the server-function serializer cannot type), or null.
+   */
+  readonly detail: string | null;
+  /** First-screen card reads, streamed; empty when not planned. */
+  readonly reads: DeferredPrivateReads;
+}
+
 /**
- * Reads one dashboard config during SSR through the same handler, session
- * and authorization as GET /api/private/dashboards/:id. Card data is not
- * prefetched here; cards fetch after hydration. Returns the JSON body (the
- * config holds open records that the server-function serializer cannot
- * type). Any failure yields null and the client query fetches normally.
+ * Reads one dashboard during SSR through the same handler, session and
+ * authorization as the private API, then starts the first-screen card reads
+ * for site sources the viewer can read. Only the config is awaited; card
+ * reads stream. Any failure degrades to the browser's normal requests.
  */
-export const loadCustomDashboardDetail = createServerFn({ method: "GET" })
-  .validator((data: { dashboardId: string }) => {
-    if (typeof data.dashboardId !== "string" || data.dashboardId.length > 64)
-      throw new Error("invalid_dashboard_id");
+export const loadCustomDashboardPage = createServerFn({ method: "GET" })
+  .validator((data: { dashboardId: string; search: string }) => {
+    if (
+      typeof data.dashboardId !== "string" ||
+      data.dashboardId.length > 64 ||
+      typeof data.search !== "string" ||
+      data.search.length > 8192
+    )
+      throw new Error("invalid_dashboard_page");
     return data;
   })
-  .handler(async ({ data }): Promise<string | null> => {
+  .handler(async ({ data }): Promise<CustomDashboardPageData> => {
+    const none: CustomDashboardPageData = { detail: null, reads: {} };
     // The demo store lives in the API route; the client reads it directly.
-    if (isDemoBuild) return null;
+    if (isDemoBuild) return none;
     const runtime = await getDashboardRuntime();
-    const [{ resolveDashboardSession }, { handleDashboards }] =
-      await Promise.all([
-        import("@/lib/edge/analytics/providers/d1/operations/team-dashboard"),
-        import("@/lib/custom-dashboards/server/dashboards"),
-      ]);
+    const [
+      { resolveDashboardSession },
+      { handleDashboards },
+      { dashboardConfigSchema },
+      { startDashboardReads },
+    ] = await Promise.all([
+      import("@/lib/edge/analytics/providers/d1/operations/team-dashboard"),
+      import("@/lib/custom-dashboards/server/dashboards"),
+      import("@/lib/custom-dashboards/contract/config"),
+      import("@/lib/custom-dashboards/server/initial-reads"),
+    ]);
     const session = await resolveDashboardSession(runtime.request, runtime.env);
-    if (!session) return null;
+    if (!session) return none;
     const url = new URL(
       `/api/private/dashboards/${encodeURIComponent(data.dashboardId)}`,
       runtime.url,
@@ -37,6 +59,17 @@ export const loadCustomDashboardDetail = createServerFn({ method: "GET" })
       runtime.env,
       { session, dashboardId: data.dashboardId },
     );
-    if (!response.ok) return null;
-    return response.text();
+    if (!response.ok) return none;
+    const detail = await response.text();
+    // URL filters, scope or comparison change the browser's first requests;
+    // only the plain view is planned so streamed reads always match.
+    const search = new URLSearchParams(data.search);
+    if ([...search.keys()].some((key) => key !== "edit"))
+      return { detail, reads: {} };
+    const parsed = dashboardConfigSchema.safeParse(
+      (JSON.parse(detail) as { dashboard?: { config?: unknown } }).dashboard
+        ?.config,
+    );
+    if (!parsed.success) return { detail, reads: {} };
+    return { detail, reads: await startDashboardReads(parsed.data, runtime) };
   });

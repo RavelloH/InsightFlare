@@ -89,6 +89,7 @@ export function useCategory(card: DashboardCard, slotId: string) {
       isCategoryDimension(dimension) ? dimension : "page.path",
       measure ?? "views",
       context.queryReady && supported && context.effective.ok,
+      context.transport,
     ),
   );
   const series: CategorySeries | null = useMemo(

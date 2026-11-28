@@ -59,7 +59,7 @@ export const DATA_SHAPES = [
 ] as const;
 export type DataShape = (typeof DATA_SHAPES)[number];
 
-const DASHBOARD_RANGE_PRESETS = [
+export const DASHBOARD_RANGE_PRESETS = [
   "30m",
   "1h",
   "today",
@@ -74,6 +74,7 @@ const DASHBOARD_RANGE_PRESETS = [
   "6m",
   "12m",
 ] as const satisfies readonly RangePreset[];
+export type DashboardRangePreset = (typeof DASHBOARD_RANGE_PRESETS)[number];
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const resourceId = z.string().min(1).max(120);

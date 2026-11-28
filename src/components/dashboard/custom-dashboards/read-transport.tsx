@@ -1,0 +1,44 @@
+import { createContext, type ReactNode, useContext, useMemo } from "react";
+
+import { useDashboardDeferredReadTransport } from "@/components/dashboard/shell/dashboard-query-provider";
+import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
+import type { DeferredPrivateReads } from "@/lib/dashboard/client/request";
+
+interface CardReadState {
+  /** False until the default range of the dashboard is in effect. */
+  readonly ready: boolean;
+  readonly transport: PrivateReadTransport | undefined;
+}
+
+// Outside the grid (editor previews) cards read immediately from the API.
+const CardReadContext = createContext<CardReadState>({
+  ready: true,
+  transport: undefined,
+});
+
+/**
+ * Serves card reads streamed by SSR. The shared hook retires the handoff as
+ * soon as the window, filters or comparison differ from the first render, so
+ * later reads always go to the API.
+ */
+export function DashboardReadTransportProvider({
+  ready,
+  reads,
+  children,
+}: {
+  readonly ready: boolean;
+  readonly reads: DeferredPrivateReads | null | undefined;
+  readonly children: ReactNode;
+}) {
+  const transport = useDashboardDeferredReadTransport(reads);
+  const value = useMemo(() => ({ ready, transport }), [ready, transport]);
+  return (
+    <CardReadContext.Provider value={value}>
+      {children}
+    </CardReadContext.Provider>
+  );
+}
+
+export function useCardReadState(): CardReadState {
+  return useContext(CardReadContext);
+}
