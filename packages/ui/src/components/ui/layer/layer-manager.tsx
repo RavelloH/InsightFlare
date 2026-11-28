@@ -44,6 +44,10 @@ export class LayerManager {
   private environmentRevision = 0;
   private records = new Map<string, FrameHandle>();
   private subscribers = new Set<() => void>();
+  private frameSnapshot: {
+    revision: number;
+    records: readonly OverlayFrameRecord[];
+  } | null = null;
 
   private notify() {
     this.revision += 1;
@@ -58,6 +62,18 @@ export class LayerManager {
   getSnapshot = () => this.revision;
 
   getEnvironmentSnapshot = () => this.environmentRevision;
+
+  // useSyncExternalStore requires an immutable, referentially stable snapshot
+  // between notifications. Share the derived frame order across consumers.
+  getFrameSnapshot = () => {
+    if (this.frameSnapshot?.revision !== this.revision) {
+      this.frameSnapshot = {
+        revision: this.revision,
+        records: this.getFrameRecords(),
+      };
+    }
+    return this.frameSnapshot.records;
+  };
 
   setRoots({
     overlayRoot,
@@ -311,14 +327,10 @@ export function OverlayFrame({
 
 export function useOverlayStackState(frameId: string) {
   const manager = useLayerManager();
-  const revision = React.useSyncExternalStore(
+  const records = React.useSyncExternalStore(
     manager.subscribe,
-    manager.getSnapshot,
-    manager.getSnapshot,
-  );
-  const records = React.useMemo(
-    () => manager.getFrameRecords(),
-    [manager, revision],
+    manager.getFrameSnapshot,
+    manager.getFrameSnapshot,
   );
   const index = records.findIndex((record) => record.id === frameId);
   const framesAbove = index < 0 ? 0 : records.length - index - 1;

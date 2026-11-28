@@ -144,7 +144,10 @@ export function FilterPanel({
     enabled: savedFiltersEnabled,
     staleTime: 60_000,
   });
-  const savedFilters = savedFiltersQuery.data?.items ?? [];
+  const savedFilters = useMemo(
+    () => savedFiltersQuery.data?.items ?? [],
+    [savedFiltersQuery.data?.items],
+  );
   const currentFilterFingerprint = useMemo(() => {
     try {
       return filterFingerprint(
@@ -421,7 +424,7 @@ export function FilterPanel({
     } catch (error) {
       setValidationError(describeFilterDiagnostic(error, messages).message);
     }
-  }, [commitExpressionText, messages, onApply]);
+  }, [commitExpressionText, expressionText, messages, onApply]);
 
   const applyFilterDsl = useCallback(
     (

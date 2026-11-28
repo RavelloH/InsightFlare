@@ -334,8 +334,11 @@ export const EventFieldsCard = memo(function EventFieldsCard({
         ? lastPage.data.pagination.nextCursor
         : undefined,
   });
-  const fieldValues =
-    fieldValuesQuery.data?.pages.flatMap((page) => page.data.items) ?? [];
+  const fieldValues = useMemo(
+    () => fieldValuesQuery.data?.pages.flatMap((page) => page.data.items) ?? [],
+    [fieldValuesQuery.data],
+  );
+  const { fetchNextPage: fetchNextFieldValuesPage } = fieldValuesQuery;
   const fieldValuesLoading = fieldValuesQuery.isPending;
   const fieldValuesLoadingMore = fieldValuesQuery.isFetchingNextPage;
   const fieldValuesError = fieldValuesQuery.isError;
@@ -358,12 +361,8 @@ export const EventFieldsCard = memo(function EventFieldsCard({
       return;
     }
     fieldValuesLoadMoreInFlightRef.current = true;
-    void fieldValuesQuery.fetchNextPage();
-  }, [
-    fieldValuesHasMore,
-    fieldValuesLoadingMore,
-    fieldValuesQuery.fetchNextPage,
-  ]);
+    void fetchNextFieldValuesPage();
+  }, [fieldValuesHasMore, fieldValuesLoadingMore, fetchNextFieldValuesPage]);
 
   const fieldValuesSentinelRef = useInfiniteTableSentinel({
     enabled:

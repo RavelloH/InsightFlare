@@ -188,12 +188,11 @@ export function PerformanceClientPage({
   const performanceData =
     data?.performanceData ?? emptyPerformance(timeWindow.interval);
   const comparisonPerformanceData = data?.comparisonData ?? null;
-  const dataWindow = data?.dataWindow ?? {
-    from: timeWindow.from,
-    to: timeWindow.to,
-    interval: timeWindow.interval,
-    timeZone: timeWindow.timeZone,
-  };
+  const { from, to, interval, timeZone } = timeWindow;
+  const dataWindow = useMemo(
+    () => data?.dataWindow ?? { from, to, interval, timeZone },
+    [data?.dataWindow, from, to, interval, timeZone],
+  );
   const comparisonDataWindow = data?.comparisonDataWindow ?? null;
   const comparisonLabel = comparisonQuery
     ? dashboardComparisonLabel(messages, comparisonQuery)

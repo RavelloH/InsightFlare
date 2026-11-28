@@ -151,6 +151,14 @@ export default [
       "@typescript-eslint/no-extraneous-class": "off",
     },
   },
+  // Restore dependency checks for the shared packages first. Application
+  // components remain on the legacy policy until their existing issues are fixed.
+  {
+    files: ["packages/**/*.{ts,tsx,mts,js,jsx}"],
+    rules: {
+      "react-hooks/exhaustive-deps": "error",
+    },
+  },
   {
     files: ["src/lib/realtime/mock/**"],
     rules: {
