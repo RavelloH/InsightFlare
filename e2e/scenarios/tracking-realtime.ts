@@ -652,3 +652,176 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
     expect(after).toEqual(before);
   });
 }
+
+/** Self-contained and registered last: the controlled server clock is aligned
+ * with the real browser/DO clock just for this isolated site. */
+export function registerOverviewPreviewScenario(context: E2eContext) {
+  test("P2 isolated real overview preview", async ({ page, browser }) => {
+    test.setTimeout(120_000);
+    const control = process.env.INSIGHTFLARE_E2E_CONTROL_TOKEN!;
+    const ctl = async (path: string, body: Record<string, unknown>) => {
+      const response = await page.request.post("/__e2e__/" + path, {
+        data: body,
+        headers: { "x-insightflare-e2e-token": control },
+      });
+      expect(response.status()).toBe(200);
+    };
+    const clock = await page.request.get("/__e2e__/clock", {
+      headers: { "x-insightflare-e2e-token": control },
+    });
+    expect(clock.status()).toBe(200);
+    const previousClock = (await clock.json()).data.nowMs as number;
+    await ctl("clock/set", { nowMs: Date.now() });
+    try {
+      await signIn(page, "admin", context.adminPassword);
+      const created = await apiRequest<{ team: { id: string; slug: string } }>(
+        page,
+        "POST",
+        "/api/private/admin/users",
+        {
+          email: "p2-preview@example.test",
+          name: "P2 Preview",
+          password: "isolated-preview-password",
+          systemRole: "user",
+          teamName: "P2 Preview Team",
+          teamSlug: "p2-preview-team",
+          username: "p2-preview",
+        },
+      );
+      expect(created.status).toBe(200);
+      const team = created.payload.data!.team;
+      const site = await apiRequest<{ id: string }>(
+        page,
+        "POST",
+        "/api/private/admin/sites",
+        {
+          teamId: team.id,
+          name: "P2 Preview Site",
+          domain: "preview.example.test",
+          publicEnabled: false,
+        },
+      );
+      expect(site.status).toBe(200);
+      const id = site.payload.data!.id;
+      expect(
+        (
+          await apiRequest(page, "POST", "/api/private/admin/site-config", {
+            siteId: id,
+            config: { domainWhitelist: ["127.0.0.1"] },
+          })
+        ).status,
+      ).toBe(200);
+      // This new site has no historical visits. Establish an empty rollup
+      // prefix; all test traffic below goes through real collection and DO.
+      const hour = Math.floor(Date.now() / 3600000) - 13;
+      const quotedId = "'" + id.replaceAll("'", "''") + "'";
+      await ctl("d1/execute", {
+        sql:
+          "INSERT OR IGNORE INTO site_identities(site_id) VALUES (" +
+          quotedId +
+          "); " +
+          "INSERT INTO visit_hourly_aggregation_state(site_id,site_pk,aggregated_until_hour,lag_hours) SELECT site_id,site_pk," +
+          hour +
+          ",12 FROM site_identities WHERE site_id=" +
+          quotedId +
+          ";",
+      });
+      const visitor = await browser.newContext();
+      try {
+        const v = await visitor.newPage();
+        const collect = async (path: string) => {
+          const received = waitForCollectResponse(v, {
+            kind: "pageview",
+            pathname: path,
+          });
+          await v.goto(
+            context.testSiteURL + path + "?siteId=" + encodeURIComponent(id),
+            { waitUntil: "domcontentloaded" },
+          );
+          expect((await received).status()).toBe(204);
+        };
+        await collect("/preview-initial");
+        await context.flushSite(page, id);
+        const requests: string[] = [];
+        let sockets = 0;
+        page.on("request", (request) => {
+          if (/\/api\/private\/(?:overview|trend)\?/.test(request.url()))
+            requests.push(request.url());
+        });
+        page.on("websocket", (ws) => {
+          if (ws.url().includes("/api/private/realtime/ws")) sockets++;
+        });
+        await ctl("clock/set", { nowMs: Date.now() });
+        await page.goto(
+          "/zh/app/" + team.slug + "/preview-example-test?realtimePreview=1",
+          { waitUntil: "domcontentloaded" },
+        );
+        const card = page.locator("[data-realtime-overview-preview]");
+        await expect(card).toBeVisible({ timeout: 30_000 });
+        const button = card.getByRole("button", {
+          name: "Refresh summary and capture preview",
+        });
+        await expect(button).toBeEnabled({ timeout: 20_000 });
+        await ctl("clock/set", { nowMs: Date.now() });
+        const responsePromise = page.waitForResponse((r) =>
+          r.url().includes("includeViewsBaseline=1"),
+        );
+        await button.click();
+        const response = await responsePromise;
+        expect(response.status()).toBe(200);
+        expect(response.headers()["cache-control"]).toContain("no-store");
+        const payload = await response.json();
+        expect(payload.data.views).toBe(1);
+        expect(payload.viewsBaseline.persistedTail).toHaveLength(1);
+        expect(payload.viewsBaseline.trend.length).toBeGreaterThan(0);
+        const total = card.locator(".text-2xl");
+        await expect(total).toHaveText("1", { timeout: 10_000 });
+        await expect(
+          card.getByText("Observed increment: +0", { exact: true }),
+        ).toBeVisible();
+        const countBefore = requests.length;
+        await collect("/preview-next");
+        await expect(total).toHaveText("2", { timeout: 10_000 });
+        await expect(
+          card.getByText("Observed increment: +1", { exact: true }),
+        ).toBeVisible();
+        await expect(card.getByRole("img")).toBeVisible();
+        // Real custom event must not contribute another pageview.
+        const custom = waitForCollectResponse(v, {
+          kind: "custom_event",
+          pathname: "/preview-next",
+        });
+        await v.locator("#signup").click();
+        expect((await custom).status()).toBe(204);
+        await context.flushSite(page, id);
+        const oracleStart = requests.length;
+        expect(oracleStart).toBe(countBefore);
+        const persisted = await context.readSiteOverview(page, id);
+        expect(persisted.views).toBe(2);
+        const oracleEnd = requests.length;
+        // Wait through at least one full local publication tick.
+        await v.waitForTimeout(1200);
+        await expect(total).toHaveText("2");
+        expect(requests.length).toBe(oracleEnd);
+        expect(
+          requests.filter((x) => x.includes("includeViewsBaseline=1")),
+        ).toHaveLength(1);
+        expect(sockets).toBe(1);
+        console.log(
+          "P2 overlap verified: D1=1, initial increment=0, live=2, flushed D1=2; single WS and baseline",
+        );
+        await page.evaluate(() => {
+          const url = new URL(location.href);
+          url.searchParams.delete("realtimePreview");
+          history.replaceState(history.state, "", url);
+          dispatchEvent(new Event("insightflare:url-state-change"));
+        });
+        await expect(card).toHaveCount(0);
+      } finally {
+        await visitor.close();
+      }
+    } finally {
+      await ctl("clock/set", { nowMs: previousClock });
+    }
+  });
+}
