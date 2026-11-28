@@ -633,6 +633,79 @@ function createObservedDimensions() {
 const MAX_OBSERVED_IDENTITIES = 30_000;
 // Conservative logical UTF-16 identity budget, not JS heap measurement.
 const MAX_OBSERVED_ID_BYTES = 2 * 1024 * 1024;
+// Account for retained dictionary and visit references as well as unique
+// UTF-16 text. These are logical budget charges, not measured V8 allocations.
+const DISTINCT_DICTIONARY_ENTRY_BYTES = 16;
+const DISTINCT_VISIT_REFERENCE_BYTES = 16;
+const DISTINCT_PAIR_RADIX = REALTIME_DISTINCT_MAX_IDS + 1;
+function createDistinctIdentityDictionary() {
+  const visitors = { indices: new Map<string, number>(), values: [""] };
+  const sessions = { indices: new Map<string, number>(), values: [""] };
+  const pairs = new Map<string, number>();
+  let bytes = 0;
+  const intern = (kind: "visitors" | "sessions", id: string) => {
+    if (!id) return 0;
+    const dictionary = kind === "visitors" ? visitors : sessions;
+    const existing = dictionary.indices.get(id);
+    if (existing !== undefined) return existing;
+    const charge = id.length * 2 + DISTINCT_DICTIONARY_ENTRY_BYTES;
+    if (
+      visitors.indices.size + sessions.indices.size >=
+        REALTIME_DISTINCT_MAX_IDS ||
+      bytes + charge > REALTIME_DISTINCT_MAX_ID_BYTES
+    )
+      return -1;
+    const index = dictionary.values.length;
+    dictionary.indices.set(id, index);
+    dictionary.values.push(id);
+    bytes += charge;
+    return index;
+  };
+  return {
+    intern,
+    canonical(kind: "visitors" | "sessions", index: number) {
+      return (kind === "visitors" ? visitors : sessions).values[index];
+    },
+    capture(visitId: string, visitorId: string, sessionId: string) {
+      const existing = pairs.get(visitId);
+      if (existing !== undefined) {
+        return (
+          visitors.values[Math.floor(existing / DISTINCT_PAIR_RADIX)] ===
+            visitorId &&
+          sessions.values[existing % DISTINCT_PAIR_RADIX] === sessionId
+        );
+      }
+      if (
+        pairs.size >= MAX_OBSERVED_IDENTITIES ||
+        bytes + DISTINCT_VISIT_REFERENCE_BYTES > REALTIME_DISTINCT_MAX_ID_BYTES
+      )
+        return false;
+      const v = intern("visitors", visitorId),
+        s = intern("sessions", sessionId);
+      if (
+        v < 0 ||
+        s < 0 ||
+        bytes + DISTINCT_VISIT_REFERENCE_BYTES > REALTIME_DISTINCT_MAX_ID_BYTES
+      )
+        return false;
+      pairs.set(visitId, v * DISTINCT_PAIR_RADIX + s);
+      bytes += DISTINCT_VISIT_REFERENCE_BYTES;
+      return true;
+    },
+    has(visitId: string) {
+      return pairs.has(visitId);
+    },
+    read(visitId: string): readonly [string, string] | undefined {
+      const pair = pairs.get(visitId);
+      return pair === undefined
+        ? undefined
+        : [
+            visitors.values[Math.floor(pair / DISTINCT_PAIR_RADIX)],
+            sessions.values[pair % DISTINCT_PAIR_RADIX],
+          ];
+    },
+  };
+}
 
 /**
  * One generation of an observed identity union. No source-completeness
@@ -657,18 +730,16 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     : null;
   // Retain only optional observed identity metadata under a separate budget.
   // Keep bounded metadata to detect conflicting identity claims on duplicate visits.
-  let pendingDistinct: Map<string, readonly [string, string]> | null =
-    new Map();
-  let pendingDistinctBytes = 0;
+  let pendingDistinct: ReturnType<
+    typeof createDistinctIdentityDictionary
+  > | null = createDistinctIdentityDictionary();
   let distinct: {
     visitors: Set<string>;
     sessions: Map<string, boolean>;
     bounces: number | null;
-    bytes: number;
   } | null = null;
   const disableDistinct = () => {
     pendingDistinct = null;
-    pendingDistinctBytes = 0;
     distinct = null;
     trend?.dropIdentity();
   };
@@ -690,26 +761,21 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
       }
       return;
     }
-    const bytes = id.length * 2;
-    if (
-      distinct.visitors.size + distinct.sessions.size >=
-        REALTIME_DISTINCT_MAX_IDS ||
-      distinct.bytes + pendingDistinctBytes + bytes >
-        REALTIME_DISTINCT_MAX_ID_BYTES
-    ) {
+    const index = pendingDistinct?.intern(kind, id) ?? -1;
+    if (index < 0 || !pendingDistinct) {
       disableDistinct();
       return;
     }
-    if (kind === "visitors") distinct.visitors.add(id);
+    const canonical = pendingDistinct.canonical(kind, index);
+    if (kind === "visitors") distinct.visitors.add(canonical);
     else {
-      distinct.sessions.set(id, single);
+      distinct.sessions.set(canonical, single);
       if (single && distinct.bounces !== null) distinct.bounces++;
     }
-    distinct.bytes += bytes;
   };
   const countDistinct = (id: string, at: number) => {
     if (!distinct || !pendingDistinct) return;
-    const pair = pendingDistinct.get(id);
+    const pair = pendingDistinct.read(id);
     if (!pair) {
       disableDistinct();
       return;
@@ -841,33 +907,21 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
       return;
     }
     dimensions?.capture(fact, identities.has(fact.visitId));
-    if (pendingDistinct && !identities.has(fact.visitId)) {
-      if (
-        typeof fact.visitorId !== "string" ||
-        typeof fact.sessionId !== "string"
-      ) {
-        disableDistinct();
-      } else {
-        const pair = [fact.visitorId.trim(), fact.sessionId.trim()] as const;
-        const bytes = (pair[0].length + pair[1].length) * 2;
-        if (
-          pendingDistinct.size >= REALTIME_DISTINCT_MAX_IDS ||
-          pendingDistinctBytes + bytes + (distinct?.bytes ?? 0) >
-            REALTIME_DISTINCT_MAX_ID_BYTES
-        )
-          disableDistinct();
-        else {
-          pendingDistinct.set(fact.visitId, pair);
-          pendingDistinctBytes += bytes;
-        }
-      }
-    } else if (pendingDistinct?.has(fact.visitId)) {
-      const pair = pendingDistinct.get(fact.visitId)!;
+    // A persisted-tail visit may already be known without observed metadata.
+    // Ignore those duplicates as before, but retain exact conflict detection
+    // for every visit we actually captured.
+    if (
+      pendingDistinct &&
+      (!identities.has(fact.visitId) || pendingDistinct.has(fact.visitId))
+    ) {
       if (
         typeof fact.visitorId !== "string" ||
         typeof fact.sessionId !== "string" ||
-        fact.visitorId.trim() !== pair[0] ||
-        fact.sessionId.trim() !== pair[1]
+        !pendingDistinct.capture(
+          fact.visitId,
+          fact.visitorId.trim(),
+          fact.sessionId.trim(),
+        )
       )
         disableDistinct();
     }
@@ -997,7 +1051,6 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
           visitors: new Set(),
           sessions: new Map(),
           bounces: validIndices ? 0 : null,
-          bytes: 0,
         };
         let singletonCursor = 0;
         for (const [ids, kind] of [
@@ -1024,11 +1077,6 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
             addDistinctId(kind, id, single);
           }
         }
-        if (
-          distinct &&
-          distinct.bytes + pendingDistinctBytes > REALTIME_DISTINCT_MAX_ID_BYTES
-        )
-          disableDistinct();
         if (distinct && pendingDistinct) {
           trend?.installIdentity(baseline);
           const persistedIds = new Set(

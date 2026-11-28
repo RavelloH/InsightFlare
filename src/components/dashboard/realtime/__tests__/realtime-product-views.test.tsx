@@ -572,6 +572,155 @@ describe("observed overview views union", () => {
       },
     });
   });
+  it("retains repeated identities across 30,000 visits with exact conflict detection", () => {
+    const reducer = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+    });
+    const visitorId = "v".repeat(34),
+      sessionId = "s".repeat(34);
+    const fact = (i: number) => ({
+      ...view("p" + i, 199),
+      visitorId,
+      sessionId,
+    });
+    const candidate = {
+      ...baseline,
+      historicalViews: 1,
+      persistedTail: [],
+      trend: [[0, 300, 1]] as const,
+      distinct: {
+        visitorIds: [visitorId],
+        sessionIds: [sessionId],
+        singlePageSessionIndices: [0],
+      },
+      identityTrend: {
+        visitorIndicesByBucket: [[0]],
+        firstBucketBySession: [0],
+      },
+    };
+    reducer.observeBatch(Array.from({ length: 1000 }, (_, i) => fact(i)));
+    expect(reducer.installBaseline(candidate)).toBe(true);
+    for (let i = 1000; i < 30000; i += 1000)
+      reducer.observeBatch(Array.from({ length: 1000 }, (_, j) => fact(i + j)));
+    expect(reducer.read()).toMatchObject({
+      views: 30001,
+      additionalViews: 30000,
+      distinct: { visitors: 1, sessions: 1, bounces: 0 },
+    });
+    expect(reducer.readIdentityTrend()).toEqual([[0, 300, 1, 1]]);
+    reducer.observeBatch([fact(0), fact(29999)]);
+    expect(reducer.read()).toMatchObject({
+      views: 30001,
+      distinct: { visitors: 1, sessions: 1 },
+    });
+    reducer.observeBatch([{ ...fact(0), visitorId: "conflict" }]);
+    expect(reducer.read()).not.toHaveProperty("distinct");
+    expect(reducer.readIdentityTrend()).toBeNull();
+    expect(reducer.readTrend()).toEqual([[0, 300, 30001]]);
+    reducer.observeBatch([fact(30000)]);
+    expect(reducer.read()).toMatchObject({
+      phase: "invalid",
+      reason: "budget",
+    });
+  });
+  it("keeps visitor and session dictionaries separate, including zero-valued empty pairs and future facts", () => {
+    const reducer = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+    });
+    const fact = (
+      id: string,
+      at: number,
+      visitorId: string,
+      sessionId: string,
+    ) => ({ ...view(id, at), visitorId, sessionId });
+    const empty = fact("empty", 170, "", ""),
+      same = fact("same", 180, "same", "same"),
+      future = fact("future", 200, "other", "same");
+    reducer.observeBatch([empty, empty, same, future]);
+    expect(
+      reducer.installBaseline({
+        ...baseline,
+        historicalViews: 0,
+        persistedTail: [],
+        distinct: {
+          visitorIds: [],
+          sessionIds: [],
+          singlePageSessionIndices: [],
+        },
+      }),
+    ).toBe(true);
+    expect(reducer.read()).toMatchObject({
+      views: 2,
+      distinct: { visitors: 1, sessions: 1, bounces: 1 },
+    });
+    reducer.advanceEnd(201);
+    expect(reducer.read()).toMatchObject({
+      views: 3,
+      distinct: { visitors: 2, sessions: 1, bounces: 0 },
+    });
+    reducer.observeBatch([empty, same, future]);
+    expect(reducer.read()).toMatchObject({
+      views: 3,
+      distinct: { visitors: 2, sessions: 1 },
+    });
+    reducer.observeBatch([{ ...empty, sessionId: "different" }]);
+    expect(reducer.read()).not.toHaveProperty("distinct");
+  });
+  it("counts future and historical dictionary entries toward the same hard unique and byte budgets", () => {
+    const make = () =>
+      createObservedOverviewViews({
+        siteId: "s",
+        fromMs: 0,
+        tailFromMs: 100,
+        endExclusiveMs: 200,
+      });
+    const reducer = make();
+    const ids = Array.from({ length: 5000 }, (_, i) => "id-" + i);
+    expect(
+      reducer.installBaseline({
+        ...baseline,
+        historicalViews: 5000,
+        persistedTail: [],
+        distinct: { visitorIds: ids, sessionIds: ids },
+      }),
+    ).toBe(true);
+    reducer.observeBatch([
+      { ...view("future", 200), visitorId: "new", sessionId: ids[0] },
+    ]);
+    expect(reducer.read()).toMatchObject({ views: 5000, phase: "observed" });
+    expect(reducer.read()).not.toHaveProperty("distinct");
+    reducer.advanceEnd(201);
+    expect(reducer.read()).toMatchObject({ views: 5001, phase: "observed" });
+    const bytes = make();
+    // Exactly 1 MiB including a 16-byte dictionary charge and 16-byte pair charge.
+    const large = "v".repeat((1024 * 1024 - 32) / 2);
+    expect(
+      bytes.installBaseline({
+        ...baseline,
+        historicalViews: 1,
+        persistedTail: [],
+        distinct: { visitorIds: [large], sessionIds: [] },
+      }),
+    ).toBe(true);
+    bytes.observeBatch([
+      { ...view("first", 199), visitorId: large, sessionId: "" },
+    ]);
+    expect(bytes.read()).toMatchObject({
+      views: 2,
+      distinct: { visitors: 1, sessions: 0 },
+    });
+    bytes.observeBatch([
+      { ...view("second", 199), visitorId: large, sessionId: "" },
+    ]);
+    expect(bytes.read()).toMatchObject({ views: 3, phase: "observed" });
+    expect(bytes.read()).not.toHaveProperty("distinct");
+  });
   it("fails closed for malformed or over-budget optional identity membership while retaining views", () => {
     for (const distinct of [
       { visitorIds: ["duplicate", "duplicate"], sessionIds: [] },
