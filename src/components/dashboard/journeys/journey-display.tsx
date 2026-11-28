@@ -16,7 +16,6 @@ import {
   RiGlobalLine,
   RiTabletLine,
 } from "@remixicon/react";
-import Avatar from "boring-avatars";
 
 import {
   LazyGeoCityBreadcrumbLabel,
@@ -44,6 +43,69 @@ const VISITOR_AVATAR_COLORS = [
   "#f59e0b",
   "#e11d48",
 ];
+// The boring-avatars 2.0.4 ring variant rotates a fixed five-color palette.
+// Keep its geometry and UTF-16 hash mapping, but share five immutable images
+// instead of mounting the mask and paths for every visitor.
+// Ring geometry: https://github.com/boringdesigners/boring-avatars.
+/*
+MIT License
+
+Copyright (c) 2021 boringdesigners
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+const VISITOR_AVATAR_PATHS = [
+  "M0 0h90v45H0z",
+  "M0 45h90v45H0z",
+  "M83 45a38 38 0 00-76 0h76z",
+  "M83 45a38 38 0 01-76 0h76z",
+  "M77 45a32 32 0 10-64 0h64z",
+  "M77 45a32 32 0 11-64 0h64z",
+  "M71 45a26 26 0 00-52 0h52z",
+  "M71 45a26 26 0 01-52 0h52z",
+];
+const VISITOR_AVATAR_IMAGES = VISITOR_AVATAR_COLORS.map((_, offset) => {
+  const color = (index: number) =>
+    VISITOR_AVATAR_COLORS[(offset + index) % VISITOR_AVATAR_COLORS.length];
+  const paths = VISITOR_AVATAR_PATHS.map((path, index) => {
+    const colorIndex = [0, 1, 1, 2, 2, 3, 3, 0][index]!;
+    return `<path d="${path}" fill="${color(colorIndex)}"/>`;
+  }).join("");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 90" fill="none"><mask id="ring" maskUnits="userSpaceOnUse" x="0" y="0" width="90" height="90"><rect width="90" height="90" rx="180" fill="#FFFFFF"/></mask><g mask="url(#ring)">${paths}<circle cx="45" cy="45" r="23" fill="${color(4)}"/></g></svg>`;
+  return `data:image/svg+xml;base64,${btoa(svg)}`;
+});
+export function resolveVisitorAvatarSeed(
+  userId?: string | null,
+  visitorId?: string | null,
+): string {
+  return userId?.trim() || visitorId?.trim() || "anonymous";
+}
+
+function visitorAvatarImage(seed: string): string {
+  const name = seed || "anonymous";
+  let hash = 0;
+  for (let index = 0; index < name.length; index++) {
+    hash = ((hash << 5) - hash + name.charCodeAt(index)) | 0;
+  }
+  return VISITOR_AVATAR_IMAGES[Math.abs(hash) % VISITOR_AVATAR_IMAGES.length]!;
+}
+
 const BROWSER_ICON_DIR = "/images/browser";
 const OS_ICON_DIR = "/images/os";
 const UNKNOWN_ICON_KEY = "unknown";
@@ -123,11 +185,9 @@ export const VisitorAvatar = memo(function VisitorAvatar({
         className,
       )}
     >
-      <Avatar
-        size="100%"
-        name={seed || "anonymous"}
-        variant="ring"
-        colors={VISITOR_AVATAR_COLORS}
+      <img
+        src={visitorAvatarImage(seed)}
+        alt=""
         className="block size-full"
         aria-hidden="true"
       />

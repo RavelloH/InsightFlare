@@ -32833,6 +32833,9 @@
                           "items": {
                             "type": "object",
                             "properties": {
+                              "userId": {
+                                "type": "string"
+                              },
                               "eventId": {
                                 "type": "string"
                               },
@@ -32955,6 +32958,7 @@
                   "data": {
                     "items": [
                       {
+                        "userId": "user_1042",
                         "eventId": "evt_f1c986cf",
                         "eventName": "signup_completed",
                         "eventKind": "custom_event",
@@ -32980,6 +32984,7 @@
                         "valueCount": 248
                       },
                       {
+                        "userId": "user_2210",
                         "eventId": "evt_fb286960",
                         "eventName": "pageview",
                         "eventKind": "custom_event",
@@ -33005,6 +33010,7 @@
                         "valueCount": 36
                       },
                       {
+                        "userId": "user_3077",
                         "eventId": "evt_9b7b1085",
                         "eventName": "pageview",
                         "eventKind": "custom_event",
@@ -33390,6 +33396,9 @@
                         "event": {
                           "type": "object",
                           "properties": {
+                            "userId": {
+                              "type": "string"
+                            },
                             "eventId": {
                               "type": "string"
                             },
@@ -33518,6 +33527,7 @@
                 "example": {
                   "data": {
                     "event": {
+                      "userId": "user_1042",
                       "eventId": "evt_f1c986cf",
                       "eventName": "signup_completed",
                       "eventKind": "custom_event",
@@ -41084,6 +41094,9 @@
                         "event": {
                           "type": "object",
                           "properties": {
+                            "userId": {
+                              "type": "string"
+                            },
                             "eventId": {
                               "type": "string"
                             },
@@ -41209,6 +41222,7 @@
                 "example": {
                   "data": {
                     "event": {
+                      "userId": "user_1042",
                       "eventId": "evt_f1c986cf",
                       "eventName": "signup_completed",
                       "occurredAt": 1795334667000,
