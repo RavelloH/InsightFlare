@@ -908,11 +908,22 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
           persistedTail,
         };
         const encoder = new TextEncoder();
-        if (
-          encoder.encode(JSON.stringify(candidate)).byteLength <=
-          MAX_VIEWS_BASELINE_BYTES
-        ) {
+        let baselineBytes = encoder.encode(
+          JSON.stringify(candidate),
+        ).byteLength;
+        if (baselineBytes <= MAX_VIEWS_BASELINE_BYTES) {
           viewsBaseline = candidate;
+          // Every optional fragment adds disjoint, defined JSON properties to
+          // a nonempty object. Replacing its outer braces with a comma costs
+          // exactly one byte less than its standalone UTF-8 representation.
+          // Do not stringify the already accepted historical payload again.
+          const reserveFragment = (fragment: object) => {
+            const extra =
+              encoder.encode(JSON.stringify(fragment)).byteLength - 1;
+            if (baselineBytes + extra > MAX_VIEWS_BASELINE_BYTES) return false;
+            baselineBytes += extra;
+            return true;
+          };
           if (
             options?.includeViewsTrend &&
             interval !== null &&
@@ -935,19 +946,15 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
             if (
               captured.reduce((sum, row) => sum + row[2], 0) === aggregate.views
             ) {
-              const withTrend = {
-                ...candidate,
+              const trendFragment = {
                 trend: captured,
                 trendCalendar: {
                   interval,
                   timeZone: normalizeTimeZone(window.timeZone),
                 },
               };
-              if (
-                encoder.encode(JSON.stringify(withTrend)).byteLength <=
-                MAX_VIEWS_BASELINE_BYTES
-              )
-                viewsBaseline = withTrend;
+              if (reserveFragment(trendFragment))
+                viewsBaseline = { ...viewsBaseline, ...trendFragment };
             }
           }
           // Reuse the exact whole-window sets already needed by overview.
@@ -962,18 +969,14 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
             for (const id of accumulator.sessionCounts.keys())
               idBytes += id.length * 2;
             if (idBytes <= REALTIME_DISTINCT_MAX_ID_BYTES) {
-              const withDistinct: RealtimeViewsBaseline = {
-                ...viewsBaseline,
+              const distinctFragment = {
                 distinct: {
                   visitorIds: [...accumulator.visitors],
                   sessionIds: [...accumulator.sessionCounts.keys()],
                 },
               };
-              if (
-                encoder.encode(JSON.stringify(withDistinct)).byteLength <=
-                MAX_VIEWS_BASELINE_BYTES
-              ) {
-                viewsBaseline = withDistinct;
+              if (reserveFragment(distinctFragment)) {
+                viewsBaseline = { ...viewsBaseline, ...distinctFragment };
                 const singlePageSessionIndices: number[] = [];
                 let index = 0,
                   total = 0,
@@ -993,18 +996,15 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
                   total <= aggregate.views &&
                   singlePageSessionIndices.length === aggregate.bounces
                 ) {
-                  const withBounces = {
-                    ...withDistinct,
-                    distinct: {
-                      ...withDistinct.distinct!,
-                      singlePageSessionIndices,
-                    },
-                  };
-                  if (
-                    encoder.encode(JSON.stringify(withBounces)).byteLength <=
-                    MAX_VIEWS_BASELINE_BYTES
-                  )
-                    viewsBaseline = withBounces;
+                  // Append inside the existing nonempty distinct object.
+                  if (reserveFragment({ singlePageSessionIndices }))
+                    viewsBaseline = {
+                      ...viewsBaseline,
+                      distinct: {
+                        ...distinctFragment.distinct,
+                        singlePageSessionIndices,
+                      },
+                    };
                 }
               }
             }
@@ -1086,18 +1086,17 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
                     (rowByBucket.get(bucket.index)?.sessions ?? 0),
                 )
               ) {
-                const withIdentityTrend = {
-                  ...viewsBaseline,
+                const identityTrendFragment = {
                   identityTrend: {
                     visitorIndicesByBucket,
                     firstBucketBySession,
                   },
                 };
-                if (
-                  encoder.encode(JSON.stringify(withIdentityTrend))
-                    .byteLength <= MAX_VIEWS_BASELINE_BYTES
-                )
-                  viewsBaseline = withIdentityTrend;
+                if (reserveFragment(identityTrendFragment))
+                  viewsBaseline = {
+                    ...viewsBaseline,
+                    ...identityTrendFragment,
+                  };
               }
             }
           }
@@ -1106,12 +1105,8 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
               country: [...dimensionCounts[0]],
               deviceType: [...dimensionCounts[1]],
             };
-            const withDimensions = { ...viewsBaseline, dimensions };
-            if (
-              encoder.encode(JSON.stringify(withDimensions)).byteLength <=
-              MAX_VIEWS_BASELINE_BYTES
-            )
-              viewsBaseline = withDimensions;
+            if (reserveFragment({ dimensions }))
+              viewsBaseline = { ...viewsBaseline, dimensions };
           }
         }
       }

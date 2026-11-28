@@ -396,6 +396,90 @@ describe("queryOverviewAndTrendForSitesFromHourlyRollupsPartial", () => {
     expect(standard.all).toHaveBeenCalledTimes(3);
   });
 
+  it("preserves exact UTF-8 byte limits and optional-field precedence at each baseline boundary", async () => {
+    const cap = 512 * 1024;
+    const bytes = (value: unknown) =>
+      new TextEncoder().encode(JSON.stringify(value)).byteLength;
+    const marker = '中文😀"\\\n\ud800';
+    const run = async (visitId: string) => {
+      const db = makeDbMock();
+      db.all
+        .mockResolvedValueOnce({
+          results: [{ siteId: "site-1", aggregatedUntilHour: 1 }],
+        })
+        .mockResolvedValueOnce({ results: [] })
+        .mockResolvedValueOnce({
+          results: [
+            {
+              ...tailRow(visitId, baselineTail),
+              visitorId: marker,
+              sessionId: "session-" + marker,
+              country: "日本",
+              deviceType: "desktop",
+            },
+          ],
+        });
+      const result =
+        await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+          { DB: db } as unknown as Env,
+          ["site-1"],
+          baselineWindow,
+          "hour",
+          undefined,
+          { viewsBaselineTailFromMs: baselineTail, includeViewsTrend: true },
+        );
+      expect(db.all).toHaveBeenCalledTimes(3);
+      expect(result.overview.get("site-1")?.views).toBe(1);
+      return result.viewsBaseline;
+    };
+    const all = await run(marker);
+    expect(all?.trend).toBeDefined();
+    expect(all?.distinct?.singlePageSessionIndices).toEqual([0]);
+    expect(all?.identityTrend).toBeDefined();
+    expect(all?.dimensions).toBeDefined();
+    const {
+      trend,
+      trendCalendar,
+      distinct,
+      identityTrend,
+      dimensions,
+      ...core
+    } = all!;
+    const { singlePageSessionIndices, ...membership } = distinct!;
+    const fragments = [
+      (value: typeof core) => ({ ...value, trend, trendCalendar }),
+      (value: typeof core) => ({ ...value, distinct: membership }),
+      (value: typeof core) => ({ ...value, distinct }),
+      (value: typeof core) => ({ ...value, identityTrend }),
+      (value: typeof core) => ({ ...value, dimensions }),
+    ];
+    let cumulative: typeof core = core;
+    const boundaries = [bytes(core)];
+    for (const append of fragments) {
+      cumulative = append(cumulative);
+      boundaries.push(bytes(cumulative));
+    }
+    for (const boundary of boundaries)
+      for (const offset of [0, 1]) {
+        const visitId = marker + "x".repeat(cap - boundary + offset);
+        let expected: NonNullable<typeof all> = {
+          ...core,
+          persistedTail: [[visitId, baselineTail]],
+        };
+        const coreFits = bytes(expected) <= cap;
+        if (coreFits) {
+          for (let i = 0; i < fragments.length; i++) {
+            if ((i === 2 || i === 3) && !expected.distinct) continue;
+            if (i === 3 && !expected.trend) continue;
+            const candidate: NonNullable<typeof all> = fragments[i](expected);
+            if (bytes(candidate) <= cap) expected = candidate;
+          }
+        }
+        const actual = await run(visitId);
+        expect(actual).toEqual(coreFits ? expected : undefined);
+        if (actual) expect(bytes(actual)).toBeLessThanOrEqual(cap);
+      }
+  });
   it("omits identity trend when cross-bucket references exceed the budget despite a valid whole-window dictionary", async () => {
     const ids = Array.from({ length: 5001 }, (_, i) => "v" + i);
     const db = makeDbMock();
