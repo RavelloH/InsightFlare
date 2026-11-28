@@ -1,7 +1,12 @@
 import { useMemo } from "react";
 import { useQueries } from "@tanstack/react-query";
 
-import type { DataSource } from "@/lib/custom-dashboards/contract/config";
+import { calculatedParamsSchema } from "@/lib/custom-dashboards/calc/formula";
+import type {
+  Binding,
+  DataSource,
+  Slot,
+} from "@/lib/custom-dashboards/contract/config";
 import { fetchAdminSites } from "@/lib/dashboard-api/client/edge";
 
 export interface CatalogTeam {
@@ -26,6 +31,37 @@ export interface SourceCatalog {
   readonly label: (source: DataSource) => string;
 }
 
+/** A team-scoped binding must retain its complete source, including fixed
+ * calculation operands. Never silently shrink a multi-site aggregate. */
+export function bindingSourcesInScope(
+  binding: Binding,
+  slot: Slot,
+  catalog: SourceCatalog,
+): boolean {
+  if (!catalog.scopeTeamId) return true;
+  const ids = new Set(
+    catalog.sites
+      .filter((site) => site.teamId === catalog.scopeTeamId)
+      .map((site) => site.id),
+  );
+  const allowed = (source: DataSource) =>
+    source.type === "team"
+      ? source.teamId === catalog.scopeTeamId
+      : source.type === "site"
+        ? ids.has(source.siteId)
+        : source.siteIds.every((id) => ids.has(id));
+  if (!allowed(binding.source)) return false;
+  if (slot.type?.definitionId !== "calculated") return true;
+  const params = calculatedParamsSchema.safeParse(slot.type.semanticParams);
+  return (
+    params.success &&
+    Object.values(params.data.operands).every(
+      (operand) =>
+        !operand || operand.source === "inherit" || allowed(operand.source),
+    )
+  );
+}
+
 /**
  * Sites the viewer can read, grouped by team. Personal dashboards pass every
  * team the user belongs to; team dashboards pass only their own team. The
@@ -47,14 +83,16 @@ export function useSourceCatalog(
   const sites = useMemo(
     () =>
       results.flatMap((result, index) =>
-        (result.data ?? []).map((site) => ({
-          id: site.id,
-          name: site.name || site.domain,
-          domain: site.domain,
-          teamId: teams[index]?.id ?? "",
-        })),
+        (scopeTeamId && result.isError ? [] : (result.data ?? [])).map(
+          (site) => ({
+            id: site.id,
+            name: site.name || site.domain,
+            domain: site.domain,
+            teamId: teams[index]?.id ?? "",
+          }),
+        ),
       ),
-    [results, teams],
+    [results, teams, scopeTeamId],
   );
   const loading = results.some(
     (result) => result.isPending || (Boolean(scopeTeamId) && result.isFetching),

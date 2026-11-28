@@ -1,8 +1,4 @@
-import { calculatedParamsSchema } from "@/lib/custom-dashboards/calc/formula";
-import type {
-  DashboardCard,
-  DataSource,
-} from "@/lib/custom-dashboards/contract/config";
+import type { DashboardCard } from "@/lib/custom-dashboards/contract/config";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -23,7 +19,7 @@ import {
 } from "./category-extra-cards";
 import { MetricCard } from "./metric-card";
 import { MetricListCard } from "./metric-list-card";
-import type { SourceCatalog } from "./source-catalog";
+import { bindingSourcesInScope, type SourceCatalog } from "./source-catalog";
 import { TimeSeriesCard } from "./time-series-card";
 
 export interface CardRenderProps {
@@ -57,42 +53,23 @@ export function cardSourcesInScope(
   card: DashboardCard,
   catalog: SourceCatalog,
 ): boolean {
-  if (!catalog.scopeTeamId) return true;
-  const allowedSites = new Set(
-    catalog.sites
-      .filter((site) => site.teamId === catalog.scopeTeamId)
-      .map((site) => site.id),
+  return Object.values(card.slots).every((slot) =>
+    slot.bindings.every((binding) =>
+      bindingSourcesInScope(binding, slot, catalog),
+    ),
   );
-  const allowed = (source: DataSource) =>
-    source.type === "team"
-      ? source.teamId === catalog.scopeTeamId
-      : source.type === "site"
-        ? allowedSites.has(source.siteId)
-        : source.siteIds.every((id) => allowedSites.has(id));
-  for (const slot of Object.values(card.slots)) {
-    if (slot.bindings.some((binding) => !allowed(binding.source))) return false;
-    if (slot.type?.definitionId === "calculated") {
-      const params = calculatedParamsSchema.safeParse(slot.type.semanticParams);
-      if (
-        params.success &&
-        Object.values(params.data.operands).some(
-          (operand) =>
-            operand && operand.source !== "inherit" && !allowed(operand.source),
-        )
-      )
-        return false;
-    }
-  }
-  return true;
 }
 
 /** Picks the renderer for a card; unknown types show "unsupported". */
 export function CardRenderer(props: CardRenderProps) {
   const { card, messages, catalog } = props;
+  const partial =
+    card.visualization.type === "time-series" ||
+    card.visualization.type === "metric-list";
   if (
     catalog.scopeTeamId &&
     card.visualization.type !== "text" &&
-    (catalog.loading || !cardSourcesInScope(card, catalog))
+    (catalog.loading || (!partial && !cardSourcesInScope(card, catalog)))
   ) {
     return (
       <CardShell
@@ -107,15 +84,50 @@ export function CardRenderer(props: CardRenderProps) {
   switch (card.visualization.type) {
     case "metric":
       return <MetricCard {...props} />;
-    case "time-series":
+    case "time-series": {
+      const slot = card.slots.series;
+      const bindings = slot?.bindings ?? [];
+      const available = slot
+        ? bindings.filter((binding) =>
+            bindingSourcesInScope(binding, slot, catalog),
+          )
+        : [];
+      const missing = bindings.filter(
+        (binding) => !available.includes(binding),
+      );
+      if (missing.length && !available.length)
+        return (
+          <CardShell
+            title={card.title}
+            status="unavailable"
+            messages={messages}
+          >
+            {null}
+          </CardShell>
+        );
+      const projected =
+        slot && missing.length
+          ? {
+              ...card,
+              slots: {
+                ...card.slots,
+                series: { ...slot, bindings: available },
+              },
+            }
+          : card;
       return (
         <TimeSeriesCard
           // Remount when bindings change so per-binding hooks stay ordered.
-          key={`${card.slots.series?.bindings.length ?? 0}:${card.slots.series?.type?.definitionId === "calculated"}`}
+          key={`${available.map((binding) => binding.id).join(",")}:${slot?.type?.definitionId === "calculated"}`}
           {...props}
+          card={projected}
+          unavailableSources={missing.map(
+            (binding) => binding.label || catalog.label(binding.source),
+          )}
           sourceName={(binding) => catalog.label(binding.source)}
         />
       );
+    }
     case "metric-list":
       return <MetricListCard {...props} />;
     case "ranking":

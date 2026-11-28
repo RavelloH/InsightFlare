@@ -306,6 +306,47 @@ describe("dashboard resource API", () => {
     });
     expect(renamed.status).toBe(200);
     expect(renamed.json.dashboard.revision).toBe(2);
+    const existing = renamed.json.dashboard.config;
+    const copy = structuredClone(existing.cards[0]);
+    copy.id = "stale-copy";
+    for (const slot of Object.values(copy.slots) as Array<{
+      bindings: Array<{ id: string }>;
+    }>)
+      for (const binding of slot.bindings) binding.id += "-copy";
+    existing.cards.push(copy);
+    existing.layout.items.push({
+      cardId: copy.id,
+      size: existing.layout.items[0].size,
+    });
+    const added = await call(env, "member", "PATCH", {
+      id: dashboard.id,
+      body: { expectedRevision: 2, config: existing },
+    });
+    expect(added.json.error.code).toBe("dashboard_source_out_of_scope");
+  });
+
+  it("rejects future config versions on read and update without changing the row", async () => {
+    const { database, env } = fixture();
+    const dashboard = await createTeamDashboard(env, "member", "private");
+    database
+      .prepare("UPDATE dashboards SET config_version = 999 WHERE id = ?")
+      .run(dashboard.id);
+    expect(
+      (await call(env, "member", "GET", { id: dashboard.id })).status,
+    ).toBe(422);
+    expect(
+      (
+        await call(env, "member", "PATCH", {
+          id: dashboard.id,
+          body: { expectedRevision: 1, config: configFor("site-a1") },
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      database
+        .prepare("SELECT config_version,revision FROM dashboards WHERE id = ?")
+        .get(dashboard.id),
+    ).toMatchObject({ config_version: 999, revision: 1 });
   });
 
   it("refuses incomplete cards and unsupported sizes", async () => {

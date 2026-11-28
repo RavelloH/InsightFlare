@@ -86,10 +86,10 @@ export function useRouter() {
       back: () => router.history.back(),
       forward: () => router.history.forward(),
       preload: (href: string) =>
-        router.preloadRoute({ to: href }).then(() => undefined),
+        router.preloadRoute({ href }).then(() => undefined),
       push: (href: string, options?: { scroll?: boolean }) => {
         const result = navigate({
-          to: href,
+          href,
           resetScroll: options?.scroll !== false,
         });
         void Promise.resolve(result).then(
@@ -101,7 +101,7 @@ export function useRouter() {
       refresh: () => router.invalidate(),
       replace: (href: string, options?: { scroll?: boolean }) => {
         const result = navigate({
-          to: href,
+          href,
           replace: true,
           resetScroll: options?.scroll !== false,
         });

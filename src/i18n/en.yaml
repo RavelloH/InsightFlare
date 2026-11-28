@@ -3777,6 +3777,7 @@ customDashboards:
     bigCube: "Large 2×2"
   actions:
     saveDefaultRange: "Use current range as default"
+    saveDefaultFilters: "Use current filters as default"
     edit: "Edit"
     more: "More actions"
     settings: "Dashboard settings"
@@ -3934,6 +3935,7 @@ customDashboards:
     confirm: "Delete"
   toasts:
     defaultRangeSaved: "Default range updated"
+    defaultFiltersSaved: "Default filters updated"
     saved: "Dashboard saved"
     conflict: "This dashboard was changed elsewhere. Reload before saving again."
     reload: "Reload"

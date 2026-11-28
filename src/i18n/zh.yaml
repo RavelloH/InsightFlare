@@ -3649,6 +3649,7 @@ customDashboards:
     bigCube: "大方块 2×2"
   actions:
     saveDefaultRange: "设为默认时间范围"
+    saveDefaultFilters: "将当前筛选设为默认"
     edit: "编辑"
     more: "更多操作"
     settings: "仪表盘设置"
@@ -3806,6 +3807,7 @@ customDashboards:
     confirm: "删除"
   toasts:
     defaultRangeSaved: "默认时间范围已更新"
+    defaultFiltersSaved: "默认筛选已更新"
     saved: "仪表盘已保存"
     conflict: "仪表盘已在其他地方被修改，请重新加载后再保存。"
     reload: "重新加载"

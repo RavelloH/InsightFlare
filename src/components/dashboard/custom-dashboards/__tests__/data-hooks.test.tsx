@@ -100,7 +100,54 @@ import {
   type ScalarResult,
   useScalarSeries,
 } from "@/components/dashboard/custom-dashboards/scalar-data";
-import { useSourceCatalog } from "@/components/dashboard/custom-dashboards/source-catalog";
+import {
+  bindingSourcesInScope,
+  type SourceCatalog,
+  useSourceCatalog,
+} from "@/components/dashboard/custom-dashboards/source-catalog";
+
+describe("team binding source scope", () => {
+  it("keeps valid bindings readable without shrinking invalid sets or calculations", () => {
+    const catalog: SourceCatalog = {
+      teams: [{ id: "t1", name: "Team" }],
+      sites: [
+        { id: "s1", name: "One", domain: "one.test", teamId: "t1" },
+        { id: "s2", name: "Two", domain: "two.test", teamId: "t2" },
+      ],
+      loading: false,
+      scopeTeamId: "t1",
+      label: () => "",
+    };
+    const valid = binding({ type: "site", siteId: "s1" });
+    const invalid = binding({ type: "site", siteId: "s2" });
+    const slot = { type: type("traffic.views"), bindings: [valid, invalid] };
+    expect(bindingSourcesInScope(valid, slot, catalog)).toBe(true);
+    expect(bindingSourcesInScope(invalid, slot, catalog)).toBe(false);
+    expect(
+      bindingSourcesInScope(
+        binding({ type: "sites", siteIds: ["s1", "s2"] }),
+        slot,
+        catalog,
+      ),
+    ).toBe(false);
+    const calculated = {
+      ...slot,
+      type: type("calculated", {
+        formula: "A",
+        operands: {
+          A: {
+            definitionId: "traffic.views",
+            source: { type: "site", siteId: "s2" },
+          },
+        },
+      }),
+    };
+    expect(bindingSourcesInScope(valid, calculated, catalog)).toBe(false);
+    expect(
+      bindingSourcesInScope(invalid, slot, { ...catalog, scopeTeamId: null }),
+    ).toBe(true);
+  });
+});
 
 describe("card read scheduler", () => {
   it("bounds active requests and skips cancelled queued work", async () => {

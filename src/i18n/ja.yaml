@@ -3665,6 +3665,7 @@ customDashboards:
     bigCube: "大 2×2"
   actions:
     saveDefaultRange: "現在の期間をデフォルトにする"
+    saveDefaultFilters: "現在のフィルターをデフォルトにする"
     edit: "編集"
     more: "その他の操作"
     settings: "ダッシュボード設定"
@@ -3822,6 +3823,7 @@ customDashboards:
     confirm: "削除"
   toasts:
     defaultRangeSaved: "デフォルト期間を更新しました"
+    defaultFiltersSaved: "デフォルトフィルターを更新しました"
     saved: "ダッシュボードを保存しました"
     conflict: "このダッシュボードは別の場所で変更されています。再読み込みしてから保存してください。"
     reload: "再読み込み"

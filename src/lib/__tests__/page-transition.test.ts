@@ -1,9 +1,20 @@
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vitest";
 
 import {
   navigateWithTransition,
   registerPageTransitionHandler,
 } from "@/lib/page-transition";
+import { useRouter } from "@/lib/router";
 
 describe("page transition navigation", () => {
   function router() {
@@ -70,5 +81,62 @@ describe("page transition navigation", () => {
     });
 
     registerPageTransitionHandler(() => undefined)();
+  });
+});
+
+describe("complete href navigation", () => {
+  it("keeps query and hash out of the dynamic route parameter, including preload", async () => {
+    let navigation: ReturnType<typeof useRouter> | undefined;
+    const seen = vi.fn();
+    function TestLayout() {
+      navigation = useRouter();
+      return createElement(Outlet);
+    }
+    const rootRoute = createRootRoute({ component: TestLayout });
+    const index = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/",
+      component: () => null,
+    });
+    const detail = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/dashboards/$id",
+      loader: ({ params, location }) => {
+        seen(params.id, location.searchStr);
+      },
+      component: () => null,
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([index, detail]),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        await router.load();
+        root.render(createElement(RouterProvider, { router }));
+      });
+      expect(navigation).toBeDefined();
+      await act(async () => {
+        await navigation!.preload("/dashboards/d1?edit=1#card");
+      });
+      expect(seen).toHaveBeenCalledWith("d1", "?edit=1");
+      expect(router.state.location.pathname).toBe("/");
+      await act(async () => {
+        await navigation!.push("/dashboards/d1?edit=1#card");
+      });
+      expect(router.state.location.pathname).toBe("/dashboards/d1");
+      expect(router.state.location.searchStr).toBe("?edit=1");
+      expect(router.state.location.hash).toBe("card");
+      await act(async () => {
+        await navigation!.replace("/dashboards/d1?filter=hello");
+      });
+      expect(router.state.location.pathname).toBe("/dashboards/d1");
+      expect(router.state.location.searchStr).toBe("?filter=hello");
+      expect(router.state.location.hash).toBe("");
+    } finally {
+      act(() => root.unmount());
+    }
   });
 });

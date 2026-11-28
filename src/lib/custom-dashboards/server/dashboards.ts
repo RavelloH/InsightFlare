@@ -229,18 +229,27 @@ function sourceKey(source: DataSource): string {
   return `sites:${[...source.siteIds].sort().join(",")}`;
 }
 
-/** Binding sources plus fixed sources pinned by calculated operands. */
-function configSources(config: DashboardConfig): DataSource[] {
-  const sources: DataSource[] = [];
+/** A stale reference is grandfathered only at its original identity.
+ * Another binding cannot borrow the exemption just because the same site
+ * already appears elsewhere in the dashboard. */
+function configSources(config: DashboardConfig): Map<string, DataSource> {
+  const sources = new Map<string, DataSource>();
   for (const card of config.cards)
-    for (const slot of Object.values(card.slots)) {
-      for (const binding of slot.bindings) sources.push(binding.source);
+    for (const [slotId, slot] of Object.entries(card.slots)) {
+      for (const binding of slot.bindings)
+        sources.set(
+          JSON.stringify([card.id, slotId, "binding", binding.id]),
+          binding.source,
+        );
       if (slot.type?.definitionId !== "calculated") continue;
       const params = calculatedParamsSchema.safeParse(slot.type.semanticParams);
       if (!params.success) continue;
-      for (const operand of Object.values(params.data.operands))
+      for (const [key, operand] of Object.entries(params.data.operands))
         if (operand && operand.source !== "inherit")
-          sources.push(operand.source);
+          sources.set(
+            JSON.stringify([card.id, slotId, "operand", key]),
+            operand.source,
+          );
     }
   return sources;
 }
@@ -258,10 +267,15 @@ async function validateNewSources(
   config: DashboardConfig,
   previous: DashboardConfig | null,
 ): Promise<boolean> {
-  const known = new Set(previous ? configSources(previous).map(sourceKey) : []);
-  const fresh = configSources(config).filter(
-    (source) => !known.has(sourceKey(source)),
-  );
+  const known = previous
+    ? configSources(previous)
+    : new Map<string, DataSource>();
+  const fresh = [...configSources(config)].flatMap(([key, source]) => {
+    const existing = known.get(key);
+    return existing && sourceKey(existing) === sourceKey(source)
+      ? []
+      : [source];
+  });
   if (fresh.length === 0) return true;
   const siteIds = new Set<string>();
   const teamIds = new Set<string>();
@@ -539,6 +553,9 @@ async function patch(
 ): Promise<Response> {
   if (row.ownerUserId !== session.userId)
     return fail(request, 403, "dashboard_forbidden");
+  // Never downgrade a future config version through a direct PATCH.
+  if (row.configVersion !== DASHBOARD_CONFIG_VERSION)
+    return fail(request, 422, "invalid_dashboard");
   const body = await readBody(request);
   if (body instanceof Response) return body;
   const parsed = updateDashboardInputSchema.safeParse(body);

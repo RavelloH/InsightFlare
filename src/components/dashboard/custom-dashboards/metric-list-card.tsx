@@ -22,7 +22,7 @@ import { CardShell } from "./card-shell";
 import { definitionLabel } from "./format";
 import { useValuePresentation } from "./metric-card";
 import { useScalarSeries } from "./scalar-data";
-import type { SourceCatalog } from "./source-catalog";
+import { bindingSourcesInScope, type SourceCatalog } from "./source-catalog";
 
 /** metric-list keeps independent repeatable slots: metric-1 … metric-6. */
 export function metricListSlots(card: DashboardCard): [string, Slot][] {
@@ -153,25 +153,61 @@ export function MetricListCard({
       title={card.title}
       status={slots.length ? "ready" : "empty"}
       messages={messages}
+      note={
+        slots.some(([, slot]) =>
+          slot.bindings.some(
+            (binding) => !bindingSourcesInScope(binding, slot, catalog),
+          ),
+        )
+          ? messages.customDashboards.card.unavailable
+          : undefined
+      }
     >
       <ul className="flex h-full min-h-0 flex-col px-3 pb-1">
-        {slots.map(([key, slot]) => (
-          <MetricRow
-            key={`${key}:${slot.type?.definitionId === CALCULATED_DEFINITION_ID}`}
-            useData={
-              slot.type?.definitionId === CALCULATED_DEFINITION_ID
-                ? useCalculatedSeries
-                : useScalarSeries
-            }
-            slot={slot}
-            locale={locale}
-            messages={messages}
-            showComparison={showComparison}
-            showSource={sources.size > 1}
-            stacked={size === "tall"}
-            catalog={catalog}
-          />
-        ))}
+        {slots.map(([key, slot]) =>
+          slot.bindings.some(
+            (binding) => !bindingSourcesInScope(binding, slot, catalog),
+          ) ? (
+            <li
+              key={key}
+              className="flex min-h-0 flex-1 items-center justify-between gap-2 border-b border-border/60 last:border-0"
+            >
+              <span className="min-w-0 truncate text-xs text-muted-foreground">
+                {slot.bindings[0]?.label ||
+                  definitionLabel(
+                    messages.customDashboards.definitions as Record<
+                      string,
+                      string
+                    >,
+                    slot.type?.definitionId ?? "",
+                  )}
+              </span>
+              <span
+                className="shrink-0 text-xs text-muted-foreground"
+                title={messages.customDashboards.card.unavailable}
+                aria-label={messages.customDashboards.card.unavailable}
+              >
+                {"\u2014"}
+              </span>
+            </li>
+          ) : (
+            <MetricRow
+              key={`${key}:${slot.type?.definitionId === CALCULATED_DEFINITION_ID}`}
+              useData={
+                slot.type?.definitionId === CALCULATED_DEFINITION_ID
+                  ? useCalculatedSeries
+                  : useScalarSeries
+              }
+              slot={slot}
+              locale={locale}
+              messages={messages}
+              showComparison={showComparison}
+              showSource={sources.size > 1}
+              stacked={size === "tall"}
+              catalog={catalog}
+            />
+          ),
+        )}
       </ul>
     </CardShell>
   );

@@ -42,11 +42,13 @@ export function TimeSeriesCard({
   locale,
   messages,
   sourceName,
+  unavailableSources = [],
 }: {
   readonly card: DashboardCard;
   readonly size: CardSize;
   readonly locale: Locale;
   readonly messages: AppMessages;
+  readonly unavailableSources?: readonly string[];
   readonly sourceName: (
     binding: DashboardCard["slots"][string]["bindings"][number],
   ) => string;
@@ -129,7 +131,16 @@ export function TimeSeriesCard({
     style === "bar" ? BarChart : style === "area" ? AreaChart : LineChart;
 
   return (
-    <CardShell title={label} status={status} messages={messages}>
+    <CardShell
+      title={label}
+      status={status}
+      messages={messages}
+      note={
+        unavailableSources.length
+          ? `${copy.card.unavailable}: ${unavailableSources.join(", ")}`
+          : undefined
+      }
+    >
       {status === "ready" ? (
         <div className="flex h-full min-h-0 flex-col px-1 pb-2">
           {bindings.length > 1 ? (

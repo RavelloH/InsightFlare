@@ -102,10 +102,15 @@ import {
 import { fetchFunnels } from "@/lib/dashboard/client/data";
 import { replaceUrlWithoutNavigation } from "@/lib/dashboard/client/history";
 import type { DeferredPrivateReads } from "@/lib/dashboard/client/request";
-import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
+import {
+  DASHBOARD_FILTER_CONTROL_KEYS,
+  serializeDashboardSearchParams,
+} from "@/lib/dashboard/filter-state";
 import {
   analyticsFilterRegistry,
   attachFilterScopePreference,
+  FILTER_DOCUMENT_VERSION,
+  formatFilterDsl,
   parseFilterDsl,
 } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
@@ -136,8 +141,19 @@ export interface DashboardPageLinks {
   readonly dashboard: (id: string) => string;
 }
 
-/** Dashboards whose default range was applied in this session. */
-const appliedDefaultRanges = new Set<string>();
+/** Explicit link filters take precedence over saved defaults; unrelated
+ * route state (such as edit) must not suppress the default. */
+function hasExplicitFilter(search: URLSearchParams): boolean {
+  return [...search.keys()].some(
+    (key) =>
+      key.startsWith("filter[") ||
+      key === "scope" ||
+      key === "geoCountry" ||
+      key === "geoRegion" ||
+      key === "geoCity" ||
+      (DASHBOARD_FILTER_CONTROL_KEYS as readonly string[]).includes(key),
+  );
+}
 
 function errorToast(messages: AppMessages, error: unknown) {
   const copy = messages.customDashboards.toasts;
@@ -360,6 +376,7 @@ function DashboardBody({
   catalog,
   links,
   reads,
+  appliedDefaults,
 }: {
   readonly dashboard: DashboardDetail;
   readonly userId: string;
@@ -368,6 +385,7 @@ function DashboardBody({
   readonly catalog: SourceCatalog;
   readonly links: DashboardPageLinks;
   readonly reads?: DeferredPrivateReads | null;
+  readonly appliedDefaults: { current: string | null };
 }) {
   const copy = messages.customDashboards;
   const router = useRouter();
@@ -437,43 +455,42 @@ function DashboardBody({
   );
   const showComparison = config.defaults.comparison.mode !== "off";
 
-  // The time range is the app-wide selection. Opening a dashboard applies
-  // its saved default once per session; later changes by the viewer are
-  // kept and never written back to the shared config.
+  // Each visit gets its saved defaults. A revision-only remount (saving
+  // settings/cards) must keep the viewer's temporary analysis selection.
   const defaultRange = dashboard.config.defaults.range.preset;
-  const currentRange = useDashboardQuery().range;
+  const {
+    range: currentRange,
+    filters: currentFilters,
+    scopePreference: currentScope,
+  } = useDashboardQuery();
   const { setRange, setUiFilters, setScopePreference } =
     useDashboardQueryControls();
-  // Cards wait for the default range so they never load the previous
-  // selection first and then reload.
-  const [rangeApplied, setRangeApplied] = useState(() =>
-    appliedDefaultRanges.has(dashboard.id),
+  const [rangeApplied, setRangeApplied] = useState(
+    () => appliedDefaults.current === dashboard.id,
   );
   useEffect(() => {
-    if (!appliedDefaultRanges.has(dashboard.id)) {
-      appliedDefaultRanges.add(dashboard.id);
+    if (appliedDefaults.current !== dashboard.id) {
+      appliedDefaults.current = dashboard.id;
       if (currentRange !== defaultRange) setRange(defaultRange);
-      // A deep link's explicit analysis selection takes precedence over saved defaults.
-      if ([...searchParams.keys()].every((key) => key === "edit")) {
+      if (!hasExplicitFilter(searchParams)) {
         const { filterDsl, scopePreference } = dashboard.config.defaults;
-        if (filterDsl.trim()) {
-          try {
-            const filters = parseFilterDsl(filterDsl, analyticsFilterRegistry, {
-              audience: "private-dashboard",
-            });
-            setUiFilters(
-              attachFilterScopePreference(filters, scopePreference),
-              filterDsl,
-            );
-            setScopePreference(scopePreference);
-          } catch {
-            // Invalid historical configs must remain editable.
-          }
+        try {
+          const filters = filterDsl.trim()
+            ? parseFilterDsl(filterDsl, analyticsFilterRegistry, {
+                audience: "private-dashboard",
+              })
+            : { version: FILTER_DOCUMENT_VERSION, root: null };
+          const scope = filters.root ? scopePreference : "auto";
+          setUiFilters(attachFilterScopePreference(filters, scope), filterDsl);
+          setScopePreference(scope);
+        } catch {
+          // Keep historical configurations editable without inheriting another dashboard's filter.
+          setUiFilters({ version: FILTER_DOCUMENT_VERSION, root: null }, "");
+          setScopePreference("auto");
         }
       }
     }
     setRangeApplied(true);
-    // Only on the first view of this dashboard in the session.
   }, [dashboard.id]);
 
   // ?edit=1 only opens the editor once (after creation); drop it so a reload
@@ -642,6 +659,38 @@ function DashboardBody({
             >
               <RiCalendarCheckLine />
               {copy.actions.saveDefaultRange}
+            </DropdownMenuItem>
+          ) : null}
+          {dashboard.canEdit &&
+          (formatFilterDsl(currentFilters) !==
+            dashboard.config.defaults.filterDsl ||
+            currentScope !== dashboard.config.defaults.scopePreference) ? (
+            <DropdownMenuItem
+              disabled={save.isPending}
+              onSelect={() =>
+                save.mutate(
+                  {
+                    expectedRevision: dashboard.revision,
+                    config: {
+                      ...dashboard.config,
+                      defaults: {
+                        ...dashboard.config.defaults,
+                        filterDsl: formatFilterDsl(currentFilters),
+                        scopePreference: currentFilters.root
+                          ? currentScope
+                          : "auto",
+                      },
+                    },
+                  },
+                  {
+                    onSuccess: () =>
+                      toast.success(copy.toasts.defaultFiltersSaved),
+                  },
+                )
+              }
+            >
+              <RiCheckLine />
+              {copy.actions.saveDefaultFilters}
             </DropdownMenuItem>
           ) : null}
           {dashboard.canEdit ? (
@@ -1105,6 +1154,7 @@ export function CustomDashboardPage({
   readonly links: DashboardPageLinks;
 }) {
   const copy = messages.customDashboards;
+  const appliedDefaults = useRef<string | null>(null);
   const query = useQuery(
     dashboardDetailQueryOptions(userId, dashboardId, deferred),
   );
@@ -1134,6 +1184,7 @@ export function CustomDashboardPage({
           catalog={catalog}
           links={links}
           reads={reads}
+          appliedDefaults={appliedDefaults}
         />
       ) : state === "loading" ? (
         <div className="flex min-h-64 items-center justify-center">
