@@ -362,6 +362,24 @@ function OverviewRealtimeDevelopmentPreview({
                       Observed sessions:{" "}
                       {numberFormat(locale, preview.result.distinct.sessions)}
                     </p>
+                    <p>
+                      Observed bounce rate:{" "}
+                      {preview.result.distinct.bounceRate == null
+                        ? "—"
+                        : percentFormat(
+                            locale,
+                            preview.result.distinct.bounceRate,
+                          )}
+                    </p>
+                    <p>
+                      Observed views / session:{" "}
+                      {preview.result.distinct.viewsPerSession == null
+                        ? "—"
+                        : numberFormat(
+                            locale,
+                            preview.result.distinct.viewsPerSession,
+                          )}
+                    </p>
                   </div>
                 ) : (
                   <p className="text-muted-foreground">

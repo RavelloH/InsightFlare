@@ -106,7 +106,13 @@ export type ObservedViewsResult =
       phase: "observed";
       views: number;
       additionalViews: number;
-      distinct?: { visitors: number; sessions: number };
+      distinct?: {
+        visitors: number;
+        sessions: number;
+        bounces?: number;
+        bounceRate?: number | null;
+        viewsPerSession: number | null;
+      };
       endExclusiveMs: number;
     }
   | {
@@ -331,7 +337,8 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
   let pendingDistinctBytes = 0;
   let distinct: {
     visitors: Set<string>;
-    sessions: Set<string>;
+    sessions: Map<string, boolean>;
+    bounces: number | null;
     bytes: number;
   } | null = null;
   const disableDistinct = () => {
@@ -339,8 +346,24 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     pendingDistinctBytes = 0;
     distinct = null;
   };
-  const addDistinctId = (set: Set<string>, id: string) => {
-    if (!distinct || !id || set.has(id)) return;
+  const addDistinctId = (
+    kind: "visitors" | "sessions",
+    id: string,
+    single = false,
+  ) => {
+    const set = distinct?.[kind];
+    if (!distinct || !set || !id) return;
+    if (set.has(id)) {
+      if (
+        kind === "sessions" &&
+        distinct.bounces !== null &&
+        distinct.sessions.get(id)
+      ) {
+        distinct.sessions.set(id, false);
+        distinct.bounces--;
+      }
+      return;
+    }
     const bytes = id.length * 2;
     if (
       distinct.visitors.size + distinct.sessions.size >=
@@ -351,7 +374,11 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
       disableDistinct();
       return;
     }
-    set.add(id);
+    if (kind === "visitors") distinct.visitors.add(id);
+    else {
+      distinct.sessions.set(id, single);
+      if (single && distinct.bounces !== null) distinct.bounces++;
+    }
     distinct.bytes += bytes;
   };
   const countDistinct = (id: string) => {
@@ -361,8 +388,8 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
       disableDistinct();
       return;
     }
-    addDistinctId(distinct.visitors, pair[0]);
-    if (distinct) addDistinctId(distinct.sessions, pair[1]);
+    addDistinctId("visitors", pair[0]);
+    if (distinct) addDistinctId("sessions", pair[1], true);
   };
   const countActive = (at: number, id: string) => {
     count++;
@@ -413,6 +440,24 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     if (at < endExclusiveMs) countActive(at, id);
     else future.add(at, id);
   };
+  const distinctCounts = (views: number) =>
+    distinct
+      ? {
+          visitors: distinct.visitors.size,
+          sessions: distinct.sessions.size,
+          viewsPerSession: distinct.sessions.size
+            ? views / distinct.sessions.size
+            : null,
+          ...(distinct.bounces !== null
+            ? {
+                bounces: distinct.bounces,
+                bounceRate: distinct.sessions.size
+                  ? distinct.bounces / distinct.sessions.size
+                  : null,
+              }
+            : {}),
+        }
+      : undefined;
   const publish = () => {
     if (result.phase !== "observed") return;
     const views = historicalViews + count;
@@ -420,14 +465,13 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
       invalidate("fact");
       return;
     }
-    const counts = distinct
-      ? { visitors: distinct.visitors.size, sessions: distinct.sessions.size }
-      : undefined;
+    const counts = distinctCounts(views);
     if (
       result.views !== views ||
       result.endExclusiveMs !== endExclusiveMs ||
       result.distinct?.visitors !== counts?.visitors ||
-      result.distinct?.sessions !== counts?.sessions
+      result.distinct?.sessions !== counts?.sessions ||
+      result.distinct?.bounces !== counts?.bounces
     ) {
       result = {
         phase: "observed",
@@ -584,12 +628,42 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
         membership.visitorIds.length <= historicalViews + persistedCount &&
         membership.sessionIds.length <= historicalViews + persistedCount
       ) {
-        distinct = { visitors: new Set(), sessions: new Set(), bytes: 0 };
+        const indices = membership.singlePageSessionIndices;
+        let validIndices =
+          Array.isArray(indices) &&
+          indices.length <= membership.sessionIds.length;
+        if (validIndices && indices) {
+          let previous = -1;
+          for (const index of indices) {
+            if (
+              !Number.isSafeInteger(index) ||
+              index <= previous ||
+              index >= membership.sessionIds.length
+            ) {
+              validIndices = false;
+              break;
+            }
+            previous = index;
+          }
+          if (
+            2 * membership.sessionIds.length - indices.length >
+            historicalViews + persistedCount
+          )
+            validIndices = false;
+        }
+        distinct = {
+          visitors: new Set(),
+          sessions: new Map(),
+          bounces: validIndices ? 0 : null,
+          bytes: 0,
+        };
+        let singletonCursor = 0;
         for (const [ids, kind] of [
           [membership.visitorIds, "visitors"],
           [membership.sessionIds, "sessions"],
         ] as const) {
-          for (const id of ids) {
+          for (let i = 0; i < ids.length; i++) {
+            const id = ids[i];
             if (!distinct) break;
             if (
               typeof id !== "string" ||
@@ -600,7 +674,12 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
               disableDistinct();
               break;
             }
-            addDistinctId(distinct[kind], id);
+            const single =
+              kind === "sessions" &&
+              validIndices &&
+              indices?.[singletonCursor] === i;
+            if (single) singletonCursor++;
+            addDistinctId(kind, id, single);
           }
         }
         if (
@@ -618,17 +697,11 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
           }
         }
       } else disableDistinct();
+      const counts = distinctCounts(historicalViews + count);
       result = {
         phase: "observed",
         views: historicalViews + count,
-        ...(distinct
-          ? {
-              distinct: {
-                visitors: distinct.visitors.size,
-                sessions: distinct.sessions.size,
-              },
-            }
-          : {}),
+        ...(counts ? { distinct: counts } : {}),
         additionalViews: count - persistedCount,
         endExclusiveMs,
       };

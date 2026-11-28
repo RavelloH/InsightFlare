@@ -925,8 +925,41 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
               if (
                 encoder.encode(JSON.stringify(withDistinct)).byteLength <=
                 MAX_VIEWS_BASELINE_BYTES
-              )
+              ) {
                 viewsBaseline = withDistinct;
+                const singlePageSessionIndices: number[] = [];
+                let index = 0,
+                  total = 0,
+                  valid = true;
+                for (const count of accumulator.sessionCounts.values()) {
+                  if (!Number.isSafeInteger(count) || count < 1) {
+                    valid = false;
+                    break;
+                  }
+                  total += count;
+                  if (count === 1) singlePageSessionIndices.push(index);
+                  index++;
+                }
+                if (
+                  valid &&
+                  Number.isSafeInteger(total) &&
+                  total <= aggregate.views &&
+                  singlePageSessionIndices.length === aggregate.bounces
+                ) {
+                  const withBounces = {
+                    ...withDistinct,
+                    distinct: {
+                      ...withDistinct.distinct!,
+                      singlePageSessionIndices,
+                    },
+                  };
+                  if (
+                    encoder.encode(JSON.stringify(withBounces)).byteLength <=
+                    MAX_VIEWS_BASELINE_BYTES
+                  )
+                    viewsBaseline = withBounces;
+                }
+              }
             }
           }
         }

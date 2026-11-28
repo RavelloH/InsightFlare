@@ -149,6 +149,129 @@ describe("observed overview views union", () => {
     expect(session.read()).toMatchObject({ views: 13, phase: "observed" });
     expect(session.read()).not.toHaveProperty("distinct");
   });
+  it("updates bounces only for new unique visits and singleton-to-multiple transitions", () => {
+    const session = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+    });
+    const fact = (id: string, at: number, sessionId: string) => ({
+      ...view(id, at),
+      visitorId: "old",
+      sessionId,
+    });
+    session.observeBatch([
+      fact("a", 110, "single"),
+      fact("c", 151, "single"),
+      fact("c", 151, "single"),
+      fact("future", 200, "new"),
+    ]);
+    expect(
+      session.installBaseline({
+        ...baseline,
+        distinct: {
+          visitorIds: ["old"],
+          sessionIds: ["single", "multiple"],
+          singlePageSessionIndices: [0],
+        },
+      }),
+    ).toBe(true);
+    expect(session.read()).toMatchObject({
+      views: 10,
+      distinct: { sessions: 2, bounces: 0, bounceRate: 0, viewsPerSession: 5 },
+    });
+    session.advanceEnd(201);
+    expect(session.read()).toMatchObject({
+      views: 11,
+      distinct: {
+        sessions: 3,
+        bounces: 1,
+        bounceRate: 1 / 3,
+        viewsPerSession: 11 / 3,
+      },
+    });
+    session.observeBatch([
+      fact("future", 200, "new"),
+      fact("d", 199, "new"),
+      fact("e", 199, "multiple"),
+      fact("f", 199, "another"),
+    ]);
+    expect(session.read()).toMatchObject({
+      views: 14,
+      distinct: {
+        sessions: 4,
+        bounces: 1,
+        bounceRate: 1 / 4,
+        viewsPerSession: 3.5,
+      },
+    });
+    session.observeBatch([fact("f", 199, "conflict")]);
+    expect(session.read()).not.toHaveProperty("distinct");
+  });
+  it("omits only bounces when singleton indices are malformed or absent and handles an empty baseline", () => {
+    for (const indices of [
+      undefined,
+      [-1],
+      [1],
+      [0, 0],
+      [0.5],
+      ["0"],
+      [],
+      null,
+    ]) {
+      const session = createObservedOverviewViews({
+        siteId: "s",
+        fromMs: 0,
+        tailFromMs: 100,
+        endExclusiveMs: 200,
+      });
+      expect(
+        session.installBaseline({
+          ...baseline,
+          historicalViews: 0,
+          persistedTail: [["a", 110]],
+          distinct: {
+            visitorIds: ["v"],
+            sessionIds: ["s"],
+            singlePageSessionIndices: indices as number[] | undefined,
+          },
+        }),
+      ).toBe(true);
+      expect(session.read()).toMatchObject({
+        views: 1,
+        distinct: { sessions: 1, visitors: 1, viewsPerSession: 1 },
+      });
+      expect(session.read()).not.toHaveProperty("distinct.bounces");
+    }
+    const empty = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+    });
+    expect(
+      empty.installBaseline({
+        ...baseline,
+        historicalViews: 0,
+        persistedTail: [],
+        distinct: {
+          visitorIds: [],
+          sessionIds: [],
+          singlePageSessionIndices: [],
+        },
+      }),
+    ).toBe(true);
+    expect(empty.read()).toMatchObject({
+      views: 0,
+      distinct: {
+        sessions: 0,
+        bounces: 0,
+        bounceRate: null,
+        viewsPerSession: null,
+      },
+    });
+  });
   it("fails closed for malformed or over-budget optional identity membership while retaining views", () => {
     for (const distinct of [
       { visitorIds: ["duplicate", "duplicate"], sessionIds: [] },

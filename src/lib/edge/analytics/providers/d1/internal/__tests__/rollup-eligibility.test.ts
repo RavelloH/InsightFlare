@@ -210,7 +210,11 @@ describe("Rollup eligibility after Filter-SQL scope preparation", () => {
       endExclusiveMs: window.endExclusiveMs,
       capturedAtMs: window.nowMs,
       historicalViews: 0,
-      distinct: { visitorIds: ["visitor-1"], sessionIds: ["session-1"] },
+      distinct: {
+        visitorIds: ["visitor-1"],
+        sessionIds: ["session-1"],
+        singlePageSessionIndices: [0],
+      },
       persistedTail: [["visit-1", 13 * HOUR + 30 * 60_000 + 1000]],
     });
     expect(f.calls).toHaveLength(3);

@@ -18,6 +18,8 @@ export const REALTIME_DISTINCT_MAX_ID_BYTES = 1024 * 1024;
 export interface RealtimeDistinctBaseline {
   readonly visitorIds: readonly string[];
   readonly sessionIds: readonly string[];
+  /** Sorted indices of sessions with exactly one pageview. Omitted if unavailable. */
+  readonly singlePageSessionIndices?: readonly number[];
 }
 
 export const REALTIME_BASELINE_TAIL_MAX_MS = 32 * 60_000;

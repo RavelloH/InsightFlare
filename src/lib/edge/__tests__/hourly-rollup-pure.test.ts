@@ -384,7 +384,11 @@ describe("queryOverviewAndTrendForSitesFromHourlyRollupsPartial", () => {
       endExclusiveMs: baselineWindow.endExclusiveMs,
       capturedAtMs: baselineWindow.nowMs,
       historicalViews: 4,
-      distinct: { visitorIds: ["u"], sessionIds: ["s"] },
+      distinct: {
+        visitorIds: ["u"],
+        sessionIds: ["s"],
+        singlePageSessionIndices: [],
+      },
       persistedTail: [
         ["a", baselineTail],
         ["b", baselineWindow.endExclusiveMs - 1],

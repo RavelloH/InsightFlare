@@ -817,11 +817,16 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         expect(payload.viewsBaseline.trend.length).toBeGreaterThan(0);
         expect(payload.viewsBaseline.distinct.visitorIds).toHaveLength(1);
         expect(payload.viewsBaseline.distinct.sessionIds).toHaveLength(1);
+        expect(payload.viewsBaseline.distinct.singlePageSessionIndices).toEqual(
+          [0],
+        );
         const total = card.locator(".text-2xl");
         await expect(total).toHaveText("1", { timeout: 10_000 });
         const distinct = card.locator("[data-realtime-observed-distinct]");
         await expect(distinct).toContainText("Observed visitors: 1");
         await expect(distinct).toContainText("Observed sessions: 1");
+        await expect(distinct).toContainText("Observed bounce rate: 100%");
+        await expect(distinct).toContainText("Observed views / session: 1");
         await expect(
           card.getByText("Observed increment: +0", { exact: true }),
         ).toBeVisible();
@@ -841,6 +846,8 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         await expect(distinct).toContainText(
           "Observed sessions: " + sessionCount,
         );
+        await expect(distinct).toContainText("Observed bounce rate: 0%");
+        await expect(distinct).toContainText("Observed views / session: 2");
         // Real custom event must not contribute another pageview.
         const custom = waitForCollectResponse(v, {
           kind: "custom_event",
@@ -869,6 +876,8 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           await expect(distinct).toContainText(
             "Observed sessions: " + finalSessions,
           );
+          await expect(distinct).toContainText("Observed bounce rate: 50%");
+          await expect(distinct).toContainText("Observed views / session: 1.5");
         } finally {
           await separate.close();
         }
@@ -879,6 +888,7 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         expect(persisted.views).toBe(3);
         expect(persisted.visitors).toBe(2);
         expect(persisted.sessions).toBe(finalSessions);
+        expect(persisted.bounces).toBe(1);
         const oracleEnd = requests.length;
         // Wait through at least one full local publication tick.
         await v.waitForTimeout(1200);
