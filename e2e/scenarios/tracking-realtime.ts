@@ -808,6 +808,73 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           { waitUntil: "domcontentloaded" },
         );
         const card = page.locator("[data-realtime-overview-preview]");
+        if (process.env.INSIGHTFLARE_E2E_PRODUCTION === "1") {
+          // A production build must ignore the developer-only URL switch.
+          await expect.poll(() => sockets, { timeout: 20000 }).toBe(1);
+          await expect(card).toHaveCount(0);
+          const entry = page.locator("[data-realtime-observation-entry]");
+          const enabled = process.env.VITE_REALTIME_OBSERVATION_MODE === "1";
+          if (enabled) {
+            await expect(entry).toBeVisible();
+            await entry.click();
+            await expect(
+              card.getByText("实时观测 · 实验性", { exact: true }),
+            ).toBeVisible();
+            expect(
+              requests.filter((x) => x.includes("includeViewsBaseline=1")),
+            ).toHaveLength(0);
+            const capture = card.getByRole("button", {
+              name: "刷新总览并开始观测",
+              exact: true,
+            });
+            await expect(capture).toBeEnabled({ timeout: 20000 });
+            await ctl("clock/set", { nowMs: Date.now() });
+            const result = page.waitForResponse((r) =>
+              r.url().includes("includeViewsBaseline=1"),
+            );
+            await capture.click();
+            const response = await result;
+            expect(response.status()).toBe(200);
+            expect(response.headers()["cache-control"]).toContain("no-store");
+            expect((await response.json()).data.views).toBe(1);
+            await expect(card.locator(".text-2xl")).toHaveText("1");
+            await ctl("clock/set", { nowMs: Date.now() });
+            await collect("/preview-production-next");
+            await expect(card.locator(".text-2xl")).toHaveText("2", {
+              timeout: 10000,
+            });
+            expect(sockets).toBe(1);
+            expect(
+              requests.filter((x) => x.includes("includeViewsBaseline=1")),
+            ).toHaveLength(1);
+            await card
+              .getByRole("button", { name: "结束观测", exact: true })
+              .click();
+            await expect(card).toHaveCount(0);
+            await expect(entry).toBeVisible();
+          } else {
+            await expect(entry).toHaveCount(0);
+            await ctl("clock/set", { nowMs: Date.now() });
+            await collect("/preview-production-next");
+            await expect(
+              page.locator("[data-overview-activity-notice]"),
+            ).toBeVisible({ timeout: 15000 });
+            await expect(card).toHaveCount(0);
+            expect(
+              requests.filter((x) => x.includes("includeViewsBaseline=1")),
+            ).toHaveLength(0);
+          }
+          await context.flushSite(page, id);
+          expect((await context.readSiteOverview(page, id)).views).toBe(2);
+          console.log(
+            "Production observation smoke: flag=" +
+              (enabled ? "1" : "0") +
+              ", sockets=" +
+              sockets +
+              ", persisted views=2",
+          );
+          return;
+        }
         await expect(card).toBeVisible({ timeout: 30_000 });
         const button = card.getByRole("button", {
           name: "Refresh summary and capture preview",

@@ -26,6 +26,7 @@ const E2E_INITIAL_NOW_MS = Date.UTC(2026, 6, 13, 12);
 interface Options {
   debug: boolean;
   headed: boolean;
+  production: boolean;
   keep: boolean;
   serve: boolean;
   ui: boolean;
@@ -131,6 +132,7 @@ function parseOptions(argv: string[]): Options {
   return {
     debug: argv.includes("--debug"),
     headed: argv.includes("--headed"),
+    production: argv.includes("--production"),
     keep: argv.includes("--keep"),
     serve: argv.includes("--serve"),
     ui: argv.includes("--ui"),
@@ -259,6 +261,7 @@ async function writeRunManifest(
         },
         debug: options.debug,
         headed: options.headed,
+        production: options.production,
         keep: options.keep,
         phase: 3,
         port: environment.port,
@@ -1145,6 +1148,7 @@ async function runPlaywright(
     args,
     env: {
       ...process.env,
+      INSIGHTFLARE_E2E_PRODUCTION: options.production ? "1" : "0",
       INSIGHTFLARE_E2E_ADMIN_PASSWORD: environment.adminPassword,
       INSIGHTFLARE_E2E_ARCHIVE_BUCKET: environment.archiveBucketName,
       INSIGHTFLARE_E2E_ARTIFACTS: path.join(
@@ -1188,6 +1192,10 @@ function waitForShutdown(signal: AbortSignal): Promise<void> {
 
 async function main(): Promise<void> {
   const options = parseOptions(process.argv.slice(2));
+  if (options.production && !options.grep && !options.serve)
+    throw new Error(
+      "--production requires --grep or --serve; the complete development E2E graph contains development-only fixtures.",
+    );
   let worker: StartedProcess | null = null;
   let testSite: StartedTestSite | null = null;
   let environment: Environment | null = null;
@@ -1264,9 +1272,42 @@ async function main(): Promise<void> {
       }),
     );
     rlog.progress(TRACKER_BUILD_PROGRESS, PREPARATION_PROGRESS_MAX);
+    if (options.production) {
+      rlog.info("Building isolated production Worker artifacts...");
+      await runPreparationStep("Building production Worker", () =>
+        runCommand({
+          args: [
+            localBin("vite", "bin/vite.js"),
+            "build",
+            "--mode",
+            "production",
+          ],
+          env,
+          logPath: path.join(
+            activeEnvironment.directory,
+            "logs",
+            "production-build.log",
+          ),
+          name: "production build",
+          signal: shutdown.signal,
+        }),
+      );
+    }
     await runPreparationStep("Starting local Worker", async () => {
       const startedWorker = await startProcess({
-        args: [localBin("vite", "bin/vite.js"), "dev", "--mode", "development"],
+        args: options.production
+          ? [
+              localBin("vite", "bin/vite.js"),
+              "preview",
+              "--mode",
+              "production",
+              "--host",
+              "127.0.0.1",
+              "--port",
+              String(activeEnvironment.port),
+              "--strictPort",
+            ]
+          : [localBin("vite", "bin/vite.js"), "dev", "--mode", "development"],
         env,
         logPath: path.join(activeEnvironment.directory, "logs", "worker.log"),
         name: "E2E worker",
