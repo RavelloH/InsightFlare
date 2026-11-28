@@ -6,6 +6,8 @@ vi.mock("@/lib/edge/analytics/providers/d1/internal/overview", () => ({
   queryTrendAggregate: vi.fn(),
 }));
 
+import { overviewProvider } from "@/lib/edge/analytics/composition/d1/overview";
+import { siteQueryContext } from "@/lib/edge/analytics/contract";
 import {
   queryLatestSiteActivity,
   queryOverviewAggregate,
@@ -77,7 +79,75 @@ describe("D1 overview reader", () => {
       window,
       filters,
       expect.anything(),
+      undefined,
     );
+  });
+
+  it("reuses a joint trend result without a second provider read, including empty detail", async () => {
+    const value = {
+      views: 4,
+      sessions: 2,
+      visitors: 3,
+      bounces: 1,
+      totalDuration: 80,
+      durationViews: 2,
+    };
+    const baseline = {
+      version: 1,
+      siteId: "site-1",
+      fromMs: 100,
+      tailFromMs: 150,
+      endExclusiveMs: 200,
+      capturedAtMs: 200,
+      historicalViews: 4,
+      persistedTail: [],
+    };
+    vi.mocked(queryOverviewAggregate).mockResolvedValue({
+      value,
+      diagnosticSource: "rollup",
+      approximateVisitors: false,
+      viewsBaseline: baseline,
+      detailRows: [],
+    } as never);
+    const provider = overviewProvider(createOverviewReader(env, "site-1"));
+    const query = {
+      context: siteQueryContext("site-1", "private-dashboard"),
+      time: toQueryTime(window),
+      filters,
+      viewsBaselineTailFromMs: 150,
+      detailInterval: "hour" as const,
+    };
+    await expect(provider.execute(query)).resolves.toMatchObject({
+      value: {
+        current: { views: 4 },
+        viewsBaseline: baseline,
+        detail: { interval: "hour", points: [] },
+      },
+    });
+    expect(queryOverviewAggregate).toHaveBeenCalledTimes(1);
+    expect(queryOverviewAggregate).toHaveBeenCalledWith(
+      env,
+      "site-1",
+      window,
+      filters,
+      expect.anything(),
+      { viewsBaselineTailFromMs: 150, detailInterval: "hour" },
+    );
+    expect(queryTrendAggregate).not.toHaveBeenCalled();
+    vi.mocked(queryOverviewAggregate).mockResolvedValue({
+      value,
+      diagnosticSource: "rollup",
+      approximateVisitors: false,
+      viewsBaseline: baseline,
+    } as never);
+    vi.mocked(queryTrendAggregate).mockResolvedValue({
+      value: [],
+      diagnosticSource: "raw",
+    } as never);
+    await expect(provider.execute(query)).resolves.toMatchObject({
+      value: { detail: { interval: "hour", points: [] } },
+    });
+    expect(queryTrendAggregate).toHaveBeenCalledTimes(1);
   });
 
   it("delegates latest activity through the same pure provider boundary", async () => {

@@ -1,5 +1,6 @@
 import type * as ReactModule from "react";
 import type * as ReactQueryModule from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -20,6 +21,7 @@ vi.mock("react", async (importOriginal) => {
   return {
     ...actual,
     useMemo: (factory: () => unknown) => factory(),
+    useRef: (initial: unknown) => ({ current: initial }),
     useEffect: (effect: () => undefined | (() => void)) => {
       mocks.cleanup = effect() ?? null;
     },
@@ -63,6 +65,7 @@ import { EMPTY_DASHBOARD_FILTER_DOCUMENT } from "@/lib/dashboard/filter-state";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 
 import {
+  overviewSummaryQueryOptions,
   useOverviewComparisonQuery,
   useOverviewRealtimeViews,
   useOverviewSummaryQuery,
@@ -98,6 +101,20 @@ function summaryQuery(comparisonQuery: unknown = null) {
 }
 
 const queryContext = { signal: new AbortController().signal };
+
+function runSummaryQuery(
+  options: ReturnType<typeof overviewSummaryQueryOptions>,
+  signal = queryContext.signal,
+) {
+  const queryFn = options.queryFn;
+  if (typeof queryFn !== "function") throw new Error("Missing summary query");
+  return queryFn({
+    client: new QueryClient(),
+    queryKey: options.queryKey,
+    signal,
+    meta: undefined,
+  });
+}
 
 beforeEach(() => {
   mocks.useQuery.mockReset();
@@ -179,10 +196,35 @@ describe("overview query hooks", () => {
     });
     mocks.fetchOverview.mockResolvedValue({
       ok: true,
+      data: { views: 100 },
+      previousData: { views: 50 },
+      detail,
       viewsBaseline: baseline,
     });
-    const result = useOverviewRealtimeViews("site-1", window, filters, null);
-    expect(result).toBeNull();
+    const generation = useOverviewRealtimeViews(
+      "site-1",
+      window,
+      filters,
+      null,
+      "auth-1",
+      true,
+    );
+    expect(generation.result).toBeNull();
+    expect(mocks.fetchOverview).not.toHaveBeenCalled();
+    expect(mocks.beginObservedOverviewViews).not.toHaveBeenCalled();
+    const options = overviewSummaryQueryOptions({
+      siteId: "site-1",
+      window,
+      filters,
+      comparisonQuery: null,
+      takeBaselineIntent: generation.takeBaselineIntent,
+    });
+    const result = await runSummaryQuery(options);
+    expect(result.overview).not.toHaveProperty("viewsBaseline");
+    expect(result.overview.data.views).toBe(100);
+    expect(mocks.fetchOverview).toHaveBeenCalledTimes(1);
+    expect(mocks.fetchTrend).not.toHaveBeenCalled();
+    expect(generation.takeBaselineIntent()).toBeUndefined();
     expect(mocks.selectorOptions).toEqual({ enabled: true });
     expect(mocks.beginObservedOverviewViews).toHaveBeenCalledTimes(1);
     expect(mocks.fetchOverview).toHaveBeenCalledWith(
@@ -198,12 +240,16 @@ describe("overview query hooks", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(installBaseline).toHaveBeenCalledWith(baseline);
-    expect(mocks.stateUpdates).toContainEqual({
-      phase: "observed",
-      views: 101,
-      additionalViews: 1,
-      endExclusiveMs: window.to,
-    });
+    expect(mocks.stateUpdates).toContainEqual(
+      expect.objectContaining({
+        result: {
+          phase: "observed",
+          views: 101,
+          additionalViews: 1,
+          endExclusiveMs: window.to,
+        },
+      }),
+    );
     mocks.cleanup?.();
     expect(session.dispose).toHaveBeenCalledTimes(1);
   });
@@ -235,11 +281,191 @@ describe("overview query hooks", () => {
         pendingOlderVisitsComplete: false,
       },
     };
-    useOverviewRealtimeViews("site-1", window, filters, null);
+    const generation = useOverviewRealtimeViews(
+      "site-1",
+      window,
+      filters,
+      null,
+      "auth-1",
+      true,
+    );
+    expect(generation.takeBaselineIntent()).toBeUndefined();
     expect(mocks.beginObservedOverviewViews).not.toHaveBeenCalled();
     expect(mocks.fetchOverview).not.toHaveBeenCalled();
   });
 
+  it("never installs a late baseline after the owner generation is disposed", async () => {
+    const now = Date.now(),
+      window = {
+        preset: "30d" as const,
+        from: now - 86400000,
+        to: now + 30000,
+        interval: "day" as const,
+        timeZone: "UTC",
+      };
+    let active = true;
+    const consume = vi.fn();
+    const take = vi.fn(() => ({
+      tailFromMs: now - 1740000,
+      isCurrent: () => active,
+      consume,
+    }));
+    let resolve!: (v: unknown) => void;
+    mocks.fetchOverview.mockReturnValue(
+      new Promise((r) => {
+        resolve = r;
+      }),
+    );
+    const opts = overviewSummaryQueryOptions({
+      siteId: "site-1",
+      window,
+      filters,
+      comparisonQuery: null,
+      takeBaselineIntent: take,
+    });
+    const pending = runSummaryQuery(opts);
+    active = false;
+    resolve({
+      ok: true,
+      data: { views: 10 },
+      previousData: { views: 5 },
+      detail,
+      viewsBaseline: { persistedTail: [["private-id", now]] },
+    });
+    const result = await pending;
+    expect(consume).not.toHaveBeenCalled();
+    expect(result.overview).not.toHaveProperty("viewsBaseline");
+    expect(mocks.fetchOverview).toHaveBeenCalledTimes(1);
+  });
+
+  it("settles an aborted capture exactly once and never installs the late identity set", async () => {
+    const now = Date.now(),
+      window: TimeWindow = {
+        preset: "30d",
+        from: now - 86400000,
+        to: now,
+        interval: "day",
+        timeZone: "UTC",
+      };
+    const controller = new AbortController();
+    const consume = vi.fn();
+    let reject!: (error: Error) => void;
+    mocks.fetchOverview.mockReturnValue(
+      new Promise((_resolve, fail) => {
+        reject = fail;
+      }),
+    );
+    const options = overviewSummaryQueryOptions({
+      siteId: "site-1",
+      window,
+      filters,
+      comparisonQuery: null,
+      takeBaselineIntent: () => ({
+        tailFromMs: now - 1740000,
+        isCurrent: () => true,
+        consume,
+      }),
+    });
+    const ordinary = overviewSummaryQueryOptions({
+      siteId: "site-1",
+      window,
+      filters,
+      comparisonQuery: null,
+    });
+    expect(options.queryKey).toEqual(ordinary.queryKey);
+    const pending = runSummaryQuery(options, controller.signal);
+    const error = new Error("cancelled");
+    error.name = "AbortError";
+    controller.abort();
+    expect(consume).toHaveBeenCalledExactlyOnceWith(null);
+    reject(error);
+    await expect(pending).rejects.toBe(error);
+    expect(consume).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires an explicit authorization generation and enable flag", () => {
+    const now = Date.now(),
+      window: TimeWindow = {
+        preset: "30d",
+        from: now - 86400000,
+        to: now,
+        interval: "day",
+        timeZone: "UTC",
+      };
+    mocks.realtimeState = {
+      status: "connected",
+      hasConnected: true,
+      snapshotActiveNow: 0,
+      events: [],
+      visits: [],
+      points: [],
+      snapshotCoverage: {
+        fromMs: now - 1800000,
+        toMs: now,
+        eventsComplete: true,
+        visitsComplete: true,
+        pendingOlderVisitsComplete: true,
+      },
+    };
+    const unauthorized = useOverviewRealtimeViews(
+      "site-1",
+      window,
+      filters,
+      null,
+      undefined,
+      true,
+    );
+    expect(unauthorized.takeBaselineIntent()).toBeUndefined();
+    expect(unauthorized.result).toBeNull();
+    expect(mocks.selectorOptions).toEqual({ enabled: false });
+    const disabled = useOverviewRealtimeViews(
+      "site-1",
+      window,
+      filters,
+      null,
+      "auth-1",
+      false,
+    );
+    expect(disabled.takeBaselineIntent()).toBeUndefined();
+    expect(disabled.result).toBeNull();
+    expect(mocks.selectorOptions).toEqual({ enabled: false });
+    expect(mocks.beginObservedOverviewViews).not.toHaveBeenCalled();
+    expect(mocks.fetchOverview).not.toHaveBeenCalled();
+  });
+
+  it("does not claim a capture intent for sliding windows or deferred transport", async () => {
+    const now = Date.now(),
+      take = vi.fn();
+    const window = {
+      preset: "24h" as const,
+      from: now - 86400000,
+      to: now,
+      interval: "hour" as const,
+      timeZone: "UTC",
+    };
+    mocks.fetchOverview.mockResolvedValue({
+      ok: true,
+      data: { views: 10 },
+      previousData: { views: 5 },
+      detail,
+    });
+    for (const [w, transport] of [
+      [window, undefined],
+      [{ ...window, preset: "30d" }, vi.fn()],
+    ] as const) {
+      const opts = overviewSummaryQueryOptions({
+        siteId: "site-1",
+        window: w as TimeWindow,
+        filters,
+        comparisonQuery: null,
+        transport,
+        takeBaselineIntent: take,
+      });
+      await runSummaryQuery(opts);
+    }
+    expect(take).not.toHaveBeenCalled();
+    expect(mocks.fetchOverview).toHaveBeenCalledTimes(2);
+  });
   it("resolves comparison state from live search params and respects disabled queries", () => {
     const comparableWindow = { ...timeWindow, from: 1_000, to: 2_000 };
     mocks.searchParams.mockReturnValue(new URLSearchParams("compare=previous"));

@@ -19,6 +19,7 @@ export interface OverviewReaderInput {
   readonly time: QueryTime;
   readonly filters: FilterDocument;
   readonly viewsBaselineTailFromMs?: number;
+  readonly detailInterval?: TrendQuery["interval"];
 }
 export interface TrendReaderInput extends OverviewReaderInput {
   readonly interval: TrendQuery["interval"];
@@ -28,6 +29,7 @@ export interface OverviewReaderResult {
   readonly source: QuerySource;
   readonly approximateVisitors: boolean;
   readonly viewsBaseline?: RealtimeViewsBaseline;
+  readonly detail?: TrendResult;
 }
 export interface TrendReaderResult {
   readonly value: readonly TrendPoint[];
@@ -57,6 +59,9 @@ export async function executeOverview(
     time: input.time,
     filters,
     viewsBaselineTailFromMs: input.viewsBaselineTailFromMs,
+    ...(input.viewsBaselineTailFromMs !== undefined && input.detailInterval
+      ? { detailInterval: input.detailInterval }
+      : {}),
   });
   const previous = input.previousTime
     ? await reader.readOverview({
@@ -66,14 +71,20 @@ export async function executeOverview(
     : undefined;
   let detail: TrendResult | undefined;
   if (input.detailInterval) {
-    const trend = await executeTrend(reader, {
-      context: input.context,
-      time: input.time,
-      filters,
-      interval: input.detailInterval,
-    });
-    if (!trend.ok) return trend;
-    detail = trend.data;
+    const trendDenied = assertOperationAllowed(input.context, "trend");
+    if (trendDenied) return denied(trendDenied);
+    if (current.detail?.interval === input.detailInterval) {
+      detail = current.detail;
+    } else {
+      const trend = await executeTrend(reader, {
+        context: input.context,
+        time: input.time,
+        filters,
+        interval: input.detailInterval,
+      });
+      if (!trend.ok) return trend;
+      detail = trend.data;
+    }
   }
 
   return {

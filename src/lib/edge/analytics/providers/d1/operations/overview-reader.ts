@@ -28,6 +28,18 @@ function sourceFromDiagnostic(
 ): "raw" | "rollup" {
   return result?.diagnosticSource ?? "raw";
 }
+function mapTrendPoint(row: TrendAggregateRow): TrendPoint {
+  return {
+    bucket: row.bucket,
+    timestampMs: row.timestampMs as TrendPoint["timestampMs"],
+    views: row.views,
+    sessions: row.sessions,
+    visitors: row.visitors,
+    bounces: row.bounces,
+    totalDurationMs: row.totalDuration,
+    durationViews: row.durationViews,
+  };
+}
 export function createOverviewReader(
   env: Env,
   siteId: string,
@@ -48,7 +60,10 @@ export function createOverviewReader(
         diagnostics,
         input.viewsBaselineTailFromMs === undefined
           ? undefined
-          : { viewsBaselineTailFromMs: input.viewsBaselineTailFromMs },
+          : {
+              viewsBaselineTailFromMs: input.viewsBaselineTailFromMs,
+              detailInterval: input.detailInterval,
+            },
       );
       return {
         value: {
@@ -61,6 +76,14 @@ export function createOverviewReader(
         },
         source: sourceFromDiagnostic(result),
         approximateVisitors: Boolean(result.approximateVisitors),
+        ...(result.detailRows && input.detailInterval
+          ? {
+              detail: {
+                interval: input.detailInterval,
+                points: result.detailRows.map(mapTrendPoint),
+              },
+            }
+          : {}),
         ...(result.viewsBaseline
           ? { viewsBaseline: result.viewsBaseline }
           : {}),
@@ -81,16 +104,7 @@ export function createOverviewReader(
         diagnostics,
       );
       return {
-        value: result.value.map((row: TrendAggregateRow) => ({
-          bucket: row.bucket,
-          timestampMs: row.timestampMs as TrendPoint["timestampMs"],
-          views: row.views,
-          sessions: row.sessions,
-          visitors: row.visitors,
-          bounces: row.bounces,
-          totalDurationMs: row.totalDuration,
-          durationViews: row.durationViews,
-        })),
+        value: result.value.map(mapTrendPoint),
         source: sourceFromDiagnostic(result),
         approximateVisitors: Boolean(result.approximateVisitors),
       };

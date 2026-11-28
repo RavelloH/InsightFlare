@@ -221,6 +221,57 @@ describe("Rollup eligibility after Filter-SQL scope preparation", () => {
       ),
     ).toBe(true);
   });
+  it("returns overview, trend and baseline from the same current-window reads", async () => {
+    const joint = fixture(12),
+      ordinary = fixture(12);
+    const tail = 13 * HOUR + 30 * 60_000;
+    const result = await queryOverviewAggregate(
+      joint.env,
+      "site-safe",
+      window,
+      filters("event"),
+      undefined,
+      { viewsBaselineTailFromMs: tail, detailInterval: "hour" },
+    );
+    const expected = await queryOverviewAggregate(
+      ordinary.env,
+      "site-safe",
+      window,
+      filters("event"),
+    );
+    const trend = await queryTrendAggregate(
+      ordinary.env,
+      "site-safe",
+      window,
+      "hour",
+      filters("event"),
+    );
+    expect(result.value).toEqual(expected.value);
+    expect(result.detailRows).toEqual(trend.value);
+    expect(result.viewsBaseline?.trend).toEqual([
+      [12 * HOUR, 13 * HOUR, 0],
+      [13 * HOUR, 14 * HOUR, 1],
+    ]);
+    expect(joint.calls).toHaveLength(3);
+    expect(ordinary.calls).toHaveLength(6);
+  });
+  it("does not claim joint trend support for a subhour interval", async () => {
+    const f = fixture(12);
+    const result = await queryOverviewAggregate(
+      f.env,
+      "site-safe",
+      window,
+      filters("event"),
+      undefined,
+      {
+        viewsBaselineTailFromMs: 13 * HOUR + 30 * 60_000,
+        detailInterval: "minute",
+      },
+    );
+    expect(result.detailRows).toBeUndefined();
+    expect(result.viewsBaseline?.trend).toBeUndefined();
+    expect(result.viewsBaseline?.persistedTail).toHaveLength(1);
+  });
   it("does not request identity projection for filtered/entity scopes", async () => {
     const f = fixture(12);
     const result = await queryOverviewAggregate(

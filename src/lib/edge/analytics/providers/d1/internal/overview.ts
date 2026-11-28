@@ -378,10 +378,11 @@ export async function queryOverviewAggregate(
   window: QueryWindow,
   filters: FilterDocument,
   diagnostics?: D1ReadDiagnostics,
-  options?: { viewsBaselineTailFromMs: number },
+  options?: { viewsBaselineTailFromMs: number; detailInterval?: Interval },
 ): Promise<
   PreferredSourceResult<OverviewAggregateRow> & {
     viewsBaseline?: RealtimeViewsBaseline;
+    detailRows?: TrendAggregateRow[];
   }
 > {
   if (options && canUseHourlyRollupsForFilter(filters)) {
@@ -389,17 +390,21 @@ export async function queryOverviewAggregate(
       env,
       [siteId],
       window,
-      null,
+      options.detailInterval ?? null,
       diagnostics,
-      options,
+      { ...options, includeViewsTrend: options.detailInterval !== undefined },
     );
     const value = partial.overview.get(siteId);
+    const detailRows = partial.trend?.get(siteId);
     if (value) {
       return {
         value,
         source: "d1",
         diagnosticSource: "rollup",
         approximateVisitors: false,
+        ...(detailRows
+          ? { detailRows: detailRows.map(({ siteId: _siteId, ...row }) => row) }
+          : {}),
         ...(partial.viewsBaseline
           ? { viewsBaseline: partial.viewsBaseline }
           : {}),

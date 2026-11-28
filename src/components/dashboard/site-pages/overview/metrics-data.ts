@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { type MetricAreaPoint } from "@insightflare/product-ui/charts";
 import {
   keepPreviousData,
@@ -23,7 +23,10 @@ import {
   type ObservedViewsResult,
   selectRealtimeCoverage,
 } from "@/lib/realtime/coverage";
-import type { RealtimeChannelState } from "@/lib/realtime/types";
+import type {
+  RealtimeChannelState,
+  RealtimeViewsBaseline,
+} from "@/lib/realtime/types";
 import {
   REALTIME_BASELINE_SNAPSHOT_MAX_AGE_MS,
   REALTIME_BASELINE_SNAPSHOT_OVERLAP_MS,
@@ -108,6 +111,32 @@ export function useOverviewComparisonQuery(
     [enabled, filters, searchParamsKey, timeWindow],
   );
 }
+/** An explicit memory-only capture intent for an already necessary client read.
+ * The owner must be scoped to the current authorized generation and attach its
+ * event buffer before returning the intent. No refetch is triggered here.
+ */
+const GROWING_PRESETS: readonly TimeWindow["preset"][] = [
+  "today",
+  "thisWeek",
+  "thisMonth",
+  "thisYear",
+  "7d",
+  "30d",
+  "90d",
+  "6m",
+  "12m",
+];
+
+export type OverviewBaselineIntent = {
+  tailFromMs: number;
+  isCurrent: () => boolean;
+  consume: (baseline: RealtimeViewsBaseline | null) => void;
+};
+function stripViewsBaseline(response: OverviewData): OverviewData {
+  if (!("viewsBaseline" in response)) return response;
+  const { viewsBaseline: _baseline, ...ordinary } = response;
+  return ordinary;
+}
 export function overviewSummaryQueryOptions({
   siteId,
   window: timeWindow,
@@ -115,11 +144,13 @@ export function overviewSummaryQueryOptions({
   comparisonQuery,
   transport,
   queryEnabled = true,
+  takeBaselineIntent,
 }: Pick<
   OverviewDataSectionProps,
   "siteId" | "window" | "filters" | "transport" | "queryEnabled"
 > & {
   comparisonQuery: DashboardComparisonQuery | null;
+  takeBaselineIntent?: () => OverviewBaselineIntent | undefined;
 }) {
   const filtersKey = filterQueryKey(filters);
   const comparisonFiltersKey = comparisonQuery
@@ -173,7 +204,7 @@ export function overviewSummaryQueryOptions({
     ],
     queryFn: async ({ signal }) => {
       if (comparisonQuery) {
-        const [current, comparison] = await Promise.all([
+        const [currentResponse, comparisonResponse] = await Promise.all([
           fetchOverview(siteId, timeWindow, filters, {
             includeChange: false,
             includeDetail: true,
@@ -192,6 +223,8 @@ export function overviewSummaryQueryOptions({
             },
           ).catch((error) => fallbackUnlessAborted(error, emptyOverviewData)),
         ]);
+        const current = stripViewsBaseline(currentResponse);
+        const comparison = stripViewsBaseline(comparisonResponse);
         const [trend, comparisonTrend] = await Promise.all([
           resolveTrendData(current, timeWindow, filters, signal),
           resolveTrendData(
@@ -217,12 +250,73 @@ export function overviewSummaryQueryOptions({
         };
       }
 
-      const current = await fetchOverview(siteId, timeWindow, filters, {
+      // Do not intercept SSR/deferred reads, comparisons, filtered reads or
+      // fixed/sliding windows. Only a real query execution may claim an intent.
+      const intent =
+        typeof window !== "undefined" &&
+        queryEnabled &&
+        !transport &&
+        !signal.aborted &&
+        !siteId.startsWith("public:") &&
+        filters.root === null &&
+        GROWING_PRESETS.includes(timeWindow.preset)
+          ? takeBaselineIntent?.()
+          : undefined;
+      const now = Date.now();
+      const capture =
+        intent &&
+        intent.isCurrent() &&
+        Number.isSafeInteger(intent.tailFromMs) &&
+        intent.tailFromMs >= timeWindow.from &&
+        intent.tailFromMs < timeWindow.to &&
+        timeWindow.to - intent.tailFromMs <= REALTIME_BASELINE_TAIL_MAX_MS &&
+        Math.abs(timeWindow.to - now) <= 60_000;
+      let settled = false;
+      const settleCapture = (baseline: RealtimeViewsBaseline | null) => {
+        if (settled) return;
+        settled = true;
+        if (intent?.isCurrent()) intent.consume(baseline);
+      };
+      const cancelCapture = () => settleCapture(null);
+      if (intent) {
+        signal.addEventListener("abort", cancelCapture, { once: true });
+        if (signal.aborted) cancelCapture();
+      }
+      const response = await fetchOverview(siteId, timeWindow, filters, {
         includeChange: true,
         includeDetail: true,
         signal,
-        ...(transport ? { transport } : {}),
-      }).catch((error) => fallbackUnlessAborted(error, emptyOverviewData));
+        ...(capture
+          ? {
+              includeViewsBaseline: true,
+              viewsBaselineTailFromMs: intent.tailFromMs,
+            }
+          : transport
+            ? { transport }
+            : {}),
+      })
+        .catch((error) => {
+          if (
+            signal.aborted ||
+            (error instanceof Error && error.name === "AbortError")
+          ) {
+            cancelCapture();
+            throw error;
+          }
+          return emptyOverviewData();
+        })
+        .finally(() => {
+          if (intent) signal.removeEventListener("abort", cancelCapture);
+        });
+      // Identity-bearing responses must never be returned into Query Cache.
+      const current = stripViewsBaseline(response);
+      const viewsBaseline = response.viewsBaseline;
+      if (intent)
+        settleCapture(
+          !signal.aborted && capture && response.ok
+            ? (viewsBaseline ?? null)
+            : null,
+        );
       const previousTo = Math.max(timeWindow.from - 1, 0);
       const previousFrom = Math.max(
         previousTo - (timeWindow.to - timeWindow.from),
@@ -242,9 +336,11 @@ export function overviewSummaryQueryOptions({
           : fetchOverview(siteId, previousWindow, filters, {
               signal,
               ...(transport ? { transport } : {}),
-            }).catch((error) =>
-              fallbackUnlessAborted(error, emptyOverviewData),
-            ),
+            })
+              .then(stripViewsBaseline)
+              .catch((error) =>
+                fallbackUnlessAborted(error, emptyOverviewData),
+              ),
         current.detail
           ? Promise.resolve({
               ok: current.ok,
@@ -320,39 +416,61 @@ function equalOverviewRealtimeReadiness(
 }
 
 /**
- * Initializes one exact view-count generation after the existing DO snapshot
- * is ready. The listener is attached before the D1 baseline request, so all
- * events during that request are retained and merged without another socket.
+ * Owns a memory-only candidate generation. Arming it never issues a query.
+ * The next independently necessary summary read may claim its single intent.
+ * Callers must explicitly provide the current authenticated scope generation;
+ * until the page has that capability the default remains disabled.
  */
 export function useOverviewRealtimeViews(
   siteId: string,
   timeWindow: TimeWindow,
   filters: FilterDocument,
   comparisonQuery: DashboardComparisonQuery | null,
-  enabled = true,
-): ObservedViewsResult | null {
-  const filtersKey = useMemo(() => filterQueryKey(filters), [filters]);
-  const stableFilters = useMemo(() => filters, [filtersKey]);
-  const now = Date.now();
+  authorizationGeneration?: string,
+  enabled = false,
+) {
+  const filtersKey = filterQueryKey(filters);
   const eligible =
     enabled &&
+    Boolean(authorizationGeneration) &&
     Boolean(siteId) &&
     !siteId.startsWith("public:") &&
     !comparisonQuery &&
     filters.root === null &&
-    timeWindow.preset !== "custom" &&
-    timeWindow.to >= now - 60_000 &&
-    timeWindow.to <= now + 60_000;
+    GROWING_PRESETS.includes(timeWindow.preset);
   const readiness = useRealtimeChannelSelector(
     siteId,
     selectOverviewRealtimeReadiness,
     equalOverviewRealtimeReadiness,
     { enabled: eligible },
   );
-  const [result, setResult] = useState<ObservedViewsResult | null>(null);
+  const scopeKey = JSON.stringify([
+    authorizationGeneration,
+    siteId,
+    filtersKey,
+    timeWindow.preset,
+    timeWindow.from,
+    timeWindow.to,
+    timeWindow.interval,
+    timeWindow.timeZone,
+    eligible,
+    readiness.status,
+    readiness.snapshotReady,
+    readiness.fromMs,
+    readiness.toMs,
+    readiness.pendingOlderVisitsComplete,
+  ]);
+  const token = useMemo(() => ({ scopeKey }), [scopeKey]);
+  const owner = useRef<{
+    token: typeof token;
+    take: () => OverviewBaselineIntent | undefined;
+  } | null>(null);
+  const [published, setPublished] = useState<{
+    token: typeof token;
+    result: ObservedViewsResult;
+  } | null>(null);
 
   useEffect(() => {
-    setResult(null);
     if (
       !eligible ||
       readiness.status !== "connected" ||
@@ -361,85 +479,82 @@ export function useOverviewRealtimeViews(
       readiness.toMs === null
     )
       return;
-
     const tailFromMs =
       timeWindow.from >= readiness.fromMs
         ? timeWindow.from
         : readiness.fromMs + REALTIME_BASELINE_SNAPSHOT_OVERLAP_MS;
-    if (
-      tailFromMs >= timeWindow.to ||
-      timeWindow.to - tailFromMs > REALTIME_BASELINE_TAIL_MAX_MS
-    )
-      return;
-    const historicalPrefix = timeWindow.from < tailFromMs;
-    if (
-      historicalPrefix &&
-      (!readiness.pendingOlderVisitsComplete ||
-        Date.now() - readiness.toMs > REALTIME_BASELINE_SNAPSHOT_MAX_AGE_MS)
-    )
-      return;
-
-    const controller = new AbortController();
-    let active = true;
-    const session = beginObservedOverviewViews(
-      {
-        siteId,
-        fromMs: timeWindow.from,
-        tailFromMs,
-        endExclusiveMs: timeWindow.to,
-      },
-      (next) => {
-        if (active) setResult(next);
-      },
-    );
-    setResult(session.read());
-    if (session.read().phase === "invalid") {
-      session.dispose();
-      return () => {
-        active = false;
-        controller.abort();
-      };
-    }
-
-    void fetchOverview(siteId, timeWindow, stableFilters, {
-      includeViewsBaseline: true,
-      viewsBaselineTailFromMs: tailFromMs,
-      signal: controller.signal,
-    })
-      .then((overview) => {
-        if (!active) return;
-        if (!overview.ok || !overview.viewsBaseline) {
-          session.invalidate("baseline");
+    let active = true,
+      claimed = false;
+    let session: ReturnType<typeof beginObservedOverviewViews> | undefined;
+    const generation = {
+      token,
+      take: (): OverviewBaselineIntent | undefined => {
+        if (!active || claimed || owner.current !== generation) return;
+        claimed = true;
+        const now = Date.now();
+        if (
+          tailFromMs >= timeWindow.to ||
+          timeWindow.to - tailFromMs > REALTIME_BASELINE_TAIL_MAX_MS ||
+          Math.abs(timeWindow.to - now) > 60_000 ||
+          (timeWindow.from < tailFromMs &&
+            (!readiness.pendingOlderVisitsComplete ||
+              now - readiness.toMs! > REALTIME_BASELINE_SNAPSHOT_MAX_AGE_MS))
+        )
+          return;
+        const isCurrent = () => active && owner.current === generation;
+        const publish = (result: ObservedViewsResult) => {
+          if (isCurrent()) setPublished({ token, result });
+        };
+        session = beginObservedOverviewViews(
+          {
+            siteId,
+            fromMs: timeWindow.from,
+            tailFromMs,
+            endExclusiveMs: timeWindow.to,
+          },
+          publish,
+        );
+        publish(session.read());
+        if (session.read().phase === "invalid") {
+          session.dispose();
+          session = undefined;
           return;
         }
-        session.installBaseline(overview.viewsBaseline);
-      })
-      .catch(() => {
-        if (active) session.invalidate("baseline");
-      });
-
+        let consumed = false;
+        return {
+          tailFromMs,
+          isCurrent,
+          consume(baseline) {
+            if (consumed || !isCurrent()) return;
+            consumed = true;
+            if (baseline) session!.installBaseline(baseline);
+            else session!.invalidate("baseline");
+          },
+        };
+      },
+    };
+    owner.current = generation;
     return () => {
       active = false;
-      controller.abort();
-      session.dispose();
-      setResult(null);
+      if (owner.current === generation) owner.current = null;
+      session?.dispose();
     };
   }, [
+    token,
     eligible,
-    filtersKey,
-    stableFilters,
-    readiness.fromMs,
-    readiness.pendingOlderVisitsComplete,
-    readiness.snapshotReady,
     readiness.status,
+    readiness.snapshotReady,
+    readiness.fromMs,
     readiness.toMs,
+    readiness.pendingOlderVisitsComplete,
     siteId,
     timeWindow.from,
-    timeWindow.interval,
-    timeWindow.preset,
-    timeWindow.timeZone,
     timeWindow.to,
   ]);
 
-  return result;
+  return {
+    result: eligible && published?.token === token ? published.result : null,
+    takeBaselineIntent: () =>
+      owner.current?.token === token ? owner.current.take() : undefined,
+  };
 }
