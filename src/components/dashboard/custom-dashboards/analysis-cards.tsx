@@ -277,6 +277,7 @@ export function GeoMapCard({ card, size, locale, messages }: CardProps) {
           input.filters,
           {
             signal,
+            applyGeoFilter: true,
           },
         ),
       ),

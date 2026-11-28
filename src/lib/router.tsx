@@ -86,7 +86,9 @@ export function useRouter() {
       back: () => router.history.back(),
       forward: () => router.history.forward(),
       preload: (href: string) =>
-        router.preloadRoute({ href }).then(() => undefined),
+        router
+          .preloadRoute({ to: href.split(/[?#]/, 1)[0] ?? href, href })
+          .then(() => undefined),
       push: (href: string, options?: { scroll?: boolean }) => {
         const result = navigate({
           href,
