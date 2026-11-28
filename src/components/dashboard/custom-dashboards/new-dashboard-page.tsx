@@ -21,11 +21,13 @@ import {
   dashboardKeys,
 } from "@/lib/custom-dashboards/client/api";
 import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
+import { BASE_LAYOUT_COLUMNS } from "@/lib/custom-dashboards/contract/sizes";
 import { solveLayout } from "@/lib/custom-dashboards/layout/solver";
 import {
   DASHBOARD_TEMPLATES,
   type DashboardTemplate,
   instantiateTemplate,
+  templateSourceKind,
 } from "@/lib/custom-dashboards/templates";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { navigateWithTransition } from "@/lib/page-transition";
@@ -46,14 +48,14 @@ function TemplatePreview({ template }: { template: DashboardTemplate }) {
       cardId: String(index),
       size: card.size,
     })),
-    4,
+    BASE_LAYOUT_COLUMNS,
   );
   const rows = Math.max(solved.rows, 2);
   return (
     <div
       className="grid h-24 w-full gap-1"
       style={{
-        gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+        gridTemplateColumns: `repeat(${BASE_LAYOUT_COLUMNS}, minmax(0, 1fr))`,
         gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
       }}
       aria-hidden
@@ -104,11 +106,16 @@ export function NewDashboardPage({
     visibility: "private",
   });
   const [sources, setSources] = useState<Record<string, string>>({});
-  // A single readable site is filled in automatically and shown, never guessed
-  // among several.
+  // A single readable site or team is filled in automatically and shown,
+  // never guessed among several.
   const onlySite =
     catalog.sites.length === 1 ? catalog.sites[0]?.id : undefined;
-  const sourceFor = (slot: string) => sources[slot] ?? onlySite ?? "";
+  const onlyTeam =
+    catalog.teams.length === 1 ? catalog.teams[0]?.id : undefined;
+  const sourceFor = (slot: string) =>
+    sources[slot] ??
+    (templateSourceKind(slot) === "team" ? onlyTeam : onlySite) ??
+    "";
   const templateName = (id: string) =>
     (copy.templates as Record<string, string>)[id] ?? id;
 
@@ -118,18 +125,27 @@ export function NewDashboardPage({
       return dashboardConfigSchema.parse({
         defaults: { comparison: { mode: "previous" } },
         cards: [],
-        layout: { baseColumns: 4, items: [] },
+        layout: { baseColumns: BASE_LAYOUT_COLUMNS, items: [] },
       });
     return instantiateTemplate(
       template,
       Object.fromEntries(
         template.sourceSlots.map((slot) => {
-          const siteId = sources[slot] ?? onlySite;
-          return [slot, siteId ? { type: "site" as const, siteId } : undefined];
+          const id =
+            sources[slot] ??
+            (templateSourceKind(slot) === "team" ? onlyTeam : onlySite);
+          if (!id) return [slot, undefined];
+          return [
+            slot,
+            templateSourceKind(slot) === "team"
+              ? { type: "team" as const, teamId: id }
+              : { type: "site" as const, siteId: id },
+          ];
         }),
       ),
+      copy.templateCardTitles as Record<string, string>,
     );
-  }, [onlySite, sources, template]);
+  }, [copy.templateCardTitles, onlySite, onlyTeam, sources, template]);
 
   const create = useMutation({
     mutationFn: () => {
@@ -215,32 +231,41 @@ export function NewDashboardPage({
                 </Label>
                 <Select
                   value={sourceFor(slot) || undefined}
-                  onValueChange={(siteId) =>
-                    setSources((current) => ({ ...current, [slot]: siteId }))
+                  onValueChange={(id) =>
+                    setSources((current) => ({ ...current, [slot]: id }))
                   }
                 >
                   <SelectTrigger className="w-full">
                     <SelectValue placeholder={copy.editor.sourcePlaceholder} />
                   </SelectTrigger>
                   <SelectContent>
-                    {catalog.teams.map((team) => {
-                      const sites = catalog.sites.filter(
-                        (site) => site.teamId === team.id,
-                      );
-                      if (sites.length === 0) return null;
-                      return (
-                        <SelectGroup key={team.id}>
-                          {catalog.teams.length > 1 ? (
-                            <SelectLabel>{team.name}</SelectLabel>
-                          ) : null}
-                          {sites.map((site) => (
-                            <SelectItem key={site.id} value={site.id}>
-                              {site.name}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      );
-                    })}
+                    {templateSourceKind(slot) === "team"
+                      ? catalog.teams.map((team) => (
+                          <SelectItem key={team.id} value={team.id}>
+                            {team.name}
+                          </SelectItem>
+                        ))
+                      : null}
+                    {templateSourceKind(slot) === "team"
+                      ? null
+                      : catalog.teams.map((team) => {
+                          const sites = catalog.sites.filter(
+                            (site) => site.teamId === team.id,
+                          );
+                          if (sites.length === 0) return null;
+                          return (
+                            <SelectGroup key={team.id}>
+                              {catalog.teams.length > 1 ? (
+                                <SelectLabel>{team.name}</SelectLabel>
+                              ) : null}
+                              {sites.map((site) => (
+                                <SelectItem key={site.id} value={site.id}>
+                                  {site.name}
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                          );
+                        })}
                   </SelectContent>
                 </Select>
               </div>

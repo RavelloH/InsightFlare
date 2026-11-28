@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   fetchGoalSummary: vi.fn(),
   fetchGoalTimeseries: vi.fn(),
   fetchPerformance: vi.fn(),
+  fetchGoals: vi.fn(),
   fetchAdminSites: vi.fn(),
   fetchTeamDashboard: vi.fn(),
   fetchPrivateJson: vi.fn(),
@@ -47,6 +48,7 @@ vi.mock("@/lib/dashboard/client/data", () => ({
   fetchGoalSummary: mocks.fetchGoalSummary,
   fetchGoalTimeseries: mocks.fetchGoalTimeseries,
   fetchPerformance: mocks.fetchPerformance,
+  fetchGoals: mocks.fetchGoals,
 }));
 vi.mock("@/lib/dashboard/client/request", () => ({
   fetchPrivateJson: mocks.fetchPrivateJson,
@@ -80,7 +82,11 @@ import {
   formatCalculated,
   useCalculatedSeries,
 } from "@/components/dashboard/custom-dashboards/calc-data";
-import { siteCategoryQueryOptions } from "@/components/dashboard/custom-dashboards/card-data";
+import {
+  siteCategoryQueryOptions,
+  useGoalName,
+  withGoalName,
+} from "@/components/dashboard/custom-dashboards/card-data";
 import { useCategoryFilterAction } from "@/components/dashboard/custom-dashboards/filter-action";
 import {
   definitionLabel,
@@ -532,9 +538,38 @@ describe("supporting hooks and helpers", () => {
     expect(
       formatDefinitionValue("en", definition("duration-ms"), 5_000),
     ).toMatch(/5/);
+    expect(formatDefinitionValue("en", definition("latency-ms"), 241.4)).toBe(
+      "241 ms",
+    );
+    expect(formatDefinitionValue("en", definition("latency-ms"), 2_604)).toBe(
+      "2.60 s",
+    );
     expect(formatDefinitionValue("en", undefined, 1_234.6)).toBe("1,235");
     expect(definitionLabel({ a: "A" }, "a")).toBe("A");
     expect(definitionLabel({}, "b")).toBe("b");
+  });
+});
+
+describe("goal card titles", () => {
+  it("names the goal a goal binding reads", async () => {
+    mocks.fetchGoals.mockResolvedValue({
+      ok: true,
+      data: { items: [{ id: "g1", name: "Signup completed" }] },
+    });
+    const goal = binding(
+      { type: "site", siteId: "s1" },
+      { sourceParams: { goalId: "g1" } },
+    );
+    const named = renderHook(() => useGoalName(goal, "goal.converted"));
+    const other = renderHook(() => useGoalName(goal, "traffic.views"));
+    await flush();
+    expect(named.current).toBe("Signup completed");
+    expect(other.current).toBeUndefined();
+    expect(mocks.fetchGoals).toHaveBeenCalledTimes(1);
+    expect(withGoalName("Converted", named.current)).toBe(
+      "Converted · Signup completed",
+    );
+    expect(withGoalName("Views", undefined)).toBe("Views");
   });
 });
 

@@ -17,6 +17,13 @@ export function formatDefinitionValue(
       return percentFormatWithOneDecimal(locale, value);
     case "duration-ms":
       return durationFormat(locale, value);
+    case "latency-ms":
+      return value < 1000
+        ? `${numberFormat(locale, Math.round(value))} ms`
+        : `${new Intl.NumberFormat(intlLocale(locale), {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          }).format(value / 1000)} s`;
     case "decimal":
       return new Intl.NumberFormat(intlLocale(locale), {
         maximumFractionDigits: 2,

@@ -11,6 +11,15 @@ import {
   listDashboards,
   updateDashboard,
 } from "@/lib/custom-dashboards/client/api";
+import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
+import {
+  incompleteCardIds,
+  unsupportedSizeCardIds,
+} from "@/lib/custom-dashboards/contract/visualizations";
+import {
+  DEMO_TEAM_ID,
+  demoShowcaseDashboards,
+} from "@/lib/custom-dashboards/demo/showcase";
 import {
   demoOverviewConfig,
   handleDemoDashboards,
@@ -239,5 +248,63 @@ describe("demo dashboard store", () => {
         body: { expectedRevision: "x" },
       }).status,
     ).toBe(400);
+  });
+});
+
+describe("demo showcase", () => {
+  it("seeds complete dashboards: six personal and three for the team", () => {
+    const dashboards = demoShowcaseDashboards();
+    expect(dashboards.filter((d) => d.teamId === null)).toHaveLength(6);
+    expect(dashboards.filter((d) => d.teamId === DEMO_TEAM_ID)).toHaveLength(3);
+    for (const dashboard of dashboards) {
+      expect(dashboardConfigSchema.safeParse(dashboard.config).success).toBe(
+        true,
+      );
+      expect(incompleteCardIds(dashboard.config)).toEqual([]);
+      expect(unsupportedSizeCardIds(dashboard.config)).toEqual([]);
+    }
+    const types = new Set(
+      dashboards.flatMap((d) =>
+        d.config.cards.map((card) => card.visualization.type),
+      ),
+    );
+    // Every visualization appears somewhere in the demo.
+    expect(types.size).toBe(14);
+  });
+
+  it("lets the demo user view and delete, but not edit, a shared dashboard", () => {
+    const list = handleDemoDashboards({
+      method: "GET",
+      teamId: DEMO_TEAM_ID,
+      body: undefined,
+    }).body as { items: { id: string; isOwner: boolean; canEdit: boolean }[] };
+    const shared = list.items.find((item) => !item.isOwner);
+    expect(shared?.canEdit).toBe(false);
+    const id = shared?.id as string;
+    expect(
+      handleDemoDashboards({
+        method: "PATCH",
+        dashboardId: id,
+        teamId: DEMO_TEAM_ID,
+        body: { expectedRevision: 1, name: "Mine now" },
+      }).status,
+    ).toBe(403);
+    const own = list.items.find((item) => item.isOwner)?.id as string;
+    expect(
+      handleDemoDashboards({
+        method: "PATCH",
+        dashboardId: own,
+        teamId: DEMO_TEAM_ID,
+        body: { expectedRevision: 1 },
+      }).status,
+    ).toBe(400);
+    expect(
+      handleDemoDashboards({
+        method: "DELETE",
+        dashboardId: id,
+        teamId: DEMO_TEAM_ID,
+        body: undefined,
+      }).status,
+    ).toBe(200);
   });
 });

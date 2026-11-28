@@ -125,7 +125,7 @@ describe("solveLayout", () => {
 
 describe("effectiveLayoutItems", () => {
   const layout: DashboardLayout = {
-    baseColumns: 4,
+    baseColumns: 6,
     items: items("cube", "fat", "bigCube"),
     overrides: {
       "2": {
@@ -154,24 +154,24 @@ describe("effectiveLayoutItems", () => {
   it("keeps the base order when an override only changes sizes", () => {
     const sizesOnly: DashboardLayout = {
       ...layout,
-      overrides: { "6": { sizes: { c0: "bigCube" } } },
+      overrides: { "4": { sizes: { c0: "bigCube" } } },
     };
-    expect(effectiveLayoutItems(sizesOnly, 6).map((i) => i.cardId)).toEqual([
+    expect(effectiveLayoutItems(sizesOnly, 4).map((i) => i.cardId)).toEqual([
       "c0",
       "c1",
       "c2",
     ]);
-    expect(effectiveLayoutItems(sizesOnly, 6)[0]?.size).toBe("bigCube");
+    expect(effectiveLayoutItems(sizesOnly, 4)[0]?.size).toBe("bigCube");
   });
 });
 
 describe("columnsForWidth", () => {
   it("chooses columns from the container width", () => {
     expect(columnsForWidth(360)).toBe(2);
-    expect(columnsForWidth(719)).toBe(2);
-    expect(columnsForWidth(720)).toBe(4);
-    expect(columnsForWidth(1679)).toBe(4);
-    expect(columnsForWidth(1680)).toBe(6);
+    expect(columnsForWidth(599)).toBe(2);
+    expect(columnsForWidth(600)).toBe(4);
+    expect(columnsForWidth(959)).toBe(4);
+    expect(columnsForWidth(960)).toBe(6);
     expect(
       columnsForWidth(4000, {
         fourColumnsMinWidth: 720,

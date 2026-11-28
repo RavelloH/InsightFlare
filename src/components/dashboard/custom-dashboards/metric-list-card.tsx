@@ -8,6 +8,7 @@ import type {
 } from "@/lib/custom-dashboards/contract/config";
 import {
   changeTone,
+  isFlatChange,
   relativeChange,
 } from "@/lib/custom-dashboards/contract/definitions";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
@@ -16,6 +17,7 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { cn } from "@/lib/utils";
 
 import { useCalculatedSeries } from "./calc-data";
+import { useGoalName, withGoalName } from "./card-data";
 import { CardShell } from "./card-shell";
 import { definitionLabel } from "./format";
 import { useValuePresentation } from "./metric-card";
@@ -39,9 +41,12 @@ function MetricRow({
   messages,
   showComparison,
   showSource,
+  stacked,
   catalog,
 }: {
   readonly slot: Slot;
+  /** One column wide: the label gets its own line above the value. */
+  readonly stacked: boolean;
   readonly locale: Locale;
   readonly messages: AppMessages;
   readonly showComparison: boolean;
@@ -66,11 +71,22 @@ function MetricRow({
       ? relativeChange(series.value, series.reference)
       : null;
   const tone = changeTone(change, definition?.polarity ?? "neutral");
+  const goalName = useGoalName(binding, definitionId);
   const label =
     binding?.label ||
-    definitionLabel(copy.definitions as Record<string, string>, definitionId);
+    withGoalName(
+      definitionLabel(copy.definitions as Record<string, string>, definitionId),
+      goalName,
+    );
   return (
-    <li className="flex min-h-0 flex-1 items-center justify-between gap-2 border-b border-border/60 last:border-0">
+    <li
+      className={cn(
+        "flex min-h-0 flex-1 border-b border-border/60 last:border-0",
+        stacked
+          ? "flex-col justify-center gap-0.5"
+          : "items-center justify-between gap-2",
+      )}
+    >
       <span className="min-w-0 truncate text-xs text-muted-foreground">
         {label}
         {showSource && binding ? (
@@ -98,7 +114,7 @@ function MetricRow({
                   tone === "neutral" && "text-muted-foreground",
                 )}
               >
-                {change >= 0 ? (
+                {isFlatChange(change) ? null : change > 0 ? (
                   <RiArrowUpLine className="size-3" aria-hidden />
                 ) : (
                   <RiArrowDownLine className="size-3" aria-hidden />
@@ -115,6 +131,7 @@ function MetricRow({
 
 export function MetricListCard({
   card,
+  size,
   locale,
   messages,
   showComparison,
@@ -151,6 +168,7 @@ export function MetricListCard({
             messages={messages}
             showComparison={showComparison}
             showSource={sources.size > 1}
+            stacked={size === "tall"}
             catalog={catalog}
           />
         ))}

@@ -50,7 +50,7 @@ import {
   PERFORMANCE_STATISTICS,
   performanceStatistic,
 } from "@/lib/custom-dashboards/query/domains";
-import { fetchFunnels, fetchGoals } from "@/lib/dashboard/client/data";
+import { fetchFunnels } from "@/lib/dashboard/client/data";
 import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -63,6 +63,7 @@ import {
   CalculationEditor,
   emptyCalcDraft,
 } from "./calculation-editor";
+import { siteGoalsQueryOptions } from "./card-data";
 import { CardRenderer } from "./card-renderer";
 import { metricListSlots } from "./metric-list-card";
 import type { SourceCatalog } from "./source-catalog";
@@ -446,12 +447,9 @@ function BindingEditor({
     ? binding.source.slice(5)
     : "";
   const params = definition?.params ?? [];
-  const goals = useQuery({
-    queryKey: ["custom-dashboard", "editor-goals", siteId],
-    queryFn: ({ signal }) => fetchGoals(siteId, { signal }),
-    enabled: Boolean(siteId) && params.includes("goal"),
-    staleTime: 60_000,
-  });
+  const goals = useQuery(
+    siteGoalsQueryOptions(siteId, params.includes("goal")),
+  );
   const funnels = useQuery({
     queryKey: ["custom-dashboard", "editor-funnels", siteId],
     queryFn: ({ signal }) => fetchFunnels(siteId, { signal }),

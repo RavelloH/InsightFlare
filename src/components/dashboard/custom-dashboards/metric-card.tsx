@@ -12,6 +12,7 @@ import {
   changeTone,
   type DataDefinition,
   dataDefinition,
+  isFlatChange,
   relativeChange,
 } from "@/lib/custom-dashboards/contract/definitions";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
@@ -24,7 +25,7 @@ import {
   formatCalculated,
   useCalculatedSeries,
 } from "./calc-data";
-import { useBindingContext } from "./card-data";
+import { useBindingContext, useGoalName, withGoalName } from "./card-data";
 import { CardShell } from "./card-shell";
 import { definitionLabel, formatDefinitionValue } from "./format";
 import { useScalarSeries } from "./scalar-data";
@@ -42,7 +43,11 @@ function ChangeBadge({
 }) {
   if (change === null) return null;
   const tone = changeTone(change, definition?.polarity ?? "neutral");
-  const Icon = change >= 0 ? RiArrowUpLine : RiArrowDownLine;
+  const Icon = isFlatChange(change)
+    ? null
+    : change > 0
+      ? RiArrowUpLine
+      : RiArrowDownLine;
   return (
     <span
       title={label}
@@ -53,7 +58,7 @@ function ChangeBadge({
         tone === "neutral" && "text-muted-foreground",
       )}
     >
-      <Icon className="size-3.5" aria-hidden />
+      {Icon ? <Icon className="size-3.5" aria-hidden /> : null}
       {`${Math.abs(change * 100).toFixed(1)}%`}
     </span>
   );
@@ -127,9 +132,13 @@ function MetricCardBody({
     locale,
   );
 
+  const goalName = useGoalName(binding, definitionId);
   const label =
     card.title ||
-    definitionLabel(copy.definitions as Record<string, string>, definitionId);
+    withGoalName(
+      definitionLabel(copy.definitions as Record<string, string>, definitionId),
+      goalName,
+    );
   const showArea = trend === "area" && status === "ready";
   const showSparkline = trend === "sparkline" && status === "ready";
   const change =

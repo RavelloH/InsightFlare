@@ -24,10 +24,10 @@ export function isCardSize(value: unknown): value is CardSize {
   );
 }
 
-/** Column counts a layout can be viewed at. 4 is the authored base layout. */
+/** Column counts a layout can be viewed at. 6 (desktop) is the authored base layout. */
 export const LAYOUT_COLUMN_COUNTS = [2, 4, 6] as const;
 export type LayoutColumnCount = (typeof LAYOUT_COLUMN_COUNTS)[number];
-export const BASE_LAYOUT_COLUMNS: LayoutColumnCount = 4;
+export const BASE_LAYOUT_COLUMNS: LayoutColumnCount = 6;
 
 export function isLayoutColumnCount(
   value: unknown,

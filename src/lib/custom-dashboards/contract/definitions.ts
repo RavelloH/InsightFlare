@@ -1,6 +1,8 @@
 import type { DataShape } from "./config";
 
-export type DataUnit = "count" | "ratio" | "duration-ms" | "decimal";
+/** duration-ms: time on site (minutes and seconds); latency-ms: web vitals. */
+export type DataUnit =
+  "count" | "ratio" | "duration-ms" | "latency-ms" | "decimal";
 /** Which direction of change is good; drives delta colouring. */
 export type DataPolarity = "higher-better" | "lower-better" | "neutral";
 export type DataSourceKind = "site" | "team" | "sites";
@@ -175,7 +177,7 @@ export const DATA_DEFINITIONS: Readonly<Record<string, DataDefinition>> =
     define(
       "performance.lcp",
       "performance",
-      "duration-ms",
+      "latency-ms",
       "lower-better",
       ["scalar", "time-series"],
       { params: ["statistic"] },
@@ -183,7 +185,7 @@ export const DATA_DEFINITIONS: Readonly<Record<string, DataDefinition>> =
     define(
       "performance.fcp",
       "performance",
-      "duration-ms",
+      "latency-ms",
       "lower-better",
       ["scalar", "time-series"],
       { params: ["statistic"] },
@@ -191,7 +193,7 @@ export const DATA_DEFINITIONS: Readonly<Record<string, DataDefinition>> =
     define(
       "performance.ttfb",
       "performance",
-      "duration-ms",
+      "latency-ms",
       "lower-better",
       ["scalar", "time-series"],
       { params: ["statistic"] },
@@ -199,7 +201,7 @@ export const DATA_DEFINITIONS: Readonly<Record<string, DataDefinition>> =
     define(
       "performance.inp",
       "performance",
-      "duration-ms",
+      "latency-ms",
       "lower-better",
       ["scalar", "time-series"],
       { params: ["statistic"] },
@@ -262,11 +264,16 @@ export function relativeChange(
 
 export type ChangeTone = "positive" | "negative" | "neutral";
 
+/** Changes shown as 0.0% are flat: no direction and no color. */
+export function isFlatChange(change: number): boolean {
+  return Math.abs(change) < 0.0005;
+}
+
 export function changeTone(
   change: number | null,
   polarity: DataPolarity,
 ): ChangeTone {
-  if (change === null || change === 0 || polarity === "neutral")
+  if (change === null || isFlatChange(change) || polarity === "neutral")
     return "neutral";
   const up = change > 0;
   return up === (polarity === "higher-better") ? "positive" : "negative";

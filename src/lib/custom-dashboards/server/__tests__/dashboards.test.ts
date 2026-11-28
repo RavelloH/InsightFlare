@@ -260,7 +260,7 @@ describe("dashboard resource API", () => {
         config: {
           defaults: {},
           cards: [],
-          layout: { baseColumns: 4, items: [] },
+          layout: { baseColumns: 6, items: [] },
         },
       },
     });

@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  changeTone,
   dataDefinition,
   definitionsForShape,
+  isFlatChange,
 } from "@/lib/custom-dashboards/contract/definitions";
 import {
   isCardSize,
@@ -41,6 +43,16 @@ describe("data registry", () => {
     expect(dataDefinition("traffic.views")?.polarity).toBe("higher-better");
     expect(dataDefinition("performance.lcp")?.polarity).toBe("lower-better");
     expect(dataDefinition("toString")).toBeUndefined();
+    expect(dataDefinition("performance.inp")?.unit).toBe("latency-ms");
+  });
+
+  it("treats changes shown as 0.0% as flat", () => {
+    expect(isFlatChange(0.0004)).toBe(true);
+    expect(isFlatChange(-0.0004)).toBe(true);
+    expect(isFlatChange(0.0006)).toBe(false);
+    expect(changeTone(-0.0004, "higher-better")).toBe("neutral");
+    expect(changeTone(-0.01, "higher-better")).toBe("negative");
+    expect(changeTone(-0.01, "lower-better")).toBe("positive");
   });
 
   it("guards sizes and column counts", () => {

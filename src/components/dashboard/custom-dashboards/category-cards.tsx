@@ -200,6 +200,7 @@ const DONUT_SLICES = 6;
 
 export function DonutCard({
   card,
+  size,
   locale,
   messages,
 }: {
@@ -240,7 +241,32 @@ export function DonutCard({
       status={status}
       messages={messages}
     >
-      {status === "ready" ? (
+      {status === "ready" && size === "cube" ? (
+        // No room for a legend: the ring names its largest slice instead,
+        // and the tooltip covers the rest.
+        <div className="relative h-full min-h-0 px-3 pb-2">
+          <DonutChart
+            data={data}
+            locale={locale}
+            valueLabel={definitionLabel(
+              copy.definitions as Record<string, string>,
+              definitionId,
+            )}
+            innerRadius="66%"
+            outerRadius="92%"
+          />
+          {data[0] ? (
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-10 pb-2 text-center">
+              <span className="max-w-full truncate text-xs text-muted-foreground">
+                {data[0].label}
+              </span>
+              <span className="font-mono text-sm font-medium tabular-nums">
+                {percentFormatWithOneDecimal(locale, data[0].share)}
+              </span>
+            </div>
+          ) : null}
+        </div>
+      ) : status === "ready" ? (
         <div className="flex h-full min-h-0 items-center gap-3 px-3 pb-2">
           <div className="aspect-square h-full max-h-full min-h-0 shrink-0">
             <DonutChart

@@ -42,7 +42,7 @@ function config(cards: unknown[]): DashboardConfig {
     defaults: {},
     cards,
     layout: {
-      baseColumns: 4,
+      baseColumns: 6,
       items: (cards as { id: string }[]).map((c) => ({
         cardId: c.id,
         size: "fat",

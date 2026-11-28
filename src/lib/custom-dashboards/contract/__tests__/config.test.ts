@@ -33,7 +33,7 @@ function config(overrides: Partial<DashboardConfig> = {}): unknown {
         },
       },
     ],
-    layout: { baseColumns: 4, items: [{ cardId: "c1", size: "cube" }] },
+    layout: { baseColumns: 6, items: [{ cardId: "c1", size: "cube" }] },
     ...overrides,
   };
 }
@@ -66,12 +66,12 @@ describe("dashboard config contract", () => {
 
   it("requires every card in the layout exactly once", () => {
     const missing = parse(
-      config({ layout: { baseColumns: 4, items: [], overrides: {} } }),
+      config({ layout: { baseColumns: 6, items: [], overrides: {} } }),
     );
     const twice = parse(
       config({
         layout: {
-          baseColumns: 4,
+          baseColumns: 6,
           items: [
             { cardId: "c1", size: "cube" },
             { cardId: "c1", size: "fat" },
@@ -83,7 +83,7 @@ describe("dashboard config contract", () => {
     const unknown = parse(
       config({
         layout: {
-          baseColumns: 4,
+          baseColumns: 6,
           items: [
             { cardId: "c1", size: "cube" },
             { cardId: "nope", size: "cube" },
@@ -102,7 +102,7 @@ describe("dashboard config contract", () => {
     const duplicateCard = parse({
       ...base,
       cards: [card, card],
-      layout: { baseColumns: 4, items: [{ cardId: "c1", size: "cube" }] },
+      layout: { baseColumns: 6, items: [{ cardId: "c1", size: "cube" }] },
     });
     const untyped = parse(
       config({
@@ -159,9 +159,9 @@ describe("dashboard config contract", () => {
       parse(
         config({
           layout: {
-            baseColumns: 4,
+            baseColumns: 6,
             items: [{ cardId: "c1", size: "cube" }],
-            overrides: { "4": { sizes: {} } },
+            overrides: { "6": { sizes: {} } },
           },
         }),
       ).ok,

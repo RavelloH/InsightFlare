@@ -79,6 +79,22 @@ export function CustomDashboardsSidebarGroup({
                 </SidebarMenuButton>
               </SidebarMenuItem>
             ))}
+            {/* Creating lives with the overflow: shown once the list is
+                expanded, or always when nothing is collapsed. */}
+            {hidden <= 0 || showAll || activeDashboardId === "new" ? (
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  asChild
+                  isActive={activeDashboardId === "new"}
+                  tooltip={createLabel}
+                >
+                  <Link href={hrefFor("new")}>
+                    <RiAddLine />
+                    <span>{createLabel}</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            ) : null}
             {hidden > 0 && activeIndex < VISIBLE_DASHBOARDS ? (
               <SidebarMenuItem>
                 <SidebarMenuButton
@@ -96,18 +112,6 @@ export function CustomDashboardsSidebarGroup({
                 </SidebarMenuButton>
               </SidebarMenuItem>
             ) : null}
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                asChild
-                isActive={activeDashboardId === "new"}
-                tooltip={createLabel}
-              >
-                <Link href={hrefFor("new")}>
-                  <RiAddLine />
-                  <span>{createLabel}</span>
-                </Link>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
           </SidebarMenu>
         </AutoResizer>
       </SidebarGroupContent>

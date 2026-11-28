@@ -49,7 +49,7 @@ function base() {
   let config = dashboardConfigSchema.parse({
     defaults: {},
     cards: [],
-    layout: { baseColumns: 4, items: [] },
+    layout: { baseColumns: 6, items: [] },
   });
   for (const id of ["a", "b", "c"]) config = addCard(config, metric(id));
   return config;
@@ -63,27 +63,27 @@ const order = (config: ReturnType<typeof base>, columns: 2 | 4 | 6) =>
 describe("dashboard draft edits", () => {
   it("adds cards with the visualization's default size and stays valid", () => {
     const config = base();
-    expect(order(config, 4)).toEqual(["a:cube", "b:cube", "c:cube"]);
+    expect(order(config, 6)).toEqual(["a:cube", "b:cube", "c:cube"]);
     expect(dashboardConfigSchema.safeParse(config).success).toBe(true);
   });
 
-  it("edits the base layout at four columns and an override elsewhere", () => {
-    let config = setCardSize(base(), "a", "bigCube", 4);
+  it("edits the base layout at six columns and an override elsewhere", () => {
+    let config = setCardSize(base(), "a", "bigCube", 6);
     config = setCardSize(config, "b", "fat", 2);
     config = moveCard(config, "c", 0, 2);
-    expect(order(config, 4)).toEqual(["a:bigCube", "b:cube", "c:cube"]);
+    expect(order(config, 6)).toEqual(["a:bigCube", "b:cube", "c:cube"]);
     expect(order(config, 2)).toEqual(["c:cube", "a:bigCube", "b:fat"]);
-    expect(order(config, 6)).toEqual(order(config, 4));
+    expect(order(config, 4)).toEqual(order(config, 6));
     // Base order changes never rewrite a stored custom order.
-    config = moveCard(config, "a", 2, 4);
+    config = moveCard(config, "a", 2, 6);
     expect(order(config, 2)).toEqual(["c:cube", "a:bigCube", "b:fat"]);
     config = resetLayoutOverride(config, 2);
-    expect(order(config, 2)).toEqual(order(config, 4));
+    expect(order(config, 2)).toEqual(order(config, 6));
   });
 
   it("ignores sizes the visualization does not support", () => {
     const config = base();
-    expect(setCardSize(config, "a", "tall", 4)).toBe(config);
+    expect(setCardSize(config, "a", "tall", 6)).toBe(config);
   });
 
   it("cleans every layout reference when removing a card", () => {
@@ -109,7 +109,7 @@ describe("dashboard draft edits", () => {
   });
 
   it("resets sizes a new visualization cannot use", () => {
-    let config = setCardSize(base(), "a", "bigCube", 4);
+    let config = setCardSize(base(), "a", "bigCube", 6);
     config = setCardSize(config, "a", "fat", 2);
     const changed = updateCard(config, {
       ...metric("a"),
@@ -129,12 +129,12 @@ describe("dashboard draft edits", () => {
     const config = base();
     expect(updateCard(config, metric("ghost"))).toBe(config);
     expect(duplicateCard(config, "ghost")).toBe(config);
-    expect(moveCard(config, "ghost", 0, 4)).toBe(config);
-    expect(moveCard(config, "a", 0, 4)).toBe(config);
-    expect(setCardSize(config, "ghost", "fat", 4)).toBe(config);
+    expect(moveCard(config, "ghost", 0, 6)).toBe(config);
+    expect(moveCard(config, "a", 0, 6)).toBe(config);
+    expect(setCardSize(config, "ghost", "fat", 6)).toBe(config);
     // Moves clamp to the ends of the order.
-    expect(order(moveCard(config, "a", 99, 6), 6)[2]).toBe("a:cube");
-    const removed = removeCard(setCardSize(config, "a", "fat", 6), "b");
-    expect(removed.layout.overrides["6"]).toEqual({ sizes: { a: "fat" } });
+    expect(order(moveCard(config, "a", 99, 4), 4)[2]).toBe("a:cube");
+    const removed = removeCard(setCardSize(config, "a", "fat", 4), "b");
+    expect(removed.layout.overrides["4"]).toEqual({ sizes: { a: "fat" } });
   });
 });

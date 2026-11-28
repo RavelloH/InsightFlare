@@ -10,6 +10,7 @@ import {
   incompleteCardIds,
   unsupportedSizeCardIds,
 } from "@/lib/custom-dashboards/contract/visualizations";
+import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
 
 /**
  * In-memory dashboards for the public demo. Per-isolate and reset on deploy,
@@ -17,7 +18,6 @@ import {
  */
 const DEMO_USER_ID = "demo-user-001";
 const DEMO_USER_NAME = "Demo User";
-const DEMO_TEAM_ID = "demo-team-001";
 const DEMO_SITE_ID = "demo-site-001";
 
 interface StoredDashboard {
@@ -68,7 +68,7 @@ export function demoOverviewConfig(): DashboardConfig {
       metricCard("per-session", "", "traffic.views-per-session", "sparkline"),
     ],
     layout: {
-      baseColumns: 4,
+      baseColumns: 6,
       items: [
         { cardId: "visitors", size: "cube" },
         { cardId: "views", size: "cube" },
@@ -98,25 +98,23 @@ function seed(): void {
     description: "",
     icon: "",
   };
-  for (const detail of [
-    {
+  for (const dashboard of demoShowcaseDashboards()) {
+    const { sharedBy, ...rest } = dashboard;
+    const detail: DashboardDetail = {
       ...base,
-      id: "00000000-0000-4000-8000-00000000d001",
-      teamId: null,
-      visibility: "private" as const,
-      name: "My overview",
-      config: demoOverviewConfig(),
-    },
-    {
-      ...base,
-      id: "00000000-0000-4000-8000-00000000d002",
-      teamId: DEMO_TEAM_ID,
-      visibility: "team" as const,
-      name: "Team traffic",
-      config: demoOverviewConfig(),
-    },
-  ])
+      ...rest,
+      ...(sharedBy
+        ? {
+            ownerUserId: sharedBy.userId,
+            ownerName: sharedBy.name,
+            isOwner: false,
+            // The demo user owns the team: may delete, never edit.
+            canEdit: false,
+          }
+        : {}),
+    };
     store.set(detail.id, { detail });
+  }
 }
 
 function summary(detail: DashboardDetail): DashboardSummary {
@@ -188,8 +186,10 @@ export function handleDemoDashboards(input: {
     return { status: 200, body: { deletedId: dashboardId } };
   }
   if (method === "PATCH") {
+    if (!entry.detail.canEdit) return error(403, "dashboard_forbidden");
     const parsed = updateDashboardInputSchema.safeParse(input.body);
-    if (!parsed.success) return error(400, "invalid_dashboard");
+    if (!parsed.success || Object.keys(parsed.data).length < 2)
+      return error(400, "invalid_dashboard");
     if (parsed.data.expectedRevision !== entry.detail.revision)
       return {
         status: 409,

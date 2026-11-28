@@ -152,8 +152,8 @@ export interface ColumnBreakpoints {
 }
 
 export const DEFAULT_COLUMN_BREAKPOINTS: ColumnBreakpoints = {
-  fourColumnsMinWidth: 720,
-  sixColumnsMinWidth: 1680,
+  fourColumnsMinWidth: 600,
+  sixColumnsMinWidth: 960,
 };
 
 /** Picks the column count from the grid's own width, not the viewport. */

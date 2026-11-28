@@ -194,7 +194,7 @@ export const dashboardLayoutSchema = z
   .object({
     baseColumns: z.literal(BASE_LAYOUT_COLUMNS),
     items: z.array(layoutItemSchema),
-    /** Keyed by column count ("2" / "6"); the base count is never overridden. */
+    /** Keyed by column count ("2" / "4"); the base count is never overridden. */
     overrides: z
       .partialRecord(
         z.enum(

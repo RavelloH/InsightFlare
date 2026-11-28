@@ -31,12 +31,32 @@ interface CardProps {
   readonly catalog: SourceCatalog;
 }
 
-const BAR_ROWS: Record<CardSize, number> = {
-  cube: 3,
-  fat: 4,
-  tall: 8,
-  bigCube: 8,
+/**
+ * Body height in px at the smallest cell of a six-column grid. Each row needs
+ * a label line plus one bar line per source, so the row count follows the
+ * number of sources instead of a fixed count that could overflow.
+ */
+const BAR_BODY_HEIGHT: Record<CardSize, number> = {
+  cube: 104,
+  fat: 104,
+  tall: 280,
+  bigCube: 280,
 };
+const BAR_LABEL_HEIGHT = 18;
+const BAR_LINE_HEIGHT = 12;
+const BAR_MAX_ROWS = 10;
+
+function categoryBarRows(size: CardSize, sources: number): number {
+  const legend = sources > 1 ? 18 : 0;
+  const perRow = BAR_LABEL_HEIGHT + BAR_LINE_HEIGHT * Math.max(1, sources);
+  return Math.max(
+    1,
+    Math.min(
+      BAR_MAX_ROWS,
+      Math.floor((BAR_BODY_HEIGHT[size] - legend) / perRow),
+    ),
+  );
+}
 
 /**
  * Grouped horizontal bars: one bar per source for each category. Categories
@@ -98,7 +118,7 @@ export function CategoryBarCard({
         keys.push(item.key);
       }
     }
-    return keys.slice(0, BAR_ROWS[size]).map((key) => ({
+    return keys.slice(0, categoryBarRows(size, series.length)).map((key) => ({
       key,
       label: labels.get(key) ?? key,
       values: series.map(
@@ -187,7 +207,15 @@ export function CategoryBarCard({
 }
 
 /** One stacked bar of shares; only for additive measures (views/sessions). */
-export function RatioBarCard({ card, locale, messages }: CardProps) {
+/** Named slices that fit the legend; the rest is grouped as "other". */
+const RATIO_NAMED: Record<CardSize, number> = {
+  cube: 3,
+  fat: 3,
+  tall: 8,
+  bigCube: 8,
+};
+
+export function RatioBarCard({ card, size, locale, messages }: CardProps) {
   const copy = messages.customDashboards;
   const { definitionId, dimension, series, status } = useCategory(
     card,
@@ -198,8 +226,9 @@ export function RatioBarCard({ card, locale, messages }: CardProps) {
     const items = series?.items ?? [];
     const total = items.reduce((sum, item) => sum + item.value, 0);
     if (total <= 0) return [];
-    const head = items.slice(0, 5);
-    const rest = items.slice(5).reduce((sum, item) => sum + item.value, 0);
+    const named = RATIO_NAMED[size];
+    const head = items.slice(0, named);
+    const rest = items.slice(named).reduce((sum, item) => sum + item.value, 0);
     return [
       ...head,
       ...(rest > 0 ? [{ key: "__other", label: copy.other, value: rest }] : []),
@@ -208,7 +237,7 @@ export function RatioBarCard({ card, locale, messages }: CardProps) {
       share: item.value / total,
       color: SERIES_COLORS[index % SERIES_COLORS.length] as string,
     }));
-  }, [copy.other, series]);
+  }, [copy.other, series, size]);
   return (
     <CardShell
       title={cardTitle(card, messages, definitionId, dimension)}

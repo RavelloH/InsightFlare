@@ -19,7 +19,7 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
 import { useCalculatedSeries } from "./calc-data";
-import { useBindingContext } from "./card-data";
+import { useBindingContext, useGoalName, withGoalName } from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
 import { useValuePresentation } from "./metric-card";
 import { useScalarSeries } from "./scalar-data";
@@ -97,10 +97,14 @@ export function TimeSeriesCard({
             : data.length === 0
               ? "empty"
               : "ready";
+  const goalName = useGoalName(slot?.bindings[0], definitionId);
   const label =
     card.title ||
-    (copy.definitions as Record<string, string>)[definitionId] ||
-    definitionId;
+    withGoalName(
+      (copy.definitions as Record<string, string>)[definitionId] ||
+        definitionId,
+      goalName,
+    );
   const style = (card.visualization.options.style as string) ?? "line";
   const showAxes = size === "bigCube";
   const config = Object.fromEntries(
@@ -169,7 +173,11 @@ export function TimeSeriesCard({
               />
               <YAxis
                 hide={!showAxes}
-                tickFormatter={formatValue}
+                // Recharts wraps tick text at spaces ("2.80 s"); keep units
+                // on the same line.
+                tickFormatter={(value: number) =>
+                  formatValue(value).replace(/ /g, " ")
+                }
                 tickLine={false}
                 axisLine={false}
                 width={56}

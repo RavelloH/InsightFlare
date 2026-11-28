@@ -42,7 +42,7 @@ const config = dashboardConfigSchema.parse({
   defaults: { range: { preset: "7d" } },
   cards: [metric("a", "readable"), metric("b", "hidden")],
   layout: {
-    baseColumns: 4,
+    baseColumns: 6,
     items: [
       { cardId: "a", size: "cube" },
       { cardId: "b", size: "cube" },

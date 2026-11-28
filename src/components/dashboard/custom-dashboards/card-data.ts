@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 
 import { useDashboardQuery } from "@/components/dashboard/shell/dashboard-query-provider";
 import type { Binding } from "@/lib/custom-dashboards/contract/config";
@@ -11,6 +11,7 @@ import {
   fetchSiteCategory,
   fetchSiteOverview,
 } from "@/lib/custom-dashboards/query/site-reads";
+import { fetchGoals } from "@/lib/dashboard/client/data";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
@@ -80,6 +81,43 @@ export function siteCategoryQueryOptions(
     enabled,
     staleTime: 60_000,
   });
+}
+
+/** Goals of one site; shared by the card editor and goal card titles. */
+export function siteGoalsQueryOptions(siteId: string, enabled: boolean) {
+  return queryOptions({
+    queryKey: ["custom-dashboard", "site-goals", siteId],
+    queryFn: ({ signal }) => fetchGoals(siteId, { signal }),
+    enabled: enabled && Boolean(siteId),
+    staleTime: 60_000,
+  });
+}
+
+/**
+ * Name of the goal a goal binding reads, so two goal cards are told apart
+ * without a custom title. Undefined for other data.
+ */
+export function useGoalName(
+  binding: Binding | undefined,
+  definitionId: string,
+): string | undefined {
+  const siteId = binding?.source.type === "site" ? binding.source.siteId : "";
+  const goalId =
+    typeof binding?.sourceParams.goalId === "string"
+      ? binding.sourceParams.goalId
+      : "";
+  const goals = useQuery(
+    siteGoalsQueryOptions(
+      siteId,
+      Boolean(goalId) && definitionId.startsWith("goal."),
+    ),
+  );
+  return goals.data?.data.items.find((goal) => goal.id === goalId)?.name;
+}
+
+/** "Definition · goal" when the data belongs to a named goal. */
+export function withGoalName(label: string, goalName: string | undefined) {
+  return goalName ? `${label} · ${goalName}` : label;
 }
 
 export interface BindingQueryContext {
