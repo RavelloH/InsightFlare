@@ -146,7 +146,8 @@ export type CardIssue =
   | { readonly kind: "unsupported-shape"; readonly slotId: string }
   | { readonly kind: "unknown-slot"; readonly slotId: string }
   | { readonly kind: "repeat-count"; readonly slotId: string }
-  | { readonly kind: "invalid-calculation"; readonly slotId: string };
+  | { readonly kind: "invalid-calculation"; readonly slotId: string }
+  | { readonly kind: "incompatible-ranges"; readonly slotId: string };
 
 /**
  * Structural completeness of one card against its visualization. Runtime
@@ -179,6 +180,18 @@ export function cardIssues(card: DashboardCard): CardIssue[] {
         issues.push({ kind: "too-many-bindings", slotId: key });
       if (!slotDefinition.shapes.includes(value.type.shape))
         issues.push({ kind: "unsupported-shape", slotId: key });
+      if (
+        value.type.shape === "time-series" &&
+        new Set(
+          value.bindings.map((binding) => {
+            const range = binding.context.range;
+            return range?.preset === "custom"
+              ? `custom:${range.from}:${range.to}`
+              : (range?.preset ?? "inherit");
+          }),
+        ).size > 1
+      )
+        issues.push({ kind: "incompatible-ranges", slotId: key });
       if (
         value.type.definitionId === CALCULATED_DEFINITION_ID &&
         !calculatedParamsSchema.safeParse(value.type.semanticParams).success

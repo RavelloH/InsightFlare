@@ -3603,6 +3603,8 @@ customDashboards:
     retention.cohorts: "留存"
     calculated: "计算指标"
   other: "其他"
+  returnedCategoryShare: "已返回分类计数的占比（分类可能重叠）"
+  fullCategoryOther: "其他 / 未分类"
   dimensions:
     site: "站点"
     page.path: "页面路径"
@@ -3708,8 +3710,14 @@ customDashboards:
     granularityDay: "按天"
     granularityWeek: "按周"
     wholeTeam: "整个团队（可访问的站点）"
-    teamNotice: "团队数据为各站点独立统计之和，同一访客访问多个站点会被重复计入；团队来源不支持筛选条件。"
-    realtimeNotice: "实时数据不受日期范围与筛选影响。"
+    teamNotice: "团队数据为各站点独立统计之和，同一访客访问多个站点会被重复计入。"
+    realtimeNotice: "实时数据不受日期范围影响，且要求有效筛选为空。"
+    dateRange: "日期范围"
+    dateInherit: "继承仪表盘日期"
+    dateFrom: "开始日期"
+    dateTo: "结束日期（含当天）"
+    dateInvalid: "请选择有效的日期范围，最长 366 天。"
+    dateAxisMismatch: "同一趋势插槽必须使用一致的日期范围。"
     heatmapNotice: "按所选时间范围内每小时的数据汇总到星期 × 小时。"
     addTitle: "添加卡片"
     editTitle: "编辑卡片"
@@ -3809,6 +3817,11 @@ customDashboards:
     incomplete: "有卡片尚未配置完成。"
   unsavedChanges: "有未保存的修改，确定要离开吗？"
   copySuffix: "{name}（副本）"
+  copyDialog:
+    description: "批量替换相同的数据来源，原仪表盘保持不变。"
+    invalidSource: "站点集合不能包含重复站点。"
+    resources: "请重新选择新来源中的目标和漏斗。"
+    incompatibleResource: "此资源需要一个兼容的单站点来源。"
 search:
   title: 搜索
   description: 搜索分析页面、指标、站点和数据。

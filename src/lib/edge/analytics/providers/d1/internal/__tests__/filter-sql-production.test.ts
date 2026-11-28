@@ -1779,9 +1779,12 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
             "site-a",
             WINDOW,
             filters,
-            100,
+            dim === "pathname" ? 1 : 100,
             dim,
-            { excludeEmpty: true },
+            {
+              excludeEmpty: true,
+              ...(dim === "pathname" ? { includeTotalViews: true } : {}),
+            },
             null,
             undefined,
             "private-dashboard",
@@ -1789,6 +1792,19 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
           );
         const separate = await Promise.all(dims.map(read));
         expect(separate[0]!.items.length).toBeGreaterThan(0);
+        const all = await queryDimensionPageFromD1(
+          env,
+          "site-a",
+          WINDOW,
+          filters,
+          100,
+          "pathname",
+          { excludeEmpty: false },
+        );
+        expect(separate[0]!.totalViews).toBe(
+          all.items.reduce((sum, row) => sum + row.views, 0),
+        );
+        expect(separate[1]!.totalViews).toBeUndefined();
         trace.preparedSql.length = 0;
         const merged = await runWithInvocationLogger(logger, () =>
           runWithDimensionPageBatch(

@@ -1,8 +1,11 @@
+import { calculatedParamsSchema } from "@/lib/custom-dashboards/calc/formula";
 import type {
   DashboardCard,
   DashboardConfig,
   DashboardLayout,
+  DataSource,
 } from "@/lib/custom-dashboards/contract/config";
+import { dataSourceSchema } from "@/lib/custom-dashboards/contract/config";
 import {
   BASE_LAYOUT_COLUMNS,
   type CardSize,
@@ -142,6 +145,194 @@ export function duplicateCard(
     cards: [...config.cards, copy],
     layout: { ...config.layout, items },
   };
+}
+
+type AtomicCopySource = Extract<DataSource, { type: "site" | "team" }>;
+export interface CopySource {
+  readonly key: string;
+  readonly source: AtomicCopySource;
+  readonly uses: number;
+}
+export interface CopyResource {
+  readonly key: string;
+  readonly kind: "goal" | "funnel";
+  readonly siteId: string | null;
+  readonly previousId: string;
+  readonly selectedId: string;
+  readonly cardTitle: string;
+}
+
+export function copySourceKey(source: AtomicCopySource): string {
+  return source.type === "site"
+    ? `site:${source.siteId}`
+    : `team:${source.teamId}`;
+}
+
+/** Source sets expand to their members, and fixed formula operands participate. */
+export function dashboardCopySources(config: DashboardConfig): CopySource[] {
+  const sources = new Map<string, CopySource>();
+  const add = (source: DataSource) => {
+    const atoms: AtomicCopySource[] =
+      source.type === "sites"
+        ? source.siteIds.map((siteId) => ({ type: "site", siteId }))
+        : [source];
+    for (const atom of atoms) {
+      const key = copySourceKey(atom);
+      sources.set(key, {
+        key,
+        source: atom,
+        uses: (sources.get(key)?.uses ?? 0) + 1,
+      });
+    }
+  };
+  for (const card of config.cards)
+    for (const slot of Object.values(card.slots)) {
+      for (const binding of slot.bindings) add(binding.source);
+      if (slot.type?.definitionId !== "calculated") continue;
+      const parsed = calculatedParamsSchema.safeParse(slot.type.semanticParams);
+      if (parsed.success)
+        for (const operand of Object.values(parsed.data.operands))
+          if (operand && operand.source !== "inherit") add(operand.source);
+    }
+  return [...sources.values()];
+}
+
+export function planDashboardCopy(
+  config: DashboardConfig,
+  replacements: Readonly<Record<string, string>>,
+  resourceReplacements: Readonly<Record<string, string>>,
+) {
+  const next = structuredClone(config);
+  const resources: CopyResource[] = [];
+  let invalidSource = false;
+  const replace = (source: DataSource): DataSource => {
+    const mapped: DataSource =
+      source.type === "site"
+        ? {
+            type: "site",
+            siteId: replacements[copySourceKey(source)] ?? source.siteId,
+          }
+        : source.type === "team"
+          ? {
+              type: "team",
+              teamId: replacements[copySourceKey(source)] ?? source.teamId,
+            }
+          : {
+              type: "sites",
+              siteIds: source.siteIds.map(
+                (id) => replacements[`site:${id}`] ?? id,
+              ),
+            };
+    if (!dataSourceSchema.safeParse(mapped).success) invalidSource = true;
+    return mapped;
+  };
+  const changed = (a: DataSource, b: DataSource) =>
+    JSON.stringify(a) !== JSON.stringify(b);
+  const resource = (
+    identity: string[],
+    kind: CopyResource["kind"],
+    previousId: string,
+    siteId: string | null,
+    cardTitle: string,
+  ) => {
+    const key = JSON.stringify([...identity, kind, siteId]);
+    const selectedId = siteId ? (resourceReplacements[key] ?? "") : "";
+    resources.push({ key, kind, siteId, previousId, selectedId, cardTitle });
+    return selectedId;
+  };
+  for (const card of next.cards)
+    for (const [slotId, slot] of Object.entries(card.slots)) {
+      const originalSources = slot.bindings.map((binding) => binding.source);
+      for (const binding of slot.bindings) {
+        const source = replace(binding.source);
+        if (changed(binding.source, source)) {
+          for (const kind of ["goal", "funnel"] as const) {
+            const key = kind === "goal" ? "goalId" : "funnelId";
+            const previous = binding.sourceParams[key];
+            if (typeof previous === "string" && previous)
+              binding.sourceParams[key] = resource(
+                ["binding", binding.id],
+                kind,
+                previous,
+                source.type === "site" ? source.siteId : null,
+                card.title,
+              );
+          }
+        }
+        binding.source = source;
+      }
+      if (slot.type?.definitionId !== "calculated") continue;
+      const parsed = calculatedParamsSchema.safeParse(slot.type.semanticParams);
+      if (!parsed.success) continue;
+      for (const [key, operand] of Object.entries(parsed.data.operands)) {
+        if (!operand) continue;
+        let sourceChanged = false;
+        let siteId: string | null = null;
+        if (operand.source === "inherit") {
+          sourceChanged = slot.bindings.some((binding, index) =>
+            changed(originalSources[index]!, binding.source),
+          );
+          const ids = new Set(
+            slot.bindings.map((binding) =>
+              binding.source.type === "site" ? binding.source.siteId : null,
+            ),
+          );
+          if (ids.size === 1) siteId = [...ids][0] ?? null;
+        } else {
+          const mapped = replace(operand.source);
+          sourceChanged = changed(operand.source, mapped);
+          siteId = mapped.type === "site" ? mapped.siteId : null;
+          operand.source = mapped;
+        }
+        if (sourceChanged && operand.goalId)
+          operand.goalId = resource(
+            ["operand", card.id, slotId, key],
+            "goal",
+            operand.goalId,
+            siteId,
+            card.title,
+          );
+      }
+      slot.type.semanticParams = parsed.data;
+    }
+  return {
+    config: next,
+    resources,
+    invalidSource,
+    complete:
+      !invalidSource &&
+      resources.every((item) => Boolean(item.siteId && item.selectedId)),
+  };
+}
+
+/** New dashboard identity must not reuse any card/binding identity or layout reference. */
+export function freshDashboardCopy(config: DashboardConfig): DashboardConfig {
+  const next = structuredClone(config);
+  const ids = new Map<string, string>();
+  for (const card of next.cards) {
+    const id = newEditorId("c");
+    ids.set(card.id, id);
+    card.id = id;
+    for (const slot of Object.values(card.slots))
+      for (const binding of slot.bindings) binding.id = newEditorId("b");
+  }
+  next.layout.items = next.layout.items.map((item) => ({
+    ...item,
+    cardId: ids.get(item.cardId)!,
+  }));
+  for (const override of Object.values(next.layout.overrides)) {
+    if (!override) continue;
+    if (override.order)
+      override.order = override.order.flatMap((id) =>
+        ids.has(id) ? [ids.get(id)!] : [],
+      );
+    override.sizes = Object.fromEntries(
+      Object.entries(override.sizes).flatMap(([id, size]) =>
+        ids.has(id) ? [[ids.get(id)!, size]] : [],
+      ),
+    );
+  }
+  return next;
 }
 
 export function setCardSize(

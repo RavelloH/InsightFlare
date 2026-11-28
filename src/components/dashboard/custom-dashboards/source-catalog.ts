@@ -20,6 +20,8 @@ export interface SourceCatalog {
   readonly teams: readonly CatalogTeam[];
   readonly sites: readonly CatalogSite[];
   readonly loading: boolean;
+  /** The team dashboard's own scope, not the viewer's other memberships. */
+  readonly scopeTeamId?: string | null;
   /** Human label for a stored source; unknown ids stay visible as ids. */
   readonly label: (source: DataSource) => string;
 }
@@ -32,13 +34,14 @@ export interface SourceCatalog {
 export function useSourceCatalog(
   userId: string,
   teams: readonly CatalogTeam[],
+  scopeTeamId: string | null = null,
 ): SourceCatalog {
   const results = useQueries({
     queries: teams.map((team) => ({
       queryKey: ["custom-dashboard", "sites", userId, team.id],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         fetchAdminSites(team.id, { signal }),
-      staleTime: 5 * 60_000,
+      staleTime: scopeTeamId ? 0 : 5 * 60_000,
     })),
   });
   const sites = useMemo(
@@ -53,7 +56,9 @@ export function useSourceCatalog(
       ),
     [results, teams],
   );
-  const loading = results.some((result) => result.isPending);
+  const loading = results.some(
+    (result) => result.isPending || (Boolean(scopeTeamId) && result.isFetching),
+  );
   return useMemo(() => {
     const siteNames = new Map(sites.map((site) => [site.id, site.name]));
     const teamNames = new Map(teams.map((team) => [team.id, team.name]));
@@ -61,6 +66,7 @@ export function useSourceCatalog(
       teams,
       sites,
       loading,
+      scopeTeamId,
       label: (source) => {
         if (source.type === "site")
           return siteNames.get(source.siteId) ?? source.siteId;
@@ -69,5 +75,5 @@ export function useSourceCatalog(
         return source.siteIds.map((id) => siteNames.get(id) ?? id).join(" + ");
       },
     };
-  }, [loading, sites, teams]);
+  }, [loading, sites, teams, scopeTeamId]);
 }

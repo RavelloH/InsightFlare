@@ -24,6 +24,13 @@ import {
 import { RiAddLine, RiDeleteBinLine, RiLayoutGridLine } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
+import { rangeLabel } from "@/components/dashboard/shell/dashboard-header-controls/range";
+import { useDashboardQuery } from "@/components/dashboard/shell/dashboard-query-provider";
+import {
+  addCalendarDays,
+  zonedParts,
+  zonedTimeToUtcMs,
+} from "@/lib/analytics/time-zone";
 import { CALCULATED_DEFINITION_ID } from "@/lib/custom-dashboards/calc/formula";
 import type {
   Binding,
@@ -31,6 +38,12 @@ import type {
   DataShape,
   DataSource,
   VisualizationType,
+} from "@/lib/custom-dashboards/contract/config";
+import {
+  type BindingRange,
+  bindingRangeSchema,
+  DASHBOARD_RANGE_PRESETS,
+  type DashboardRangePreset,
 } from "@/lib/custom-dashboards/contract/config";
 import {
   dataDefinition,
@@ -112,6 +125,8 @@ interface BindingDraft {
   readonly label: string;
   readonly filterMode: "inherit" | "independent";
   readonly filterDsl: string;
+  readonly scopePreference?: Binding["context"]["scopePreference"];
+  readonly range?: BindingRange;
   /** metric-list rows choose their own metric. */
   readonly definitionId?: string;
   readonly goalId: string;
@@ -181,6 +196,8 @@ function bindingDraft(binding: Binding, definitionId?: string): BindingDraft {
     label: binding.label ?? "",
     filterMode: binding.context.filterMode,
     filterDsl: binding.context.filterDsl,
+    scopePreference: binding.context.scopePreference,
+    range: binding.context.range,
     definitionId,
     goalId: param("goalId"),
     funnelId: param("funnelId"),
@@ -275,7 +292,8 @@ function toBinding(draft: BindingDraft): Binding | null {
     context: {
       filterMode: draft.filterMode,
       filterDsl: draft.filterDsl,
-      scopePreference: "auto",
+      scopePreference: draft.scopePreference ?? "auto",
+      ...(draft.range ? { range: draft.range } : {}),
     },
   };
 }
@@ -457,6 +475,27 @@ function BindingEditor({
     staleTime: 60_000,
   });
   const invalidFilter = !filterValid(binding.filterDsl);
+  const { window } = useDashboardQuery();
+  const dateLabel = (timestamp: number) => {
+    const parts = zonedParts(timestamp, window.timeZone);
+    return [
+      String(parts.year).padStart(4, "0"),
+      String(parts.month).padStart(2, "0"),
+      String(parts.day).padStart(2, "0"),
+    ].join("-");
+  };
+  const dateBound = (value: string, end: boolean) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+    const [year, month, day] = value.split("-").map(Number);
+    const parts = { year: year!, month: month!, day: day! };
+    return zonedTimeToUtcMs(window.timeZone, {
+      ...(end ? addCalendarDays(parts, 1) : parts),
+      hour: 0,
+      minute: 0,
+      second: 0,
+      millisecond: 0,
+    });
+  };
   const selected = sourceFromKey(binding.source);
   return (
     <div className="space-y-2 border border-border p-3">
@@ -595,32 +634,105 @@ function BindingEditor({
         </div>
       ) : null}
       {definition?.realtime ? null : (
-        <div className="grid gap-2 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
+        <div className="space-y-2">
           <OptionSelect
-            label={editor.filterMode}
-            value={binding.filterMode}
+            label={editor.dateRange}
+            value={binding.range?.preset ?? "inherit"}
             options={[
-              { value: "inherit", label: editor.filterInherit },
-              { value: "independent", label: editor.filterIndependent },
+              { value: "inherit", label: editor.dateInherit },
+              ...DASHBOARD_RANGE_PRESETS.map((preset) => ({
+                value: preset,
+                label: rangeLabel(messages, preset),
+              })),
+              { value: "custom", label: rangeLabel(messages, "custom") },
             ]}
-            onChange={(filterMode) =>
-              onChange({
-                filterMode: filterMode as BindingDraft["filterMode"],
-              })
-            }
+            onChange={(preset) => {
+              const range: BindingRange | undefined =
+                preset === "inherit"
+                  ? undefined
+                  : preset === "custom"
+                    ? {
+                        preset: "custom",
+                        from:
+                          dateBound(dateLabel(window.from), false) ??
+                          window.from,
+                        to:
+                          dateBound(dateLabel(window.to - 1), true) ??
+                          window.to,
+                      }
+                    : { preset: preset as DashboardRangePreset };
+              onChange({ range });
+            }}
           />
-          <div className="space-y-1.5">
-            <Label>{editor.filterDsl}</Label>
-            <Input
-              className="font-mono"
-              value={binding.filterDsl}
-              placeholder={editor.filterDslPlaceholder}
-              aria-invalid={invalidFilter}
-              onChange={(event) => onChange({ filterDsl: event.target.value })}
+          {binding.range?.preset === "custom" ? (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label>{editor.dateFrom}</Label>
+                <Input
+                  type="date"
+                  value={dateLabel(binding.range.from)}
+                  onChange={(event) => {
+                    if (binding.range?.preset !== "custom") return;
+                    const from = dateBound(event.target.value, false);
+                    if (from !== null)
+                      onChange({ range: { ...binding.range, from } });
+                  }}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>{editor.dateTo}</Label>
+                <Input
+                  type="date"
+                  value={dateLabel(binding.range.to - 1)}
+                  onChange={(event) => {
+                    if (binding.range?.preset !== "custom") return;
+                    const to = dateBound(event.target.value, true);
+                    if (to !== null)
+                      onChange({ range: { ...binding.range, to } });
+                  }}
+                />
+              </div>
+              <p className="text-xs text-muted-foreground sm:col-span-2">
+                {window.timeZone}
+              </p>
+              {!bindingRangeSchema.safeParse(binding.range).success ? (
+                <p className="text-xs text-destructive sm:col-span-2">
+                  {editor.dateInvalid}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          <div className="grid gap-2 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
+            <OptionSelect
+              label={editor.filterMode}
+              value={binding.filterMode}
+              options={[
+                { value: "inherit", label: editor.filterInherit },
+                { value: "independent", label: editor.filterIndependent },
+              ]}
+              onChange={(filterMode) =>
+                onChange({
+                  filterMode: filterMode as BindingDraft["filterMode"],
+                })
+              }
             />
-            {invalidFilter ? (
-              <p className="text-xs text-destructive">{editor.filterInvalid}</p>
-            ) : null}
+            <div className="space-y-1.5">
+              <Label>{editor.filterDsl}</Label>
+              <Input
+                className="font-mono"
+                value={binding.filterDsl}
+                placeholder={editor.filterDslPlaceholder}
+                aria-invalid={invalidFilter}
+                onChange={(event) =>
+                  onChange({ filterDsl: event.target.value })
+                }
+              />
+              {invalidFilter ? (
+                <p className="text-xs text-destructive">
+                  {editor.filterInvalid}
+                </p>
+              ) : null}
+            </div>
           </div>
         </div>
       )}
@@ -670,7 +782,11 @@ export function CardEditorDialog({
     : (firstSlot?.maxBindings ?? 0);
   const complete =
     cardIssues(built).length === 0 &&
-    !draft.bindings.some((binding) => !filterValid(binding.filterDsl)) &&
+    !draft.bindings.some(
+      (binding) =>
+        !filterValid(binding.filterDsl) ||
+        (binding.range && !bindingRangeSchema.safeParse(binding.range).success),
+    ) &&
     !missingReferences(draft);
   const span = CARD_SIZE_SPANS[draft.size];
   const update = (patch: Partial<CardDraft>) =>
@@ -745,6 +861,9 @@ export function CardEditorDialog({
       };
     });
   const notices = [
+    cardIssues(built).some((issue) => issue.kind === "incompatible-ranges")
+      ? editor.dateAxisMismatch
+      : null,
     draft.bindings.some((binding) => binding.source.startsWith("team:"))
       ? editor.teamNotice
       : null,

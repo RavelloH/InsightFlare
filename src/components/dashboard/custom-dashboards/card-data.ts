@@ -1,12 +1,16 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 
 import { useDashboardQuery } from "@/components/dashboard/shell/dashboard-query-provider";
-import type { Binding } from "@/lib/custom-dashboards/contract/config";
+import {
+  type Binding,
+  bindingRangeSchema,
+} from "@/lib/custom-dashboards/contract/config";
 import type { CategoryDimension } from "@/lib/custom-dashboards/query/category";
 import {
   effectiveBindingFilters,
   type EffectiveFilters,
 } from "@/lib/custom-dashboards/query/effective-filters";
+import { bindingWindow } from "@/lib/custom-dashboards/query/initial-window";
 import {
   fetchSiteCategory,
   fetchSiteOverview,
@@ -20,6 +24,50 @@ import type { FilterDocument } from "@/lib/filter-contract";
 import { useCardReadState } from "./read-transport";
 
 export { CATEGORY_LIMIT } from "@/lib/custom-dashboards/query/site-reads";
+
+/** Shared browser-only budget for card queries. TanStack Query deduplicates
+ * before a query enters this queue. Aborted queued reads never start. */
+export const CARD_READ_CONCURRENCY = 4;
+
+export function createCardReadScheduler(limit = CARD_READ_CONCURRENCY) {
+  let running = 0;
+  const queue: (() => void)[] = [];
+  const drain = () => {
+    while (running < limit && queue.length > 0) queue.shift()?.();
+  };
+  return <T>(signal: AbortSignal, run: () => Promise<T>): Promise<T> => {
+    if (signal.aborted) return Promise.reject(signal.reason);
+    return new Promise<T>((resolve, reject) => {
+      const cancel = () => {
+        const index = queue.indexOf(start);
+        if (index >= 0) queue.splice(index, 1);
+        reject(signal.reason);
+      };
+      const start = () => {
+        signal.removeEventListener("abort", cancel);
+        if (signal.aborted) {
+          reject(signal.reason);
+          return;
+        }
+        running++;
+        void Promise.resolve()
+          .then(() => {
+            signal.throwIfAborted();
+            return run();
+          })
+          .then(resolve, reject)
+          .finally(() => {
+            running--;
+            drain();
+          });
+      };
+      signal.addEventListener("abort", cancel, { once: true });
+      queue.push(start);
+      drain();
+    });
+  };
+}
+export const scheduleCardRead = createCardReadScheduler();
 
 /**
  * Query identity never includes card, binding, layout or styling: every card
@@ -46,7 +94,9 @@ export function siteOverviewQueryOptions(
       filterQueryKey(filters),
     ],
     queryFn: ({ signal }) =>
-      fetchSiteOverview(siteId, window, filters, { signal, transport }),
+      scheduleCardRead(signal, () =>
+        fetchSiteOverview(siteId, window, filters, { signal, transport }),
+      ),
     enabled,
     staleTime: 60_000,
   });
@@ -74,10 +124,12 @@ export function siteCategoryQueryOptions(
       filterQueryKey(filters),
     ],
     queryFn: ({ signal }) =>
-      fetchSiteCategory(siteId, window, filters, dimension, measure, {
-        signal,
-        transport,
-      }),
+      scheduleCardRead(signal, () =>
+        fetchSiteCategory(siteId, window, filters, dimension, measure, {
+          signal,
+          transport,
+        }),
+      ),
     enabled,
     staleTime: 60_000,
   });
@@ -87,7 +139,8 @@ export function siteCategoryQueryOptions(
 export function siteGoalsQueryOptions(siteId: string, enabled: boolean) {
   return queryOptions({
     queryKey: ["custom-dashboard", "site-goals", siteId],
-    queryFn: ({ signal }) => fetchGoals(siteId, { signal }),
+    queryFn: ({ signal }) =>
+      scheduleCardRead(signal, () => fetchGoals(siteId, { signal })),
     enabled: enabled && Boolean(siteId),
     staleTime: 60_000,
   });
@@ -106,10 +159,11 @@ export function useGoalName(
     typeof binding?.sourceParams.goalId === "string"
       ? binding.sourceParams.goalId
       : "";
+  const { ready } = useCardReadState();
   const goals = useQuery(
     siteGoalsQueryOptions(
       siteId,
-      Boolean(goalId) && definitionId.startsWith("goal."),
+      ready && Boolean(goalId) && definitionId.startsWith("goal."),
     ),
   );
   return goals.data?.data.items.find((goal) => goal.id === goalId)?.name;
@@ -133,13 +187,23 @@ export interface BindingQueryContext {
 export function useBindingContext(binding: Binding | undefined) {
   const { window, filters, scopePreference, queryReady } = useDashboardQuery();
   const { ready, transport } = useCardReadState();
-  return (target: Binding | undefined = binding): BindingQueryContext => ({
-    window,
-    queryReady: queryReady && ready,
-    effective: target
-      ? effectiveBindingFilters(filters, scopePreference, target.context)
-      : { ok: false, reason: "invalid-filter" },
-    siteId: target?.source.type === "site" ? target.source.siteId : undefined,
-    transport,
-  });
+  const now = Date.now();
+  return (target: Binding | undefined = binding): BindingQueryContext => {
+    const valid =
+      !target?.context.range ||
+      bindingRangeSchema.safeParse(target.context.range).success;
+    return {
+      window: valid
+        ? bindingWindow(window, target?.context.range, now)
+        : window,
+      queryReady: queryReady && ready && valid,
+      effective: !valid
+        ? { ok: false, reason: "invalid-range" }
+        : target
+          ? effectiveBindingFilters(filters, scopePreference, target.context)
+          : { ok: false, reason: "invalid-filter" },
+      siteId: target?.source.type === "site" ? target.source.siteId : undefined,
+      transport,
+    };
+  };
 }

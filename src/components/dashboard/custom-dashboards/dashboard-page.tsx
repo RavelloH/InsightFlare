@@ -20,6 +20,8 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@insightflare/ui/dropdown-menu";
+import { Input } from "@insightflare/ui/input";
+import { Label } from "@insightflare/ui/label";
 import { PageHeading } from "@insightflare/ui/page-heading";
 import {
   ResponsiveDialog,
@@ -29,6 +31,13 @@ import {
   ResponsiveDialogHeader,
   ResponsiveDialogTitle,
 } from "@insightflare/ui/responsive-dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@insightflare/ui/select";
 import { Spinner } from "@insightflare/ui/spinner";
 import {
   RiAddLine,
@@ -75,8 +84,12 @@ import {
 import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
 import {
   addCard,
+  type CopyResource,
+  dashboardCopySources,
   duplicateCard,
+  freshDashboardCopy,
   moveCard,
+  planDashboardCopy,
   removeCard,
   resetLayoutOverride,
   setCardSize,
@@ -86,9 +99,15 @@ import {
   effectiveLayoutItems,
   isAutomaticLayout,
 } from "@/lib/custom-dashboards/layout/solver";
+import { fetchFunnels } from "@/lib/dashboard/client/data";
 import { replaceUrlWithoutNavigation } from "@/lib/dashboard/client/history";
 import type { DeferredPrivateReads } from "@/lib/dashboard/client/request";
 import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
+import {
+  analyticsFilterRegistry,
+  attachFilterScopePreference,
+  parseFilterDsl,
+} from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
@@ -96,6 +115,7 @@ import { navigateWithTransition } from "@/lib/page-transition";
 import { useRouter, useSearchParams } from "@/lib/router";
 import { cn } from "@/lib/utils";
 
+import { scheduleCardRead, siteGoalsQueryOptions } from "./card-data";
 import { CardEditorDialog } from "./card-editor-dialog";
 import { CardRenderer } from "./card-renderer";
 import { DashboardGrid } from "./dashboard-grid";
@@ -270,6 +290,68 @@ function EditableCard({
   );
 }
 
+function CopyResourceSelect({
+  resource,
+  messages,
+  onChange,
+}: {
+  resource: CopyResource;
+  messages: AppMessages;
+  onChange: (value: string) => void;
+}) {
+  const copy = messages.customDashboards;
+  const siteId = resource.siteId ?? "";
+  const goals = useQuery(
+    siteGoalsQueryOptions(siteId, resource.kind === "goal" && Boolean(siteId)),
+  );
+  const funnels = useQuery({
+    queryKey: ["custom-dashboard", "editor-funnels", siteId],
+    queryFn: ({ signal }) =>
+      scheduleCardRead(signal, () => fetchFunnels(siteId, { signal })),
+    enabled: resource.kind === "funnel" && Boolean(siteId),
+    staleTime: 60_000,
+  });
+  const options =
+    resource.kind === "goal"
+      ? (goals.data?.data.items ?? [])
+      : (funnels.data?.data.items ?? []);
+  return (
+    <div className="space-y-1.5">
+      <Label>
+        {resource.cardTitle ||
+          (resource.kind === "goal" ? copy.editor.goal : copy.editor.funnel)}
+      </Label>
+      {siteId ? (
+        <Select
+          value={resource.selectedId || undefined}
+          onValueChange={onChange}
+        >
+          <SelectTrigger className="w-full">
+            <SelectValue
+              placeholder={
+                resource.kind === "goal"
+                  ? copy.editor.goalPlaceholder
+                  : copy.editor.funnelPlaceholder
+              }
+            />
+          </SelectTrigger>
+          <SelectContent>
+            {options.map((item) => (
+              <SelectItem key={item.id} value={item.id}>
+                {item.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      ) : (
+        <p className="text-xs text-destructive">
+          {copy.copyDialog.incompatibleResource}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function DashboardBody({
   dashboard,
   userId,
@@ -306,6 +388,37 @@ function DashboardBody({
   // A dialog opened while the menu is still closing loses focus to the
   // menu and closes at once; open it only after the menu has closed.
   const settingsAfterMenu = useRef(false);
+  const duplicateAfterMenu = useRef(false);
+  const [duplicateOpen, setDuplicateOpen] = useState(false);
+  const [copyName, setCopyName] = useState("");
+  const [sourceReplacements, setSourceReplacements] = useState<
+    Record<string, string>
+  >({});
+  const [resourceReplacements, setResourceReplacements] = useState<
+    Record<string, string>
+  >({});
+  const copySources = useMemo(
+    () => dashboardCopySources(dashboard.config),
+    [dashboard.config],
+  );
+  const copyPlan = useMemo(
+    () =>
+      planDashboardCopy(
+        dashboard.config,
+        sourceReplacements,
+        resourceReplacements,
+      ),
+    [dashboard.config, sourceReplacements, resourceReplacements],
+  );
+  const allCopySourcesReadable = copySources.every(({ key, source }) =>
+    source.type === "site"
+      ? catalog.sites.some(
+          (site) => site.id === (sourceReplacements[key] ?? source.siteId),
+        )
+      : catalog.teams.some(
+          (team) => team.id === (sourceReplacements[key] ?? source.teamId),
+        ),
+  );
   const [settings, setSettings] = useState<DashboardSettingsForm>({
     name: dashboard.name,
     description: dashboard.description,
@@ -329,7 +442,8 @@ function DashboardBody({
   // kept and never written back to the shared config.
   const defaultRange = dashboard.config.defaults.range.preset;
   const currentRange = useDashboardQuery().range;
-  const { setRange } = useDashboardQueryControls();
+  const { setRange, setUiFilters, setScopePreference } =
+    useDashboardQueryControls();
   // Cards wait for the default range so they never load the previous
   // selection first and then reload.
   const [rangeApplied, setRangeApplied] = useState(() =>
@@ -339,6 +453,24 @@ function DashboardBody({
     if (!appliedDefaultRanges.has(dashboard.id)) {
       appliedDefaultRanges.add(dashboard.id);
       if (currentRange !== defaultRange) setRange(defaultRange);
+      // A deep link's explicit analysis selection takes precedence over saved defaults.
+      if ([...searchParams.keys()].every((key) => key === "edit")) {
+        const { filterDsl, scopePreference } = dashboard.config.defaults;
+        if (filterDsl.trim()) {
+          try {
+            const filters = parseFilterDsl(filterDsl, analyticsFilterRegistry, {
+              audience: "private-dashboard",
+            });
+            setUiFilters(
+              attachFilterScopePreference(filters, scopePreference),
+              filterDsl,
+            );
+            setScopePreference(scopePreference);
+          } catch {
+            // Invalid historical configs must remain editable.
+          }
+        }
+      }
     }
     setRangeApplied(true);
     // Only on the first view of this dashboard in the session.
@@ -419,15 +551,14 @@ function DashboardBody({
     mutationFn: () =>
       createDashboard({
         teamId: dashboard.teamId,
-        name: formatI18nTemplate(copy.copySuffix, {
-          name: dashboard.name,
-        }).slice(0, 120),
+        name: copyName.trim(),
         description: dashboard.description,
         icon: dashboard.icon,
         visibility: "private",
-        config: dashboard.config,
+        config: freshDashboardCopy(copyPlan.config),
       }),
     onSuccess: ({ dashboard: next }) => {
+      setDuplicateOpen(false);
       store(next);
       toast.success(copy.toasts.duplicated);
       navigateWithTransition(router, links.dashboard(next.id));
@@ -466,6 +597,19 @@ function DashboardBody({
         <DropdownMenuContent
           align="end"
           onCloseAutoFocus={(event) => {
+            if (duplicateAfterMenu.current) {
+              duplicateAfterMenu.current = false;
+              event.preventDefault();
+              setCopyName(
+                formatI18nTemplate(copy.copySuffix, {
+                  name: dashboard.name,
+                }).slice(0, 120),
+              );
+              setSourceReplacements({});
+              setResourceReplacements({});
+              setDuplicateOpen(true);
+              return;
+            }
             if (!settingsAfterMenu.current) return;
             settingsAfterMenu.current = false;
             event.preventDefault();
@@ -512,7 +656,9 @@ function DashboardBody({
           ) : null}
           <DropdownMenuItem
             disabled={duplicate.isPending}
-            onSelect={() => duplicate.mutate()}
+            onSelect={() => {
+              duplicateAfterMenu.current = true;
+            }}
           >
             <RiFileCopyLine />
             {copy.actions.duplicate}
@@ -753,6 +899,111 @@ function DashboardBody({
         </ResponsiveDialogContent>
       </ResponsiveDialog>
 
+      <ResponsiveDialog open={duplicateOpen} onOpenChange={setDuplicateOpen}>
+        <ResponsiveDialogContent desktopClassName="max-w-lg">
+          <ResponsiveDialogHeader>
+            <ResponsiveDialogTitle icon={RiFileCopyLine}>
+              {copy.actions.duplicate}
+            </ResponsiveDialogTitle>
+          </ResponsiveDialogHeader>
+          <ResponsiveDialogBody>
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <Label>{copy.settings.name}</Label>
+                <Input
+                  value={copyName}
+                  maxLength={120}
+                  onChange={(event) => setCopyName(event.target.value)}
+                />
+              </div>
+              {copySources.length ? (
+                <p className="text-xs text-muted-foreground">
+                  {copy.copyDialog.description}
+                </p>
+              ) : null}
+              {copySources.map(({ key, source, uses }) => {
+                const original =
+                  source.type === "site" ? source.siteId : source.teamId;
+                const options =
+                  source.type === "site" ? catalog.sites : catalog.teams;
+                const selected = sourceReplacements[key] ?? original;
+                return (
+                  <div className="space-y-1.5" key={key}>
+                    <Label>
+                      {catalog.label(source)} 路 {uses}
+                    </Label>
+                    <Select
+                      value={
+                        options.some((item) => item.id === selected)
+                          ? selected
+                          : undefined
+                      }
+                      onValueChange={(id) =>
+                        setSourceReplacements((previous) => ({
+                          ...previous,
+                          [key]: id,
+                        }))
+                      }
+                    >
+                      <SelectTrigger className="w-full">
+                        <SelectValue placeholder={copy.editor.source} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {options.map((item) => (
+                          <SelectItem key={item.id} value={item.id}>
+                            {item.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                );
+              })}
+              {copyPlan.invalidSource ? (
+                <p className="text-xs text-destructive">
+                  {copy.copyDialog.invalidSource}
+                </p>
+              ) : null}
+              {copyPlan.resources.length ? (
+                <p className="text-xs text-muted-foreground">
+                  {copy.copyDialog.resources}
+                </p>
+              ) : null}
+              {copyPlan.resources.map((resource) => (
+                <CopyResourceSelect
+                  key={resource.key}
+                  resource={resource}
+                  messages={messages}
+                  onChange={(value) =>
+                    setResourceReplacements((previous) => ({
+                      ...previous,
+                      [resource.key]: value,
+                    }))
+                  }
+                />
+              ))}
+            </div>
+          </ResponsiveDialogBody>
+          <ResponsiveDialogFooter>
+            <Button variant="outline" onClick={() => setDuplicateOpen(false)}>
+              {copy.actions.cancel}
+            </Button>
+            <Button
+              disabled={
+                duplicate.isPending ||
+                catalog.loading ||
+                !allCopySourcesReadable ||
+                !copyPlan.complete ||
+                !copyName.trim()
+              }
+              onClick={() => duplicate.mutate()}
+            >
+              {copy.actions.duplicate}
+            </Button>
+          </ResponsiveDialogFooter>
+        </ResponsiveDialogContent>
+      </ResponsiveDialog>
+
       <ResponsiveDialog open={settingsOpen} onOpenChange={setSettingsOpen}>
         <ResponsiveDialogContent desktopClassName="max-w-md">
           <ResponsiveDialogHeader>
@@ -862,7 +1113,7 @@ export function CustomDashboardPage({
     () => (teamId ? teams.filter((team) => team.id === teamId) : teams),
     [teamId, teams],
   );
-  const catalog = useSourceCatalog(userId, catalogTeams);
+  const catalog = useSourceCatalog(userId, catalogTeams, teamId ?? null);
   const state = query.data
     ? "ready"
     : query.isError

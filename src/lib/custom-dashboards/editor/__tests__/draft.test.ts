@@ -6,8 +6,11 @@ import {
 } from "@/lib/custom-dashboards/contract/config";
 import {
   addCard,
+  dashboardCopySources,
   duplicateCard,
+  freshDashboardCopy,
   moveCard,
+  planDashboardCopy,
   removeCard,
   resetLayoutOverride,
   setCardSize,
@@ -59,6 +62,82 @@ const order = (config: ReturnType<typeof base>, columns: 2 | 4 | 6) =>
   effectiveLayoutItems(config.layout, columns).map(
     (item) => `${item.cardId}:${item.size}`,
   );
+
+describe("dashboard copy mapping", () => {
+  it("maps site sets and fixed operands, requires new goal ids, and rewrites layout identities", () => {
+    let original = setCardSize(base(), "b", "fat", 2);
+    original = moveCard(original, "c", 0, 2);
+    const a = original.cards[0]!.slots.value!;
+    a.type = {
+      definitionId: "goal.converted",
+      shape: "scalar",
+      semanticParams: {},
+    };
+    a.bindings[0]!.sourceParams.goalId = "old-goal";
+    const b = original.cards[1]!.slots.value!;
+    b.bindings[0]!.source = { type: "sites", siteIds: ["s", "other"] };
+    const c = original.cards[2]!.slots.value!;
+    c.type = {
+      definitionId: "calculated",
+      shape: "scalar",
+      semanticParams: {
+        formula: "A",
+        operands: {
+          A: {
+            definitionId: "traffic.views",
+            source: { type: "site", siteId: "fixed" },
+          },
+        },
+      },
+    };
+    expect(
+      dashboardCopySources(original).map((item) => [item.key, item.uses]),
+    ).toEqual([
+      ["site:s", 3],
+      ["site:other", 1],
+      ["site:fixed", 1],
+    ]);
+    const mappings = {
+      "site:s": "new",
+      "site:other": "second",
+      "site:fixed": "new-fixed",
+    };
+    const draft = planDashboardCopy(original, mappings, {});
+    expect(draft.complete).toBe(false);
+    expect(draft.resources).toHaveLength(1);
+    expect(draft.resources[0]).toMatchObject({
+      kind: "goal",
+      siteId: "new",
+      previousId: "old-goal",
+    });
+    const planned = planDashboardCopy(original, mappings, {
+      [draft.resources[0]!.key]: "new-goal",
+    });
+    expect(planned.complete).toBe(true);
+    expect(
+      planned.config.cards[0]!.slots.value!.bindings[0]!.sourceParams.goalId,
+    ).toBe("new-goal");
+    expect(planned.config.cards[1]!.slots.value!.bindings[0]!.source).toEqual({
+      type: "sites",
+      siteIds: ["new", "second"],
+    });
+    expect(JSON.stringify(planned.config.cards[2])).toContain("new-fixed");
+    expect(a.bindings[0]!.sourceParams.goalId).toBe("old-goal");
+    const copied = freshDashboardCopy(planned.config);
+    expect(dashboardConfigSchema.safeParse(copied).success).toBe(true);
+    expect(copied.cards.map((card) => card.id)).not.toEqual(
+      original.cards.map((card) => card.id),
+    );
+    expect(
+      effectiveLayoutItems(copied.layout, 2).map((item) => item.size),
+    ).toEqual(
+      effectiveLayoutItems(original.layout, 2).map((item) => item.size),
+    );
+    expect(
+      planDashboardCopy(original, { "site:s": "other" }, {}).invalidSource,
+    ).toBe(true);
+  });
+});
 
 describe("dashboard draft edits", () => {
   it("adds cards with the visualization's default size and stays valid", () => {

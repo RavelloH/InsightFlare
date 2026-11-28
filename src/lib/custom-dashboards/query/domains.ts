@@ -252,8 +252,8 @@ export function teamTrafficSupported(definitionId: string): boolean {
 
 /**
  * Several sites' overview responses as one: counts are summed (each site's
- * own distinct counts, like team totals), average duration is weighted by
- * views, and the per-bucket detail is summed by timestamp. Returns null
+ * own distinct counts, like team totals), average duration is derived from
+ * total duration and sessions, and the per-bucket detail is summed by timestamp. Returns null
  * unless every site answered, so a partial set never looks complete.
  */
 export function mergeOverviews(
@@ -285,11 +285,9 @@ export function mergeOverviews(
         0,
       ),
       avgDurationMs:
-        views > 0
-          ? list.reduce(
-              (total, item) => total + item.avgDurationMs * item.views,
-              0,
-            ) / views
+        sessions > 0
+          ? list.reduce((total, item) => total + item.totalDurationMs, 0) /
+            sessions
           : 0,
       bounceRate: sessions > 0 ? bounces / sessions : 0,
     };

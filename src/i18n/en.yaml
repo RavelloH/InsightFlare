@@ -3731,6 +3731,8 @@ customDashboards:
     retention.cohorts: "Retention"
     calculated: "Calculated metric"
   other: "Other"
+  returnedCategoryShare: "Share of returned category counts; categories may overlap"
+  fullCategoryOther: "Other / unclassified"
   dimensions:
     site: "Site"
     page.path: "Page path"
@@ -3836,8 +3838,14 @@ customDashboards:
     granularityDay: "Daily"
     granularityWeek: "Weekly"
     wholeTeam: "Whole team (accessible sites)"
-    teamNotice: "Team data sums each site's own counts, so a visitor of several sites is counted more than once. Team sources don't support filters."
-    realtimeNotice: "Realtime data ignores the date range and filters."
+    teamNotice: "Team data sums each site's own counts, so a visitor of several sites is counted more than once."
+    realtimeNotice: "Realtime data ignores the date range and requires no effective filter."
+    dateRange: "Date range"
+    dateInherit: "Inherit dashboard range"
+    dateFrom: "Start date"
+    dateTo: "End date (inclusive)"
+    dateInvalid: "Choose a valid date range of at most 366 days."
+    dateAxisMismatch: "Series in one slot must use the same date range."
     heatmapNotice: "Hourly data in the selected range, summed by weekday × hour."
     addTitle: "Add card"
     editTitle: "Edit card"
@@ -3937,6 +3945,11 @@ customDashboards:
     incomplete: "Some cards aren't fully configured."
   unsavedChanges: "You have unsaved changes. Leave anyway?"
   copySuffix: "{name} (copy)"
+  copyDialog:
+    description: "Replace data sources for all matching bindings. The original dashboard stays unchanged."
+    invalidSource: "A site set cannot contain duplicate sites."
+    resources: "Select the corresponding goals and funnels in the new source."
+    incompatibleResource: "This resource requires a single compatible site."
 search:
   title: Search
   description: Search analytics pages, metrics, sites and data.

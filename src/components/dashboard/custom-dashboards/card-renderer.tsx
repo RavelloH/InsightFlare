@@ -1,4 +1,8 @@
-import type { DashboardCard } from "@/lib/custom-dashboards/contract/config";
+import { calculatedParamsSchema } from "@/lib/custom-dashboards/calc/formula";
+import type {
+  DashboardCard,
+  DataSource,
+} from "@/lib/custom-dashboards/contract/config";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -46,9 +50,60 @@ function TextCard({ card, messages }: CardRenderProps) {
   );
 }
 
+/** Gate team cards before mounting any data hooks, including fixed formula operands.
+ * The private query API still authorizes each individual read as the viewer.
+ */
+export function cardSourcesInScope(
+  card: DashboardCard,
+  catalog: SourceCatalog,
+): boolean {
+  if (!catalog.scopeTeamId) return true;
+  const allowedSites = new Set(
+    catalog.sites
+      .filter((site) => site.teamId === catalog.scopeTeamId)
+      .map((site) => site.id),
+  );
+  const allowed = (source: DataSource) =>
+    source.type === "team"
+      ? source.teamId === catalog.scopeTeamId
+      : source.type === "site"
+        ? allowedSites.has(source.siteId)
+        : source.siteIds.every((id) => allowedSites.has(id));
+  for (const slot of Object.values(card.slots)) {
+    if (slot.bindings.some((binding) => !allowed(binding.source))) return false;
+    if (slot.type?.definitionId === "calculated") {
+      const params = calculatedParamsSchema.safeParse(slot.type.semanticParams);
+      if (
+        params.success &&
+        Object.values(params.data.operands).some(
+          (operand) =>
+            operand && operand.source !== "inherit" && !allowed(operand.source),
+        )
+      )
+        return false;
+    }
+  }
+  return true;
+}
+
 /** Picks the renderer for a card; unknown types show "unsupported". */
 export function CardRenderer(props: CardRenderProps) {
   const { card, messages, catalog } = props;
+  if (
+    catalog.scopeTeamId &&
+    card.visualization.type !== "text" &&
+    (catalog.loading || !cardSourcesInScope(card, catalog))
+  ) {
+    return (
+      <CardShell
+        title={card.title}
+        status={catalog.loading ? "loading" : "unavailable"}
+        messages={messages}
+      >
+        {null}
+      </CardShell>
+    );
+  }
   switch (card.visualization.type) {
     case "metric":
       return <MetricCard {...props} />;

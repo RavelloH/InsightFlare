@@ -75,8 +75,27 @@ export function dimensionsFor(
   const all = Object.keys(CATEGORY_DIMENSIONS) as CategoryDimension[];
   if (definitionId === "event.count") return ["event.name"];
   return categoryMeasure(definitionId)
-    ? all.filter((dimension) => dimension !== "event.name")
+    ? all.filter(
+        (dimension) =>
+          dimension !== "event.name" &&
+          (definitionId !== "traffic.sessions" ||
+            (dimension !== "source.domain" && dimension !== "source.link")),
+      )
     : [];
+}
+
+/** These dimensions group each filtered visit once in the ordinary dimension reader. */
+export function supportsFullViewDistribution(
+  dimension: CategoryDimension,
+): boolean {
+  return (
+    dimension.startsWith("client.") ||
+    dimension.startsWith("geo.") ||
+    dimension === "page.path" ||
+    dimension === "page.title" ||
+    dimension === "page.hostname" ||
+    dimension === "source.channel"
+  );
 }
 
 export function categoryMeasure(
@@ -93,10 +112,53 @@ export interface CategoryItem {
 }
 
 export interface CategorySeries {
-  readonly dimension: CategoryDimension;
+  readonly dimension: CategoryDimension | "site";
   readonly items: readonly CategoryItem[];
   /** Whether more rows exist beyond the requested top-N. */
   readonly truncated: boolean;
+  /** Count of all filtered visits before the page/empty-category cutoff. */
+  readonly totalViews?: number;
+}
+
+/**
+ * Category counts can overlap (especially distinct visitors/sessions).
+ * A truncated page never supplies a whole-population denominator.
+ * Only a complete member-site breakdown is a known partition of the
+ * dashboard's sum-of-site-counts measure.
+ */
+export function categoryShareBasis(
+  series: CategorySeries | null,
+): "site-total" | "all-views" | "returned-counts" {
+  if (series?.dimension === "site" && !series.truncated) return "site-total";
+  if (series?.totalViews !== undefined) return "all-views";
+  return "returned-counts";
+}
+
+/** One shared projection for all percentage renderers. Missing categories
+ * contribute to Other only if the server returned a proven denominator. */
+export function categorySlices(
+  series: CategorySeries | null,
+  maxNamed: number,
+  otherLabel: string,
+) {
+  const items = series?.items ?? [];
+  const returned = items.reduce((sum, item) => sum + item.value, 0);
+  const total = series?.totalViews ?? returned;
+  if (!Number.isFinite(total) || total <= 0 || total < returned) return [];
+  const head = items.slice(0, maxNamed);
+  const rest = Math.max(
+    0,
+    total - head.reduce((sum, item) => sum + item.value, 0),
+  );
+  let otherKey = "__other";
+  const keys = new Set(items.map((item) => item.key));
+  while (keys.has(otherKey)) otherKey += "_";
+  return [
+    ...head.map((item) => ({ ...item, synthetic: false })),
+    ...(rest > 0
+      ? [{ key: otherKey, label: otherLabel, value: rest, synthetic: true }]
+      : []),
+  ].map((item) => ({ ...item, share: item.value / total }));
 }
 
 export function projectCategory(
@@ -104,16 +166,27 @@ export function projectCategory(
   definitionId: string,
   rows: readonly OverviewTableRow[],
   hasMore: boolean,
+  totalViews?: number,
 ): CategorySeries | null {
   const measure = categoryMeasure(definitionId);
   if (!measure) return null;
+  const items = rows.map((row) => ({
+    key: row.key ?? row.value ?? row.label,
+    label: row.label,
+    value: row[measure],
+  }));
+  const sum = items.reduce((total, item) => total + item.value, 0);
   return {
     dimension,
-    items: rows.map((row) => ({
-      key: row.key ?? row.value ?? row.label,
-      label: row.label,
-      value: row[measure],
-    })),
+    items,
     truncated: hasMore,
+    ...(definitionId === "traffic.views" &&
+    supportsFullViewDistribution(dimension) &&
+    totalViews !== undefined &&
+    Number.isSafeInteger(totalViews) &&
+    totalViews >= sum &&
+    items.every((item) => Number.isSafeInteger(item.value) && item.value >= 0)
+      ? { totalViews }
+      : {}),
   };
 }

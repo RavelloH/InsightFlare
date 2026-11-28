@@ -1,4 +1,7 @@
-import type { DashboardRangePreset } from "@/lib/custom-dashboards/contract/config";
+import type {
+  BindingRange,
+  DashboardRangePreset,
+} from "@/lib/custom-dashboards/contract/config";
 import {
   readDashboardQueryPreferences,
   resolveDashboardInitialWindow,
@@ -7,6 +10,23 @@ import {
   resolveTimeWindow,
   type TimeWindow,
 } from "@/lib/dashboard/query-state";
+
+/** A fixed range keeps its bounds; a preset rolls independently of the global range.
+ * Inherit the reporting zone and prefer the global interval when legal. */
+export function bindingWindow(
+  global: TimeWindow,
+  range?: BindingRange,
+  now = Date.now(),
+): TimeWindow {
+  if (!range) return global;
+  return resolveTimeWindow(range.preset, now, {
+    timeZone: global.timeZone,
+    interval: global.interval,
+    ...(range.preset === "custom"
+      ? { customRange: { from: range.from, to: range.to } }
+      : {}),
+  });
+}
 
 /**
  * The window a full page load settles on: a dashboard applies its default

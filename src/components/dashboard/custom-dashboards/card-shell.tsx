@@ -23,11 +23,13 @@ export function CardShell({
   status,
   messages,
   children,
+  note,
 }: {
   readonly title: string;
   readonly status: CardStatus;
   readonly messages: AppMessages;
   readonly children: ReactNode;
+  readonly note?: string;
 }) {
   const copy = messages.customDashboards.card;
   const notice =
@@ -52,10 +54,21 @@ export function CardShell({
       aria-busy={status === "loading"}
     >
       <header className="flex min-h-0 shrink-0 items-center gap-2 px-3 pt-2.5 pb-1.5">
-        <h3 className="min-w-0 truncate text-xs font-medium text-muted-foreground">
+        <h3
+          title={title}
+          className="min-w-0 truncate text-xs font-medium text-muted-foreground"
+        >
           {title}
         </h3>
       </header>
+      {note ? (
+        <p
+          title={note}
+          className="shrink-0 truncate px-3 pb-1 text-[10px] text-muted-foreground"
+        >
+          {note}
+        </p>
+      ) : null}
       <div className="relative min-h-0 flex-1">
         {children}
         {notice ? (

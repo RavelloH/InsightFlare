@@ -9,6 +9,7 @@ import {
   createSsrPrivateReadTransport,
   resolveSsrPrivateSite,
 } from "@/lib/dashboard/server/query";
+import { assertSitesBelongToTeam } from "@/lib/edge/auth/member-site-access";
 import type { Env } from "@/lib/edge/types";
 
 /** Paths the dashboard's first screen may stream; see the read planner. */
@@ -44,6 +45,7 @@ const SSR_PATHS: ReadonlySet<string> = new Set([
 export async function startDashboardReads(
   config: DashboardConfig,
   runtime: { readonly request: Request; readonly env: Env },
+  teamId: string | null = null,
 ): Promise<DeferredPrivateReads> {
   const profile = await getDashboardProfile();
   const window = dashboardInitialWindow(
@@ -56,7 +58,11 @@ export async function startDashboardReads(
   const readable = new Set<string>();
   await Promise.all(
     [...plan.siteIds].map(async (siteId) => {
-      if (await resolveSsrPrivateSite(runtime.request, runtime.env, siteId))
+      if (
+        (await resolveSsrPrivateSite(runtime.request, runtime.env, siteId)) &&
+        (!teamId ||
+          (await assertSitesBelongToTeam(runtime.env, teamId, [siteId])))
+      )
         readable.add(siteId);
     }),
   );

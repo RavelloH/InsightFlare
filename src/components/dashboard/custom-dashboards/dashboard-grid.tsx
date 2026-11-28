@@ -20,7 +20,78 @@ import {
   solveLayout,
 } from "@/lib/custom-dashboards/layout/solver";
 
+import { CardReadVisibilityProvider } from "./read-transport";
+
 const GAP_PX = 12;
+const PREFETCH_MARGIN = "240px 0px";
+
+/** A single observer per grid, not per card. Visited cards stay mounted so
+ * scrolling does not recreate charts; distant cards stop active reads. */
+function useGridReadVisibility() {
+  const [near, setNear] = useState<ReadonlySet<string> | null>(null);
+  const [foreground, setForeground] = useState(true);
+  const observer = useRef<IntersectionObserver | null>(null);
+  const elements = useRef(new Map<string, HTMLDivElement>());
+  const refs = useRef(new Map<string, (node: HTMLDivElement | null) => void>());
+  useEffect(() => {
+    const syncVisibility = () => setForeground(!document.hidden);
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+    if (typeof IntersectionObserver !== "undefined") {
+      observer.current = new IntersectionObserver(
+        (entries) => {
+          setNear((previous) => {
+            const next = new Set(previous ?? []);
+            let changed = previous === null;
+            for (const entry of entries) {
+              const id = (entry.target as HTMLElement).dataset.cardId;
+              if (!id || elements.current.get(id) !== entry.target) continue;
+              if (entry.isIntersecting && !next.has(id)) {
+                next.add(id);
+                changed = true;
+              } else if (!entry.isIntersecting && next.delete(id)) {
+                changed = true;
+              }
+            }
+            return changed ? next : previous;
+          });
+        },
+        { rootMargin: PREFETCH_MARGIN },
+      );
+      for (const node of elements.current.values())
+        observer.current.observe(node);
+    }
+    return () => {
+      document.removeEventListener("visibilitychange", syncVisibility);
+      observer.current?.disconnect();
+      observer.current = null;
+    };
+  }, []);
+  const refFor = (id: string) => {
+    let callback = refs.current.get(id);
+    if (!callback) {
+      callback = (node) => {
+        const previous = elements.current.get(id);
+        if (previous) observer.current?.unobserve(previous);
+        if (node) {
+          elements.current.set(id, node);
+          observer.current?.observe(node);
+        } else {
+          elements.current.delete(id);
+        }
+      };
+      refs.current.set(id, callback);
+    }
+    return callback;
+  };
+  // React StrictMode can detach and reattach a ref in one commit.
+  // Prune only after the commit, and never replace a still-mounted callback.
+  useEffect(() => {
+    for (const id of refs.current.keys())
+      if (!elements.current.has(id)) refs.current.delete(id);
+  });
+  return { near, foreground, refFor };
+}
 
 /**
  * Square-cell dashboard grid. The column count follows the grid's own width;
@@ -37,6 +108,7 @@ export function DashboardGrid({
   readonly onColumnsChange?: (columns: LayoutColumnCount) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const { near, foreground, refFor } = useGridReadVisibility();
   const [columns, setColumns] =
     useState<LayoutColumnCount>(BASE_LAYOUT_COLUMNS);
 
@@ -85,6 +157,7 @@ export function DashboardGrid({
         {solved.placements.map((placement) => (
           <div
             key={placement.cardId}
+            ref={refFor(placement.cardId)}
             className="min-h-0 min-w-0"
             style={{
               gridColumn: `${placement.x + 1} / span ${placement.columns}`,
@@ -93,7 +166,17 @@ export function DashboardGrid({
             data-card-id={placement.cardId}
             data-card-size={placement.size}
           >
-            {renderCard(placement)}
+            <CardReadVisibilityProvider
+              active={
+                foreground &&
+                (near
+                  ? near.has(placement.cardId)
+                  : placement.y < 2 ||
+                    typeof IntersectionObserver === "undefined")
+              }
+            >
+              {renderCard(placement)}
+            </CardReadVisibilityProvider>
           </div>
         ))}
       </div>

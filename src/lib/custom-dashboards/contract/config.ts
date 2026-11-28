@@ -92,11 +92,36 @@ export const dataSourceSchema = z.discriminatedUnion("type", [
   z
     .object({
       type: z.literal("sites"),
-      siteIds: z.array(resourceId).min(2).max(DASHBOARD_LIMITS.sitesPerSource),
+      siteIds: z
+        .array(resourceId)
+        .min(2)
+        .max(DASHBOARD_LIMITS.sitesPerSource)
+        .refine(
+          (ids) => new Set(ids).size === ids.length,
+          "duplicate site ids",
+        ),
     })
     .strict(),
 ]);
 export type DataSource = z.infer<typeof dataSourceSchema>;
+
+/** Omitted range inherits the dashboard. Custom bounds use epoch milliseconds. */
+export const bindingRangeSchema = z.union([
+  z.object({ preset: z.enum(DASHBOARD_RANGE_PRESETS) }).strict(),
+  z
+    .object({
+      preset: z.literal("custom"),
+      from: z.number().int().nonnegative().max(8.64e15),
+      to: z.number().int().positive().max(8.64e15),
+    })
+    .strict()
+    .refine(
+      (range) =>
+        range.from < range.to && range.to - range.from <= 366 * 86400000,
+      "invalid fixed range",
+    ),
+]);
+export type BindingRange = z.infer<typeof bindingRangeSchema>;
 
 export const bindingContextSchema = z
   .object({
@@ -105,6 +130,7 @@ export const bindingContextSchema = z
     /** Exact user-authored DSL; empty means no binding-level condition. */
     filterDsl: filterDsl.default(""),
     scopePreference: scopePreference.default("auto"),
+    range: bindingRangeSchema.optional(),
   })
   .strict();
 export type BindingContext = z.infer<typeof bindingContextSchema>;

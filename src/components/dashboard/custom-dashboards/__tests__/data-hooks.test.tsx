@@ -1,4 +1,4 @@
-import { act, createElement } from "react";
+import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -60,9 +60,10 @@ vi.mock("@/lib/dashboard/team-dashboard-query", () => ({
   teamDashboardQueryOptions: (input: {
     teamId: string;
     enabled?: boolean;
+    filters?: unknown;
   }) => ({
-    queryKey: ["team", input.teamId],
-    queryFn: () => mocks.fetchTeamDashboard(input.teamId),
+    queryKey: ["team", input.teamId, input.filters],
+    queryFn: () => mocks.fetchTeamDashboard(input.teamId, input.filters),
     enabled: input.enabled,
   }),
 }));
@@ -83,20 +84,55 @@ import {
   useCalculatedSeries,
 } from "@/components/dashboard/custom-dashboards/calc-data";
 import {
+  createCardReadScheduler,
   siteCategoryQueryOptions,
   useGoalName,
   withGoalName,
 } from "@/components/dashboard/custom-dashboards/card-data";
+import { DashboardGrid } from "@/components/dashboard/custom-dashboards/dashboard-grid";
 import { useCategoryFilterAction } from "@/components/dashboard/custom-dashboards/filter-action";
 import {
   definitionLabel,
   formatDefinitionValue,
 } from "@/components/dashboard/custom-dashboards/format";
+import { useCardReadState } from "@/components/dashboard/custom-dashboards/read-transport";
 import {
   type ScalarResult,
   useScalarSeries,
 } from "@/components/dashboard/custom-dashboards/scalar-data";
 import { useSourceCatalog } from "@/components/dashboard/custom-dashboards/source-catalog";
+
+describe("card read scheduler", () => {
+  it("bounds active requests and skips cancelled queued work", async () => {
+    const schedule = createCardReadScheduler(2);
+    const controller = new AbortController();
+    const cancelled = new AbortController();
+    const started: number[] = [];
+    const releases = new Map<number, () => void>();
+    const read = (id: number) => () =>
+      new Promise<number>((resolve) => {
+        started.push(id);
+        releases.set(id, () => resolve(id));
+      });
+    const first = schedule(controller.signal, read(1));
+    const second = schedule(controller.signal, read(2));
+    const third = schedule(cancelled.signal, read(3));
+    const fourth = schedule(controller.signal, read(4));
+    const rejected = expect(third).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    cancelled.abort();
+    await rejected;
+    await Promise.resolve();
+    expect(started).toEqual([1, 2]);
+    releases.get(1)?.();
+    expect(await first).toBe(1);
+    await vi.waitFor(() => expect(started).toEqual([1, 2, 4]));
+    releases.get(2)?.();
+    releases.get(4)?.();
+    expect(await Promise.all([second, fourth])).toEqual([2, 4]);
+  });
+});
 
 const roots: Root[] = [];
 
@@ -176,6 +212,106 @@ beforeEach(() => {
 });
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount());
+});
+
+describe("dashboard grid read visibility", () => {
+  it("prioritizes the first rows, activates nearby cards and pauses background reads without remounting", () => {
+    let notify: IntersectionObserverCallback | undefined;
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    const oldHidden = Object.getOwnPropertyDescriptor(document, "hidden");
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback: IntersectionObserverCallback) {
+          notify = callback;
+        }
+        observe = observe;
+        unobserve = vi.fn();
+        disconnect = disconnect;
+      },
+    );
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe = vi.fn();
+        disconnect = vi.fn();
+      },
+    );
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: false,
+    });
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    let mounted = 0;
+    function Card() {
+      const { ready } = useCardReadState();
+      // Keep a stable instance marker across visibility transitions.
+      const [instance] = useState(() => ++mounted);
+      return createElement("span", {
+        "data-ready": String(ready),
+        "data-instance": String(instance),
+      });
+    }
+    try {
+      act(() =>
+        root.render(
+          createElement(DashboardGrid, {
+            layout: {
+              baseColumns: 6,
+              overrides: {},
+              items: Array.from({ length: 13 }, (_, i) => ({
+                cardId: "c" + i,
+                size: "cube" as const,
+              })),
+            },
+            renderCard: () => createElement(Card),
+          }),
+        ),
+      );
+      const tile = (i: number) =>
+        host.querySelector('[data-card-id="c' + i + '"]')!;
+      const ready = (i: number) =>
+        tile(i).firstElementChild?.getAttribute("data-ready");
+      expect(observe).toHaveBeenCalledTimes(13);
+      expect(ready(0)).toBe("true");
+      expect(ready(12)).toBe("false");
+      const instance =
+        tile(12).firstElementChild?.getAttribute("data-instance");
+      const entry = (i: number, isIntersecting: boolean) =>
+        ({ target: tile(i), isIntersecting }) as IntersectionObserverEntry;
+      act(() =>
+        notify?.(
+          [entry(0, false), entry(12, true)],
+          {} as IntersectionObserver,
+        ),
+      );
+      expect(ready(0)).toBe("false");
+      expect(ready(12)).toBe("true");
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        value: true,
+      });
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      expect(ready(12)).toBe("false");
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        value: false,
+      });
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      expect(ready(12)).toBe("true");
+      expect(tile(12).firstElementChild?.getAttribute("data-instance")).toBe(
+        instance,
+      );
+    } finally {
+      act(() => root.unmount());
+      if (oldHidden) Object.defineProperty(document, "hidden", oldHidden);
+      else Reflect.deleteProperty(document, "hidden");
+      vi.unstubAllGlobals();
+    }
+    expect(disconnect).toHaveBeenCalled();
+  });
 });
 
 describe("useScalarSeries", () => {
@@ -288,7 +424,7 @@ describe("useScalarSeries", () => {
     expect(pending.current.status).toBe("loading");
   });
 
-  it("sums team sites but refuses filters the team endpoint cannot apply", async () => {
+  it("sums team sites and forwards the effective filter to the team query", async () => {
     mocks.fetchTeamDashboard.mockResolvedValue({
       data: {
         sites: [{ overview: metrics(10) }, { overview: metrics(30) }],
@@ -310,10 +446,20 @@ describe("useScalarSeries", () => {
         value: "/",
       },
     };
+    mocks.fetchTeamDashboard.mockResolvedValue({
+      data: { sites: [{ overview: metrics(3) }], trend: [] },
+    });
     const filtered = renderHook(() =>
       useScalarSeries(binding(team), type("traffic.views"), options),
     );
-    expect(filtered.current.status).toBe("filter-unsupported");
+    await flush();
+    expect(mocks.fetchTeamDashboard).toHaveBeenLastCalledWith(
+      "t1",
+      expect.objectContaining({
+        root: expect.objectContaining({ kind: "condition" }),
+      }),
+    );
+    expect(filtered.current.series?.value).toBe(3);
   });
 
   it("merges explicit site sets and reports failures", async () => {

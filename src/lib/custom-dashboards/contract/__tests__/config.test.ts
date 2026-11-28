@@ -59,6 +59,18 @@ describe("dashboard config contract", () => {
     expect(result.config.layout.overrides).toEqual({});
   });
 
+  it("accepts optional independent dates and rejects inverted or oversized fixed ranges", () => {
+    const parsed = parse(config());
+    if (!parsed.ok) throw new Error("fixture");
+    const binding = parsed.config.cards[0]!.slots.value!.bindings[0]!;
+    binding.context.range = { preset: "custom", from: 1000, to: 2000 };
+    expect(parse(parsed.config).ok).toBe(true);
+    binding.context.range = { preset: "custom", from: 2000, to: 1000 };
+    expect(parse(parsed.config).ok).toBe(false);
+    binding.context.range = { preset: "custom", from: 0, to: 367 * 86400000 };
+    expect(parse(parsed.config).ok).toBe(false);
+  });
+
   it("round-trips the empty config", () => {
     const empty = emptyDashboardConfig();
     expect(parse(empty)).toEqual({ ok: true, config: empty });
@@ -152,6 +164,14 @@ describe("dashboard config contract", () => {
     );
     for (const result of [duplicateCard, untyped, singleSiteSet])
       expect(result.ok).toBe(false);
+  });
+
+  it("rejects duplicate sites in a source set", () => {
+    const parsed = parse(config());
+    if (!parsed.ok) throw new Error("invalid fixture");
+    const binding = parsed.config.cards[0]!.slots.value!.bindings[0]!;
+    binding.source = { type: "sites", siteIds: ["site-1", "site-1"] };
+    expect(parse(parsed.config).ok).toBe(false);
   });
 
   it("rejects overrides for the base column count and unknown fields", () => {

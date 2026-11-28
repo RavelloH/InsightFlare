@@ -125,6 +125,89 @@ async function createTeamDashboard(
 }
 
 describe("dashboard resource API", () => {
+  it("validates more than 100 distinct sites without exceeding the D1 parameter limit", async () => {
+    const { env, database } = fixture();
+    const insert = database.prepare(
+      "INSERT INTO sites (id,team_id,name,domain) VALUES (?,?,?,?)",
+    );
+    const siteIds = Array.from({ length: 105 }, (_, i) => `bulk-${i}`);
+    for (const id of siteIds) insert.run(id, "team-a", id, `${id}.test`);
+    const config = configFor("site-a1");
+    const cards = config.cards.slice(0, 3).map((card, i) => ({
+      ...card,
+      visualization: { type: "metric", options: {} },
+      slots: {
+        value: {
+          type: {
+            definitionId: "traffic.views",
+            shape: "scalar",
+            semanticParams: {},
+          },
+          bindings: [
+            {
+              id: `bulk-b${i}`,
+              source: {
+                type: "sites",
+                siteIds: siteIds.slice(i * 35, (i + 1) * 35),
+              },
+              context: { filterMode: "inherit" },
+            },
+          ],
+        },
+      },
+    }));
+    const result = await call(env, "owner", "POST", {
+      body: {
+        teamId: "team-a",
+        name: "Large source",
+        config: {
+          ...config,
+          cards,
+          layout: {
+            baseColumns: 6,
+            items: cards.map((card) => ({ cardId: card.id, size: "cube" })),
+          },
+        },
+      },
+    });
+    expect(result.status).toBe(201);
+  });
+
+  it("rejects unknown definitions and invalid default filters on direct writes", async () => {
+    const { env } = fixture();
+    const config = configFor("site-a1");
+    const unknown = {
+      ...config,
+      cards: config.cards.map((card, i) =>
+        i === 0
+          ? {
+              ...card,
+              slots: {
+                value: {
+                  ...card.slots.value,
+                  type: {
+                    ...card.slots.value?.type,
+                    definitionId: "traffic.unknown",
+                  },
+                },
+              },
+            }
+          : card,
+      ),
+    };
+    const badFilter = {
+      ...config,
+      defaults: { ...config.defaults, filterDsl: "((" },
+    };
+    for (const candidate of [unknown, badFilter]) {
+      const result = await call(env, "owner", "POST", {
+        body: { teamId: "team-a", name: "Invalid", config: candidate },
+      });
+      expect(result.status).toBe(400);
+      expect(result.json.error.code).toBe("invalid_dashboard");
+    }
+  });
+
   it("keeps personal dashboards private to their owner", async () => {
     const { env } = fixture();
     const created = await call(env, "member", "POST", {

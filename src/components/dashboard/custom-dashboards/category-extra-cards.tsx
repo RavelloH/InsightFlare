@@ -5,6 +5,8 @@ import type { DashboardCard } from "@/lib/custom-dashboards/contract/config";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import {
   categoryMeasure,
+  categoryShareBasis,
+  categorySlices,
   isCategoryDimension,
   projectCategory,
 } from "@/lib/custom-dashboards/query/category";
@@ -223,26 +225,27 @@ export function RatioBarCard({ card, size, locale, messages }: CardProps) {
   );
   const ratioFilter = useCategoryFilterAction(dimension);
   const slices = useMemo(() => {
-    const items = series?.items ?? [];
-    const total = items.reduce((sum, item) => sum + item.value, 0);
-    if (total <= 0) return [];
-    const named = RATIO_NAMED[size];
-    const head = items.slice(0, named);
-    const rest = items.slice(named).reduce((sum, item) => sum + item.value, 0);
-    return [
-      ...head,
-      ...(rest > 0 ? [{ key: "__other", label: copy.other, value: rest }] : []),
-    ].map((item, index) => ({
+    return categorySlices(
+      series,
+      RATIO_NAMED[size],
+      categoryShareBasis(series) === "all-views"
+        ? copy.fullCategoryOther
+        : copy.other,
+    ).map((item, index) => ({
       ...item,
-      share: item.value / total,
       color: SERIES_COLORS[index % SERIES_COLORS.length] as string,
     }));
-  }, [copy.other, series, size]);
+  }, [copy.other, copy.fullCategoryOther, series, size]);
   return (
     <CardShell
       title={cardTitle(card, messages, definitionId, dimension)}
       status={status}
       messages={messages}
+      note={
+        status === "ready" && categoryShareBasis(series) === "returned-counts"
+          ? copy.returnedCategoryShare
+          : undefined
+      }
     >
       {status === "ready" ? (
         <div className="flex h-full min-h-0 flex-col gap-2 px-3 pb-2">
@@ -263,7 +266,7 @@ export function RatioBarCard({ card, size, locale, messages }: CardProps) {
               <li key={slice.key}>
                 <CategoryButton
                   onSelect={
-                    ratioFilter && slice.key !== "__other" && slice.key
+                    ratioFilter && !slice.synthetic && slice.key
                       ? () => ratioFilter(slice.key)
                       : null
                   }

@@ -6,6 +6,7 @@ import {
   type FilterDocument,
   type FilterExpression,
   type FilterScopePreference,
+  normalizeFilterDocument,
   parseFilterDsl,
 } from "@/lib/filter-contract";
 
@@ -13,10 +14,10 @@ export type EffectiveFilters =
   | { readonly ok: true; readonly filters: FilterDocument }
   | {
       readonly ok: false;
-      readonly reason: "invalid-filter" | "scope-conflict";
+      readonly reason: "invalid-filter" | "scope-conflict" | "invalid-range";
     };
 
-function parseBindingFilter(dsl: string): FilterDocument | null {
+export function parseBindingFilter(dsl: string): FilterDocument | null {
   if (!dsl.trim()) return { version: FILTER_DOCUMENT_VERSION, root: null };
   try {
     return parseFilterDsl(dsl, analyticsFilterRegistry, {
@@ -59,14 +60,19 @@ export function effectiveBindingFilters(
     (scope) => scope !== "auto",
   );
   if (new Set(scopes).size > 1) return { ok: false, reason: "scope-conflict" };
-  return {
-    ok: true,
-    filters: attachFilterScopePreference(
+  try {
+    const merged = normalizeFilterDocument(
       {
         version: FILTER_DOCUMENT_VERSION,
         root: andRoots(global.root, own.root),
       },
-      scopes[0] ?? "auto",
-    ),
-  };
+      analyticsFilterRegistry,
+    );
+    return {
+      ok: true,
+      filters: attachFilterScopePreference(merged, scopes[0] ?? "auto"),
+    };
+  } catch {
+    return { ok: false, reason: "invalid-filter" };
+  }
 }

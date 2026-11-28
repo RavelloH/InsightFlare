@@ -30,7 +30,7 @@ const TOTALS: Record<string, (metrics: Totals) => number | null> = {
   // Ratios are recomputed from additive parts; an empty denominator is null.
   "traffic.bounce-rate": (m) =>
     m.sessions > 0 ? m.bounces / m.sessions : null,
-  "traffic.avg-duration": (m) => (m.views > 0 ? m.avgDurationMs : null),
+  "traffic.avg-duration": (m) => (m.sessions > 0 ? m.avgDurationMs : null),
   "traffic.views-per-session": (m) =>
     m.sessions > 0 ? m.views / m.sessions : null,
 };

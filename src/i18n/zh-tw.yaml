@@ -3603,6 +3603,8 @@ customDashboards:
     retention.cohorts: "留存"
     calculated: "計算指標"
   other: "其他"
+  returnedCategoryShare: "已傳回分類計數的占比（分類可能重疊）"
+  fullCategoryOther: "其他 / 未分類"
   dimensions:
     site: "網站"
     page.path: "頁面路徑"
@@ -3708,8 +3710,14 @@ customDashboards:
     granularityDay: "依日"
     granularityWeek: "依週"
     wholeTeam: "整個團隊（可存取的網站）"
-    teamNotice: "團隊資料為各網站獨立統計之和，同一訪客造訪多個網站會被重複計入；團隊來源不支援篩選條件。"
-    realtimeNotice: "即時資料不受日期範圍與篩選影響。"
+    teamNotice: "團隊資料為各網站獨立統計之和，同一訪客造訪多個網站會被重複計入。"
+    realtimeNotice: "即時資料不受日期範圍影響，且有效篩選必須為空。"
+    dateRange: "日期範圍"
+    dateInherit: "繼承儀表板日期"
+    dateFrom: "開始日期"
+    dateTo: "結束日期（含當日）"
+    dateInvalid: "請選擇有效的日期範圍，最長 366 天。"
+    dateAxisMismatch: "同一趨勢插槽必須使用一致的日期範圍。"
     heatmapNotice: "將所選範圍內每小時的資料依星期 × 小時彙總。"
     addTitle: "新增卡片"
     editTitle: "編輯卡片"
@@ -3809,6 +3817,11 @@ customDashboards:
     incomplete: "有卡片尚未設定完成。"
   unsavedChanges: "有未儲存的修改，確定要離開嗎？"
   copySuffix: "{name}（副本）"
+  copyDialog:
+    description: "批次替換相同的資料來源，原儀表板保持不變。"
+    invalidSource: "網站集合不能包含重複網站。"
+    resources: "請重新選擇新來源中的目標和漏斗。"
+    incompatibleResource: "此資源需要一個相容的單網站來源。"
 search:
   title: 搜尋
   description: 搜尋分析頁面、指標、網站和資料。

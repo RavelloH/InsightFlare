@@ -213,7 +213,7 @@ describe("domain projections", () => {
       sessions,
       visitors: 2,
       bounces: 1,
-      totalDurationMs: 0,
+      totalDurationMs: sessions * avg,
       avgDurationMs: avg,
       bounceRate: 0,
     });
@@ -240,8 +240,8 @@ describe("domain projections", () => {
       visitors: 4,
       bounces: 2,
     });
-    // Views-weighted: (10*1000 + 30*3000) / 40.
-    expect(merged?.data.avgDurationMs).toBe(2_500);
+    // Session-weighted: (4*1000 + 4*3000) / 8.
+    expect(merged?.data.avgDurationMs).toBe(2_000);
     expect(merged?.data.bounceRate).toBe(0.25);
     expect(merged?.previousData?.views).toBe(20);
     expect(merged?.detail?.data).toHaveLength(1);

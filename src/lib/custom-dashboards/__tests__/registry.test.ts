@@ -13,6 +13,8 @@ import {
 import {
   categoryMeasure,
   categoryRequestsComparison,
+  categoryShareBasis,
+  categorySlices,
   dimensionsFor,
   isCategoryDimension,
   isTeamSiteDimension,
@@ -86,6 +88,67 @@ describe("category data", () => {
     // The private contract serves event breakdowns only with a reference.
     expect(categoryRequestsComparison("event.name")).toBe(true);
     expect(categoryRequestsComparison("client.browser")).toBe(false);
+  });
+
+  it("distinguishes returned category counts from a complete site total", () => {
+    expect(
+      categoryShareBasis({
+        dimension: "client.browser",
+        items: [],
+        truncated: false,
+      }),
+    ).toBe("returned-counts");
+    expect(
+      categoryShareBasis({ dimension: "site", items: [], truncated: true }),
+    ).toBe("returned-counts");
+    expect(
+      categoryShareBasis({ dimension: "site", items: [], truncated: false }),
+    ).toBe("site-total");
+  });
+
+  it("uses full filtered view totals without inventing a visitor partition", () => {
+    const rows = [
+      { key: "a", label: "A", views: 40, sessions: 20, visitors: 10 },
+      { key: "b", label: "B", views: 20, sessions: 10, visitors: 5 },
+    ];
+    const full = projectCategory(
+      "client.browser",
+      "traffic.views",
+      rows,
+      true,
+      100,
+    );
+    expect(categoryShareBasis(full)).toBe("all-views");
+    expect(
+      categorySlices(full, 1, "Other").map(({ value, share, synthetic }) => ({
+        value,
+        share,
+        synthetic,
+      })),
+    ).toEqual([
+      { value: 40, share: 0.4, synthetic: false },
+      { value: 60, share: 0.6, synthetic: true },
+    ]);
+    const visitors = projectCategory(
+      "client.browser",
+      "traffic.visitors",
+      rows,
+      true,
+      100,
+    );
+    expect(categoryShareBasis(visitors)).toBe("returned-counts");
+    expect(categorySlices(visitors, 1, "Other")[0]?.share).toBe(10 / 15);
+    expect(
+      categoryShareBasis(
+        projectCategory("page.entry", "traffic.views", rows, true, 100),
+      ),
+    ).toBe("returned-counts");
+    expect(
+      categoryShareBasis(
+        projectCategory("client.browser", "traffic.views", rows, true, 50),
+      ),
+    ).toBe("returned-counts");
+    expect(dimensionsFor("traffic.sessions")).not.toContain("source.link");
   });
 
   it("projects rows by stable key with the chosen measure", () => {

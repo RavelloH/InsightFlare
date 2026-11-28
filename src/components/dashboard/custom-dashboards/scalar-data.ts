@@ -37,7 +37,11 @@ import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import { teamDashboardQueryOptions } from "@/lib/dashboard/team-dashboard-query";
 import { FILTER_DOCUMENT_VERSION } from "@/lib/filter-contract";
 
-import { siteOverviewQueryOptions, useBindingContext } from "./card-data";
+import {
+  scheduleCardRead,
+  siteOverviewQueryOptions,
+  useBindingContext,
+} from "./card-data";
 import type { CardStatus } from "./card-shell";
 
 export interface ScalarResult {
@@ -92,8 +96,6 @@ export function useScalarSeries(
                   : performanceMetric(definitionId)
                     ? "performance"
                     : "none";
-  // The team endpoint cannot apply filters: refuse rather than ignore them.
-  const teamFilterConflict = family === "team" && filters.root !== null;
   const goalId =
     typeof binding?.sourceParams.goalId === "string"
       ? binding.sourceParams.goalId
@@ -137,27 +139,35 @@ export function useScalarSeries(
     teamDashboardQueryOptions({
       teamId: teamId ?? "",
       window,
-      enabled: queryReady && family === "team" && !teamFilterConflict,
+      enabled: ready && family === "team",
+      filters,
+      schedule: scheduleCardRead,
     }),
   );
   const eventSummary = useQuery({
     queryKey: key("events-summary"),
     queryFn: ({ signal }) =>
-      fetchEventsSummary(siteId ?? "", window, filters, { signal }),
+      scheduleCardRead(signal, () =>
+        fetchEventsSummary(siteId ?? "", window, filters, { signal }),
+      ),
     enabled: ready && family === "event",
     staleTime: STALE,
   });
   const eventReference = useQuery({
     queryKey: [...key("events-summary"), "reference"],
     queryFn: ({ signal }) =>
-      fetchEventsSummary(siteId ?? "", reference, filters, { signal }),
+      scheduleCardRead(signal, () =>
+        fetchEventsSummary(siteId ?? "", reference, filters, { signal }),
+      ),
     enabled: ready && family === "event" && options.withReference,
     staleTime: STALE,
   });
   const eventTrend = useQuery({
     queryKey: key("events-trend"),
     queryFn: ({ signal }) =>
-      fetchEventsTrend(siteId ?? "", window, filters, { signal, limit: 1 }),
+      scheduleCardRead(signal, () =>
+        fetchEventsTrend(siteId ?? "", window, filters, { signal, limit: 1 }),
+      ),
     enabled:
       ready &&
       family === "event" &&
@@ -168,14 +178,18 @@ export function useScalarSeries(
   const goalSummary = useQuery({
     queryKey: key("goal-summary", goalId),
     queryFn: ({ signal }) =>
-      fetchGoalSummary(siteId ?? "", goalId, window, filters, { signal }),
+      scheduleCardRead(signal, () =>
+        fetchGoalSummary(siteId ?? "", goalId, window, filters, { signal }),
+      ),
     enabled: ready && family === "goal" && Boolean(goalId),
     staleTime: STALE,
   });
   const goalReference = useQuery({
     queryKey: [...key("goal-summary", goalId), "reference"],
     queryFn: ({ signal }) =>
-      fetchGoalSummary(siteId ?? "", goalId, reference, filters, { signal }),
+      scheduleCardRead(signal, () =>
+        fetchGoalSummary(siteId ?? "", goalId, reference, filters, { signal }),
+      ),
     enabled:
       ready && family === "goal" && Boolean(goalId) && options.withReference,
     staleTime: STALE,
@@ -183,7 +197,9 @@ export function useScalarSeries(
   const goalSeries = useQuery({
     queryKey: key("goal-timeseries", goalId),
     queryFn: ({ signal }) =>
-      fetchGoalTimeseries(siteId ?? "", goalId, window, filters, { signal }),
+      scheduleCardRead(signal, () =>
+        fetchGoalTimeseries(siteId ?? "", goalId, window, filters, { signal }),
+      ),
     enabled:
       ready && family === "goal" && Boolean(goalId) && options.withSeries,
     staleTime: STALE,
@@ -191,14 +207,18 @@ export function useScalarSeries(
   const performance = useQuery({
     queryKey: key("performance"),
     queryFn: ({ signal }) =>
-      fetchPerformance(siteId ?? "", window, filters, { signal }),
+      scheduleCardRead(signal, () =>
+        fetchPerformance(siteId ?? "", window, filters, { signal }),
+      ),
     enabled: ready && family === "performance",
     staleTime: STALE,
   });
   const performanceReference = useQuery({
     queryKey: [...key("performance"), "reference"],
     queryFn: ({ signal }) =>
-      fetchPerformance(siteId ?? "", reference, filters, { signal }),
+      scheduleCardRead(signal, () =>
+        fetchPerformance(siteId ?? "", reference, filters, { signal }),
+      ),
     enabled: ready && family === "performance" && options.withReference,
     staleTime: STALE,
   });
@@ -207,14 +227,14 @@ export function useScalarSeries(
     siteId,
     (state) => (state.status === "connected" ? state.activeNow : null),
     Object.is,
-    { enabled: family === "realtime" },
+    { enabled: ready && family === "realtime" && filters.root === null },
   );
 
   return useMemo<ScalarResult>(() => {
     if (family === "none") return { status: "unsupported", series: null };
-    if (teamFilterConflict)
-      return { status: "filter-unsupported", series: null };
     if (!context.effective.ok) return { status: "error", series: null };
+    if (family === "realtime" && filters.root !== null)
+      return { status: "filter-unsupported", series: null };
     const settle = (
       series: ScalarSeries | null,
       ...queries: { isPending: boolean; isError: boolean }[]
@@ -292,6 +312,7 @@ export function useScalarSeries(
     eventSummary,
     eventTrend.data,
     family,
+    filters.root,
     goalId,
     goalReference.data,
     goalSeries.data,
@@ -301,7 +322,6 @@ export function useScalarSeries(
     statistic,
     sites,
     team,
-    teamFilterConflict,
     traffic,
   ]);
 }

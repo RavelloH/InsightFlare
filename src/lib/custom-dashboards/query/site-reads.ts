@@ -2,6 +2,7 @@ import {
   CATEGORY_DIMENSIONS,
   type CategoryDimension,
   categoryRequestsComparison,
+  supportsFullViewDistribution,
 } from "@/lib/custom-dashboards/query/category";
 import { fetchOverview } from "@/lib/dashboard/client/data";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
@@ -56,6 +57,10 @@ export async function fetchSiteCategory(
         limit: CATEGORY_LIMIT,
         sort: measure,
         direction: "desc",
+        strictFilters: 1,
+        ...(measure === "views" && supportsFullViewDistribution(dimension)
+          ? { includeTotalViews: 1 }
+          : {}),
         ...(categoryRequestsComparison(dimension)
           ? { compare: "previous" }
           : {}),

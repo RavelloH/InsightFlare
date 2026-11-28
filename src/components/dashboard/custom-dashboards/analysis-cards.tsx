@@ -23,7 +23,11 @@ import { FILTER_DOCUMENT_VERSION } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
-import { siteOverviewQueryOptions, useBindingContext } from "./card-data";
+import {
+  scheduleCardRead,
+  siteOverviewQueryOptions,
+  useBindingContext,
+} from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
 import { cardTitle, useCategory } from "./category-cards";
 import { definitionLabel } from "./format";
@@ -83,14 +87,16 @@ export function FunnelCard({ card, locale, messages }: CardProps) {
       filterQueryKey(input.filters),
     ],
     queryFn: ({ signal }) =>
-      fetchFunnelDetail(
-        input.siteId ?? "",
-        funnelId,
-        input.window,
-        input.filters,
-        {
-          signal,
-        },
+      scheduleCardRead(signal, () =>
+        fetchFunnelDetail(
+          input.siteId ?? "",
+          funnelId,
+          input.window,
+          input.filters,
+          {
+            signal,
+          },
+        ),
       ),
     enabled: input.ready && supported,
     staleTime: 60_000,
@@ -162,10 +168,12 @@ export function RetentionCard({ card, locale, messages }: CardProps) {
       filterQueryKey(input.filters),
     ],
     queryFn: ({ signal }) =>
-      fetchRetention(input.siteId ?? "", input.window, input.filters, {
-        granularity,
-        signal,
-      }),
+      scheduleCardRead(signal, () =>
+        fetchRetention(input.siteId ?? "", input.window, input.filters, {
+          granularity,
+          signal,
+        }),
+      ),
     enabled: input.ready && supported,
     staleTime: 60_000,
   });
@@ -262,9 +270,16 @@ export function GeoMapCard({ card, size, locale, messages }: CardProps) {
       filterQueryKey(input.filters),
     ],
     queryFn: ({ signal }) =>
-      fetchOverviewGeoPoints(input.siteId ?? "", input.window, input.filters, {
-        signal,
-      }),
+      scheduleCardRead(signal, () =>
+        fetchOverviewGeoPoints(
+          input.siteId ?? "",
+          input.window,
+          input.filters,
+          {
+            signal,
+          },
+        ),
+      ),
     enabled: input.ready && supported,
     staleTime: 60_000,
   });

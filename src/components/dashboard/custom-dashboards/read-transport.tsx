@@ -39,6 +39,26 @@ export function DashboardReadTransportProvider({
   );
 }
 
+/** Keep the shared SSR transport while pausing reads for a distant card. */
+export function CardReadVisibilityProvider({
+  active,
+  children,
+}: {
+  readonly active: boolean;
+  readonly children: ReactNode;
+}) {
+  const parent = useCardReadState();
+  const value = useMemo(
+    () => ({ ...parent, ready: parent.ready && active }),
+    [parent, active],
+  );
+  return (
+    <CardReadContext.Provider value={value}>
+      {children}
+    </CardReadContext.Provider>
+  );
+}
+
 export function useCardReadState(): CardReadState {
   return useContext(CardReadContext);
 }

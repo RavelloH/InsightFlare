@@ -66,10 +66,19 @@ export const loadCustomDashboardPage = createServerFn({ method: "GET" })
     const search = new URLSearchParams(data.search);
     if ([...search.keys()].some((key) => key !== "edit"))
       return { detail, reads: {} };
-    const parsed = dashboardConfigSchema.safeParse(
-      (JSON.parse(detail) as { dashboard?: { config?: unknown } }).dashboard
-        ?.config,
-    );
+    const dashboard = (
+      JSON.parse(detail) as {
+        dashboard?: { config?: unknown; teamId?: string | null };
+      }
+    ).dashboard;
+    const parsed = dashboardConfigSchema.safeParse(dashboard?.config);
     if (!parsed.success) return { detail, reads: {} };
-    return { detail, reads: await startDashboardReads(parsed.data, runtime) };
+    return {
+      detail,
+      reads: await startDashboardReads(
+        parsed.data,
+        runtime,
+        dashboard?.teamId ?? null,
+      ),
+    };
   });

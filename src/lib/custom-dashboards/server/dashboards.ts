@@ -7,6 +7,7 @@ import {
   type DataSource,
   parseDashboardConfig,
 } from "@/lib/custom-dashboards/contract/config";
+import { definitionsForShape } from "@/lib/custom-dashboards/contract/definitions";
 import {
   createDashboardInputSchema,
   type DashboardDetail,
@@ -19,6 +20,8 @@ import {
   incompleteCardIds,
   unsupportedSizeCardIds,
 } from "@/lib/custom-dashboards/contract/visualizations";
+import { dimensionsFor } from "@/lib/custom-dashboards/query/category";
+import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
 import {
   add,
   and,
@@ -42,6 +45,7 @@ import {
   unixepoch,
   update,
 } from "@/lib/db";
+import { D1_MAX_BOUND_PARAMETERS } from "@/lib/db/d1-budget";
 import { canAccessMemberSite } from "@/lib/edge/auth/member-site-access";
 import type { EdgeSessionClaims } from "@/lib/edge/auth/session-auth";
 import { readTeamAccessForIdentity } from "@/lib/edge/auth/site-access";
@@ -268,9 +272,16 @@ async function validateNewSources(
   }
   if (teamId !== null && [...teamIds].some((id) => id !== teamId)) return false;
   const siteTeams = new Map<string, string>();
-  if (siteIds.size > 0) {
+  const ids = [...siteIds];
+  for (let offset = 0; offset < ids.length; offset += D1_MAX_BOUND_PARAMETERS) {
     const sites = scan(schema.sites);
-    const matching = filter(sites, inList(sites.columns.id, [...siteIds]));
+    const matching = filter(
+      sites,
+      inList(
+        sites.columns.id,
+        ids.slice(offset, offset + D1_MAX_BOUND_PARAMETERS),
+      ),
+    );
     const rows = await db(env).all(
       compileD1Query(
         project(matching, {
@@ -309,6 +320,64 @@ async function validateNewSources(
 function configProblem(config: DashboardConfig): DashboardErrorCode | null {
   if (incompleteCardIds(config).length > 0) return "dashboard_incomplete_card";
   if (unsupportedSizeCardIds(config).length > 0) return "invalid_dashboard";
+  if (!parseBindingFilter(config.defaults.filterDsl))
+    return "invalid_dashboard";
+  for (const card of config.cards) {
+    for (const slot of Object.values(card.slots)) {
+      const type = slot.type;
+      if (!type) continue;
+      for (const binding of slot.bindings) {
+        if (!parseBindingFilter(binding.context.filterDsl))
+          return "invalid_dashboard";
+        const definition = definitionsForShape(
+          type.shape,
+          binding.source.type,
+        ).find((entry) => entry.id === type.definitionId);
+        if (!definition) return "invalid_dashboard";
+        if (
+          type.shape === "category-series" &&
+          !dimensionsFor(type.definitionId, binding.source.type).some(
+            (dimension) => dimension === type.semanticParams.dimension,
+          )
+        )
+          return "invalid_dashboard";
+        if (
+          definition.params?.includes("goal") &&
+          (typeof binding.sourceParams.goalId !== "string" ||
+            !binding.sourceParams.goalId.trim())
+        )
+          return "invalid_dashboard";
+        if (
+          definition.params?.includes("funnel") &&
+          (typeof binding.sourceParams.funnelId !== "string" ||
+            !binding.sourceParams.funnelId.trim())
+        )
+          return "invalid_dashboard";
+        if (type.definitionId === "calculated") {
+          const calculated = calculatedParamsSchema.safeParse(
+            type.semanticParams,
+          );
+          if (!calculated.success) return "invalid_dashboard";
+          for (const operand of Object.values(calculated.data.operands)) {
+            if (!operand) continue;
+            const source =
+              operand.source === "inherit" ? binding.source : operand.source;
+            const operandDefinition = definitionsForShape(
+              type.shape,
+              source.type,
+            ).find((entry) => entry.id === operand.definitionId);
+            if (!operandDefinition || !parseBindingFilter(operand.filterDsl))
+              return "invalid_dashboard";
+            if (
+              operandDefinition.params?.includes("goal") &&
+              !operand.goalId?.trim()
+            )
+              return "invalid_dashboard";
+          }
+        }
+      }
+    }
+  }
   return null;
 }
 
@@ -344,6 +413,7 @@ function detail(
   session: EdgeSessionClaims,
   access: TeamAccess | null,
 ): DashboardDetail | null {
+  if (row.configVersion !== DASHBOARD_CONFIG_VERSION) return null;
   const parsed = parseDashboardConfig(row.configJson);
   if (!parsed.ok) return null;
   return {

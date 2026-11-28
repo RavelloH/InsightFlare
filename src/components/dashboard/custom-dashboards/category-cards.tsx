@@ -7,6 +7,8 @@ import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import {
   categoryMeasure,
   type CategorySeries,
+  categoryShareBasis,
+  categorySlices,
   isCategoryDimension,
   isTeamSiteDimension,
   projectCategory,
@@ -22,7 +24,11 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { cn } from "@/lib/utils";
 
-import { siteCategoryQueryOptions, useBindingContext } from "./card-data";
+import {
+  scheduleCardRead,
+  siteCategoryQueryOptions,
+  useBindingContext,
+} from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
 import { useCategoryFilterAction } from "./filter-action";
 import { definitionLabel } from "./format";
@@ -84,16 +90,13 @@ export function useCategory(card: DashboardCard, slotId: string) {
   const teamSites = Boolean(
     teamId && measure && isTeamSiteDimension(dimension),
   );
-  // The team snapshot cannot apply filters: refuse rather than ignore them.
-  const teamFilterConflict =
-    teamSites &&
-    context.effective.ok &&
-    context.effective.filters.root !== null;
   const team = useQuery(
     teamDashboardQueryOptions({
       teamId: teamId ?? "",
       window: context.window,
-      enabled: context.queryReady && teamSites && !teamFilterConflict,
+      enabled: context.queryReady && teamSites && context.effective.ok,
+      filters: context.effective.ok ? context.effective.filters : undefined,
+      schedule: scheduleCardRead,
     }),
   );
   const supported = Boolean(
@@ -120,15 +123,15 @@ export function useCategory(card: DashboardCard, slotId: string) {
             definitionId,
             query.data.items,
             query.data.pagination.hasMore,
+            query.data.totalViews,
           )
         : null,
     [definitionId, dimension, query.data],
   );
   if (teamSites) {
     const rows = teamSiteRows(team.data?.data, measure ?? "visitors");
-    const status: CardStatus = teamFilterConflict
-      ? "filter-unsupported"
-      : team.isError
+    const status: CardStatus =
+      !context.effective.ok || team.isError
         ? "error"
         : team.isPending
           ? "loading"
@@ -145,8 +148,8 @@ export function useCategory(card: DashboardCard, slotId: string) {
           label: row.label,
           value: row[measure ?? "visitors"],
         })),
-        truncated: false,
-      } as unknown as CategorySeries,
+        truncated: rows.length !== (team.data?.data.sites.length ?? 0),
+      } satisfies CategorySeries,
       status,
       raw: rows,
     };
@@ -262,31 +265,29 @@ export function DonutCard({
     "distribution",
   );
   const data = useMemo(() => {
-    const items = series?.items ?? [];
-    const total = items.reduce((sum, item) => sum + item.value, 0);
-    if (total <= 0) return [];
-    const head = items.slice(0, DONUT_SLICES);
-    const rest = items.slice(DONUT_SLICES).reduce((s, i) => s + i.value, 0);
-    // Truncated breakdowns have an unknown tail: keep shares relative to
-    // the rows actually returned and label the remainder honestly.
-    const slices =
-      rest > 0
-        ? [...head, { key: "__other", label: copy.other, value: rest }]
-        : head;
-    return slices.map((item, index) => ({
-      key: item.key,
+    return categorySlices(
+      series,
+      DONUT_SLICES,
+      categoryShareBasis(series) === "all-views"
+        ? copy.fullCategoryOther
+        : copy.other,
+    ).map((item, index) => ({
+      ...item,
       label: item.label || "—",
-      value: item.value,
-      share: item.value / total,
       color: SERIES_COLORS[index % SERIES_COLORS.length] as string,
     }));
-  }, [copy.other, series]);
+  }, [copy.other, copy.fullCategoryOther, series]);
   const filterBy = useCategoryFilterAction(dimension);
   return (
     <CardShell
       title={cardTitle(card, messages, definitionId, dimension)}
       status={status}
       messages={messages}
+      note={
+        status === "ready" && categoryShareBasis(series) === "returned-counts"
+          ? copy.returnedCategoryShare
+          : undefined
+      }
     >
       {status === "ready" && size === "cube" ? (
         // No room for a legend: the ring names its largest slice instead,
@@ -340,7 +341,7 @@ export function DonutCard({
               <li key={slice.key}>
                 <CategoryButton
                   onSelect={
-                    filterBy && slice.key !== "__other"
+                    filterBy && !slice.synthetic
                       ? () => filterBy(slice.key)
                       : null
                   }

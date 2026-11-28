@@ -5,7 +5,10 @@ import {
   dashboardConfigSchema,
 } from "@/lib/custom-dashboards/contract/config";
 import { planDashboardInitialReads } from "@/lib/custom-dashboards/query/initial-reads";
-import { dashboardInitialWindow } from "@/lib/custom-dashboards/query/initial-window";
+import {
+  bindingWindow,
+  dashboardInitialWindow,
+} from "@/lib/custom-dashboards/query/initial-window";
 import { privateReadIdentity } from "@/lib/dashboard/client/request";
 import { DASHBOARD_QUERY_PREFERENCES_COOKIE } from "@/lib/dashboard/query-preferences";
 import { resolveTimeWindow } from "@/lib/dashboard/query-state";
@@ -106,8 +109,8 @@ describe("dashboard initial reads", () => {
       seen.push(`${siteId} ${privateReadIdentity(path, params)}`);
       throw new Error("served later");
     });
-    expect(count).toBe(5);
-    await vi.waitFor(() => expect(seen).toHaveLength(5));
+    expect(count).toBe(4);
+    await vi.waitFor(() => expect(seen).toHaveLength(4));
     expect(
       seen.some((s) => s.startsWith("s3 /api/private/events-compare-name?")),
     ).toBe(true);
@@ -115,6 +118,75 @@ describe("dashboard initial reads", () => {
     expect(seen.some((s) => s.startsWith("s2 /api/private/overview?"))).toBe(
       true,
     );
+  });
+});
+
+describe("independent binding dates", () => {
+  it("preserves fixed dates and rolls presets independently of the global range", () => {
+    const now = Date.UTC(2026, 10, 28, 10);
+    const fixed = {
+      preset: "custom" as const,
+      from: Date.UTC(2026, 9, 1),
+      to: Date.UTC(2026, 9, 8),
+    };
+    const global = resolveTimeWindow("30d", now, { timeZone: "Asia/Tokyo" });
+    expect(bindingWindow(global)).toBe(global);
+    expect(bindingWindow(global, fixed, now)).toMatchObject({
+      ...fixed,
+      timeZone: "Asia/Tokyo",
+    });
+    expect(bindingWindow(global, { preset: "7d" }, now)).toEqual(
+      resolveTimeWindow("7d", now, {
+        timeZone: global.timeZone,
+        interval: global.interval,
+      }),
+    );
+  });
+  it("keeps distinct fixed windows in the SSR request identity and skips rolling overrides", async () => {
+    const plan = planDashboardInitialReads(
+      config([
+        card("a", "metric", "traffic.views", "scalar", [binding(site("s1"))]),
+        card("b", "metric", "traffic.views", "scalar", [
+          binding(site("s1"), {
+            ...ctx,
+            range: { preset: "custom", from: 1000, to: 2000 },
+          }),
+        ]),
+        card("c", "metric", "traffic.views", "scalar", [
+          binding(site("s1"), { ...ctx, range: { preset: "7d" } }),
+        ]),
+      ]),
+      window,
+    );
+    const seen: string[] = [];
+    expect(
+      plan.start(() => async (path, params) => {
+        seen.push(privateReadIdentity(path, params));
+        throw new Error("test");
+      }),
+    ).toBe(2);
+    await vi.waitFor(() => expect(seen).toHaveLength(2));
+    expect(
+      seen.some(
+        (value) => value.includes("from=1000") && value.includes("to=2000"),
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("dashboard SSR read budget", () => {
+  it("limits distinct queries to the first two layout rows", () => {
+    const plan = planDashboardInitialReads(
+      config(
+        Array.from({ length: 24 }, (_, index) =>
+          card("c" + index, "metric", "traffic.views", "scalar", [
+            binding(site("s" + index)),
+          ]),
+        ),
+      ),
+      window,
+    );
+    expect([...plan.siteIds]).toEqual(["s0", "s1", "s2", "s3", "s4", "s5"]);
   });
 });
 

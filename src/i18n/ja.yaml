@@ -3619,6 +3619,8 @@ customDashboards:
     retention.cohorts: "リテンション"
     calculated: "計算指標"
   other: "その他"
+  returnedCategoryShare: "取得したカテゴリ件数の割合（重複する場合があります）"
+  fullCategoryOther: "その他 / 未分類"
   dimensions:
     site: "サイト"
     page.path: "ページパス"
@@ -3724,8 +3726,14 @@ customDashboards:
     granularityDay: "日別"
     granularityWeek: "週別"
     wholeTeam: "チーム全体（アクセス可能なサイト）"
-    teamNotice: "チームのデータは各サイトの集計の合計で、複数サイトを訪れた訪問者は重複して数えられます。チームソースではフィルターを使用できません。"
-    realtimeNotice: "リアルタイムデータは期間とフィルターの影響を受けません。"
+    teamNotice: "チームのデータは各サイトの集計の合計で、複数サイトを訪れた訪問者は重複して数えられます。"
+    realtimeNotice: "リアルタイムデータは期間に依存せず、有効なフィルターが空である必要があります。"
+    dateRange: "期間"
+    dateInherit: "ダッシュボードの期間を継承"
+    dateFrom: "開始日"
+    dateTo: "終了日（当日を含む）"
+    dateInvalid: "366日以内の有効な期間を選択してください。"
+    dateAxisMismatch: "同じ時系列スロットでは期間を統一してください。"
     heatmapNotice: "選択した期間の時間別データを曜日 × 時間で集計します。"
     addTitle: "カードを追加"
     editTitle: "カードを編集"
@@ -3825,6 +3833,11 @@ customDashboards:
     incomplete: "設定が完了していないカードがあります。"
   unsavedChanges: "保存されていない変更があります。移動しますか？"
   copySuffix: "{name}（コピー）"
+  copyDialog:
+    description: "同じデータソースを一括置換します。元のダッシュボードは変更されません。"
+    invalidSource: "サイト集合に重複するサイトを含めることはできません。"
+    resources: "新しいソースの目標とファネルを選択してください。"
+    incompatibleResource: "このリソースには互換性のある単一サイトが必要です。"
 search:
   title: 検索
   description: 分析ページ・指標・サイト・データを検索します。
