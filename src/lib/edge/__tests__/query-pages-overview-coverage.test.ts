@@ -23,8 +23,10 @@ import {
   handleReferrersContract as handleReferrers,
 } from "@/lib/edge/analytics/interfaces/dashboard/protocol/pages";
 import {
+  buildTimeBuckets,
   mapDimensionRows,
   type QueryWindow,
+  timeBucketCase,
 } from "@/lib/edge/analytics/providers/d1/internal/core";
 import {
   querySessionPathDimensionFromD1,
@@ -39,6 +41,7 @@ import {
 import {
   decodePagesCursor,
   queryDimensionAggregate,
+  queryPageCardDetailsFromD1,
   queryPageCardMetricsFromD1,
   queryPageCardTitlesFromD1,
   queryPageCardTrendFromD1,
@@ -2601,6 +2604,151 @@ describe("edge overview D1 queries and handlers", () => {
       ).toBe(true);
     } finally {
       database.close();
+    }
+  });
+
+  it("preserves long Overview and page-card buckets against the original CASE", async () => {
+    const sqlite = createScopedOverviewSqliteEnv();
+    const hour = 3600000;
+    const longWindow = {
+      ...window,
+      endExclusiveMs: baseMs + 48 * hour,
+      nowMs: baseMs + 49 * hour,
+    };
+    const buckets = buildTimeBuckets(longWindow, "hour");
+    const columns = [
+      "observed_at",
+      "session_observed_at",
+      "started_at",
+      "session_started_at",
+      "startedAt",
+    ];
+    const replacements = columns.map(
+      (column) =>
+        [
+          timeBucketCase(buckets, column, { compactUniform: true }).sql,
+          timeBucketCase(buckets, column).sql,
+        ] as const,
+    );
+    const calls: string[] = [];
+    const actual = {
+      ...sqlite.env,
+      DB: {
+        prepare(sql: string) {
+          calls.push(sql);
+          return sqlite.env.DB.prepare(sql);
+        },
+      } as unknown as D1Database,
+    };
+    const baseline = {
+      ...sqlite.env,
+      DB: {
+        prepare(sql: string) {
+          return sqlite.env.DB.prepare(
+            replacements.reduce(
+              (value, [compact, original]) =>
+                value.replaceAll(compact, original),
+              sql,
+            ),
+          );
+        },
+      } as unknown as D1Database,
+    };
+    try {
+      const insert = sqlite.database.prepare(`
+        INSERT INTO visits (visit_id, site_id, visitor_id, session_id, status,
+          started_at, last_activity_at, pathname, hostname, duration_ms, title)
+        VALUES (?, ?, ?, ?, 'closed', ?, ?, ?, 'example.test', ?, ?)
+      `);
+      for (let i = 0; i < 98; i++) {
+        const at = baseMs + (i * hour) / 2;
+        insert.run(
+          "compact-" + i,
+          siteId,
+          "u" + (i % 9),
+          "s" + Math.floor(i / 3),
+          at,
+          at,
+          i % 2 ? "/pricing" : "/",
+          (i % 7) * 100,
+          "title-" + (i % 3),
+        );
+      }
+      const prepared = prepareScopedQuery("trend", {
+        context: siteQueryContext(siteId, "private-dashboard"),
+        time: createQueryTime(
+          longWindow.startMs,
+          longWindow.endExclusiveMs,
+          "UTC",
+          longWindow.nowMs,
+        ),
+        filters: filterFixture({ path: "/pricing" }),
+        scopePreference: "visitor",
+      } as never).filters!;
+      for (const filters of [EMPTY_FILTER_DOCUMENT, prepared]) {
+        const before = calls.length;
+        const trend = await queryTrendFromD1(
+          actual,
+          siteId,
+          longWindow,
+          "hour",
+          filters,
+        );
+        expect(calls[before]).toMatch(
+          /CAST\((observed_at|started_at) AS INTEGER\)/,
+        );
+        expect(calls[before]).toMatch(
+          /CAST\((session_observed_at|session_started_at) AS INTEGER\)/,
+        );
+        expect(trend).toEqual(
+          await queryTrendFromD1(baseline, siteId, longWindow, "hour", filters),
+        );
+        const paths = ["/", "/pricing", "/missing"];
+        expect(
+          await queryPageCardTrendFromD1(
+            actual,
+            siteId,
+            longWindow,
+            "hour",
+            filters,
+            paths,
+          ),
+        ).toEqual(
+          await queryPageCardTrendFromD1(
+            baseline,
+            siteId,
+            longWindow,
+            "hour",
+            filters,
+            paths,
+          ),
+        );
+        expect(calls.at(-1)).toContain("CAST(startedAt AS INTEGER)");
+        expect(
+          await queryPageCardDetailsFromD1(
+            actual,
+            siteId,
+            longWindow,
+            "hour",
+            filters,
+            paths,
+            2,
+          ),
+        ).toEqual(
+          await queryPageCardDetailsFromD1(
+            baseline,
+            siteId,
+            longWindow,
+            "hour",
+            filters,
+            paths,
+            2,
+          ),
+        );
+        expect(calls.at(-1)).toContain("CAST(startedAt AS INTEGER)");
+      }
+    } finally {
+      sqlite.close();
     }
   });
 
