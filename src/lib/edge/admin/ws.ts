@@ -16,8 +16,10 @@ import {
   parseMemberSiteIdsJson,
 } from "@/lib/edge/auth/member-site-access";
 import {
+  isRealtimeUserId,
   REALTIME_LEASE_HEADER,
   REALTIME_LEASE_MAX_MS,
+  REALTIME_USER_HEADER,
 } from "@/lib/edge/ingest/websocket-support";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { Env } from "@/lib/edge/types";
@@ -208,7 +210,7 @@ export async function handleAdminWs(
 
   const token = extractSessionToken(request);
   const session = await verifySessionToken(token, secret);
-  if (!session) {
+  if (!session || !isRealtimeUserId(session.userId)) {
     return new Response("Unauthorized", { status: 401 });
   }
 
@@ -231,6 +233,7 @@ export async function handleAdminWs(
   const remaining = Number(session.exp) * 1000 - appNow();
   if (remaining <= 0) return new Response("Unauthorized", { status: 401 });
   const forwarded = new Request(forwardUrl, request);
+  forwarded.headers.set(REALTIME_USER_HEADER, session.userId);
   forwarded.headers.set(
     REALTIME_LEASE_HEADER,
     String(Date.now() + Math.min(remaining, REALTIME_LEASE_MAX_MS)),

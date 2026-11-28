@@ -726,6 +726,32 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           quotedId +
           ";",
       });
+      const member = await apiRequest<{ id: string }>(
+        page,
+        "POST",
+        "/api/private/admin/users",
+        {
+          email: "p2-revoked@example.test",
+          name: "P2 Revoked",
+          password: "isolated-member-password",
+          systemRole: "user",
+          teamName: "P2 Member Team",
+          teamSlug: "p2-member-team",
+          username: "p2-revoked",
+        },
+      );
+      expect(member.status).toBe(200);
+      const memberId = member.payload.data!.id;
+      expect(
+        (
+          await apiRequest(page, "POST", "/api/private/admin/members", {
+            teamId: team.id,
+            userId: memberId,
+            role: "member",
+            siteIds: [id],
+          })
+        ).status,
+      ).toBe(200);
       await signIn(page, "p2-preview", "isolated-preview-password");
       // Capture only real sockets created by the app, without replacing frames
       // or bypassing the native browser handshake.
@@ -895,6 +921,135 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         expect(countBaselines()).toBe(2);
         await changeSearch("realtimePreview", null);
         await expect(card).toHaveCount(0);
+        // Independently authenticated native sockets: the owner retains
+        // access, while the member's existing connection must be revoked.
+        const memberContext = await browser.newContext({
+          baseURL: new URL(page.url()).origin,
+        });
+        try {
+          const memberPage = await memberContext.newPage();
+          await signIn(memberPage, "p2-revoked", "isolated-member-password");
+          const observe = async (target: typeof page) =>
+            target.evaluate(async (siteId) => {
+              const endpoint = new URL(
+                "/api/private/realtime/ws",
+                location.origin,
+              );
+              endpoint.protocol =
+                location.protocol === "https:" ? "wss:" : "ws:";
+              endpoint.searchParams.set("siteId", siteId);
+              endpoint.searchParams.set("snapshot", "compact-v1");
+              const socket = new WebSocket(endpoint);
+              const probe = {
+                socket,
+                events: 0,
+                closeCode: null as number | null,
+                revoked: false,
+              };
+              Object.defineProperty(window, "__e2eRevocationProbe", {
+                value: probe,
+                configurable: true,
+              });
+              await new Promise<void>((resolve, reject) => {
+                const timer = setTimeout(
+                  () => reject(Error("Missing realtime snapshot")),
+                  10000,
+                );
+                socket.addEventListener("message", (event) => {
+                  const message = JSON.parse(String(event.data)) as {
+                    type: string;
+                  };
+                  if (message.type === "snapshot") {
+                    clearTimeout(timer);
+                    resolve();
+                  }
+                  if (message.type === "event") probe.events++;
+                  if (message.type === "authorization-revoked") {
+                    probe.revoked = true;
+                    socket.close(4003, "Authorization changed");
+                  }
+                });
+                socket.addEventListener("close", (event) => {
+                  probe.closeCode = event.code;
+                  clearTimeout(timer);
+                  reject(Error("Socket closed before snapshot"));
+                });
+              });
+            }, id);
+          const readProbe = async (target: typeof page) =>
+            target.evaluate(() => {
+              const probe = (
+                window as Window & {
+                  __e2eRevocationProbe?: {
+                    socket: WebSocket;
+                    events: number;
+                    revoked: boolean;
+                    closeCode: number | null;
+                  };
+                }
+              ).__e2eRevocationProbe;
+              if (!probe) throw new Error("Missing revocation probe");
+              return {
+                state: probe.socket.readyState,
+                events: probe.events,
+                revoked: probe.revoked,
+                closeCode: probe.closeCode,
+              };
+            });
+          await observe(page);
+          await observe(memberPage);
+          expect((await readProbe(memberPage)).state).toBe(1);
+          expect(
+            (
+              await apiRequest(page, "PATCH", "/api/private/admin/members", {
+                teamId: team.id,
+                userId: memberId,
+                intent: "remove",
+              })
+            ).status,
+          ).toBe(200);
+          await expect
+            .poll(async () => (await readProbe(memberPage)).closeCode)
+            .toBe(4003);
+          expect((await readProbe(memberPage)).revoked).toBe(true);
+          const ownerBefore = await readProbe(page);
+          const memberBefore = await readProbe(memberPage);
+          expect(ownerBefore.state).toBe(1);
+          await collect("/after-revocation");
+          await expect
+            .poll(async () => (await readProbe(page)).events)
+            .toBeGreaterThan(ownerBefore.events);
+          expect((await readProbe(memberPage)).events).toBe(
+            memberBefore.events,
+          );
+          const reconnect = await memberPage.evaluate(async (siteId) => {
+            const url = new URL("/api/private/realtime/ws", location.origin);
+            url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+            url.searchParams.set("siteId", siteId);
+            return await new Promise<boolean>((resolve, reject) => {
+              const socket = new WebSocket(url);
+              const timer = setTimeout(() => {
+                socket.close();
+                reject(Error("Handshake did not settle"));
+              }, 10000);
+              socket.addEventListener("open", () => {
+                clearTimeout(timer);
+                socket.close();
+                resolve(true);
+              });
+              socket.addEventListener("close", () => {
+                clearTimeout(timer);
+                resolve(false);
+              });
+            });
+          }, id);
+          expect(reconnect).toBe(false);
+          console.log(
+            "P2 member revocation closed the live socket; owner retained live traffic; member reconnect denied",
+          );
+        } finally {
+          await memberContext.close();
+        }
       } finally {
         await visitor.close();
       }

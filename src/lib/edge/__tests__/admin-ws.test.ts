@@ -9,6 +9,7 @@ import { handleAdminWs } from "@/lib/edge/admin/ws";
 import {
   REALTIME_LEASE_HEADER,
   REALTIME_LEASE_MAX_MS,
+  REALTIME_USER_HEADER,
 } from "@/lib/edge/ingest/websocket-support";
 import { setE2eClock } from "@/lib/edge/runtime/e2e-clock";
 import { deriveSecret, SECRET_PURPOSES } from "@/lib/secrets";
@@ -155,6 +156,7 @@ describe("handleAdminWs", () => {
         headers: {
           authorization: `Bearer ${token}`,
           [REALTIME_LEASE_HEADER]: "999999999999999",
+          [REALTIME_USER_HEADER]: "other-user",
         },
       }),
       env as any,
@@ -166,6 +168,7 @@ describe("handleAdminWs", () => {
     expect(fetchMock).toHaveBeenCalledWith(expect.any(Request));
     const forwarded = fetchMock.mock.calls[0]?.[0] as Request;
     expect(forwarded.url).toBe("https://ingest.internal/ws?siteId=site-1");
+    expect(forwarded.headers.get(REALTIME_USER_HEADER)).toBe("user-1");
     expect(
       Number(forwarded.headers.get(REALTIME_LEASE_HEADER)),
     ).toBeGreaterThan(Date.now());

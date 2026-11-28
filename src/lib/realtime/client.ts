@@ -27,6 +27,8 @@ import type {
   RealtimeVisitorPoint,
 } from "@/lib/realtime/types";
 import {
+  REALTIME_AUTHORIZATION_REVOKED,
+  REALTIME_AUTHORIZATION_REVOKED_CLOSE_CODE,
   REALTIME_BASELINE_SNAPSHOT_MAX_AGE_MS,
   REALTIME_BASELINE_SNAPSHOT_OVERLAP_MS,
   REALTIME_BASELINE_TAIL_MAX_MS,
@@ -409,6 +411,34 @@ function stopChannel(channel: ChannelContext): void {
   }
   channel.socket = null;
 }
+function revokeChannelAuthorization(channel: ChannelContext): void {
+  const socket = channel.socket;
+  if (socket) {
+    // No callbacks from this generation may publish again or schedule repair.
+    socket.onopen = null;
+    socket.onmessage = null;
+    socket.onerror = null;
+    socket.onclose = null;
+    channel.socket = null;
+  }
+  stopChannel(channel);
+  channel.state = createIdleRealtimeChannelState("failed");
+  channel.activeEventTimes = [];
+  channel.records = new RecentEventStore();
+  publishChannelState(channel);
+  if (socket) {
+    try {
+      socket.close(
+        REALTIME_AUTHORIZATION_REVOKED_CLOSE_CODE,
+        "Authorization changed",
+      );
+    } catch {
+      /* Transport already closed. */
+    }
+  }
+  if (channel.refCount === 0 && channels.get(channel.siteId) === channel)
+    channels.delete(channel.siteId);
+}
 function connect(channel: ChannelContext): void {
   if (channel.refCount <= 0) return;
 
@@ -463,6 +493,10 @@ function attachSocketHandlers(channel: ChannelContext): void {
     const payload = decodeRealtimeEnvelope(message.data);
     if (!payload) return;
 
+    if (payload.type === REALTIME_AUTHORIZATION_REVOKED) {
+      revokeChannelAuthorization(channel);
+      return;
+    }
     if (payload.type === "snapshot") {
       applySnapshot(channel, payload.data);
       publishChannelState(channel);
@@ -479,7 +513,11 @@ function attachSocketHandlers(channel: ChannelContext): void {
     channel.socket?.close();
   };
 
-  channel.socket.onclose = () => {
+  channel.socket.onclose = (event) => {
+    if (event?.code === REALTIME_AUTHORIZATION_REVOKED_CLOSE_CODE) {
+      revokeChannelAuthorization(channel);
+      return;
+    }
     if (channel.connectWatchdog) {
       clearTimeout(channel.connectWatchdog);
       channel.connectWatchdog = null;
@@ -2037,7 +2075,7 @@ function normalizeRealtimeVisit(payload: unknown): RealtimeVisit | null {
   };
 }
 function decodeRealtimeEnvelope(data: unknown): {
-  type: "snapshot" | "event";
+  type: "snapshot" | "event" | typeof REALTIME_AUTHORIZATION_REVOKED;
   data?: unknown;
 } | null {
   try {
@@ -2046,7 +2084,11 @@ function decodeRealtimeEnvelope(data: unknown): {
       type?: string;
       data?: unknown;
     };
-    if (payload.type === "snapshot" || payload.type === "event") {
+    if (
+      payload.type === "snapshot" ||
+      payload.type === "event" ||
+      payload.type === REALTIME_AUTHORIZATION_REVOKED
+    ) {
       return {
         type: payload.type,
         data: payload.data,

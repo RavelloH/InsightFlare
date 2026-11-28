@@ -37,7 +37,7 @@ class FakeSocket {
   onopen: EmptyHandler | null = null;
   onmessage: MessageHandler | null = null;
   onerror: EmptyHandler | null = null;
-  onclose: EmptyHandler | null = null;
+  onclose: ((event?: { code: number }) => void) | null = null;
   readonly close = vi.fn(() => {
     if (this.readyState === FakeSocket.CLOSED) return;
     this.readyState = FakeSocket.CLOSED;
@@ -61,10 +61,10 @@ class FakeSocket {
     this.onerror?.();
   }
 
-  closeFromServer(): void {
+  closeFromServer(code?: number): void {
     if (this.readyState === FakeSocket.CLOSED) return;
     this.readyState = FakeSocket.CLOSED;
-    this.onclose?.();
+    this.onclose?.(code === undefined ? undefined : { code });
   }
 }
 
@@ -2481,6 +2481,50 @@ describe("realtime client", () => {
     );
   });
 
+  it.each(["message", "close"] as const)(
+    "purges the authorized channel on revocation via %s",
+    async (trigger) => {
+      const client = await importClientWithEnv();
+      vi.stubGlobal("WebSocket", FakeSocket);
+      const activity = vi.fn();
+      const stop = client.subscribeRealtimeActivity("revoked-site", activity);
+      releases.push(client.acquireRealtimeChannel("revoked-site"));
+      const socket = sockets[0]!;
+      socket.open();
+      const event = (id: string) => ({
+        id,
+        eventType: "visit",
+        eventAt: Date.now(),
+        visitorId: "v",
+        sessionId: "s",
+      });
+      socket.message(
+        realtimeMessage("snapshot", { activeNow: 1, events: [event("old")] }),
+      );
+      expect(
+        client.getRealtimeChannelState("revoked-site").events,
+      ).toHaveLength(1);
+      socket.message(realtimeMessage("event", event("pending")));
+      if (trigger === "message")
+        socket.message(JSON.stringify({ type: "authorization-revoked" }));
+      else socket.closeFromServer(4003);
+      expect(client.getRealtimeChannelState("revoked-site")).toMatchObject({
+        status: "failed",
+        snapshotActiveNow: null,
+        activeNow: 0,
+        viewsLast30m: 0,
+        events: [],
+        visits: [],
+      });
+      expect(activity).toHaveBeenCalledWith({ type: "gap" });
+      socket.message(realtimeMessage("event", event("late")));
+      vi.advanceTimersByTime(60000);
+      expect(sockets).toHaveLength(1);
+      expect(client.getRealtimeChannelState("revoked-site").events).toEqual([]);
+      expect(latestBroadcastState().events).toEqual([]);
+      stop();
+    },
+  );
   it("sets disconnected on socket errors and lets close schedule a reconnect", async () => {
     const client = await importClientWithEnv();
     vi.stubGlobal("WebSocket", FakeSocket);

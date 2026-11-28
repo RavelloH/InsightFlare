@@ -9,6 +9,9 @@ import type {
 export type RealtimeConnectionState =
   "connecting" | "connected" | "disconnected" | "failed";
 
+export const REALTIME_AUTHORIZATION_REVOKED = "authorization-revoked";
+export const REALTIME_AUTHORIZATION_REVOKED_CLOSE_CODE = 4003;
+
 export const REALTIME_BASELINE_TAIL_MAX_MS = 32 * 60_000;
 export const REALTIME_BASELINE_SNAPSHOT_MAX_AGE_MS = 30_000;
 export const REALTIME_BASELINE_SNAPSHOT_OVERLAP_MS = 60_000;

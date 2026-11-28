@@ -119,6 +119,7 @@ describe("bounded WebSocket snapshot", () => {
         deserializeAttachment: () => ({
           version: WEBSOCKET_ATTACHMENT_VERSION,
           leaseUntilMs: 1001,
+          userId: "user-1",
         }),
       } as unknown as WebSocket;
       const sqlAll = vi.fn(() => {
@@ -142,6 +143,7 @@ describe("bounded WebSocket snapshot", () => {
       deserializeAttachment: () => ({
         version: WEBSOCKET_ATTACHMENT_VERSION,
         leaseUntilMs: Date.now() + 60_000,
+        userId: "user-1",
       }),
     } as unknown as WebSocket;
     expect(

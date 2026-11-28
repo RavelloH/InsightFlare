@@ -91,9 +91,12 @@ import {
 import { readTrafficVisitSnapshot as readTrafficVisitSnapshotFromDatabase } from "./visit-snapshot-reader";
 import {
   getDurableObjectWebSockets,
+  isRealtimeUserId,
   REALTIME_LEASE_HEADER,
   REALTIME_LEASE_MAX_MS,
+  REALTIME_USER_HEADER,
   rememberWebSocketLease,
+  revokeRealtimeUserSockets,
   WEBSOCKET_ATTACHMENT_VERSION,
   type WebSocketAttachment,
   websocketCloseCode,
@@ -154,6 +157,7 @@ export class IngestDurableObject extends DurableObject {
       (
         {
           "/ws": "do.ws",
+          "/realtime-revoke": "do.realtime_revoke",
           "/ingest": "do.ingest",
           "/snapshot": "do.snapshot",
           "/active": "do.active",
@@ -202,6 +206,14 @@ export class IngestDurableObject extends DurableObject {
   ): Promise<Response> {
     if (url.pathname === "/ws") {
       return this.handleWebSocket(request, url, logger);
+    }
+
+    if (url.pathname === "/realtime-revoke" && request.method === "POST") {
+      const userId = request.headers.get(REALTIME_USER_HEADER);
+      if (!isRealtimeUserId(userId))
+        return new Response("Invalid user", { status: 400 });
+      const result = revokeRealtimeUserSockets(this.doState, userId);
+      return jsonResponse({ ok: result.failed === 0, ...result });
     }
 
     if (url.pathname === "/ingest" && request.method === "POST") {
@@ -375,7 +387,9 @@ export class IngestDurableObject extends DurableObject {
     // Only the private Worker handshake mints this internal lease.
     const now = Date.now();
     const leaseUntilMs = Number(request.headers.get(REALTIME_LEASE_HEADER));
+    const userId = request.headers.get(REALTIME_USER_HEADER);
     if (
+      !isRealtimeUserId(userId) ||
       !Number.isSafeInteger(leaseUntilMs) ||
       leaseUntilMs <= now ||
       leaseUntilMs > now + REALTIME_LEASE_MAX_MS + 5_000
@@ -392,6 +406,7 @@ export class IngestDurableObject extends DurableObject {
       version: WEBSOCKET_ATTACHMENT_VERSION,
       connectedAtMs: now,
       leaseUntilMs,
+      userId,
     } satisfies WebSocketAttachment);
     rememberWebSocketLease(server, leaseUntilMs);
     logger.info("do.websocket.connected");

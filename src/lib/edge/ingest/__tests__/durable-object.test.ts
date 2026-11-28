@@ -10,8 +10,11 @@ import {
   readRecentRealtimeEvents,
 } from "@/lib/edge/ingest/realtime";
 import {
+  readWebSocketLease,
   REALTIME_LEASE_HEADER,
   REALTIME_LEASE_MAX_MS,
+  REALTIME_USER_HEADER,
+  WEBSOCKET_ATTACHMENT_VERSION,
 } from "@/lib/edge/ingest/websocket-support";
 import type {
   Env,
@@ -853,7 +856,10 @@ describe("IngestDurableObject", () => {
       String(NOW + REALTIME_LEASE_MAX_MS + 6000),
       "not-a-number",
     ]) {
-      const headers = new Headers({ Upgrade: "websocket" });
+      const headers = new Headers({
+        Upgrade: "websocket",
+        [REALTIME_USER_HEADER]: "user-1",
+      });
       if (until !== undefined) headers.set(REALTIME_LEASE_HEADER, until);
       const denied = await ctx.object.fetch(
         new Request("https://ingest.internal/ws", { headers }),
@@ -883,7 +889,9 @@ describe("IngestDurableObject", () => {
               ? "websocket"
               : name.toLowerCase() === REALTIME_LEASE_HEADER
                 ? String(Date.now() + REALTIME_LEASE_MAX_MS)
-                : null,
+                : name.toLowerCase() === REALTIME_USER_HEADER
+                  ? "user-1"
+                  : null,
         },
       } as unknown as Request);
       // The untrusted query token is irrelevant; the Worker-issued lease authorizes the upgrade.
@@ -893,6 +901,53 @@ describe("IngestDurableObject", () => {
     }
   });
 
+  it("invalidates only the target user's attachments even when socket close fails", async () => {
+    const ctx = createTestDo();
+    const attach = (userId: string) => {
+      const socket = new FakeWebSocket();
+      socket.serializeAttachment({
+        version: WEBSOCKET_ATTACHMENT_VERSION,
+        connectedAtMs: NOW,
+        leaseUntilMs: NOW + 60000,
+        userId,
+      });
+      ctx.state.acceptWebSocket(socket as unknown as WebSocket);
+      return socket;
+    };
+    const target = attach("member-1"),
+      failed = attach("member-1"),
+      other = attach("member-2");
+    failed.failClose = true;
+    expect(readWebSocketLease(failed as unknown as WebSocket)).toBe(
+      NOW + 60000,
+    );
+    const request = new Request("https://ingest.internal/realtime-revoke", {
+      method: "POST",
+      headers: { [REALTIME_USER_HEADER]: "member-1" },
+    });
+    const response = await ctx.object.fetch(request);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: false, revoked: 1, failed: 1 });
+    expect(target.closed).toBe(true);
+    expect(other.closed).toBe(false);
+    expect(failed.deserializeAttachment()).toMatchObject({ leaseUntilMs: 0 });
+    expect(readWebSocketLease(failed as unknown as WebSocket)).toBe(0);
+    const recovered = new FakeWebSocket();
+    recovered.serializeAttachment(failed.deserializeAttachment());
+    expect(readWebSocketLease(recovered as unknown as WebSocket)).toBe(0);
+    await postIngest(ctx.object, envelope({ visitId: "revocation-traffic" }));
+    expect(target.sent).toEqual([
+      JSON.stringify({ type: "authorization-revoked" }),
+    ]);
+    expect(failed.sent).toEqual(target.sent);
+    expect(other.sent).toHaveLength(1);
+    const missing = await ctx.object.fetch(
+      new Request("https://ingest.internal/realtime-revoke", {
+        method: "POST",
+      }),
+    );
+    expect(missing.status).toBe(400);
+  });
   it("uses snapshot defaults and accepts authenticated websocket upgrades", async () => {
     const ctx = createTestDo({ ADMIN_WS_TOKEN: "secret-token" });
 
@@ -927,7 +982,9 @@ describe("IngestDurableObject", () => {
               ? "websocket"
               : name.toLowerCase() === REALTIME_LEASE_HEADER
                 ? String(Date.now() + REALTIME_LEASE_MAX_MS)
-                : null,
+                : name.toLowerCase() === REALTIME_USER_HEADER
+                  ? "user-1"
+                  : null,
         },
       } as unknown as Request);
 
@@ -1040,7 +1097,9 @@ describe("IngestDurableObject", () => {
               ? "websocket"
               : name.toLowerCase() === REALTIME_LEASE_HEADER
                 ? String(Date.now() + REALTIME_LEASE_MAX_MS)
-                : null,
+                : name.toLowerCase() === REALTIME_USER_HEADER
+                  ? "user-1"
+                  : null,
         },
       } as unknown as Request);
       expect(response.status).toBe(101);
@@ -2905,7 +2964,9 @@ describe("IngestDurableObject", () => {
               ? "websocket"
               : name.toLowerCase() === REALTIME_LEASE_HEADER
                 ? String(Date.now() + REALTIME_LEASE_MAX_MS)
-                : null,
+                : name.toLowerCase() === REALTIME_USER_HEADER
+                  ? "user-1"
+                  : null,
         },
       }) as unknown as Request;
     const RealResponse = globalThis.Response;
@@ -3711,7 +3772,9 @@ describe("IngestDurableObject", () => {
             ? "websocket"
             : name.toLowerCase() === REALTIME_LEASE_HEADER
               ? String(Date.now() + REALTIME_LEASE_MAX_MS)
-              : null,
+              : name.toLowerCase() === REALTIME_USER_HEADER
+                ? "user-1"
+                : null,
       },
     } as unknown as Request);
     vi.stubGlobal("Response", RealResponse);

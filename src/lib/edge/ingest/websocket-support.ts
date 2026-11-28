@@ -1,4 +1,10 @@
-export const WEBSOCKET_ATTACHMENT_VERSION = 1;
+import {
+  REALTIME_AUTHORIZATION_REVOKED,
+  REALTIME_AUTHORIZATION_REVOKED_CLOSE_CODE,
+} from "@/lib/realtime/types";
+
+export const WEBSOCKET_ATTACHMENT_VERSION = 2;
+export const REALTIME_USER_HEADER = "x-insightflare-realtime-user";
 export const REALTIME_LEASE_HEADER = "x-insightflare-realtime-lease-until";
 export const REALTIME_LEASE_MAX_MS = 15 * 60_000;
 
@@ -6,6 +12,7 @@ export interface WebSocketAttachment {
   version: typeof WEBSOCKET_ATTACHMENT_VERSION;
   connectedAtMs: number;
   leaseUntilMs: number;
+  userId: string;
 }
 
 // No SQL, alarm or periodic read. Hibernation reconstructs from the serialized
@@ -23,6 +30,7 @@ export function readWebSocketLease(socket: WebSocket): number {
       socket.deserializeAttachment() as Partial<WebSocketAttachment> | null;
     if (
       value?.version === WEBSOCKET_ATTACHMENT_VERSION &&
+      isRealtimeUserId(value.userId) &&
       typeof value.leaseUntilMs === "number" &&
       Number.isSafeInteger(value.leaseUntilMs)
     ) {
@@ -33,6 +41,61 @@ export function readWebSocketLease(socket: WebSocket): number {
   }
   rememberWebSocketLease(socket, until);
   return until;
+}
+export function isRealtimeUserId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= 120 &&
+    value.trim() === value
+  );
+}
+
+/** Only invoked on a permission write. Persist the invalid lease in the
+ * existing attachment before attempting close, so failed closes cannot
+ * keep sending on this incarnation or after hibernation. */
+export function revokeRealtimeUserSockets(
+  state: DurableObjectState,
+  userId: string,
+): { revoked: number; failed: number } {
+  let revoked = 0,
+    failed = 0;
+  for (const socket of getDurableObjectWebSockets(state)) {
+    let attachment: Partial<WebSocketAttachment> | null;
+    try {
+      attachment =
+        socket.deserializeAttachment() as Partial<WebSocketAttachment> | null;
+    } catch {
+      failed++;
+      continue;
+    }
+    if (
+      attachment?.version !== WEBSOCKET_ATTACHMENT_VERSION ||
+      attachment.userId !== userId
+    )
+      continue;
+    rememberWebSocketLease(socket, 0);
+    try {
+      socket.serializeAttachment({ ...attachment, leaseUntilMs: 0 });
+    } catch {
+      failed++;
+    }
+    try {
+      socket.send(JSON.stringify({ type: REALTIME_AUTHORIZATION_REVOKED }));
+    } catch {
+      failed++;
+    }
+    try {
+      socket.close(
+        REALTIME_AUTHORIZATION_REVOKED_CLOSE_CODE,
+        "Authorization changed",
+      );
+      revoked++;
+    } catch {
+      failed++;
+    }
+  }
+  return { revoked, failed };
 }
 export function websocketCloseCode(code: number): number {
   if (

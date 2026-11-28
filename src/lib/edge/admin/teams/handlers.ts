@@ -10,9 +10,11 @@ import {
   eq,
   excluded,
   filter,
+  inList,
   insert,
   join,
   limit,
+  not,
   onConflictDoUpdate,
   param,
   project,
@@ -23,7 +25,7 @@ import {
   unixepoch,
   update,
 } from "@/lib/db";
-import type { SqlExpression } from "@/lib/db/query/expression";
+import type { Predicate, SqlExpression } from "@/lib/db/query/expression";
 import {
   canAdministerTeam,
   canManageTeam,
@@ -57,6 +59,8 @@ import {
   parseMemberSiteIdsJson,
   serializeMemberSiteIds,
 } from "@/lib/edge/auth/member-site-access";
+import { REALTIME_USER_HEADER } from "@/lib/edge/ingest/websocket-support";
+import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 import { deleteSiteScriptSettings } from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
 import { clampString } from "@/lib/edge/utils";
@@ -112,7 +116,96 @@ function membershipByTeamAndUser(teamId: string, userId: string) {
       eq(members.columns.user_id, param(userId)),
     ),
   );
-  return limit(project(matching, { role: matching.columns.role }), 1);
+  return limit(
+    project(matching, {
+      role: matching.columns.role,
+      siteIdsJson: matching.columns.site_ids_json,
+    }),
+    1,
+  );
+}
+// [] is unrestricted; null means no membership. Only permission reductions
+// notify sockets. Bound fan-out to protect the Worker subrequest budget.
+const MAX_REALTIME_REVOCATION_SITES = 24;
+function memberScope(role: unknown, siteIds: unknown): string[] {
+  return role === "admin" || role === "owner"
+    ? []
+    : parseMemberSiteIdsJson(siteIds);
+}
+async function notifyReducedMemberAccess(
+  env: Env,
+  teamId: string,
+  userId: string,
+  previous: string[],
+  next: string[] | null,
+): Promise<void> {
+  if (
+    next?.length === 0 ||
+    (next && previous.length > 0 && previous.every((id) => next.includes(id)))
+  )
+    return;
+  const logger = currentInvocationLogger();
+  try {
+    const sites = scan(schema.sites);
+    // Use bounded SQL predicates where the binding budget permits; otherwise
+    // enumerate a bounded prefix and use the same membership semantics locally.
+    let predicate: Predicate = eq(sites.columns.team_id, param(teamId));
+    const narrowed = previous.length + (next?.length ?? 0) <= 80;
+    if (narrowed && previous.length > 0)
+      predicate = and(predicate, inList(sites.columns.id, previous));
+    if (narrowed && next?.length)
+      predicate = and(predicate, not(inList(sites.columns.id, next)));
+    const matching = filter(sites, predicate);
+    const rows = await database(env).all(
+      compileD1Query(
+        limit(
+          project(matching, { id: matching.columns.id }),
+          MAX_REALTIME_REVOCATION_SITES + 1,
+        ),
+        { tag: "admin.realtime.revocation_sites" },
+      ),
+    );
+    const candidates = rows.results.flatMap(({ id }) =>
+      id &&
+      (previous.length === 0 || previous.includes(id)) &&
+      (!next || !next.includes(id))
+        ? [id]
+        : [],
+    );
+    let failed = 0;
+    for (
+      let offset = 0;
+      offset < Math.min(candidates.length, MAX_REALTIME_REVOCATION_SITES);
+      offset += 4
+    ) {
+      const batch = candidates.slice(
+        offset,
+        Math.min(offset + 4, MAX_REALTIME_REVOCATION_SITES),
+      );
+      const results = await Promise.allSettled(
+        batch.map(async (siteId) => {
+          const stub = env.INGEST_DO.get(env.INGEST_DO.idFromName(siteId));
+          const response = await stub.fetch(
+            "https://ingest.internal/realtime-revoke",
+            { method: "POST", headers: { [REALTIME_USER_HEADER]: userId } },
+          );
+          if (!response.ok) throw Error("realtime_revoke_failed");
+          const result = (await response.json()) as { ok?: boolean };
+          if (result.ok !== true) throw Error("realtime_revoke_incomplete");
+        }),
+      );
+      failed += results.filter((result) => result.status === "rejected").length;
+    }
+    if (failed || rows.results.length > MAX_REALTIME_REVOCATION_SITES)
+      logger?.warn("admin.realtime.revocation_partial", {
+        failed,
+        truncated: rows.results.length > MAX_REALTIME_REVOCATION_SITES,
+      });
+  } catch {
+    logger?.warn("admin.realtime.revocation_failed");
+  }
+  // Membership is already committed. The bounded server lease remains the
+  // fallback for notification failure, fan-out limits and handshake races.
 }
 export async function handleTeamsAdmin(
   req: Request,
@@ -519,6 +612,14 @@ export async function handleMembersAdmin(
         { tag: "admin.team_members.upsert" },
       ),
     );
+    if (existingRole)
+      await notifyReducedMemberAccess(
+        env,
+        teamId,
+        m.id,
+        memberScope(existingRole.role, existingRole.siteIdsJson),
+        memberScope(targetRole, siteIds),
+      );
     return jsonResponseFor(req, {
       ok: true,
       data: {
@@ -594,6 +695,13 @@ export async function handleMembersAdmin(
           { tag: "admin.team_members.update_role" },
         ),
       );
+      await notifyReducedMemberAccess(
+        env,
+        teamId,
+        userId,
+        memberScope(existing.role, existing.siteIdsJson),
+        memberScope(nextRole, existing.siteIdsJson),
+      );
       return jsonResponseFor(req, {
         ok: true,
         data: { teamId, userId, role: nextRole, updated: true },
@@ -626,6 +734,13 @@ export async function handleMembersAdmin(
           { tag: "admin.team_members.update_sites" },
         ),
       );
+      await notifyReducedMemberAccess(
+        env,
+        teamId,
+        userId,
+        memberScope(existing.role, existing.siteIdsJson),
+        siteIds,
+      );
       return jsonResponseFor(req, {
         ok: true,
         data: { teamId, userId, siteIds, updated: true },
@@ -648,6 +763,13 @@ export async function handleMembersAdmin(
         { tag: "admin.team_members.delete" },
       ),
     ]);
+    await notifyReducedMemberAccess(
+      env,
+      teamId,
+      userId,
+      memberScope(existing.role, existing.siteIdsJson),
+      null,
+    );
     return jsonResponseFor(req, {
       ok: true,
       data: { teamId, userId, removed: true },
