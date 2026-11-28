@@ -657,7 +657,7 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
  * with the real browser/DO clock just for this isolated site. */
 export function registerOverviewPreviewScenario(context: E2eContext) {
   test("P2 isolated real overview preview", async ({ page, browser }) => {
-    test.setTimeout(210_000);
+    test.setTimeout(240_000);
     const control = process.env.INSIGHTFLARE_E2E_CONTROL_TOKEN!;
     const ctl = async (path: string, body: Record<string, unknown>) => {
       const response = await page.request.post("/__e2e__/" + path, {
@@ -1191,6 +1191,141 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
             "P2 product observation opt-in, capture, stop and scope isolation verified",
           );
         } else await expect(entry).toHaveCount(0);
+
+        // Exercise the actual D1 rollup reader and private Worker response
+        // with nonempty history, not only the small raw-tail browser fixture.
+        const historyHours = 700,
+          historyViews = 4000,
+          hourMs = 3600000;
+        const firstHour = hour - historyHours + 1;
+        const historyId = (prefix: string, index: number) =>
+          prefix + "-" + index.toString(16).padStart(32, "0");
+        for (let offset = 0; offset < historyHours; offset += 50) {
+          const rows: string[] = [];
+          for (let i = offset; i < Math.min(offset + 50, historyHours); i++) {
+            const start = Math.floor((i * historyViews) / historyHours);
+            const stop = Math.floor(((i + 1) * historyViews) / historyHours);
+            const visitors = Array.from({ length: stop - start }, (_, j) =>
+              historyId("v", start + j),
+            );
+            const sessions = Array.from({ length: stop - start }, (_, j) => [
+              historyId("s", start + j),
+              1,
+            ]);
+            const count = stop - start,
+              bucket = firstHour + i;
+            rows.push(
+              "(" +
+                [
+                  quotedId,
+                  "(SELECT site_pk FROM site_identities WHERE site_id=" +
+                    quotedId +
+                    ")",
+                  bucket,
+                  count,
+                  count,
+                  count,
+                  count,
+                  "'" + JSON.stringify(visitors) + "'",
+                  "'" + JSON.stringify(sessions) + "'",
+                  (bucket + 1) * hourMs,
+                ].join(",") +
+                ")",
+            );
+          }
+          await ctl("d1/execute", {
+            sql:
+              "INSERT INTO visit_hourly_rollups(site_id,site_pk,hour_bucket,views,sessions,visitors,bounces,visitor_set_json,session_counts_json,input_cutoff_ms) VALUES " +
+              rows.join(",") +
+              ";",
+          });
+        }
+        await context.flushSite(page, id);
+        const historyNow = Date.now() + 5000;
+        await ctl("clock/set", { nowMs: historyNow });
+        const measurements: {
+          mode: string;
+          wallMs: number;
+          bytes: number;
+          rowsRead: string | null;
+          cache: string | null;
+          baselineBytes: number;
+        }[] = [];
+        for (let iteration = 0; iteration < 3; iteration++) {
+          const to = historyNow + iteration * 1000;
+          const ordinaryPath =
+            siteQueryPathForWindow(id, "overview", firstHour * hourMs, to) +
+            "&includeDetail=1&interval=hour&timeZone=UTC";
+          const candidatePath =
+            ordinaryPath +
+            "&includeViewsBaseline=1&viewsBaselineTailFromMs=" +
+            (historyNow - 29 * 60_000);
+          const read = async (mode: string, path: string) => {
+            const start = performance.now();
+            const response = await page.request.get(path, {
+              headers: { "cache-control": "no-cache" },
+            });
+            const bytes = await response.body();
+            const wallMs = performance.now() - start;
+            expect(response.status()).toBe(200);
+            const data = JSON.parse(bytes.toString("utf8"));
+            const headers = response.headers();
+            measurements.push({
+              mode,
+              wallMs,
+              bytes: bytes.length,
+              rowsRead: headers["x-insightflare-d1-rows-read"] ?? null,
+              cache: headers["x-insightflare-cache"] ?? null,
+              baselineBytes: data.viewsBaseline
+                ? Buffer.byteLength(JSON.stringify(data.viewsBaseline))
+                : 0,
+            });
+            expect(headers["x-insightflare-data-source"]).toBe("rollup");
+            if (mode === "candidate")
+              expect(headers["cache-control"]).toContain("no-store");
+            return data;
+          };
+          // Alternate order to reduce warm-up bias. Wall times are descriptive,
+          // not a flaky performance assertion or Cloudflare CPU measurement.
+          const first = await read(
+            iteration % 2 === 0 ? "ordinary" : "candidate",
+            iteration % 2 === 0 ? ordinaryPath : candidatePath,
+          );
+          const second = await read(
+            iteration % 2 === 0 ? "candidate" : "ordinary",
+            iteration % 2 === 0 ? candidatePath : ordinaryPath,
+          );
+          const ordinary = iteration % 2 === 0 ? first : second,
+            candidate = iteration % 2 === 0 ? second : first;
+          expect(ordinary.data.views).toBe(historyViews + 4);
+          expect(ordinary.viewsBaseline).toBeUndefined();
+          expect(candidate.data).toEqual(ordinary.data);
+          expect(candidate.detail).toEqual(ordinary.detail);
+          expect(
+            candidate.viewsBaseline.historicalViews +
+              candidate.viewsBaseline.persistedTail.length,
+          ).toBe(historyViews + 4);
+          expect(candidate.viewsBaseline.distinct.visitorIds).toHaveLength(
+            candidate.data.visitors,
+          );
+          expect(candidate.viewsBaseline.distinct.sessionIds).toHaveLength(
+            candidate.data.sessions,
+          );
+          expect(
+            candidate.viewsBaseline.identityTrend.visitorIndicesByBucket,
+          ).toHaveLength(candidate.viewsBaseline.trend.length);
+          expect(
+            candidate.viewsBaseline.identityTrend.firstBucketBySession,
+          ).toHaveLength(candidate.data.sessions);
+          expect(candidate.viewsBaseline.dimensions).toBeUndefined();
+          expect(
+            Buffer.byteLength(JSON.stringify(candidate.viewsBaseline)),
+          ).toBeLessThanOrEqual(512 * 1024);
+        }
+        console.log(
+          "P2 long-history Worker response comparison: " +
+            JSON.stringify(measurements),
+        );
       } finally {
         await visitor.close();
       }
