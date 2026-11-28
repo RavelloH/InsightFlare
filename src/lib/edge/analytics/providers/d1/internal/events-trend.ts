@@ -33,7 +33,9 @@ export async function queryEventTotalsTrendFromD1(
 > {
   const source = buildEventFilteredSourceCte(siteId, window, filters);
   const buckets = buildTimeBuckets(window, interval);
-  const bucket = timeBucketCase(buckets, "occurred_at");
+  const bucket = timeBucketCase(buckets, "occurred_at", {
+    compactUniform: true,
+  });
   const rows = await queryD1All<{ bucket: number; events: number }>(
     env,
     `${source.cte},
@@ -134,7 +136,9 @@ export async function queryEventsTrendFromD1(
   eventName?: string,
 ) {
   const buckets = buildTimeBuckets(window, interval);
-  const bucket = timeBucketCase(buckets, "occurred_at");
+  const bucket = timeBucketCase(buckets, "occurred_at", {
+    compactUniform: true,
+  });
   const scope = scopedFilterMetadata(filters)?.plan.scope;
   // Nonempty entity scopes repeat costly membership qualification.
   // Reuse the measured Visit-evidence guard only on the shared statement.
@@ -304,7 +308,9 @@ export async function queryEventTypeTrendFromD1(
     eventName,
   );
   const buckets = buildTimeBuckets(window, interval);
-  const bucket = timeBucketCase(buckets, "occurred_at");
+  const bucket = timeBucketCase(buckets, "occurred_at", {
+    compactUniform: true,
+  });
   const rows = await queryD1All<EventTypeTrendPointRow>(
     env,
     `${source.cte},

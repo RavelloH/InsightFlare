@@ -33,7 +33,9 @@ export async function queryRetentionFromD1(
   granularity: Interval,
 ): Promise<RetentionResult> {
   const buckets = buildTimeBuckets(window, granularity);
-  const bucket = timeBucketCase(buckets, "started_at");
+  const bucket = timeBucketCase(buckets, "started_at", {
+    compactUniform: true,
+  });
 
   // A prepared scoped filter already has its final visit relation. Keep the
   // legacy source/filter path intact for direct callers without scope
