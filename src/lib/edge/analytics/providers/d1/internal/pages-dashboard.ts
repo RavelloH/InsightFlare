@@ -548,20 +548,27 @@ export async function queryPagesDashboard(
       "pages-dashboard",
       pageDashboardCursor,
     );
-    // Only the measured boolean visitor first-page shape amortizes the
-    // extra materialized relation. Keep the original path for every other
-    // sort, search, cursor, and comparison shape.
+    // Share the measured entity-scoped first-page shapes only. Event
+    // filters can be cheaper as separate scans; other shapes retain the
+    // original path until their costs have been measured.
     const root = filters.root;
+    const scope = effectiveScopeForPagination(filters);
+    const measuredFilter =
+      (root?.kind === "and" &&
+        root.children.some(
+          (child) => child.kind === "or" || child.kind === "not",
+        )) ||
+      (root?.kind === "condition" &&
+        root.target.kind === "field" &&
+        root.target.field === "geo.country" &&
+        root.operator === "eq");
     const shareCurrent =
       !page.cursor &&
       !input.search?.trim() &&
       (input.sort?.key ?? "views") === "views" &&
       (input.sort?.direction ?? "desc") === "desc" &&
-      effectiveScopeForPagination(filters) === "visitor" &&
-      root?.kind === "and" &&
-      root.children.some(
-        (child) => child.kind === "or" || child.kind === "not",
-      );
+      (scope === "visitor" || scope === "session") &&
+      measuredFilter;
     const shared = shareCurrent
       ? await queryPageCardMetricsAndDetailsFromD1(
           env,

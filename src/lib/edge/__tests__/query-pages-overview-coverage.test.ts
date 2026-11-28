@@ -1804,7 +1804,7 @@ describe("edge paginated page and referrer readers", () => {
     }
   });
 
-  it("shares complex visitor page facts only for the measured first-page shape", async () => {
+  it("shares measured entity-scoped page facts only for the first-page shape", async () => {
     const sqlite = createScopedOverviewSqliteEnv();
     const calls: string[] = [];
     const env = {
@@ -1951,6 +1951,72 @@ describe("edge paginated page and referrer readers", () => {
         expect(
           calls.every((sql) => !sql.includes("page_rows AS MATERIALIZED")),
         ).toBe(true);
+      }
+      for (const [scopePreference, expression, shouldShare] of [
+        [
+          "session",
+          '(geo.country eq "US" or client.browser eq "Chrome") and not (page.path eq "/docs")',
+          true,
+        ],
+        ["visitor", 'geo.country eq "US"', true],
+        ["session", 'geo.country eq "US"', true],
+        [
+          "event",
+          '(geo.country eq "US" or client.browser eq "Chrome") and not (page.path eq "/docs")',
+          false,
+        ],
+        ["event", 'geo.country eq "US"', false],
+        ["visitor", 'client.browser eq "Chrome"', false],
+      ] as const) {
+        const prepared = prepareScopedQuery("pages-dashboard", {
+          context: siteQueryContext(siteId, "private-dashboard"),
+          time: createQueryTime(
+            window.startMs,
+            window.endExclusiveMs,
+            "UTC",
+            window.nowMs,
+          ),
+          filters: parseFilterDsl(expression, analyticsFilterRegistry),
+          scopePreference,
+        }).filters!;
+        const metrics = await queryPageCardMetricsFromD1(
+          env,
+          siteId,
+          window,
+          prepared,
+          { limit: 3 },
+        );
+        const paths = metrics.slice(0, 2).map((row) => row.pathname);
+        const details = await queryPageCardDetailsFromD1(
+          env,
+          siteId,
+          window,
+          "hour",
+          prepared,
+          paths,
+          3,
+        );
+        expect(
+          await queryPageCardMetricsAndDetailsFromD1(
+            env,
+            siteId,
+            window,
+            "hour",
+            prepared,
+            2,
+          ),
+        ).toEqual({ metrics, details });
+        calls.length = 0;
+        const result = await queryPagesDashboard(env, siteId, {
+          ...input,
+          filters: prepared,
+        });
+        expect(
+          calls.some((sql) => sql.includes("page_rows AS MATERIALIZED")),
+        ).toBe(shouldShare);
+        expect(result.items.map((row) => row.pathname)).toEqual(
+          paths.map((path) => path.trim() || "/"),
+        );
       }
       calls.length = 0;
       const emptyWindow = {
