@@ -3772,6 +3772,7 @@ customDashboards:
     text: "内容"
     size: "サイズ"
     preview: "プレビュー"
+    configure: "設定"
     incomplete: "必須のデータ設定を完了してください。"
     cancel: "キャンセル"
     add: "カードを追加"

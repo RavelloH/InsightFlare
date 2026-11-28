@@ -3884,6 +3884,7 @@ customDashboards:
     text: "Content"
     size: "Size"
     preview: "Preview"
+    configure: "Configure"
     incomplete: "Complete the required data first."
     cancel: "Cancel"
     add: "Add card"

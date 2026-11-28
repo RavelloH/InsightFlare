@@ -802,6 +802,13 @@ export function CardEditorDialog({
     !missingReferences(draft);
   const span = CARD_SIZE_SPANS[draft.size];
   const sizeLabelId = useId();
+  const previewWidth =
+    span.columns * PREVIEW_CELL + (span.columns - 1) * PREVIEW_GAP;
+  const previewHeight =
+    span.rows * PREVIEW_CELL + (span.rows - 1) * PREVIEW_GAP;
+  const [mobilePane, setMobilePane] = useState<"configure" | "preview">(
+    "configure",
+  );
   const update = (patch: Partial<CardDraft>) =>
     setDraft((current) => ({ ...current, ...patch }));
   const updateBinding = (id: string, patch: Partial<BindingDraft>) =>
@@ -901,8 +908,38 @@ export function CardEditorDialog({
           </ResponsiveDialogDescription>
         </ResponsiveDialogHeader>
         <ResponsiveDialogBody>
+          {/* Narrow screens show one pane at a time instead of a long
+              scroll between the form and its preview. */}
+          <div
+            role="tablist"
+            aria-label={editor.preview}
+            className="mb-4 grid grid-cols-2 border border-border p-0.5 lg:hidden"
+          >
+            {(["configure", "preview"] as const).map((pane) => (
+              <button
+                key={pane}
+                type="button"
+                role="tab"
+                aria-selected={mobilePane === pane}
+                onClick={() => setMobilePane(pane)}
+                className={cn(
+                  "h-7 text-xs transition-colors",
+                  mobilePane === pane
+                    ? "bg-muted font-medium text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {pane === "configure" ? editor.configure : editor.preview}
+              </button>
+            ))}
+          </div>
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-            <div className="space-y-5">
+            <div
+              className={cn(
+                "space-y-5",
+                mobilePane === "preview" && "hidden lg:block",
+              )}
+            >
               <section className="space-y-2">
                 <Label>{editor.type}</Label>
                 <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
@@ -1165,16 +1202,20 @@ export function CardEditorDialog({
               </section>
             </div>
 
-            <div className="space-y-2 lg:sticky lg:top-0 lg:self-start">
+            <div
+              className={cn(
+                "space-y-2 lg:sticky lg:top-0 lg:self-start",
+                mobilePane === "configure" && "hidden lg:block",
+              )}
+            >
               <Label>{editor.preview}</Label>
               <div className="flex min-h-64 items-center justify-center overflow-auto border border-border bg-muted/30 p-4 [background-image:radial-gradient(var(--color-border)_1px,transparent_1px)] [background-size:12px_12px]">
                 <div
+                  // Real cell size where it fits; narrower screens keep the
+                  // card's proportions instead of overflowing.
                   style={{
-                    width:
-                      span.columns * PREVIEW_CELL +
-                      (span.columns - 1) * PREVIEW_GAP,
-                    height:
-                      span.rows * PREVIEW_CELL + (span.rows - 1) * PREVIEW_GAP,
+                    width: `min(100%, ${previewWidth}px)`,
+                    aspectRatio: `${previewWidth} / ${previewHeight}`,
                   }}
                 >
                   <CardChromeProvider

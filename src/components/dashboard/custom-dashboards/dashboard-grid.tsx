@@ -1,6 +1,7 @@
 import {
   type CSSProperties,
   type ReactNode,
+  type RefObject,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -23,6 +24,58 @@ import {
 import { CardReadVisibilityProvider } from "./read-transport";
 
 const GAP_PX = 12;
+const MOVE_DURATION_MS = 220;
+
+/**
+ * FLIP: when cards change place (reorder, resize, add, remove), each moved
+ * card glides from its previous box instead of jumping. Pure visual; it
+ * never re-renders cards or touches data reads.
+ */
+function useCardMoveAnimation(
+  container: RefObject<HTMLDivElement | null>,
+  layoutKey: string,
+  columns: LayoutColumnCount,
+) {
+  // Offsets within the grid: content above it (e.g. the edit toolbar) may
+  // move the whole grid without any card changing place.
+  const previous = useRef(new Map<string, { left: number; top: number }>());
+  const previousColumns = useRef(columns);
+  useLayoutEffect(() => {
+    const root = container.current;
+    if (!root) return;
+    // A breakpoint change reflows everything: record, never sweep.
+    const reflow = previousColumns.current !== columns;
+    previousColumns.current = columns;
+    const reduced =
+      reflow ||
+      (typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    const origin = root.getBoundingClientRect();
+    const next = new Map<string, { left: number; top: number }>();
+    for (const element of Array.from(
+      root.querySelectorAll<HTMLElement>("[data-card-id]"),
+    )) {
+      const id = element.dataset.cardId;
+      if (!id) continue;
+      const box = element.getBoundingClientRect();
+      const rect = { left: box.left - origin.left, top: box.top - origin.top };
+      next.set(id, rect);
+      const before = previous.current.get(id);
+      if (reduced || !before || typeof element.animate !== "function") continue;
+      const dx = before.left - rect.left;
+      const dy = before.top - rect.top;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+      element.animate(
+        [
+          { transform: `translate(${dx}px, ${dy}px)` },
+          { transform: "translate(0, 0)" },
+        ],
+        { duration: MOVE_DURATION_MS, easing: "cubic-bezier(0.2, 0, 0, 1)" },
+      );
+    }
+    previous.current = next;
+  }, [columns, container, layoutKey]);
+}
 const PREFETCH_MARGIN = "240px 0px";
 
 /** A single observer per grid, not per card. Visited cards stay mounted so
@@ -135,6 +188,15 @@ export function DashboardGrid({
     () => solveLayout(effectiveLayoutItems(layout, columns), columns),
     [layout, columns],
   );
+  const placementKey = useMemo(
+    () =>
+      solved.placements
+        .map((item) => `${item.cardId}:${item.x}:${item.y}:${item.size}`)
+        .join(","),
+    [solved],
+  );
+  const gridRef = useRef<HTMLDivElement>(null);
+  useCardMoveAnimation(gridRef, placementKey, columns);
 
   // Cells stay square: the row height is one column's width, computed from
   // the container width so it needs no JavaScript measurement.
@@ -150,6 +212,7 @@ export function DashboardGrid({
   return (
     <div ref={ref} className="@container w-full">
       <div
+        ref={gridRef}
         className="grid w-full"
         style={style}
         data-dashboard-columns={columns}

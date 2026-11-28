@@ -31,7 +31,7 @@ import {
 } from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
 import { cardHeading, useCategory } from "./category-cards";
-import { useCategoryPresentation } from "./category-labels";
+import { CategoryLabel, useCategoryPresentation } from "./category-labels";
 import { definitionLabel } from "./format";
 
 interface CardProps {
@@ -320,6 +320,21 @@ export function GeoMapCard({ card, size, locale, messages }: CardProps) {
     query,
     (query.data?.countryCounts.length ?? 0) === 0,
   );
+  const measureKey = categoryMeasure(definitionId);
+  const presentCountry = useCategoryPresentation(
+    "geo.country",
+    locale,
+    messages,
+  );
+  const topCountries = useMemo(
+    () =>
+      measureKey
+        ? [...(query.data?.countryCounts ?? [])]
+            .sort((a, b) => b[measureKey] - a[measureKey])
+            .slice(0, 3)
+        : [],
+    [measureKey, query.data],
+  );
   return (
     <CardShell
       title={
@@ -333,20 +348,42 @@ export function GeoMapCard({ card, size, locale, messages }: CardProps) {
       messages={messages}
     >
       {status === "ready" && query.data ? (
-        <div ref={measure} className="h-full min-h-0 px-1 pb-1">
-          {globe && !box ? null : (
-            <GeoPointsMapIsland
-              locale={locale}
-              messages={messages}
-              points={query.data.data}
-              countryCounts={query.data.countryCounts}
-              heightClassName="h-full"
-              bordered={false}
-              globeZoom={box ? globeZoomFor(box) : undefined}
-              projectionMode={globe ? "globe" : "mercator"}
-              autoRotate={globe}
-            />
-          )}
+        <div className="flex h-full min-h-0 flex-col">
+          <div ref={measure} className="min-h-0 flex-1 px-1 pb-1">
+            {globe && !box ? null : (
+              <GeoPointsMapIsland
+                locale={locale}
+                messages={messages}
+                points={query.data.data}
+                countryCounts={query.data.countryCounts}
+                heightClassName="h-full"
+                bordered={false}
+                globeZoom={box ? globeZoomFor(box) : undefined}
+                projectionMode={globe ? "globe" : "mercator"}
+                autoRotate={globe}
+              />
+            )}
+          </div>
+          {size !== "fat" && measureKey ? (
+            // The leading countries stay readable even before (or without)
+            // the map tiles, like the list beside the location page map.
+            <ol className="shrink-0 border-t border-border/60 px-4 py-1.5">
+              {topCountries.map((row) => {
+                const presentation = presentCountry(row.country);
+                return (
+                  <li
+                    key={row.country}
+                    className="flex h-7 items-center justify-between gap-3 text-xs"
+                  >
+                    <CategoryLabel presentation={presentation} />
+                    <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
+                      {numberFormat(locale, row[measureKey])}
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+          ) : null}
         </div>
       ) : null}
     </CardShell>
