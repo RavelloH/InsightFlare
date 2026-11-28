@@ -1120,6 +1120,8 @@ filterBuilder:
   addGroup: Add group
   invalid: Complete each filter condition before applying.
 realtime:
+  overviewActivityObserved: "New browsing activity received. The metrics below are still a statistical snapshot."
+  overviewActivityDismiss: "Dismiss"
   listVisitorsActivity: "{count} visitors with new activity"
   listSessionsActivity: "{count} sessions with new activity"
   listEventsActivity: "{count} new events received"

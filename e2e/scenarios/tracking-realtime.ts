@@ -847,6 +847,15 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           "Observed sessions: " + sessionCount,
         );
         await expect(distinct).toContainText("Observed bounce rate: 0%");
+        const activityNotice = page.locator("[data-overview-activity-notice]");
+        await expect(activityNotice).toBeVisible();
+        await expect(activityNotice).toContainText(
+          "已收到新的浏览活动，下方指标仍为统计快照。",
+        );
+        await activityNotice
+          .getByRole("button", { name: "关闭", exact: true })
+          .click();
+        await expect(activityNotice).toBeHidden();
         await expect(distinct).toContainText("Observed views / session: 2");
         // Real custom event must not contribute another pageview.
         const custom = waitForCollectResponse(v, {
@@ -877,6 +886,7 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
             "Observed sessions: " + finalSessions,
           );
           await expect(distinct).toContainText("Observed bounce rate: 50%");
+          await expect(activityNotice).toBeHidden();
           await expect(distinct).toContainText("Observed views / session: 1.5");
         } finally {
           await separate.close();
@@ -918,6 +928,7 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           requests.filter((x) => x.includes("includeViewsBaseline=1")).length;
         // Filter changes happen within the mounted route (not a reload).
         await changeSearch("filter[page.path]", "/preview-next");
+        await expect(activityNotice).toBeHidden();
         await expect(total).toHaveCount(0);
         await expect(card.getByRole("img")).toHaveCount(0);
         await changeSearch("filter[page.path]", null);

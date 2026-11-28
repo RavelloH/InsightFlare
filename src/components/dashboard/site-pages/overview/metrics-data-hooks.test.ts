@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   fetchTrend: vi.fn(),
   useRealtimeChannelSelector: vi.fn(),
   beginObservedOverviewViews: vi.fn(),
+  subscribeRealtimeActivity: vi.fn(),
   realtimeState: null as unknown,
   selectorOptions: null as unknown,
   cleanup: null as (() => void) | null,
@@ -59,6 +60,7 @@ vi.mock("@/hooks/use-realtime-channel", () => ({
 }));
 vi.mock("@/lib/realtime/client", () => ({
   beginObservedOverviewViews: mocks.beginObservedOverviewViews,
+  subscribeRealtimeActivity: mocks.subscribeRealtimeActivity,
 }));
 
 import { EMPTY_DASHBOARD_FILTER_DOCUMENT } from "@/lib/dashboard/filter-state";
@@ -66,10 +68,14 @@ import {
   resolveTimeWindow,
   type TimeWindow,
 } from "@/lib/dashboard/query-state";
+import type { RealtimeActivityUpdate } from "@/lib/realtime/client";
+import { RealtimeEventSchema } from "@/schemas/realtime";
 
 import {
+  hasOverviewPageviewActivity,
   overviewSummaryQueryOptions,
   resolveObservedOverviewEnd,
+  useOverviewActivityNotice,
   useOverviewComparisonQuery,
   useOverviewRealtimeViews,
   useOverviewSummaryQuery,
@@ -127,6 +133,7 @@ beforeEach(() => {
   mocks.fetchTrend.mockReset();
   mocks.useRealtimeChannelSelector.mockReset();
   mocks.beginObservedOverviewViews.mockReset();
+  mocks.subscribeRealtimeActivity.mockReset();
   mocks.realtimeState = null;
   mocks.selectorOptions = null;
   mocks.cleanup = null;
@@ -134,6 +141,125 @@ beforeEach(() => {
 });
 
 describe("overview query hooks", () => {
+  it("recognizes only current scoped pageview activity, not custom visit names, future facts or gaps", () => {
+    const now = Date.UTC(2026, 10, 28, 12);
+    const window = resolveTimeWindow("today", now, {
+      timeZone: "UTC",
+      interval: "hour",
+    });
+    const event = RealtimeEventSchema.parse({
+      id: "v",
+      eventType: "visit",
+      eventKind: "pageview",
+      eventAt: now,
+      visitId: "v",
+      visitorId: "visitor",
+      siteId: "site-1",
+    });
+    const check = (updates: Partial<typeof event>, target = window, at = now) =>
+      hasOverviewPageviewActivity(
+        { type: "events", events: [{ ...event, ...updates }] },
+        "site-1",
+        target,
+        at,
+      );
+    expect(check({})).toBe(true);
+    expect(check({ eventKind: "custom_event" })).toBe(false);
+    expect(check({ siteId: "other" })).toBe(false);
+    expect(check({ eventAt: now + 1 })).toBe(false);
+    expect(check({ eventAt: window.from - 1 })).toBe(false);
+    expect(check({}, { ...window, preset: "24h" })).toBe(false);
+    expect(check({}, window, Date.UTC(2026, 10, 29))).toBe(false);
+    expect(
+      hasOverviewPageviewActivity({ type: "gap" }, "site-1", window, now),
+    ).toBe(false);
+  });
+  it("observes passively, publishes at most once until a gap, preserves dismissal and cleans up", () => {
+    const now = Date.now(),
+      window = resolveTimeWindow("today", now, {
+        timeZone: "UTC",
+        interval: "hour",
+      });
+    const event = RealtimeEventSchema.parse({
+      id: "v",
+      eventType: "visit",
+      eventKind: "pageview",
+      eventAt: now,
+      visitId: "v",
+      visitorId: "visitor",
+      siteId: "site-1",
+    });
+    const dispose = vi.fn();
+    let callback: ((update: RealtimeActivityUpdate) => void) | undefined;
+    mocks.subscribeRealtimeActivity.mockImplementation((_site, listener) => {
+      callback = listener;
+      return dispose;
+    });
+    const notice = useOverviewActivityNotice({
+      siteId: "site-1",
+      window,
+      filters,
+      comparisonQuery: null,
+      authorizationScope: "scope",
+      snapshotUpdatedAt: now,
+      enabled: true,
+    });
+    expect(notice.visible).toBe(false);
+    expect(mocks.subscribeRealtimeActivity).toHaveBeenCalledOnce();
+    expect(mocks.useRealtimeChannelSelector).not.toHaveBeenCalled();
+    callback?.({ type: "events", events: [event] });
+    callback?.({ type: "events", events: [event] });
+    expect(mocks.stateUpdates).toHaveLength(1);
+    notice.dismiss();
+    const dismissed = mocks.stateUpdates[1];
+    callback?.({ type: "gap" });
+    callback?.({ type: "events", events: [event] });
+    for (const update of mocks.stateUpdates.slice(2)) {
+      expect(typeof update).toBe("function");
+      expect((update as (value: unknown) => unknown)(dismissed)).toBe(
+        dismissed,
+      );
+    }
+    mocks.cleanup?.();
+    expect(dispose).toHaveBeenCalledOnce();
+    const count = mocks.stateUpdates.length;
+    callback?.({ type: "events", events: [event] });
+    expect(mocks.stateUpdates).toHaveLength(count);
+    expect(mocks.fetchOverview).not.toHaveBeenCalled();
+  });
+  it("never observes public, unauthorized or fixed-window summaries", () => {
+    const now = Date.now(),
+      window = resolveTimeWindow("today", now, {
+        timeZone: "UTC",
+        interval: "hour",
+      });
+    const input = {
+      siteId: "site-1",
+      window,
+      filters,
+      comparisonQuery: null,
+      authorizationScope: "scope",
+      snapshotUpdatedAt: now,
+      enabled: true,
+    };
+    const publicNotice = useOverviewActivityNotice({
+      ...input,
+      siteId: "public:site-1",
+    });
+    const unauthorized = useOverviewActivityNotice({
+      ...input,
+      authorizationScope: undefined,
+    });
+    const fixed = useOverviewActivityNotice({
+      ...input,
+      window: { ...window, preset: "yesterday" },
+    });
+    expect([publicNotice.visible, unauthorized.visible, fixed.visible]).toEqual(
+      [false, false, false],
+    );
+    expect(mocks.subscribeRealtimeActivity).not.toHaveBeenCalled();
+  });
+
   it("advances the local end without changing the report start, and stops on a day boundary or clock regression", () => {
     const now = Date.UTC(2026, 10, 28, 23, 58, 20);
     const window = resolveTimeWindow("30d", now, {

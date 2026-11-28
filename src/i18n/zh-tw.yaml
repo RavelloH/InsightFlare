@@ -1118,6 +1118,8 @@ filterBuilder:
   addGroup: 新增分組
   invalid: 請先完成每一條篩選條件。
 realtime:
+  overviewActivityObserved: "已收到新的瀏覽活動，下方指標仍為統計快照。"
+  overviewActivityDismiss: "關閉"
   listVisitorsActivity: "{count} 位訪客有新活動"
   listSessionsActivity: "{count} 個工作階段有新活動"
   listEventsActivity: "收到 {count} 個新事件"

@@ -5,6 +5,8 @@ import {
   OverviewMetricsView,
   type OverviewMetricsViewItem,
 } from "@insightflare/product-ui/overview";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import {
   Card,
@@ -30,6 +32,7 @@ import {
   buildOverviewMetricSeries,
   comparisonLabelForQuery,
   overviewSummaryQueryOptions,
+  useOverviewActivityNotice,
   useOverviewComparisonQuery,
   useOverviewRealtimeViews,
   useOverviewSummaryQuery,
@@ -51,13 +54,15 @@ export function OverviewMetricsSection({
   filters,
   transport,
   queryEnabled,
-  realtimePreviewScope,
+  realtimeAuthorizationScope,
 }: OverviewDataSectionProps) {
   const comparisonQuery = useOverviewComparisonQuery(window, filters);
   const {
     data: metricsData,
     isFetching,
     isPending,
+    isPlaceholderData,
+    dataUpdatedAt,
   } = useOverviewSummaryQuery({
     siteId,
     window,
@@ -209,17 +214,35 @@ export function OverviewMetricsSection({
 
   return (
     <>
-      <OverviewMetricsView
-        items={items}
-        labels={labels}
-        loading={loading}
-        locale={locale}
-        timeZone={window.timeZone}
-        interval={window.interval}
-        animationKey={metricChartAnimationKey}
-        comparisonLabel={comparisonLabel}
-      />
-      {import.meta.env.DEV && realtimePreviewScope ? (
+      <div>
+        {realtimeAuthorizationScope ? (
+          <OverviewActivityNotice
+            siteId={siteId}
+            window={window}
+            filters={filters}
+            comparisonQuery={comparisonQuery}
+            authorizationScope={realtimeAuthorizationScope}
+            snapshotUpdatedAt={dataUpdatedAt}
+            enabled={
+              queryEnabled !== false &&
+              !isPlaceholderData &&
+              metricsData?.overview.ok === true
+            }
+            messages={messages}
+          />
+        ) : null}
+        <OverviewMetricsView
+          items={items}
+          labels={labels}
+          loading={loading}
+          locale={locale}
+          timeZone={window.timeZone}
+          interval={window.interval}
+          animationKey={metricChartAnimationKey}
+          comparisonLabel={comparisonLabel}
+        />
+      </div>
+      {import.meta.env.DEV && realtimeAuthorizationScope ? (
         <OverviewRealtimeDevelopmentPreview
           siteId={siteId}
           locale={locale}
@@ -227,11 +250,38 @@ export function OverviewMetricsSection({
           filters={filters}
           comparisonQuery={comparisonQuery}
           queryEnabled={queryEnabled}
-          realtimePreviewScope={realtimePreviewScope}
+          realtimeAuthorizationScope={realtimeAuthorizationScope}
           isFetching={isFetching}
         />
       ) : null}
     </>
+  );
+}
+function OverviewActivityNotice({
+  messages,
+  ...input
+}: Parameters<typeof useOverviewActivityNotice>[0] &
+  Pick<OverviewDataSectionProps, "messages">) {
+  const activity = useOverviewActivityNotice(input);
+  return (
+    <AutoResizer initial={false}>
+      <AutoTransition initial={false} type="fade">
+        {activity.visible ? (
+          <div
+            key="overview-activity-notice"
+            data-overview-activity-notice
+            className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm"
+          >
+            <p role="status" className="min-w-0">
+              {messages.realtime.overviewActivityObserved}
+            </p>
+            <Button variant="outline" size="sm" onClick={activity.dismiss}>
+              {messages.realtime.overviewActivityDismiss}
+            </Button>
+          </div>
+        ) : null}
+      </AutoTransition>
+    </AutoResizer>
   );
 }
 // Kept outside the production metrics component so normal rendering does
@@ -243,7 +293,7 @@ function OverviewRealtimeDevelopmentPreview({
   filters,
   comparisonQuery,
   queryEnabled,
-  realtimePreviewScope,
+  realtimeAuthorizationScope,
   isFetching,
 }: Pick<
   OverviewDataSectionProps,
@@ -252,7 +302,7 @@ function OverviewRealtimeDevelopmentPreview({
   | "window"
   | "filters"
   | "queryEnabled"
-  | "realtimePreviewScope"
+  | "realtimeAuthorizationScope"
 > & {
   comparisonQuery: DashboardComparisonQuery | null;
   isFetching: boolean;
@@ -260,7 +310,7 @@ function OverviewRealtimeDevelopmentPreview({
   const search = useLiveSearchParams();
   const previewEnabled = Boolean(
     import.meta.env.DEV &&
-    realtimePreviewScope &&
+    realtimeAuthorizationScope &&
     ["localhost", "127.0.0.1", "[::1]"].includes(
       globalThis.location?.hostname,
     ) &&
@@ -271,7 +321,7 @@ function OverviewRealtimeDevelopmentPreview({
     window,
     filters,
     comparisonQuery,
-    realtimePreviewScope,
+    realtimeAuthorizationScope,
     previewEnabled && queryEnabled !== false,
   );
   const queryClient = useQueryClient();

@@ -21,7 +21,11 @@ import {
 import type { OverviewData, TrendData } from "@/lib/dashboard-api/client/edge";
 import { type FilterDocument } from "@/lib/filter-contract/index";
 import type { AppMessages } from "@/lib/i18n/messages";
-import { beginObservedOverviewViews } from "@/lib/realtime/client";
+import {
+  beginObservedOverviewViews,
+  type RealtimeActivityUpdate,
+  subscribeRealtimeActivity,
+} from "@/lib/realtime/client";
 import {
   type ObservedViewsResult,
   selectRealtimeCoverage,
@@ -154,6 +158,117 @@ export function resolveObservedOverviewEnd(
   });
   if (current.from !== timeWindow.from) return null;
   return Math.max(previousEnd, now + 1);
+}
+
+/** A notice is evidence of received activity, not a count of missing SQL rows. */
+export function hasOverviewPageviewActivity(
+  update: RealtimeActivityUpdate,
+  siteId: string,
+  timeWindow: TimeWindow,
+  now: number,
+): boolean {
+  if (update.type !== "events" || !GROWING_PRESETS.includes(timeWindow.preset))
+    return false;
+  const received = update.events.some(
+    (event) =>
+      event.siteId === siteId &&
+      event.eventKind === "pageview" &&
+      Number.isSafeInteger(event.eventAt) &&
+      event.eventAt >= timeWindow.from &&
+      event.eventAt <= now,
+  );
+  return (
+    received &&
+    resolveObservedOverviewEnd(timeWindow, timeWindow.to, now) !== null
+  );
+}
+export function useOverviewActivityNotice({
+  siteId,
+  window: timeWindow,
+  filters,
+  comparisonQuery,
+  authorizationScope,
+  snapshotUpdatedAt,
+  enabled,
+}: {
+  siteId: string;
+  window: TimeWindow;
+  filters: FilterDocument;
+  comparisonQuery: DashboardComparisonQuery | null;
+  authorizationScope?: string;
+  snapshotUpdatedAt: number;
+  enabled: boolean;
+}) {
+  const eligible =
+    enabled &&
+    Boolean(authorizationScope) &&
+    Boolean(siteId) &&
+    !siteId.startsWith("public:") &&
+    import.meta.env.VITE_DEMO_MODE !== "1" &&
+    !comparisonQuery &&
+    filters.root === null &&
+    GROWING_PRESETS.includes(timeWindow.preset) &&
+    snapshotUpdatedAt > 0;
+  const scope = JSON.stringify([
+    authorizationScope,
+    siteId,
+    filterQueryKey(filters),
+    timeWindow.preset,
+    timeWindow.from,
+    timeWindow.to,
+    timeWindow.interval,
+    timeWindow.timeZone,
+    snapshotUpdatedAt,
+    eligible,
+  ]);
+  const token = useMemo(() => ({ scope }), [scope]);
+  const [notice, setNotice] = useState<{
+    token: typeof token;
+    phase: "observed" | "dismissed" | "gap";
+  } | null>(null);
+  useEffect(() => {
+    if (!eligible) return;
+    let active = true,
+      observed = false;
+    const unsubscribe = subscribeRealtimeActivity(siteId, (update) => {
+      if (!active) return;
+      if (update.type === "gap") {
+        observed = false;
+        setNotice((previous) =>
+          previous?.token === token && previous.phase === "observed"
+            ? { token, phase: "gap" }
+            : previous,
+        );
+        return;
+      }
+      if (observed) return;
+      if (hasOverviewPageviewActivity(update, siteId, timeWindow, Date.now())) {
+        observed = true;
+        setNotice((previous) =>
+          previous?.token === token && previous.phase === "dismissed"
+            ? previous
+            : { token, phase: "observed" },
+        );
+      }
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [
+    token,
+    eligible,
+    siteId,
+    timeWindow.preset,
+    timeWindow.from,
+    timeWindow.to,
+    timeWindow.interval,
+    timeWindow.timeZone,
+  ]);
+  return {
+    visible: eligible && notice?.token === token && notice.phase === "observed",
+    dismiss: () => setNotice({ token, phase: "dismissed" }),
+  };
 }
 
 export type OverviewBaselineIntent = {

@@ -1116,6 +1116,8 @@ filterBuilder:
   addGroup: 添加分组
   invalid: 请先完成每一条筛选条件。
 realtime:
+  overviewActivityObserved: "已收到新的浏览活动，下方指标仍为统计快照。"
+  overviewActivityDismiss: "关闭"
   listVisitorsActivity: "{count} 个访客有新活动"
   listSessionsActivity: "{count} 个会话有新活动"
   listEventsActivity: "收到 {count} 个新事件"

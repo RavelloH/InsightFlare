@@ -1117,6 +1117,8 @@ filterBuilder:
   addGroup: グループを追加
   invalid: 適用する前に、すべての条件を入力してください。
 realtime:
+  overviewActivityObserved: "新しい閲覧アクティビティを受信しました。下の指標は統計スナップショットです。"
+  overviewActivityDismiss: "閉じる"
   listVisitorsActivity: "{count} 人の訪問者に新しいアクティビティ"
   listSessionsActivity: "{count} 件のセッションに新しいアクティビティ"
   listEventsActivity: "新しいイベントを {count} 件受信しました"
