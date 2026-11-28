@@ -232,6 +232,60 @@ export async function queryShareTrendFromD1(
 ),
 `
     : "";
+  // A complete calendar lets the latest occupied bucket determine the
+  // global label. Truncated plans retain timestamp-based global ranking.
+  const bucketFirst =
+    options.compressIdentities &&
+    buckets.length > 0 &&
+    buckets[0]!.startMs <= window.startMs &&
+    buckets.at(-1)!.endExclusiveMs >= window.endExclusiveMs;
+  const rankedVisits = bucketFirst
+    ? `
+ranked_raw AS (
+  SELECT
+    bucket,
+    visitorId,
+    sessionId,
+    FIRST_VALUE(labelValue) OVER (
+      PARTITION BY visitorId, bucket
+      ORDER BY startedAt DESC, visitId DESC
+    ) AS bucketLabel
+  FROM filtered_visits
+  WHERE visitorId != ''
+),
+bucket_identity AS (
+  SELECT
+    bucket, visitorId, sessionId, bucketLabel,
+    COUNT(*) AS visitCount
+  FROM ranked_raw
+  GROUP BY bucket, visitorId, sessionId, bucketLabel
+),
+ranked_visits AS MATERIALIZED (
+  SELECT *,
+    FIRST_VALUE(bucketLabel) OVER (
+      PARTITION BY visitorId ORDER BY bucket DESC
+    ) AS globalLabel
+  FROM bucket_identity
+),
+`
+    : `${rankedName}
+  SELECT
+    bucket,
+    visitId,
+    visitorId,
+    sessionId,
+    FIRST_VALUE(labelValue) OVER (
+      PARTITION BY visitorId
+      ORDER BY startedAt DESC, visitId DESC
+    ) AS globalLabel,
+    FIRST_VALUE(labelValue) OVER (
+      PARTITION BY bucket, visitorId
+      ORDER BY startedAt DESC, visitId DESC
+    ) AS bucketLabel
+  FROM filtered_visits
+  WHERE visitorId != ''
+),
+${rankedCompression}`;
   const viewCount = options.compressIdentities ? "SUM(visitCount)" : "count(*)";
   // The input has a single consumer (the ranked visits). Reuse the top
   // aggregates for named series; only Other needs cross-label identity counts.
@@ -249,24 +303,7 @@ filtered_visits AS NOT MATERIALIZED (
   FROM ${source.relation}
   ${source.filterClause}
 ),
-${rankedName}
-  SELECT
-    bucket,
-    visitId,
-    visitorId,
-    sessionId,
-    FIRST_VALUE(labelValue) OVER (
-      PARTITION BY visitorId
-      ORDER BY startedAt DESC, visitId DESC
-    ) AS globalLabel,
-    FIRST_VALUE(labelValue) OVER (
-      PARTITION BY bucket, visitorId
-      ORDER BY startedAt DESC, visitId DESC
-    ) AS bucketLabel
-  FROM filtered_visits
-  WHERE visitorId != ''
-),
-${rankedCompression}top_aggregate AS (
+${rankedVisits}top_aggregate AS (
   SELECT
     globalLabel AS label,
     ${viewCount} AS views,

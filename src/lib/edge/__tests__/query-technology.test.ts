@@ -787,6 +787,30 @@ describe("edge query technology D1 mapping", () => {
         expect(d1.calls.at(-1)?.sql.includes("bucket_identity AS (")).toBe(
           covered,
         );
+        const standalone = await queryReferrerTrendFromD1(
+          env,
+          "site-1",
+          window,
+          interval,
+          EMPTY_FILTER_DOCUMENT,
+          3,
+        );
+        expect(d1.calls.at(-1)?.sql.includes("bucket_identity AS (")).toBe(
+          covered,
+        );
+        expect(d1.calls.at(-1)?.sql).toContain("SUM(visitCount) AS views");
+        expect(standalone).toEqual(
+          await queryShareTrendFromD1(
+            env,
+            "site-1",
+            window,
+            interval,
+            EMPTY_FILTER_DOCUMENT,
+            3,
+            definition.labelExpr,
+            definition.fallbackKeyBase,
+          ),
+        );
         expect(actual).toEqual({
           source: await queryShareTrendFromD1(
             env,
@@ -866,6 +890,7 @@ describe("edge query technology D1 mapping", () => {
             ),
           ).toEqual(baseline);
           expect(d1.calls.at(-1)?.sql).toContain("SUM(visitCount) AS views");
+          expect(d1.calls.at(-1)?.sql).toContain("bucket_identity AS (");
           expect(
             await queryClientDimensionTrendFromD1(
               env,
@@ -878,6 +903,7 @@ describe("edge query technology D1 mapping", () => {
             ),
           ).toEqual(baseline);
           expect(d1.calls.at(-1)?.sql).toContain("SUM(visitCount) AS views");
+          expect(d1.calls.at(-1)?.sql).toContain("bucket_identity AS (");
           const referrer = referrerDomainDimensionDefinition();
           const oldReferrer = await queryShareTrendFromD1(
             env,
@@ -900,6 +926,7 @@ describe("edge query technology D1 mapping", () => {
             ),
           ).toEqual(oldReferrer);
           expect(d1.calls.at(-1)?.sql).toContain("SUM(visitCount) AS views");
+          expect(d1.calls.at(-1)?.sql).toContain("bucket_identity AS (");
         }
       }
       await queryClientDimensionTrendFromD1(
