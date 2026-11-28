@@ -840,6 +840,36 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         await expect(
           card.getByText("Observed increment: +0", { exact: true }),
         ).toBeVisible();
+        const reportDimensions = card.locator(
+          "[data-realtime-report-dimensions]",
+        );
+        expect(payload.viewsBaseline.dimensions).toBeDefined();
+        for (const field of ["country", "deviceType"] as const) {
+          expect(
+            payload.viewsBaseline.dimensions[field].reduce(
+              (sum: number, row: [string, number]) => sum + row[1],
+              0,
+            ),
+          ).toBe(1);
+        }
+        const assertDimensionTotals = async (expected: number) => {
+          for (const field of ["country", "deviceType"]) {
+            const values = reportDimensions.locator(
+              "[data-report-dimension=" +
+                field +
+                "] [data-report-dimension-count]",
+            );
+            await expect
+              .poll(async () =>
+                (await values.allTextContents()).reduce(
+                  (sum, value) => sum + Number(value),
+                  0,
+                ),
+              )
+              .toBe(expected);
+          }
+        };
+        await assertDimensionTotals(1);
         const dimensions = card.locator("[data-realtime-increment-dimensions]");
         await expect(dimensions).toContainText("尚未观测到新增浏览。");
         const countBefore = requests.length;
@@ -856,6 +886,7 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         await expect(card.getByRole("img")).toBeVisible();
         const paths = dimensions.locator("[data-increment-dimension=pathname]");
         await expect(paths).toContainText("/preview-next");
+        await assertDimensionTotals(2);
         await expect(paths).not.toContainText("/preview-initial");
         await expect(distinct).toContainText("Observed visitors: 1");
         await expect(distinct).toContainText(
@@ -897,6 +928,7 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           expect(finalSessions).toBe(sessionCount + 1);
           await expect(total).toHaveText("3", { timeout: 10_000 });
           await expect(paths).toContainText("/preview-new-visitor");
+          await assertDimensionTotals(3);
           await expect(paths).not.toContainText("/preview-initial");
           await expect(
             dimensions.locator("[data-increment-dimension]"),

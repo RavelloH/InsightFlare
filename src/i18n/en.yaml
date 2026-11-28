@@ -1120,6 +1120,9 @@ filterBuilder:
   addGroup: Add group
   invalid: Complete each filter condition before applying.
 realtime:
+  overviewObservationDimensionTitle: "Observed report distribution · top 8"
+  overviewObservationDimensionDescription: "Captured SQL views plus additional observed views. Available only with complete baseline dimension candidates."
+  overviewObservationDimensionUnavailable: "Full report distribution unavailable. Only the increment distribution is shown."
   overviewIncrementDimensionsTitle: "Additional observed pageviews · top 8 per dimension"
   overviewIncrementDimensionsDescription: "Only visits added beyond the captured baseline. Not the historical report ranking."
   overviewIncrementDimensionsEmpty: "No additional pageviews observed."

@@ -6,6 +6,7 @@ import { sitePksFromSiteIdsSql } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 import { ONE_HOUR_MS } from "@/lib/edge/utils";
 import type {
+  RealtimeLowCardinalityBaseline,
   RealtimeViewsBaseline,
   RealtimeViewsTrendBucket,
 } from "@/lib/realtime/types";
@@ -13,6 +14,9 @@ import {
   REALTIME_BASELINE_TAIL_MAX_MS,
   REALTIME_DISTINCT_MAX_ID_BYTES,
   REALTIME_DISTINCT_MAX_IDS,
+  REALTIME_LOW_CARDINALITY_FIELDS,
+  REALTIME_LOW_CARDINALITY_MAX_BYTES,
+  REALTIME_LOW_CARDINALITY_MAX_KEYS,
 } from "@/lib/realtime/types";
 
 import { buildTimeBuckets, timeBucketTimestamp } from "./core-time";
@@ -63,6 +67,8 @@ interface OverviewDetailVisitRow {
 interface DetailVisitRow extends OverviewDetailVisitRow {
   startedAt: number;
   visitId?: string | null;
+  country?: string;
+  deviceType?: string;
 }
 interface ObservationAccumulator {
   views: number;
@@ -623,6 +629,7 @@ async function queryDetailVisitsForSites(
   diagnostics?: D1ReadDiagnostics,
   tailFromMs?: number,
   ordered = true,
+  captureDimensions = false,
 ): Promise<DetailVisitRow[]> {
   if (siteIds.length === 0 || window.endExclusiveMs <= window.startMs) {
     return [];
@@ -638,6 +645,7 @@ async function queryDetailVisitsForSites(
         site_id AS siteId,
         started_at AS startedAt,
         ${tailFromMs === undefined ? "" : "CASE WHEN started_at >= ? THEN visit_id ELSE NULL END AS visitId,"}
+        ${captureDimensions ? "COALESCE(country, '') AS country, COALESCE(device_type, '') AS deviceType," : ""}
         COALESCE(visitor_id, '') AS visitorId,
         COALESCE(session_id, '') AS sessionId,
         duration_ms AS durationMs
@@ -757,6 +765,13 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
     const persistedTail: Array<[string, number]> = [];
     const tailIds = tailFromMs === undefined ? null : new Set<string>();
     let invalidTail = false;
+    let dimensionCounts =
+      tailFromMs !== undefined
+        ? REALTIME_LOW_CARDINALITY_FIELDS.map(() => new Map<string, number>())
+        : null;
+    let dimensionKeys = 0,
+      dimensionBytes = 0,
+      dimensionRows = 0;
     const overviewBySite = new Map<string, MetricAccumulator>();
     const trendBySite = trend ? new Map<string, SiteTrendAccumulator>() : null;
     const ensureOverview = (siteId: string) => {
@@ -782,6 +797,8 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
       group.split.rollupEndExclusiveHour,
       diagnostics,
     )) {
+      // Nonempty aggregated hours do not contain the original dimension distribution.
+      if (rollup.views !== 0) dimensionCounts = null;
       const trendAccumulator = ensureTrend(rollup.siteId);
       addStoredRollupToOverviewAndTrend(
         ensureOverview(rollup.siteId),
@@ -802,7 +819,36 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
         diagnostics,
         captureTail,
         interval !== null,
+        dimensionCounts !== null,
       )) {
+        if (dimensionCounts) {
+          dimensionRows++;
+          if (dimensionRows > 5000 || row.siteId !== siteIds[0])
+            dimensionCounts = null;
+          else
+            for (let i = 0; i < REALTIME_LOW_CARDINALITY_FIELDS.length; i++) {
+              const raw = row[REALTIME_LOW_CARDINALITY_FIELDS[i]];
+              if (typeof raw !== "string" || raw.length > 512) {
+                dimensionCounts = null;
+                break;
+              }
+              const value = raw.trim(),
+                map = dimensionCounts[i],
+                previous = map.get(value);
+              if (previous === undefined) {
+                dimensionKeys++;
+                dimensionBytes += value.length * 2;
+                if (
+                  dimensionKeys > REALTIME_LOW_CARDINALITY_MAX_KEYS ||
+                  dimensionBytes > REALTIME_LOW_CARDINALITY_MAX_BYTES
+                ) {
+                  dimensionCounts = null;
+                  break;
+                }
+              }
+              map.set(value, (previous ?? 0) + 1);
+            }
+        }
         if (captureTail !== undefined && tailIds && !invalidTail) {
           if (
             !Number.isSafeInteger(row.startedAt) ||
@@ -961,6 +1007,18 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
                 }
               }
             }
+          }
+          if (dimensionCounts && dimensionRows === aggregate.views) {
+            const dimensions: RealtimeLowCardinalityBaseline = {
+              country: [...dimensionCounts[0]],
+              deviceType: [...dimensionCounts[1]],
+            };
+            const withDimensions = { ...viewsBaseline, dimensions };
+            if (
+              encoder.encode(JSON.stringify(withDimensions)).byteLength <=
+              MAX_VIEWS_BASELINE_BYTES
+            )
+              viewsBaseline = withDimensions;
           }
         }
       }

@@ -2,6 +2,7 @@ import { addZonedInterval, isValidTimeZone } from "@/lib/analytics/time-zone";
 import type {
   RealtimeChannelState,
   RealtimeEvent,
+  RealtimeLowCardinalityBaseline,
   RealtimeViewsBaseline,
   RealtimeViewsTrendBucket,
 } from "@/lib/realtime/types";
@@ -9,6 +10,9 @@ import {
   REALTIME_BASELINE_TAIL_MAX_MS,
   REALTIME_DISTINCT_MAX_ID_BYTES,
   REALTIME_DISTINCT_MAX_IDS,
+  REALTIME_LOW_CARDINALITY_FIELDS,
+  REALTIME_LOW_CARDINALITY_MAX_BYTES,
+  REALTIME_LOW_CARDINALITY_MAX_KEYS,
 } from "@/lib/realtime/types";
 
 type ObservedPageview = Pick<
@@ -331,7 +335,9 @@ export const OBSERVED_DIMENSION_FIELDS = [
 type ObservedDimensionField = (typeof OBSERVED_DIMENSION_FIELDS)[number];
 export type ObservedDimensionRow = readonly [value: string, views: number];
 export type ObservedDimensionDistribution = Readonly<
-  Record<ObservedDimensionField, readonly ObservedDimensionRow[]>
+  Record<ObservedDimensionField, readonly ObservedDimensionRow[]> & {
+    totals?: RealtimeLowCardinalityBaseline;
+  }
 >;
 const MAX_DIMENSION_FACTS = 5000;
 const MAX_DIMENSION_KEYS = 1024;
@@ -343,14 +349,65 @@ function createObservedDimensions() {
     keys = 0,
     valid = true;
   let cached: ObservedDimensionDistribution | null = null;
+  let history: Map<string, number>[] | null = null;
+  const top = (map: Map<string, number>) =>
+    Array.from(map.entries())
+      .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+      .slice(0, 8);
   const disable = () => {
     valid = false;
     facts.clear();
     for (const map of counts) map.clear();
     cached = null;
+    history = null;
     bytes = keys = 0;
   };
   return {
+    installHistory(baseline: RealtimeViewsBaseline) {
+      if (!valid || !baseline.dimensions) return;
+      const total = baseline.historicalViews + baseline.persistedTail.length;
+      const maps: Map<string, number>[] = [];
+      let keys = 0,
+        bytes = 0;
+      for (const field of REALTIME_LOW_CARDINALITY_FIELDS) {
+        const rows = baseline.dimensions[field];
+        if (
+          !Array.isArray(rows) ||
+          rows.length > REALTIME_LOW_CARDINALITY_MAX_KEYS
+        )
+          return;
+        const map = new Map<string, number>();
+        let sum = 0;
+        for (const row of rows) {
+          if (!Array.isArray(row) || row.length !== 2) return;
+          const [value, count] = row;
+          if (
+            typeof value !== "string" ||
+            value.length > 512 ||
+            value.trim() !== value ||
+            map.has(value) ||
+            !Number.isSafeInteger(count) ||
+            count <= 0
+          )
+            return;
+          keys++;
+          bytes += value.length * 2;
+          sum += count;
+          if (
+            keys > REALTIME_LOW_CARDINALITY_MAX_KEYS ||
+            bytes > REALTIME_LOW_CARDINALITY_MAX_BYTES ||
+            !Number.isSafeInteger(sum) ||
+            sum > total
+          )
+            return;
+          map.set(value, count);
+        }
+        if (sum !== total) return;
+        maps.push(map);
+      }
+      history = maps;
+      cached = null;
+    },
     capture(fact: ObservedPageview, known: boolean) {
       if (!valid) return;
       const previous = facts.get(fact.visitId);
@@ -420,17 +477,20 @@ function createObservedDimensions() {
     read() {
       if (!valid) return null;
       if (!cached) {
-        const top = (map: Map<string, number>) =>
-          Array.from(map.entries())
-            .sort(
-              (a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0),
-            )
-            .slice(0, 8);
+        const merged = history?.map((map, i) => {
+          const result = new Map(map);
+          for (const [value, count] of counts[i + 2])
+            result.set(value, (result.get(value) ?? 0) + count);
+          return top(result);
+        });
         cached = {
           pathname: top(counts[0]),
           referrerHost: top(counts[1]),
           country: top(counts[2]),
           deviceType: top(counts[3]),
+          ...(merged
+            ? { totals: { country: merged[0], deviceType: merged[1] } }
+            : {}),
         };
       }
       return cached;
@@ -743,6 +803,7 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
         return false;
       }
       if (dimensions) {
+        dimensions.installHistory(baseline);
         const persistedIds = new Set(baseline.persistedTail.map(([id]) => id));
         for (const id of persistedIds) dimensions.exclude(id);
         for (const [id, at] of identities)

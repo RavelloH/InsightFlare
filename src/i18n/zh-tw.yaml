@@ -1118,6 +1118,9 @@ filterBuilder:
   addGroup: 新增分組
   invalid: 請先完成每一條篩選條件。
 realtime:
+  overviewObservationDimensionTitle: "報表觀測分布 · 前8項"
+  overviewObservationDimensionDescription: "基準 SQL 瀏覽量與新增觀測瀏覽的合計，僅在基準維度候選完整時提供。"
+  overviewObservationDimensionUnavailable: "完整報表分布無法使用，僅顯示新增觀測分布。"
   overviewIncrementDimensionsTitle: "新增瀏覽觀測分布 · 各維度前8項"
   overviewIncrementDimensionsDescription: "僅統計本次基準之外的觀測瀏覽，不代表歷史報表排名。"
   overviewIncrementDimensionsEmpty: "尚未觀測到新增瀏覽。"

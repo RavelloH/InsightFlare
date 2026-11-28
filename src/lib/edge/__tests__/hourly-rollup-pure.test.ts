@@ -290,6 +290,67 @@ describe("queryOverviewAndTrendForSitesFromHourlyRollupsPartial", () => {
     durationMs: null,
   });
 
+  it("captures full low-cardinality distributions only when all counted visits are in existing raw reads", async () => {
+    const db = makeDbMock();
+    db.all
+      .mockResolvedValueOnce({
+        results: [{ siteId: "site-1", aggregatedUntilHour: 1 }],
+      })
+      .mockResolvedValueOnce({ results: [] })
+      .mockResolvedValueOnce({
+        results: [
+          {
+            ...tailRow("older", 2 * baselineHour),
+            country: " JP ",
+            deviceType: "desktop",
+          },
+          {
+            ...tailRow("a", baselineTail),
+            country: "JP",
+            deviceType: "mobile",
+          },
+          {
+            ...tailRow("b", baselineTail + 1),
+            country: "",
+            deviceType: "mobile",
+          },
+        ],
+      });
+    const result = await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+      { DB: db } as unknown as Env,
+      ["site-1"],
+      baselineWindow,
+      "hour",
+      undefined,
+      { viewsBaselineTailFromMs: baselineTail, includeViewsTrend: true },
+    );
+    expect(result.overview.get("site-1")?.views).toBe(3);
+    expect(result.viewsBaseline?.dimensions).toEqual({
+      country: [
+        ["JP", 2],
+        ["", 1],
+      ],
+      deviceType: [
+        ["desktop", 1],
+        ["mobile", 2],
+      ],
+    });
+    expect(db.all).toHaveBeenCalledTimes(3);
+    const rolled = baselineFixture([
+      { ...tailRow("a", baselineTail), country: "JP", deviceType: "mobile" },
+    ]);
+    const partial = await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+      { DB: rolled } as unknown as Env,
+      ["site-1"],
+      baselineWindow,
+      "hour",
+      undefined,
+      { viewsBaselineTailFromMs: baselineTail, includeViewsTrend: true },
+    );
+    expect(partial.viewsBaseline).toBeDefined();
+    expect(partial.viewsBaseline?.dimensions).toBeUndefined();
+    expect(rolled.all).toHaveBeenCalledTimes(3);
+  });
   it("captures calendar bucket views from the same overview and trend query only on opt-in", async () => {
     const rows = [
       tailRow("a", baselineTail),

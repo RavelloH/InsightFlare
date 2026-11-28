@@ -1116,6 +1116,9 @@ filterBuilder:
   addGroup: 添加分组
   invalid: 请先完成每一条筛选条件。
 realtime:
+  overviewObservationDimensionTitle: "报告观测分布 · 前8项"
+  overviewObservationDimensionDescription: "基线 SQL 浏览量与新增观测浏览的合计，仅在基线维度候选完整时提供。"
+  overviewObservationDimensionUnavailable: "完整报告分布不可用，仅展示新增观测分布。"
   overviewIncrementDimensionsTitle: "新增浏览观测分布 · 各维度前8项"
   overviewIncrementDimensionsDescription: "仅统计本次基线之外的观测浏览，不代表历史报告排名。"
   overviewIncrementDimensionsEmpty: "尚未观测到新增浏览。"

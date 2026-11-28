@@ -43,6 +43,18 @@ export type RealtimeViewsTrendBucket = readonly [
   views: number,
 ];
 
+export const REALTIME_LOW_CARDINALITY_FIELDS = [
+  "country",
+  "deviceType",
+] as const;
+export const REALTIME_LOW_CARDINALITY_MAX_KEYS = 512;
+export const REALTIME_LOW_CARDINALITY_MAX_BYTES = 128 * 1024;
+export type RealtimeLowCardinalityBaseline = Readonly<
+  Record<
+    (typeof REALTIME_LOW_CARDINALITY_FIELDS)[number],
+    readonly (readonly [value: string, views: number])[]
+  >
+>;
 export interface RealtimeViewsBaseline {
   readonly version: 1;
   readonly siteId: string;
@@ -60,6 +72,8 @@ export interface RealtimeViewsBaseline {
   };
   /** Exact membership from the same overview accumulator, not a cardinality sketch. */
   readonly distinct?: RealtimeDistinctBaseline;
+  /** Complete distributions of the captured SQL views, only when all counted visits have raw dimensions. */
+  readonly dimensions?: RealtimeLowCardinalityBaseline;
   readonly persistedTail: readonly (readonly [
     visitId: string,
     startedAt: number,

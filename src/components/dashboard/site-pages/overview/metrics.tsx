@@ -659,6 +659,67 @@ function OverviewRealtimeObservation({
                     </p>
                   )}
                 </div>
+                <div
+                  className="space-y-2 border-t pt-3"
+                  data-realtime-report-dimensions
+                >
+                  <p className="font-medium">
+                    {copy.overviewObservationDimensionTitle}
+                  </p>
+                  {preview.dimensions?.totals ? (
+                    <>
+                      <p className="text-xs text-muted-foreground">
+                        {copy.overviewObservationDimensionDescription}
+                      </p>
+                      <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                        {(
+                          [
+                            [
+                              "country",
+                              copy.overviewIncrementDimensionsCountry,
+                            ],
+                            [
+                              "deviceType",
+                              copy.overviewIncrementDimensionsDevice,
+                            ],
+                          ] as const
+                        ).map(([field, label]) => (
+                          <div
+                            key={field}
+                            className="min-w-0 space-y-1"
+                            data-report-dimension={field}
+                          >
+                            <p className="text-xs font-medium text-muted-foreground">
+                              {label}
+                            </p>
+                            {preview.dimensions!.totals![field].map(
+                              ([value, count]) => (
+                                <div
+                                  key={value}
+                                  className="flex min-w-0 items-center justify-between gap-2"
+                                >
+                                  <span className="truncate" title={value}>
+                                    {value || messages.common.unknown}
+                                  </span>
+                                  <span
+                                    className="shrink-0 tabular-nums"
+                                    data-report-dimension-count
+                                  >
+                                    {numberFormat(locale, count)}
+                                  </span>
+                                </div>
+                              ),
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-muted-foreground">
+                      {copy.overviewObservationDimensionUnavailable}
+                    </p>
+                  )}
+                </div>
                 {preview.trend && preview.trend.length > 0 ? (
                   <div
                     className="flex h-12 items-end gap-0.5"

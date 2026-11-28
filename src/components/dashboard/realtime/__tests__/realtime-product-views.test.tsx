@@ -102,6 +102,114 @@ describe("observed overview views union", () => {
     startedAt,
     eventAt: startedAt,
   });
+  it("merges all low-cardinality historical candidates with only additional accepted visits", () => {
+    const reducer = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+      observeDimensions: true,
+    });
+    const fact = (id: string, at: number, country: string) => ({
+      ...view(id, at),
+      pathname: "/x",
+      referrerHost: "",
+      country,
+      deviceType: "desktop",
+    });
+    reducer.observeBatch([
+      fact("a", 110, "JP"),
+      fact("new", 170, "JP"),
+      fact("new", 170, "JP"),
+      fact("future", 200, "US"),
+    ]);
+    expect(
+      reducer.installBaseline({
+        ...baseline,
+        dimensions: {
+          country: [
+            ["US", 5],
+            ["JP", 4],
+          ],
+          deviceType: [
+            ["desktop", 7],
+            ["mobile", 2],
+          ],
+        },
+      }),
+    ).toBe(true);
+    expect(reducer.readDimensions()?.totals).toEqual({
+      country: [
+        ["JP", 5],
+        ["US", 5],
+      ],
+      deviceType: [
+        ["desktop", 8],
+        ["mobile", 2],
+      ],
+    });
+    expect(reducer.readDimensions()?.country).toEqual([["JP", 1]]);
+    reducer.advanceEnd(201);
+    expect(reducer.readDimensions()?.totals).toEqual({
+      country: [
+        ["US", 6],
+        ["JP", 5],
+      ],
+      deviceType: [
+        ["desktop", 9],
+        ["mobile", 2],
+      ],
+    });
+    expect(reducer.read()).toMatchObject({
+      phase: "observed",
+      views: 11,
+      additionalViews: 2,
+    });
+    reducer.dispose();
+    expect(reducer.readDimensions()).toBeNull();
+  });
+  it("omits malformed historical dimensions but retains additional rankings", () => {
+    for (const dimensions of [
+      { country: [["JP", 8]], deviceType: [["desktop", 9]] },
+      {
+        country: [
+          ["JP", 4],
+          ["JP", 5],
+        ],
+        deviceType: [["desktop", 9]],
+      },
+      { country: [[" JP ", 9]], deviceType: [["desktop", 9]] },
+      { country: [["JP", 9]], deviceType: [["desktop", 0]] },
+    ]) {
+      const reducer = createObservedOverviewViews({
+        siteId: "s",
+        fromMs: 0,
+        tailFromMs: 100,
+        endExclusiveMs: 200,
+        observeDimensions: true,
+      });
+      expect(
+        reducer.installBaseline({
+          ...baseline,
+          dimensions: dimensions as unknown as NonNullable<
+            RealtimeViewsBaseline["dimensions"]
+          >,
+        }),
+      ).toBe(true);
+      reducer.observeBatch([
+        {
+          ...view("c", 160),
+          pathname: "/x",
+          referrerHost: "",
+          country: "JP",
+          deviceType: "desktop",
+        },
+      ]);
+      expect(reducer.readDimensions()?.country).toEqual([["JP", 1]]);
+      expect(reducer.readDimensions()?.totals).toBeUndefined();
+      expect(reducer.read()).toMatchObject({ phase: "observed", views: 10 });
+    }
+  });
   it("projects only additional unique pageviews into bounded dimension rankings", () => {
     const reducer = createObservedOverviewViews({
       siteId: "s",
