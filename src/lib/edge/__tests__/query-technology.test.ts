@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { buildTrafficChannelSqlExpression } from "@/lib/analytics/traffic-channel-rules";
 import type { FilterDocument } from "@/lib/edge/analytics/contract";
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
 import type { QueryWindow } from "@/lib/edge/analytics/providers/d1/internal/core";
@@ -9,6 +10,7 @@ import {
   BROWSER_VERSION_UNKNOWN_TOKEN,
   buildTimeBuckets,
   clientDimensionDefinition,
+  referrerDomainDimensionDefinition,
   SHARE_TREND_OTHER_KEY,
   SHARE_TREND_OTHER_LABEL,
   SHARE_TREND_OTHER_TOKEN,
@@ -654,6 +656,74 @@ describe("edge query technology D1 mapping", () => {
       expect(
         plan.filter((row) => row.detail.includes("SEARCH visits USING INDEX")),
       ).toHaveLength(1);
+    } finally {
+      d1.close();
+    }
+  });
+
+  it("compresses repeated combined trend observations without changing independent trends", async () => {
+    const { env, d1 } = createSqliteTrendEnv();
+    const window = queryWindow();
+    const definition = referrerDomainDimensionDefinition();
+    try {
+      const insert = d1.database.prepare(
+        "INSERT INTO visits(visit_id,site_id,visitor_id,session_id,started_at,referrer_host,country) VALUES(?,'site-1',?,?,?,?,?)",
+      );
+      const at = (minute: number) => Date.UTC(2026, 0, 1, 0, minute);
+      for (const [id, visitor, session, minute, host, country] of [
+        ["a-1", "a", "shared", 15, "news.example.com", "US"],
+        ["a-2", "a", "shared", 16, "www.google.com", "US"],
+        ["a-3", "a", "shared", 16, "www.google.com", "US"],
+        ["a-4", "a", "next", 65, "news.example.com", "US"],
+        ["a-5", "a", "next", 66, "news.example.com", "US"],
+        ["b-1", "b", "shared", 20, "www.google.com", "US"],
+        ["b-2", "b", "shared", 20, "other.example.com", "US"],
+        ["c-1", "c", "", 25, "", "CA"],
+        ["c-2", "c", "", 26, "", "CA"],
+        ["empty", "", "anonymous", 25, "www.google.com", "US"],
+        ["right-bound", "a", "outside", 70, "www.google.com", "US"],
+      ] as const) {
+        insert.run(id, visitor, session, at(minute), host, country);
+      }
+      for (const filters of [
+        EMPTY_FILTER_DOCUMENT,
+        filterFixture({ country: "US" }),
+      ]) {
+        for (const limit of [1, 3, 12]) {
+          const combined = await queryReferrerAndChannelTrendFromD1(
+            env,
+            "site-1",
+            window,
+            "hour",
+            filters,
+            limit,
+          );
+          expect(d1.calls.at(-1)?.sql).toContain("COUNT(*) AS visitCount");
+          expect(d1.calls.at(-1)?.sql).toContain("SUM(visitCount) AS views");
+          expect(combined).toEqual({
+            source: await queryShareTrendFromD1(
+              env,
+              "site-1",
+              window,
+              "hour",
+              filters,
+              limit,
+              definition.labelExpr,
+              definition.fallbackKeyBase,
+            ),
+            channel: await queryShareTrendFromD1(
+              env,
+              "site-1",
+              window,
+              "hour",
+              filters,
+              limit,
+              buildTrafficChannelSqlExpression(),
+              "channel",
+            ),
+          });
+        }
+      }
     } finally {
       d1.close();
     }

@@ -365,6 +365,9 @@ export async function queryReferrerAndChannelTrendFromD1(
   const normalizedLimit = Math.min(Math.max(1, limit), 12);
   const sourceDefinition = referrerDomainDimensionDefinition();
   const channelExpression = buildTrafficChannelSqlExpression();
+  // Preserve the latest labels before compressing repeated observations. Each
+  // identity group carries its original visit count; DISTINCT identity counts
+  // and the independent source/channel Other semantics remain unchanged.
   const sql = `
 WITH
 ${source.ctes},
@@ -380,7 +383,7 @@ filtered_visits AS NOT MATERIALIZED (
   FROM ${source.relation}
   ${source.filterClause}
 ),
-ranked_visits AS MATERIALIZED (
+ranked_raw AS (
   SELECT
     bucket,
     visitId,
@@ -405,10 +408,25 @@ ranked_visits AS MATERIALIZED (
   FROM filtered_visits
   WHERE visitorId != ''
 ),
+ranked_visits AS MATERIALIZED (
+  SELECT
+    bucket,
+    visitorId,
+    sessionId,
+    sourceGlobalLabel,
+    sourceBucketLabel,
+    channelGlobalLabel,
+    channelBucketLabel,
+    COUNT(*) AS visitCount
+  FROM ranked_raw
+  GROUP BY
+    bucket, visitorId, sessionId, sourceGlobalLabel, sourceBucketLabel,
+    channelGlobalLabel, channelBucketLabel
+),
 source_top_aggregate AS (
   SELECT
     sourceGlobalLabel AS label,
-    count(*) AS views,
+    SUM(visitCount) AS views,
     count(DISTINCT visitorId) AS visitors,
     count(DISTINCT CASE WHEN sessionId != '' THEN sessionId ELSE NULL END) AS sessions
   FROM ranked_visits
@@ -435,7 +453,7 @@ source_series_rows AS (
   UNION ALL
   SELECT
     '${SHARE_TREND_OTHER_TOKEN}' AS label,
-    count(*) AS views,
+    SUM(visitCount) AS views,
     count(DISTINCT ranked_visits.visitorId) AS visitors,
     count(DISTINCT CASE WHEN ranked_visits.sessionId != '' THEN ranked_visits.sessionId ELSE NULL END) AS sessions
   FROM ranked_visits
@@ -448,7 +466,7 @@ source_bucket_rows AS (
   SELECT
     ranked_visits.bucket AS bucket,
     COALESCE(source_top_rows.label, '${SHARE_TREND_OTHER_TOKEN}') AS label,
-    count(*) AS views,
+    SUM(visitCount) AS views,
     count(DISTINCT ranked_visits.visitorId) AS visitors,
     count(DISTINCT CASE WHEN ranked_visits.sessionId != '' THEN ranked_visits.sessionId ELSE NULL END) AS sessions
   FROM ranked_visits
@@ -459,7 +477,7 @@ source_bucket_rows AS (
 channel_top_aggregate AS (
   SELECT
     channelGlobalLabel AS label,
-    count(*) AS views,
+    SUM(visitCount) AS views,
     count(DISTINCT visitorId) AS visitors,
     count(DISTINCT CASE WHEN sessionId != '' THEN sessionId ELSE NULL END) AS sessions
   FROM ranked_visits
@@ -486,7 +504,7 @@ channel_series_rows AS (
   UNION ALL
   SELECT
     '${SHARE_TREND_OTHER_TOKEN}' AS label,
-    count(*) AS views,
+    SUM(visitCount) AS views,
     count(DISTINCT ranked_visits.visitorId) AS visitors,
     count(DISTINCT CASE WHEN ranked_visits.sessionId != '' THEN ranked_visits.sessionId ELSE NULL END) AS sessions
   FROM ranked_visits
@@ -499,7 +517,7 @@ channel_bucket_rows AS (
   SELECT
     ranked_visits.bucket AS bucket,
     COALESCE(channel_top_rows.label, '${SHARE_TREND_OTHER_TOKEN}') AS label,
-    count(*) AS views,
+    SUM(visitCount) AS views,
     count(DISTINCT ranked_visits.visitorId) AS visitors,
     count(DISTINCT CASE WHEN ranked_visits.sessionId != '' THEN ranked_visits.sessionId ELSE NULL END) AS sessions
   FROM ranked_visits
