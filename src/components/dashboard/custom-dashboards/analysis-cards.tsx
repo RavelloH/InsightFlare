@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { ChartContainer } from "@insightflare/ui/chart";
 import { useQuery } from "@tanstack/react-query";
 import { PolarAngleAxis, PolarGrid, Radar, RadarChart } from "recharts";
@@ -225,7 +225,29 @@ export function RetentionCard({ card, locale, messages }: CardProps) {
   );
 }
 
-export function GeoMapCard({ card, locale, messages }: CardProps) {
+/**
+ * Zoom at which the whole globe fills most of a box: the equator spans
+ * 512 * 2^zoom px, so the sphere is that divided by pi across.
+ */
+function globeZoomFor(box: { width: number; height: number }): number {
+  const diameter = 0.88 * Math.min(box.width, box.height);
+  return Math.log2((diameter * Math.PI) / 512);
+}
+
+export function GeoMapCard({ card, size, locale, messages }: CardProps) {
+  // A square shows a whole rotating globe; only the wide card has the
+  // aspect ratio of a flat world map.
+  const globe = size !== "fat";
+  const [box, setBox] = useState<{ width: number; height: number } | null>(
+    null,
+  );
+  // Measured once: the globe keeps its zoom; resizing never reloads the map.
+  const measure = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    const { width, height } = node.getBoundingClientRect();
+    if (width > 0 && height > 0)
+      setBox((current) => current ?? { width, height });
+  }, []);
   const input = useSiteQueryInput(card, "geo");
   const definitionId = input.slot?.type?.definitionId ?? "";
   const supported = Boolean(input.siteId && categoryMeasure(definitionId));
@@ -265,16 +287,20 @@ export function GeoMapCard({ card, locale, messages }: CardProps) {
       messages={messages}
     >
       {status === "ready" && query.data ? (
-        <div className="h-full min-h-0 px-1 pb-1">
-          <GeoPointsMapIsland
-            locale={locale}
-            messages={messages}
-            points={query.data.data}
-            countryCounts={query.data.countryCounts}
-            heightClassName="h-full"
-            bordered={false}
-            projectionMode="mercator"
-          />
+        <div ref={measure} className="h-full min-h-0 px-1 pb-1">
+          {globe && !box ? null : (
+            <GeoPointsMapIsland
+              locale={locale}
+              messages={messages}
+              points={query.data.data}
+              countryCounts={query.data.countryCounts}
+              heightClassName="h-full"
+              bordered={false}
+              globeZoom={box ? globeZoomFor(box) : undefined}
+              projectionMode={globe ? "globe" : "mercator"}
+              autoRotate={globe}
+            />
+          )}
         </div>
       ) : null}
     </CardShell>

@@ -25,6 +25,8 @@ interface GeoPointsMapIslandProps {
   reuseMaps?: boolean;
   projectionMode?: "mercator" | "globe";
   autoRotate?: boolean;
+  /** Globe only: start (and minimum) zoom, e.g. to fit a small card. */
+  globeZoom?: number;
   selectedCountryCode?: string | null;
   onCountrySelect?: (countryCode: string | null) => void;
   collapseOverlappingPointColors?: boolean;

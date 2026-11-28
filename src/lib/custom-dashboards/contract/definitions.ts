@@ -66,7 +66,8 @@ const TEAM_ALL: Partial<DataDefinition> = {
 };
 const TEAM_SERIES: Partial<DataDefinition> = {
   sources: ["site", "team", "sites"],
-  teamShapes: ["scalar", "time-series"],
+  // category-series: the team broken down by member site.
+  teamShapes: ["scalar", "time-series", "category-series"],
   sitesShapes: ["scalar", "time-series"],
 };
 
@@ -99,7 +100,7 @@ export const DATA_DEFINITIONS: Readonly<Record<string, DataDefinition>> =
       "count",
       "higher-better",
       COUNT_SHAPES,
-      TEAM_ALL,
+      { ...TEAM_ALL, teamShapes: ["scalar", "category-series"] },
     ),
     define(
       "traffic.bounces",

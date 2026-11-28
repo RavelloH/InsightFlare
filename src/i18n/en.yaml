@@ -3732,6 +3732,7 @@ customDashboards:
     calculated: "Calculated metric"
   other: "Other"
   dimensions:
+    site: "Site"
     page.path: "Page path"
     page.title: "Page title"
     page.hostname: "Hostname"
@@ -3909,7 +3910,7 @@ customDashboards:
     engagement: "Events and participation, top events, retention cohorts and live visitors"
     web-vitals: "p75 values and trends for LCP, INP, CLS, FCP and TTFB"
     site-comparison: "Visitors, views, bounce rate, devices, channels and countries of two sites"
-    team-overview: "Combined visitors, views and key metrics across every team site"
+    team-overview: "Combined trends and key metrics, plus each site's share of the team"
   templateCardTitles:
     viewsPerVisitor: "Views per visitor"
     mobileShare: "Mobile visitor share"

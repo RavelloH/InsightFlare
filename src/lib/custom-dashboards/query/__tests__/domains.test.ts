@@ -11,6 +11,7 @@ import {
   projectGoal,
   projectPerformance,
   projectTeamTraffic,
+  teamSiteRows,
 } from "@/lib/custom-dashboards/query/domains";
 
 const metric = (total: number, converted: number) => ({
@@ -313,5 +314,35 @@ describe("domain projections", () => {
         (cell) => cell.value > 0,
       ),
     ).toMatchObject({ day: 0, hour: 7, value: 4 });
+  });
+});
+
+describe("team site rows", () => {
+  it("ranks member sites by the measure and skips sites without data", () => {
+    const site = (id: string, views: number, visitors: number) => ({
+      id,
+      name: id.toUpperCase(),
+      overview: { views, visitors, sessions: visitors + 1 },
+    });
+    const data = {
+      sites: [
+        site("a", 10, 5),
+        site("b", 30, 2),
+        { id: "c", name: "C", overview: undefined },
+      ],
+      trend: [],
+    } as never;
+    expect(teamSiteRows(data, "views").map((row) => row.key)).toEqual([
+      "b",
+      "a",
+    ]);
+    expect(teamSiteRows(data, "visitors")[0]).toEqual({
+      key: "a",
+      label: "A",
+      views: 10,
+      visitors: 5,
+      sessions: 6,
+    });
+    expect(teamSiteRows(undefined, "views")).toEqual([]);
   });
 });

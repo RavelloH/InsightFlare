@@ -107,6 +107,7 @@ const category = (
   definitionId: string,
   dimension: string,
   size: CardSize,
+  source = "primary",
 ): TemplateCard => ({
   visualization,
   size,
@@ -117,7 +118,7 @@ const category = (
         ? "data"
         : visualization === "radar"
           ? "axes"
-          : "items"]: slot(definitionId, "category-series", "primary", {
+          : "items"]: slot(definitionId, "category-series", source, {
       semanticParams: { dimension },
     }),
   },
@@ -371,7 +372,7 @@ export const DASHBOARD_TEMPLATES: readonly DashboardTemplate[] = [
   },
   {
     id: "team-overview",
-    version: 2,
+    version: 3,
     sourceSlots: ["team"],
     defaultRange: "30d",
     cards: [
@@ -396,6 +397,11 @@ export const DASHBOARD_TEMPLATES: readonly DashboardTemplate[] = [
         ),
       },
       metric("traffic.views", "area", { source: "team" }),
+      // Which member sites carry the team.
+      category("table", "traffic.visitors", "site", "bigCube", "team"),
+      category("donut", "traffic.visitors", "site", "bigCube", "team"),
+      category("ratio-bar", "traffic.views", "site", "tall", "team"),
+      category("ranking", "traffic.sessions", "site", "tall", "team"),
     ],
   },
 ];

@@ -3620,6 +3620,7 @@ customDashboards:
     calculated: "計算指標"
   other: "その他"
   dimensions:
+    site: "サイト"
     page.path: "ページパス"
     page.title: "ページタイトル"
     page.hostname: "ホスト名"
@@ -3797,7 +3798,7 @@ customDashboards:
     engagement: "イベントと参加率、人気イベント、継続率コホート、リアルタイム"
     web-vitals: "LCP、INP、CLS、FCP、TTFB の p75 値と推移"
     site-comparison: "2 つのサイトの訪問者、閲覧、直帰率とデバイス、チャネル、国の比較"
-    team-overview: "チームの全サイトを合計した訪問者、閲覧数、主要指標"
+    team-overview: "チーム全サイトの合計推移と主要指標、サイトごとの割合"
   templateCardTitles:
     viewsPerVisitor: "訪問者あたりの閲覧数"
     mobileShare: "モバイル訪問者の割合"

@@ -380,3 +380,31 @@ export function hourlyMatrix(
 }
 
 export type { SeriesPoint };
+
+export interface TeamSiteRow {
+  readonly key: string;
+  readonly label: string;
+  readonly views: number;
+  readonly visitors: number;
+  readonly sessions: number;
+}
+
+/**
+ * The team snapshot broken down by member site, largest first. Sites
+ * without a reading for the window are left out rather than shown as zero.
+ */
+export function teamSiteRows(
+  data: TeamDashboardData | undefined,
+  measure: "views" | "visitors" | "sessions",
+): TeamSiteRow[] {
+  return (data?.sites ?? [])
+    .filter((site) => site.overview)
+    .map((site) => ({
+      key: site.id,
+      label: site.name,
+      views: site.overview.views,
+      visitors: site.overview.visitors,
+      sessions: site.overview.sessions,
+    }))
+    .sort((a, b) => b[measure] - a[measure]);
+}

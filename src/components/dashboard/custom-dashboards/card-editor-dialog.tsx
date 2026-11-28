@@ -682,10 +682,24 @@ export function CardEditorDialog({
         binding.id === id ? { ...binding, ...patch } : binding,
       ),
     }));
+  const sourceKind = draft.bindings[0]?.source.startsWith("team:")
+    ? "team"
+    : "site";
   const pickDimension = (definitionId: string, current: string) => {
-    const dimensions = dimensionsFor(definitionId) as string[];
+    const dimensions = dimensionsFor(definitionId, sourceKind);
     return dimensions.includes(current) ? current : (dimensions[0] ?? current);
   };
+  // Switching between a team and a site source changes which dimensions
+  // exist; keep the selection valid instead of leaving a dead value.
+  const dimensionOptions = dimensionsFor(draft.definitionId, sourceKind);
+  const dimensionKey = dimensionOptions.join(",");
+  useEffect(() => {
+    if (
+      dimensionOptions.length > 0 &&
+      !dimensionOptions.includes(draft.dimension)
+    )
+      setDraft((current) => ({ ...current, dimension: dimensionOptions[0] }));
+  }, [dimensionKey, draft.dimension]);
   const setDefinition = (definitionId: string) =>
     setDraft((current) => ({
       ...current,
@@ -821,15 +835,12 @@ export function CardEditorDialog({
                         <OptionSelect
                           label={editor.dimension}
                           value={draft.dimension}
-                          options={dimensionsFor(draft.definitionId).map(
-                            (id) => ({
-                              value: id,
-                              label:
-                                (copy.dimensions as Record<string, string>)[
-                                  id
-                                ] ?? id,
-                            }),
-                          )}
+                          options={dimensionOptions.map((id) => ({
+                            value: id,
+                            label:
+                              (copy.dimensions as Record<string, string>)[id] ??
+                              id,
+                          }))}
                           onChange={(dimension) => update({ dimension })}
                         />
                       ) : null}

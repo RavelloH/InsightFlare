@@ -3604,6 +3604,7 @@ customDashboards:
     calculated: "計算指標"
   other: "其他"
   dimensions:
+    site: "網站"
     page.path: "頁面路徑"
     page.title: "頁面標題"
     page.hostname: "主機名稱"
@@ -3781,7 +3782,7 @@ customDashboards:
     engagement: "事件與參與率、熱門事件、留存群組與即時線上"
     web-vitals: "LCP、INP、CLS、FCP、TTFB 的 p75 數值與趨勢"
     site-comparison: "兩個網站的訪客、瀏覽、跳出率與裝置、管道、地區比較"
-    team-overview: "團隊所有網站的合計訪客、瀏覽與核心指標"
+    team-overview: "團隊所有網站的合計趨勢、核心指標與各網站占比"
   templateCardTitles:
     viewsPerVisitor: "人均瀏覽量"
     mobileShare: "行動裝置訪客占比"

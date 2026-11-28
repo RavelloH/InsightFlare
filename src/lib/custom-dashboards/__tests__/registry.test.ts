@@ -15,6 +15,7 @@ import {
   categoryRequestsComparison,
   dimensionsFor,
   isCategoryDimension,
+  isTeamSiteDimension,
   projectCategory,
 } from "@/lib/custom-dashboards/query/category";
 import {
@@ -71,6 +72,12 @@ describe("category data", () => {
     expect(dimensionsFor("traffic.views")).toContain("client.browser");
     expect(dimensionsFor("traffic.views")).not.toContain("event.name");
     expect(dimensionsFor("traffic.bounce-rate")).toEqual([]);
+    // A team source only breaks down by member site.
+    expect(dimensionsFor("traffic.views", "team")).toEqual(["site"]);
+    expect(dimensionsFor("event.count", "team")).toEqual([]);
+    expect(dimensionsFor("traffic.bounce-rate", "team")).toEqual([]);
+    expect(isTeamSiteDimension("site")).toBe(true);
+    expect(isTeamSiteDimension("page.path")).toBe(false);
     expect(isCategoryDimension("geo.country")).toBe(true);
     expect(isCategoryDimension("constructor")).toBe(false);
     expect(isCategoryDimension(3)).toBe(false);

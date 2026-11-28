@@ -8,12 +8,15 @@ import {
   categoryMeasure,
   type CategorySeries,
   isCategoryDimension,
+  isTeamSiteDimension,
   projectCategory,
 } from "@/lib/custom-dashboards/query/category";
+import { teamSiteRows } from "@/lib/custom-dashboards/query/domains";
 import {
   numberFormat,
   percentFormatWithOneDecimal,
 } from "@/lib/dashboard/format";
+import { teamDashboardQueryOptions } from "@/lib/dashboard/team-dashboard-query";
 import { FILTER_DOCUMENT_VERSION } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -76,6 +79,23 @@ export function useCategory(card: DashboardCard, slotId: string) {
   const dimension = slot?.type?.semanticParams.dimension;
   const measure = categoryMeasure(definitionId);
   const context = useBindingContext(binding)();
+  const teamId =
+    binding?.source.type === "team" ? binding.source.teamId : undefined;
+  const teamSites = Boolean(
+    teamId && measure && isTeamSiteDimension(dimension),
+  );
+  // The team snapshot cannot apply filters: refuse rather than ignore them.
+  const teamFilterConflict =
+    teamSites &&
+    context.effective.ok &&
+    context.effective.filters.root !== null;
+  const team = useQuery(
+    teamDashboardQueryOptions({
+      teamId: teamId ?? "",
+      window: context.window,
+      enabled: context.queryReady && teamSites && !teamFilterConflict,
+    }),
+  );
   const supported = Boolean(
     context.siteId && measure && isCategoryDimension(dimension),
   );
@@ -104,6 +124,33 @@ export function useCategory(card: DashboardCard, slotId: string) {
         : null,
     [definitionId, dimension, query.data],
   );
+  if (teamSites) {
+    const rows = teamSiteRows(team.data?.data, measure ?? "visitors");
+    const status: CardStatus = teamFilterConflict
+      ? "filter-unsupported"
+      : team.isError
+        ? "error"
+        : team.isPending
+          ? "loading"
+          : rows.length === 0
+            ? "empty"
+            : "ready";
+    return {
+      definitionId,
+      dimension,
+      series: {
+        dimension: "site",
+        items: rows.map((row) => ({
+          key: row.key,
+          label: row.label,
+          value: row[measure ?? "visitors"],
+        })),
+        truncated: false,
+      } as unknown as CategorySeries,
+      status,
+      raw: rows,
+    };
+  }
   const status: CardStatus = !supported
     ? "unsupported"
     : !context.effective.ok || query.isError
@@ -267,8 +314,16 @@ export function DonutCard({
           ) : null}
         </div>
       ) : status === "ready" ? (
-        <div className="flex h-full min-h-0 items-center gap-3 px-3 pb-2">
-          <div className="aspect-square h-full max-h-full min-h-0 shrink-0">
+        // The ring is as large as fits (at most 55% of the width), leaving
+        // the legend readable in square and wide cards alike.
+        <div
+          className="flex h-full min-h-0 items-center gap-3 px-3 pb-2"
+          style={{ containerType: "size" }}
+        >
+          <div
+            className="aspect-square shrink-0"
+            style={{ width: "min(55cqw, 100cqh)" }}
+          >
             <DonutChart
               data={data}
               locale={locale}

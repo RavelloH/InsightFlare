@@ -48,6 +48,8 @@ interface GeoPointsMap3DProps {
   countryHoverEnabled?: boolean;
   pointColor?: [number, number, number];
   autoRotate?: boolean;
+  /** Start and minimum zoom of the globe; defaults suit the full page. */
+  globeZoom?: number;
   bordered?: boolean;
   selectedCountryCode?: string | null;
   onCountrySelect?: (countryCode: string | null) => void;
@@ -452,6 +454,7 @@ export function GeoPointsMap3D({
   countryHoverEnabled = true,
   pointColor = MAP_ACCENT_RGB,
   autoRotate = false,
+  globeZoom,
   bordered = true,
   selectedCountryCode,
   onCountrySelect,
@@ -544,12 +547,18 @@ export function GeoPointsMap3D({
 
   const initialViewState = useMemo(
     () =>
-      isGlobe
-        ? isMobile
-          ? GLOBE_MOBILE_VIEW_STATE
-          : GLOBE_VIEW_STATE
-        : computeInitialViewState(normalizedPoints),
-    [isGlobe, isMobile, normalizedPoints],
+      isGlobe && globeZoom !== undefined
+        ? {
+            ...GLOBE_VIEW_STATE,
+            zoom: globeZoom,
+            minZoom: Math.min(globeZoom, GLOBE_VIEW_STATE.minZoom ?? globeZoom),
+          }
+        : isGlobe
+          ? isMobile
+            ? GLOBE_MOBILE_VIEW_STATE
+            : GLOBE_VIEW_STATE
+          : computeInitialViewState(normalizedPoints),
+    [globeZoom, isGlobe, isMobile, normalizedPoints],
   );
   const mobileMinZoom =
     initialViewState.minZoom ?? DEFAULT_VIEW_STATE.minZoom ?? 0;

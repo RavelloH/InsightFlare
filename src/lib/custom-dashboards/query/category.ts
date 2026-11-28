@@ -38,6 +38,16 @@ export function categoryRequestsComparison(
   return dimension.startsWith("event.");
 }
 
+/**
+ * Team sources break down by member site, read from the team snapshot
+ * instead of a site endpoint; no other dimension applies to a team.
+ */
+export const TEAM_SITE_DIMENSION = "site";
+
+export function isTeamSiteDimension(value: unknown): value is "site" {
+  return value === TEAM_SITE_DIMENSION;
+}
+
 export function isCategoryDimension(
   value: unknown,
 ): value is CategoryDimension {
@@ -53,8 +63,15 @@ const CATEGORY_MEASURES: Record<string, "views" | "visitors" | "sessions"> = {
   "event.count": "views",
 };
 
-/** Dimensions a definition can be broken down by. */
-export function dimensionsFor(definitionId: string): CategoryDimension[] {
+/** Dimensions a definition can be broken down by for a source kind. */
+export function dimensionsFor(
+  definitionId: string,
+  sourceKind: "site" | "team" | "sites" = "site",
+): string[] {
+  if (sourceKind === "team")
+    return categoryMeasure(definitionId) && definitionId !== "event.count"
+      ? [TEAM_SITE_DIMENSION]
+      : [];
   const all = Object.keys(CATEGORY_DIMENSIONS) as CategoryDimension[];
   if (definitionId === "event.count") return ["event.name"];
   return categoryMeasure(definitionId)
