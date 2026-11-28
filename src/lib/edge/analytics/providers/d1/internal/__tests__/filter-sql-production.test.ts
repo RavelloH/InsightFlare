@@ -2462,7 +2462,17 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
         ).toEqual(expected);
         expect(trace.preparedSql).toHaveLength(1);
         expect(trace.preparedSql[0]).toContain(
-          "report_observations AS MATERIALIZED",
+          scope === "event"
+            ? "report_observations AS ("
+            : "report_observations AS MATERIALIZED",
+        );
+        expect(trace.preparedSql[0]).toContain(
+          "SELECT DISTINCT session_id, visitor_id, NULL AS duration_ms",
+        );
+        expect(trace.preparedSql[0]).toContain(
+          scope === "event"
+            ? `FROM ${compiled.visitRelation} vs`
+            : "FROM report_observations vs",
         );
       }
     } finally {
@@ -2625,6 +2635,144 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
               "scope_raw_visits AS NOT MATERIALIZED",
             ),
           ).toBe(item.evidence);
+          const dimensionPlan = createScopedFilterPlan(
+            "dimension",
+            doc,
+            scope,
+          )!;
+          const dimensionFilters = attachScopedFilterMetadata(doc, {
+            requestedScope: scope,
+            resolvedScope: dimensionPlan.scope,
+            plan: dimensionPlan,
+            time: createQueryTime(100, 300, "UTC", 400),
+            siteIds: ["site-a"],
+          });
+          const dimensionBaseline = compileScopedDatasetSql({
+            filters: dimensionFilters,
+            plan: dimensionPlan,
+            siteIds: ["site-a"],
+            window: WINDOW,
+          });
+          const dims = ["pathname", "country", "browser"];
+          const readBaseline = (dim: string) =>
+            select(
+              db,
+              `WITH ${dimensionBaseline.ctes} SELECT COALESCE(${dim}, '') AS value,
+              COUNT(*) AS views,
+              COUNT(DISTINCT CASE WHEN session_id != '' THEN session_id END) AS sessions,
+              COUNT(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id END) AS visitors
+              FROM ${dimensionBaseline.visitRelation}
+              GROUP BY value ORDER BY views DESC, sessions DESC, value ASC LIMIT 10`,
+              dimensionBaseline.bindings.map((b) => b.value),
+            );
+          const dimensionEnv = {
+            DB: createSqliteD1Database(db, trace),
+            DAILY_SALT_SECRET: "test-secret",
+          } as never;
+          const readPage = (dim: string) =>
+            queryDimensionPageFromD1(
+              dimensionEnv,
+              "site-a",
+              WINDOW,
+              dimensionFilters,
+              10,
+              dim,
+              undefined,
+              null,
+              undefined,
+              "private-dashboard",
+              {},
+            );
+          for (const dim of dims) {
+            trace.preparedSql.length = 0;
+            expect(
+              await queryDimensionFromD1(
+                dimensionEnv,
+                "site-a",
+                WINDOW,
+                dimensionFilters,
+                10,
+                dim,
+              ),
+            ).toEqual(readBaseline(dim));
+            expect((await readPage(dim)).items).toEqual(readBaseline(dim));
+            expect(trace.preparedSql).toHaveLength(2);
+            for (const sql of trace.preparedSql) {
+              expect(sql.includes("scope_raw_visits AS NOT MATERIALIZED")).toBe(
+                item.evidence,
+              );
+              expect(sql).toContain("scope_raw_events AS MATERIALIZED");
+            }
+          }
+          trace.preparedSql.length = 0;
+          const merged = await runWithDimensionPageBatch(
+            () => Promise.all(dims.map(readPage)),
+            "private-dashboard",
+          );
+          expect(merged.map((page) => page.items)).toEqual(
+            dims.map(readBaseline),
+          );
+          expect(trace.preparedSql).toHaveLength(1);
+          expect(
+            trace.preparedSql[0]!.includes(
+              "scope_raw_visits AS NOT MATERIALIZED",
+            ),
+          ).toBe(item.evidence);
+          const trendPlan = createScopedFilterPlan("event-trend", doc, scope)!;
+          const trendFilters = attachScopedFilterMetadata(doc, {
+            requestedScope: scope,
+            resolvedScope: trendPlan.scope,
+            plan: trendPlan,
+            time: createQueryTime(100, 300, "UTC", 400),
+            siteIds: ["site-a"],
+          });
+          const baselineDb = createSqliteD1Database(db);
+          const baselineEnv = {
+            DB: {
+              prepare: (sql: string) =>
+                baselineDb.prepare(
+                  sql.replace(
+                    "scope_raw_visits AS NOT MATERIALIZED",
+                    "scope_raw_visits AS MATERIALIZED",
+                  ),
+                ),
+            },
+          } as never;
+          for (const [limit, eventName] of [
+            [1, undefined],
+            [10, "purchase"],
+            [0, undefined],
+            [10, ""],
+          ] as const) {
+            trace.preparedSql.length = 0;
+            const expectedTrend = await queryEventsTrendFromD1(
+              baselineEnv,
+              "site-a",
+              WINDOW,
+              "minute",
+              trendFilters,
+              limit,
+              eventName,
+            );
+            const actualTrend = await queryEventsTrendFromD1(
+              env,
+              "site-a",
+              WINDOW,
+              "minute",
+              trendFilters,
+              limit,
+              eventName,
+            );
+            expect(actualTrend).toEqual(expectedTrend);
+            const eligible = limit > 0 && eventName !== "";
+            if (eligible) expect(trace.preparedSql).toHaveLength(1);
+            for (const sql of trace.preparedSql) {
+              expect(sql.includes("scope_raw_visits AS NOT MATERIALIZED")).toBe(
+                eligible && item.evidence,
+              );
+              expect(sql).toContain("scope_raw_events AS MATERIALIZED");
+            }
+          }
         }
       }
     } finally {
@@ -3099,6 +3247,189 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
     }
   });
 
+  it("aggregates duplicate event facts while preserving all distinct counts and each card's top 100", async () => {
+    const db = sqlitePayloadFixture();
+    try {
+      db.exec(
+        "DELETE FROM custom_events; DELETE FROM custom_event_names; DELETE FROM visits",
+      );
+      const nameStmt = db.prepare(
+        "INSERT INTO custom_event_names(id,site_pk,name) VALUES(?,?,?)",
+      );
+      const visitStmt = db.prepare(
+        "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,title,hostname,started_at,duration_ms) VALUES(?,?,?,?,?,?,?,?,?,?)",
+      );
+      const eventStmt = db.prepare(
+        "INSERT INTO custom_events(event_pk,site_pk,site_id,event_id,visit_id,event_name_id,occurred_at) VALUES(?,?,?,?,?,?,?)",
+      );
+      const records: {
+        name: string | null;
+        path: string | null;
+        title: string | null;
+        host: string | null;
+        session: string | null;
+        visitor: string | null;
+      }[] = [];
+      let pk = 10000;
+      for (let i = 0; i < 115; i++) {
+        const key = String(i).padStart(3, "0");
+        const name =
+          i === 0 ? "" : i === 1 ? null : i === 2 ? " " : "name-" + key;
+        const path =
+          i === 0 ? null : i === 1 ? "" : i === 2 ? " " : "/path-" + key;
+        const title = i === 0 ? "" : i === 1 ? null : "title-" + key;
+        const host = i === 0 ? null : i === 1 ? "" : "host-" + key;
+        nameStmt.run(i + 1, 1, name);
+        for (let j = 0; j < 3; j++) {
+          const session = j === 0 ? "" : j === 1 ? "session-" + (i % 5) : null;
+          const visitor = j === 0 ? null : j === 1 ? "visitor-" + (i % 7) : " ";
+          const visit = "visit-" + key + "-" + j;
+          visitStmt.run(
+            1,
+            "site-a",
+            visit,
+            session,
+            visitor,
+            path,
+            title,
+            host,
+            120,
+            10,
+          );
+          for (let k = 0; k < (i % 4 === 0 ? 3 : 1); k++) {
+            eventStmt.run(pk, 1, "site-a", "event-" + pk, visit, i + 1, 150);
+            pk++;
+            records.push({ name, path, title, host, session, visitor });
+          }
+        }
+      }
+      // Multiple events on a different page with an already counted identity.
+      const visit = "shared-visit";
+      visitStmt.run(
+        1,
+        "site-a",
+        visit,
+        "session-3",
+        "visitor-3",
+        "/path-003",
+        "title-003",
+        "host-003",
+        120,
+        10,
+      );
+      eventStmt.run(pk, 1, "site-a", "shared-event", visit, 4, 151);
+      records.push({
+        name: "name-003",
+        path: "/path-003",
+        title: "title-003",
+        host: "host-003",
+        session: "session-3",
+        visitor: "visitor-3",
+      });
+      nameStmt.run(999, 2, "foreign");
+      visitStmt.run(
+        2,
+        "site-b",
+        "other-site",
+        "session-3",
+        "visitor-3",
+        "/foreign",
+        "foreign",
+        "foreign",
+        120,
+        10,
+      );
+      eventStmt.run(
+        pk + 1,
+        2,
+        "site-b",
+        "foreign-event",
+        "other-site",
+        999,
+        150,
+      );
+      eventStmt.run(pk + 2, 1, "site-a", "outside-window", visit, 4, 300);
+      const distinct = (values: (string | null)[]) =>
+        new Set(values.filter((v) => v !== null && v !== "")).size;
+      const expected = (rows: typeof records) => {
+        const card = (key: "name" | "path" | "title" | "host") => {
+          const groups = new Map<string, typeof records>();
+          for (const row of rows) {
+            const value = row[key];
+            if (value === null || value.trim() === "") continue;
+            const group = groups.get(value) ?? [];
+            group.push(row);
+            groups.set(value, group);
+          }
+          return [...groups]
+            .map(([value, group]) => ({
+              value,
+              views: group.length,
+              sessions: distinct(group.map((r) => r.session)),
+              visitors: distinct(group.map((r) => r.visitor)),
+            }))
+            .sort(
+              (a, b) =>
+                b.views - a.views ||
+                b.sessions - a.sessions ||
+                b.visitors - a.visitors ||
+                (a.value < b.value ? -1 : a.value > b.value ? 1 : 0),
+            )
+            .slice(0, 100);
+        };
+        return {
+          summary: {
+            events: rows.length,
+            eventTypes: new Set(
+              rows.map((r) => r.name).filter((v) => v !== null),
+            ).size,
+            sessions: distinct(rows.map((r) => r.session)),
+            visitors: distinct(rows.map((r) => r.visitor)),
+          },
+          cards: {
+            event: { name: card("name") },
+            page: {
+              path: card("path"),
+              title: card("title"),
+              hostname: card("host"),
+            },
+          },
+        };
+      };
+      const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+      const env = { DB: createSqliteD1Database(db, trace) } as never;
+      // Both the legacy/unprepared and canonical source projections must
+      // preserve NULL, empty, whitespace, and the exact ordering of ties.
+      const prepared = ready("event-summary", 'page.path contains "/"');
+      expect(
+        await queryEventsSummaryFromD1(
+          env,
+          "site-a",
+          WINDOW,
+          EMPTY_FILTER_DOCUMENT,
+        ),
+      ).toEqual(expected(records));
+      expect(
+        await queryEventsSummaryFromD1(env, "site-a", WINDOW, prepared),
+      ).toEqual(expected(records.filter((row) => row.path?.includes("/"))));
+      expect(
+        await queryEventsSummaryFromD1(
+          env,
+          "site-a",
+          WINDOW,
+          ready("event-summary", 'event.name eq "missing"'),
+        ),
+      ).toEqual(expected([]));
+      expect(trace.preparedSql).toHaveLength(3);
+      for (const sql of trace.preparedSql) {
+        expect(sql).toContain("event_facts AS MATERIALIZED");
+        expect(sql).not.toContain("ranked_cards");
+      }
+    } finally {
+      db.close();
+    }
+  });
+
   it("shares prepared entity event trends without changing top order or Other distinct identities", async () => {
     const { db } = runFixture();
     try {
@@ -3189,6 +3520,132 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
               isolated.data.reduce((sum, point) => sum + point.totalEvents, 0),
             ).toBe(expression.includes("not-present") ? 0 : 1);
           }
+        }
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it("shares named entity event trends with exact trimmed-name and Other semantics", async () => {
+    const { db } = runFixture();
+    try {
+      const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+      const env = { DB: createSqliteD1Database(db, trace) } as never;
+      db.exec(`
+        INSERT INTO custom_event_names VALUES(5,1,' purchase ');
+        INSERT INTO custom_events(event_pk,site_pk,site_id,event_id,visit_id,event_name_id,occurred_at)
+        VALUES(106,1,'site-a','e-named-old','v-old',5,180),
+              (107,1,'site-a','e-named-new','v-new',5,190),
+              (108,1,'site-a','e-named-right','v-new',5,300);
+      `);
+      for (const scope of ["session", "visitor"] as const) {
+        for (const expression of [
+          'page.path eq "/home"',
+          'page.path eq "/not-present"',
+        ]) {
+          const doc = parseFilterDsl(expression, analyticsFilterRegistry);
+          const plan = createScopedFilterPlan("event-trend", doc, scope)!;
+          const filters = attachScopedFilterMetadata(doc, {
+            requestedScope: scope,
+            resolvedScope: plan.scope,
+            plan,
+            time: createQueryTime(100, 300, "UTC", 400),
+            siteIds: ["site-a"],
+          });
+          for (const limit of [1, 10]) {
+            trace.preparedSql.length = 0;
+            const result = await queryEventsTrendFromD1(
+              env,
+              "site-a",
+              WINDOW,
+              "minute",
+              filters,
+              limit,
+              "purchase",
+            );
+            expect(trace.preparedSql).toHaveLength(1);
+            expect(trace.preparedSql[0]).toContain(
+              "trend_observations AS MATERIALIZED",
+            );
+            const matches = expression.includes("/home");
+            expect(
+              result.data.reduce((sum, point) => sum + point.totalEvents, 0),
+            ).toBe(matches ? 3 : 0);
+            if (!matches) {
+              expect(result.series).toEqual([]);
+            } else {
+              expect(result.series).toEqual([
+                expect.objectContaining({
+                  eventName: " purchase ",
+                  events: 2,
+                  sessions: 1,
+                  visitors: 1,
+                }),
+                limit === 1
+                  ? expect.objectContaining({
+                      isOther: true,
+                      events: 1,
+                      sessions: 1,
+                      visitors: 1,
+                    })
+                  : expect.objectContaining({
+                      eventName: "purchase",
+                      events: 1,
+                      sessions: 1,
+                      visitors: 1,
+                    }),
+              ]);
+            }
+            trace.preparedSql.length = 0;
+            const missing = await queryEventsTrendFromD1(
+              env,
+              "site-a",
+              WINDOW,
+              "minute",
+              filters,
+              limit,
+              "missing",
+            );
+            expect(missing.series).toEqual([]);
+            expect(missing.data.every((point) => point.totalEvents === 0)).toBe(
+              true,
+            );
+            expect(trace.preparedSql).toHaveLength(1);
+          }
+          trace.preparedSql.length = 0;
+          const zero = await queryEventsTrendFromD1(
+            env,
+            "site-a",
+            WINDOW,
+            "minute",
+            filters,
+            0,
+            "purchase",
+          );
+          expect(
+            zero.data.reduce((sum, point) => sum + point.totalEvents, 0),
+          ).toBe(expression.includes("/home") ? 3 : 0);
+          expect(
+            trace.preparedSql.every(
+              (sql) => !sql.includes("trend_observations AS MATERIALIZED"),
+            ),
+          ).toBe(true);
+          trace.preparedSql.length = 0;
+          await queryEventsTrendFromD1(
+            env,
+            "site-a",
+            WINDOW,
+            "minute",
+            filters,
+            10,
+            "",
+          );
+          expect(
+            trace.preparedSql.every(
+              (sql) => !sql.includes("trend_observations AS MATERIALIZED"),
+            ),
+          ).toBe(true);
         }
       }
     } finally {
@@ -3616,10 +4073,258 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
       }
     }
   });
-  it("seeks historical Event witnesses only for small report universes and preserves dense fallback", () => {
-    const db = sqliteFixture();
-    try {
-      db.exec(`
+  it.each(["session", "visitor"] as const)(
+    "seeks historical Without witnesses in report entities (%s)",
+    (scope) => {
+      const db = sqliteFixture();
+      try {
+        db.exec(`
+        CREATE UNIQUE INDEX test_visit_key ON visits(site_pk,visit_id);
+        CREATE INDEX test_visit_session ON visits(site_pk,session_id,started_at);
+        CREATE INDEX test_visit_visitor ON visits(site_pk,visitor_id,started_at);
+        CREATE INDEX test_event_visit ON custom_events(site_pk,visit_id,occurred_at);
+        INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,duration_ms)
+        VALUES(1,'site-a','v-without-before','s-without','u-without','/old',-10001,1),
+              (1,'site-a','v-without-now','s-without','u-without','/now',200,1),
+              (1,'site-a','v-without-one','s-without-one','u-without-one','/now',200,1),
+              (1,'site-a','v-without-only','s-without-only','u-without-only','/old',-10001,1),
+              (2,'site-b','v-without-before','s-without','u-without','/old',-10001,1);
+        INSERT INTO custom_events(event_pk,site_pk,site_id,event_id,visit_id,event_name_id,occurred_at)
+        VALUES(11201,1,'site-a','without-a','v-without-before',2,-10000),
+              (11202,1,'site-a','without-b','v-without-before',1,-10000),
+              (11203,1,'site-a','without-c','v-without-before',2,-10000),
+              (11204,1,'site-a','without-d','v-without-before',1,-10000),
+              (11205,1,'site-a','without-e','v-without-before',2,-10000),
+              (11206,1,'site-a','without-f','v-without-before',1,400),
+              (11207,1,'site-a','without-one','v-without-one',1,210),
+              (11208,2,'site-b','without-a','v-without-before',4,-10000),
+              (11209,1,'site-a','without-only-a','v-without-only',2,0),
+              (11210,1,'site-a','without-only-b','v-without-only',1,150);
+      `);
+        const base = createQueryTime(100, 300, "UTC", 400);
+        const history = { ...base, readRange: createTimeRange(-10000, 400) };
+        const a = 'EVENT { $.name eq "signup" }';
+        const b = 'EVENT { $.name eq "purchase" }';
+        const any = "EVENT { $.name exists }";
+        const missing = 'EVENT { $.name eq "missing" }';
+        const sequences = [
+          { steps: [a, b], excluded: a, expected: true },
+          { steps: [a, b, a], excluded: a, expected: true },
+          { steps: [a, b, a, b, a], excluded: a, expected: false },
+          { steps: [a, b, a, b, a], excluded: missing, expected: true },
+          { steps: [b, b], excluded: a, expected: false },
+          { steps: [a, a], excluded: a, expected: true },
+          { steps: [a, b, a, b], excluded: missing, expected: true },
+          { steps: [a, missing, b], excluded: a, expected: false },
+          { steps: [any, b, any], excluded: missing, expected: true },
+          { steps: ["EVENT", b, "EVENT"], excluded: a, expected: true },
+          { steps: ["EVENT", "EVENT"], excluded: "EVENT", expected: true },
+        ];
+        const read = (
+          expression: string,
+          time: QueryTime = history,
+          forceSet = false,
+        ) => {
+          const data = dataset(expression, scope, time);
+          const sql = forceSet
+            ? data.ctes.replaceAll("LIMIT 1 OFFSET 64", "LIMIT 1 OFFSET 0")
+            : data.ctes;
+          const rows = (relation: string, column: string) =>
+            select(
+              db,
+              `WITH ${sql} SELECT site_pk,${column} FROM ${relation} ORDER BY site_pk,${column}`,
+              data.bindings.map((b) => b.value),
+            );
+          return {
+            sql: data.ctes,
+            visits: rows(data.visitRelation, "visit_id"),
+            events: rows(data.eventRelation, "event_pk"),
+          };
+        };
+        const expressions = sequences.flatMap(({ steps, excluded }) =>
+          ["exists", "notExists"].map(
+            (op) => `without(sequence([${steps.join(",")}]),${excluded}) ${op}`,
+          ),
+        );
+        const compare = () => {
+          for (const expression of expressions) {
+            const actual = read(expression);
+            expect(actual.sql).toContain("history_visit");
+            expect(actual).toEqual(read(expression, history, true));
+          }
+        };
+        compare();
+        for (const [index, shape] of sequences.entries()) {
+          const positive = read(expressions[index * 2]!).visits;
+          const negative = read(expressions[index * 2 + 1]!).visits;
+          const entity = { site_pk: 1, visit_id: "v-without-now" };
+          if (shape.expected) {
+            expect(positive).toContainEqual(entity);
+            expect(negative).not.toContainEqual(entity);
+          } else {
+            expect(positive).not.toContainEqual(entity);
+            expect(negative).toContainEqual(entity);
+          }
+          expect(positive).not.toContainEqual({
+            site_pk: 1,
+            visit_id: "v-without-one",
+          });
+        }
+        expect(read(expressions[0]!).events).toContainEqual({
+          site_pk: 1,
+          event_pk: 11210,
+        });
+        expect(read(expressions[0]!, base).sql).not.toContain("history_visit");
+        expect(
+          read(expressions[0]!, {
+            ...history,
+            filterRange: createTimeRange(100, 300),
+          }).sql,
+        ).not.toContain("history_visit");
+        expect(
+          read(
+            `without(sequence([${a},${b}]),EVENT { $.name contains "signup" }) exists`,
+          ).sql,
+        ).not.toContain("history_visit");
+        const insert = db.prepare(
+          "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,duration_ms) VALUES(1,'site-a',?,?,?,'/dense',200,1)",
+        );
+        for (let i = 0; i < 70; i++)
+          insert.run(
+            "without-dense-" + i,
+            "without-session-" + i,
+            "without-visitor-" + i,
+          );
+        compare();
+      } finally {
+        db.close();
+      }
+    },
+  );
+
+  it.each(["session", "visitor"] as const)(
+    "seeks ordered historical multi-stage Event witnesses (%s)",
+    (scope) => {
+      const db = sqliteFixture();
+      try {
+        db.exec(`
+        CREATE UNIQUE INDEX test_visit_key ON visits(site_pk,visit_id);
+        CREATE INDEX test_visit_session ON visits(site_pk,session_id,started_at);
+        CREATE INDEX test_visit_visitor ON visits(site_pk,visitor_id,started_at);
+        CREATE INDEX test_event_visit ON custom_events(site_pk,visit_id,occurred_at);
+        INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,duration_ms)
+        VALUES(1,'site-a','v-multi-before','s-multi','u-multi','/old',-10001,1),
+              (1,'site-a','v-multi-now','s-multi','u-multi','/now',200,1),
+              (1,'site-a','v-multi-one','s-one','u-one','/now',200,1),
+              (2,'site-b','v-multi-before','s-multi','u-multi','/old',-10001,1);
+        INSERT INTO custom_events(event_pk,site_pk,site_id,event_id,visit_id,event_name_id,occurred_at)
+        VALUES(10201,1,'site-a','multi-a','v-multi-before',2,-10000),
+              (10202,1,'site-a','multi-b','v-multi-before',1,-10000),
+              (10203,1,'site-a','multi-c','v-multi-before',2,-10000),
+              (10204,1,'site-a','multi-d','v-multi-before',1,-10000),
+              (10205,1,'site-a','multi-e','v-multi-before',2,-10000),
+              (10206,1,'site-a','multi-f','v-multi-before',1,400),
+              (10207,1,'site-a','one','v-multi-one',1,210),
+              (10208,2,'site-b','multi-a','v-multi-before',4,-10000);
+      `);
+        const base = createQueryTime(100, 300, "UTC", 400);
+        const history = { ...base, readRange: createTimeRange(-10000, 400) };
+        const a = 'EVENT { $.name eq "signup" }';
+        const b = 'EVENT { $.name eq "purchase" }';
+        const any = "EVENT { $.name exists }";
+        const missing = 'EVENT { $.name eq "missing" }';
+        const sequences = [
+          [a, b, a],
+          [a, b, a, b],
+          [a, b, a, b, a],
+          [any, b, any],
+          [b, any, b, any],
+          [b, b, b, a],
+          [a, missing, b, a],
+          [any, b, any, b, any],
+        ];
+        const read = (
+          expression: string,
+          time: QueryTime = history,
+          forceSet = false,
+        ) => {
+          const data = dataset(expression, scope, time);
+          const sql = forceSet
+            ? data.ctes.replaceAll("LIMIT 1 OFFSET 64", "LIMIT 1 OFFSET 0")
+            : data.ctes;
+          const rows = (relation: string, column: string) =>
+            select(
+              db,
+              `WITH ${sql} SELECT site_pk,${column} FROM ${relation} ORDER BY site_pk,${column}`,
+              data.bindings.map((b) => b.value),
+            );
+          return {
+            sql: data.ctes,
+            visits: rows(data.visitRelation, "visit_id"),
+            events: rows(data.eventRelation, "event_pk"),
+          };
+        };
+        const expressions = sequences.flatMap((steps) =>
+          ["exists", "notExists"].map(
+            (op) => `sequence([${steps.join(",")}]) ${op}`,
+          ),
+        );
+        const compare = () => {
+          for (const expression of expressions) {
+            const actual = read(expression);
+            expect(actual.sql).toContain("history_ranked");
+            expect(actual).toEqual(read(expression, history, true));
+          }
+        };
+        compare();
+        for (const index of [0, 1, 2, 3, 4, 7]) {
+          const rows = read(expressions[index * 2]!).visits;
+          expect(rows).toContainEqual({ site_pk: 1, visit_id: "v-multi-now" });
+          expect(rows).not.toContainEqual({
+            site_pk: 1,
+            visit_id: "v-multi-one",
+          });
+        }
+        for (const index of [5, 6]) {
+          expect(read(expressions[index * 2]!).visits).not.toContainEqual({
+            site_pk: 1,
+            visit_id: "v-multi-now",
+          });
+        }
+        expect(read(expressions[0]!, base).sql).not.toContain("history_ranked");
+        expect(
+          read(expressions[0]!, {
+            ...history,
+            filterRange: createTimeRange(100, 300),
+          }).sql,
+        ).not.toContain("history_ranked");
+        expect(
+          read(
+            `sequence([${a},${b},EVENT { $.name contains "signup" }]) exists`,
+          ).sql,
+        ).not.toContain("history_ranked");
+        const insert = db.prepare(
+          "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,duration_ms) VALUES(1,'site-a',?,?,?,'/dense',200,1)",
+        );
+        for (let i = 0; i < 70; i++)
+          insert.run(
+            "multi-dense-" + i,
+            "multi-session-" + i,
+            "multi-visitor-" + i,
+          );
+        compare();
+      } finally {
+        db.close();
+      }
+    },
+  );
+
+  it.each(["session", "visitor"] as const)(
+    "seeks historical Event witnesses only for small report universes and preserves dense fallback (%s)",
+    (scope) => {
+      const db = sqliteFixture();
+      try {
+        db.exec(`
         CREATE UNIQUE INDEX test_visit_key ON visits(site_pk,visit_id);
         CREATE INDEX test_visit_session ON visits(site_pk,session_id,started_at);
         CREATE INDEX test_visit_visitor ON visits(site_pk,visitor_id,started_at);
@@ -3640,96 +4345,113 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
               (111,2,'site-b','e-one','v-report',4,200),
               (112,1,'site-a','e-blank','v-blank',1,220);
       `);
-      const base = createQueryTime(100, 300, "UTC", 400);
-      const history = { ...base, readRange: createTimeRange(-10000, 400) };
-      const read = (
-        scope: "session" | "visitor",
-        expression: string,
-        time: QueryTime = history,
-        forceSet = false,
-      ) => {
-        const data = dataset(expression, scope, time);
-        const sql = forceSet
-          ? data.ctes.replaceAll("LIMIT 1 OFFSET 64", "LIMIT 1 OFFSET 0")
-          : data.ctes;
-        const rows = (relation: string, column: string) =>
-          select(
-            db,
-            `WITH ${sql} SELECT site_pk,${column} FROM ${relation} ORDER BY site_pk,${column}`,
-            data.bindings.map((b) => b.value),
-          );
-        return {
-          sql: data.ctes,
-          visits: rows(data.visitRelation, "visit_id"),
-          events: rows(data.eventRelation, "event_pk"),
+        const base = createQueryTime(100, 300, "UTC", 400);
+        const history = { ...base, readRange: createTimeRange(-10000, 400) };
+        const read = (
+          scope: "session" | "visitor",
+          expression: string,
+          time: QueryTime = history,
+          forceSet = false,
+        ) => {
+          const data = dataset(expression, scope, time);
+          const sql = forceSet
+            ? data.ctes.replaceAll("LIMIT 1 OFFSET 64", "LIMIT 1 OFFSET 0")
+            : data.ctes;
+          const rows = (relation: string, column: string) =>
+            select(
+              db,
+              `WITH ${sql} SELECT site_pk,${column} FROM ${relation} ORDER BY site_pk,${column}`,
+              data.bindings.map((b) => b.value),
+            );
+          return {
+            sql: data.ctes,
+            visits: rows(data.visitRelation, "visit_id"),
+            events: rows(data.eventRelation, "event_pk"),
+          };
         };
-      };
-      const namedPair =
-        'sequence([EVENT { $.name eq "purchase" },EVENT { $.name eq "purchase" }]) exists';
-      const forward =
-        'sequence([EVENT { $.name eq "signup" },EVENT { $.name eq "purchase" }]) exists';
-      const reverse =
-        'sequence([EVENT { $.name eq "purchase" },EVENT { $.name eq "signup" }]) exists';
-      const overlap =
-        'sequence([EVENT { $.name eq "purchase" },EVENT { $.name exists }]) exists';
-      const lowerExpressions = [
-        "sequence([EVENT,EVENT,EVENT]) { $span gte 130ms } exists",
-        "sequence([EVENT,EVENT,EVENT]) { $span gt 130ms } exists",
-        "sequence([EVENT,EVENT,EVENT]) { $gap(1,2) gte 100ms } exists",
-        "sequence([EVENT,EVENT,EVENT]) { $gap(1,2) gt 100ms } exists",
-        "sequence([EVENT,EVENT,EVENT]) { $gap(2,3) gte 30ms } exists",
-        "sequence([EVENT,EVENT,EVENT]) { $gap(2,3) gt 30ms } exists",
-        "sequence([EVENT,EVENT,EVENT,EVENT]) { $gap(2,3) gte 0ms } notExists",
-        'sequence([EVENT { $.name eq "purchase" },EVENT { $.name eq "purchase" }]) { $span gte 0ms } exists',
-        'sequence([EVENT { $.name eq "purchase" },EVENT { $.name eq "purchase" }]) { $span gt 0ms } exists',
-        "sequence([EVENT { $.name exists },EVENT { $.name exists },EVENT { $.name exists }]) { $gap(2,3) gte 0ms } notExists",
-      ];
-      const upperGapExpressions = Array.from(
-        { length: 4 },
-        (_, index) => index + 2,
-      ).flatMap((count) => {
-        const steps = Array(count).fill("EVENT").join(",");
-        return Array.from(
-          { length: count - 1 },
-          (_, index) => index + 1,
-        ).flatMap((from) =>
-          Array.from(
-            { length: count - from },
-            (_, index) => from + index + 1,
-          ).flatMap((to) => [
-            `sequence([${steps}]) { $gap(${from},${to}) lte 100ms } exists`,
-            `sequence([${steps}]) { $gap(${from},${to}) lt 0ms } notExists`,
-          ]),
-        );
-      });
-      const expressions = [
-        "sequence([EVENT,EVENT]) exists",
-        "sequence([EVENT,EVENT]) notExists",
-        "sequence([EVENT,EVENT,EVENT]) exists",
-        namedPair,
-        namedPair.replace(" exists", " notExists"),
-        'sequence([EVENT { $.name eq "missing" },EVENT { $.name eq "missing" }]) notExists',
-        "sequence([EVENT { $.name exists },EVENT { $.name exists },EVENT { $.name exists }]) exists",
-        'sequence([EVENT { $.name eq "purchase" },EVENT { $.name eq "purchase" },EVENT { $.name eq "purchase" }]) exists',
-        forward,
-        reverse,
-        overlap,
-        forward.replace("]) exists", "]) notExists"),
-        overlap.replace("]) exists", "]) notExists"),
-        'sequence([EVENT { $.name exists },EVENT { $.name eq "missing" }]) notExists',
-        'sequence([EVENT { $.name eq "missing" },EVENT { $.name exists }]) exists',
-        "sequence([EVENT,EVENT,EVENT]) { $span lte 130ms } exists",
-        "sequence([EVENT,EVENT,EVENT]) { $span lt 130ms } notExists",
-        "sequence([EVENT,EVENT,EVENT]) { $gap(1,2) lte 100ms } exists",
-        "sequence([EVENT,EVENT,EVENT,EVENT]) { $gap(2,3) lt 30ms } notExists",
-        "sequence([EVENT,EVENT,EVENT,EVENT,EVENT]) { $gap(2,3) lte 100ms } exists",
-        "sequence([EVENT,EVENT,EVENT,EVENT,EVENT]) { $gap(3,4) lt 0ms } notExists",
-        'sequence([EVENT { $.name eq "purchase" },EVENT { $.name eq "purchase" }]) { $span lte 0ms } exists',
-        "sequence([EVENT { $.name exists },EVENT { $.name exists },EVENT { $.name exists }]) { $gap(2,3) lte 0ms } exists",
-        ...upperGapExpressions,
-        ...lowerExpressions,
-      ];
-      for (const scope of ["session", "visitor"] as const) {
+        const namedPair =
+          'sequence([EVENT { $.name eq "purchase" },EVENT { $.name eq "purchase" }]) exists';
+        const forward =
+          'sequence([EVENT { $.name eq "signup" },EVENT { $.name eq "purchase" }]) exists';
+        const reverse =
+          'sequence([EVENT { $.name eq "purchase" },EVENT { $.name eq "signup" }]) exists';
+        const overlap =
+          'sequence([EVENT { $.name eq "purchase" },EVENT { $.name exists }]) exists';
+        const forwardUpper =
+          'sequence([EVENT { $.name eq "signup" },EVENT { $.name eq "purchase" }]) { $span lte 100ms } exists';
+        const reverseUpper =
+          'sequence([EVENT { $.name eq "purchase" },EVENT { $.name eq "signup" }]) { $span lt 0ms } notExists';
+        const overlapUpper =
+          'sequence([EVENT { $.name eq "purchase" },EVENT { $.name exists }]) { $span lte 0ms } exists';
+        const missingUpper =
+          'sequence([EVENT { $.name eq "missing" },EVENT { $.name exists }]) { $span lte 100ms } notExists';
+        const lowerExpressions = [
+          "sequence([EVENT,EVENT,EVENT]) { $span gte 130ms } exists",
+          "sequence([EVENT,EVENT,EVENT]) { $span gt 130ms } exists",
+          "sequence([EVENT,EVENT,EVENT]) { $gap(1,2) gte 100ms } exists",
+          "sequence([EVENT,EVENT,EVENT]) { $gap(1,2) gt 100ms } exists",
+          "sequence([EVENT,EVENT,EVENT]) { $gap(2,3) gte 30ms } exists",
+          "sequence([EVENT,EVENT,EVENT]) { $gap(2,3) gt 30ms } exists",
+          "sequence([EVENT,EVENT,EVENT,EVENT]) { $gap(2,3) gte 0ms } notExists",
+          'sequence([EVENT { $.name eq "purchase" },EVENT { $.name eq "purchase" }]) { $span gte 0ms } exists',
+          'sequence([EVENT { $.name eq "purchase" },EVENT { $.name eq "purchase" }]) { $span gt 0ms } exists',
+          "sequence([EVENT { $.name exists },EVENT { $.name exists },EVENT { $.name exists }]) { $gap(2,3) gte 0ms } notExists",
+        ];
+        const upperGapExpressions = Array.from(
+          { length: 4 },
+          (_, index) => index + 2,
+        ).flatMap((count) => {
+          const steps = Array(count).fill("EVENT").join(",");
+          return Array.from(
+            { length: count - 1 },
+            (_, index) => index + 1,
+          ).flatMap((from) =>
+            Array.from(
+              { length: count - from },
+              (_, index) => from + index + 1,
+            ).flatMap((to) => [
+              `sequence([${steps}]) { $gap(${from},${to}) lte 100ms } exists`,
+              `sequence([${steps}]) { $gap(${from},${to}) lt 0ms } notExists`,
+            ]),
+          );
+        });
+        const expressions = [
+          "sequence([EVENT,EVENT]) exists",
+          "sequence([EVENT,EVENT]) notExists",
+          "sequence([EVENT,EVENT,EVENT]) exists",
+          namedPair,
+          namedPair.replace(" exists", " notExists"),
+          'sequence([EVENT { $.name eq "missing" },EVENT { $.name eq "missing" }]) notExists',
+          "sequence([EVENT { $.name exists },EVENT { $.name exists },EVENT { $.name exists }]) exists",
+          'sequence([EVENT { $.name eq "purchase" },EVENT { $.name eq "purchase" },EVENT { $.name eq "purchase" }]) exists',
+          forward,
+          reverse,
+          overlap,
+          forwardUpper,
+          reverseUpper,
+          overlapUpper,
+          missingUpper,
+          forwardUpper.replace("100ms", "0ms"),
+          forwardUpper
+            .replace("lte 100ms", "lt 100ms")
+            .replace(" exists", " notExists"),
+          'sequence([EVENT { $.name exists },EVENT { $.name eq "purchase" }]) { $gap(1,2) lte 0ms } exists',
+          'sequence([EVENT { $.name exists },EVENT { $.name eq "missing" }]) { $gap(1,2) lt 100ms } notExists',
+          forward.replace("]) exists", "]) notExists"),
+          overlap.replace("]) exists", "]) notExists"),
+          'sequence([EVENT { $.name exists },EVENT { $.name eq "missing" }]) notExists',
+          'sequence([EVENT { $.name eq "missing" },EVENT { $.name exists }]) exists',
+          "sequence([EVENT,EVENT,EVENT]) { $span lte 130ms } exists",
+          "sequence([EVENT,EVENT,EVENT]) { $span lt 130ms } notExists",
+          "sequence([EVENT,EVENT,EVENT]) { $gap(1,2) lte 100ms } exists",
+          "sequence([EVENT,EVENT,EVENT,EVENT]) { $gap(2,3) lt 30ms } notExists",
+          "sequence([EVENT,EVENT,EVENT,EVENT,EVENT]) { $gap(2,3) lte 100ms } exists",
+          "sequence([EVENT,EVENT,EVENT,EVENT,EVENT]) { $gap(3,4) lt 0ms } notExists",
+          'sequence([EVENT { $.name eq "purchase" },EVENT { $.name eq "purchase" }]) { $span lte 0ms } exists',
+          "sequence([EVENT { $.name exists },EVENT { $.name exists },EVENT { $.name exists }]) { $gap(2,3) lte 0ms } exists",
+          ...upperGapExpressions,
+          ...lowerExpressions,
+        ];
         for (const expression of expressions) {
           const actual = read(scope, expression);
           expect(actual.sql).toContain("history_visit");
@@ -3781,7 +4503,16 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
             filterRange: createTimeRange(100, 300),
           }).sql,
         ).not.toContain("history_visit");
+        expect(
+          read(scope, forwardUpper, {
+            ...history,
+            filterRange: createTimeRange(100, 300),
+          }).sql,
+        ).not.toContain("history_visit");
         expect(read(scope, upperSpan, base).sql).not.toContain("history_visit");
+        expect(read(scope, forwardUpper, base).sql).not.toContain(
+          "history_visit",
+        );
         const triple = read(scope, expressions[2]!);
         expect(triple.visits).toEqual([{ site_pk: 1, visit_id: "v-new" }]);
         expect(
@@ -3833,10 +4564,8 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
             'sequence([EVENT { $.name contains "signup" },EVENT { $.name eq "purchase" }]) exists',
           ).sql,
         ).not.toContain("history_visit");
-      }
-      // Both paths reuse the same normalized event.name comparison.
-      db.exec("UPDATE custom_event_names SET name=' purchase ' WHERE id=1");
-      for (const scope of ["session", "visitor"] as const) {
+        // Both paths reuse the same normalized event.name comparison.
+        db.exec("UPDATE custom_event_names SET name=' purchase ' WHERE id=1");
         expect(read(scope, namedPair)).toEqual(
           read(scope, namedPair, history, true),
         );
@@ -3844,13 +4573,11 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
           { site_pk: 1, visit_id: "v-new" },
           { site_pk: 1, visit_id: "v-report" },
         ]);
-      }
-      // Equal timestamps are ordered by binary event ID, not by name or insertion order.
-      // The right-boundary purchase does not qualify the reverse order.
-      db.exec(
-        "INSERT INTO custom_events(event_pk,site_pk,site_id,event_id,visit_id,event_name_id,occurred_at) VALUES(113,1,'site-a','e-z','v-before',2,-10000)",
-      );
-      for (const scope of ["session", "visitor"] as const) {
+        // Equal timestamps are ordered by binary event ID, not by name or insertion order.
+        // The right-boundary purchase does not qualify the reverse order.
+        db.exec(
+          "INSERT INTO custom_events(event_pk,site_pk,site_id,event_id,visit_id,event_name_id,occurred_at) VALUES(113,1,'site-a','e-z','v-before',2,-10000)",
+        );
         expect(read(scope, forward).visits).toEqual([
           { site_pk: 1, visit_id: "v-new" },
         ]);
@@ -3861,21 +4588,171 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
         expect(read(scope, reverse)).toEqual(
           read(scope, reverse, history, true),
         );
-      }
-      const insert = db.prepare(
-        "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,duration_ms) VALUES(1,'site-a',?,?,?,'/dense',200,1)",
-      );
-      for (let i = 0; i < 70; i++)
-        insert.run("dense-" + i, "dense-session-" + i, "dense-visitor-" + i);
-      for (const scope of ["session", "visitor"] as const)
+        const reverseZero = reverseUpper
+          .replace("lt 0ms", "lte 0ms")
+          .replace("notExists", "exists");
+        expect(read(scope, reverseZero)).toEqual(
+          read(scope, reverseZero, history, true),
+        );
+        expect(read(scope, reverseZero).visits).toContainEqual({
+          site_pk: 1,
+          visit_id: "v-report",
+        });
+        expect(read(scope, forwardUpper.replace("100ms", "0ms"))).toEqual(
+          read(scope, forwardUpper.replace("100ms", "0ms"), history, true),
+        );
+
+        const insert = db.prepare(
+          "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,duration_ms) VALUES(1,'site-a',?,?,?,'/dense',200,1)",
+        );
+        for (let i = 0; i < 70; i++)
+          insert.run("dense-" + i, "dense-session-" + i, "dense-visitor-" + i);
         for (const expression of expressions)
           expect(read(scope, expression)).toEqual(
             read(scope, expression, history, true),
           );
-    } finally {
-      db.close();
-    }
-  });
+      } finally {
+        db.close();
+      }
+    },
+  );
+
+  it.each(["session", "visitor"] as const)(
+    "seeks complete historical Adjacent timelines for report entities (%s)",
+    (scope) => {
+      const db = sqliteFixture();
+      try {
+        db.exec(`
+        CREATE UNIQUE INDEX test_visit_key ON visits(site_pk,visit_id);
+        CREATE INDEX test_visit_session ON visits(site_pk,session_id,started_at);
+        CREATE INDEX test_visit_visitor ON visits(site_pk,visitor_id,started_at);
+        CREATE INDEX test_event_visit ON custom_events(site_pk,visit_id,occurred_at);
+        INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,duration_ms)
+        VALUES(1,'site-a','v-adj-history','s-adj','u-adj','/old',-10001,1),
+              (1,'site-a','v-adj-between','s-adj','u-adj','/between',90,1),
+              (1,'site-a','v-adj-now','s-adj','u-adj','/now',200,1),
+              (2,'site-b','v-adj-between','s-adj','u-adj','/other',90,1),
+              (1,'site-a','v-adj-one','s-adj-one','u-adj-one','/now',200,1);
+        INSERT INTO custom_events(event_pk,site_pk,site_id,event_id,visit_id,event_name_id,occurred_at)
+        VALUES(12201,1,'site-a','adj-a','v-adj-history',2,70),
+              (12202,1,'site-a','adj-b','v-adj-history',1,110),
+              (12203,1,'site-a','adj-c','v-adj-history',2,110),
+              (12204,1,'site-a','adj-d','v-adj-history',1,110),
+              (12205,1,'site-a','adj-e','v-adj-history',2,110),
+              (12206,1,'site-a','adj-right','v-adj-history',1,400),
+              (12207,1,'site-a','adj-one','v-adj-one',1,210);
+      `);
+        const base = createQueryTime(100, 300, "UTC", 400);
+        const history = { ...base, readRange: createTimeRange(-10000, 400) };
+        const a = 'EVENT { $.name eq "signup" }';
+        const b = 'EVENT { $.name eq "purchase" }';
+        const any = "EVENT { $.name exists }";
+        const page = 'PAGE { $.path eq "/between" }';
+        const shapes = [
+          [a, b],
+          [page, b],
+          [a, page],
+          [b, a, b, a],
+          [b, any, b, any],
+          ["EVENT", "EVENT", "EVENT", "EVENT", "EVENT"],
+          [a, b, 'EVENT { $.name eq "missing" }'],
+        ];
+        const expressions = shapes.flatMap((steps) =>
+          ["exists", "notExists"].map(
+            (op) => `adjacent(sequence([${steps.join(",")}])) ${op}`,
+          ),
+        );
+        const read = (
+          expression: string,
+          time: QueryTime = history,
+          forceSet = false,
+        ) => {
+          const data = dataset(expression, scope, time);
+          const sql = forceSet
+            ? data.ctes.replaceAll("LIMIT 1 OFFSET 64", "LIMIT 1 OFFSET 0")
+            : data.ctes;
+          const rows = (relation: string, column: string) =>
+            select(
+              db,
+              `WITH ${sql} SELECT site_pk,${column} FROM ${relation} ORDER BY site_pk,${column}`,
+              data.bindings.map((b) => b.value),
+            );
+          return {
+            sql: data.ctes,
+            visits: rows(data.visitRelation, "visit_id"),
+            events: rows(data.eventRelation, "event_pk"),
+          };
+        };
+        const compare = () => {
+          for (const expression of expressions) {
+            const actual = read(expression);
+            expect(actual.sql).toContain("history_visit");
+            expect(actual).toEqual(read(expression, history, true));
+          }
+        };
+        const entity = { site_pk: 1, visit_id: "v-adj-now" };
+        const hit = (index: number) =>
+          read(expressions[index * 2]!).visits.some(
+            (row) =>
+              row.site_pk === entity.site_pk &&
+              row.visit_id === entity.visit_id,
+          );
+        compare();
+        expect([0, 1, 2, 3, 4, 5, 6].map(hit)).toEqual([
+          true,
+          true,
+          true,
+          true,
+          true,
+          false,
+          false,
+        ]);
+        // An unrelated Page must still interrupt the four consecutive Event witnesses.
+        db.exec(
+          "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,duration_ms) VALUES(1,'site-a','v-adj-noise','s-adj','u-adj','/noise',110,1)",
+        );
+        compare();
+        expect(hit(1)).toBe(false);
+        db.exec(
+          "DELETE FROM visits WHERE site_pk=1 AND visit_id='v-adj-noise'",
+        );
+        // A sessionless Page can occupy the real Session timeline, but never match its stage.
+        db.exec(
+          "UPDATE visits SET visit_id='s-adj',session_id=NULL WHERE site_pk=1 AND visit_id='v-adj-between'",
+        );
+        compare();
+        expect(hit(1)).toBe(scope === "visitor");
+        expect(hit(2)).toBe(scope === "visitor");
+        // Move its Page outside R; the linked Event in R still blocks the Session.
+        db.exec(
+          "UPDATE visits SET started_at=-10001,visitor_id='other' WHERE site_pk=1 AND visit_id='s-adj'; INSERT INTO custom_events(event_pk,site_pk,site_id,event_id,visit_id,event_name_id,occurred_at) VALUES(12208,1,'site-a','adj-bb','s-adj',1,110)",
+        );
+        compare();
+        expect(hit(3)).toBe(scope === "visitor");
+        expect(hit(4)).toBe(scope === "visitor");
+        expect(read(expressions[0]!, base).sql).not.toContain("history_visit");
+        expect(
+          read(expressions[0]!, {
+            ...history,
+            filterRange: createTimeRange(100, 300),
+          }).sql,
+        ).not.toContain("history_visit");
+        expect(
+          read(
+            'adjacent(sequence([EVENT { $.name contains "signup" },EVENT])) exists',
+          ).sql,
+        ).not.toContain("history_visit");
+        const insert = db.prepare(
+          "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,duration_ms) VALUES(1,'site-a',?,?,?,'/dense',200,1)",
+        );
+        for (let i = 0; i < 70; i++)
+          insert.run("adj-dense-" + i, "adj-session-" + i, "adj-visitor-" + i);
+        compare();
+      } finally {
+        db.close();
+      }
+    },
+  );
 
   it("uses authorized indexed Page blockers without changing global Adjacent read domains", () => {
     const db = sqliteFixture();

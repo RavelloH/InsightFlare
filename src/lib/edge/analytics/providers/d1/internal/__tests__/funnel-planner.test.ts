@@ -405,6 +405,162 @@ scope_final_events(event_pk, event_id, site_pk, session_id, visitor_id, occurred
       }
     }
   });
+  it("ranks identical analysis stages once without changing first-witness identities or time windows", () => {
+    const source: ScopedDatasetSql = {
+      ...dataset,
+      ctes: `
+scope_final_visits(site_pk, session_id, visitor_id, started_at, visit_id, pathname) AS (
+  VALUES
+    (1, 's-first', 'visitor-a', 100, 'visit-a', '/landing'),
+    (1, 's-later', 'visitor-a', 130, 'visit-b', '/landing'),
+    (1, 's-first', 'visitor-other', 140, 'visit-c', '/landing'),
+    (1, '', 'visitor-b', 100, 'visit-d', '/landing'),
+    (2, 's-first', 'visitor-a', 100, 'visit-a', '/landing'),
+    (1, 's-null-visitor', NULL, 120, 'visit-e', '/landing')
+),
+scope_final_events(event_pk,event_id,site_pk,session_id,visitor_id,occurred_at,sequence,event_name,pathname) AS (
+  VALUES
+    (1,'event-a',1,'s-first','visitor-a',100,0,'signup','/landing'),
+    (2,'event-b',1,'s-first','visitor-a',100,1,'signup','/landing'),
+    (3,'event-c',1,'s-later','visitor-a',130,0,'signup','/landing'),
+    (4,'event-d',1,'s-first','visitor-other',140,0,'signup','/landing'),
+    (5,'event-e',1,'','visitor-b',105,0,'signup','/landing'),
+    (6,'event-f',2,'s-first','visitor-a',110,0,'signup','/landing'),
+    (7,'event-g',1,'s-null-visitor',NULL,120,1,'signup','/landing'),
+    (8,'event-h',1,'s-null-visitor',NULL,125,2,'signup','/landing'),
+    (9,'event-i',1,'s-later','visitor-a',131,0,'signup','/landing')
+)`,
+    };
+    const unique = { ...source, uniqueObservationIds: true };
+    for (const scope of ["session", "visitor"] as const) {
+      for (const n of [3, 4, 6, 10, 12]) {
+        for (const expr of [
+          'page.path eq "/landing"',
+          'event.name eq "signup"',
+        ]) {
+          for (const conversionWindow of scope === "visitor"
+            ? [1, 30, 31, 1000]
+            : [null]) {
+            const definition = config(
+              Array.from({ length: n }, (_, i) => step("repeat-" + i, expr)),
+              scope,
+              conversionWindow,
+            );
+            const options = { allowHistoricalOverLimit: n > 10 };
+            const original = buildFunnelSqlPlan(definition, source, options);
+            const optimized = buildFunnelSqlPlan(definition, unique, options);
+            expect(optimized.sql).toContain("repeat_reached AS MATERIALIZED");
+            expect(optimized.sql).not.toContain("funnel_step_1_witnesses");
+            expect(runPlan(optimized)).toEqual(runPlan(original));
+          }
+        }
+      }
+    }
+    const page = 'page.path eq "/landing"';
+    const event = 'event.name eq "signup"';
+    const missing = 'event.name eq "missing"';
+    for (const scope of ["session", "visitor"] as const) {
+      for (const prefixLength of [3, 4, 5, 9, 11]) {
+        for (const [prefix, tail] of [
+          [page, event],
+          [event, page],
+          [event, missing],
+        ] as const) {
+          for (const window of scope === "visitor"
+            ? [1, 30, 31, 1000]
+            : [null]) {
+            const definition = config(
+              [
+                ...Array.from({ length: prefixLength }, (_, i) =>
+                  step("prefix-" + i, prefix),
+                ),
+                step("tail", tail),
+              ],
+              scope,
+              window,
+            );
+            const options = { allowHistoricalOverLimit: prefixLength >= 10 };
+            const optimized = buildFunnelSqlPlan(definition, unique, options);
+            const original = buildFunnelSqlPlan(definition, source, options);
+            expect(
+              optimized.sql.includes("repeat_reached AS MATERIALIZED"),
+            ).toBe(scope === "visitor" && prefixLength >= 4);
+            expect(runPlan(optimized)).toEqual(runPlan(original));
+          }
+        }
+      }
+    }
+    const longMixed = config(
+      [
+        step("a", page),
+        step("b", page),
+        step("c", page),
+        step("d", page),
+        step("e", event),
+        step("f", page),
+      ],
+      "visitor",
+      1000,
+    );
+    expect(buildFunnelSqlPlan(longMixed, unique).sql).not.toContain(
+      "repeat_reached",
+    );
+    const prefixThenTail = config(
+      [
+        step("a", event),
+        step("b", event),
+        step("c", event),
+        step("d", event),
+        step("e", page),
+      ],
+      "visitor",
+      31,
+    );
+    const membership = buildFunnelMembershipSqlPlan(prefixThenTail, unique, 4);
+    expect(membership.ctes).not.toContain("repeat_reached");
+    // The fourth event is at 131, after the first at 100. There is no
+    // subsequent Page for visitor-a, even though another visitor shares
+    // the first session. Neither may complete the funnel.
+    expect(runPlan(buildFunnelSqlPlan(prefixThenTail, unique)).at(-1)).toEqual({
+      stepIndex: 4,
+      stepId: "e",
+      sessions: 0,
+      visitors: 0,
+    });
+
+    const withConversion = {
+      ...unique,
+      ctes: unique.ctes.replace(
+        "(1, 's-null-visitor', NULL, 120, 'visit-e', '/landing')",
+        "(1, 's-null-visitor', NULL, 120, 'visit-e', '/landing'), (1, 's-conversion', 'visitor-a', 132, 'visit-final', '/landing')",
+      ),
+    };
+    const conversion = config(prefixThenTail.steps, "visitor", 32);
+    expect(
+      runPlan(buildFunnelSqlPlan(conversion, withConversion)).at(-1),
+    ).toEqual({ stepIndex: 4, stepId: "e", sessions: 1, visitors: 1 });
+    expect(
+      runPlan(buildFunnelSqlPlan(prefixThenTail, withConversion)).at(-1),
+    ).toEqual({ stepIndex: 4, stepId: "e", sessions: 0, visitors: 0 });
+
+    const mixed = config([
+      step("a", 'page.path eq "/landing"'),
+      step("b", 'event.name eq "signup"'),
+      step("c", 'page.path eq "/landing"'),
+    ]);
+    expect(buildFunnelSqlPlan(mixed, unique).sql).not.toContain(
+      "repeat_reached",
+    );
+    const repeated = config(
+      Array.from({ length: 3 }, (_, i) =>
+        step("s" + i, 'page.path eq "/landing"'),
+      ),
+    );
+    expect(
+      buildFunnelMembershipSqlPlan(repeated, unique, 2).ctes,
+    ).not.toContain("repeat_reached");
+  });
+
   it("deduplicates amplified witnesses by source id in SQL", () => {
     const duplicateSourceDataset: ScopedDatasetSql = {
       ...dataset,

@@ -395,7 +395,66 @@ function buildFunnelCteParts(
     funnelCtes.push("funnel_params AS (SELECT ? AS conversion_window_ms)");
   }
 
-  config.steps.forEach((step, stepIndex) => {
+  // With identical stages, the greedy next witness is simply the next
+  // ordered occurrence. Rank once; retain the first witness identities and
+  // conversion-window anchor rather than counting the later witness's session.
+  // For mixed funnels, amortize ranking only over a long visitor prefix
+  // followed by one different conversion step. Keep other mixed funnels
+  // and membership plans on the selective stage-by-stage path.
+  let repeatedPrefix = 0;
+  while (
+    repeatedPrefix < config.steps.length &&
+    config.steps[repeatedPrefix]!.filterDsl === config.steps[0]!.filterDsl
+  )
+    repeatedPrefix++;
+  if (
+    options.analysis &&
+    dataset.uniqueObservationIds === true &&
+    repeatedPrefix >= 3 &&
+    (repeatedPrefix === config.steps.length ||
+      (visitorWindow &&
+        repeatedPrefix >= 4 &&
+        repeatedPrefix === config.steps.length - 1))
+  ) {
+    const filter = executeObservationFilterOnScopedDataset(
+      dataset,
+      parseFunnelStepFilter(config.steps[0]!),
+      "funnel_step_0",
+    );
+    funnelCtes.push(filter.ctes.trim(), witnessCte(0, filter, identity, true));
+    filterBindings.push(...filter.bindings);
+    const order = `PARTITION BY site_pk, ${identity} ORDER BY observed_at, observation_rank, sequence, source_id`;
+    funnelCtes.push(`repeat_ranked AS (
+      SELECT site_pk,
+        FIRST_VALUE(session_id) OVER w AS session_id,
+        FIRST_VALUE(visitor_id) OVER w AS visitor_id,
+        FIRST_VALUE(observed_at) OVER w AS first_observed_at,
+        observed_at AS last_observed_at, observation_rank AS last_observation_rank,
+        sequence AS last_sequence, source_id AS last_source_id,
+        ROW_NUMBER() OVER w AS reached_rank
+      FROM funnel_step_0_witnesses
+      WINDOW w AS (${order})
+    ), repeat_reached AS MATERIALIZED (
+      SELECT * FROM repeat_ranked WHERE reached_rank <= ${repeatedPrefix}
+      ${visitorWindow ? "AND last_observed_at <= first_observed_at + (SELECT conversion_window_ms FROM funnel_params)" : ""}
+    )`);
+    config.steps.slice(0, repeatedPrefix).forEach((step, index) => {
+      funnelCtes.push(
+        `reached_${index} AS (SELECT * FROM repeat_reached WHERE reached_rank=${index + 1})`,
+      );
+      layers.push({
+        stepId: step.id,
+        stepIndex: index,
+        reachedRelation: `reached_${index}`,
+      });
+    });
+    firstFilter = filter;
+  } else {
+    repeatedPrefix = 0;
+  }
+
+  config.steps.slice(repeatedPrefix).forEach((step, offset) => {
+    const stepIndex = offset + repeatedPrefix;
     const filter = executeObservationFilterOnScopedDataset(
       dataset,
       parseFunnelStepFilter(step),
