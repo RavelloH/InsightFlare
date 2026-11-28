@@ -87,6 +87,14 @@ function createD1Env(resultSets: D1Row[][], firstRows: D1Row[] = []) {
     bind: vi.fn((...bindings: QueryBinding[]) => ({
       all: vi.fn(async () => {
         calls.push({ kind: "all", sql, bindings });
+        if (
+          sql.includes('FROM "teams"') &&
+          /LIMIT \?/i.test(sql) &&
+          pendingFirst.length > 0
+        ) {
+          const row = pendingFirst.shift();
+          return { results: row ? [row] : [] };
+        }
         return { results: pendingAll.shift() ?? [] };
       }),
       first: vi.fn(async () => {
@@ -536,7 +544,7 @@ describe("edge team query coverage", () => {
       },
     });
     expect(calls[0]).toMatchObject({
-      kind: "first",
+      kind: "all",
       bindings: ["team-1", 1],
     });
     expect(calls[1]).toMatchObject({
@@ -643,7 +651,7 @@ describe("edge team query coverage", () => {
     });
     expect(calls).toHaveLength(2);
     expect(calls[0]).toMatchObject({
-      kind: "first",
+      kind: "all",
       bindings: ["team-empty", 1],
     });
     expect(calls[1]).toMatchObject({
@@ -660,7 +668,7 @@ describe("edge team query coverage", () => {
           .fn()
           .mockReturnValueOnce({
             bind: vi.fn().mockReturnValue({
-              first: vi.fn().mockResolvedValue({ id: "team-1" }),
+              all: vi.fn().mockResolvedValue({ results: [{ id: "team-1" }] }),
             }),
           })
           .mockReturnValueOnce({

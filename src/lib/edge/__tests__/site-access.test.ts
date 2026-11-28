@@ -14,6 +14,8 @@ import {
   resolvePrivateSiteForSession,
   resolvePrivateTeamForSession,
 } from "@/lib/edge/auth/site-access";
+import { instrumentEnv } from "@/lib/edge/observability/bindings";
+import { createInvocationLogger } from "@/lib/edge/observability/logger";
 import { enableRequestReadCache } from "@/lib/edge/runtime/request-read-cache";
 import type { Env } from "@/lib/edge/types";
 
@@ -267,6 +269,95 @@ describe("typed site access DAL", () => {
     expect(missing).toBeInstanceOf(Response);
     expect((missing as Response).status).toBe(404);
     expect(trace.preparedSql).toHaveLength(3);
+  });
+
+  it("retains metadata on bounded ACL reads without changing access decisions", async () => {
+    const logger = createInvocationLogger({
+      source: "worker",
+      trigger: "request",
+    });
+    const meteredEnv = instrumentEnv(
+      {
+        ...env,
+        DB: {
+          prepare(sql: string) {
+            const original = env.DB.prepare(sql);
+            const statement = {
+              bind(...bindings: unknown[]) {
+                original.bind(...bindings);
+                return statement;
+              },
+              async all() {
+                const result = await original.all();
+                return {
+                  ...result,
+                  // Explicit synthetic metadata: SQLite is the authorization
+                  // oracle, not a measurement of Cloudflare billing.
+                  meta: {
+                    rows_read: 7,
+                    rows_written: 0,
+                    timings: { sql_duration_ms: 2 },
+                    total_attempts: 1,
+                  },
+                };
+              },
+              first() {
+                throw new Error("ACL discarded metadata through first()");
+              },
+            };
+            return statement as unknown as D1PreparedStatement;
+          },
+        } as unknown as D1Database,
+      },
+      logger,
+    );
+    const request = new Request("https://app.test/api/private/site");
+    const site = new URL("https://app.test/api/private/site?siteId=site-1");
+    const team = new URL("https://app.test/api/private/team?teamId=team-1");
+    await expect(
+      resolvePrivateSiteForSession(request, meteredEnv, site, adminSession),
+    ).resolves.toMatchObject({ id: "site-1", canManage: true });
+    await expect(
+      resolvePrivateSiteForSession(request, meteredEnv, site, memberSession),
+    ).resolves.toMatchObject({ id: "site-1", canManage: false });
+    const denied = await resolvePrivateSiteForSession(
+      request,
+      meteredEnv,
+      site,
+      limitedMemberSession,
+    );
+    expect(denied).toBeInstanceOf(Response);
+    expect((denied as Response).status).toBe(404);
+    await expect(
+      resolvePrivateTeamForSession(request, meteredEnv, team, adminSession),
+    ).resolves.toEqual({ id: "team-1" });
+    await expect(
+      resolvePrivateTeamForSession(request, meteredEnv, team, memberSession),
+    ).resolves.toEqual({ id: "team-1", allowedSiteIds: ["site-1"] });
+    await expect(
+      fetchPublicSite(
+        meteredEnv,
+        new URL("https://app.test/api/public-sites/share/public-two/overview"),
+      ),
+    ).resolves.toMatchObject({ id: "site-2" });
+    const missing = await fetchPublicSite(
+      meteredEnv,
+      new URL("https://app.test/api/public-sites/share/missing/overview"),
+    );
+    expect((missing as Response).status).toBe(404);
+    expect(trace.preparedSql).toHaveLength(7);
+    expect(trace.bindings.every((bindings) => bindings.at(-1) === 1)).toBe(
+      true,
+    );
+    expect(logger.build().performance).toMatchObject({
+      d1Statements: 7,
+      d1FinishedStatements: 7,
+      d1RowsRead: 49,
+      d1RowsReadCoverage: "complete",
+      d1SqlDurationMs: 14,
+      d1SqlDurationCoverage: "complete",
+      d1AttemptsCoverage: "complete",
+    });
   });
 
   it("matches the legacy site and team join results", async () => {
