@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { PolarAngleAxis, PolarGrid, Radar, RadarChart } from "recharts";
 
 import { GeoPointsMapIsland } from "@/components/dashboard/geo/geo-points-map-island";
+import { funnelStepLabel } from "@/components/dashboard/site-pages/funnels/funnel-visualization";
 import type { DashboardCard } from "@/lib/custom-dashboards/contract/config";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import { categoryMeasure } from "@/lib/custom-dashboards/query/category";
@@ -96,9 +97,11 @@ export function FunnelCard({ card, locale, messages }: CardProps) {
   });
   const steps = query.data?.data.analysis.steps ?? [];
   const names = new Map(
-    (query.data?.data.funnel.steps ?? []).map((step, index) => [
+    // Same naming as the funnel page: the configured name, else a readable
+    // description of the step condition.
+    (query.data?.data.funnel.steps ?? []).map((step) => [
       step.id,
-      step.name || String(index + 1),
+      funnelStepLabel(step, messages),
     ]),
   );
   const first = steps[0]?.progression.count ?? 0;

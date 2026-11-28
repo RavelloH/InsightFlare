@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -303,6 +303,9 @@ function DashboardBody({
     size?: CardSize;
   } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // A dialog opened while the menu is still closing loses focus to the
+  // menu and closes at once; open it only after the menu has closed.
+  const settingsAfterMenu = useRef(false);
   const [settings, setSettings] = useState<DashboardSettingsForm>({
     name: dashboard.name,
     description: dashboard.description,
@@ -460,7 +463,15 @@ function DashboardBody({
             <RiMoreLine />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent
+          align="end"
+          onCloseAutoFocus={(event) => {
+            if (!settingsAfterMenu.current) return;
+            settingsAfterMenu.current = false;
+            event.preventDefault();
+            setSettingsOpen(true);
+          }}
+        >
           {dashboard.canEdit &&
           currentRange !== "custom" &&
           currentRange !== dashboard.config.defaults.range.preset ? (
@@ -490,7 +501,11 @@ function DashboardBody({
             </DropdownMenuItem>
           ) : null}
           {dashboard.canEdit ? (
-            <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
+            <DropdownMenuItem
+              onSelect={() => {
+                settingsAfterMenu.current = true;
+              }}
+            >
               <RiSettings3Line />
               {copy.actions.settings}
             </DropdownMenuItem>
