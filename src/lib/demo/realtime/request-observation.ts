@@ -751,8 +751,11 @@ interface DemoRequestObservationOptions {
 export function generateDemoRequestObservationEvents(
   minutes: WindowMinutes,
   generatedAt = Date.now(),
-  options: DemoRequestObservationOptions = {},
+  options: DemoRequestObservationOptions & {
+    source?: "blocked" | "included";
+  } = {},
 ) {
+  const source = options.source;
   const includeMetadata = (traceId: string, rayId: string) =>
     options.includeMetadataJson !== false &&
     (!options.metadataMatch ||
@@ -772,6 +775,8 @@ export function generateDemoRequestObservationEvents(
   const target = eventTargetByWindow[minutes];
   const events: DemoBotEvent[] = [];
   const normalEvents: DemoNormalEvent[] = [];
+  let botLikeSampleCount = 0;
+  let observedSampled = false;
 
   for (let index = 0; index < target; index += 1) {
     const site = sPick(rng, DEMO_SITE_PROFILES);
@@ -812,6 +817,15 @@ export function generateDemoRequestObservationEvents(
       ? sPick(rng, ["Search Engine Crawler", "Monitoring", "SEO"])
       : "";
     const clientTcpRtt = sInt(rng, 12, 96);
+    const botScore = category === "bot" ? sInt(rng, 1, 19) : sInt(rng, 20, 54);
+    const disposition =
+      category === "bot" || category === "custom_block"
+        ? "blocked"
+        : "included";
+    // Preserve the seed sequence and the full-population sampling metadata.
+    botLikeSampleCount += sampleWeight;
+    if (sampleWeight > 1) observedSampled = true;
+    if (source && source !== disposition) continue;
 
     events.push({
       timestamp: new Date(receivedAt).toISOString(),
@@ -823,10 +837,7 @@ export function generateDemoRequestObservationEvents(
       siteDomain: site.domain,
       kind: "collect",
       category,
-      disposition:
-        category === "bot" || category === "custom_block"
-          ? "blocked"
-          : "included",
+      disposition,
       reasons,
       ip,
       userAgent,
@@ -868,7 +879,7 @@ export function generateDemoRequestObservationEvents(
         : "",
       latitude: geo.latitude,
       longitude: geo.longitude,
-      botScore: category === "bot" ? sInt(rng, 1, 19) : sInt(rng, 20, 54),
+      botScore,
       userAgentLength: userAgent.length,
       sampleWeight,
     });
@@ -882,14 +893,16 @@ export function generateDemoRequestObservationEvents(
   };
   const botRequestRatio =
     ratioByWindow[minutes] + Math.round(rng() * 20) / 1000;
-  const botLikeSampleCount = events.reduce(
-    (sum, event) => sum + event.sampleWeight,
-    0,
-  );
-  const baselineRequests = Math.max(
-    events.length,
-    Math.round((botLikeSampleCount / botRequestRatio) * (1 - botRequestRatio)),
-  );
+  // A blocked-only request has no use for the independent normal-event tail.
+  const baselineRequests =
+    source === "blocked"
+      ? 0
+      : Math.max(
+          target,
+          Math.round(
+            (botLikeSampleCount / botRequestRatio) * (1 - botRequestRatio),
+          ),
+        );
 
   for (let index = 0; index < baselineRequests; index += 1) {
     const site = sPick(rng, DEMO_SITE_PROFILES);
@@ -915,6 +928,7 @@ export function generateDemoRequestObservationEvents(
     const edgeLatencyMs =
       Math.round((18 + rng() * 44 + (isCustomEvent ? 8 : 0)) * 10) / 10;
     const sampleWeight = index % 19 === 0 ? 3 : index % 7 === 0 ? 2 : 1;
+    if (sampleWeight > 1) observedSampled = true;
 
     const colo = sPick(rng, COLOS);
     const rayId = `${sInt(rng, 100000, 999999).toString(16)}${index.toString(16)}ok`;
@@ -979,7 +993,9 @@ export function generateDemoRequestObservationEvents(
     });
   }
 
-  const allEvents = [...events, ...normalEvents].sort(
+  const allEvents: DemoRequestEvent[] =
+    source === "blocked" ? events : [...events, ...normalEvents];
+  allEvents.sort(
     (left, right) =>
       right.receivedAt - left.receivedAt ||
       left.traceId.localeCompare(right.traceId),
@@ -988,12 +1004,10 @@ export function generateDemoRequestObservationEvents(
   normalEvents.length = 0;
   const blockedEvents: DemoRequestEvent[] = [];
   const includedEvents: DemoRequestEvent[] = [];
-  let observedSampled = false;
   for (const event of allEvents) {
     if (event.category === "normal") normalEvents.push(event);
     if (event.disposition === "blocked") blockedEvents.push(event);
     else includedEvents.push(event);
-    if (event.sampleWeight > 1) observedSampled = true;
   }
   return {
     configured: true,
