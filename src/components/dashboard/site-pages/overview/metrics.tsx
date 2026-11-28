@@ -17,6 +17,7 @@ import {
 import { RiLineChartLine } from "@remixicon/react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { useDashboardQueryControls } from "@/components/dashboard/shell/dashboard-query-provider";
 import { useLiveSearchParams } from "@/lib/dashboard/client/history";
 import type { DashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
 import {
@@ -223,6 +224,7 @@ export function OverviewMetricsSection({
             comparisonQuery={comparisonQuery}
             authorizationScope={realtimeAuthorizationScope}
             snapshotUpdatedAt={dataUpdatedAt}
+            isFetching={isFetching}
             enabled={
               queryEnabled !== false &&
               !isPlaceholderData &&
@@ -259,10 +261,12 @@ export function OverviewMetricsSection({
 }
 function OverviewActivityNotice({
   messages,
+  isFetching,
   ...input
 }: Parameters<typeof useOverviewActivityNotice>[0] &
-  Pick<OverviewDataSectionProps, "messages">) {
+  Pick<OverviewDataSectionProps, "messages"> & { isFetching: boolean }) {
   const activity = useOverviewActivityNotice(input);
+  const { refreshWindow } = useDashboardQueryControls();
   return (
     <AutoResizer initial={false}>
       <AutoTransition initial={false} type="fade">
@@ -275,9 +279,19 @@ function OverviewActivityNotice({
             <p role="status" className="min-w-0">
               {messages.realtime.overviewActivityObserved}
             </p>
-            <Button variant="outline" size="sm" onClick={activity.dismiss}>
-              {messages.realtime.overviewActivityDismiss}
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={isFetching}
+                onClick={refreshWindow}
+              >
+                {messages.realtime.listRefresh}
+              </Button>
+              <Button variant="ghost" size="sm" onClick={activity.dismiss}>
+                {messages.realtime.overviewActivityDismiss}
+              </Button>
+            </div>
           </div>
         ) : null}
       </AutoTransition>
@@ -316,13 +330,14 @@ function OverviewRealtimeDevelopmentPreview({
     ) &&
     search.get("realtimePreview") === "1",
   );
+  const [paused, setPaused] = useState(false);
   const preview = useOverviewRealtimeViews(
     siteId,
     window,
     filters,
     comparisonQuery,
     realtimeAuthorizationScope,
-    previewEnabled && queryEnabled !== false,
+    previewEnabled && !paused && queryEnabled !== false,
   );
   const queryClient = useQueryClient();
   const [startingPreview, setStartingPreview] = useState(false);
@@ -332,6 +347,7 @@ function OverviewRealtimeDevelopmentPreview({
   const startPreview = async () => {
     if (
       !previewEnabled ||
+      paused ||
       !preview.ready ||
       preview.result ||
       previewStarted.current ||
@@ -390,7 +406,12 @@ function OverviewRealtimeDevelopmentPreview({
               above remain unchanged. Preview expires after 5 minutes or when
               leaving the visible page.
             </p>
-            {preview.result?.phase === "observed" ? (
+            {paused ? (
+              <p role="status">
+                Observation paused. Resume to prepare a new capture; no
+                historical query is issued automatically.
+              </p>
+            ) : preview.result?.phase === "observed" ? (
               <>
                 <div className="text-2xl tabular-nums">
                   {numberFormat(locale, preview.result.views)}
@@ -459,8 +480,9 @@ function OverviewRealtimeDevelopmentPreview({
               </>
             ) : preview.result?.phase === "invalid" ? (
               <p>
-                Preview unavailable ({preview.result.reason}). Reload to try a
-                new generation.
+                Preview unavailable ({preview.result.reason}). Pause and resume
+                to prepare a new capture, or reload if the shared snapshot is no
+                longer fresh.
               </p>
             ) : (
               <Button
@@ -478,10 +500,25 @@ function OverviewRealtimeDevelopmentPreview({
                 {preview.result?.phase === "collecting" || startingPreview
                   ? "Collecting…"
                   : previewStarted.current
-                    ? "Reload to try again"
+                    ? "Pause and resume to try again"
                     : "Refresh summary and capture preview"}
               </Button>
             )}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={startingPreview}
+                onClick={() => {
+                  if (paused) {
+                    previewStarted.current = false;
+                    setPaused(false);
+                  } else setPaused(true);
+                }}
+              >
+                {paused ? "Resume observation" : "Pause observation"}
+              </Button>
+            </div>
           </CardContent>
         </Card>
       ) : null}

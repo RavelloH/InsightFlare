@@ -349,6 +349,58 @@ describe("DashboardQueryProvider", () => {
     expect(container.textContent).toBe(String(second.to));
   });
 
+  it("advances all report consumers on explicit refresh, retires SSR transport, and ignores old refreshes after a route change", async () => {
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const minute = Math.floor(Date.now() / 60_000) * 60_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(minute + 1000);
+    try {
+      const initialWindow = resolveTimeWindow("7d", minute, { timeZone });
+      const reads = { read: Promise.resolve({ value: { ok: true } }) };
+      let controls!: ReturnType<typeof useDashboardQueryControls>;
+      let transport: ReturnType<typeof useDashboardDeferredReadTransport>;
+      let observed!: TimeWindow;
+      function RefreshProbe() {
+        controls = useDashboardQueryControls();
+        observed = useDashboardTimeWindow();
+        transport = useDashboardDeferredReadTransport(reads);
+        return null;
+      }
+      const render = (scopeKey: string, window: TimeWindow) => (
+        <TimeZoneProvider>
+          <DashboardQueryProvider scopeKey={scopeKey} initialWindow={window}>
+            <RefreshProbe />
+            <WindowProbe />
+          </DashboardQueryProvider>
+        </TimeZoneProvider>
+      );
+      await act(async () => {
+        root = createRoot(container);
+        root.render(render("site-a", initialWindow));
+      });
+      expect(controls.queryReady).toBe(true);
+      expect(observed).toEqual(initialWindow);
+      expect(transport!).toBeTypeOf("function");
+      clock.mockReturnValue(minute + 2000);
+      await act(async () => controls.refreshWindow());
+      expect(observed).toEqual({ ...initialWindow, to: minute + 2000 });
+      expect(container.textContent).toBe(String(minute + 2000));
+      expect(transport!).toBeUndefined();
+      const refreshed = observed;
+      clock.mockReturnValue(minute + 1500);
+      await act(async () => controls.refreshWindow());
+      expect(observed).toBe(refreshed);
+      const next = resolveTimeWindow("7d", minute + 60_000, {
+        timeZone,
+        interval: initialWindow.interval,
+      });
+      await act(async () => root.render(render("site-b", next)));
+      expect(observed).toEqual(next);
+      await act(async () => root.render(render("site-a", initialWindow)));
+      expect(observed).toEqual(initialWindow);
+    } finally {
+      clock.mockRestore();
+    }
+  });
   it("does not enable a request with a stale SSR time zone", async () => {
     const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const staleZone = browserZone === "Asia/Tokyo" ? "UTC" : "Asia/Tokyo";

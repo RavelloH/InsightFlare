@@ -933,7 +933,7 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         await expect(card.getByRole("img")).toHaveCount(0);
         await changeSearch("filter[page.path]", null);
         await expect(
-          card.getByRole("button", { name: "Reload to try again" }),
+          card.getByRole("button", { name: "Pause and resume to try again" }),
         ).toBeDisabled();
         await expect(total).toHaveCount(0);
         expect(countBaselines()).toBe(1);
@@ -979,8 +979,54 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         await changeSearch("compare", null);
         await expect(total).toHaveCount(0);
         expect(countBaselines()).toBe(2);
+        const beforeResume = requests.filter((x) =>
+          x.includes("includeViewsBaseline=1"),
+        ).length;
+        await card.getByRole("button", { name: "Pause observation" }).click();
+        await expect(
+          card.getByText("Observation paused.", { exact: false }),
+        ).toBeVisible();
+        await expect(total).toHaveCount(0);
+        await card.getByRole("button", { name: "Resume observation" }).click();
+        await expect(total).toHaveCount(0);
+        expect(countBaselines()).toBe(beforeResume);
         await changeSearch("realtimePreview", null);
         await expect(card).toHaveCount(0);
+        // Refresh the ordinary report, not the preview. A new event only
+        // raises the notice; a user click advances the shared report window.
+        await ctl("clock/set", { nowMs: Date.now() });
+        await collect("/preview-refresh");
+        await context.flushSite(page, id);
+        await expect(activityNotice).toBeVisible({ timeout: 15000 });
+        const refresh = activityNotice.getByRole("button", {
+          name: "刷新",
+          exact: true,
+        });
+        await expect(refresh).toBeEnabled({ timeout: 15000 });
+        await ctl("clock/set", { nowMs: Date.now() });
+        const earliest = Date.now();
+        const refreshedResponse = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return (
+            url.pathname === "/api/private/overview" &&
+            url.searchParams.get("includeDetail") === "1" &&
+            url.searchParams.get("includeChange") === "1" &&
+            !url.searchParams.has("includeViewsBaseline") &&
+            Number(url.searchParams.get("to")) >= earliest - 1000
+          );
+        });
+        await refresh.click();
+        const refreshed = await refreshedResponse;
+        expect(refreshed.status()).toBe(200);
+        expect(
+          Number(new URL(refreshed.url()).searchParams.get("to")),
+        ).toBeLessThanOrEqual(Date.now());
+        expect((await refreshed.json()).data.views).toBe(4);
+        await expect(activityNotice).toBeHidden();
+        expect(countBaselines()).toBe(beforeResume);
+        console.log(
+          "P2 explicit report refresh: current precise window, ordinary SQL views=4, no new baseline",
+        );
       } finally {
         await visitor.close();
       }
