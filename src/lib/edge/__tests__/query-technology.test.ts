@@ -7,10 +7,12 @@ import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
 import type { QueryWindow } from "@/lib/edge/analytics/providers/d1/internal/core";
 import {
   BROWSER_VERSION_UNKNOWN_TOKEN,
+  buildTimeBuckets,
   clientDimensionDefinition,
   SHARE_TREND_OTHER_KEY,
   SHARE_TREND_OTHER_LABEL,
   SHARE_TREND_OTHER_TOKEN,
+  timeBucketCase,
 } from "@/lib/edge/analytics/providers/d1/internal/core";
 import {
   queryBrowserCrossDimensionFromD1,
@@ -388,6 +390,95 @@ describe("edge query technology D1 mapping", () => {
       expect(d1.calls[0].sql).not.toContain("visitor_latest AS");
       expect(d1.calls[0].sql).not.toContain("assigned_visits AS");
       expect(d1.calls[0].sql).not.toContain("bucket_visitor_latest AS");
+    } finally {
+      d1.close();
+    }
+  });
+
+  it("preserves compact long-bucket label assignments and Other counts", async () => {
+    const { env, d1 } = createSqliteTrendEnv();
+    const start = Date.UTC(2026, 0, 1);
+    const window = {
+      ...queryWindow(),
+      startMs: start,
+      endExclusiveMs: start + 48 * 3600000,
+      nowMs: start + 49 * 3600000,
+    };
+    const buckets = buildTimeBuckets(window, "hour");
+    const compact = timeBucketCase(buckets, "started_at", {
+      compactUniform: true,
+    }).sql;
+    const original = timeBucketCase(buckets, "started_at").sql;
+    const baseline = {
+      ...env,
+      DB: {
+        prepare(sql: string) {
+          return d1.prepare(sql.replaceAll(compact, original));
+        },
+      } as unknown as D1Database,
+    };
+    try {
+      const insert = d1.database.prepare(
+        "INSERT INTO visits(visit_id,site_id,visitor_id,session_id,started_at,browser,referrer_host,country) VALUES(?,'site-1',?,?,?,?,?,?)",
+      );
+      for (let i = 0; i < 100; i++) {
+        insert.run(
+          "compact-" + i,
+          i % 11 === 0 ? "" : "u" + (i % 9),
+          "s" + Math.floor(i / 3),
+          start + i * 1800000,
+          ["Chrome", "Safari", "Firefox", ""][i % 4]!,
+          ["google.com", "news.example.com", ""][i % 3]!,
+          i % 2 ? "US" : "CA",
+        );
+      }
+      for (const filters of [
+        EMPTY_FILTER_DOCUMENT,
+        filterFixture({ country: "US" }),
+      ]) {
+        const result = await queryShareTrendFromD1(
+          env,
+          "site-1",
+          window,
+          "hour",
+          filters,
+          2,
+          "TRIM(COALESCE(browser, ''))",
+          "browser",
+        );
+        expect(d1.calls.at(-1)?.sql).toContain(compact);
+        expect(result).toEqual(
+          await queryShareTrendFromD1(
+            baseline,
+            "site-1",
+            window,
+            "hour",
+            filters,
+            2,
+            "TRIM(COALESCE(browser, ''))",
+            "browser",
+          ),
+        );
+        const combined = await queryReferrerAndChannelTrendFromD1(
+          env,
+          "site-1",
+          window,
+          "hour",
+          filters,
+          2,
+        );
+        expect(d1.calls.at(-1)?.sql).toContain(compact);
+        expect(combined).toEqual(
+          await queryReferrerAndChannelTrendFromD1(
+            baseline,
+            "site-1",
+            window,
+            "hour",
+            filters,
+            2,
+          ),
+        );
+      }
     } finally {
       d1.close();
     }

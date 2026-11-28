@@ -212,7 +212,9 @@ export async function queryShareTrendFromD1(
 ): Promise<ShareTrendResult> {
   const source = technologyVisitSource(siteId, window, filters);
   const buckets = buildTimeBuckets(window, interval);
-  const bucket = timeBucketCase(buckets, "started_at");
+  const bucket = timeBucketCase(buckets, "started_at", {
+    compactUniform: true,
+  });
   const normalizedLimit = Math.min(Math.max(1, limit), 12);
   // The input has a single consumer (the ranked visits). Reuse the top
   // aggregates for named series; only Other needs cross-label identity counts.
@@ -357,7 +359,9 @@ export async function queryReferrerAndChannelTrendFromD1(
 ): Promise<ReferrerAndChannelTrendResult> {
   const source = technologyVisitSource(siteId, window, filters);
   const buckets = buildTimeBuckets(window, interval);
-  const bucket = timeBucketCase(buckets, "started_at");
+  const bucket = timeBucketCase(buckets, "started_at", {
+    compactUniform: true,
+  });
   const normalizedLimit = Math.min(Math.max(1, limit), 12);
   const sourceDefinition = referrerDomainDimensionDefinition();
   const channelExpression = buildTrafficChannelSqlExpression();
