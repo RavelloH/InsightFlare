@@ -1120,6 +1120,14 @@ filterBuilder:
   addGroup: Add group
   invalid: Complete each filter condition before applying.
 realtime:
+  overviewIncrementDimensionsTitle: "Additional observed pageviews · top 8 per dimension"
+  overviewIncrementDimensionsDescription: "Only visits added beyond the captured baseline. Not the historical report ranking."
+  overviewIncrementDimensionsEmpty: "No additional pageviews observed."
+  overviewIncrementDimensionsUnavailable: "Increment distribution unavailable (coverage or budget)."
+  overviewIncrementDimensionsPath: "Page path"
+  overviewIncrementDimensionsSource: "Referrer host"
+  overviewIncrementDimensionsCountry: "Country"
+  overviewIncrementDimensionsDevice: "Device"
   overviewObservationEnable: "Enable live observation (experimental)"
   overviewObservationTitle: "Live observation · experimental"
   overviewObservationDescription: "Observed activity may be incomplete. The statistical snapshot above is authoritative. Observation ends after five minutes or when this page is hidden."

@@ -15,7 +15,17 @@ type ObservedPageview = Pick<
   RealtimeEvent,
   "siteId" | "eventKind" | "eventType" | "visitId" | "startedAt" | "eventAt"
 > &
-  Partial<Pick<RealtimeEvent, "visitorId" | "sessionId">>;
+  Partial<
+    Pick<
+      RealtimeEvent,
+      | "visitorId"
+      | "sessionId"
+      | "pathname"
+      | "referrerHost"
+      | "country"
+      | "deviceType"
+    >
+  >;
 
 /**
  * An exact union of the supplied observed identities, not a complete live
@@ -98,6 +108,7 @@ export interface ObservedViewsScope {
   fromMs: number;
   tailFromMs: number;
   endExclusiveMs: number;
+  observeDimensions?: boolean;
 }
 
 export type ObservedViewsResult =
@@ -308,6 +319,125 @@ class FutureVisitTimes {
   }
 }
 
+// These rankings describe only accepted additional visits, not the whole
+// historical report. Keep all candidate keys within a separate budget; never
+// silently truncate the input population to a top-N sketch.
+export const OBSERVED_DIMENSION_FIELDS = [
+  "pathname",
+  "referrerHost",
+  "country",
+  "deviceType",
+] as const;
+type ObservedDimensionField = (typeof OBSERVED_DIMENSION_FIELDS)[number];
+export type ObservedDimensionRow = readonly [value: string, views: number];
+export type ObservedDimensionDistribution = Readonly<
+  Record<ObservedDimensionField, readonly ObservedDimensionRow[]>
+>;
+const MAX_DIMENSION_FACTS = 5000;
+const MAX_DIMENSION_KEYS = 1024;
+const MAX_DIMENSION_BYTES = 512 * 1024;
+function createObservedDimensions() {
+  const facts = new Map<string, readonly string[]>();
+  const counts = OBSERVED_DIMENSION_FIELDS.map(() => new Map<string, number>());
+  let bytes = 0,
+    keys = 0,
+    valid = true;
+  let cached: ObservedDimensionDistribution | null = null;
+  const disable = () => {
+    valid = false;
+    facts.clear();
+    for (const map of counts) map.clear();
+    cached = null;
+    bytes = keys = 0;
+  };
+  return {
+    capture(fact: ObservedPageview, known: boolean) {
+      if (!valid) return;
+      const previous = facts.get(fact.visitId);
+      // A known persisted visit has no effect on the increment.
+      if (known && !previous) return;
+      const values = OBSERVED_DIMENSION_FIELDS.map((field) => fact[field]);
+      if (
+        values.some((value) => typeof value !== "string" || value.length > 512)
+      ) {
+        disable();
+        return;
+      }
+      const normalized = (values as string[]).map((value) => value.trim());
+      if (previous) {
+        if (previous.some((value, i) => value !== normalized[i])) disable();
+        return;
+      }
+      const size =
+        2 *
+        (fact.visitId.length +
+          normalized.reduce((sum, value) => sum + value.length, 0));
+      if (
+        facts.size >= MAX_DIMENSION_FACTS ||
+        bytes + size > MAX_DIMENSION_BYTES
+      ) {
+        disable();
+        return;
+      }
+      facts.set(fact.visitId, normalized);
+      bytes += size;
+    },
+    exclude(id: string) {
+      const values = facts.get(id);
+      if (values) {
+        facts.delete(id);
+        bytes -=
+          2 *
+          (id.length + values.reduce((sum, value) => sum + value.length, 0));
+      }
+    },
+    activate(id: string) {
+      if (!valid) return;
+      const values = facts.get(id);
+      if (!values) {
+        disable();
+        return;
+      }
+      for (let i = 0; i < counts.length; i++) {
+        const map = counts[i],
+          value = values[i],
+          previous = map.get(value);
+        if (previous === undefined) {
+          if (
+            keys >= MAX_DIMENSION_KEYS ||
+            bytes + value.length * 2 > MAX_DIMENSION_BYTES
+          ) {
+            disable();
+            return;
+          }
+          keys++;
+          bytes += value.length * 2;
+        }
+        map.set(value, (previous ?? 0) + 1);
+      }
+      cached = null;
+    },
+    read() {
+      if (!valid) return null;
+      if (!cached) {
+        const top = (map: Map<string, number>) =>
+          Array.from(map.entries())
+            .sort(
+              (a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0),
+            )
+            .slice(0, 8);
+        cached = {
+          pathname: top(counts[0]),
+          referrerHost: top(counts[1]),
+          country: top(counts[2]),
+          deviceType: top(counts[3]),
+        };
+      }
+      return cached;
+    },
+    dispose: disable,
+  };
+}
 const MAX_OBSERVED_IDENTITIES = 30_000;
 // Conservative logical UTF-16 identity budget, not JS heap measurement.
 const MAX_OBSERVED_ID_BYTES = 2 * 1024 * 1024;
@@ -330,6 +460,9 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
   let historicalViews = 0;
   let persistedCount = 0;
   let trend: ReturnType<typeof createObservedTrend> = null;
+  const dimensions = fixed.observeDimensions
+    ? createObservedDimensions()
+    : null;
   // Retain only optional observed identity metadata under a separate budget.
   // Keep bounded metadata to detect conflicting identity claims on duplicate visits.
   let pendingDistinct: Map<string, readonly [string, string]> | null =
@@ -395,6 +528,7 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     count++;
     if (trend && !trend.add(at)) trend = null;
     if (distinct) countDistinct(id);
+    if (result.phase === "observed") dimensions?.activate(id);
   };
 
   const invalidate = (
@@ -404,6 +538,7 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     identities.clear();
     future.clear();
     trend = null;
+    dimensions?.dispose();
     disableDistinct();
     idBytes = count = historicalViews = persistedCount = 0;
     result = { phase: "invalid", reason };
@@ -511,6 +646,7 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
       invalidate("fact");
       return;
     }
+    dimensions?.capture(fact, identities.has(fact.visitId));
     if (pendingDistinct && !identities.has(fact.visitId)) {
       if (
         typeof fact.visitorId !== "string" ||
@@ -546,6 +682,8 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
 
   return {
     read: () => result,
+    readDimensions: () =>
+      result.phase === "observed" ? (dimensions?.read() ?? null) : null,
     readTrend: () =>
       result.phase === "observed" ? (trend?.read() ?? null) : null,
     observeBatch(
@@ -603,6 +741,13 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
       ) {
         invalidate("baseline");
         return false;
+      }
+      if (dimensions) {
+        const persistedIds = new Set(baseline.persistedTail.map(([id]) => id));
+        for (const id of persistedIds) dimensions.exclude(id);
+        for (const [id, at] of identities)
+          if (at < endExclusiveMs && !persistedIds.has(id))
+            dimensions.activate(id);
       }
       trend = createObservedTrend(baseline);
       if (trend && !trend.extendTo(endExclusiveMs)) trend = null;

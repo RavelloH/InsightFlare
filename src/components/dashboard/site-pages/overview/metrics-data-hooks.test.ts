@@ -494,6 +494,7 @@ describe("overview query hooks", () => {
         fromMs: window.from,
         tailFromMs: now - 1740000,
         endExclusiveMs: window.to,
+        observeDimensions: true,
       });
       onChange = onUpdate;
       return session;

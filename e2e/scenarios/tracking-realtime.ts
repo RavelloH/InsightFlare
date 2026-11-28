@@ -840,6 +840,8 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         await expect(
           card.getByText("Observed increment: +0", { exact: true }),
         ).toBeVisible();
+        const dimensions = card.locator("[data-realtime-increment-dimensions]");
+        await expect(dimensions).toContainText("尚未观测到新增浏览。");
         const countBefore = requests.length;
         const second = await collect("/preview-next");
         expect(second.visitorId).toBe(first.visitorId);
@@ -852,6 +854,9 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           card.getByText("Observed increment: +1", { exact: true }),
         ).toBeVisible();
         await expect(card.getByRole("img")).toBeVisible();
+        const paths = dimensions.locator("[data-increment-dimension=pathname]");
+        await expect(paths).toContainText("/preview-next");
+        await expect(paths).not.toContainText("/preview-initial");
         await expect(distinct).toContainText("Observed visitors: 1");
         await expect(distinct).toContainText(
           "Observed sessions: " + sessionCount,
@@ -891,6 +896,11 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           ]).size;
           expect(finalSessions).toBe(sessionCount + 1);
           await expect(total).toHaveText("3", { timeout: 10_000 });
+          await expect(paths).toContainText("/preview-new-visitor");
+          await expect(paths).not.toContainText("/preview-initial");
+          await expect(
+            dimensions.locator("[data-increment-dimension]"),
+          ).toHaveCount(4);
           await expect(distinct).toContainText("Observed visitors: 2");
           await expect(distinct).toContainText(
             "Observed sessions: " + finalSessions,

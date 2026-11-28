@@ -27,6 +27,7 @@ import {
   subscribeRealtimeActivity,
 } from "@/lib/realtime/client";
 import {
+  type ObservedDimensionDistribution,
   type ObservedViewsResult,
   selectRealtimeCoverage,
 } from "@/lib/realtime/coverage";
@@ -631,6 +632,7 @@ export function useOverviewRealtimeViews(
     token: typeof token;
     result: ObservedViewsResult;
     trend: readonly RealtimeViewsTrendBucket[] | null;
+    dimensions: ObservedDimensionDistribution | null;
   } | null>(null);
 
   useEffect(() => {
@@ -686,14 +688,22 @@ export function useOverviewRealtimeViews(
         const isCurrent = () => active && owner.current === generation;
         let lastResult: ObservedViewsResult | undefined;
         let lastTrend: readonly RealtimeViewsTrendBucket[] | null = null;
+        let lastDimensions: ObservedDimensionDistribution | null = null;
         const publish = (result: ObservedViewsResult) => {
           if (result.phase === "invalid") stopTimer();
           if (!isCurrent()) return;
           const trend = session?.readTrend() ?? null;
-          if (lastResult === result && lastTrend === trend) return;
+          const dimensions = session?.readDimensions?.() ?? null;
+          if (
+            lastResult === result &&
+            lastTrend === trend &&
+            lastDimensions === dimensions
+          )
+            return;
           lastResult = result;
           lastTrend = trend;
-          setPublished({ token, result, trend });
+          lastDimensions = dimensions;
+          setPublished({ token, result, trend, dimensions });
         };
         session = beginObservedOverviewViews(
           {
@@ -701,6 +711,7 @@ export function useOverviewRealtimeViews(
             fromMs: timeWindow.from,
             tailFromMs,
             endExclusiveMs: timeWindow.to,
+            observeDimensions: true,
           },
           (result) => {
             if (result.phase === "invalid") publish(result);
@@ -778,6 +789,8 @@ export function useOverviewRealtimeViews(
   return {
     result: eligible && published?.token === token ? published.result : null,
     trend: eligible && published?.token === token ? published.trend : null,
+    dimensions:
+      eligible && published?.token === token ? published.dimensions : null,
     ready:
       eligible && readiness.status === "connected" && readiness.snapshotReady,
     takeBaselineIntent: () =>

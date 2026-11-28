@@ -1116,6 +1116,14 @@ filterBuilder:
   addGroup: 添加分组
   invalid: 请先完成每一条筛选条件。
 realtime:
+  overviewIncrementDimensionsTitle: "新增浏览观测分布 · 各维度前8项"
+  overviewIncrementDimensionsDescription: "仅统计本次基线之外的观测浏览，不代表历史报告排名。"
+  overviewIncrementDimensionsEmpty: "尚未观测到新增浏览。"
+  overviewIncrementDimensionsUnavailable: "增量分布不可用（覆盖范围或预算限制）。"
+  overviewIncrementDimensionsPath: "页面路径"
+  overviewIncrementDimensionsSource: "来源域名"
+  overviewIncrementDimensionsCountry: "国家"
+  overviewIncrementDimensionsDevice: "设备"
   overviewObservationEnable: "开启实时观测（实验性）"
   overviewObservationTitle: "实时观测 · 实验性"
   overviewObservationDescription: "观测数据可能不完整，上方统计快照为正式统计。观测在五分钟后或页面隐藏时结束。"

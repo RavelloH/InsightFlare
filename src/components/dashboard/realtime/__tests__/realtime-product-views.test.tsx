@@ -102,6 +102,96 @@ describe("observed overview views union", () => {
     startedAt,
     eventAt: startedAt,
   });
+  it("projects only additional unique pageviews into bounded dimension rankings", () => {
+    const reducer = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+      observeDimensions: true,
+    });
+    const fact = (id: string, at: number, path: string) => ({
+      ...view(id, at),
+      pathname: path,
+      referrerHost: "",
+      country: "JP",
+      deviceType: "desktop",
+    });
+    reducer.observeBatch([
+      fact("a", 110, "/persisted"),
+      fact("c", 160, "/new"),
+      fact("c", 160, "/new"),
+      fact("d", 200, "/future"),
+    ]);
+    expect(reducer.readDimensions()).toBeNull();
+    expect(reducer.installBaseline(baseline)).toBe(true);
+    expect(reducer.readDimensions()).toEqual({
+      pathname: [["/new", 1]],
+      referrerHost: [["", 1]],
+      country: [["JP", 1]],
+      deviceType: [["desktop", 1]],
+    });
+    const before = reducer.readDimensions();
+    reducer.observeBatch([
+      fact("a", 110, "/changed-persisted"),
+      fact("c", 160, "/new"),
+      { ...fact("x", 170, "/custom"), eventKind: "custom_event" },
+    ]);
+    expect(reducer.readDimensions()).toBe(before);
+    reducer.advanceEnd(201);
+    expect(reducer.readDimensions()?.pathname).toEqual([
+      ["/future", 1],
+      ["/new", 1],
+    ]);
+    reducer.observeBatch([fact("e", 180, "/new")]);
+    expect(reducer.readDimensions()?.pathname).toEqual([
+      ["/new", 2],
+      ["/future", 1],
+    ]);
+    expect(reducer.read()).toMatchObject({
+      phase: "observed",
+      additionalViews: 3,
+    });
+    reducer.observeBatch([fact("e", 180, "/conflict")]);
+    expect(reducer.readDimensions()).toBeNull();
+    expect(reducer.read()).toMatchObject({
+      phase: "observed",
+      additionalViews: 3,
+    });
+  });
+  it("ranks all candidates before slicing and fails closed only for dimension overflow", () => {
+    const reducer = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+      observeDimensions: true,
+    });
+    const fact = (id: string, path: string) => ({
+      ...view(id, 160),
+      pathname: path,
+      referrerHost: "",
+      country: "JP",
+      deviceType: "desktop",
+    });
+    reducer.installBaseline(baseline);
+    reducer.observeBatch(
+      Array.from({ length: 10 }, (_, i) => fact("id" + i, "/path" + i)),
+    );
+    reducer.observeBatch([fact("winner", "/path9"), fact("winner2", "/path9")]);
+    expect(reducer.readDimensions()?.pathname).toHaveLength(8);
+    expect(reducer.readDimensions()?.pathname[0]).toEqual(["/path9", 3]);
+    reducer.observeBatch(
+      Array.from({ length: 1024 }, (_, i) => fact("extra" + i, "/extra" + i)),
+    );
+    expect(reducer.readDimensions()).toBeNull();
+    expect(reducer.read()).toMatchObject({
+      phase: "observed",
+      additionalViews: 1036,
+    });
+    reducer.dispose();
+    expect(reducer.readDimensions()).toBeNull();
+  });
   it("unions distinct historical and observed identities without counting persisted visits or future events twice", () => {
     const session = createObservedOverviewViews({
       siteId: "s",

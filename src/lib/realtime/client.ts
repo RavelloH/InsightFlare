@@ -259,6 +259,7 @@ export function beginObservedOverviewViews(
   return {
     read: reducer.read,
     readTrend: reducer.readTrend,
+    readDimensions: reducer.readDimensions,
     installBaseline(baseline: RealtimeViewsBaseline) {
       const installed = reducer.installBaseline(baseline);
       notify();

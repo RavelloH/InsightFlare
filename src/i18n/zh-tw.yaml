@@ -1118,6 +1118,14 @@ filterBuilder:
   addGroup: 新增分組
   invalid: 請先完成每一條篩選條件。
 realtime:
+  overviewIncrementDimensionsTitle: "新增瀏覽觀測分布 · 各維度前8項"
+  overviewIncrementDimensionsDescription: "僅統計本次基準之外的觀測瀏覽，不代表歷史報表排名。"
+  overviewIncrementDimensionsEmpty: "尚未觀測到新增瀏覽。"
+  overviewIncrementDimensionsUnavailable: "增量分布無法使用（涵蓋範圍或預算限制）。"
+  overviewIncrementDimensionsPath: "頁面路徑"
+  overviewIncrementDimensionsSource: "來源網域"
+  overviewIncrementDimensionsCountry: "國家"
+  overviewIncrementDimensionsDevice: "裝置"
   overviewObservationEnable: "開啟即時觀測（實驗性）"
   overviewObservationTitle: "即時觀測 · 實驗性"
   overviewObservationDescription: "觀測資料可能不完整，上方統計快照為正式統計。觀測在五分鐘後或頁面隱藏時結束。"

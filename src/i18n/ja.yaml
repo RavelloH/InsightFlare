@@ -1117,6 +1117,14 @@ filterBuilder:
   addGroup: グループを追加
   invalid: 適用する前に、すべての条件を入力してください。
 realtime:
+  overviewIncrementDimensionsTitle: "追加観測ページビュー · 各項目の上位8件"
+  overviewIncrementDimensionsDescription: "取得した基準に含まれない観測ページビューのみ。履歴レポートの順位ではありません。"
+  overviewIncrementDimensionsEmpty: "追加ページビューはまだ観測されていません。"
+  overviewIncrementDimensionsUnavailable: "増分の分布は利用できません（範囲または予算の制限）。"
+  overviewIncrementDimensionsPath: "ページパス"
+  overviewIncrementDimensionsSource: "参照元ドメイン"
+  overviewIncrementDimensionsCountry: "国"
+  overviewIncrementDimensionsDevice: "デバイス"
   overviewObservationEnable: "リアルタイム観測を有効にする（試験機能）"
   overviewObservationTitle: "リアルタイム観測 · 試験機能"
   overviewObservationDescription: "観測データは不完全な場合があります。上の統計スナップショットが正式な統計です。5分後、またはページが非表示になると観測は終了します。"
