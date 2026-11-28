@@ -733,6 +733,88 @@ describe("edge query technology D1 mapping", () => {
     }
   });
 
+  it("uses bucket-first labels only when the calendar covers the report window", async () => {
+    const { env, d1 } = createSqliteTrendEnv();
+    const definition = referrerDomainDimensionDefinition();
+    try {
+      const insert = d1.database.prepare(
+        "INSERT INTO visits(visit_id,site_id,visitor_id,session_id,started_at,referrer_host) VALUES(?,'site-1',?,?,?,?)",
+      );
+      const start = Date.UTC(2026, 10, 1, 4);
+      const hour = 3600000;
+      const dstWindow = {
+        ...queryWindow(),
+        startMs: start,
+        endExclusiveMs: start + 49 * hour,
+        nowMs: start + 50 * hour,
+        timeZone: "America/New_York",
+      };
+      const truncatedWindow = {
+        ...queryWindow(),
+        startMs: start,
+        endExclusiveMs: start + 2001 * 60000,
+        nowMs: start + 2002 * 60000,
+      };
+      insert.run("early", "a", "shared", start + 1000, "www.google.com");
+      insert.run("repeat", "a", "shared", start + 2000, "www.google.com");
+      insert.run(
+        "fall-back",
+        "a",
+        "shared",
+        start + 2 * hour,
+        "news.example.com",
+      );
+      insert.run("later", "b", "", start + 26 * hour, "www.google.com");
+      insert.run(
+        "truncated-latest",
+        "a",
+        "shared",
+        start + 2000 * 60000 + 1000,
+        "outside.example.com",
+      );
+      for (const [window, interval, covered] of [
+        [dstWindow, "day", true],
+        [truncatedWindow, "minute", false],
+      ] as const) {
+        const actual = await queryReferrerAndChannelTrendFromD1(
+          env,
+          "site-1",
+          window,
+          interval,
+          EMPTY_FILTER_DOCUMENT,
+          3,
+        );
+        expect(d1.calls.at(-1)?.sql.includes("bucket_identity AS (")).toBe(
+          covered,
+        );
+        expect(actual).toEqual({
+          source: await queryShareTrendFromD1(
+            env,
+            "site-1",
+            window,
+            interval,
+            EMPTY_FILTER_DOCUMENT,
+            3,
+            definition.labelExpr,
+            definition.fallbackKeyBase,
+          ),
+          channel: await queryShareTrendFromD1(
+            env,
+            "site-1",
+            window,
+            interval,
+            EMPTY_FILTER_DOCUMENT,
+            3,
+            buildTrafficChannelSqlExpression(),
+            "channel",
+          ),
+        });
+      }
+    } finally {
+      d1.close();
+    }
+  });
+
   it("compresses only measured standalone trend dimensions and preserves the original results", async () => {
     const { env, d1 } = createSqliteTrendEnv();
     const window = queryWindow();

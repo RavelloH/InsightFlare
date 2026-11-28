@@ -385,21 +385,56 @@ export async function queryReferrerAndChannelTrendFromD1(
   // Preserve the latest labels before compressing repeated observations. Each
   // identity group carries its original visit count; DISTINCT identity counts
   // and the independent source/channel Other semantics remain unchanged.
-  const sql = `
-WITH
-${source.ctes},
-filtered_visits AS NOT MATERIALIZED (
+  // Calendar buckets are contiguous and ordered. If they cover the complete
+  // report window, the last occupied bucket also has the latest global label.
+  // Truncated plans can have visits with a NULL bucket, so retain the original
+  // timestamp-based global window for those plans.
+  const coversWindow =
+    buckets.length > 0 &&
+    buckets[0]!.startMs <= window.startMs &&
+    buckets.at(-1)!.endExclusiveMs >= window.endExclusiveMs;
+  const rankedVisits = coversWindow
+    ? `
+ranked_raw AS (
   SELECT
-    ${bucket.sql} AS bucket,
-    visit_id AS visitId,
-    started_at AS startedAt,
-    ${sourceDefinition.labelExpr} AS sourceLabelValue,
-    ${channelExpression} AS channelLabelValue,
-    visitor_id AS visitorId,
-    session_id AS sessionId
-  FROM ${source.relation}
-  ${source.filterClause}
+    bucket,
+    visitorId,
+    sessionId,
+    FIRST_VALUE(sourceLabelValue) OVER (
+      PARTITION BY visitorId, bucket
+      ORDER BY startedAt DESC, visitId DESC
+    ) AS sourceBucketLabel,
+    FIRST_VALUE(channelLabelValue) OVER (
+      PARTITION BY visitorId, bucket
+      ORDER BY startedAt DESC, visitId DESC
+    ) AS channelBucketLabel
+  FROM filtered_visits
+  WHERE visitorId != ''
 ),
+bucket_identity AS (
+  SELECT
+    bucket,
+    visitorId,
+    sessionId,
+    sourceBucketLabel,
+    channelBucketLabel,
+    COUNT(*) AS visitCount
+  FROM ranked_raw
+  GROUP BY bucket, visitorId, sessionId, sourceBucketLabel, channelBucketLabel
+),
+ranked_visits AS MATERIALIZED (
+  SELECT
+    *,
+    FIRST_VALUE(sourceBucketLabel) OVER (
+      PARTITION BY visitorId ORDER BY bucket DESC
+    ) AS sourceGlobalLabel,
+    FIRST_VALUE(channelBucketLabel) OVER (
+      PARTITION BY visitorId ORDER BY bucket DESC
+    ) AS channelGlobalLabel
+  FROM bucket_identity
+),
+`
+    : `
 ranked_raw AS (
   SELECT
     bucket,
@@ -440,6 +475,23 @@ ranked_visits AS MATERIALIZED (
     bucket, visitorId, sessionId, sourceGlobalLabel, sourceBucketLabel,
     channelGlobalLabel, channelBucketLabel
 ),
+`;
+  const sql = `
+WITH
+${source.ctes},
+filtered_visits AS NOT MATERIALIZED (
+  SELECT
+    ${bucket.sql} AS bucket,
+    visit_id AS visitId,
+    started_at AS startedAt,
+    ${sourceDefinition.labelExpr} AS sourceLabelValue,
+    ${channelExpression} AS channelLabelValue,
+    visitor_id AS visitorId,
+    session_id AS sessionId
+  FROM ${source.relation}
+  ${source.filterClause}
+),
+${rankedVisits}
 source_top_aggregate AS (
   SELECT
     sourceGlobalLabel AS label,
