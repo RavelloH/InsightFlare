@@ -657,7 +657,7 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
  * with the real browser/DO clock just for this isolated site. */
 export function registerOverviewPreviewScenario(context: E2eContext) {
   test("P2 isolated real overview preview", async ({ page, browser }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(180_000);
     const control = process.env.INSIGHTFLARE_E2E_CONTROL_TOKEN!;
     const ctl = async (path: string, body: Record<string, unknown>) => {
       const response = await page.request.post("/__e2e__/" + path, {
@@ -725,6 +725,24 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           ",12 FROM site_identities WHERE site_id=" +
           quotedId +
           ";",
+      });
+      await signIn(page, "p2-preview", "isolated-preview-password");
+      // Capture only real sockets created by the app, without replacing frames
+      // or bypassing the native browser handshake.
+      await page.addInitScript(() => {
+        const sockets: WebSocket[] = [];
+        Object.defineProperty(window, "__e2ePreviewSockets", {
+          value: sockets,
+        });
+        const Native = window.WebSocket;
+        window.WebSocket = new Proxy(Native, {
+          construct(target, args) {
+            const socket = Reflect.construct(target, args) as WebSocket;
+            if (socket.url.includes("/api/private/realtime/ws"))
+              sockets.push(socket);
+            return socket;
+          },
+        });
       });
       const visitor = await browser.newContext();
       try {
@@ -810,12 +828,72 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         console.log(
           "P2 overlap verified: D1=1, initial increment=0, live=2, flushed D1=2; single WS and baseline",
         );
-        await page.evaluate(() => {
-          const url = new URL(location.href);
-          url.searchParams.delete("realtimePreview");
-          history.replaceState(history.state, "", url);
-          dispatchEvent(new Event("insightflare:url-state-change"));
+        const changeSearch = async (key: string, value: string | null) =>
+          page.evaluate(
+            ({ key, value }) => {
+              const url = new URL(location.href);
+              if (value === null) url.searchParams.delete(key);
+              else url.searchParams.set(key, value);
+              history.replaceState(history.state, "", url);
+              dispatchEvent(new Event("insightflare:url-state-change"));
+            },
+            { key, value },
+          );
+        const countBaselines = () =>
+          requests.filter((x) => x.includes("includeViewsBaseline=1")).length;
+        // Filter changes happen within the mounted route (not a reload).
+        await changeSearch("filter[page.path]", "/preview-next");
+        await expect(total).toHaveCount(0);
+        await expect(card.getByRole("img")).toHaveCount(0);
+        await changeSearch("filter[page.path]", null);
+        await expect(
+          card.getByRole("button", { name: "Reload to try again" }),
+        ).toBeDisabled();
+        await expect(total).toHaveCount(0);
+        expect(countBaselines()).toBe(1);
+        console.log(
+          "P2 filter scope cleared without resurrecting old generation or querying a new baseline",
+        );
+        // Start a separate valid generation with a true page reload.
+        await ctl("clock/set", { nowMs: Date.now() });
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await expect(card).toBeVisible({ timeout: 30_000 });
+        await expect(button).toBeEnabled({ timeout: 20_000 });
+        await ctl("clock/set", { nowMs: Date.now() });
+        const recapture = page.waitForResponse((r) =>
+          r.url().includes("includeViewsBaseline=1"),
+        );
+        await button.click();
+        expect((await recapture).status()).toBe(200);
+        await expect(total).toHaveText("2", { timeout: 10_000 });
+        // Force a real native close, not a synthetic channel state.
+        const closed = await page.evaluate(() => {
+          const sockets =
+            (window as Window & { __e2ePreviewSockets?: WebSocket[] })
+              .__e2ePreviewSockets ?? [];
+          const active = sockets.filter(
+            (socket) => socket.readyState === WebSocket.OPEN,
+          );
+          for (const socket of active) socket.close(1000, "E2E gap");
+          return active.length;
         });
+        expect(closed).toBe(1);
+        await expect(total).toHaveCount(0);
+        await expect(card.getByRole("img")).toHaveCount(0);
+        await expect
+          .poll(() => sockets, { timeout: 15_000 })
+          .toBeGreaterThanOrEqual(3);
+        await expect(total).toHaveCount(0);
+        expect(countBaselines()).toBe(2);
+        console.log(
+          "P2 real socket close/reconnect invalidated the candidate; no implicit baseline repair",
+        );
+        await changeSearch("compare", "previous");
+        await expect(total).toHaveCount(0);
+        await changeSearch("compare", null);
+        await expect(total).toHaveCount(0);
+        expect(countBaselines()).toBe(2);
+        await changeSearch("realtimePreview", null);
         await expect(card).toHaveCount(0);
       } finally {
         await visitor.close();
