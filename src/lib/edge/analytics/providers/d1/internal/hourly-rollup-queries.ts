@@ -9,7 +9,11 @@ import type {
   RealtimeViewsBaseline,
   RealtimeViewsTrendBucket,
 } from "@/lib/realtime/types";
-import { REALTIME_BASELINE_TAIL_MAX_MS } from "@/lib/realtime/types";
+import {
+  REALTIME_BASELINE_TAIL_MAX_MS,
+  REALTIME_DISTINCT_MAX_ID_BYTES,
+  REALTIME_DISTINCT_MAX_IDS,
+} from "@/lib/realtime/types";
 
 import { buildTimeBuckets, timeBucketTimestamp } from "./core-time";
 import type {
@@ -828,9 +832,9 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
     }
 
     for (const siteId of group.siteIds) {
-      const aggregate = overviewFromAccumulator(
-        overviewBySite.get(siteId) ?? createMetricAccumulator(),
-      );
+      const accumulator =
+        overviewBySite.get(siteId) ?? createMetricAccumulator();
+      const aggregate = overviewFromAccumulator(accumulator);
       overview.set(siteId, aggregate);
       const trendRows = trend
         ? trendRowsFromAccumulator(
@@ -897,6 +901,32 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
                 MAX_VIEWS_BASELINE_BYTES
               )
                 viewsBaseline = withTrend;
+            }
+          }
+          // Reuse the exact whole-window sets already needed by overview.
+          // Limit allocations before materializing membership arrays, and never
+          // sacrifice an eligible views/trend candidate to include them.
+          if (
+            accumulator.visitors.size + accumulator.sessionCounts.size <=
+            REALTIME_DISTINCT_MAX_IDS
+          ) {
+            let idBytes = 0;
+            for (const id of accumulator.visitors) idBytes += id.length * 2;
+            for (const id of accumulator.sessionCounts.keys())
+              idBytes += id.length * 2;
+            if (idBytes <= REALTIME_DISTINCT_MAX_ID_BYTES) {
+              const withDistinct: RealtimeViewsBaseline = {
+                ...viewsBaseline,
+                distinct: {
+                  visitorIds: [...accumulator.visitors],
+                  sessionIds: [...accumulator.sessionCounts.keys()],
+                },
+              };
+              if (
+                encoder.encode(JSON.stringify(withDistinct)).byteLength <=
+                MAX_VIEWS_BASELINE_BYTES
+              )
+                viewsBaseline = withDistinct;
             }
           }
         }

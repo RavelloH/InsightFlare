@@ -726,32 +726,6 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           quotedId +
           ";",
       });
-      const member = await apiRequest<{ id: string }>(
-        page,
-        "POST",
-        "/api/private/admin/users",
-        {
-          email: "p2-revoked@example.test",
-          name: "P2 Revoked",
-          password: "isolated-member-password",
-          systemRole: "user",
-          teamName: "P2 Member Team",
-          teamSlug: "p2-member-team",
-          username: "p2-revoked",
-        },
-      );
-      expect(member.status).toBe(200);
-      const memberId = member.payload.data!.id;
-      expect(
-        (
-          await apiRequest(page, "POST", "/api/private/admin/members", {
-            teamId: team.id,
-            userId: memberId,
-            role: "member",
-            siteIds: [id],
-          })
-        ).status,
-      ).toBe(200);
       await signIn(page, "p2-preview", "isolated-preview-password");
       // Capture only real sockets created by the app, without replacing frames
       // or bypassing the native browser handshake.
@@ -773,27 +747,50 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
       const visitor = await browser.newContext();
       try {
         const v = await visitor.newPage();
-        const collect = async (path: string) => {
-          const received = waitForCollectResponse(v, {
+        const collect = async (path: string, target = v) => {
+          const received = waitForCollectResponse(target, {
             kind: "pageview",
             pathname: path,
           });
-          await v.goto(
+          await target.goto(
             context.testSiteURL + path + "?siteId=" + encodeURIComponent(id),
             { waitUntil: "domcontentloaded" },
           );
-          expect((await received).status()).toBe(204);
+          const response = await received;
+          expect(response.status()).toBe(204);
+          return response.request().postDataJSON() as {
+            visitorId: string;
+          };
         };
-        await collect("/preview-initial");
+        const first = await collect("/preview-initial");
         await context.flushSite(page, id);
         const requests: string[] = [];
         let sockets = 0;
+        const pageviews = new Map<
+          string,
+          { visitorId: string; sessionId: string }
+        >();
         page.on("request", (request) => {
           if (/\/api\/private\/(?:overview|trend)\?/.test(request.url()))
             requests.push(request.url());
         });
         page.on("websocket", (ws) => {
-          if (ws.url().includes("/api/private/realtime/ws")) sockets++;
+          if (ws.url().includes("/api/private/realtime/ws")) {
+            sockets++;
+            ws.on("framereceived", ({ payload }) => {
+              try {
+                const message = JSON.parse(String(payload));
+                const data = message.data;
+                if (message.type === "event" && data?.eventKind === "pageview")
+                  pageviews.set(data.pathname, {
+                    visitorId: data.visitorId,
+                    sessionId: data.sessionId,
+                  });
+              } catch {
+                /* Ignore heartbeat frames. */
+              }
+            });
+          }
         });
         await ctl("clock/set", { nowMs: Date.now() });
         await page.goto(
@@ -818,18 +815,32 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         expect(payload.data.views).toBe(1);
         expect(payload.viewsBaseline.persistedTail).toHaveLength(1);
         expect(payload.viewsBaseline.trend.length).toBeGreaterThan(0);
+        expect(payload.viewsBaseline.distinct.visitorIds).toHaveLength(1);
+        expect(payload.viewsBaseline.distinct.sessionIds).toHaveLength(1);
         const total = card.locator(".text-2xl");
         await expect(total).toHaveText("1", { timeout: 10_000 });
+        const distinct = card.locator("[data-realtime-observed-distinct]");
+        await expect(distinct).toContainText("Observed visitors: 1");
+        await expect(distinct).toContainText("Observed sessions: 1");
         await expect(
           card.getByText("Observed increment: +0", { exact: true }),
         ).toBeVisible();
         const countBefore = requests.length;
-        await collect("/preview-next");
+        const second = await collect("/preview-next");
+        expect(second.visitorId).toBe(first.visitorId);
+        await expect
+          .poll(() => pageviews.get("/preview-next")?.sessionId)
+          .toBe(payload.viewsBaseline.distinct.sessionIds[0]);
+        const sessionCount = 1;
         await expect(total).toHaveText("2", { timeout: 10_000 });
         await expect(
           card.getByText("Observed increment: +1", { exact: true }),
         ).toBeVisible();
         await expect(card.getByRole("img")).toBeVisible();
+        await expect(distinct).toContainText("Observed visitors: 1");
+        await expect(distinct).toContainText(
+          "Observed sessions: " + sessionCount,
+        );
         // Real custom event must not contribute another pageview.
         const custom = waitForCollectResponse(v, {
           kind: "custom_event",
@@ -837,22 +848,50 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         });
         await v.locator("#signup").click();
         expect((await custom).status()).toBe(204);
+        const separate = await browser.newContext();
+        let finalSessions: number;
+        try {
+          const third = await collect(
+            "/preview-new-visitor",
+            await separate.newPage(),
+          );
+          expect(third.visitorId).not.toBe(first.visitorId);
+          await expect
+            .poll(() => pageviews.get("/preview-new-visitor")?.sessionId)
+            .toBeTruthy();
+          finalSessions = new Set([
+            ...payload.viewsBaseline.distinct.sessionIds,
+            pageviews.get("/preview-new-visitor")!.sessionId,
+          ]).size;
+          expect(finalSessions).toBe(sessionCount + 1);
+          await expect(total).toHaveText("3", { timeout: 10_000 });
+          await expect(distinct).toContainText("Observed visitors: 2");
+          await expect(distinct).toContainText(
+            "Observed sessions: " + finalSessions,
+          );
+        } finally {
+          await separate.close();
+        }
         await context.flushSite(page, id);
         const oracleStart = requests.length;
         expect(oracleStart).toBe(countBefore);
         const persisted = await context.readSiteOverview(page, id);
-        expect(persisted.views).toBe(2);
+        expect(persisted.views).toBe(3);
+        expect(persisted.visitors).toBe(2);
+        expect(persisted.sessions).toBe(finalSessions);
         const oracleEnd = requests.length;
         // Wait through at least one full local publication tick.
         await v.waitForTimeout(1200);
-        await expect(total).toHaveText("2");
+        await expect(total).toHaveText("3");
         expect(requests.length).toBe(oracleEnd);
         expect(
           requests.filter((x) => x.includes("includeViewsBaseline=1")),
         ).toHaveLength(1);
         expect(sockets).toBe(1);
         console.log(
-          "P2 overlap verified: D1=1, initial increment=0, live=2, flushed D1=2; single WS and baseline",
+          "P2 overlap and distinct verified: views=3, visitors=2, sessions=" +
+            finalSessions +
+            "; single WS and baseline",
         );
         const changeSearch = async (key: string, value: string | null) =>
           page.evaluate(
@@ -891,7 +930,7 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         );
         await button.click();
         expect((await recapture).status()).toBe(200);
-        await expect(total).toHaveText("2", { timeout: 10_000 });
+        await expect(total).toHaveText("3", { timeout: 10_000 });
         // Force a real native close, not a synthetic channel state.
         const closed = await page.evaluate(() => {
           const sockets =
@@ -921,140 +960,232 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         expect(countBaselines()).toBe(2);
         await changeSearch("realtimePreview", null);
         await expect(card).toHaveCount(0);
-        // Independently authenticated native sockets: the owner retains
-        // access, while the member's existing connection must be revoked.
-        const memberContext = await browser.newContext({
-          baseURL: new URL(page.url()).origin,
-        });
-        try {
-          const memberPage = await memberContext.newPage();
-          await signIn(memberPage, "p2-revoked", "isolated-member-password");
-          const observe = async (target: typeof page) =>
-            target.evaluate(async (siteId) => {
-              const endpoint = new URL(
-                "/api/private/realtime/ws",
-                location.origin,
-              );
-              endpoint.protocol =
-                location.protocol === "https:" ? "wss:" : "ws:";
-              endpoint.searchParams.set("siteId", siteId);
-              endpoint.searchParams.set("snapshot", "compact-v1");
-              const socket = new WebSocket(endpoint);
-              const probe = {
-                socket,
-                events: 0,
-                closeCode: null as number | null,
-                revoked: false,
-              };
-              Object.defineProperty(window, "__e2eRevocationProbe", {
-                value: probe,
-                configurable: true,
-              });
-              await new Promise<void>((resolve, reject) => {
-                const timer = setTimeout(
-                  () => reject(Error("Missing realtime snapshot")),
-                  10000,
-                );
-                socket.addEventListener("message", (event) => {
-                  const message = JSON.parse(String(event.data)) as {
-                    type: string;
-                  };
-                  if (message.type === "snapshot") {
-                    clearTimeout(timer);
-                    resolve();
-                  }
-                  if (message.type === "event") probe.events++;
-                  if (message.type === "authorization-revoked") {
-                    probe.revoked = true;
-                    socket.close(4003, "Authorization changed");
-                  }
-                });
-                socket.addEventListener("close", (event) => {
-                  probe.closeCode = event.code;
-                  clearTimeout(timer);
-                  reject(Error("Socket closed before snapshot"));
-                });
-              });
-            }, id);
-          const readProbe = async (target: typeof page) =>
-            target.evaluate(() => {
-              const probe = (
-                window as Window & {
-                  __e2eRevocationProbe?: {
-                    socket: WebSocket;
-                    events: number;
-                    revoked: boolean;
-                    closeCode: number | null;
-                  };
-                }
-              ).__e2eRevocationProbe;
-              if (!probe) throw new Error("Missing revocation probe");
-              return {
-                state: probe.socket.readyState,
-                events: probe.events,
-                revoked: probe.revoked,
-                closeCode: probe.closeCode,
-              };
-            });
-          await observe(page);
-          await observe(memberPage);
-          expect((await readProbe(memberPage)).state).toBe(1);
-          expect(
-            (
-              await apiRequest(page, "PATCH", "/api/private/admin/members", {
-                teamId: team.id,
-                userId: memberId,
-                intent: "remove",
-              })
-            ).status,
-          ).toBe(200);
-          await expect
-            .poll(async () => (await readProbe(memberPage)).closeCode)
-            .toBe(4003);
-          expect((await readProbe(memberPage)).revoked).toBe(true);
-          const ownerBefore = await readProbe(page);
-          const memberBefore = await readProbe(memberPage);
-          expect(ownerBefore.state).toBe(1);
-          await collect("/after-revocation");
-          await expect
-            .poll(async () => (await readProbe(page)).events)
-            .toBeGreaterThan(ownerBefore.events);
-          expect((await readProbe(memberPage)).events).toBe(
-            memberBefore.events,
-          );
-          const reconnect = await memberPage.evaluate(async (siteId) => {
-            const url = new URL("/api/private/realtime/ws", location.origin);
-            url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-            url.searchParams.set("siteId", siteId);
-            return await new Promise<boolean>((resolve, reject) => {
-              const socket = new WebSocket(url);
-              const timer = setTimeout(() => {
-                socket.close();
-                reject(Error("Handshake did not settle"));
-              }, 10000);
-              socket.addEventListener("open", () => {
-                clearTimeout(timer);
-                socket.close();
-                resolve(true);
-              });
-              socket.addEventListener("close", () => {
-                clearTimeout(timer);
-                resolve(false);
-              });
-            });
-          }, id);
-          expect(reconnect).toBe(false);
-          console.log(
-            "P2 member revocation closed the live socket; owner retained live traffic; member reconnect denied",
-          );
-        } finally {
-          await memberContext.close();
-        }
       } finally {
         await visitor.close();
       }
     } finally {
       await ctl("clock/set", { nowMs: previousClock });
+    }
+  });
+}
+
+/** Standalone authorization test: no overview baseline or clock changes. */
+export function registerRealtimeRevocationScenario(context: E2eContext) {
+  test("P2 isolated realtime member revocation", async ({ page, browser }) => {
+    test.setTimeout(120_000);
+    await signIn(page, "admin", context.adminPassword);
+    const created = await apiRequest<{ team: { id: string; slug: string } }>(
+      page,
+      "POST",
+      "/api/private/admin/users",
+      {
+        email: "p2-revoke-owner@example.test",
+        name: "P2 Revoke Owner",
+        password: "isolated-revoke-owner-password",
+        systemRole: "user",
+        teamName: "P2 Revoke Owner Team",
+        teamSlug: "p2-revoke-owner-team",
+        username: "p2-revoke-owner",
+      },
+    );
+    expect(created.status).toBe(200);
+    const team = created.payload.data!.team;
+    const site = await apiRequest<{ id: string }>(
+      page,
+      "POST",
+      "/api/private/admin/sites",
+      {
+        teamId: team.id,
+        name: "P2 Revoke Owner Site",
+        domain: "revoke-owner.example.test",
+        publicEnabled: false,
+      },
+    );
+    expect(site.status).toBe(200);
+    const id = site.payload.data!.id;
+    expect(
+      (
+        await apiRequest(page, "POST", "/api/private/admin/site-config", {
+          siteId: id,
+          config: { domainWhitelist: ["127.0.0.1"] },
+        })
+      ).status,
+    ).toBe(200);
+
+    const member = await apiRequest<{ id: string }>(
+      page,
+      "POST",
+      "/api/private/admin/users",
+      {
+        email: "p2-revoke-member@example.test",
+        name: "P2 Revoked",
+        password: "isolated-member-password",
+        systemRole: "user",
+        teamName: "P2 Member Team",
+        teamSlug: "p2-revoke-member-team",
+        username: "p2-revoke-member",
+      },
+    );
+    expect(member.status).toBe(200);
+    const memberId = member.payload.data!.id;
+    expect(
+      (
+        await apiRequest(page, "POST", "/api/private/admin/members", {
+          teamId: team.id,
+          userId: memberId,
+          role: "member",
+          siteIds: [id],
+        })
+      ).status,
+    ).toBe(200);
+
+    await signIn(page, "p2-revoke-owner", "isolated-revoke-owner-password");
+    const visitor = await browser.newContext();
+    try {
+      const v = await visitor.newPage();
+      const collect = async (path: string) => {
+        const received = waitForCollectResponse(v, {
+          kind: "pageview",
+          pathname: path,
+        });
+        await v.goto(
+          context.testSiteURL + path + "?siteId=" + encodeURIComponent(id),
+          { waitUntil: "domcontentloaded" },
+        );
+        expect((await received).status()).toBe(204);
+      };
+      // Independently authenticated native sockets: the owner retains
+      // access, while the member's existing connection must be revoked.
+      const memberContext = await browser.newContext({
+        baseURL: new URL(page.url()).origin,
+      });
+      try {
+        const memberPage = await memberContext.newPage();
+        await signIn(
+          memberPage,
+          "p2-revoke-member",
+          "isolated-member-password",
+        );
+        const observe = async (target: typeof page) =>
+          target.evaluate(async (siteId) => {
+            const endpoint = new URL(
+              "/api/private/realtime/ws",
+              location.origin,
+            );
+            endpoint.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+            endpoint.searchParams.set("siteId", siteId);
+            endpoint.searchParams.set("snapshot", "compact-v1");
+            const socket = new WebSocket(endpoint);
+            const probe = {
+              socket,
+              events: 0,
+              closeCode: null as number | null,
+              revoked: false,
+            };
+            Object.defineProperty(window, "__e2eRevocationProbe", {
+              value: probe,
+              configurable: true,
+            });
+            await new Promise<void>((resolve, reject) => {
+              const timer = setTimeout(
+                () => reject(Error("Missing realtime snapshot")),
+                10000,
+              );
+              socket.addEventListener("message", (event) => {
+                const message = JSON.parse(String(event.data)) as {
+                  type: string;
+                };
+                if (message.type === "snapshot") {
+                  clearTimeout(timer);
+                  resolve();
+                }
+                if (message.type === "event") probe.events++;
+                if (message.type === "authorization-revoked") {
+                  probe.revoked = true;
+                  socket.close(4003, "Authorization changed");
+                }
+              });
+              socket.addEventListener("close", (event) => {
+                probe.closeCode = event.code;
+                clearTimeout(timer);
+                reject(Error("Socket closed before snapshot"));
+              });
+            });
+          }, id);
+        const readProbe = async (target: typeof page) =>
+          target.evaluate(() => {
+            const probe = (
+              window as Window & {
+                __e2eRevocationProbe?: {
+                  socket: WebSocket;
+                  events: number;
+                  revoked: boolean;
+                  closeCode: number | null;
+                };
+              }
+            ).__e2eRevocationProbe;
+            if (!probe) throw new Error("Missing revocation probe");
+            return {
+              state: probe.socket.readyState,
+              events: probe.events,
+              revoked: probe.revoked,
+              closeCode: probe.closeCode,
+            };
+          });
+        await observe(page);
+        await observe(memberPage);
+        expect((await readProbe(memberPage)).state).toBe(1);
+        expect(
+          (
+            await apiRequest(page, "PATCH", "/api/private/admin/members", {
+              teamId: team.id,
+              userId: memberId,
+              intent: "remove",
+            })
+          ).status,
+        ).toBe(200);
+        await expect
+          .poll(async () => (await readProbe(memberPage)).closeCode)
+          .toBe(4003);
+        expect((await readProbe(memberPage)).revoked).toBe(true);
+        const ownerBefore = await readProbe(page);
+        const memberBefore = await readProbe(memberPage);
+        expect(ownerBefore.state).toBe(1);
+        await collect("/after-revocation");
+        await expect
+          .poll(async () => (await readProbe(page)).events)
+          .toBeGreaterThan(ownerBefore.events);
+        expect((await readProbe(memberPage)).events).toBe(memberBefore.events);
+        const reconnect = await memberPage.evaluate(async (siteId) => {
+          const url = new URL("/api/private/realtime/ws", location.origin);
+          url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+          url.searchParams.set("siteId", siteId);
+          return await new Promise<boolean>((resolve, reject) => {
+            const socket = new WebSocket(url);
+            const timer = setTimeout(() => {
+              socket.close();
+              reject(Error("Handshake did not settle"));
+            }, 10000);
+            socket.addEventListener("open", () => {
+              clearTimeout(timer);
+              socket.close();
+              resolve(true);
+            });
+            socket.addEventListener("close", () => {
+              clearTimeout(timer);
+              resolve(false);
+            });
+          });
+        }, id);
+        expect(reconnect).toBe(false);
+        console.log(
+          "P2 member revocation closed the live socket; owner retained live traffic; member reconnect denied",
+        );
+      } finally {
+        await memberContext.close();
+      }
+    } finally {
+      await visitor.close();
     }
   });
 }

@@ -349,6 +349,26 @@ function OverviewRealtimeDevelopmentPreview({
                   Observed increment: +
                   {numberFormat(locale, preview.result.additionalViews)}
                 </p>
+                {preview.result.distinct ? (
+                  <div
+                    className="grid grid-cols-2 gap-2 tabular-nums"
+                    data-realtime-observed-distinct
+                  >
+                    <p>
+                      Observed visitors:{" "}
+                      {numberFormat(locale, preview.result.distinct.visitors)}
+                    </p>
+                    <p>
+                      Observed sessions:{" "}
+                      {numberFormat(locale, preview.result.distinct.sessions)}
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-muted-foreground">
+                    Observed visitors and sessions unavailable (identity
+                    coverage or budget).
+                  </p>
+                )}
                 {preview.trend && preview.trend.length > 0 ? (
                   <div
                     className="flex h-12 items-end gap-0.5"

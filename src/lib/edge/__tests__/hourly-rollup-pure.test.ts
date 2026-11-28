@@ -330,6 +330,27 @@ describe("queryOverviewAndTrendForSitesFromHourlyRollupsPartial", () => {
     expect(standard.all).toHaveBeenCalledTimes(3);
   });
 
+  it("omits oversized distinct membership independently of views and trend", async () => {
+    const rows = Array.from({ length: 5000 }, (_, i) => ({
+      ...tailRow("ignored-" + i, 2 * baselineHour + 1 + i),
+      visitorId: "visitor-" + i,
+      sessionId: "session-" + i,
+    }));
+    const db = baselineFixture(rows);
+    const result = await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+      { DB: db } as unknown as Env,
+      ["site-1"],
+      baselineWindow,
+      "hour",
+      undefined,
+      { viewsBaselineTailFromMs: baselineTail, includeViewsTrend: true },
+    );
+    expect(result.viewsBaseline?.distinct).toBeUndefined();
+    expect(result.viewsBaseline?.persistedTail).toEqual([]);
+    expect(result.viewsBaseline?.trend).toBeDefined();
+    expect(result.overview.get("site-1")?.visitors).toBe(5001);
+    expect(db.all).toHaveBeenCalledTimes(3);
+  });
   it("captures bounded visit identities from the same suffix read, without another query", async () => {
     const rows = [
       tailRow("a", baselineTail),
@@ -363,6 +384,7 @@ describe("queryOverviewAndTrendForSitesFromHourlyRollupsPartial", () => {
       endExclusiveMs: baselineWindow.endExclusiveMs,
       capturedAtMs: baselineWindow.nowMs,
       historicalViews: 4,
+      distinct: { visitorIds: ["u"], sessionIds: ["s"] },
       persistedTail: [
         ["a", baselineTail],
         ["b", baselineWindow.endExclusiveMs - 1],

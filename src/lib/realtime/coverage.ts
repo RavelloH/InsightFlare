@@ -5,12 +5,17 @@ import type {
   RealtimeViewsBaseline,
   RealtimeViewsTrendBucket,
 } from "@/lib/realtime/types";
-import { REALTIME_BASELINE_TAIL_MAX_MS } from "@/lib/realtime/types";
+import {
+  REALTIME_BASELINE_TAIL_MAX_MS,
+  REALTIME_DISTINCT_MAX_ID_BYTES,
+  REALTIME_DISTINCT_MAX_IDS,
+} from "@/lib/realtime/types";
 
 type ObservedPageview = Pick<
   RealtimeEvent,
   "siteId" | "eventKind" | "eventType" | "visitId" | "startedAt" | "eventAt"
->;
+> &
+  Partial<Pick<RealtimeEvent, "visitorId" | "sessionId">>;
 
 /**
  * An exact union of the supplied observed identities, not a complete live
@@ -101,6 +106,7 @@ export type ObservedViewsResult =
       phase: "observed";
       views: number;
       additionalViews: number;
+      distinct?: { visitors: number; sessions: number };
       endExclusiveMs: number;
     }
   | {
@@ -251,25 +257,26 @@ function createObservedTrend(baseline: RealtimeViewsBaseline) {
 
 /** Each accepted identity contributes exactly one pending timestamp. */
 class FutureVisitTimes {
-  private readonly heap: number[] = [];
+  private readonly heap: Array<readonly [number, string]> = [];
 
-  add(at: number) {
+  add(at: number, id: string) {
     const heap = this.heap;
+    const entry = [at, id] as const;
     let i = heap.length;
-    heap.push(at);
+    heap.push(entry);
     while (i > 0) {
       const parent = (i - 1) >>> 1;
-      if (heap[parent] <= at) break;
+      if (heap[parent][0] <= at) break;
       heap[i] = heap[parent];
       i = parent;
     }
-    heap[i] = at;
+    heap[i] = entry;
   }
 
-  drainBefore(end: number, consume: (at: number) => void) {
+  drainBefore(end: number, consume: (at: number, id: string) => void) {
     const heap = this.heap;
-    while (heap.length && heap[0] < end) {
-      const at = heap[0];
+    while (heap.length && heap[0][0] < end) {
+      const [at, id] = heap[0];
       const last = heap.pop()!;
       if (heap.length) {
         let i = 0;
@@ -277,14 +284,16 @@ class FutureVisitTimes {
           const left = 2 * i + 1;
           const right = left + 1;
           const child =
-            right < heap.length && heap[right] < heap[left] ? right : left;
-          if (heap[child] >= last) break;
+            right < heap.length && heap[right][0] < heap[left][0]
+              ? right
+              : left;
+          if (heap[child][0] >= last[0]) break;
           heap[i] = heap[child];
           i = child;
         }
         heap[i] = last;
       }
-      consume(at);
+      consume(at, id);
     }
   }
 
@@ -315,9 +324,50 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
   let historicalViews = 0;
   let persistedCount = 0;
   let trend: ReturnType<typeof createObservedTrend> = null;
-  const countActive = (at: number) => {
+  // Retain only optional observed identity metadata under a separate budget.
+  // Keep bounded metadata to detect conflicting identity claims on duplicate visits.
+  let pendingDistinct: Map<string, readonly [string, string]> | null =
+    new Map();
+  let pendingDistinctBytes = 0;
+  let distinct: {
+    visitors: Set<string>;
+    sessions: Set<string>;
+    bytes: number;
+  } | null = null;
+  const disableDistinct = () => {
+    pendingDistinct = null;
+    pendingDistinctBytes = 0;
+    distinct = null;
+  };
+  const addDistinctId = (set: Set<string>, id: string) => {
+    if (!distinct || !id || set.has(id)) return;
+    const bytes = id.length * 2;
+    if (
+      distinct.visitors.size + distinct.sessions.size >=
+        REALTIME_DISTINCT_MAX_IDS ||
+      distinct.bytes + pendingDistinctBytes + bytes >
+        REALTIME_DISTINCT_MAX_ID_BYTES
+    ) {
+      disableDistinct();
+      return;
+    }
+    set.add(id);
+    distinct.bytes += bytes;
+  };
+  const countDistinct = (id: string) => {
+    if (!distinct || !pendingDistinct) return;
+    const pair = pendingDistinct.get(id);
+    if (!pair) {
+      disableDistinct();
+      return;
+    }
+    addDistinctId(distinct.visitors, pair[0]);
+    if (distinct) addDistinctId(distinct.sessions, pair[1]);
+  };
+  const countActive = (at: number, id: string) => {
     count++;
     if (trend && !trend.add(at)) trend = null;
+    if (distinct) countDistinct(id);
   };
 
   const invalidate = (
@@ -327,6 +377,7 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     identities.clear();
     future.clear();
     trend = null;
+    disableDistinct();
     idBytes = count = historicalViews = persistedCount = 0;
     result = { phase: "invalid", reason };
   };
@@ -359,8 +410,8 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     }
     identities.set(id, at);
     idBytes += bytes;
-    if (at < endExclusiveMs) countActive(at);
-    else future.add(at);
+    if (at < endExclusiveMs) countActive(at, id);
+    else future.add(at, id);
   };
   const publish = () => {
     if (result.phase !== "observed") return;
@@ -369,11 +420,20 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
       invalidate("fact");
       return;
     }
-    if (result.views !== views || result.endExclusiveMs !== endExclusiveMs) {
+    const counts = distinct
+      ? { visitors: distinct.visitors.size, sessions: distinct.sessions.size }
+      : undefined;
+    if (
+      result.views !== views ||
+      result.endExclusiveMs !== endExclusiveMs ||
+      result.distinct?.visitors !== counts?.visitors ||
+      result.distinct?.sessions !== counts?.sessions
+    ) {
       result = {
         phase: "observed",
         views,
         additionalViews: count - persistedCount,
+        ...(counts ? { distinct: counts } : {}),
         endExclusiveMs,
       };
     }
@@ -406,6 +466,36 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     if (fact.startedAt < fixed.tailFromMs) {
       invalidate("fact");
       return;
+    }
+    if (pendingDistinct && !identities.has(fact.visitId)) {
+      if (
+        typeof fact.visitorId !== "string" ||
+        typeof fact.sessionId !== "string"
+      ) {
+        disableDistinct();
+      } else {
+        const pair = [fact.visitorId.trim(), fact.sessionId.trim()] as const;
+        const bytes = (pair[0].length + pair[1].length) * 2;
+        if (
+          pendingDistinct.size >= REALTIME_DISTINCT_MAX_IDS ||
+          pendingDistinctBytes + bytes + (distinct?.bytes ?? 0) >
+            REALTIME_DISTINCT_MAX_ID_BYTES
+        )
+          disableDistinct();
+        else {
+          pendingDistinct.set(fact.visitId, pair);
+          pendingDistinctBytes += bytes;
+        }
+      }
+    } else if (pendingDistinct?.has(fact.visitId)) {
+      const pair = pendingDistinct.get(fact.visitId)!;
+      if (
+        typeof fact.visitorId !== "string" ||
+        typeof fact.sessionId !== "string" ||
+        fact.visitorId.trim() !== pair[0] ||
+        fact.sessionId.trim() !== pair[1]
+      )
+        disableDistinct();
     }
     remember(fact.visitId, fact.startedAt);
   };
@@ -481,9 +571,64 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
           }
         }
       }
+      // Install the exact baseline membership, then add only observed visits
+      // not present in the persisted tail. Future facts remain pending.
+      const membership = baseline.distinct;
+      if (
+        pendingDistinct &&
+        membership &&
+        Array.isArray(membership.visitorIds) &&
+        Array.isArray(membership.sessionIds) &&
+        membership.visitorIds.length + membership.sessionIds.length <=
+          REALTIME_DISTINCT_MAX_IDS &&
+        membership.visitorIds.length <= historicalViews + persistedCount &&
+        membership.sessionIds.length <= historicalViews + persistedCount
+      ) {
+        distinct = { visitors: new Set(), sessions: new Set(), bytes: 0 };
+        for (const [ids, kind] of [
+          [membership.visitorIds, "visitors"],
+          [membership.sessionIds, "sessions"],
+        ] as const) {
+          for (const id of ids) {
+            if (!distinct) break;
+            if (
+              typeof id !== "string" ||
+              !id ||
+              id.trim() !== id ||
+              distinct[kind].has(id)
+            ) {
+              disableDistinct();
+              break;
+            }
+            addDistinctId(distinct[kind], id);
+          }
+        }
+        if (
+          distinct &&
+          distinct.bytes + pendingDistinctBytes > REALTIME_DISTINCT_MAX_ID_BYTES
+        )
+          disableDistinct();
+        if (distinct && pendingDistinct) {
+          const persistedIds = new Set(
+            baseline.persistedTail.map(([id]) => id),
+          );
+          for (const [id, at] of identities) {
+            if (!distinct) break;
+            if (at < endExclusiveMs && !persistedIds.has(id)) countDistinct(id);
+          }
+        }
+      } else disableDistinct();
       result = {
         phase: "observed",
         views: historicalViews + count,
+        ...(distinct
+          ? {
+              distinct: {
+                visitors: distinct.visitors.size,
+                sessions: distinct.sessions.size,
+              },
+            }
+          : {}),
         additionalViews: count - persistedCount,
         endExclusiveMs,
       };

@@ -13,6 +13,7 @@ import { registerSystemLifecycleScenarios } from "./system-lifecycle";
 import { registerTeamSiteManagementScenarios } from "./team-site-management";
 import {
   registerOverviewPreviewScenario,
+  registerRealtimeRevocationScenario,
   registerTrackingRealtimeScenarios,
 } from "./tracking-realtime";
 import { registerUiGalleryScenarios } from "./ui-gallery";
@@ -37,4 +38,5 @@ test.describe.serial("InsightFlare E2E", () => {
   registerLayerSystemScenarios(context);
   registerUiGalleryScenarios();
   registerOverviewPreviewScenario(context);
+  registerRealtimeRevocationScenario(context);
 });

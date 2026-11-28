@@ -12,6 +12,14 @@ export type RealtimeConnectionState =
 export const REALTIME_AUTHORIZATION_REVOKED = "authorization-revoked";
 export const REALTIME_AUTHORIZATION_REVOKED_CLOSE_CODE = 4003;
 
+// Optional distinct membership shares the existing total baseline byte budget.
+export const REALTIME_DISTINCT_MAX_IDS = 10_000;
+export const REALTIME_DISTINCT_MAX_ID_BYTES = 1024 * 1024;
+export interface RealtimeDistinctBaseline {
+  readonly visitorIds: readonly string[];
+  readonly sessionIds: readonly string[];
+}
+
 export const REALTIME_BASELINE_TAIL_MAX_MS = 32 * 60_000;
 export const REALTIME_BASELINE_SNAPSHOT_MAX_AGE_MS = 30_000;
 export const REALTIME_BASELINE_SNAPSHOT_OVERLAP_MS = 60_000;
@@ -46,6 +54,8 @@ export interface RealtimeViewsBaseline {
     readonly interval: ZonedInterval;
     readonly timeZone: string;
   };
+  /** Exact membership from the same overview accumulator, not a cardinality sketch. */
+  readonly distinct?: RealtimeDistinctBaseline;
   readonly persistedTail: readonly (readonly [
     visitId: string,
     startedAt: number,

@@ -102,6 +102,91 @@ describe("observed overview views union", () => {
     startedAt,
     eventAt: startedAt,
   });
+  it("unions distinct historical and observed identities without counting persisted visits or future events twice", () => {
+    const session = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+    });
+    const fact = (
+      id: string,
+      at: number,
+      visitorId: string,
+      sessionId: string,
+    ) => ({ ...view(id, at), visitorId, sessionId });
+    const overlap = fact("a", 110, "old", "old-session");
+    const repeat = fact("c", 151, " old ", "old-session");
+    const next = fact("d", 152, "new", "new-session");
+    const future = fact("e", 200, "future", "new-session");
+    session.observeBatch([overlap, repeat, next, next, future]);
+    expect(
+      session.installBaseline({
+        ...baseline,
+        distinct: {
+          visitorIds: ["old", "historical"],
+          sessionIds: ["old-session", "historical-session"],
+        },
+      }),
+    ).toBe(true);
+    expect(session.read()).toMatchObject({
+      views: 11,
+      additionalViews: 2,
+      distinct: { visitors: 3, sessions: 3 },
+    });
+    session.advanceEnd(201);
+    expect(session.read()).toMatchObject({
+      views: 12,
+      additionalViews: 3,
+      distinct: { visitors: 4, sessions: 3 },
+    });
+    session.observeBatch([future, fact("f", 199, "old", "other-session")]);
+    expect(session.read()).toMatchObject({
+      views: 13,
+      distinct: { visitors: 4, sessions: 4 },
+    });
+    session.observeBatch([fact("d", 152, "conflict", "new-session")]);
+    expect(session.read()).toMatchObject({ views: 13, phase: "observed" });
+    expect(session.read()).not.toHaveProperty("distinct");
+  });
+  it("fails closed for malformed or over-budget optional identity membership while retaining views", () => {
+    for (const distinct of [
+      { visitorIds: ["duplicate", "duplicate"], sessionIds: [] },
+      { visitorIds: ["x".repeat(600000)], sessionIds: [] },
+      { visitorIds: [" unnormalized "], sessionIds: [] },
+    ]) {
+      const session = createObservedOverviewViews({
+        siteId: "s",
+        fromMs: 0,
+        tailFromMs: 100,
+        endExclusiveMs: 200,
+      });
+      expect(session.installBaseline({ ...baseline, distinct })).toBe(true);
+      expect(session.read()).toMatchObject({ phase: "observed", views: 9 });
+      expect(session.read()).not.toHaveProperty("distinct");
+    }
+    const session = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+    });
+    expect(
+      session.installBaseline({
+        ...baseline,
+        distinct: { visitorIds: [], sessionIds: [] },
+      }),
+    ).toBe(true);
+    session.observeBatch(
+      Array.from({ length: 6000 }, (_, i) => ({
+        ...view("new-" + i, 199),
+        visitorId: "v-" + i,
+        sessionId: "s-" + i,
+      })),
+    );
+    expect(session.read()).toMatchObject({ phase: "observed", views: 6009 });
+    expect(session.read()).not.toHaveProperty("distinct");
+  });
   it("extends the observed trend across real DST day boundaries without requesting a new baseline", () => {
     // New York: spring-forward day has 23 hours; the following day has 24.
     const fromMs = Date.UTC(2026, 2, 7, 5);
