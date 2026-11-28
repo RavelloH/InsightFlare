@@ -854,6 +854,20 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
             await expect(entry).toBeVisible();
           } else {
             await expect(entry).toHaveCount(0);
+            // A valid direct private request must not bypass the compiled
+            // server gate when the product is disabled.
+            const now = Date.now();
+            await ctl("clock/set", { nowMs: now });
+            const direct = await page.request.get(
+              siteQueryPathForWindow(id, "overview", now - 86_400_000, now) +
+                "&includeDetail=1&interval=hour&timeZone=UTC&includeViewsBaseline=1&viewsBaselineTailFromMs=" +
+                (now - 29 * 60_000),
+            );
+            expect(direct.status()).toBe(200);
+            expect(direct.headers()["cache-control"]).toContain("no-store");
+            const ordinary = await direct.json();
+            expect(ordinary.data.views).toBe(1);
+            expect(ordinary.viewsBaseline).toBeUndefined();
             await ctl("clock/set", { nowMs: Date.now() });
             await collect("/preview-production-next");
             await expect(
