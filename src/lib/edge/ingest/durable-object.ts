@@ -91,6 +91,9 @@ import {
 import { readTrafficVisitSnapshot as readTrafficVisitSnapshotFromDatabase } from "./visit-snapshot-reader";
 import {
   getDurableObjectWebSockets,
+  REALTIME_LEASE_HEADER,
+  REALTIME_LEASE_MAX_MS,
+  rememberWebSocketLease,
   WEBSOCKET_ATTACHMENT_VERSION,
   type WebSocketAttachment,
   websocketCloseCode,
@@ -369,8 +372,16 @@ export class IngestDurableObject extends DurableObject {
       return new Response("Expected websocket upgrade", { status: 426 });
     }
 
-    // Worker 层已验证 Session，此处不再需要额外的 token 验证
-    // 如果需要额外的安全层，可以在这里添加站点权限检查
+    // Only the private Worker handshake mints this internal lease.
+    const now = Date.now();
+    const leaseUntilMs = Number(request.headers.get(REALTIME_LEASE_HEADER));
+    if (
+      !Number.isSafeInteger(leaseUntilMs) ||
+      leaseUntilMs <= now ||
+      leaseUntilMs > now + REALTIME_LEASE_MAX_MS + 5_000
+    ) {
+      return new Response("Unauthorized", { status: 401 });
+    }
 
     const pair = new WebSocketPair();
     const client = pair[0];
@@ -379,8 +390,10 @@ export class IngestDurableObject extends DurableObject {
     this.doState.acceptWebSocket(server);
     server.serializeAttachment({
       version: WEBSOCKET_ATTACHMENT_VERSION,
-      connectedAtMs: Date.now(),
+      connectedAtMs: now,
+      leaseUntilMs,
     } satisfies WebSocketAttachment);
+    rememberWebSocketLease(server, leaseUntilMs);
     logger.info("do.websocket.connected");
     if (
       await logger.measure("do.websocket.initial_snapshot", () =>

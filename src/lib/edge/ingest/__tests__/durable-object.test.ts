@@ -9,6 +9,10 @@ import {
   readActiveRealtimeVisitsWithCoverage,
   readRecentRealtimeEvents,
 } from "@/lib/edge/ingest/realtime";
+import {
+  REALTIME_LEASE_HEADER,
+  REALTIME_LEASE_MAX_MS,
+} from "@/lib/edge/ingest/websocket-support";
 import type {
   Env,
   IngestEnvelopePayload,
@@ -843,6 +847,19 @@ describe("IngestDurableObject", () => {
       new Request("https://ingest.internal/ws"),
     );
     expect(badWsUpgrade.status).toBe(426);
+    for (const until of [
+      undefined,
+      String(NOW),
+      String(NOW + REALTIME_LEASE_MAX_MS + 6000),
+      "not-a-number",
+    ]) {
+      const headers = new Headers({ Upgrade: "websocket" });
+      if (until !== undefined) headers.set(REALTIME_LEASE_HEADER, until);
+      const denied = await ctx.object.fetch(
+        new Request("https://ingest.internal/ws", { headers }),
+      );
+      expect(denied.status).toBe(401);
+    }
 
     // WebSocket upgrade requires WebSocketPair to be defined
     const client = new FakeWebSocket();
@@ -862,10 +879,14 @@ describe("IngestDurableObject", () => {
         method: "GET",
         headers: {
           get: (name: string) =>
-            name.toLowerCase() === "upgrade" ? "websocket" : null,
+            name.toLowerCase() === "upgrade"
+              ? "websocket"
+              : name.toLowerCase() === REALTIME_LEASE_HEADER
+                ? String(Date.now() + REALTIME_LEASE_MAX_MS)
+                : null,
         },
       } as unknown as Request);
-      // Token is no longer validated, so this should succeed with 101
+      // The untrusted query token is irrelevant; the Worker-issued lease authorizes the upgrade.
       expect(wsUpgrade.status).toBe(101);
     } finally {
       vi.stubGlobal("Response", RealResponse);
@@ -902,7 +923,11 @@ describe("IngestDurableObject", () => {
         method: "GET",
         headers: {
           get: (name: string) =>
-            name.toLowerCase() === "upgrade" ? "websocket" : null,
+            name.toLowerCase() === "upgrade"
+              ? "websocket"
+              : name.toLowerCase() === REALTIME_LEASE_HEADER
+                ? String(Date.now() + REALTIME_LEASE_MAX_MS)
+                : null,
         },
       } as unknown as Request);
 
@@ -1011,7 +1036,11 @@ describe("IngestDurableObject", () => {
         method: "GET",
         headers: {
           get: (name: string) =>
-            name.toLowerCase() === "upgrade" ? "websocket" : null,
+            name.toLowerCase() === "upgrade"
+              ? "websocket"
+              : name.toLowerCase() === REALTIME_LEASE_HEADER
+                ? String(Date.now() + REALTIME_LEASE_MAX_MS)
+                : null,
         },
       } as unknown as Request);
       expect(response.status).toBe(101);
@@ -2872,7 +2901,11 @@ describe("IngestDurableObject", () => {
         method: "GET",
         headers: {
           get: (name: string) =>
-            name.toLowerCase() === "upgrade" ? "websocket" : null,
+            name.toLowerCase() === "upgrade"
+              ? "websocket"
+              : name.toLowerCase() === REALTIME_LEASE_HEADER
+                ? String(Date.now() + REALTIME_LEASE_MAX_MS)
+                : null,
         },
       }) as unknown as Request;
     const RealResponse = globalThis.Response;
@@ -3037,6 +3070,17 @@ describe("IngestDurableObject", () => {
     });
     expect(staleServer.closed).toBe(true);
 
+    vi.setSystemTime(NOW + REALTIME_LEASE_MAX_MS);
+    await postIngest(
+      ctx.object,
+      envelope({
+        visitId: "after-lease-expiry",
+        timestamp: Date.now(),
+        startedAt: Date.now(),
+      }),
+    );
+    expect(healthyServer.closed).toBe(true);
+    expect(healthyServer.sent).toHaveLength(7);
     ctx.object.webSocketClose(
       healthyServer as unknown as WebSocket,
       1000,
@@ -3663,7 +3707,11 @@ describe("IngestDurableObject", () => {
       method: "GET",
       headers: {
         get: (name: string) =>
-          name.toLowerCase() === "upgrade" ? "websocket" : null,
+          name.toLowerCase() === "upgrade"
+            ? "websocket"
+            : name.toLowerCase() === REALTIME_LEASE_HEADER
+              ? String(Date.now() + REALTIME_LEASE_MAX_MS)
+              : null,
       },
     } as unknown as Request);
     vi.stubGlobal("Response", RealResponse);

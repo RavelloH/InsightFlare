@@ -15,6 +15,10 @@ import {
   canAccessMemberSite,
   parseMemberSiteIdsJson,
 } from "@/lib/edge/auth/member-site-access";
+import {
+  REALTIME_LEASE_HEADER,
+  REALTIME_LEASE_MAX_MS,
+} from "@/lib/edge/ingest/websocket-support";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { Env } from "@/lib/edge/types";
 function base64UrlDecode(input: string): Uint8Array {
@@ -77,7 +81,13 @@ async function verifySessionToken(
     if (!parsed || typeof parsed !== "object") return null;
 
     const { userId, username, exp } = parsed;
-    if (!userId || !username || !exp) return null;
+    if (
+      !userId ||
+      !username ||
+      !Number.isSafeInteger(Number(exp)) ||
+      Number(exp) <= 0
+    )
+      return null;
     if (Math.floor(appNow() / 1000) >= Number(exp)) return null;
 
     return parsed as Record<string, string>;
@@ -132,18 +142,7 @@ async function canSessionReadSite(
   siteId: string,
 ): Promise<boolean> {
   const sites = scan(schema.sites);
-  const matchingSites = filter(sites, eq(sites.columns.id, param(siteId)));
   const client = createD1DatabaseClient(env.DB);
-
-  if (session.systemRole === "admin") {
-    const site = await client.first(
-      compileD1Query(
-        limit(project(matchingSites, { id: matchingSites.columns.id }), 1),
-        { tag: "admin.sites.first" },
-      ),
-    );
-    return Boolean(site?.id);
-  }
 
   const teams = scan(schema.teams);
   const members = scan(schema.team_members);
@@ -162,16 +161,26 @@ async function canSessionReadSite(
     ),
     "left",
   );
-  const matchingPrivateSites = filter(
+  // Require a current account row and role in the same indexed statement.
+  // A still-signed admin token must not survive deletion or demotion.
+  const users = scan(schema.users);
+  const siteAccess = join(
     siteTeamMembers,
-    eq(siteTeamMembers.columns.left_left_id, param(siteId)),
+    users,
+    eq(users.columns.id, param(session.userId)),
+    "inner",
+  );
+  const matchingPrivateSites = filter(
+    siteAccess,
+    eq(siteAccess.columns.left_left_left_id, param(siteId)),
   );
   const privateSiteQuery = limit(
     project(matchingPrivateSites, {
-      id: matchingPrivateSites.columns.left_left_id,
-      ownerUserId: matchingPrivateSites.columns.left_right_owner_user_id,
-      role: matchingPrivateSites.columns.right_role,
-      siteIdsJson: matchingPrivateSites.columns.right_site_ids_json,
+      id: matchingPrivateSites.columns.left_left_left_id,
+      ownerUserId: matchingPrivateSites.columns.left_left_right_owner_user_id,
+      role: matchingPrivateSites.columns.left_right_role,
+      siteIdsJson: matchingPrivateSites.columns.left_right_site_ids_json,
+      systemRole: matchingPrivateSites.columns.right_system_role,
     }),
     1,
   );
@@ -179,7 +188,10 @@ async function canSessionReadSite(
     compileD1Query(privateSiteQuery, { tag: "admin.sites.first" }),
   );
 
-  if (!site?.id) return false;
+  if (!site?.id || (site.systemRole !== "admin" && site.systemRole !== "user"))
+    return false;
+  if (session.systemRole === "admin" && site.systemRole === "admin")
+    return true;
   if (site.ownerUserId === session.userId) return true;
   if (site.role === "owner" || site.role === "admin") return true;
   if (!site.role) return false;
@@ -214,5 +226,14 @@ export async function handleAdminWs(
   const doId = env.INGEST_DO.idFromName(siteId);
   const stub = env.INGEST_DO.get(doId);
   const forwardUrl = "https://ingest.internal/ws" + incomingUrl.search;
-  return stub.fetch(new Request(forwardUrl, request));
+  // The lease is minted only after the current authorization check. Never
+  // forward a caller-supplied value. A token expiry is an upper bound too.
+  const remaining = Number(session.exp) * 1000 - appNow();
+  if (remaining <= 0) return new Response("Unauthorized", { status: 401 });
+  const forwarded = new Request(forwardUrl, request);
+  forwarded.headers.set(
+    REALTIME_LEASE_HEADER,
+    String(Date.now() + Math.min(remaining, REALTIME_LEASE_MAX_MS)),
+  );
+  return stub.fetch(forwarded);
 }

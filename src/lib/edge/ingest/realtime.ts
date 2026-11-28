@@ -21,6 +21,7 @@ import {
 } from "./normalize";
 import type { SqlBinding } from "./sql";
 import type { SqlReader, VisitRow } from "./types";
+import { readWebSocketLease } from "./websocket-support";
 type RealtimeContext = Pick<SqlReader, "sqlAll">;
 export function snapshotQueryParams(url: URL): {
   fromMs: number;
@@ -652,6 +653,10 @@ export async function pushInitialRealtimeSnapshot(
   try {
     const bounded = protocol !== "legacy";
     const now = Date.now();
+    if (readWebSocketLease(socket) <= now) {
+      socket.close(1008, "Authorization expired");
+      return false;
+    }
     const fromMs = Math.max(0, now - RECENT_EVENT_RETENTION_MS);
     const events = readRecentRealtimeEvents(
       context,
@@ -678,7 +683,7 @@ export async function pushInitialRealtimeSnapshot(
       );
     const activeNow = countActiveRealtimeVisitors(visits);
 
-    socket.send(
+    const payload =
       protocol === COMPACT_SNAPSHOT_PROTOCOL
         ? encodeCompactRealtimeSnapshot(
             events,
@@ -700,8 +705,13 @@ export async function pushInitialRealtimeSnapshot(
           : JSON.stringify({
               type: "snapshot",
               data: { activeNow, events, visits },
-            }),
-    );
+            });
+    // Recheck after reading and encoding, immediately before sending.
+    if (readWebSocketLease(socket) <= Date.now()) {
+      socket.close(1008, "Authorization expired");
+      return false;
+    }
+    socket.send(payload);
     return true;
   } catch {
     return false;
@@ -725,6 +735,10 @@ export async function pushRealtimeRecordToSockets(
 
   for (const socket of activeSockets) {
     try {
+      if (readWebSocketLease(socket) <= Date.now()) {
+        socket.close(1008, "Authorization expired");
+        continue;
+      }
       socket.send(payload);
       sent += 1;
     } catch {
