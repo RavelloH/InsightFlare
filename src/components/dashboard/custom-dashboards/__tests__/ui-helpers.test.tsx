@@ -106,11 +106,14 @@ describe("palette", () => {
     expect(distributionColor(2, true)).toBe(OTHER_COLOR);
   });
 
-  it("keeps one source green and spreads several over the gradient", () => {
+  it("keeps sources on distinct greens, then falls back to the gradient", () => {
     expect(sourceColors(0)).toEqual([SINGLE_SERIES_COLOR]);
     expect(sourceColors(1)).toEqual([SINGLE_SERIES_COLOR]);
-    const three = sourceColors(3);
-    expect(three).toHaveLength(3);
-    expect(new Set(three).size).toBe(3);
+    const two = sourceColors(2);
+    expect(two).toEqual(["var(--color-chart-4)", "var(--color-chart-1)"]);
+    expect(two.every((color) => color.includes("--color-chart-"))).toBe(true);
+    const many = sourceColors(7);
+    expect(many).toHaveLength(7);
+    expect(new Set(many).size).toBe(7);
   });
 });
