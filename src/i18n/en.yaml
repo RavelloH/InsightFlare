@@ -3732,6 +3732,7 @@ customDashboards:
     calculated: "Calculated metric"
   other: "Other"
   returnedCategoryShare: "Share of returned category counts; categories may overlap"
+  cohort: "Cohort"
   fullCategoryOther: "Other / unclassified"
   dimensions:
     site: "Site"
@@ -3788,6 +3789,9 @@ customDashboards:
     saving: "Saving..."
     cancel: "Cancel"
     resetLayout: "Restore automatic layout"
+    undo: "Undo"
+    redo: "Redo"
+    addCardTile: "Add a card"
     done: "Done"
   editing: "Editing · {columns}-column layout ({mode})"
   layoutAuto: "automatic"
@@ -3894,6 +3898,10 @@ customDashboards:
     teamHint: "The whole dashboard (cards, filters, names) will be visible to team members, and later changes are shared with them too."
     save: "Save"
   create:
+    templates: "Templates"
+    templateCount: "{count} templates"
+    details: "Details"
+    sourcesRequired: "Choose a source for every placeholder to continue."
     title: "New dashboard"
     subtitle: "Start from a template or from a blank dashboard."
     sources: "Data sources"

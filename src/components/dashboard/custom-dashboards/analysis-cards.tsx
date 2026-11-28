@@ -22,6 +22,7 @@ import {
 import { FILTER_DOCUMENT_VERSION } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+import { cn } from "@/lib/utils";
 
 import {
   scheduleCardRead,
@@ -29,7 +30,8 @@ import {
   useBindingContext,
 } from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
-import { cardTitle, useCategory } from "./category-cards";
+import { cardHeading, useCategory } from "./category-cards";
+import { useCategoryPresentation } from "./category-labels";
 import { definitionLabel } from "./format";
 
 interface CardProps {
@@ -119,28 +121,35 @@ export function FunnelCard({ card, locale, messages }: CardProps) {
       messages={messages}
     >
       {status === "ready" ? (
-        <ol className="flex h-full min-h-0 flex-col gap-1 overflow-hidden px-3 pb-2">
+        <ol className="flex h-full min-h-0 flex-col justify-evenly gap-2 overflow-hidden px-4 pb-3">
           {steps.map((step) => {
             const share = first > 0 ? step.progression.count / first : 0;
             return (
-              <li key={step.stepId} className="min-h-0 flex-1 space-y-0.5">
-                <div className="flex items-baseline justify-between gap-2 text-xs">
-                  <span className="min-w-0 truncate">
-                    {step.index + 1}. {names.get(step.stepId)}
+              <li key={step.stepId} className="min-h-0 space-y-1.5">
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="inline-flex size-5 shrink-0 items-center justify-center bg-muted font-mono text-[11px] text-muted-foreground">
+                    {step.index + 1}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate font-medium">
+                    {names.get(step.stepId)}
                   </span>
                   <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
-                    {numberFormat(locale, step.progression.count)} ·{" "}
-                    {percentFormatWithOneDecimal(
-                      locale,
-                      step.progression.conversionRate,
-                    )}
+                    {numberFormat(locale, step.progression.count)}
                   </span>
                 </div>
-                <div className="h-2 bg-muted/50">
-                  <div
-                    className="h-full bg-primary/70"
-                    style={{ width: `${share * 100}%` }}
-                  />
+                <div className="flex items-center gap-2">
+                  <div className="relative h-3 min-w-0 flex-1 bg-muted">
+                    <div
+                      className="absolute inset-y-0 left-0 bg-primary transition-[width] duration-300 motion-reduce:transition-none"
+                      style={{
+                        width:
+                          share <= 0 ? "0%" : `${Math.max(2, share * 100)}%`,
+                      }}
+                    />
+                  </div>
+                  <span className="w-12 shrink-0 text-right font-mono text-[11px] leading-none text-muted-foreground tabular-nums">
+                    {percentFormatWithOneDecimal(locale, share)}
+                  </span>
                 </div>
               </li>
             );
@@ -194,31 +203,52 @@ export function RetentionCard({ card, locale, messages }: CardProps) {
       messages={messages}
     >
       {status === "ready" ? (
-        <div className="h-full min-h-0 overflow-hidden px-3 pb-2">
-          <table className="w-full table-fixed text-[11px]">
+        <div className="h-full min-h-0 overflow-hidden px-4 pb-3">
+          <table className="w-full table-fixed border-separate border-spacing-0.5 text-[11px]">
+            <thead>
+              <tr className="text-muted-foreground">
+                <th className="w-16 pb-1 text-left font-normal">
+                  {messages.customDashboards.cohort}
+                </th>
+                {Array.from({ length: periods }, (_, index) => (
+                  <th
+                    key={index}
+                    className="pb-1 text-center font-mono font-normal"
+                  >
+                    {granularity === "day" ? `D${index}` : `W${index}`}
+                  </th>
+                ))}
+              </tr>
+            </thead>
             <tbody>
               {cohorts.map((cohort) => (
                 <tr key={cohort.bucket}>
-                  <td className="w-20 truncate py-0.5 pr-1 font-mono text-muted-foreground">
+                  <td className="truncate pr-1 font-mono tabular-nums text-muted-foreground">
                     {numberFormat(locale, cohort.size)}
                   </td>
                   {Array.from({ length: periods }, (_, index) => {
                     const period = cohort.periods[index];
                     // A future period has no data yet: blank, not 0%.
-                    if (!period) return <td key={index} className="p-0.5" />;
+                    if (!period) return <td key={index} />;
+                    const strength = Math.round(
+                      8 + Math.min(1, period.rate) * 72,
+                    );
                     return (
-                      <td key={index} className="p-0.5">
+                      <td key={index}>
                         <div
-                          className="flex h-5 items-center justify-center font-mono tabular-nums"
+                          className={cn(
+                            "flex h-6 items-center justify-center font-mono tabular-nums",
+                            strength > 50 && "text-white dark:text-background",
+                          )}
                           style={{
-                            background: `color-mix(in oklch, var(--color-chart-3) ${Math.round(period.rate * 100)}%, transparent)`,
+                            background: `color-mix(in srgb, var(--color-chart-4) ${strength}%, var(--color-muted))`,
                           }}
                           title={percentFormatWithOneDecimal(
                             locale,
                             period.rate,
                           )}
                         >
-                          {Math.round(period.rate * 100)}
+                          {Math.round(period.rate * 100)}%
                         </div>
                       </td>
                     );
@@ -357,7 +387,14 @@ export function HeatmapCard({ card, locale, messages }: CardProps) {
     query,
     cells.every((cell) => cell.value === 0),
   );
-  const days = new Intl.DateTimeFormat(locale, { weekday: "narrow" });
+  const dayShort = new Intl.DateTimeFormat(locale, {
+    weekday: "short",
+    timeZone: "UTC",
+  });
+  const dayLong = new Intl.DateTimeFormat(locale, {
+    weekday: "long",
+    timeZone: "UTC",
+  });
   return (
     <CardShell
       title={
@@ -372,29 +409,43 @@ export function HeatmapCard({ card, locale, messages }: CardProps) {
     >
       {status === "ready" ? (
         <div
-          className="grid h-full min-h-0 gap-px px-3 pb-3"
-          style={{ gridTemplateColumns: "auto repeat(24, minmax(0, 1fr))" }}
+          className="grid h-full min-h-0 gap-0.5 px-4 pb-3"
+          style={{
+            gridTemplateColumns: "auto repeat(24, minmax(0, 1fr))",
+            gridTemplateRows: "repeat(7, minmax(0, 1fr)) auto",
+          }}
         >
-          {Array.from({ length: 7 }, (_, day) => (
-            <div key={day} className="contents">
-              <span className="pr-1 text-[10px] leading-none text-muted-foreground">
-                {/* 2024-01-01 is a Monday. */}
-                {days.format(new Date(Date.UTC(2024, 0, 1 + day)))}
-              </span>
-              {cells
-                .filter((cell) => cell.day === day)
-                .map((cell) => (
-                  <div
-                    key={cell.hour}
-                    title={`${cell.hour}:00 · ${numberFormat(locale, cell.value)}`}
-                    style={{
-                      // One hue, intensity by opacity: mixing hues drifts colours.
-                      background: "var(--color-chart-3)",
-                      opacity: 0.06 + 0.94 * (cell.value / max),
-                    }}
-                  />
-                ))}
-            </div>
+          {Array.from({ length: 7 }, (_, day) => {
+            // 2024-01-01 is a Monday.
+            const date = new Date(Date.UTC(2024, 0, 1 + day));
+            return (
+              <div key={day} className="contents">
+                <span className="flex items-center pr-1.5 text-[10px] leading-none text-muted-foreground">
+                  {dayShort.format(date)}
+                </span>
+                {cells
+                  .filter((cell) => cell.day === day)
+                  .map((cell) => (
+                    <div
+                      key={cell.hour}
+                      title={`${dayLong.format(date)} ${String(cell.hour).padStart(2, "0")}:00 · ${numberFormat(locale, cell.value)}`}
+                      className="min-h-0"
+                      style={{
+                        background: `color-mix(in srgb, var(--color-chart-4) ${Math.round(6 + 74 * (cell.value / max))}%, var(--color-muted))`,
+                      }}
+                    />
+                  ))}
+              </div>
+            );
+          })}
+          <span />
+          {Array.from({ length: 24 }, (_, hour) => (
+            <span
+              key={hour}
+              className="pt-1 text-center font-mono text-[10px] leading-none text-muted-foreground"
+            >
+              {hour % 6 === 0 ? hour : ""}
+            </span>
           ))}
         </div>
       ) : null}
@@ -404,13 +455,16 @@ export function HeatmapCard({ card, locale, messages }: CardProps) {
 
 export function RadarCard({ card, locale, messages }: CardProps) {
   const { definitionId, dimension, series, status } = useCategory(card, "axes");
+  const present = useCategoryPresentation(dimension, locale, messages);
   const data = (series?.items ?? []).slice(0, 6).map((item) => ({
-    label: item.label || "—",
+    label: present(item.label).label,
     value: item.value,
   }));
+  const heading = cardHeading(card, messages, definitionId, dimension);
   return (
     <CardShell
-      title={cardTitle(card, messages, definitionId, dimension)}
+      title={heading.title}
+      meta={heading.metric}
       status={data.length < 3 && status === "ready" ? "empty" : status}
       messages={messages}
     >
@@ -419,16 +473,20 @@ export function RadarCard({ card, locale, messages }: CardProps) {
           config={{
             value: { label: definitionId, color: "var(--color-chart-3)" },
           }}
-          className="aspect-auto h-full min-h-0 w-full pb-2"
+          className="aspect-auto h-full min-h-0 w-full px-2 pb-3"
         >
-          <RadarChart data={data} outerRadius="70%">
-            <PolarGrid />
-            <PolarAngleAxis dataKey="label" fontSize={10} />
+          <RadarChart data={data} outerRadius="68%">
+            <PolarGrid stroke="var(--color-border)" />
+            <PolarAngleAxis
+              dataKey="label"
+              tick={{ fontSize: 10, fill: "var(--color-muted-foreground)" }}
+            />
             <Radar
               dataKey="value"
-              stroke="var(--color-chart-3)"
-              fill="var(--color-chart-3)"
-              fillOpacity={0.25}
+              stroke="var(--color-chart-1)"
+              strokeWidth={1.5}
+              fill="var(--color-chart-1)"
+              fillOpacity={0.2}
               isAnimationActive={false}
             />
           </RadarChart>

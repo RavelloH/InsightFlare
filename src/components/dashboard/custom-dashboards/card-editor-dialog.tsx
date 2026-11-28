@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { Button } from "@insightflare/ui/button";
 import { Checkbox } from "@insightflare/ui/checkbox";
 import { Input } from "@insightflare/ui/input";
@@ -24,6 +24,7 @@ import {
 import { RiAddLine, RiDeleteBinLine, RiLayoutGridLine } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
+import { FilterDslInput } from "@/components/dashboard/filters/filter-dsl-highlight";
 import { rangeLabel } from "@/components/dashboard/shell/dashboard-header-controls/range";
 import { useDashboardQuery } from "@/components/dashboard/shell/dashboard-query-provider";
 import {
@@ -78,8 +79,10 @@ import {
 } from "./calculation-editor";
 import { siteGoalsQueryOptions } from "./card-data";
 import { CardRenderer } from "./card-renderer";
+import { CardChromeProvider } from "./card-shell";
 import { metricListSlots } from "./metric-list-card";
 import type { SourceCatalog } from "./source-catalog";
+import { headerIcon, VISUALIZATION_ICONS } from "./visualization-icons";
 
 /** Every visualization the dashboard renders can be created and edited. */
 export const EDITABLE_VISUALIZATIONS: readonly VisualizationType[] = [
@@ -396,7 +399,7 @@ function missingReferences(draft: CardDraft): boolean {
   });
 }
 
-const PREVIEW_CELL = 132;
+const PREVIEW_CELL = 184;
 const PREVIEW_GAP = 12;
 
 function OptionSelect({
@@ -718,15 +721,24 @@ function BindingEditor({
             />
             <div className="space-y-1.5">
               <Label>{editor.filterDsl}</Label>
-              <Input
-                className="font-mono"
-                value={binding.filterDsl}
-                placeholder={editor.filterDslPlaceholder}
-                aria-invalid={invalidFilter}
-                onChange={(event) =>
-                  onChange({ filterDsl: event.target.value })
-                }
-              />
+              <div
+                className={cn(
+                  "min-w-0 overflow-x-auto border border-input",
+                  invalidFilter && "border-destructive",
+                )}
+              >
+                <FilterDslInput
+                  className="h-8 min-w-full border-0 bg-transparent px-4 shadow-none focus-visible:ring-0 dark:bg-transparent"
+                  value={binding.filterDsl}
+                  placeholder={editor.filterDslPlaceholder}
+                  aria-label={editor.filterDsl}
+                  aria-invalid={invalidFilter}
+                  spellCheck={false}
+                  onChange={(event) =>
+                    onChange({ filterDsl: event.target.value })
+                  }
+                />
+              </div>
               {invalidFilter ? (
                 <p className="text-xs text-destructive">
                   {editor.filterInvalid}
@@ -789,6 +801,7 @@ export function CardEditorDialog({
     ) &&
     !missingReferences(draft);
   const span = CARD_SIZE_SPANS[draft.size];
+  const sizeLabelId = useId();
   const update = (patch: Partial<CardDraft>) =>
     setDraft((current) => ({ ...current, ...patch }));
   const updateBinding = (id: string, patch: Partial<BindingDraft>) =>
@@ -893,22 +906,37 @@ export function CardEditorDialog({
               <section className="space-y-2">
                 <Label>{editor.type}</Label>
                 <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-                  {EDITABLE_VISUALIZATIONS.map((type) => (
-                    <button
-                      key={type}
-                      type="button"
-                      onClick={() => setType(type)}
-                      aria-pressed={draft.type === type}
-                      className={cn(
-                        "border px-2 py-2 text-xs transition-colors",
-                        draft.type === type
-                          ? "border-primary bg-primary/5 text-foreground"
-                          : "border-border text-muted-foreground hover:bg-muted/40",
-                      )}
-                    >
-                      {(copy.visualizations as Record<string, string>)[type]}
-                    </button>
-                  ))}
+                  {EDITABLE_VISUALIZATIONS.map((type) => {
+                    const Icon = VISUALIZATION_ICONS[type];
+                    return (
+                      <button
+                        key={type}
+                        type="button"
+                        onClick={() => setType(type)}
+                        aria-pressed={draft.type === type}
+                        className={cn(
+                          "flex min-h-16 flex-col items-center justify-center gap-1.5 border px-2 py-2 text-xs transition-colors focus-visible:outline-1 focus-visible:outline-ring",
+                          draft.type === type
+                            ? "border-primary bg-primary/5 text-foreground"
+                            : "border-border text-muted-foreground hover:bg-muted/40 hover:text-foreground",
+                        )}
+                      >
+                        <Icon
+                          className={cn(
+                            "size-5",
+                            draft.type === type && "text-primary",
+                          )}
+                        />
+                        <span className="text-center leading-tight">
+                          {
+                            (copy.visualizations as Record<string, string>)[
+                              type
+                            ]
+                          }
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </section>
 
@@ -1084,21 +1112,62 @@ export function CardEditorDialog({
                     onChange={(style) => update({ style })}
                   />
                 ) : null}
-                <OptionSelect
-                  label={editor.size}
-                  value={draft.size}
-                  options={visualization.sizes.map((item) => ({
-                    value: item,
-                    label: (copy.sizes as Record<string, string>)[item] ?? item,
-                  }))}
-                  onChange={(next) => update({ size: next as CardSize })}
-                />
+              </section>
+              <section className="space-y-1.5">
+                <Label id={sizeLabelId}>{editor.size}</Label>
+                <div
+                  role="radiogroup"
+                  aria-labelledby={sizeLabelId}
+                  className="flex flex-wrap gap-2"
+                >
+                  {visualization.sizes.map((item) => {
+                    const shape = CARD_SIZE_SPANS[item];
+                    const selected = draft.size === item;
+                    return (
+                      <button
+                        key={item}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => update({ size: item })}
+                        className={cn(
+                          "flex items-center gap-2 border px-2.5 py-2 text-xs transition-colors focus-visible:outline-1 focus-visible:outline-ring",
+                          selected
+                            ? "border-primary bg-primary/5 text-foreground"
+                            : "border-border text-muted-foreground hover:bg-muted/40 hover:text-foreground",
+                        )}
+                      >
+                        <span
+                          aria-hidden
+                          className="grid gap-0.5"
+                          style={{
+                            gridTemplateColumns: "repeat(2, 0.5rem)",
+                            gridTemplateRows: "repeat(2, 0.5rem)",
+                          }}
+                        >
+                          <span
+                            className={cn(
+                              selected
+                                ? "bg-primary"
+                                : "bg-muted-foreground/50",
+                            )}
+                            style={{
+                              gridColumn: `span ${shape.columns}`,
+                              gridRow: `span ${shape.rows}`,
+                            }}
+                          />
+                        </span>
+                        {(copy.sizes as Record<string, string>)[item] ?? item}
+                      </button>
+                    );
+                  })}
+                </div>
               </section>
             </div>
 
             <div className="space-y-2 lg:sticky lg:top-0 lg:self-start">
               <Label>{editor.preview}</Label>
-              <div className="flex min-h-64 items-center justify-center overflow-auto border border-dashed border-border bg-muted/20 p-4">
+              <div className="flex min-h-64 items-center justify-center overflow-auto border border-border bg-muted/30 p-4 [background-image:radial-gradient(var(--color-border)_1px,transparent_1px)] [background-size:12px_12px]">
                 <div
                   style={{
                     width:
@@ -1108,15 +1177,19 @@ export function CardEditorDialog({
                       span.rows * PREVIEW_CELL + (span.rows - 1) * PREVIEW_GAP,
                   }}
                 >
-                  <CardRenderer
-                    key={`${built.visualization.type}:${draft.definitionId}`}
-                    card={built}
-                    size={draft.size}
-                    locale={locale}
-                    messages={messages}
-                    showComparison
-                    catalog={catalog}
-                  />
+                  <CardChromeProvider
+                    value={{ icon: headerIcon(built.visualization.type) }}
+                  >
+                    <CardRenderer
+                      key={`${built.visualization.type}:${draft.definitionId}`}
+                      card={built}
+                      size={draft.size}
+                      locale={locale}
+                      messages={messages}
+                      showComparison
+                      catalog={catalog}
+                    />
+                  </CardChromeProvider>
                 </div>
               </div>
               {!complete ? (

@@ -3620,6 +3620,7 @@ customDashboards:
     calculated: "計算指標"
   other: "その他"
   returnedCategoryShare: "取得したカテゴリ件数の割合（重複する場合があります）"
+  cohort: "コホート"
   fullCategoryOther: "その他 / 未分類"
   dimensions:
     site: "サイト"
@@ -3676,6 +3677,9 @@ customDashboards:
     saving: "保存中..."
     cancel: "キャンセル"
     resetLayout: "自動レイアウトに戻す"
+    undo: "元に戻す"
+    redo: "やり直す"
+    addCardTile: "カードを追加"
     done: "完了"
   editing: "編集中 · {columns} 列レイアウト（{mode}）"
   layoutAuto: "自動"
@@ -3782,6 +3786,10 @@ customDashboards:
     teamHint: "ダッシュボードのすべての設定（カード、フィルター、名前）がチームメンバーに表示され、以降の変更も共有されます。"
     save: "保存"
   create:
+    templates: "テンプレート"
+    templateCount: "{count} 件のテンプレート"
+    details: "詳細"
+    sourcesRequired: "すべてのデータソースを選択すると作成できます。"
     title: "新しいダッシュボード"
     subtitle: "テンプレートまたは空白のダッシュボードから始めます。"
     sources: "データソース"

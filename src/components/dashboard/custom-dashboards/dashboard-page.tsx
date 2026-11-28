@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -42,14 +49,16 @@ import { Spinner } from "@insightflare/ui/spinner";
 import {
   RiAddLine,
   RiArrowGoBackLine,
+  RiArrowGoForwardLine,
   RiCalendarCheckLine,
   RiCheckLine,
   RiCloseLine,
   RiDeleteBinLine,
-  RiDraggable,
   RiEditLine,
   RiFileCopyLine,
   RiFullscreenLine,
+  RiLayoutGridLine,
+  RiLayoutMasonryLine,
   RiMoreLine,
   RiSettings3Line,
 } from "@remixicon/react";
@@ -96,6 +105,10 @@ import {
   updateCard,
 } from "@/lib/custom-dashboards/editor/draft";
 import {
+  draftHistoryReducer,
+  emptyDraftHistory,
+} from "@/lib/custom-dashboards/editor/history";
+import {
   effectiveLayoutItems,
   isAutomaticLayout,
 } from "@/lib/custom-dashboards/layout/solver";
@@ -123,6 +136,7 @@ import { cn } from "@/lib/utils";
 import { scheduleCardRead, siteGoalsQueryOptions } from "./card-data";
 import { CardEditorDialog } from "./card-editor-dialog";
 import { CardRenderer } from "./card-renderer";
+import { CardChromeProvider } from "./card-shell";
 import { DashboardGrid } from "./dashboard-grid";
 import { DashboardReadTransportProvider } from "./read-transport";
 import {
@@ -134,6 +148,7 @@ import {
   type SourceCatalog,
   useSourceCatalog,
 } from "./source-catalog";
+import { headerIcon } from "./visualization-icons";
 
 export interface DashboardPageLinks {
   /** Where to go after deleting (workspace or team home). */
@@ -195,17 +210,21 @@ function EditableCard({
   );
   const index = order.indexOf(card.id);
   const [over, setOver] = useState(false);
+  const [lifted, setLifted] = useState(false);
   return (
     <div
       className={cn(
-        "group/card relative h-full outline-offset-2",
-        over && "outline-2 outline-dashed outline-primary",
+        "group/card relative h-full cursor-grab outline-offset-2 transition-opacity active:cursor-grabbing",
+        over && "outline-2 outline-primary",
+        lifted && "opacity-40",
       )}
       draggable
       onDragStart={(event) => {
         event.dataTransfer.effectAllowed = "move";
+        setLifted(true);
         onDragStart();
       }}
+      onDragEnd={() => setLifted(false)}
       onDragOver={(event) => {
         event.preventDefault();
         setOver(true);
@@ -217,91 +236,100 @@ function EditableCard({
         onDrop();
       }}
     >
-      {/* Arranging never reloads data: the card body is inert while editing. */}
-      <div className="pointer-events-none h-full select-none">{children}</div>
-      <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5 bg-background/90 shadow-xs">
-        <span
-          className="flex size-6 cursor-grab items-center justify-center text-muted-foreground"
-          aria-hidden
-        >
-          <RiDraggable className="size-3.5" />
-        </span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label={copy.cardActions.edit}
-          onClick={onEdit}
-        >
-          <RiEditLine />
-        </Button>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label={copy.actions.more}
-            >
-              <RiMoreLine />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>
-                {copy.cardActions.size}
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                {VISUALIZATIONS[card.visualization.type].sizes.map((item) => (
+      <CardChromeProvider
+        value={{
+          icon: headerIcon(card.visualization.type),
+          actions: (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={copy.cardActions.edit}
+                onClick={onEdit}
+              >
+                <RiEditLine />
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={copy.actions.more}
+                  >
+                    <RiMoreLine />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger>
+                      {copy.cardActions.size}
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent>
+                      {VISUALIZATIONS[card.visualization.type].sizes.map(
+                        (item) => (
+                          <DropdownMenuItem
+                            key={item}
+                            onSelect={() =>
+                              onChange(
+                                setCardSize(config, card.id, item, columns),
+                              )
+                            }
+                          >
+                            {item === size ? (
+                              <RiCheckLine />
+                            ) : (
+                              <span className="size-4" />
+                            )}
+                            {(copy.sizes as Record<string, string>)[item]}
+                          </DropdownMenuItem>
+                        ),
+                      )}
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
                   <DropdownMenuItem
-                    key={item}
+                    disabled={index <= 0}
                     onSelect={() =>
-                      onChange(setCardSize(config, card.id, item, columns))
+                      onChange(moveCard(config, card.id, index - 1, columns))
                     }
                   >
-                    {item === size ? (
-                      <RiCheckLine />
-                    ) : (
-                      <span className="size-4" />
-                    )}
-                    {(copy.sizes as Record<string, string>)[item]}
+                    {copy.cardActions.moveEarlier}
                   </DropdownMenuItem>
-                ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            <DropdownMenuItem
-              disabled={index <= 0}
-              onSelect={() =>
-                onChange(moveCard(config, card.id, index - 1, columns))
-              }
-            >
-              {copy.cardActions.moveEarlier}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={index < 0 || index >= order.length - 1}
-              onSelect={() =>
-                onChange(moveCard(config, card.id, index + 1, columns))
-              }
-            >
-              {copy.cardActions.moveLater}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() => onChange(duplicateCard(config, card.id))}
-            >
-              <RiFileCopyLine />
-              {copy.cardActions.duplicate}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              variant="destructive"
-              onSelect={() => onChange(removeCard(config, card.id))}
-            >
-              <RiDeleteBinLine />
-              {copy.cardActions.remove}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
+                  <DropdownMenuItem
+                    disabled={index < 0 || index >= order.length - 1}
+                    onSelect={() =>
+                      onChange(moveCard(config, card.id, index + 1, columns))
+                    }
+                  >
+                    {copy.cardActions.moveLater}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => onChange(duplicateCard(config, card.id))}
+                  >
+                    <RiFileCopyLine />
+                    {copy.cardActions.duplicate}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onSelect={() => onChange(removeCard(config, card.id))}
+                  >
+                    <RiDeleteBinLine />
+                    {copy.cardActions.remove}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          ),
+        }}
+      >
+        {/* Arranging never reloads data: the card body is inert while editing;
+            the header actions stay interactive. */}
+        <div className="h-full select-none [&_[data-slot=card]>div]:pointer-events-none">
+          {children}
+        </div>
+      </CardChromeProvider>
     </div>
   );
 }
@@ -391,11 +419,30 @@ function DashboardBody({
   const router = useRouter();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
-  const [draft, setDraft] = useState<DashboardConfig | null>(() =>
+  const [history, dispatchHistory] = useReducer(
+    draftHistoryReducer<DashboardConfig>,
     dashboard.canEdit && searchParams.get("edit") === "1"
       ? dashboard.config
       : null,
+    emptyDraftHistory<DashboardConfig>,
   );
+  const draft = history.present;
+  const setDraft = useCallback(
+    (
+      next:
+        | DashboardConfig
+        | null
+        | ((current: DashboardConfig | null) => DashboardConfig | null),
+    ) =>
+      dispatchHistory(
+        typeof next === "function"
+          ? { type: "update", update: next }
+          : { type: "set", next },
+      ),
+    [],
+  );
+  const undo = useCallback(() => dispatchHistory({ type: "undo" }), []);
+  const redo = useCallback(() => dispatchHistory({ type: "redo" }), []);
   const [columns, setColumns] =
     useState<LayoutColumnCount>(BASE_LAYOUT_COLUMNS);
   const [editorTarget, setEditorTarget] = useState<{
@@ -728,6 +775,26 @@ function DashboardBody({
       </DropdownMenu>
     </>
   );
+  useEffect(() => {
+    if (!editing || editorTarget) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable='true']"))
+        return;
+      const key = event.key.toLowerCase();
+      if (key === "z" && !event.shiftKey) {
+        event.preventDefault();
+        undo();
+      } else if ((key === "z" && event.shiftKey) || key === "y") {
+        event.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editing, editorTarget, redo, undo]);
+
   const editActions = (
     <>
       <Button
@@ -783,30 +850,59 @@ function DashboardBody({
         actions={editing ? editActions : viewActions}
       />
       {editing ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
-          <span>
-            {formatI18nTemplate(copy.editing, {
-              columns,
-              mode: automatic ? copy.layoutAuto : copy.layoutCustom,
-            })}
-            {" · "}
-            {copy.editingHint}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border border-border bg-muted/40 py-1.5 pr-1.5 pl-3 text-xs text-muted-foreground">
+          <RiLayoutGridLine className="size-4 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1">
+            <span className="text-foreground">
+              {formatI18nTemplate(copy.editing, {
+                columns,
+                mode: automatic ? copy.layoutAuto : copy.layoutCustom,
+              })}
+            </span>
+            <span className="hidden md:inline">
+              {" · "}
+              {copy.editingHint}
+            </span>
           </span>
-          {!automatic ? (
+          <div className="flex items-center gap-1">
+            {!automatic ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() =>
+                  setDraft((current) =>
+                    current ? resetLayoutOverride(current, columns) : current,
+                  )
+                }
+              >
+                <RiLayoutMasonryLine data-icon="inline-start" />
+                {copy.actions.resetLayout}
+              </Button>
+            ) : null}
             <Button
               type="button"
               variant="ghost"
-              size="xs"
-              onClick={() =>
-                setDraft((current) =>
-                  current ? resetLayoutOverride(current, columns) : current,
-                )
-              }
+              size="icon-xs"
+              disabled={history.past.length === 0}
+              aria-label={copy.actions.undo}
+              title={`${copy.actions.undo} (Ctrl+Z)`}
+              onClick={undo}
             >
-              <RiArrowGoBackLine data-icon="inline-start" />
-              {copy.actions.resetLayout}
+              <RiArrowGoBackLine />
             </Button>
-          ) : null}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              disabled={history.future.length === 0}
+              aria-label={copy.actions.redo}
+              title={`${copy.actions.redo} (Ctrl+Shift+Z)`}
+              onClick={redo}
+            >
+              <RiArrowGoForwardLine />
+            </Button>
+          </div>
         </div>
       ) : null}
       {config.cards.length === 0 ? (
@@ -838,19 +934,27 @@ function DashboardBody({
               );
               if (!draft) {
                 return (
-                  <div className="group/card relative h-full">
-                    {body}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      className="absolute top-1 right-1 opacity-0 transition-opacity group-hover/card:opacity-100 focus-visible:opacity-100"
-                      aria-label={copy.card.expand}
-                      title={copy.card.expand}
-                      onClick={() => setExpanded(card)}
+                  <div className="group/card h-full">
+                    <CardChromeProvider
+                      value={{
+                        icon: headerIcon(card.visualization.type),
+                        actions: (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            className="opacity-0 transition-opacity group-hover/card:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+                            aria-label={copy.card.expand}
+                            title={copy.card.expand}
+                            onClick={() => setExpanded(card)}
+                          >
+                            <RiFullscreenLine />
+                          </Button>
+                        ),
+                      }}
                     >
-                      <RiFullscreenLine />
-                    </Button>
+                      {body}
+                    </CardChromeProvider>
                   </div>
                 );
               }
@@ -888,6 +992,17 @@ function DashboardBody({
           />
         </DashboardReadTransportProvider>
       )}
+
+      {editing ? (
+        <button
+          type="button"
+          onClick={() => setEditorTarget({})}
+          className="flex h-20 w-full items-center justify-center gap-2 border border-dashed border-border text-sm text-muted-foreground transition-colors hover:border-primary/60 hover:bg-primary/5 hover:text-foreground focus-visible:outline-1 focus-visible:outline-ring"
+        >
+          <RiAddLine className="size-4" aria-hidden />
+          {copy.actions.addCardTile}
+        </button>
+      ) : null}
 
       {editorTarget ? (
         <CardEditorDialog

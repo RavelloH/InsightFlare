@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { DonutChart } from "@insightflare/product-ui/charts";
 import { useQuery } from "@tanstack/react-query";
 
@@ -30,9 +30,11 @@ import {
   useBindingContext,
 } from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
+import { CategoryLabel, useCategoryPresentation } from "./category-labels";
 import { useCategoryFilterAction } from "./filter-action";
 import { definitionLabel } from "./format";
 import { SERIES_COLORS } from "./time-series-card";
+import { useFitCount } from "./use-fit-count";
 
 /**
  * A category that can filter the dashboard renders as a button; one that
@@ -180,6 +182,26 @@ export function cardTitle(
   dimension: unknown,
 ): string {
   if (card.title) return card.title;
+  const { title, metric } = cardHeading(
+    card,
+    messages,
+    definitionId,
+    dimension,
+  );
+  return metric && title !== metric ? `${title} · ${metric}` : title;
+}
+
+/**
+ * Auto-generated heading split like the analysis cards: the dimension is the
+ * title and the measure sits at the end of the header. A custom title keeps
+ * the measure as secondary text.
+ */
+export function cardHeading(
+  card: DashboardCard,
+  messages: AppMessages,
+  definitionId: string,
+  dimension: unknown,
+): { title: string; metric: string } {
   const copy = messages.customDashboards;
   const metric = definitionLabel(
     copy.definitions as Record<string, string>,
@@ -189,8 +211,11 @@ export function cardTitle(
     typeof dimension === "string"
       ? ((copy.dimensions as Record<string, string>)[dimension] ?? dimension)
       : "";
-  return dimensionLabel ? `${dimensionLabel} · ${metric}` : metric;
+  return { title: card.title || dimensionLabel || metric, metric };
 }
+
+/** Matches the analysis table row height. */
+const RANKING_ROW_HEIGHT = 32;
 
 export function RankingCard({
   card,
@@ -207,40 +232,57 @@ export function RankingCard({
     card,
     "items",
   );
-  const rows = series?.items.slice(0, RANKING_ROWS[size]) ?? [];
+  const [listRef, fit] = useFitCount<HTMLOListElement>(
+    RANKING_ROW_HEIGHT,
+    RANKING_ROWS[size],
+  );
+  const rows = series?.items.slice(0, fit) ?? [];
   const max = Math.max(1, ...rows.map((row) => row.value));
   const filterBy = useCategoryFilterAction(dimension);
+  const present = useCategoryPresentation(dimension, locale, messages);
+  const heading = cardHeading(card, messages, definitionId, dimension);
   return (
     <CardShell
-      title={cardTitle(card, messages, definitionId, dimension)}
+      title={heading.title}
+      meta={heading.metric}
       status={status}
       messages={messages}
     >
-      {status === "ready" ? (
-        <ol className="flex h-full min-h-0 flex-col gap-px px-2 pb-2">
-          {rows.map((row) => (
-            <li key={row.key} className="flex min-h-0 flex-1">
-              <CategoryButton
-                onSelect={filterBy && row.key ? () => filterBy(row.key) : null}
-                label={row.label}
-                className="relative flex w-full items-center justify-between gap-2 px-1.5 text-xs"
-              >
-                <span
-                  aria-hidden
-                  className="absolute inset-y-0.5 left-0 bg-primary/10"
-                  style={{ width: `${(row.value / max) * 100}%` }}
-                />
-                <span className="relative min-w-0 truncate">
-                  {row.label || "—"}
-                </span>
-                <span className="relative shrink-0 font-mono tabular-nums text-muted-foreground">
-                  {numberFormat(locale, row.value)}
-                </span>
-              </CategoryButton>
-            </li>
-          ))}
-        </ol>
-      ) : null}
+      <ol ref={listRef} className="h-full min-h-0 overflow-hidden px-2 pb-2">
+        {status === "ready"
+          ? rows.map((row) => {
+              const presentation = present(row.label);
+              return (
+                <li
+                  key={row.key}
+                  style={{ height: RANKING_ROW_HEIGHT }}
+                  className="border-b border-border/60 last:border-0"
+                >
+                  <CategoryButton
+                    onSelect={
+                      filterBy && row.key ? () => filterBy(row.key) : null
+                    }
+                    label={presentation.label}
+                    className="relative flex h-full w-full items-center justify-between gap-3 px-2 text-xs"
+                  >
+                    <span
+                      aria-hidden
+                      className="absolute inset-y-1 left-0 bg-primary/10 transition-[width] duration-300"
+                      style={{ width: `${(row.value / max) * 100}%` }}
+                    />
+                    <CategoryLabel
+                      presentation={presentation}
+                      className="relative"
+                    />
+                    <span className="relative shrink-0 font-mono tabular-nums text-muted-foreground">
+                      {numberFormat(locale, row.value)}
+                    </span>
+                  </CategoryButton>
+                </li>
+              );
+            })
+          : null}
+      </ol>
     </CardShell>
   );
 }
@@ -264,6 +306,7 @@ export function DonutCard({
     card,
     "distribution",
   );
+  const present = useCategoryPresentation(dimension, locale, messages);
   const data = useMemo(() => {
     return categorySlices(
       series,
@@ -273,14 +316,40 @@ export function DonutCard({
         : copy.other,
     ).map((item, index) => ({
       ...item,
-      label: item.label || "—",
+      presentation: item.synthetic
+        ? { label: item.label, icon: null, mono: false }
+        : present(item.label),
       color: SERIES_COLORS[index % SERIES_COLORS.length] as string,
     }));
-  }, [copy.other, copy.fullCategoryOther, series]);
+  }, [copy.other, copy.fullCategoryOther, present, series]);
+  const chartData = useMemo(
+    () => data.map((slice) => ({ ...slice, label: slice.presentation.label })),
+    [data],
+  );
+  const [highlighted, setHighlighted] = useState<string | null>(null);
   const filterBy = useCategoryFilterAction(dimension);
+  const heading = cardHeading(card, messages, definitionId, dimension);
+  const valueLabel = definitionLabel(
+    copy.definitions as Record<string, string>,
+    definitionId,
+  );
+  const top = data[0];
+  const ring = (
+    <DonutChart
+      data={chartData}
+      locale={locale}
+      valueLabel={valueLabel}
+      innerRadius="68%"
+      outerRadius="96%"
+      highlightedKey={highlighted}
+      onHighlightChange={setHighlighted}
+      className="aspect-square h-full w-full"
+    />
+  );
   return (
     <CardShell
-      title={cardTitle(card, messages, definitionId, dimension)}
+      title={heading.title}
+      meta={heading.metric}
       status={status}
       messages={messages}
       note={
@@ -290,70 +359,75 @@ export function DonutCard({
       }
     >
       {status === "ready" && size === "cube" ? (
-        // No room for a legend: the ring names its largest slice instead,
-        // and the tooltip covers the rest.
-        <div className="relative h-full min-h-0 px-3 pb-2">
-          <DonutChart
-            data={data}
-            locale={locale}
-            valueLabel={definitionLabel(
-              copy.definitions as Record<string, string>,
-              definitionId,
-            )}
-            innerRadius="66%"
-            outerRadius="92%"
-          />
-          {data[0] ? (
-            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-10 pb-2 text-center">
-              <span className="max-w-full truncate text-xs text-muted-foreground">
-                {data[0].label}
-              </span>
-              <span className="font-mono text-sm font-medium tabular-nums">
-                {percentFormatWithOneDecimal(locale, data[0].share)}
-              </span>
-            </div>
-          ) : null}
-        </div>
-      ) : status === "ready" ? (
-        // The ring is as large as fits (at most 55% of the width), leaving
-        // the legend readable in square and wide cards alike.
+        // No room for a legend: the ring names its largest slice and the
+        // tooltip covers the rest.
         <div
-          className="flex h-full min-h-0 items-center gap-3 px-3 pb-2"
+          className="flex h-full min-h-0 items-center justify-center px-4 pb-4"
           style={{ containerType: "size" }}
         >
           <div
-            className="aspect-square shrink-0"
-            style={{ width: "min(55cqw, 100cqh)" }}
+            className="relative aspect-square"
+            style={{ width: "min(100cqw, 100cqh)" }}
           >
-            <DonutChart
-              data={data}
-              locale={locale}
-              valueLabel={definitionLabel(
-                copy.definitions as Record<string, string>,
-                definitionId,
-              )}
-              innerRadius="58%"
-              outerRadius="92%"
-            />
+            {ring}
+            {top ? (
+              <div className="pointer-events-none absolute inset-[24%] flex flex-col items-center justify-center text-center">
+                <span className="max-w-full truncate text-[11px] text-muted-foreground">
+                  {top.presentation.label}
+                </span>
+                <span className="font-mono text-sm font-semibold tabular-nums">
+                  {percentFormatWithOneDecimal(locale, top.share)}
+                </span>
+              </div>
+            ) : null}
           </div>
-          <ul className="min-w-0 flex-1 space-y-1 text-xs">
+        </div>
+      ) : status === "ready" ? (
+        <div
+          className={cn(
+            "flex h-full min-h-0 gap-4 px-4 pb-4",
+            size === "tall" ? "flex-col" : "items-center",
+          )}
+          style={{ containerType: "size" }}
+        >
+          <div
+            className="aspect-square shrink-0 self-center"
+            style={{
+              width:
+                size === "tall" ? "min(100cqw, 55cqh)" : "min(48cqw, 100cqh)",
+            }}
+          >
+            {ring}
+          </div>
+          <ul className="min-w-0 flex-1 self-center text-xs">
             {data.map((slice) => (
-              <li key={slice.key}>
+              <li
+                key={slice.key}
+                onMouseEnter={() => setHighlighted(slice.key)}
+                onMouseLeave={() => setHighlighted(null)}
+                className={cn(
+                  "transition-opacity",
+                  highlighted && highlighted !== slice.key && "opacity-50",
+                )}
+              >
                 <CategoryButton
                   onSelect={
                     filterBy && !slice.synthetic
                       ? () => filterBy(slice.key)
                       : null
                   }
-                  label={slice.label}
-                  className="flex w-full items-center gap-1.5"
+                  label={slice.presentation.label}
+                  className="flex h-7 w-full items-center gap-2 px-1"
                 >
                   <span
                     className="size-2 shrink-0"
                     style={{ background: slice.color }}
                   />
-                  <span className="min-w-0 flex-1 truncate">{slice.label}</span>
-                  <span className="font-mono tabular-nums text-muted-foreground">
+                  <CategoryLabel
+                    presentation={slice.presentation}
+                    className="flex-1"
+                  />
+                  <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
                     {percentFormatWithOneDecimal(locale, slice.share)}
                   </span>
                 </CategoryButton>

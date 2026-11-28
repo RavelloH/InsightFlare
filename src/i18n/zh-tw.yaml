@@ -3604,6 +3604,7 @@ customDashboards:
     calculated: "計算指標"
   other: "其他"
   returnedCategoryShare: "已傳回分類計數的占比（分類可能重疊）"
+  cohort: "群組"
   fullCategoryOther: "其他 / 未分類"
   dimensions:
     site: "網站"
@@ -3660,6 +3661,9 @@ customDashboards:
     saving: "正在儲存..."
     cancel: "取消"
     resetLayout: "恢復自動版面"
+    undo: "復原"
+    redo: "重做"
+    addCardTile: "新增卡片"
     done: "完成"
   editing: "正在編輯 · {columns} 欄版面（{mode}）"
   layoutAuto: "自動"
@@ -3766,6 +3770,10 @@ customDashboards:
     teamHint: "儀表板的全部設定（卡片、篩選條件、名稱）將對團隊成員可見，之後的修改也會同步給他們。"
     save: "儲存"
   create:
+    templates: "範本"
+    templateCount: "{count} 個範本"
+    details: "詳細資訊"
+    sourcesRequired: "為每個資料來源預留位置選擇來源後即可建立。"
     title: "新增儀表板"
     subtitle: "從範本開始，或從空白儀表板開始。"
     sources: "資料來源"

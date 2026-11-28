@@ -17,13 +17,16 @@ import {
 import { FILTER_DOCUMENT_VERSION } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+import { cn } from "@/lib/utils";
 
 import { siteCategoryQueryOptions, useBindingContext } from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
-import { cardTitle, CategoryButton, useCategory } from "./category-cards";
+import { cardHeading, CategoryButton, useCategory } from "./category-cards";
+import { CategoryLabel, useCategoryPresentation } from "./category-labels";
 import { useCategoryFilterAction } from "./filter-action";
 import type { SourceCatalog } from "./source-catalog";
 import { SERIES_COLORS } from "./time-series-card";
+import { useFitCount } from "./use-fit-count";
 
 interface CardProps {
   readonly card: DashboardCard;
@@ -139,69 +142,79 @@ export function CategoryBarCard({
           ? "empty"
           : "ready";
   const filterBy = useCategoryFilterAction(dimension);
+  const present = useCategoryPresentation(dimension, locale, messages);
+  const heading = cardHeading(card, messages, definitionId, dimension);
   const max = Math.max(
     1,
     ...rows.flatMap((row) => row.values.map((value) => value ?? 0)),
   );
   return (
     <CardShell
-      title={cardTitle(card, messages, definitionId, dimension)}
+      title={heading.title}
+      meta={heading.metric}
       status={status}
       messages={messages}
     >
       {status === "ready" ? (
-        <div className="flex h-full min-h-0 flex-col gap-1.5 overflow-hidden px-3 pb-2">
+        <div className="flex h-full min-h-0 flex-col gap-2 overflow-hidden px-4 pb-3">
           {bindings.length > 1 ? (
-            <div className="flex shrink-0 flex-wrap gap-x-3 text-[11px] text-muted-foreground">
+            <div className="flex shrink-0 flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
               {bindings.map((binding, index) => (
                 <span
                   key={binding.id}
                   className="inline-flex items-center gap-1"
                 >
                   <span
-                    className="size-2"
+                    className="size-2 shrink-0"
                     style={{
                       background: SERIES_COLORS[index % SERIES_COLORS.length],
                     }}
                   />
-                  {binding.label || catalog.label(binding.source)}
+                  <span className="truncate">
+                    {binding.label || catalog.label(binding.source)}
+                  </span>
                 </span>
               ))}
             </div>
           ) : null}
-          {rows.map((row) => (
-            <div key={row.key} className="min-h-0 flex-1 space-y-0.5">
-              <CategoryButton
-                onSelect={filterBy && row.key ? () => filterBy(row.key) : null}
-                label={row.label}
-                className="flex w-full justify-between gap-2 text-xs"
-              >
-                <span className="min-w-0 truncate">{row.label || "—"}</span>
-              </CategoryButton>
-              {row.values.map((value, index) => (
-                <div
-                  key={bindings[index]?.id ?? index}
-                  className="flex items-center gap-2"
+          {rows.map((row) => {
+            const presentation = present(row.label);
+            return (
+              <div key={row.key} className="min-h-0 flex-1 space-y-1">
+                <CategoryButton
+                  onSelect={
+                    filterBy && row.key ? () => filterBy(row.key) : null
+                  }
+                  label={presentation.label}
+                  className="flex w-full justify-between gap-2 text-xs"
                 >
-                  <div className="h-1.5 min-w-0 flex-1 bg-muted/50">
-                    {value !== null ? (
-                      <div
-                        className="h-full"
-                        style={{
-                          width: `${(value / max) * 100}%`,
-                          background:
-                            SERIES_COLORS[index % SERIES_COLORS.length],
-                        }}
-                      />
-                    ) : null}
+                  <CategoryLabel presentation={presentation} />
+                </CategoryButton>
+                {row.values.map((value, index) => (
+                  <div
+                    key={bindings[index]?.id ?? index}
+                    className="flex items-center gap-2"
+                  >
+                    <div className="h-2 min-w-0 flex-1 bg-muted/60">
+                      {value !== null ? (
+                        <div
+                          className="h-full"
+                          style={{
+                            width: `${(value / max) * 100}%`,
+                            background:
+                              SERIES_COLORS[index % SERIES_COLORS.length],
+                          }}
+                        />
+                      ) : null}
+                    </div>
+                    <span className="w-16 shrink-0 text-right font-mono text-xs tabular-nums text-muted-foreground">
+                      {value === null ? "—" : numberFormat(locale, value)}
+                    </span>
                   </div>
-                  <span className="w-14 shrink-0 text-right font-mono text-[11px] tabular-nums text-muted-foreground">
-                    {value === null ? "—" : numberFormat(locale, value)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          ))}
+                ))}
+              </div>
+            );
+          })}
         </div>
       ) : null}
     </CardShell>
@@ -224,21 +237,33 @@ export function RatioBarCard({ card, size, locale, messages }: CardProps) {
     "distribution",
   );
   const ratioFilter = useCategoryFilterAction(dimension);
+  const present = useCategoryPresentation(dimension, locale, messages);
+  const heading = cardHeading(card, messages, definitionId, dimension);
+  // Legend rows that fit; one is kept for the grouped "other" slice.
+  const [legendRef, fit] = useFitCount<HTMLUListElement>(
+    28,
+    RATIO_NAMED[size] + 1,
+  );
+  const named = Math.max(1, Math.min(RATIO_NAMED[size], fit - 1));
   const slices = useMemo(() => {
     return categorySlices(
       series,
-      RATIO_NAMED[size],
+      named,
       categoryShareBasis(series) === "all-views"
         ? copy.fullCategoryOther
         : copy.other,
     ).map((item, index) => ({
       ...item,
+      presentation: item.synthetic
+        ? { label: item.label, icon: null, mono: false }
+        : present(item.label),
       color: SERIES_COLORS[index % SERIES_COLORS.length] as string,
     }));
-  }, [copy.other, copy.fullCategoryOther, series, size]);
+  }, [copy.other, copy.fullCategoryOther, named, present, series]);
   return (
     <CardShell
-      title={cardTitle(card, messages, definitionId, dimension)}
+      title={heading.title}
+      meta={heading.metric}
       status={status}
       messages={messages}
       note={
@@ -248,12 +273,12 @@ export function RatioBarCard({ card, size, locale, messages }: CardProps) {
       }
     >
       {status === "ready" ? (
-        <div className="flex h-full min-h-0 flex-col gap-2 px-3 pb-2">
-          <div className="flex h-3 w-full shrink-0 overflow-hidden">
+        <div className="flex h-full min-h-0 flex-col gap-3 px-4 pb-3">
+          <div className="flex h-2.5 w-full shrink-0 gap-px overflow-hidden">
             {slices.map((slice) => (
               <div
                 key={slice.key}
-                title={`${slice.label}: ${percentFormatWithOneDecimal(locale, slice.share)}`}
+                title={`${slice.presentation.label}: ${percentFormatWithOneDecimal(locale, slice.share)}`}
                 style={{
                   width: `${slice.share * 100}%`,
                   background: slice.color,
@@ -261,7 +286,10 @@ export function RatioBarCard({ card, size, locale, messages }: CardProps) {
               />
             ))}
           </div>
-          <ul className="min-h-0 space-y-1 overflow-hidden text-xs">
+          <ul
+            ref={legendRef}
+            className="min-h-0 flex-1 overflow-hidden text-xs"
+          >
             {slices.map((slice) => (
               <li key={slice.key}>
                 <CategoryButton
@@ -270,16 +298,17 @@ export function RatioBarCard({ card, size, locale, messages }: CardProps) {
                       ? () => ratioFilter(slice.key)
                       : null
                   }
-                  label={slice.label}
-                  className="flex w-full items-center gap-1.5"
+                  label={slice.presentation.label}
+                  className="flex h-7 w-full items-center gap-2 px-1"
                 >
                   <span
                     className="size-2 shrink-0"
                     style={{ background: slice.color }}
                   />
-                  <span className="min-w-0 flex-1 truncate">
-                    {slice.label || "—"}
-                  </span>
+                  <CategoryLabel
+                    presentation={slice.presentation}
+                    className="flex-1"
+                  />
                   <span className="font-mono tabular-nums text-muted-foreground">
                     {percentFormatWithOneDecimal(locale, slice.share)}
                   </span>
@@ -299,40 +328,53 @@ const TABLE_ROWS: Record<CardSize, number> = {
   tall: 12,
   bigCube: 12,
 };
+const TABLE_ROW_HEIGHT = 32;
 
 /** Aggregated table: the dimension with views, visitors and sessions. */
 export function TableCard({ card, size, locale, messages }: CardProps) {
   const copy = messages.customDashboards;
   const { definitionId, dimension, status, raw } = useCategory(card, "data");
   const tableFilter = useCategoryFilterAction(dimension);
-  const rows = (raw ?? []).slice(0, TABLE_ROWS[size]);
+  const present = useCategoryPresentation(dimension, locale, messages);
+  const [bodyRef, fit] = useFitCount<HTMLDivElement>(
+    TABLE_ROW_HEIGHT,
+    TABLE_ROWS[size] + 1,
+  );
+  // One row height goes to the column header.
+  const rows = (raw ?? []).slice(0, Math.max(1, fit - 1));
   const definitions = copy.definitions as Record<string, string>;
   const columns = [
     "traffic.views",
     "traffic.visitors",
     "traffic.sessions",
   ] as const;
+  const heading = cardHeading(card, messages, definitionId, dimension);
   return (
-    <CardShell
-      title={cardTitle(card, messages, definitionId, dimension)}
-      status={status}
-      messages={messages}
-    >
-      {status === "ready" ? (
-        <div className="h-full min-h-0 overflow-hidden px-3 pb-2">
+    <CardShell title={heading.title} status={status} messages={messages}>
+      <div
+        ref={bodyRef}
+        className="@container/table h-full min-h-0 overflow-hidden px-4 pb-2"
+      >
+        {status === "ready" ? (
           <table className="w-full table-fixed text-xs">
             <thead>
-              <tr className="border-b border-border text-muted-foreground">
-                <th className="py-1 text-left font-normal">
+              <tr
+                style={{ height: TABLE_ROW_HEIGHT }}
+                className="border-b border-border text-muted-foreground"
+              >
+                <th className="text-left font-normal">
                   {typeof dimension === "string"
                     ? ((copy.dimensions as Record<string, string>)[dimension] ??
                       dimension)
                     : ""}
                 </th>
-                {columns.map((column) => (
+                {columns.map((column, index) => (
                   <th
                     key={column}
-                    className="w-16 py-1 text-right font-normal sm:w-20"
+                    className={cn(
+                      "w-20 text-right font-normal",
+                      index === 2 && "hidden @sm/table:table-cell",
+                    )}
                   >
                     {definitions[column]}
                   </th>
@@ -340,39 +382,43 @@ export function TableCard({ card, size, locale, messages }: CardProps) {
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
-                <tr
-                  key={row.key ?? row.label}
-                  className="border-b border-border/60 last:border-0"
-                >
-                  <td className="py-0 pr-2">
-                    <CategoryButton
-                      onSelect={
-                        tableFilter && row.key
-                          ? () => tableFilter(row.key as string)
-                          : null
-                      }
-                      label={row.label}
-                      className="block w-full truncate py-1"
-                    >
-                      {row.label || "—"}
-                    </CategoryButton>
-                  </td>
-                  <td className="py-1 text-right font-mono tabular-nums">
-                    {numberFormat(locale, row.views)}
-                  </td>
-                  <td className="py-1 text-right font-mono tabular-nums">
-                    {numberFormat(locale, row.visitors)}
-                  </td>
-                  <td className="py-1 text-right font-mono tabular-nums">
-                    {numberFormat(locale, row.sessions)}
-                  </td>
-                </tr>
-              ))}
+              {rows.map((row) => {
+                const presentation = present(row.label);
+                return (
+                  <tr
+                    key={row.key ?? row.label}
+                    style={{ height: TABLE_ROW_HEIGHT }}
+                    className="border-b border-border/60 last:border-0"
+                  >
+                    <td className="pr-2">
+                      <CategoryButton
+                        onSelect={
+                          tableFilter && row.key
+                            ? () => tableFilter(row.key as string)
+                            : null
+                        }
+                        label={presentation.label}
+                        className="flex h-7 w-full items-center"
+                      >
+                        <CategoryLabel presentation={presentation} />
+                      </CategoryButton>
+                    </td>
+                    <td className="text-right font-mono tabular-nums">
+                      {numberFormat(locale, row.views)}
+                    </td>
+                    <td className="text-right font-mono tabular-nums">
+                      {numberFormat(locale, row.visitors)}
+                    </td>
+                    <td className="hidden text-right font-mono tabular-nums @sm/table:table-cell">
+                      {numberFormat(locale, row.sessions)}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </CardShell>
   );
 }

@@ -1,6 +1,6 @@
 import { MetricAreaChart } from "@insightflare/product-ui/charts";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
-import { Spinner } from "@insightflare/ui/spinner";
+import { Skeleton } from "@insightflare/ui/skeleton";
 import { RiArrowDownLine, RiArrowUpLine } from "@remixicon/react";
 
 import { CALCULATED_DEFINITION_ID } from "@/lib/custom-dashboards/calc/formula";
@@ -32,6 +32,13 @@ import { useScalarSeries } from "./scalar-data";
 
 const AREA_COLOR = "var(--color-chart-1)";
 
+/** Signed percentage like the overview metric grid ("+3.2%", "-1.4%"). */
+export function formatSignedChange(change: number): string {
+  if (isFlatChange(change)) return "0.0%";
+  const percent = change * 100;
+  return `${percent > 0 ? "+" : ""}${percent.toFixed(1)}%`;
+}
+
 function ChangeBadge({
   change,
   definition,
@@ -59,7 +66,7 @@ function ChangeBadge({
       )}
     >
       {Icon ? <Icon className="size-3.5" aria-hidden /> : null}
-      {`${Math.abs(change * 100).toFixed(1)}%`}
+      {formatSignedChange(change)}
     </span>
   );
 }
@@ -149,9 +156,14 @@ function MetricCardBody({
   const large = size === "bigCube";
 
   return (
-    <CardShell title={label} status={status} messages={messages}>
+    <CardShell
+      title={label}
+      status={status}
+      messages={messages}
+      loadingSkeleton={false}
+    >
       <div className="flex h-full min-h-0 flex-col">
-        <div className="px-3">
+        <div className="px-4">
           <AutoTransition
             transitionKey={status === "ready" ? "value" : "pending"}
             type="fade"
@@ -159,7 +171,7 @@ function MetricCardBody({
             initial={false}
           >
             {status === "ready" && series?.value != null ? (
-              <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <p className="flex flex-wrap items-end gap-x-1.5 gap-y-1">
                 <span
                   className={cn(
                     "font-mono font-semibold leading-none tracking-tight tabular-nums",
@@ -175,9 +187,7 @@ function MetricCardBody({
                 />
               </p>
             ) : status === "loading" ? (
-              <span className="inline-flex h-7 items-center">
-                <Spinner className="size-5" />
-              </span>
+              <Skeleton className={cn("h-7", large ? "w-32" : "w-24")} />
             ) : (
               <span className="block h-7" />
             )}
@@ -186,8 +196,8 @@ function MetricCardBody({
         <div
           className={cn(
             "min-h-0",
-            showArea && "mt-2 flex-1",
-            showSparkline && "mt-auto h-12 pb-2",
+            showArea && "mt-3 flex-1",
+            showSparkline && "mt-auto h-2/5 min-h-10 pb-3",
           )}
         >
           {(showArea || showSparkline) && series ? (
@@ -200,6 +210,9 @@ function MetricCardBody({
               label={label}
               formatValue={formatValue}
               animationKey={`${card.id}:${context.window.from}:${context.window.to}`}
+              valueDomain={
+                definition?.unit === "count" && showArea ? "zero" : "data"
+              }
             />
           ) : null}
         </div>

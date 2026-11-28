@@ -1,0 +1,91 @@
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { useFitCount } from "@/components/dashboard/custom-dashboards/use-fit-count";
+import {
+  headerIcon,
+  VISUALIZATION_ICONS,
+} from "@/components/dashboard/custom-dashboards/visualization-icons";
+import { VISUALIZATION_TYPES } from "@/lib/custom-dashboards/contract/config";
+
+describe("visualization icons", () => {
+  it("has an icon for every visualization", () => {
+    for (const type of VISUALIZATION_TYPES)
+      expect(VISUALIZATION_ICONS[type]).toBeTruthy();
+  });
+
+  it("leaves KPI tiles and text without a header icon", () => {
+    expect(headerIcon("metric")).toBeNull();
+    expect(headerIcon("metric-list")).toBeNull();
+    expect(headerIcon("text")).toBeNull();
+    expect(headerIcon("ranking")).toBe(VISUALIZATION_ICONS.ranking);
+  });
+});
+
+describe("useFitCount", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  let observed: ((entries: { contentRect: { height: number } }[]) => void)[];
+  let height = 0;
+  const original = globalThis.ResizeObserver;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    observed = [];
+    height = 0;
+    globalThis.ResizeObserver = class {
+      constructor(
+        callback: (entries: { contentRect: { height: number } }[]) => void,
+      ) {
+        observed.push(callback);
+      }
+      observe() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      () => ({ height }) as DOMRect,
+    );
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    globalThis.ResizeObserver = original;
+    vi.restoreAllMocks();
+  });
+
+  function Probe({ max }: { max?: number }) {
+    const [ref, count] = useFitCount<HTMLDivElement>(32, 4, max);
+    return createElement("div", { ref, "data-count": count });
+  }
+  const count = () =>
+    Number(container.querySelector("div")?.getAttribute("data-count"));
+
+  it("starts from the fallback until measured", () => {
+    act(() => root.render(createElement(Probe)));
+    expect(count()).toBe(4);
+  });
+
+  it("fits whole rows, at least one and at most the cap", () => {
+    height = 200;
+    act(() => root.render(createElement(Probe, { max: 5 })));
+    expect(count()).toBe(5);
+    act(() => observed[0]?.([{ contentRect: { height: 100 } }]));
+    expect(count()).toBe(3);
+    act(() => observed[0]?.([{ contentRect: { height: 10 } }]));
+    expect(count()).toBe(1);
+    // An unlaid-out element keeps the last count.
+    act(() => observed[0]?.([{ contentRect: { height: 0 } }]));
+    expect(count()).toBe(1);
+  });
+
+  it("measures once when ResizeObserver is unavailable", () => {
+    globalThis.ResizeObserver = undefined as unknown as typeof ResizeObserver;
+    height = 96;
+    act(() => root.render(createElement(Probe)));
+    expect(count()).toBe(3);
+  });
+});

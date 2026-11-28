@@ -349,6 +349,9 @@ export function DashboardShell({
   );
   const isWorkspace = livePathname.replace(/\/$/, "") === appRootHref;
   const isCustomDashboardRoute = Boolean(routeState.activeDashboardId);
+  // Creating a dashboard reads no analytics: range/filter controls would
+  // have nothing to apply to.
+  const isNewDashboardRoute = routeState.activeDashboardId === "new";
   const activeDashboardName = useDashboardBreadcrumbName({
     userId: user.id,
     teamId: routeState.mode === "team" ? activeTeamId || null : null,
@@ -1195,10 +1198,11 @@ export function DashboardShell({
                     siteId={activeSiteId}
                     resolvedScope={dashboardFilterResolvedScope}
                     showControls={
-                      Boolean(liveActiveTeamSlug) ||
-                      isAdminObservabilityRoute ||
-                      isWorkspace ||
-                      isCustomDashboardRoute
+                      !isNewDashboardRoute &&
+                      (Boolean(liveActiveTeamSlug) ||
+                        isAdminObservabilityRoute ||
+                        isWorkspace ||
+                        isCustomDashboardRoute)
                     }
                     // Dashboards filter across their bindings' own sources.
                     showFilterSheet={hasActiveSite || isCustomDashboardRoute}

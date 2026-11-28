@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { ChartContainer, ChartTooltip } from "@insightflare/ui/chart";
 import {
   Area,
@@ -118,7 +119,8 @@ export function TimeSeriesCard({
       },
     ]),
   );
-  const { formatValue } = useValuePresentation(
+  const gradientId = useId().replace(/:/g, "");
+  const { definition, formatValue } = useValuePresentation(
     definitionId,
     slot?.type,
     locale,
@@ -129,6 +131,42 @@ export function TimeSeriesCard({
       : shortDate(locale, value, window?.timeZone);
   const Chart =
     style === "bar" ? BarChart : style === "area" ? AreaChart : LineChart;
+  // Counts read from zero; rates, durations and latencies fit their range so
+  // movement stays visible (bars always need a zero baseline).
+  const fitDomain = style !== "bar" && definition?.unit !== "count";
+  const domain = ((): [number, number] | [number, "auto"] => {
+    if (!fitDomain) return [0, "auto"];
+    const values = data.flatMap((row) =>
+      Object.entries(row)
+        .filter(([key]) => key !== "timestampMs")
+        .map(([, value]) => value),
+    );
+    if (!values.length) return [0, "auto"];
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    // Same rule as the metric tiles: at least a quarter of the peak as range.
+    const span = Math.max(max - min, Math.abs(max) * 0.25) || 1;
+    return [Math.max(0, min - span * 0.2), max + span * 0.1];
+  })();
+  const legend =
+    bindings.length > 1 ? (
+      <div className="flex shrink-0 flex-wrap justify-center gap-x-4 gap-y-1 px-2 pt-2 text-xs text-muted-foreground">
+        {bindings.map((binding, index) => (
+          <span
+            key={binding.id}
+            className="inline-flex min-w-0 items-center gap-1.5"
+          >
+            <span
+              className="size-2 shrink-0"
+              style={{
+                background: SERIES_COLORS[index % SERIES_COLORS.length],
+              }}
+            />
+            <span className="truncate">{config[`s${index}`]?.label}</span>
+          </span>
+        ))}
+      </div>
+    ) : null;
 
   return (
     <CardShell
@@ -142,36 +180,45 @@ export function TimeSeriesCard({
       }
     >
       {status === "ready" ? (
-        <div className="flex h-full min-h-0 flex-col px-1 pb-2">
-          {bindings.length > 1 ? (
-            <div className="flex shrink-0 flex-wrap gap-x-3 gap-y-1 px-2 pb-1 text-[11px] text-muted-foreground">
-              {bindings.map((binding, index) => (
-                <span
-                  key={binding.id}
-                  className="inline-flex min-w-0 items-center gap-1"
-                >
-                  <span
-                    className="size-2 shrink-0"
-                    style={{
-                      background: SERIES_COLORS[index % SERIES_COLORS.length],
-                    }}
-                  />
-                  <span className="truncate">{config[`s${index}`]?.label}</span>
-                </span>
-              ))}
-            </div>
-          ) : null}
+        <div className="flex h-full min-h-0 flex-col px-2 pb-3">
           <ChartContainer
             config={config}
             className="aspect-auto min-h-0 flex-1"
           >
             <Chart
               data={data}
-              margin={{ top: 4, right: 8, left: 0, bottom: 0 }}
+              margin={{ top: 4, right: 12, left: showAxes ? 0 : 12, bottom: 0 }}
             >
+              <defs>
+                {bindings.map((binding, index) => (
+                  <linearGradient
+                    key={binding.id}
+                    id={`${gradientId}-${index}`}
+                    x1="0"
+                    y1="0"
+                    x2="0"
+                    y2="1"
+                  >
+                    <stop
+                      offset="0%"
+                      stopColor={SERIES_COLORS[index % SERIES_COLORS.length]}
+                      stopOpacity={bindings.length > 1 ? 0.2 : 0.36}
+                    />
+                    <stop
+                      offset="100%"
+                      stopColor={SERIES_COLORS[index % SERIES_COLORS.length]}
+                      stopOpacity={0.02}
+                    />
+                  </linearGradient>
+                ))}
+              </defs>
               {/* Recharts finds axes by element type: no fragments here. */}
               {showAxes ? (
-                <CartesianGrid vertical={false} strokeDasharray="3 3" />
+                <CartesianGrid
+                  vertical={false}
+                  strokeDasharray="3 3"
+                  stroke="var(--color-border)"
+                />
               ) : null}
               <XAxis
                 dataKey="timestampMs"
@@ -181,9 +228,12 @@ export function TimeSeriesCard({
                 axisLine={false}
                 minTickGap={32}
                 fontSize={11}
+                tick={{ fill: "var(--color-muted-foreground)" }}
               />
               <YAxis
                 hide={!showAxes}
+                domain={domain}
+                tick={{ fill: "var(--color-muted-foreground)" }}
                 // Recharts wraps tick text at spaces ("2.80 s"); keep units
                 // on the same line.
                 tickFormatter={(value: number) =>
@@ -227,17 +277,26 @@ export function TimeSeriesCard({
                 const color = SERIES_COLORS[index % SERIES_COLORS.length];
                 const key = `s${index}`;
                 if (style === "bar")
-                  return <Bar key={binding.id} dataKey={key} fill={color} />;
+                  return (
+                    <Bar
+                      key={binding.id}
+                      dataKey={key}
+                      fill={color}
+                      maxBarSize={28}
+                      isAnimationActive={false}
+                    />
+                  );
                 if (style === "area")
                   return (
                     <Area
                       key={binding.id}
                       dataKey={key}
                       stroke={color}
-                      fill={color}
-                      fillOpacity={0.12}
+                      strokeWidth={1.5}
+                      fill={`url(#${gradientId}-${index})`}
                       type="linear"
                       isAnimationActive={false}
+                      activeDot={{ r: 2, stroke: color, fill: color }}
                     />
                   );
                 return (
@@ -249,11 +308,13 @@ export function TimeSeriesCard({
                     strokeWidth={1.5}
                     type="linear"
                     isAnimationActive={false}
+                    activeDot={{ r: 2, stroke: color, fill: color }}
                   />
                 );
               })}
             </Chart>
           </ChartContainer>
+          {legend}
         </div>
       ) : null}
     </CardShell>

@@ -3604,6 +3604,7 @@ customDashboards:
     calculated: "计算指标"
   other: "其他"
   returnedCategoryShare: "已返回分类计数的占比（分类可能重叠）"
+  cohort: "群组"
   fullCategoryOther: "其他 / 未分类"
   dimensions:
     site: "站点"
@@ -3660,6 +3661,9 @@ customDashboards:
     saving: "正在保存..."
     cancel: "取消"
     resetLayout: "恢复自动布局"
+    undo: "撤销"
+    redo: "重做"
+    addCardTile: "添加卡片"
     done: "完成"
   editing: "正在编辑 · {columns} 列布局（{mode}）"
   layoutAuto: "自动"
@@ -3766,6 +3770,10 @@ customDashboards:
     teamHint: "仪表盘的全部配置（卡片、筛选条件、名称）将对团队成员可见，之后的修改也会同步给他们。"
     save: "保存"
   create:
+    templates: "模板"
+    templateCount: "{count} 个模板"
+    details: "详细信息"
+    sourcesRequired: "为每个数据来源占位选择来源后即可创建。"
     title: "新建仪表盘"
     subtitle: "从模板开始，或从空白仪表盘开始。"
     sources: "数据来源"

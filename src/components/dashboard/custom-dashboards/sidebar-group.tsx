@@ -17,7 +17,10 @@ import {
 } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
-import { dashboardListQueryOptions } from "@/lib/custom-dashboards/client/api";
+import {
+  dashboardDetailQueryOptions,
+  dashboardListQueryOptions,
+} from "@/lib/custom-dashboards/client/api";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import Link from "@/lib/router";
@@ -138,9 +141,18 @@ export function useDashboardBreadcrumbName({
     ...dashboardListQueryOptions(userId, teamId),
     enabled: Boolean(dashboardId),
   });
+  // Subscribes to the page's own detail read (never fetches here), so a
+  // dashboard opened outside this list (e.g. a team dashboard reached by a
+  // personal link) still names itself.
+  const detail = useQuery({
+    ...dashboardDetailQueryOptions(userId, dashboardId ?? ""),
+    enabled: false,
+  });
   if (!dashboardId) return null;
   if (dashboardId === "new") return createLabel;
   return (
-    query.data?.items.find((item) => item.id === dashboardId)?.name ?? null
+    query.data?.items.find((item) => item.id === dashboardId)?.name ??
+    detail.data?.dashboard.name ??
+    null
   );
 }

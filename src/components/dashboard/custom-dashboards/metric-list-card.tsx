@@ -20,6 +20,7 @@ import { useCalculatedSeries } from "./calc-data";
 import { useGoalName, withGoalName } from "./card-data";
 import { CardShell } from "./card-shell";
 import { definitionLabel } from "./format";
+import { formatSignedChange } from "./metric-card";
 import { useValuePresentation } from "./metric-card";
 import { useScalarSeries } from "./scalar-data";
 import { bindingSourcesInScope, type SourceCatalog } from "./source-catalog";
@@ -102,7 +103,12 @@ function MetricRow({
           <Spinner className="size-3.5" />
         ) : (
           <>
-            <span className="font-mono text-sm font-semibold tabular-nums">
+            <span
+              className={cn(
+                "font-mono font-semibold leading-none tracking-tight tabular-nums",
+                stacked ? "text-lg" : "text-base",
+              )}
+            >
               {series?.value == null ? "—" : formatValue(series.value)}
             </span>
             {change !== null ? (
@@ -119,7 +125,7 @@ function MetricRow({
                 ) : (
                   <RiArrowDownLine className="size-3" aria-hidden />
                 )}
-                {`${Math.abs(change * 100).toFixed(1)}%`}
+                {formatSignedChange(change)}
               </span>
             ) : null}
           </>
@@ -163,7 +169,7 @@ export function MetricListCard({
           : undefined
       }
     >
-      <ul className="flex h-full min-h-0 flex-col px-3 pb-1">
+      <ul className="flex h-full min-h-0 flex-col px-4 pb-1">
         {slots.map(([key, slot]) =>
           slot.bindings.some(
             (binding) => !bindingSourcesInScope(binding, slot, catalog),
@@ -203,7 +209,7 @@ export function MetricListCard({
               messages={messages}
               showComparison={showComparison}
               showSource={sources.size > 1}
-              stacked={size === "tall"}
+              stacked={size !== "fat"}
               catalog={catalog}
             />
           ),

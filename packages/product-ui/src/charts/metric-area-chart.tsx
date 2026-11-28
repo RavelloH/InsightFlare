@@ -4,7 +4,7 @@ import {
   ChartTooltip,
   ChartTooltipIndicator,
 } from "@insightflare/ui/chart";
-import { Area, AreaChart, type TooltipProps } from "recharts";
+import { Area, AreaChart, type TooltipProps, YAxis } from "recharts";
 
 import { createChartTooltipDateFormatter } from "./chart-time";
 import type { ChartLocale as Locale, DashboardInterval } from "./types";
@@ -30,6 +30,11 @@ export interface MetricAreaChartProps {
   comparisonPoints?: ReadonlyArray<MetricAreaPoint>;
   comparisonColor?: string;
   comparisonLabel?: string;
+  /**
+   * "zero" (default) anchors the area at zero, right for counts. "data"
+   * fits the observed range so rates and latencies show their movement.
+   */
+  valueDomain?: "zero" | "data";
 }
 
 function MetricAreaTooltip({
@@ -104,6 +109,7 @@ export const MetricAreaChart = memo(function MetricAreaChart({
   comparisonPoints,
   comparisonColor = color,
   comparisonLabel = "Comparison",
+  valueDomain = "zero",
 }: MetricAreaChartProps) {
   const gradientId = useId().replace(/:/g, "");
   const { containerRef, isVisible, hasMeasuredVisibility } =
@@ -153,6 +159,21 @@ export const MetricAreaChart = memo(function MetricAreaChart({
         : null,
     }));
   }, [chartData, comparisonPoints]);
+  const fittedDomain = useMemo((): [number, number] => {
+    const values = chartDataWithComparison.flatMap((point) => {
+      const comparison = (point as { comparisonValue?: number | null })
+        .comparisonValue;
+      return typeof comparison === "number"
+        ? [point.value, comparison]
+        : [point.value];
+    });
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    // At least a quarter of the peak as range: small wobbles stay small,
+    // and flat series sit mid-chart instead of on an edge.
+    const span = Math.max(max - min, Math.abs(max) * 0.25) || 1;
+    return [Math.max(0, min - span * 0.35), max + span * 0.15];
+  }, [chartDataWithComparison]);
   const areaChartSwitchKey = useMemo(() => {
     const firstTimestamp = chartData[0]?.timestampMs ?? 0;
     const lastTimestamp = chartData[chartData.length - 1]?.timestampMs ?? 0;
@@ -185,6 +206,9 @@ export const MetricAreaChart = memo(function MetricAreaChart({
                 <stop offset="100%" stopColor={color} stopOpacity={0.04} />
               </linearGradient>
             </defs>
+            {valueDomain === "data" ? (
+              <YAxis hide domain={fittedDomain} />
+            ) : null}
             <ChartTooltip
               cursor={false}
               allowEscapeViewBox={{ x: false, y: true }}
