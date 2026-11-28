@@ -4,9 +4,13 @@ import Avatar from "boring-avatars";
 import { describe, expect, it } from "vitest";
 
 import {
+  resolveVisitorAvatarSeed,
   VisitorAvatar,
   visitorDisplayName,
 } from "@/components/dashboard/journeys/journey-display";
+import { resolveRealtimeEventDisplayData } from "@/components/dashboard/realtime/model";
+import { getMessages } from "@/lib/i18n/messages";
+import { RealtimeEventSchema } from "@/schemas/realtime";
 
 describe("visitorDisplayName", () => {
   it.each([
@@ -65,4 +69,53 @@ describe("compact visitor avatar", () => {
     }
     expect(images.size).toBe(5);
   });
+});
+
+describe("resolveVisitorAvatarSeed", () => {
+  it.each([
+    ["account-42", "browser-1", "account-42"],
+    [" account-42 ", "browser-2", "account-42"],
+    ["", " browser-1 ", "browser-1"],
+    ["   ", "browser-1", "browser-1"],
+    [undefined, "browser-1", "browser-1"],
+    [null, null, "anonymous"],
+    [" ", "", "anonymous"],
+  ] as const)("resolves %s / %s to %s", (userId, visitorId, expected) => {
+    expect(resolveVisitorAvatarSeed(userId, visitorId)).toBe(expected);
+  });
+  it("renders the same image for an identified user on different browsers", () => {
+    const render = (visitorId: string) =>
+      renderToStaticMarkup(
+        createElement(VisitorAvatar, {
+          seed: resolveVisitorAvatarSeed("account-42", visitorId),
+          className: "size-6",
+        }),
+      );
+    expect(render("browser-1")).toBe(render("browser-2"));
+  });
+});
+
+it("uses the same identity resolution in real-time logs, never event or session ids", () => {
+  const display = (userId: string, visitorId: string, id: string) =>
+    resolveRealtimeEventDisplayData(
+      "en",
+      getMessages("en"),
+      RealtimeEventSchema.parse({
+        id,
+        eventType: "pageview",
+        eventAt: 1,
+        visitId: "visit-1",
+        sessionId: "session-1",
+        userId,
+        visitorId,
+      }),
+    );
+  expect(display("account-42", "browser-1", "e1").avatarSeed).toBe(
+    "account-42",
+  );
+  expect(display("account-42", "browser-2", "e2").avatarSeed).toBe(
+    "account-42",
+  );
+  expect(display("", "browser-1", "e3").avatarSeed).toBe("browser-1");
+  expect(display("", "", "e4").avatarSeed).toBe("anonymous");
 });

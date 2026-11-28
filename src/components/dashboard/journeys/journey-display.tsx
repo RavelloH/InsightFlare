@@ -90,6 +90,13 @@ const VISITOR_AVATAR_IMAGES = VISITOR_AVATAR_COLORS.map((_, offset) => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 90" fill="none"><mask id="ring" maskUnits="userSpaceOnUse" x="0" y="0" width="90" height="90"><rect width="90" height="90" rx="180" fill="#FFFFFF"/></mask><g mask="url(#ring)">${paths}<circle cx="45" cy="45" r="23" fill="${color(4)}"/></g></svg>`;
   return `data:image/svg+xml;base64,${btoa(svg)}`;
 });
+export function resolveVisitorAvatarSeed(
+  userId?: string | null,
+  visitorId?: string | null,
+): string {
+  return userId?.trim() || visitorId?.trim() || "anonymous";
+}
+
 function visitorAvatarImage(seed: string): string {
   const name = seed || "anonymous";
   let hash = 0;

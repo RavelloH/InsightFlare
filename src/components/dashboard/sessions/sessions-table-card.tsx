@@ -20,6 +20,7 @@ import {
   formatScreen,
   OsMeta,
   ReferrerMeta,
+  resolveVisitorAvatarSeed,
   useRelativeTimeSelection,
   VisitorAvatar,
   visitorDisplayName,
@@ -366,7 +367,10 @@ const SessionTableRowContent = memo(function SessionTableRowContent({
         ariaLabel={`${labels.sessionId}: ${row.sessionId}`}
       >
         <div className="flex w-28 min-w-0 items-center gap-2">
-          <VisitorAvatar seed={row.visitorId} className="size-6" />
+          <VisitorAvatar
+            seed={resolveVisitorAvatarSeed(row.userId, row.visitorId)}
+            className="size-6"
+          />
           <AnalyticsDetailsTooltipTarget
             className="min-w-0 flex-1 truncate"
             locale={locale}

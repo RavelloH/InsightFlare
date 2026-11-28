@@ -12,6 +12,7 @@ import { Skeleton } from "@insightflare/ui/skeleton";
 import { RiArrowLeftLine, RiPulseLine } from "@remixicon/react";
 
 import {
+  resolveVisitorAvatarSeed,
   VisitorAvatar,
   visitorDisplayName,
 } from "@/components/dashboard/journeys/journey-display";
@@ -476,7 +477,13 @@ export const SessionMapHero = memo(function SessionMapHero({
               className="flex min-w-0 items-center gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
               onClick={() => onOpenVisitor(visitorId)}
             >
-              <VisitorAvatar seed={session.visitorId} className="size-12" />
+              <VisitorAvatar
+                seed={resolveVisitorAvatarSeed(
+                  session.userId,
+                  session.visitorId,
+                )}
+                className="size-12"
+              />
               <div className="min-w-0">
                 <h1 className="min-w-0 truncate text-2xl font-semibold tracking-tight text-foreground">
                   {displayName}
@@ -493,7 +500,13 @@ export const SessionMapHero = memo(function SessionMapHero({
               data-skip-page-transition=""
               className="flex min-w-0 items-center gap-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
             >
-              <VisitorAvatar seed={session.visitorId} className="size-12" />
+              <VisitorAvatar
+                seed={resolveVisitorAvatarSeed(
+                  session.userId,
+                  session.visitorId,
+                )}
+                className="size-12"
+              />
               <div className="min-w-0">
                 <h1 className="min-w-0 truncate text-2xl font-semibold tracking-tight text-foreground">
                   {displayName}
@@ -506,7 +519,10 @@ export const SessionMapHero = memo(function SessionMapHero({
           )
         ) : (
           <div key="empty" className="flex min-w-0 items-center gap-3">
-            <VisitorAvatar seed={session.visitorId} className="size-12" />
+            <VisitorAvatar
+              seed={resolveVisitorAvatarSeed(session.userId, session.visitorId)}
+              className="size-12"
+            />
             <div className="min-w-0">
               <h1 className="min-w-0 truncate text-2xl font-semibold tracking-tight text-foreground">
                 {labels.anonymous}
