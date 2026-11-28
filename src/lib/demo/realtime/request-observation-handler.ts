@@ -24,12 +24,32 @@ export function demoRequestObservationResponse(
   const detailRequested = params.detail === "1";
   const traceId = String(params.traceId || "");
   const rayId = String(params.rayId || "");
+  const rawPage = String(params.source || "");
+  const source =
+    rawPage === "abnormal"
+      ? "blocked"
+      : rawPage === "normal"
+        ? "included"
+        : rawPage;
+  const rawDimensionSource = String(params.dimensionSource || "blocked");
+  const dimensionSource =
+    rawDimensionSource === "normal" || rawDimensionSource === "included"
+      ? "included"
+      : "blocked";
+  const eventSource =
+    source === "blocked" || source === "included"
+      ? source
+      : params.dimensionTab
+        ? dimensionSource
+        : undefined;
   const data = generateDemoRequestObservationEvents(
     minutes,
     Number.isFinite(to) && to > 0 ? to : undefined,
     detailRequested
       ? { metadataMatch: { traceId, rayId } }
-      : { includeMetadataJson: false },
+      : eventSource
+        ? { includeMetadataJson: false, source: eventSource }
+        : { includeMetadataJson: false },
   );
   const serializeDetailEvent = (event: Record<string, unknown>) => {
     const { sampleWeight: _sampleWeight, ...serialized } = event;
@@ -94,13 +114,6 @@ export function demoRequestObservationResponse(
     };
   }
 
-  const rawPage = String(params.source || "");
-  const source =
-    rawPage === "abnormal"
-      ? "blocked"
-      : rawPage === "normal"
-        ? "included"
-        : rawPage;
   const events = source === "included" ? includedEvents : blockedEvents;
   if (source === "blocked" || source === "included") {
     const page = demoPage(
@@ -133,15 +146,6 @@ export function demoRequestObservationResponse(
   if (params.dimensionTab) {
     const group = String(params.dimensionGroup || "");
     const tab = String(params.dimensionTab);
-    const rawDimensionSource = String(params.dimensionSource || "blocked");
-    const dimensionSource =
-      rawDimensionSource === "abnormal"
-        ? "blocked"
-        : rawDimensionSource === "normal"
-          ? "included"
-          : rawDimensionSource === "included"
-            ? "included"
-            : "blocked";
     const dimensionEvents =
       dimensionSource === "included" ? includedEvents : blockedEvents;
     const counts = new Map<

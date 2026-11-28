@@ -32,6 +32,10 @@ import {
 } from "@/lib/edge/analytics/providers/d1/internal/comparison-dimensions";
 import { resolveCrossBreakdownDimension } from "@/lib/edge/analytics/providers/d1/internal/core-dimensions";
 import { VISIT_SOURCE_COLUMNS } from "@/lib/edge/analytics/providers/d1/internal/core-sources";
+import {
+  buildTimeBuckets,
+  timeBucketCase,
+} from "@/lib/edge/analytics/providers/d1/internal/core-time";
 import { DEFAULT_EVENT_RECORD_SORT } from "@/lib/edge/analytics/providers/d1/internal/core-types";
 import {
   decodeDimensionCursor,
@@ -5573,6 +5577,103 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
           expect(isolated.trend.every((row) => row.siteId === "site-a")).toBe(
             true,
           );
+        }
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it("preserves long compact team trend buckets and site isolation", async () => {
+    const { db } = runFixture();
+    try {
+      const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+      const database = createSqliteD1Database(db, trace);
+      const env = { DB: database } as never;
+      const longWindow = {
+        ...WINDOW,
+        endExclusiveMs: 20 * 60000,
+        nowMs: 21 * 60000,
+      };
+      const buckets = buildTimeBuckets(longWindow, "minute");
+      const compact = timeBucketCase(buckets, "started_at", {
+        compactUniform: true,
+      }).sql;
+      const original = timeBucketCase(buckets, "started_at").sql;
+      const baseline = {
+        DB: {
+          prepare(sql: string) {
+            return database.prepare(sql.replaceAll(compact, original));
+          },
+        },
+      } as never;
+      for (const ids of [SITES, SITES.slice(0, 1)]) {
+        const plain = await queryTeamTrendFromD1(
+          env,
+          ids,
+          longWindow,
+          "minute",
+        );
+        expect(trace.preparedSql.at(-1)).toContain(compact);
+        expect(plain).toEqual(
+          await queryTeamTrendFromD1(baseline, ids, longWindow, "minute"),
+        );
+        for (const scope of ["session", "visitor"] as const) {
+          const doc = parseFilterDsl(
+            'geo.country eq "US"',
+            analyticsFilterRegistry,
+          );
+          const plan = createScopedFilterPlan("team-dashboard", doc, scope)!;
+          const filters = attachScopedFilterMetadata(doc, {
+            requestedScope: scope,
+            resolvedScope: plan.scope,
+            plan,
+            time: createQueryTime(
+              longWindow.startMs,
+              longWindow.endExclusiveMs,
+              "UTC",
+              longWindow.nowMs,
+            ),
+            siteIds: ids,
+          });
+          const actual = await queryTeamScopedCurrentFromD1(
+            env,
+            ids,
+            longWindow,
+            "minute",
+            filters,
+          );
+          expect(trace.preparedSql.at(-1)).toContain(compact);
+          expect(actual).toEqual(
+            await queryTeamScopedCurrentFromD1(
+              baseline,
+              ids,
+              longWindow,
+              "minute",
+              filters,
+            ),
+          );
+          const trend = await queryTeamTrendFromD1(
+            env,
+            ids,
+            longWindow,
+            "minute",
+            undefined,
+            filters,
+          );
+          expect(trace.preparedSql.at(-1)).toContain(compact);
+          expect(trend).toEqual(
+            await queryTeamTrendFromD1(
+              baseline,
+              ids,
+              longWindow,
+              "minute",
+              undefined,
+              filters,
+            ),
+          );
+          expect(actual.trend).toEqual(trend);
+          expect(trend.every((row) => ids.includes(row.siteId))).toBe(true);
         }
       }
     } finally {

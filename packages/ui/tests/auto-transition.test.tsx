@@ -1,8 +1,9 @@
 import { act } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, hydrateRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 
+import { AnimatedNumber } from "../src/components/ui/animated-number";
 import { AutoResizer } from "../src/components/ui/auto-resizer";
 import { AutoTransition } from "../src/components/ui/auto-transition";
 import { DataTableSwitch } from "../src/components/ui/data-table-switch";
@@ -192,3 +193,33 @@ it.each([
     }
   },
 );
+
+it("preserves static number SSR markup and hydrates without mismatch", async () => {
+  const render = (value: number) => (
+    <AnimatedNumber
+      value={value}
+      continuous
+      className="tabular-nums"
+      style={{ color: "red" }}
+    />
+  );
+  const container = document.createElement("div");
+  container.innerHTML = renderToStaticMarkup(render(12));
+  expect(container.firstElementChild?.tagName).toBe("SPAN");
+  expect(container.textContent).toBe("12");
+  document.body.append(container);
+  const errors = vi.fn();
+  let root: Root | undefined;
+  try {
+    await act(async () => {
+      root = hydrateRoot(container, render(12), { onRecoverableError: errors });
+    });
+    const element = container.querySelector("number-flow-react");
+    expect(element).not.toBeNull();
+    expect(element?.classList.contains("tabular-nums")).toBe(true);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    if (root) await act(async () => root!.unmount());
+    container.remove();
+  }
+});

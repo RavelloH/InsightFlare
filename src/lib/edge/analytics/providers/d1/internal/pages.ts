@@ -888,7 +888,7 @@ export async function queryPageCardTrendFromD1(
     ? null
     : buildVisitFilterSql(filters, "visit_source", { window });
   const buckets = buildTimeBuckets(window, interval);
-  const bucket = timeBucketCase(buckets, "startedAt");
+  const bucket = timeBucketCase(buckets, "startedAt", { compactUniform: true });
   const filteredClause = appendSqlConditions(filter?.clause ?? "", [
     `TRIM(COALESCE(pathname, '')) IN (${requestedPathnames.map(() => "?").join(", ")})`,
   ]);
@@ -954,7 +954,7 @@ export async function queryPageCardDetailsFromD1(
     ? null
     : buildVisitFilterSql(filters, "visit_source", { window });
   const buckets = buildTimeBuckets(window, interval);
-  const bucket = timeBucketCase(buckets, "startedAt");
+  const bucket = timeBucketCase(buckets, "startedAt", { compactUniform: true });
   const filteredClause = appendSqlConditions(filter?.clause ?? "", [
     `TRIM(COALESCE(pathname, '')) IN (${requestedPathnames.map(() => "?").join(", ")})`,
   ]);

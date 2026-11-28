@@ -5,7 +5,11 @@ import { describe, expect, it, vi } from "vitest";
 import type { FilterDocument } from "@/lib/edge/analytics/contract";
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
 import { handlePerformanceContract as handlePerformance } from "@/lib/edge/analytics/interfaces/dashboard/protocol/analysis";
-import type { QueryWindow } from "@/lib/edge/analytics/providers/d1/internal/core";
+import {
+  buildTimeBuckets,
+  type QueryWindow,
+  timeBucketCase,
+} from "@/lib/edge/analytics/providers/d1/internal/core";
 import {
   queryAllPerformanceTrendsFromD1,
   queryPerformanceCountriesFromD1,
@@ -1236,6 +1240,19 @@ describe("edge query performance D1 helpers", () => {
         999,
         999,
       );
+      const buckets = buildTimeBuckets(longWindow, "hour");
+      const compact = timeBucketCase(buckets, "started_at", {
+        compactUniform: true,
+      }).sql;
+      const original = timeBucketCase(buckets, "started_at").sql;
+      const baseline = {
+        ...env,
+        DB: {
+          prepare(sql: string) {
+            return d1.prepare(sql.replaceAll(compact, original));
+          },
+        } as unknown as D1Database,
+      };
       const result = await queryAllPerformanceTrendsFromD1(
         env,
         siteId,
@@ -1245,9 +1262,19 @@ describe("edge query performance D1 helpers", () => {
       );
       expect(d1.calls[0]?.sql).toContain("CAST(started_at AS INTEGER)");
       for (const metric of ["ttfb", "fcp", "lcp", "cls", "inp"] as const) {
-        expect(result[metric]).toEqual(
+        const independent = await queryPerformanceTrendFromD1(
+          env,
+          siteId,
+          longWindow,
+          "hour",
+          EMPTY_FILTER_DOCUMENT,
+          metric,
+        );
+        expect(d1.calls.at(-1)?.sql).toContain(compact);
+        expect(result[metric]).toEqual(independent);
+        expect(independent).toEqual(
           await queryPerformanceTrendFromD1(
-            env,
+            baseline,
             siteId,
             longWindow,
             "hour",
@@ -1256,6 +1283,26 @@ describe("edge query performance D1 helpers", () => {
           ),
         );
       }
+      const dashboard = await queryPerformanceDashboardFromD1(
+        env,
+        siteId,
+        longWindow,
+        "hour",
+        EMPTY_FILTER_DOCUMENT,
+        10,
+      );
+      expect(d1.calls.at(-1)?.sql).toContain(compact);
+      expect(dashboard).toEqual(
+        await queryPerformanceDashboardFromD1(
+          baseline,
+          siteId,
+          longWindow,
+          "hour",
+          EMPTY_FILTER_DOCUMENT,
+          10,
+        ),
+      );
+      expect(dashboard.trends).toEqual(result);
     } finally {
       d1.close();
     }
