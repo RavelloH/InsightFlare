@@ -102,6 +102,108 @@ describe("observed overview views union", () => {
     startedAt,
     eventAt: startedAt,
   });
+  it("deduplicates visitors per bucket and moves existing sessions to earlier observed buckets", () => {
+    const reducer = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+    });
+    const fact = (
+      id: string,
+      at: number,
+      visitorId: string,
+      sessionId: string,
+    ) => ({ ...view(id, at), visitorId, sessionId });
+    const late = fact("late", 140, "v2", "s2");
+    reducer.observeBatch([
+      fact("a", 110, "v1", "s1"),
+      late,
+      late,
+      fact("future", 200, "v3", "s3"),
+    ]);
+    expect(
+      reducer.installBaseline({
+        ...baseline,
+        trend: [
+          [0, 100, 7],
+          [100, 150, 1],
+          [150, 300, 1],
+        ],
+        distinct: { visitorIds: ["v1", "v2"], sessionIds: ["s1", "s2"] },
+        identityTrend: {
+          visitorIndicesByBucket: [[0, 1], [0], [1]],
+          firstBucketBySession: [0, 2],
+        },
+      }),
+    ).toBe(true);
+    expect(reducer.readIdentityTrend()).toEqual([
+      [0, 100, 2, 1],
+      [100, 150, 2, 1],
+      [150, 300, 1, 0],
+    ]);
+    expect(reducer.read()).toMatchObject({
+      views: 10,
+      distinct: { visitors: 2, sessions: 2 },
+    });
+    const before = reducer.readIdentityTrend();
+    reducer.observeBatch([late, fact("again", 141, "v2", "s2")]);
+    expect(reducer.readIdentityTrend()).toBe(before);
+    reducer.advanceEnd(201);
+    expect(reducer.readIdentityTrend()).toEqual([
+      [0, 100, 2, 1],
+      [100, 150, 2, 1],
+      [150, 300, 2, 1],
+    ]);
+    expect(reducer.readIdentityTrend()?.[0]).toBe(before?.[0]);
+    expect(reducer.read()).toMatchObject({
+      views: 12,
+      distinct: { visitors: 3, sessions: 3 },
+    });
+    reducer.observeBatch([fact("again", 141, "wrong", "s2")]);
+    expect(reducer.readIdentityTrend()).toBeNull();
+    expect(reducer.readTrend()).not.toBeNull();
+  });
+  it("rejects malformed bucket membership without losing valid views or totals", () => {
+    const variants = [
+      { visitorIndicesByBucket: [[0], [0], [1]], firstBucketBySession: [0, 3] },
+      { visitorIndicesByBucket: [[0], [0], [0]], firstBucketBySession: [0, 2] },
+      {
+        visitorIndicesByBucket: [[0], [0, 0], [1]],
+        firstBucketBySession: [0, 2],
+      },
+      {
+        visitorIndicesByBucket: [[0, 1], [0], [1]],
+        firstBucketBySession: [1, 1],
+      },
+    ];
+    for (const identityTrend of variants) {
+      const reducer = createObservedOverviewViews({
+        siteId: "s",
+        fromMs: 0,
+        tailFromMs: 100,
+        endExclusiveMs: 200,
+      });
+      expect(
+        reducer.installBaseline({
+          ...baseline,
+          trend: [
+            [0, 100, 7],
+            [100, 150, 1],
+            [150, 200, 1],
+          ],
+          distinct: { visitorIds: ["v1", "v2"], sessionIds: ["s1", "s2"] },
+          identityTrend,
+        }),
+      ).toBe(true);
+      expect(reducer.readIdentityTrend()).toBeNull();
+      expect(reducer.readTrend()).not.toBeNull();
+      expect(reducer.read()).toMatchObject({
+        views: 9,
+        distinct: { visitors: 2, sessions: 2 },
+      });
+    }
+  });
   it("merges all low-cardinality historical candidates with only additional accepted visits", () => {
     const reducer = createObservedOverviewViews({
       siteId: "s",

@@ -1120,6 +1120,10 @@ filterBuilder:
   addGroup: Add group
   invalid: Complete each filter condition before applying.
 realtime:
+  overviewIdentityTrendVisitors: "Observed visitor trend"
+  overviewIdentityTrendSessions: "Observed session trend"
+  overviewIdentityTrendDescription: "Latest 30 calendar buckets. Visitors are deduplicated per bucket; sessions are attributed to their earliest visit."
+  overviewIdentityTrendUnavailable: "Visitor and session trends unavailable (membership coverage or budget)."
   overviewObservationDimensionTitle: "Observed report distribution · top 8"
   overviewObservationDimensionDescription: "Captured SQL views plus additional observed views. Available only with complete baseline dimension candidates."
   overviewObservationDimensionUnavailable: "Full report distribution unavailable. Only the increment distribution is shown."

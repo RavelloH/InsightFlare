@@ -1116,6 +1116,10 @@ filterBuilder:
   addGroup: 添加分组
   invalid: 请先完成每一条筛选条件。
 realtime:
+  overviewIdentityTrendVisitors: "观测访客趋势"
+  overviewIdentityTrendSessions: "观测会话趋势"
+  overviewIdentityTrendDescription: "最近30个时间桶。访客在各桶内去重，会话归入首次访问所在的时间桶。"
+  overviewIdentityTrendUnavailable: "访客与会话趋势不可用（身份覆盖或预算限制）。"
   overviewObservationDimensionTitle: "报告观测分布 · 前8项"
   overviewObservationDimensionDescription: "基线 SQL 浏览量与新增观测浏览的合计，仅在基线维度候选完整时提供。"
   overviewObservationDimensionUnavailable: "完整报告分布不可用，仅展示新增观测分布。"

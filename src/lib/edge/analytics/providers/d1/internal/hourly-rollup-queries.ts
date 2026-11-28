@@ -14,6 +14,7 @@ import {
   REALTIME_BASELINE_TAIL_MAX_MS,
   REALTIME_DISTINCT_MAX_ID_BYTES,
   REALTIME_DISTINCT_MAX_IDS,
+  REALTIME_IDENTITY_TREND_MAX_REFERENCES,
   REALTIME_LOW_CARDINALITY_FIELDS,
   REALTIME_LOW_CARDINALITY_MAX_BYTES,
   REALTIME_LOW_CARDINALITY_MAX_KEYS,
@@ -1005,6 +1006,98 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
                   )
                     viewsBaseline = withBounces;
                 }
+              }
+            }
+          }
+          // Reuse existing per-bucket sets and earliest session positions.
+          // Only the private candidate serializes dictionary indices, never another SQL read.
+          const membership = viewsBaseline.distinct;
+          const trendAccumulator = trendBySite?.get(siteId);
+          if (
+            viewsBaseline.trend &&
+            membership &&
+            trendAccumulator &&
+            trendRows
+          ) {
+            const visitorIndex = new Map(
+              membership.visitorIds.map((id, i) => [id, i]),
+            );
+            const visitorIndicesByBucket: number[][] = [];
+            const firstBucketBySession: number[] = [];
+            const rowByBucket = new Map(
+              trendRows.map((row) => [row.bucket, row]),
+            );
+            const positions = new Map(
+              buckets.map((bucket, i) => [bucket.index, i]),
+            );
+            let references = membership.sessionIds.length,
+              valid = true;
+            const seenVisitors = new Set<number>();
+            const sessionCounts = new Array(buckets.length).fill(0);
+            for (const bucket of buckets) {
+              const visitors = trendAccumulator.bucketAccumulators.get(
+                bucket.index,
+              )?.visitors;
+              const indices: number[] = [];
+              if (visitors)
+                for (const id of visitors) {
+                  const i = visitorIndex.get(id);
+                  if (
+                    i === undefined ||
+                    ++references > REALTIME_IDENTITY_TREND_MAX_REFERENCES
+                  ) {
+                    valid = false;
+                    break;
+                  }
+                  indices.push(i);
+                  seenVisitors.add(i);
+                }
+              if (
+                !valid ||
+                indices.length !==
+                  (rowByBucket.get(bucket.index)?.visitors ?? 0)
+              ) {
+                valid = false;
+                break;
+              }
+              visitorIndicesByBucket.push(indices);
+            }
+            if (valid && seenVisitors.size === membership.visitorIds.length) {
+              for (const id of membership.sessionIds) {
+                const at = trendAccumulator.sessionFirstAt.get(id);
+                const bucket =
+                  at === undefined
+                    ? null
+                    : bucketIndexForTimestamp(buckets, at);
+                const position =
+                  bucket === null ? undefined : positions.get(bucket);
+                if (position === undefined) {
+                  valid = false;
+                  break;
+                }
+                firstBucketBySession.push(position);
+                sessionCounts[position]++;
+              }
+              if (
+                valid &&
+                buckets.every(
+                  (bucket, i) =>
+                    sessionCounts[i] ===
+                    (rowByBucket.get(bucket.index)?.sessions ?? 0),
+                )
+              ) {
+                const withIdentityTrend = {
+                  ...viewsBaseline,
+                  identityTrend: {
+                    visitorIndicesByBucket,
+                    firstBucketBySession,
+                  },
+                };
+                if (
+                  encoder.encode(JSON.stringify(withIdentityTrend))
+                    .byteLength <= MAX_VIEWS_BASELINE_BYTES
+                )
+                  viewsBaseline = withIdentityTrend;
               }
             }
           }

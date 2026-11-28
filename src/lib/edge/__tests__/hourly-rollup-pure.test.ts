@@ -379,6 +379,7 @@ describe("queryOverviewAndTrendForSitesFromHourlyRollupsPartial", () => {
     expect(result.trend).toEqual(ordinary.trend);
     expect(ordinary.viewsBaseline?.trend).toBeUndefined();
     expect(ordinary.viewsBaseline?.trendCalendar).toBeUndefined();
+    expect(ordinary.viewsBaseline?.identityTrend).toBeUndefined();
     expect(result.viewsBaseline?.trendCalendar).toEqual({
       interval: "hour",
       timeZone: "UTC",
@@ -387,10 +388,54 @@ describe("queryOverviewAndTrendForSitesFromHourlyRollupsPartial", () => {
       [baselineHour, 2 * baselineHour, 3],
       [2 * baselineHour, 3 * baselineHour, 3],
     ]);
+    expect(result.viewsBaseline?.identityTrend).toEqual({
+      visitorIndicesByBucket: [[0], [0]],
+      firstBucketBySession: [0],
+    });
     expect(candidate.all).toHaveBeenCalledTimes(3);
     expect(standard.all).toHaveBeenCalledTimes(3);
   });
 
+  it("omits identity trend when cross-bucket references exceed the budget despite a valid whole-window dictionary", async () => {
+    const ids = Array.from({ length: 5001 }, (_, i) => "v" + i);
+    const db = makeDbMock();
+    db.all
+      .mockResolvedValueOnce({
+        results: [{ siteId: "site-1", aggregatedUntilHour: 1 }],
+      })
+      .mockResolvedValueOnce({
+        results: [
+          {
+            siteId: "site-1",
+            hourBucket: 1,
+            views: 5001,
+            durationMsSum: 0,
+            durationMsCount: 0,
+            visitorSetJson: JSON.stringify(ids),
+            sessionCountsJson: "[]",
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        results: ids.map((visitorId, i) => ({
+          ...tailRow("v" + i, 2 * baselineHour + i),
+          visitorId,
+          sessionId: "",
+        })),
+      });
+    const result = await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+      { DB: db } as unknown as Env,
+      ["site-1"],
+      baselineWindow,
+      "hour",
+      undefined,
+      { viewsBaselineTailFromMs: baselineTail, includeViewsTrend: true },
+    );
+    expect(result.viewsBaseline?.distinct?.visitorIds).toHaveLength(5001);
+    expect(result.viewsBaseline?.trend).toBeDefined();
+    expect(result.viewsBaseline?.identityTrend).toBeUndefined();
+    expect(db.all).toHaveBeenCalledTimes(3);
+  });
   it("omits oversized distinct membership independently of views and trend", async () => {
     const rows = Array.from({ length: 5000 }, (_, i) => ({
       ...tailRow("ignored-" + i, 2 * baselineHour + 1 + i),

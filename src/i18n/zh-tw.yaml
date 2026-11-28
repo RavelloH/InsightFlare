@@ -1118,6 +1118,10 @@ filterBuilder:
   addGroup: 新增分組
   invalid: 請先完成每一條篩選條件。
 realtime:
+  overviewIdentityTrendVisitors: "觀測訪客趨勢"
+  overviewIdentityTrendSessions: "觀測工作階段趨勢"
+  overviewIdentityTrendDescription: "最近30個時間區間。訪客在各區間內去重，工作階段歸入首次瀏覽所在的區間。"
+  overviewIdentityTrendUnavailable: "訪客與工作階段趨勢無法使用（身分涵蓋或預算限制）。"
   overviewObservationDimensionTitle: "報表觀測分布 · 前8項"
   overviewObservationDimensionDescription: "基準 SQL 瀏覽量與新增觀測瀏覽的合計，僅在基準維度候選完整時提供。"
   overviewObservationDimensionUnavailable: "完整報表分布無法使用，僅顯示新增觀測分布。"

@@ -1117,6 +1117,10 @@ filterBuilder:
   addGroup: グループを追加
   invalid: 適用する前に、すべての条件を入力してください。
 realtime:
+  overviewIdentityTrendVisitors: "観測訪問者の推移"
+  overviewIdentityTrendSessions: "観測セッションの推移"
+  overviewIdentityTrendDescription: "直近30区間。訪問者は区間ごとに重複排除し、セッションは最初の閲覧区間に計上します。"
+  overviewIdentityTrendUnavailable: "訪問者とセッションの推移は利用できません（範囲または予算の制限）。"
   overviewObservationDimensionTitle: "レポート観測分布 · 上位8件"
   overviewObservationDimensionDescription: "基準のSQLページビューと追加観測の合計。基準の項目候補が完全な場合にのみ表示します。"
   overviewObservationDimensionUnavailable: "レポート全体の分布は利用できません。増分の分布のみ表示します。"

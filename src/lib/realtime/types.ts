@@ -17,6 +17,18 @@ export const REALTIME_AUTHORIZATION_REVOKED_CLOSE_CODE = 4003;
 // Optional distinct membership shares the existing total baseline byte budget.
 export const REALTIME_DISTINCT_MAX_IDS = 10_000;
 export const REALTIME_DISTINCT_MAX_ID_BYTES = 1024 * 1024;
+export const REALTIME_IDENTITY_TREND_MAX_REFERENCES = 10_000;
+/** Dictionary indices into distinct.visitorIds and distinct.sessionIds. */
+export interface RealtimeIdentityTrendBaseline {
+  readonly visitorIndicesByBucket: readonly (readonly number[])[];
+  readonly firstBucketBySession: readonly number[];
+}
+export type RealtimeIdentityTrendBucket = readonly [
+  startMs: number,
+  endExclusiveMs: number,
+  visitors: number,
+  sessions: number,
+];
 export interface RealtimeDistinctBaseline {
   readonly visitorIds: readonly string[];
   readonly sessionIds: readonly string[];
@@ -72,6 +84,7 @@ export interface RealtimeViewsBaseline {
   };
   /** Exact membership from the same overview accumulator, not a cardinality sketch. */
   readonly distinct?: RealtimeDistinctBaseline;
+  readonly identityTrend?: RealtimeIdentityTrendBaseline;
   /** Complete distributions of the captured SQL views, only when all counted visits have raw dimensions. */
   readonly dimensions?: RealtimeLowCardinalityBaseline;
   readonly persistedTail: readonly (readonly [

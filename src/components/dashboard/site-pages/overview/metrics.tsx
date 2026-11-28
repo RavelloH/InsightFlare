@@ -723,6 +723,7 @@ function OverviewRealtimeObservation({
                 {preview.trend && preview.trend.length > 0 ? (
                   <div
                     className="flex h-12 items-end gap-0.5"
+                    data-realtime-views-trend
                     role="img"
                     aria-label={
                       development
@@ -743,6 +744,58 @@ function OverviewRealtimeObservation({
                     ))}
                   </div>
                 ) : null}
+                <div className="space-y-2" data-realtime-identity-trend>
+                  {preview.identityTrend ? (
+                    <>
+                      <p className="text-xs text-muted-foreground">
+                        {copy.overviewIdentityTrendDescription}
+                      </p>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        {(
+                          [
+                            [2, copy.overviewIdentityTrendVisitors],
+                            [3, copy.overviewIdentityTrendSessions],
+                          ] as const
+                        ).map(([index, label]) => {
+                          const rows = preview.identityTrend!.slice(-30),
+                            max = Math.max(1, ...rows.map((row) => row[index]));
+                          return (
+                            <div key={index} className="space-y-1">
+                              <p className="text-xs font-medium">{label}</p>
+                              <div
+                                className="flex h-12 items-end gap-0.5"
+                                role="img"
+                                aria-label={label}
+                                data-identity-trend={
+                                  index === 2 ? "visitors" : "sessions"
+                                }
+                              >
+                                {rows.map((row) => (
+                                  <div
+                                    key={row[0]}
+                                    className="min-w-0 flex-1 rounded-sm bg-foreground/60"
+                                    style={{
+                                      height:
+                                        Math.max(1, (row[index] / max) * 48) +
+                                        "px",
+                                    }}
+                                    title={numberFormat(locale, row[index])}
+                                    data-bucket-count={row[index]}
+                                    aria-hidden="true"
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-muted-foreground">
+                      {copy.overviewIdentityTrendUnavailable}
+                    </p>
+                  )}
+                </div>
               </>
             ) : preview.result?.phase === "invalid" ? (
               <p>

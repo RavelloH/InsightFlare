@@ -33,6 +33,7 @@ import {
 } from "@/lib/realtime/coverage";
 import type {
   RealtimeChannelState,
+  RealtimeIdentityTrendBucket,
   RealtimeViewsBaseline,
   RealtimeViewsTrendBucket,
 } from "@/lib/realtime/types";
@@ -632,6 +633,7 @@ export function useOverviewRealtimeViews(
     token: typeof token;
     result: ObservedViewsResult;
     trend: readonly RealtimeViewsTrendBucket[] | null;
+    identityTrend: readonly RealtimeIdentityTrendBucket[] | null;
     dimensions: ObservedDimensionDistribution | null;
   } | null>(null);
 
@@ -688,22 +690,27 @@ export function useOverviewRealtimeViews(
         const isCurrent = () => active && owner.current === generation;
         let lastResult: ObservedViewsResult | undefined;
         let lastTrend: readonly RealtimeViewsTrendBucket[] | null = null;
+        let lastIdentityTrend: readonly RealtimeIdentityTrendBucket[] | null =
+          null;
         let lastDimensions: ObservedDimensionDistribution | null = null;
         const publish = (result: ObservedViewsResult) => {
           if (result.phase === "invalid") stopTimer();
           if (!isCurrent()) return;
           const trend = session?.readTrend() ?? null;
+          const identityTrend = session?.readIdentityTrend?.() ?? null;
           const dimensions = session?.readDimensions?.() ?? null;
           if (
             lastResult === result &&
             lastTrend === trend &&
+            lastIdentityTrend === identityTrend &&
             lastDimensions === dimensions
           )
             return;
           lastResult = result;
           lastTrend = trend;
+          lastIdentityTrend = identityTrend;
           lastDimensions = dimensions;
-          setPublished({ token, result, trend, dimensions });
+          setPublished({ token, result, trend, dimensions, identityTrend });
         };
         session = beginObservedOverviewViews(
           {
@@ -789,6 +796,8 @@ export function useOverviewRealtimeViews(
   return {
     result: eligible && published?.token === token ? published.result : null,
     trend: eligible && published?.token === token ? published.trend : null,
+    identityTrend:
+      eligible && published?.token === token ? published.identityTrend : null,
     dimensions:
       eligible && published?.token === token ? published.dimensions : null,
     ready:
