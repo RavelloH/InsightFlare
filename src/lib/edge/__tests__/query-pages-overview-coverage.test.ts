@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  analyticsFilterRegistry,
   createQueryTime,
   EMPTY_FILTER_DOCUMENT,
   type FilterDocument,
@@ -42,6 +43,7 @@ import {
   decodePagesCursor,
   queryDimensionAggregate,
   queryPageCardDetailsFromD1,
+  queryPageCardMetricsAndDetailsFromD1,
   queryPageCardMetricsFromD1,
   queryPageCardTitlesFromD1,
   queryPageCardTrendFromD1,
@@ -61,6 +63,7 @@ import {
   queryTopReferrersFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/referrers";
 import type { Env } from "@/lib/edge/types";
+import { parseFilterDsl } from "@/lib/filter-contract";
 
 import { filterFixture } from "./filter-fixtures";
 import { installVisitSiteIdentityFixture } from "./site-identity-fixture";
@@ -1796,6 +1799,175 @@ describe("edge paginated page and referrer readers", () => {
           "/keep%_shared",
         ]);
       }
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("shares complex visitor page facts only for the measured first-page shape", async () => {
+    const sqlite = createScopedOverviewSqliteEnv();
+    const calls: string[] = [];
+    const env = {
+      ...sqlite.env,
+      DAILY_SALT_SECRET: "test-secret",
+      DB: {
+        prepare(sql: string) {
+          calls.push(sql);
+          return sqlite.env.DB.prepare(sql);
+        },
+      } as unknown as D1Database,
+    };
+    try {
+      const insert = sqlite.database.prepare(`
+        INSERT INTO visits (visit_id, site_id, visitor_id, session_id, status,
+          started_at, last_activity_at, pathname, hostname, country, browser,
+          duration_ms, title)
+        VALUES (?, ?, ?, ?, 'closed', ?, ?, ?, 'example.test', ?, ?, ?, ?)
+      `);
+      for (const [
+        id,
+        visitor,
+        session,
+        minute,
+        path,
+        country,
+        browser,
+        duration,
+        title,
+      ] of [
+        ["a1", "a", "s1", 1, "/a", "US", "Safari", 10, "A"],
+        ["a2", "a", "s1", 2, "/a", "CA", "Safari", 20, "A"],
+        ["a3", "a", "s2", 65, "/a", "CA", "Safari", 30, "A2"],
+        ["b1", "b", "shared", 5, "/b", "CA", "Chrome", 0, "B"],
+        ["b2", "b", "shared", 66, "/b", "CA", "Safari", 5, "B2"],
+        ["c1", "c", "shared", 7, "/c", "US", "Firefox", 6, "C"],
+        ["w1", "w", "", 9, "\t/legacy\t", "US", "Safari", -1, "Legacy"],
+        ["x1", "x", "x", 10, "/docs", "CA", "Safari", 10, "Excluded"],
+        ["old", "a", "s0", -15, "/a", "US", "Safari", 15, "Old"],
+      ] as const) {
+        const at = baseMs + minute * 60000;
+        insert.run(
+          id,
+          siteId,
+          visitor,
+          session,
+          at,
+          at,
+          path,
+          country,
+          browser,
+          duration,
+          title,
+        );
+      }
+      const filters = prepareScopedQuery("pages-dashboard", {
+        context: siteQueryContext(siteId, "private-dashboard"),
+        time: createQueryTime(
+          window.startMs,
+          window.endExclusiveMs,
+          "UTC",
+          window.nowMs,
+        ),
+        filters: parseFilterDsl(
+          '(geo.country eq "US" or client.browser eq "Chrome") and not (page.path eq "/docs")',
+          analyticsFilterRegistry,
+        ),
+        scopePreference: "visitor",
+      }).filters!;
+      for (const limit of [2, 10]) {
+        const metrics = await queryPageCardMetricsFromD1(
+          env,
+          siteId,
+          window,
+          filters,
+          { limit: limit + 1 },
+        );
+        const paths = metrics.slice(0, limit).map((row) => row.pathname);
+        const details = await queryPageCardDetailsFromD1(
+          env,
+          siteId,
+          window,
+          "hour",
+          filters,
+          paths,
+          3,
+        );
+        const before = calls.length;
+        const shared = await queryPageCardMetricsAndDetailsFromD1(
+          env,
+          siteId,
+          window,
+          "hour",
+          filters,
+          limit,
+        );
+        expect(shared).toEqual({ metrics, details });
+        expect(calls[before]).toContain("page_rows AS MATERIALIZED");
+        expect(calls.length - before).toBe(limit === 2 ? 1 : 2);
+        if (limit === 2) {
+          expect(
+            shared.details.trend.every((row) => paths.includes(row.pathname)),
+          ).toBe(true);
+        }
+      }
+      const input = {
+        window,
+        filters,
+        interval: "hour" as const,
+        page: { limit: 2, cursor: null },
+      };
+      calls.length = 0;
+      const first = await queryPagesDashboard(env, siteId, input);
+      expect(calls).toHaveLength(2);
+      expect(calls[0]).toContain("page_rows AS MATERIALIZED");
+      expect(first.pagination.hasMore).toBe(true);
+      expect(first.items.map((row) => row.pathname)).toEqual(["/a", "/b"]);
+      expect(
+        await queryPagesDashboard(env, siteId, {
+          ...input,
+          sort: { key: "views", direction: "desc" },
+        }),
+      ).toEqual(first);
+      calls.length = 0;
+      const second = await queryPagesDashboard(env, siteId, {
+        ...input,
+        page: { limit: 2, cursor: first.pagination.nextCursor },
+      });
+      expect(
+        calls.every((sql) => !sql.includes("page_rows AS MATERIALIZED")),
+      ).toBe(true);
+      expect(
+        second.items.every(
+          (row) => !first.items.some((item) => item.pathname === row.pathname),
+        ),
+      ).toBe(true);
+      for (const extra of [
+        { search: "/" },
+        { sort: { key: "visitors" as const, direction: "desc" as const } },
+        { filters: EMPTY_FILTER_DOCUMENT },
+      ]) {
+        calls.length = 0;
+        await queryPagesDashboard(env, siteId, { ...input, ...extra });
+        expect(
+          calls.every((sql) => !sql.includes("page_rows AS MATERIALIZED")),
+        ).toBe(true);
+      }
+      calls.length = 0;
+      const emptyWindow = {
+        ...window,
+        startMs: window.endExclusiveMs + 1000,
+        endExclusiveMs: window.endExclusiveMs + 2000,
+      };
+      expect(
+        await queryPageCardMetricsAndDetailsFromD1(
+          env,
+          siteId,
+          emptyWindow,
+          "hour",
+          filters,
+          2,
+        ),
+      ).toEqual({ metrics: [], details: { titles: [], trend: [] } });
     } finally {
       sqlite.close();
     }
