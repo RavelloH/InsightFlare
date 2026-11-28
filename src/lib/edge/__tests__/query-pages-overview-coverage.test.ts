@@ -2746,6 +2746,44 @@ describe("edge overview D1 queries and handlers", () => {
           ),
         );
         expect(calls.at(-1)).toContain("CAST(startedAt AS INTEGER)");
+
+        const detailsWithTitles = await queryPageCardDetailsFromD1(
+          baseline,
+          siteId,
+          longWindow,
+          "hour",
+          filters,
+          paths,
+          3,
+        );
+        expect(
+          await queryPageCardDetailsFromD1(
+            actual,
+            siteId,
+            longWindow,
+            "hour",
+            filters,
+            paths,
+            0,
+          ),
+        ).toEqual({ titles: [], trend: detailsWithTitles.trend });
+        expect(calls.at(-1)).toContain("CAST(startedAt AS INTEGER)");
+        expect(calls.at(-1)).not.toContain("title_rollup");
+        expect(calls.at(-1)).not.toContain("ranked_titles");
+        expect(calls.at(-1)).not.toContain("filtered_visits AS MATERIALIZED");
+        const beforeEmpty = calls.length;
+        expect(
+          await queryPageCardDetailsFromD1(
+            actual,
+            siteId,
+            longWindow,
+            "hour",
+            filters,
+            ["", "  "],
+            0,
+          ),
+        ).toEqual({ titles: [], trend: [] });
+        expect(calls.length).toBe(beforeEmpty);
       }
     } finally {
       sqlite.close();

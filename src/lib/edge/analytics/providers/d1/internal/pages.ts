@@ -940,6 +940,22 @@ export async function queryPageCardDetailsFromD1(
   pathnames: string[],
   titleLimit: number,
 ): Promise<{ titles: PageCardTitleRow[]; trend: PageCardTrendRow[] }> {
+  // Comparison reference cards only need the trend. Reuse the existing
+  // single-pass reader instead of materializing visits and ranking titles
+  // that would all be discarded by a zero title limit.
+  if (titleLimit === 0) {
+    return {
+      titles: [],
+      trend: await queryPageCardTrendFromD1(
+        env,
+        siteId,
+        window,
+        interval,
+        filters,
+        pathnames,
+      ),
+    };
+  }
   const requestedPathnames = Array.from(
     new Set(
       pathnames
