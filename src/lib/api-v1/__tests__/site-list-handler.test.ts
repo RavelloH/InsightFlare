@@ -378,6 +378,7 @@ describe("planned site list analytics adapters", () => {
       expect.objectContaining({ interval: "day", limit: 8 }),
     );
     const record = {
+      userId: "account-42",
       eventId: "evt",
       eventName: "signup",
       occurredAt: 1,

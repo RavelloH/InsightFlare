@@ -926,6 +926,7 @@ describe("edge journey retention coverage", () => {
           }),
         );
         results.push(await result.json());
+        expect(calls.at(-1)?.sql).toContain("CAST(started_at AS INTEGER)");
         expect(
           calls.at(-1)?.sql.includes("json_group_array(DISTINCT bucket)"),
         ).toBe(count === 64);

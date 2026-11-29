@@ -173,10 +173,12 @@ export async function queryTrendFromD1(
   const visitBucket = timeBucketCase(
     buckets,
     scopedDataset ? "observed_at" : "started_at",
+    { compactUniform: true },
   );
   const sessionBucket = timeBucketCase(
     buckets,
     scopedDataset ? "session_observed_at" : "session_started_at",
+    { compactUniform: true },
   );
   const metricSource = scopedDataset
     ? scopedDataset.visitRelation

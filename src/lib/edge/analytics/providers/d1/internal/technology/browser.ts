@@ -48,6 +48,7 @@ export async function queryBrowserTrendFromD1(
     limit,
     "TRIM(COALESCE(browser, ''))",
     "browser",
+    { compressIdentities: true },
   );
 }
 

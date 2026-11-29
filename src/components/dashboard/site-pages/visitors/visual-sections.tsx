@@ -21,6 +21,7 @@ import { RiArrowLeftLine } from "@remixicon/react";
 import { LazyGeoCityBreadcrumbLabel } from "@/components/dashboard/geo/lazy-geo-location-label";
 import {
   formatRelativeTime,
+  resolveVisitorAvatarSeed,
   VisitorAvatar,
   visitorDisplayName,
 } from "@/components/dashboard/journeys/journey-display";
@@ -185,7 +186,10 @@ export const VisitorMapHero = memo(function VisitorMapHero({
           </div>
         ) : (
           <div key="ready" className="flex min-w-0 items-center gap-3">
-            <VisitorAvatar seed={visitor.visitorId} className="size-12" />
+            <VisitorAvatar
+              seed={resolveVisitorAvatarSeed(visitor.userId, visitor.visitorId)}
+              className="size-12"
+            />
             <div className="min-w-0">
               <h1 className="min-w-0 truncate text-2xl font-semibold tracking-tight text-foreground">
                 {displayName}

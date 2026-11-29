@@ -113,6 +113,7 @@ export interface EventsTrendResponseData {
 }
 
 export interface EventRecord {
+  userId?: string;
   eventId: string;
   eventName: string;
   eventKind?: "custom_event" | "pageview" | "session_start" | "leave";

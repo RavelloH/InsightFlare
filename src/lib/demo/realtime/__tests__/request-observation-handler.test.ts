@@ -194,6 +194,10 @@ describe("demo request observation response handler", () => {
       source: "abnormal",
       limit: "0",
     }) as Record<string, any>;
+    expect(generateData).toHaveBeenLastCalledWith(60, undefined, {
+      includeMetadataJson: false,
+      source: "blocked",
+    });
     expect(blocked.source).toBe("blocked");
     expect(blocked.data.pagination.limit).toBe(1);
     expect(blocked.data.items[0]).toHaveProperty("reasons");
@@ -202,6 +206,10 @@ describe("demo request observation response handler", () => {
       source: "normal",
       limit: "999",
     }) as Record<string, any>;
+    expect(generateData).toHaveBeenLastCalledWith(60, undefined, {
+      includeMetadataJson: false,
+      source: "included",
+    });
     expect(included.source).toBe("included");
     expect(included.data.pagination.limit).toBe(100);
     expect(included.data.items[0]).toHaveProperty("hostname");
@@ -237,6 +245,10 @@ describe("demo request observation response handler", () => {
         dimensionGroup,
         dimensionTab,
       }) as Record<string, any>;
+      expect(generateData).toHaveBeenLastCalledWith(60, undefined, {
+        includeMetadataJson: false,
+        source: "blocked",
+      });
       expect(result.dimension).toMatchObject({
         group: dimensionGroup,
         tab: dimensionTab,

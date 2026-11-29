@@ -298,7 +298,9 @@ export async function queryPerformanceTrendFromD1(
 ): Promise<PerformanceTrendPointRow[]> {
   const source = performanceVisitSource(siteId, window, filters);
   const buckets = buildTimeBuckets(window, interval);
-  const bucket = timeBucketCase(buckets, "started_at");
+  const bucket = timeBucketCase(buckets, "started_at", {
+    compactUniform: true,
+  });
   const column = performanceMetricColumn(metric);
   const filteredClause = appendSqlConditions(source.filterClause, [
     `${column} IS NOT NULL`,
@@ -354,7 +356,9 @@ export async function queryAllPerformanceTrendsFromD1(
 ): Promise<Record<PerformanceMetricKey, PerformanceTrendPointRow[]>> {
   const source = performanceVisitSource(siteId, window, filters);
   const buckets = buildTimeBuckets(window, interval);
-  const bucket = timeBucketCase(buckets, "started_at");
+  const bucket = timeBucketCase(buckets, "started_at", {
+    compactUniform: true,
+  });
   // Neither query counts page views. Prune observations without any
   // metrics before materialization, without changing the scoped eligibility.
   const filteredClause = appendSqlConditions(source.filterClause, [
@@ -558,7 +562,9 @@ export async function queryPerformanceDashboardFromD1(
 ): Promise<PerformanceDashboardResult> {
   const source = performanceVisitSource(siteId, window, filters);
   const buckets = buildTimeBuckets(window, interval);
-  const bucket = timeBucketCase(buckets, "started_at");
+  const bucket = timeBucketCase(buckets, "started_at", {
+    compactUniform: true,
+  });
   const pathExpr = "COALESCE(NULLIF(trim(pathname), ''), '/')";
   const countryExpr = "UPPER(TRIM(COALESCE(country, '')))";
   const sql = `

@@ -16,7 +16,9 @@ import {
 } from "@/lib/edge/analytics/contract";
 import {
   browserMajorVersionExpr,
+  buildTimeBuckets,
   type QueryWindow,
+  timeBucketCase,
 } from "@/lib/edge/analytics/providers/d1/internal/core";
 import { queryEventAnalyticsContextCardsFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-context";
 import { queryEventFieldsFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-fields";
@@ -28,6 +30,7 @@ import {
 import { queryEventSummaryMetricsFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-summary";
 import {
   queryEventsTrendFromD1,
+  queryEventTotalsTrendFromD1,
   queryEventTypeTrendFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/events-trend";
 import { queryFunnelAnalysis } from "@/lib/edge/analytics/providers/d1/internal/funnels";
@@ -605,6 +608,104 @@ describe("event detail D1 SQL", () => {
     }
   });
 
+  it("preserves long compact event buckets across named, shared and totals readers", async () => {
+    const { env, d1 } = createSqliteEventEnv();
+    const buckets = buildTimeBuckets(window, "minute");
+    const compact = timeBucketCase(buckets, "occurred_at", {
+      compactUniform: true,
+    }).sql;
+    const original = timeBucketCase(buckets, "occurred_at").sql;
+    const baseline = {
+      ...env,
+      DB: {
+        prepare(sql: string) {
+          return d1.prepare(sql.replaceAll(compact, original));
+        },
+      } as unknown as D1Database,
+    };
+    const prepared = prepareScopedQuery("event-trend", {
+      context: siteQueryContext(siteId, "private-dashboard"),
+      time: {
+        range: {
+          startMs: window.startMs,
+          endExclusiveMs: window.endExclusiveMs,
+        },
+        reportingTimeZone: "UTC",
+        capturedAtMs: window.nowMs,
+      },
+      filters: filterFixture({ country: "US" }),
+      scopePreference: "visitor",
+    } as QueryInput & { time: QueryTime }).filters!;
+    try {
+      for (const filters of [EMPTY_FILTER_DOCUMENT, prepared]) {
+        for (const name of [undefined, eventName]) {
+          const before = d1.calls.length;
+          const actual = await queryEventsTrendFromD1(
+            env,
+            siteId,
+            window,
+            "minute",
+            filters,
+            1,
+            name,
+          );
+          expect(
+            d1.calls.slice(before).some((call) => call.sql.includes(compact)),
+          ).toBe(true);
+          expect(actual).toEqual(
+            await queryEventsTrendFromD1(
+              baseline,
+              siteId,
+              window,
+              "minute",
+              filters,
+              1,
+              name,
+            ),
+          );
+        }
+        expect(
+          await queryEventTotalsTrendFromD1(
+            env,
+            siteId,
+            window,
+            "minute",
+            filters,
+          ),
+        ).toEqual(
+          await queryEventTotalsTrendFromD1(
+            baseline,
+            siteId,
+            window,
+            "minute",
+            filters,
+          ),
+        );
+        expect(
+          await queryEventTypeTrendFromD1(
+            env,
+            siteId,
+            window,
+            "minute",
+            filters,
+            eventName,
+          ),
+        ).toEqual(
+          await queryEventTypeTrendFromD1(
+            baseline,
+            siteId,
+            window,
+            "minute",
+            filters,
+            eventName,
+          ),
+        );
+      }
+    } finally {
+      d1.close();
+    }
+  });
+
   it("uses the event-name index for the all-events trend source", async () => {
     const { env, d1 } = createSqliteEventEnv();
 
@@ -871,6 +972,11 @@ describe("event detail D1 SQL", () => {
     const { env, d1 } = createSqliteEventEnv();
 
     try {
+      d1.database
+        .prepare(
+          "UPDATE visits SET user_id = ? WHERE visit_id IN (SELECT visit_id FROM custom_events WHERE event_id = ?)",
+        )
+        .run("account-42", "event-1");
       const records = await queryEventRecordPageFromD1(
         env,
         siteId,
@@ -892,6 +998,7 @@ describe("event detail D1 SQL", () => {
       );
 
       expect(records.rows.map((record) => record.eventId)).toEqual(["event-1"]);
+      expect(records.rows[0]?.userId).toBe("account-42");
       const query = d1.calls.at(-1);
       const plan = d1.database
         .prepare(`EXPLAIN QUERY PLAN ${query?.sql ?? "SELECT 1"}`)

@@ -90,6 +90,32 @@ describe("mock/request-observation", () => {
     expect(actualIncluded.summary).toEqual(originalIncluded.summary);
   });
 
+  it.each([60, 1440, 10080, 43200] as const)(
+    "preserves deterministic source events and sampling for %i minute windows",
+    (minutes) => {
+      const now = Date.UTC(2026, 10, 28);
+      const full = generateDemoRequestObservationEvents(minutes, now, {
+        includeMetadataJson: false,
+      });
+      for (const source of ["blocked", "included"] as const) {
+        const result = generateDemoRequestObservationEvents(minutes, now, {
+          includeMetadataJson: false,
+          source,
+        });
+        const expected =
+          source === "blocked" ? full.blockedEvents : full.includedEvents;
+        expect(result.sampling).toEqual(full.sampling);
+        expect(result.window).toEqual(full.window);
+        expect(result.allEvents.length).toBe(expected.length);
+        // Compare every field and ordering without a large deep-equality traversal.
+        expect(JSON.stringify(result.allEvents)).toBe(JSON.stringify(expected));
+        expect(
+          source === "blocked" ? result.includedEvents : result.blockedEvents,
+        ).toEqual([]);
+      }
+    },
+  );
+
   it("generates weighted blocked and included request observation data", () => {
     const data = generateDemoRequestObservationData(1440);
     const allEvents = [...data.blockedEvents, ...data.includedEvents];
