@@ -310,11 +310,11 @@ describe("edge query core parsers", () => {
 });
 describe("edge public site lookup", () => {
   function envWithPublicSite(row: Record<string, unknown> | null) {
-    const first = vi.fn().mockResolvedValue(row);
-    const bind = vi.fn(() => ({ first }));
+    const all = vi.fn().mockResolvedValue({ results: row ? [row] : [] });
+    const bind = vi.fn(() => ({ all }));
     const prepare = vi.fn((_sql: string) => ({ bind }));
     const env = { DB: { prepare } } as unknown as Env;
-    return { env, prepare, bind, first };
+    return { env, prepare, bind, all };
   }
 
   it("requires enabled public sharing for slug lookup", async () => {
@@ -338,7 +338,7 @@ describe("edge public site lookup", () => {
   });
 
   it("returns 404 for disabled, deleted, old, empty, or malformed slugs", async () => {
-    const { env, first } = envWithPublicSite(null);
+    const { env, all } = envWithPublicSite(null);
 
     for (const path of [
       "/api/public/disabled/site",
@@ -352,7 +352,7 @@ describe("edge public site lookup", () => {
       expect(response).toBeInstanceOf(Response);
       expect((response as Response).status, path).toBe(404);
     }
-    expect(first).toHaveBeenCalledTimes(3);
+    expect(all).toHaveBeenCalledTimes(3);
 
     const empty = await fetchPublicSite(
       env,
