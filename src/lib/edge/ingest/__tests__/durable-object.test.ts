@@ -1103,6 +1103,42 @@ describe("IngestDurableObject", () => {
     ).not.toThrow();
   });
 
+  it("caches aggregate-only realtime widget responses for fifteen seconds", async () => {
+    const ctx = createTestDo();
+    await postIngest(
+      ctx.object,
+      envelope({
+        visitId: "widget-v1",
+        visitorId: "private-widget-visitor",
+        timestamp: NOW,
+        startedAt: NOW,
+      }),
+    );
+    const sql = vi.spyOn(ctx.sql, "exec");
+    const read = () =>
+      ctx.object.fetch(new Request("https://ingest.internal/widget-realtime"));
+    const first = await read();
+    expect(first.status).toBe(200);
+    const data = await first.json();
+    expect(data).toMatchObject({
+      ok: true,
+      sampledAt: NOW,
+      activeNow: 1,
+      countries: [],
+      pages: [],
+    });
+    expect(JSON.stringify(data)).not.toContain("private-widget-visitor");
+    expect(sql).toHaveBeenCalledTimes(2);
+    vi.setSystemTime(NOW + 14999);
+    expect(await (await read()).json()).toEqual(data);
+    expect(sql).toHaveBeenCalledTimes(2);
+    vi.setSystemTime(NOW + 15000);
+    expect(await (await read()).json()).toMatchObject({
+      sampledAt: NOW + 15000,
+      activeNow: 1,
+    });
+    expect(sql).toHaveBeenCalledTimes(4);
+  });
   it("reports active visitors from the active endpoint", async () => {
     const ctx = createTestDo();
     await postIngest(ctx.object, envelope({ timestamp: NOW, startedAt: NOW }));

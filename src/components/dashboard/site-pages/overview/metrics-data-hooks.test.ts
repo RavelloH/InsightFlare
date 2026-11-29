@@ -51,11 +51,13 @@ vi.mock("@/hooks/use-realtime-channel", () => ({
   useRealtimeChannelSelector: (
     _siteId: string,
     selector: (state: unknown) => unknown,
-    _equal: unknown,
+    equal: (left: unknown, right: unknown) => boolean,
     options: unknown,
   ) => {
     mocks.selectorOptions = options;
-    return selector(mocks.realtimeState);
+    const selected = selector(mocks.realtimeState);
+    expect(equal(selected, selector(mocks.realtimeState))).toBe(true);
+    return selected;
   },
 }));
 vi.mock("@/lib/realtime/client", () => ({
@@ -434,6 +436,92 @@ describe("overview query hooks", () => {
     }
   });
 
+  it.each(["visibility", "pagehide", "missing-baseline", "already-invalid"])(
+    "retires observation on %s without starting new requests",
+    (reason) => {
+      vi.useFakeTimers();
+      const now = Date.UTC(2026, 10, 28, 12, 0, 30);
+      vi.setSystemTime(now);
+      const visibility = vi
+        .spyOn(document, "visibilityState", "get")
+        .mockReturnValue("visible");
+      try {
+        const window = resolveTimeWindow("30d", now, {
+          timeZone: "UTC",
+          interval: "day",
+        });
+        mocks.realtimeState = {
+          status: "connected",
+          hasConnected: true,
+          snapshotActiveNow: 0,
+          events: [],
+          visits: [],
+          points: [],
+          snapshotCoverage: {
+            fromMs: now - 1800000,
+            toMs: now,
+            eventsComplete: true,
+            visitsComplete: true,
+            pendingOlderVisitsComplete: true,
+          },
+        };
+        let state: unknown =
+          reason === "already-invalid"
+            ? { phase: "invalid", reason: "gap" }
+            : { phase: "collecting" };
+        let notify: ((value: unknown) => void) | undefined;
+        const session = {
+          read: () => state,
+          readTrend: () => null,
+          advanceEnd: vi.fn(),
+          installBaseline: vi.fn(),
+          dispose: vi.fn(),
+          invalidate: vi.fn((reason: string) => {
+            state = { phase: "invalid", reason };
+            notify?.(state);
+          }),
+        };
+        mocks.beginObservedOverviewViews.mockImplementation(
+          (_scope, callback) => {
+            notify = callback;
+            return session;
+          },
+        );
+        const generation = useOverviewRealtimeViews(
+          "site-1",
+          window,
+          filters,
+          null,
+          "auth",
+          true,
+        );
+        const intent = generation.takeBaselineIntent();
+        if (reason === "already-invalid") {
+          expect(intent).toBeUndefined();
+          expect(session.dispose).toHaveBeenCalledOnce();
+        } else {
+          expect(intent).toBeDefined();
+          if (reason === "visibility") {
+            visibility.mockReturnValue("hidden");
+            document.dispatchEvent(new Event("visibilitychange"));
+          }
+          if (reason === "pagehide")
+            globalThis.window.dispatchEvent(new Event("pagehide"));
+          if (reason === "missing-baseline") intent!.consume(null);
+          expect(session.invalidate).toHaveBeenCalledExactlyOnceWith(
+            reason === "missing-baseline" ? "baseline" : "scope",
+          );
+          expect(vi.getTimerCount()).toBe(0);
+          expect(session.installBaseline).not.toHaveBeenCalled();
+        }
+        expect(mocks.fetchOverview).not.toHaveBeenCalled();
+      } finally {
+        mocks.cleanup?.();
+        visibility.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
   it("starts observing before the private D1 baseline request and disposes its generation", async () => {
     const now = Date.now();
     const window = {
@@ -863,6 +951,23 @@ describe("overview query hooks", () => {
     });
   });
 
+  it("retains independent empty comparison and trend fallbacks on ordinary errors", async () => {
+    mocks.fetchOverview.mockRejectedValue(new Error("offline"));
+    mocks.fetchTrend.mockRejectedValue(new Error("offline"));
+    const result = await summaryQuery({
+      mode: "previous",
+      window: { ...timeWindow, from: 0, to: 500 },
+      filters,
+    }).queryFn(queryContext);
+    expect(result).toMatchObject({
+      overview: { data: { views: 0 } },
+      comparisonOverview: { data: { views: 0 } },
+      trendData: { data: [] },
+      comparisonTrendData: { data: [] },
+    });
+    expect(mocks.fetchOverview).toHaveBeenCalledTimes(2);
+    expect(mocks.fetchTrend).toHaveBeenCalledTimes(2);
+  });
   it("falls back on ordinary request errors and rethrows abort errors", async () => {
     mocks.fetchOverview.mockRejectedValue(new Error("offline"));
     mocks.fetchTrend.mockRejectedValue(new Error("offline"));
