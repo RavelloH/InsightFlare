@@ -1150,14 +1150,36 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
             // server gate when the product is disabled.
             const now = Date.now();
             await ctl("clock/set", { nowMs: now });
-            const direct = await page.request.get(
+            const normalPath =
               siteQueryPathForWindow(id, "overview", now - 86_400_000, now) +
-                "&includeDetail=1&interval=hour&timeZone=UTC&includeViewsBaseline=1&viewsBaselineTailFromMs=" +
-                (now - 29 * 60_000),
-            );
+              "&includeDetail=1&interval=hour&timeZone=UTC";
+            const normal = await page.request.get(normalPath);
+            expect(normal.status()).toBe(200);
+            const normalData = await normal.json();
+            const disabledPath =
+              normalPath +
+              "&includeViewsBaseline=1&viewsBaselineTailFromMs=" +
+              (now - 29 * 60_000);
+            const direct = await page.request.get(disabledPath);
             expect(direct.status()).toBe(200);
-            expect(direct.headers()["cache-control"]).toContain("no-store");
+            // The private API's outer middleware disables browser caching
+            // even when its internal response cache is used.
+            expect(direct.headers()["cache-control"]).toBe(
+              normal.headers()["cache-control"],
+            );
+            if (normal.headers()["x-insightflare-cache"]) {
+              await expect
+                .poll(async () => {
+                  const cached = await page.request.get(disabledPath);
+                  return cached.headers()["x-insightflare-cache"];
+                })
+                .toBe("HIT");
+            } else {
+              expect(direct.headers()["x-insightflare-cache"]).toBeUndefined();
+            }
             const ordinary = await direct.json();
+            expect(ordinary.data).toEqual(normalData.data);
+            expect(ordinary.detail).toEqual(normalData.detail);
             expect(ordinary.data.views).toBe(1);
             expect(ordinary.viewsBaseline).toBeUndefined();
             await ctl("clock/set", { nowMs: Date.now() });

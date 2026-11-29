@@ -10,6 +10,10 @@ import {
   executePrivateQuery,
   executePrivateTeamDashboard,
 } from "@/lib/edge/analytics/interfaces/dashboard/private";
+import {
+  isRealtimeObservationEnabled,
+  parseBooleanFlag,
+} from "@/lib/edge/analytics/interfaces/dashboard/protocol/parsers";
 import { notAllowed } from "@/lib/edge/analytics/interfaces/dashboard/protocol/responses";
 import { DASHBOARD_QUERY_PATHS } from "@/lib/edge/analytics/interfaces/dashboard/protocol/router";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
@@ -297,16 +301,29 @@ for (const path of DASHBOARD_QUERY_PATHS) {
   privateQueryRoutes.all(
     `/${path}`,
     resolvePrivateSiteMiddleware(),
+    async (c, next) => {
+      // A disabled experiment must not create an alternate cache identity
+      // or let stale clients bypass the normal overview cache.
+      if (path === "overview" && !isRealtimeObservationEnabled()) {
+        const url = requestUrl(c);
+        if (
+          url.searchParams.has("includeViewsBaseline") ||
+          url.searchParams.has("viewsBaselineTailFromMs")
+        ) {
+          const normalized = new URL(url);
+          normalized.searchParams.delete("includeViewsBaseline");
+          normalized.searchParams.delete("viewsBaselineTailFromMs");
+          c.set("requestUrl", normalized);
+        }
+      }
+      await next();
+    },
     dashboardCacheMiddleware(
       path === "overview"
         ? {
             bypass: (request) =>
-              ["1", "true", "yes"].includes(
-                new URL(request.url).searchParams
-                  .get("includeViewsBaseline")
-                  ?.trim()
-                  .toLowerCase() ?? "",
-              ),
+              isRealtimeObservationEnabled() &&
+              parseBooleanFlag(new URL(request.url), "includeViewsBaseline"),
           }
         : undefined,
     ),

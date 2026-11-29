@@ -105,7 +105,9 @@ describe("private overview realtime baseline protocol", () => {
         ),
       );
       expect(response.status).toBe(200);
-      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(response.headers.get("cache-control") ?? "").not.toContain(
+        "no-store",
+      );
       const payload = (await response.json()) as {
         data: { views: number };
         viewsBaseline?: unknown;
