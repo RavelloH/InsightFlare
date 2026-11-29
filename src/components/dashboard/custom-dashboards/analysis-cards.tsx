@@ -1,4 +1,8 @@
 import { useCallback, useMemo, useState } from "react";
+import {
+  AnalyticsTooltipProvider,
+  AnalyticsTooltipTarget,
+} from "@insightflare/product-ui/analytics-tooltip";
 import { RetentionMatrix } from "@insightflare/product-ui/retention";
 import { ChartContainer } from "@insightflare/ui/chart";
 import { useQuery } from "@tanstack/react-query";
@@ -406,59 +410,88 @@ export function HeatmapCard({ card, locale, messages }: CardProps) {
     weekday: "long",
     timeZone: "UTC",
   });
+  const measureLabel = definitionLabel(
+    messages.customDashboards.definitions as Record<string, string>,
+    definitionId,
+  );
   return (
     <CardShell
       // Named for what it shows, like the ranking cards; the measure is the
       // secondary header text.
       title={card.title || messages.customDashboards.card.activeHours}
-      meta={definitionLabel(
-        messages.customDashboards.definitions as Record<string, string>,
-        definitionId,
-      )}
+      meta={measureLabel}
       status={status}
       messages={messages}
     >
       {status === "ready" ? (
-        <div
-          className="grid h-full min-h-0 gap-0.5 px-4 pb-3"
-          style={{
-            gridTemplateColumns: "auto repeat(24, minmax(0, 1fr))",
-            gridTemplateRows: "repeat(7, minmax(0, 1fr)) auto",
-          }}
-        >
-          {Array.from({ length: 7 }, (_, day) => {
-            // 2024-01-01 is a Monday.
-            const date = new Date(Date.UTC(2024, 0, 1 + day));
-            return (
-              <div key={day} className="contents">
-                <span className="flex items-center pr-1.5 text-[10px] leading-none text-muted-foreground">
-                  {dayShort.format(date)}
-                </span>
-                {cells
-                  .filter((cell) => cell.day === day)
-                  .map((cell) => (
-                    <div
-                      key={cell.hour}
-                      title={`${dayLong.format(date)} ${String(cell.hour).padStart(2, "0")}:00 · ${numberFormat(locale, cell.value)}`}
-                      className="min-h-0"
-                      style={{
-                        background: `color-mix(in srgb, var(--color-chart-4) ${Math.round(8 + 82 * intensity(cell.value))}%, var(--color-muted))`,
-                      }}
-                    />
-                  ))}
-              </div>
-            );
-          })}
-          <span />
-          {Array.from({ length: 24 }, (_, hour) => (
-            <span
-              key={hour}
-              className="pt-1 text-center font-mono text-[10px] leading-none text-muted-foreground"
-            >
-              {hour % 6 === 0 ? hour : ""}
-            </span>
-          ))}
-        </div>
+        // The analysis pages' hover tooltip, not the browser's title.
+        <AnalyticsTooltipProvider>
+          <div
+            className="grid h-full min-h-0 gap-0.5 px-4 pb-3"
+            style={{
+              gridTemplateColumns: "auto repeat(24, minmax(0, 1fr))",
+              gridTemplateRows: "repeat(7, minmax(0, 1fr)) auto",
+            }}
+          >
+            {Array.from({ length: 7 }, (_, day) => {
+              // 2024-01-01 is a Monday.
+              const date = new Date(Date.UTC(2024, 0, 1 + day));
+              return (
+                <div key={day} className="contents">
+                  <span className="flex items-center pr-1.5 text-[10px] leading-none text-muted-foreground">
+                    {dayShort.format(date)}
+                  </span>
+                  {cells
+                    .filter((cell) => cell.day === day)
+                    .map((cell) => {
+                      const hour = (value: number) =>
+                        `${String(value).padStart(2, "0")}:00`;
+                      return (
+                        <AnalyticsTooltipTarget
+                          key={cell.hour}
+                          className="block min-h-0"
+                          contentKey={`heatmap:${day}:${cell.hour}:${cell.value}`}
+                          content={
+                            <div className="grid gap-1.5 whitespace-nowrap">
+                              <span className="font-medium">
+                                {dayLong.format(date)} {hour(cell.hour)}–
+                                {hour(cell.hour + 1)}
+                              </span>
+                              <span className="flex items-center justify-between gap-4">
+                                <span className="text-background/70">
+                                  {measureLabel}
+                                </span>
+                                <span className="font-mono tabular-nums">
+                                  {numberFormat(locale, cell.value)}
+                                </span>
+                              </span>
+                            </div>
+                          }
+                        >
+                          <span
+                            aria-label={`${dayLong.format(date)} ${hour(cell.hour)} · ${numberFormat(locale, cell.value)}`}
+                            className="block h-full transition-[outline-color] outline-1 -outline-offset-1 outline-transparent hover:outline-foreground/50"
+                            style={{
+                              background: `color-mix(in srgb, var(--color-chart-4) ${Math.round(8 + 82 * intensity(cell.value))}%, var(--color-muted))`,
+                            }}
+                          />
+                        </AnalyticsTooltipTarget>
+                      );
+                    })}
+                </div>
+              );
+            })}
+            <span />
+            {Array.from({ length: 24 }, (_, hour) => (
+              <span
+                key={hour}
+                className="pt-1 text-center font-mono text-[10px] leading-none text-muted-foreground"
+              >
+                {hour % 6 === 0 ? hour : ""}
+              </span>
+            ))}
+          </div>
+        </AnalyticsTooltipProvider>
       ) : null}
     </CardShell>
   );
