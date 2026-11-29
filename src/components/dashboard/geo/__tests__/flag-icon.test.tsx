@@ -1,11 +1,16 @@
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import {
   FlagAssetProvider,
   FlagIcon,
 } from "@insightflare/product-ui/flag-icon";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
+import { GeoPointsMapIsland } from "@/components/dashboard/geo/geo-points-map-island";
+import { useInViewOnce } from "@/components/dashboard/geo/lazy-geo-location-label";
 import { createFlagAssetResolver } from "@/lib/flag-assets";
+import { getMessages } from "@/lib/i18n/messages";
 
 it("renders a same-origin image during SSR without loading a client module", () => {
   const resolve = createFlagAssetResolver({
@@ -28,4 +33,99 @@ it("renders a same-origin image during SSR without loading a client module", () 
   );
   expect(missing).not.toContain("<img");
   expect(missing).toContain('aria-hidden="true"');
+});
+
+it("preserves the deferred map placeholder in server markup", () => {
+  const html = renderToString(
+    <GeoPointsMapIsland
+      locale="en"
+      messages={getMessages("en")}
+      points={[]}
+      deferUntilVisible
+    />,
+  );
+  expect(html).toContain("data-geo-map-deferred");
+  expect(html).toContain("h-[460px]");
+  expect(html).not.toContain("<canvas");
+});
+
+it("activates geographic content once when visible", () => {
+  let notify: IntersectionObserverCallback | undefined;
+  let options: IntersectionObserverInit | undefined;
+  const observe = vi.fn();
+  const disconnect = vi.fn();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(
+        callback: IntersectionObserverCallback,
+        init: IntersectionObserverInit,
+      ) {
+        notify = callback;
+        options = init;
+      }
+      observe = observe;
+      disconnect = disconnect;
+    },
+  );
+  const host = document.createElement("div");
+  host.className = "scroll-root";
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  function Probe() {
+    const { ref, isInView } = useInViewOnce<HTMLDivElement>();
+    return <div ref={ref} data-visible={String(isInView)} />;
+  }
+  try {
+    act(() => root.render(<Probe />));
+    const element = host.firstElementChild!;
+    expect(options?.root).toBeNull();
+    expect(options?.rootMargin).toBe("0px");
+    expect(observe).toHaveBeenCalledWith(element);
+    expect(element.getAttribute("data-visible")).toBe("false");
+    const deliver = (isIntersecting: boolean, intersectionRatio: number) =>
+      act(() =>
+        notify?.(
+          [
+            {
+              target: element,
+              isIntersecting,
+              intersectionRatio,
+            } as IntersectionObserverEntry,
+          ],
+          {} as IntersectionObserver,
+        ),
+      );
+    deliver(false, 0);
+    expect(element.getAttribute("data-visible")).toBe("false");
+    deliver(true, 0.1);
+    expect(element.getAttribute("data-visible")).toBe("true");
+    expect(disconnect).toHaveBeenCalled();
+    deliver(false, 0);
+    expect(element.getAttribute("data-visible")).toBe("true");
+    expect(observe).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("falls back to immediate activation when IntersectionObserver is unavailable", () => {
+  vi.stubGlobal("IntersectionObserver", undefined);
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  function Probe() {
+    const { ref, isInView } = useInViewOnce<HTMLDivElement>();
+    return <div ref={ref} data-visible={String(isInView)} />;
+  }
+  try {
+    act(() => root.render(<Probe />));
+    expect(host.firstElementChild?.getAttribute("data-visible")).toBe("true");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
 });
