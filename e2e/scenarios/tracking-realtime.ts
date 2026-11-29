@@ -656,6 +656,220 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
 /** Self-contained and registered last: the controlled server clock is aligned
  * with the real browser/DO clock just for this isolated site. */
 export function registerOverviewPreviewScenario(context: E2eContext) {
+  test("P4 isolated dashboard native realtime sharing", async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(150_000);
+    const control = process.env.INSIGHTFLARE_E2E_CONTROL_TOKEN!;
+    const ctl = async (path: string, body: Record<string, unknown>) => {
+      const response = await page.request.post("/__e2e__/" + path, {
+        data: body,
+        headers: { "x-insightflare-e2e-token": control },
+      });
+      expect(response.status()).toBe(200);
+    };
+    const clock = await page.request.get("/__e2e__/clock", {
+      headers: { "x-insightflare-e2e-token": control },
+    });
+    expect(clock.status()).toBe(200);
+    const previousClock = (await clock.json()).data.nowMs as number;
+    await ctl("clock/set", { nowMs: Date.now() });
+    try {
+      await signIn(page, "admin", context.adminPassword);
+      const owner = await apiRequest<{ team: { id: string; slug: string } }>(
+        page,
+        "POST",
+        "/api/private/admin/users",
+        {
+          email: "p4-native@example.test",
+          name: "P4 Native",
+          password: "isolated-native-password",
+          systemRole: "user",
+          teamName: "P4 Native Team",
+          teamSlug: "p4-native-team",
+          username: "p4-native",
+        },
+      );
+      expect(owner.status).toBe(200);
+      const team = owner.payload.data!.team;
+      const site = await apiRequest<{ id: string }>(
+        page,
+        "POST",
+        "/api/private/admin/sites",
+        {
+          teamId: team.id,
+          name: "P4 Native Site",
+          domain: "p4-native.example.test",
+          publicEnabled: false,
+        },
+      );
+      expect(site.status).toBe(200);
+      const siteId = site.payload.data!.id;
+      expect(
+        (
+          await apiRequest(page, "POST", "/api/private/admin/site-config", {
+            siteId,
+            config: { domainWhitelist: ["127.0.0.1"] },
+          })
+        ).status,
+      ).toBe(200);
+      await signIn(page, "p4-native", "isolated-native-password");
+      const ids = ["online-a", "online-b"];
+      const created = await apiRequest<{ dashboard: { id: string } }>(
+        page,
+        "POST",
+        "/api/private/dashboards",
+        {
+          teamId: team.id,
+          name: "P4 Native Dashboard",
+          visibility: "private",
+          config: {
+            defaults: { range: { preset: "30d" } },
+            cards: ids.map((id) => ({
+              id,
+              title: id,
+              visualization: {
+                type: "metric",
+                options: { trend: "sparkline" },
+              },
+              slots: {
+                value: {
+                  type: {
+                    definitionId: "realtime.active-visitors",
+                    shape: "scalar",
+                  },
+                  bindings: [
+                    {
+                      id: id + "-binding",
+                      source: { type: "site", siteId },
+                      context: { filterMode: "inherit" },
+                    },
+                  ],
+                },
+              },
+            })),
+            layout: {
+              baseColumns: 6,
+              items: ids.map((cardId) => ({ cardId, size: "bigCube" })),
+            },
+          },
+        },
+      );
+      expect(created.status, JSON.stringify(created.payload)).toBe(201);
+      const dashboardId = created.payload.dashboard!.id;
+      const sockets: {
+        close: boolean;
+        snapshots: number;
+        pageviews: number;
+      }[] = [];
+      const reads: string[] = [];
+      page.on("request", (request) => {
+        if (/\/api\/private\/(?:overview|trend)\?/.test(request.url()))
+          reads.push(request.url());
+      });
+      page.on("websocket", (ws) => {
+        if (!ws.url().includes("/api/private/realtime/ws")) return;
+        const record = { close: false, snapshots: 0, pageviews: 0 };
+        sockets.push(record);
+        ws.on("close", () => {
+          record.close = true;
+        });
+        ws.on("framereceived", ({ payload }) => {
+          try {
+            const message = JSON.parse(String(payload));
+            if (message.type === "snapshot") record.snapshots++;
+            if (
+              message.type === "event" &&
+              message.data?.eventKind === "pageview"
+            )
+              record.pageviews++;
+          } catch {
+            /* heartbeat */
+          }
+        });
+      });
+      const teamPath = "/zh/app/" + team.slug;
+      const dashboardPath = teamPath + "/dashboards/" + dashboardId;
+      await page.goto(dashboardPath, { waitUntil: "domcontentloaded" });
+      const values = ids.map((id) =>
+        page
+          .locator('[data-card-id="' + id + '"]')
+          .locator("span.font-mono.font-semibold"),
+      );
+      for (const value of values)
+        await expect(value).toHaveText("0", { timeout: 20000 });
+      await expect.poll(() => sockets.length).toBe(1);
+      await expect.poll(() => sockets[0]?.snapshots).toBe(1);
+      const visitor = await browser.newContext();
+      try {
+        const v = await visitor.newPage();
+        const received = waitForCollectResponse(v, {
+          kind: "pageview",
+          pathname: "/native-dashboard",
+        });
+        await ctl("clock/set", { nowMs: Date.now() });
+        await v.goto(
+          context.testSiteURL +
+            "/native-dashboard?siteId=" +
+            encodeURIComponent(siteId),
+          { waitUntil: "domcontentloaded" },
+        );
+        expect((await received).status()).toBe(204);
+        for (const value of values)
+          await expect(value).toHaveText("1", { timeout: 15000 });
+        expect(sockets).toHaveLength(1);
+        expect(sockets[0]!.snapshots).toBe(1);
+        expect(sockets[0]!.pageviews).toBeGreaterThan(0);
+        expect(reads).toHaveLength(0);
+        // No forced D1 flush: these values were driven by the existing socket.
+        const changeFilter = (value: string | null) =>
+          page.evaluate((value) => {
+            const url = new URL(location.href);
+            if (value === null) url.searchParams.delete("filter[page.path]");
+            else url.searchParams.set("filter[page.path]", value);
+            history.replaceState(history.state, "", url);
+            dispatchEvent(new Event("insightflare:url-state-change"));
+          }, value);
+        await changeFilter("/native-dashboard");
+        for (const id of ids) {
+          await expect(
+            page
+              .locator('[data-card-id="' + id + '"]')
+              .getByText("团队来源不支持筛选条件", { exact: true }),
+          ).toBeVisible();
+        }
+        for (const value of values) await expect(value).toHaveCount(0);
+        expect(sockets).toHaveLength(1);
+        await changeFilter(null);
+        for (const value of values) await expect(value).toHaveText("1");
+        expect(sockets).toHaveLength(1);
+        expect(sockets[0]!.snapshots).toBe(1);
+        // Leaving all card consumers must release the shared channel after
+        // the existing idle grace, rather than keeping a background socket.
+        await changeFilter("/native-dashboard");
+        for (const value of values) await expect(value).toHaveCount(0);
+        await expect
+          .poll(() => sockets[0]?.close, { timeout: 40000 })
+          .toBe(true);
+        expect(sockets).toHaveLength(1);
+        await changeFilter(null);
+        for (const value of values)
+          await expect(value).toHaveText("1", { timeout: 20000 });
+        await expect.poll(() => sockets.length).toBe(2);
+        await expect.poll(() => sockets[1]?.snapshots).toBe(1);
+        expect(reads).toHaveLength(0);
+        console.log(
+          "P4 native realtime: two same-site cards, one socket and snapshot per active generation, filter release/reacquire, no historical reads",
+        );
+      } finally {
+        await visitor.close();
+      }
+    } finally {
+      await ctl("clock/set", { nowMs: previousClock });
+    }
+  });
+
   test("P2 isolated real overview preview", async ({ page, browser }) => {
     test.setTimeout(240_000);
     const control = process.env.INSIGHTFLARE_E2E_CONTROL_TOKEN!;
