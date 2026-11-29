@@ -5,6 +5,7 @@ export type {
 } from "./change-quadrant-chart";
 export { ChangeQuadrantChart } from "./change-quadrant-chart";
 export { changeQuadrantChartContract } from "./change-quadrant-chart.contract";
+export { buildComplementaryOklchPalette } from "./chart-colors";
 export type { ChartAxisDateFormat } from "./chart-time";
 export type { DonutChartDataPoint, DonutChartProps } from "./donut-chart";
 export { DonutChart } from "./donut-chart";

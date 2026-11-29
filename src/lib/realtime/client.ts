@@ -601,6 +601,76 @@ function buildDerivedState(
     ),
   };
 }
+/**
+ * Visitors online at `at`, by the same rule as `activeNow`: each visitor's
+ * latest event within the active window, ignoring hidden visits and pending
+ * hidden events, and not a leave. `events` are newest first.
+ */
+function countOnlineVisitorsAt(events: RealtimeEvent[], at: number): number {
+  const activeCutoff = at - ACTIVE_WINDOW_MS;
+  const latestVisitVisibility = new Map<string, "hidden" | "visible">();
+  const latestVisitorEvents = new Map<string, RealtimeEvent>();
+  for (const event of events) {
+    if (event.eventAt > at) continue;
+    const eventKind =
+      event.eventKind ?? normalizeRealtimeEventKind(undefined, event.eventType);
+    if (eventKind === "visibility") {
+      if (event.visitId && !latestVisitVisibility.has(event.visitId)) {
+        latestVisitVisibility.set(
+          event.visitId,
+          event.visibilityState === "visible" ? "visible" : "hidden",
+        );
+      }
+      continue;
+    }
+    if (eventKind === "identify") continue;
+    if (
+      !event.visitorId ||
+      event.eventAt < activeCutoff ||
+      event.status === "hidden_pending" ||
+      latestVisitVisibility.get(event.visitId) === "hidden"
+    ) {
+      continue;
+    }
+    const existing = latestVisitorEvents.get(event.visitorId);
+    if (!existing || compareRealtimeEventsDesc(event, existing) < 0) {
+      latestVisitorEvents.set(event.visitorId, event);
+    }
+  }
+  let online = 0;
+  for (const event of latestVisitorEvents.values()) {
+    if (event.eventType !== PRESENCE_LEAVE_EVENT) online += 1;
+  }
+  return online;
+}
+
+/**
+ * Visitors online at the end of each of the last `minutes` minutes (the
+ * current minute is read at `now`, so the last point matches `activeNow`).
+ * A visitor stays counted until they leave or their activity ages out of the
+ * active window, so a visit draws a flat run rather than a one-minute spike.
+ * Points earlier than the retention minus the active window (30 - 5 = 25
+ * minutes) see a partial window, so callers chart at most 25 minutes.
+ */
+export function buildRealtimeOnlineSeries(
+  events: RealtimeEvent[],
+  now: number,
+  minutes = 30,
+): Array<{ timestampMs: number; online: number }> {
+  const minute = 60 * 1000;
+  const end = Math.floor(now / minute) * minute;
+  const start = end - (minutes - 1) * minute;
+  return Array.from({ length: minutes }, (_, index) => {
+    const timestampMs = start + index * minute;
+    return {
+      timestampMs,
+      online: countOnlineVisitorsAt(
+        events,
+        Math.min(now, timestampMs + minute - 1),
+      ),
+    };
+  });
+}
 function upsertRecentVisit(
   visitsById: Map<string, RealtimeVisit>,
   event: RealtimeEvent,

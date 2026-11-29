@@ -245,6 +245,7 @@ type DimensionPageOptions = {
   search?: string;
   sortBy?: DimensionPageSortKey;
   sortDirection?: "asc" | "desc";
+  includeTotalViews?: boolean;
 };
 type DimensionBinding = string | number | null;
 type DimensionRawRow = Record<string, unknown>;
@@ -255,6 +256,7 @@ interface DimensionPagePlan {
   readonly sourceWhere: string;
   readonly sourceBindings: DimensionBinding[];
   readonly selectExpr: string;
+  readonly includeTotalViews: boolean;
   readonly pageWhere: string;
   readonly pageBindings: DimensionBinding[];
   readonly orderBy: string;
@@ -302,6 +304,7 @@ AND (
         ? dataset.bindings.map((binding) => binding.value)
         : [...visitSourceBindings(siteId, window), ...(filter?.bindings ?? [])],
       selectExpr,
+      includeTotalViews: options?.includeTotalViews === true,
       pageWhere: `WHERE 1 = 1
 ${options?.excludeEmpty ? "AND TRIM(value) != ''" : ""}
 ${options?.search ? "AND LOWER(value) LIKE ? ESCAPE '\\'" : ""}
@@ -356,8 +359,11 @@ function dimensionPageRollup(plan: DimensionPagePlan, name: string): string {
 }
 
 function dimensionPageSelect(plan: DimensionPagePlan, name: string): string {
-  return `SELECT value, views, sessions, visitors
-FROM ${name}
+  const source = plan.includeTotalViews
+    ? `(SELECT value, views, sessions, visitors, SUM(views) OVER () AS total_views FROM ${name})`
+    : name;
+  return `SELECT value, views, sessions, visitors${plan.includeTotalViews ? ", total_views" : ""}
+FROM ${source}
 ${plan.pageWhere}
 ORDER BY ${plan.orderBy}
 LIMIT ?`;
@@ -425,6 +431,7 @@ async function flushDimensionPageGroup(
       const { plan } = entry;
       const key = JSON.stringify([
         plan.selectExpr,
+        plan.includeTotalViews,
         plan.pageWhere,
         plan.pageBindings,
         plan.orderBy,
@@ -442,10 +449,11 @@ async function flushDimensionPageGroup(
       dimensionPageRollup(plan, `dimension_rollup_${index}`),
       `dimension_page_${index} AS (${dimensionPageSelect(plan, `dimension_rollup_${index}`)})`,
     ]);
+    const hasTotalViews = unique.some(({ plan }) => plan.includeTotalViews);
     const union = unique
       .map(
-        (_, index) =>
-          `SELECT ${index} AS slot, value, views, sessions, visitors FROM dimension_page_${index}`,
+        ({ plan }, index) =>
+          `SELECT ${index} AS slot, value, views, sessions, visitors${hasTotalViews ? (plan.includeTotalViews ? ", total_views" : ", NULL AS total_views") : ""} FROM dimension_page_${index}`,
       )
       .join("\nUNION ALL\n");
     // Each page has already applied its own cursor, ORDER BY and LIMIT.
@@ -552,7 +560,7 @@ export async function queryDimensionPageFromD1(
   diagnostics?: D1ReadDiagnostics,
   audience: QueryAudience = "private-dashboard",
   batch?: { readonly signal?: AbortSignal },
-): Promise<PageResult<DimensionRow>> {
+): Promise<PageResult<DimensionRow> & { readonly totalViews?: number }> {
   const { plan, dataset } = dimensionPagePlan(
     siteId,
     window,
@@ -644,6 +652,7 @@ ${dimensionPageSelect(plan, "dimension_rollup")}`,
           value: page.last.value,
         })
       : null;
+  const totalViews = rows[0]?.total_views;
   return {
     items: page.rows,
     pagination: {
@@ -652,6 +661,12 @@ ${dimensionPageSelect(plan, "dimension_rollup")}`,
       hasMore: page.hasMore,
       nextCursor,
     },
+    ...(plan.includeTotalViews &&
+    typeof totalViews === "number" &&
+    Number.isSafeInteger(totalViews) &&
+    totalViews >= 0
+      ? { totalViews }
+      : {}),
   };
 }
 

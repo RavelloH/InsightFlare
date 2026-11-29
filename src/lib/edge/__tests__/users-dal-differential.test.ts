@@ -370,8 +370,8 @@ describe("admin users Typed DAL differential checks", () => {
       ok: true,
       data: { userId: TARGET_ID, removed: true },
     });
-    // Owned-team guard, two saved-filter lifecycle statements, user delete.
-    expect(typed.trace.preparedSql).toHaveLength(6);
+    // Owned-team guard, four lifecycle statements, user delete.
+    expect(typed.trace.preparedSql).toHaveLength(8);
     expect(publicState(typed.database)).toEqual(publicState(legacy.database));
     expect(
       sqlRows(

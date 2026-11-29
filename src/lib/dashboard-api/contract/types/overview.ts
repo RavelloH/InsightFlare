@@ -122,7 +122,7 @@ export interface OverviewGeoPointsData {
 
 export interface OverviewTabData {
   ok: boolean;
-  data: PaginatedCollection<OverviewTableRow>;
+  data: PaginatedCollection<OverviewTableRow> & { totalViews?: number };
 }
 
 export interface OverviewGeoTabData {

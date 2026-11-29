@@ -137,6 +137,8 @@ export async function overviewTabData(
     sortValue === "visitors" || sortValue === "sessions" ? sortValue : "views";
   const sortDirection =
     stringField(request, "direction") === "asc" ? "asc" : "desc";
+  const distribution =
+    request.includeTotalViews === true ? { includeTotalViews: true } : {};
   const search = stringField(request, "search") || undefined;
   const kind = tab.split(".")[0];
   const comparison =
@@ -295,6 +297,7 @@ export async function overviewTabData(
         search,
         sortBy,
         sortDirection,
+        ...distribution,
       },
       cursor,
       undefined,
@@ -305,6 +308,9 @@ export async function overviewTabData(
       data: {
         items: mapTabs([...page.items]),
         pagination: page.pagination,
+        ...(page.totalViews === undefined
+          ? {}
+          : { totalViews: page.totalViews }),
       },
     };
   }
@@ -415,7 +421,7 @@ export async function overviewTabData(
       filters,
       limit,
       selectExpr,
-      { excludeEmpty: true, search, sortBy, sortDirection },
+      { excludeEmpty: true, search, sortBy, sortDirection, ...distribution },
       cursor,
       undefined,
       audience,
@@ -431,7 +437,15 @@ export async function overviewTabData(
             visitors: row.visitors,
           }))
         : mapTabs([...page.items]);
-    return { data: { items, pagination: page.pagination } };
+    return {
+      data: {
+        items,
+        pagination: page.pagination,
+        ...(page.totalViews === undefined
+          ? {}
+          : { totalViews: page.totalViews }),
+      },
+    };
   }
   if (kind === "client") {
     const clientTab = tab.slice("client.".length) as
@@ -457,7 +471,7 @@ export async function overviewTabData(
       filters,
       limit,
       selectExpr,
-      { excludeEmpty: true, search, sortBy, sortDirection },
+      { excludeEmpty: true, search, sortBy, sortDirection, ...distribution },
       cursor,
       undefined,
       audience,
@@ -467,6 +481,9 @@ export async function overviewTabData(
       data: {
         items: mapTabs([...page.items]),
         pagination: page.pagination,
+        ...(page.totalViews === undefined
+          ? {}
+          : { totalViews: page.totalViews }),
       },
     };
   }
@@ -548,7 +565,7 @@ export async function overviewTabData(
     filters,
     limit,
     expression,
-    { excludeEmpty: true, search, sortBy, sortDirection },
+    { excludeEmpty: true, search, sortBy, sortDirection, ...distribution },
     cursor,
     undefined,
     audience,
@@ -563,6 +580,7 @@ export async function overviewTabData(
         })),
       ),
       pagination: page.pagination,
+      ...(page.totalViews === undefined ? {} : { totalViews: page.totalViews }),
     },
   };
 }

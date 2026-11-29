@@ -138,6 +138,47 @@ describe("owned resource lifecycle", () => {
     ]);
   });
 
+  it("applies the same rules to dashboards", async () => {
+    const { database, env } = fixture();
+    const insert = database.prepare(
+      "INSERT INTO dashboards (id,owner_user_id,team_id,visibility,name,config_json,revision) VALUES (?,?,?,?,?,'{}',3)",
+    );
+    insert.run("personal", "member", null, "private", "p");
+    insert.run("a-private", "member", "team-a", "private", "a");
+    insert.run("a-shared", "member", "team-a", "team", "s");
+    insert.run("b-shared", "member", "team-b", "team", "t");
+    const dashboards = () =>
+      database
+        .prepare(
+          "SELECT id, owner_user_id AS owner, revision FROM dashboards ORDER BY id",
+        )
+        .all();
+
+    expect(await memberDepartureImpact(env, "team-a", "member")).toEqual({
+      deleted: 2,
+      transferred: 2,
+    });
+    await createD1DatabaseClient(env.DB).batch(
+      memberDepartureMutations("team-a", "member"),
+    );
+    expect(dashboards()).toEqual([
+      { id: "a-shared", owner: "owner-a", revision: 4 },
+      { id: "b-shared", owner: "member", revision: 3 },
+      { id: "personal", owner: "member", revision: 3 },
+    ]);
+
+    await createD1DatabaseClient(env.DB).batch([
+      ...accountDeletionMutations("member"),
+      compileD1Mutation(
+        deleteFrom(schema.users, (columns) => eq(columns.id, param("member"))),
+      ),
+    ]);
+    expect(dashboards()).toEqual([
+      { id: "a-shared", owner: "owner-a", revision: 4 },
+      { id: "b-shared", owner: "owner-b", revision: 4 },
+    ]);
+  });
+
   it("keeps the restrict guard: without cleanup the account delete fails", () => {
     const { database } = fixture();
     expect(() =>

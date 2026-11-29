@@ -63,10 +63,25 @@ export async function handleOverviewTabContract(
     queryContext.policy.audience,
     url,
   );
+  const strictFilters =
+    queryContext.policy.audience === "private-dashboard" &&
+    url.searchParams.get("strictFilters") === "1";
   const filters =
-    tab === "geo.country" ? withoutGeoFilter(rawFilters) : rawFilters;
+    tab === "geo.country" && !strictFilters
+      ? withoutGeoFilter(rawFilters)
+      : rawFilters;
   const rawSort = url.searchParams.get("sort");
-  if (rawSort !== null && rawSort !== "views" && rawSort !== "visitors") {
+  if (
+    rawSort !== null &&
+    rawSort !== "views" &&
+    rawSort !== "visitors" &&
+    !(
+      strictFilters &&
+      rawSort === "sessions" &&
+      tab !== "source.domain" &&
+      tab !== "source.link"
+    )
+  ) {
     return badRequest("Invalid sort", "invalid-input");
   }
   const rawDirection = url.searchParams.get("direction");
@@ -109,7 +124,7 @@ export async function handleOverviewTabContract(
     } else {
       const referenceWindow =
         compare === "previous" ? previousComparableWindow(window) : window;
-      if (tab === "geo.country") {
+      if (tab === "geo.country" && !strictFilters) {
         currentComparisonFilters = withoutGeoFilter(currentComparisonFilters);
         referenceComparisonFilters = withoutGeoFilter(
           referenceComparisonFilters,
@@ -159,6 +174,11 @@ export async function handleOverviewTabContract(
     search: parseListSearch(url),
     sort,
     direction,
+    ...(strictFilters &&
+    !comparison &&
+    url.searchParams.get("includeTotalViews") === "1"
+      ? { includeTotalViews: true }
+      : {}),
     ...(comparison
       ? {
           comparison,

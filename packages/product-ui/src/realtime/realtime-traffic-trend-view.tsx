@@ -55,9 +55,7 @@ interface RealtimeTrafficTooltipProps extends TooltipProps<number, string> {
   readonly visitorsLabel: string;
 }
 
-interface RealtimeTrafficChartPoint extends RealtimeTrafficTrendDataPoint {
-  readonly nonVisitorViews: number;
-}
+type RealtimeTrafficChartPoint = RealtimeTrafficTrendDataPoint;
 
 function isRealtimeTrafficPoint(
   value: unknown,
@@ -90,7 +88,9 @@ function RealtimeTrafficTooltip({
   const point = payload?.[0]?.payload;
   if (!active || !isRealtimeTrafficPoint(point)) return null;
 
-  const visitors = Math.min(safeCount(point.visitors), safeCount(point.views));
+  // Independent series: visitors (e.g. online now) may exceed the views
+  // recorded in that minute.
+  const visitors = safeCount(point.visitors);
   const views = safeCount(point.views);
   const formatter = new Intl.NumberFormat(locale);
 
@@ -147,8 +147,8 @@ export function RealtimeTrafficTrendView({
     () =>
       data.map((point) => {
         const views = safeCount(point.views);
-        const visitors = Math.min(safeCount(point.visitors), views);
-        return { ...point, views, visitors, nonVisitorViews: views - visitors };
+        const visitors = safeCount(point.visitors);
+        return { ...point, views, visitors };
       }),
     [data],
   );
@@ -159,7 +159,9 @@ export function RealtimeTrafficTrendView({
   const yAxisWidth = useMemo(
     () =>
       calculateChartYAxisWidth(
-        chartData.map((point) => numberFormatter.format(point.views)),
+        chartData.map((point) =>
+          numberFormatter.format(Math.max(point.views, point.visitors)),
+        ),
         4,
       ),
     [chartData, numberFormatter],
@@ -168,7 +170,7 @@ export function RealtimeTrafficTrendView({
     () =>
       ({
         visitors: { label: visitorsLabel, color: "var(--chart-3)" },
-        nonVisitorViews: { label: viewsLabel, color: "var(--chart-1)" },
+        views: { label: viewsLabel, color: "var(--chart-1)" },
       }) satisfies ChartConfig,
     [viewsLabel, visitorsLabel],
   );
@@ -262,26 +264,11 @@ export function RealtimeTrafficTrendView({
                   />
                 }
               />
+              {/* Two independent step series, not a stack: views per
+                  minute behind, visitors (online) in front. */}
               <Area
-                dataKey="visitors"
+                dataKey="views"
                 type="step"
-                stackId="traffic"
-                stroke="var(--chart-3)"
-                fill={`url(#${gradientId}-visitors)`}
-                strokeWidth={1.5}
-                dot={false}
-                activeDot={{
-                  r: 2,
-                  stroke: "var(--chart-3)",
-                  fill: "var(--chart-3)",
-                }}
-                isAnimationActive={!loading}
-                animationDuration={280}
-              />
-              <Area
-                dataKey="nonVisitorViews"
-                type="step"
-                stackId="traffic"
                 stroke="var(--chart-1)"
                 fill={`url(#${gradientId}-views)`}
                 strokeWidth={1.5}
@@ -290,6 +277,21 @@ export function RealtimeTrafficTrendView({
                   r: 2,
                   stroke: "var(--chart-1)",
                   fill: "var(--chart-1)",
+                }}
+                isAnimationActive={!loading}
+                animationDuration={280}
+              />
+              <Area
+                dataKey="visitors"
+                type="step"
+                stroke="var(--chart-3)"
+                fill={`url(#${gradientId}-visitors)`}
+                strokeWidth={1.5}
+                dot={false}
+                activeDot={{
+                  r: 2,
+                  stroke: "var(--chart-3)",
+                  fill: "var(--chart-3)",
                 }}
                 isAnimationActive={!loading}
                 animationDuration={280}

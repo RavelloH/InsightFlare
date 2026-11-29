@@ -1461,7 +1461,9 @@ describe("private admin edge handler", () => {
         statement({ first: userRow() }),
         statement({ first: userRow({ id: "target-1" }) }),
         statement({ first: { count: 0 } }),
-        // Owned-resource cleanup runs in the same batch as the delete.
+        // Owned-resource cleanup (filters, dashboards) shares the batch.
+        statement(),
+        statement(),
         statement(),
         statement(),
         deleteStmt,
@@ -3228,6 +3230,8 @@ describe("private admin edge handler", () => {
         statement({ first: { id: "team-1", ownerUserId: "user-1" } }),
         statement({ first: { role: "member" } }),
         // Departure cleanup precedes the membership delete in one batch.
+        statement(),
+        statement(),
         statement(),
         statement(),
         remove,
