@@ -20,6 +20,7 @@ import { useCalculatedSeries } from "./calc-data";
 import { useGoalName, withGoalName } from "./card-data";
 import { CardShell } from "./card-shell";
 import { definitionLabel } from "./format";
+import { useHeaderComparison } from "./header-comparison";
 import { formatSignedChange } from "./metric-card";
 import { useValuePresentation } from "./metric-card";
 import { useScalarSeries } from "./scalar-data";
@@ -63,12 +64,15 @@ function MetricRow({
     slot.type,
     locale,
   );
+  // The header Compare control shows changes against its own reference.
+  const headerComparison = useHeaderComparison(messages);
+  const withReference = showComparison || headerComparison.active;
   const { status, series } = useData(binding, slot.type, {
     withSeries: false,
-    withReference: showComparison,
+    withReference,
   });
   const change =
-    showComparison && series
+    withReference && series
       ? relativeChange(series.value, series.reference)
       : null;
   const tone = changeTone(change, definition?.polarity ?? "neutral");

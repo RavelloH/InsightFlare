@@ -29,6 +29,7 @@ import {
 import { useBindingContext, useGoalName, withGoalName } from "./card-data";
 import { CardShell } from "./card-shell";
 import { definitionLabel, formatDefinitionValue } from "./format";
+import { COMPARISON_COLOR, useHeaderComparison } from "./header-comparison";
 import {
   performanceStatusColor,
   PerformanceStatusIcon,
@@ -134,9 +135,13 @@ function MetricCardBody({
   const binding = slot?.bindings[0];
   const definitionId = slot?.type?.definitionId ?? "";
   const trend = (card.visualization.options.trend as string) ?? "area";
+  // The header Compare control always shows a change, whatever the
+  // dashboard's saved default.
+  const headerComparison = useHeaderComparison(messages);
+  const withReference = showComparison || headerComparison.active;
   const { status, series } = useData(binding, slot?.type, {
     withSeries: trend !== "off",
-    withReference: showComparison,
+    withReference,
   });
   const context = useBindingContext(binding)();
   const { definition, formatValue: present } = useValuePresentation(
@@ -161,9 +166,13 @@ function MetricCardBody({
   const numberOnly =
     trend === "off" || (status === "ready" && !hasTrend) || live;
   const change =
-    showComparison && series
+    withReference && series
       ? relativeChange(series.value, series.reference)
       : null;
+  const comparisonPoints =
+    headerComparison.active && series?.comparisonPoints?.length
+      ? series.comparisonPoints
+      : undefined;
   const formatValue = present;
   const large = size === "bigCube";
   // Web Vitals read like the performance page: rated value, rated colour.
@@ -258,13 +267,18 @@ function MetricCardBody({
             showArea && "mt-3 flex-1",
             // The sparkline fits its own range and fills the space below the
             // value, so a tile never has an empty band above a flat line.
-            showSparkline && "mt-3 min-h-10 flex-1 pb-3",
+            // Flush with the card's bottom edge, like the area trend.
+            showSparkline && "mt-3 min-h-10 flex-1",
           )}
         >
           {(showArea || showSparkline) && series ? (
             <MetricAreaChart
               points={series.points}
               color={trendColor}
+              comparisonPoints={comparisonPoints}
+              comparisonColor={COMPARISON_COLOR}
+              comparisonLabel={headerComparison.label}
+              edgeFade={false}
               locale={locale}
               timeZone={context.window.timeZone}
               interval={context.window.interval}

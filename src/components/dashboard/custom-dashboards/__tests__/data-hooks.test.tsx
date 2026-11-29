@@ -72,6 +72,7 @@ vi.mock("@/hooks/use-realtime-channel", () => ({
 }));
 vi.mock("@/lib/dashboard/client/history", () => ({
   replaceUrlWithoutNavigation: mocks.replaceUrl,
+  useLiveSearchParams: () => new URLSearchParams(mocks.search),
 }));
 vi.mock("@/lib/router", () => ({
   useSearchParams: () => new URLSearchParams(mocks.search),
@@ -373,6 +374,41 @@ describe("useScalarSeries", () => {
       status: "ready",
       series: { value: 40, reference: 20 },
     });
+  });
+
+  it("follows the header comparison for the reference and its series", async () => {
+    mocks.search = "compare=previous";
+    mocks.fetchOverview.mockImplementation(
+      async (_siteId: string, window: { from: number }) =>
+        window.from === 1_000 ? overview(40) : overview(30),
+    );
+    const result = renderHook(() =>
+      useScalarSeries(binding(site), type("traffic.views"), options),
+    );
+    await flush();
+    // The comparison window ends just before the current one.
+    expect(
+      mocks.fetchOverview.mock.calls.some(
+        (call) => call[1].to < 1_000 && call[1].from < call[1].to,
+      ),
+    ).toBe(true);
+    expect(result.current).toMatchObject({
+      status: "ready",
+      series: { value: 40, reference: 30 },
+    });
+    expect(result.current.series?.comparisonPoints).toEqual([
+      { timestampMs: 5, value: 30 },
+    ]);
+  });
+
+  it("keeps the default reference without a header comparison", async () => {
+    mocks.fetchOverview.mockResolvedValue(overview(40));
+    const result = renderHook(() =>
+      useScalarSeries(binding(site), type("traffic.views"), options),
+    );
+    await flush();
+    expect(mocks.fetchOverview).toHaveBeenCalledTimes(1);
+    expect(result.current.series?.comparisonPoints).toBeUndefined();
   });
 
   it("reads events with a previous-window reference and a trend", async () => {

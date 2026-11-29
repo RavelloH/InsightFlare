@@ -35,6 +35,8 @@ export interface MetricAreaChartProps {
    * fits the observed range so rates and latencies show their movement.
    */
   valueDomain?: "zero" | "data";
+  /** Masks the left edge into the card background. Default on. */
+  edgeFade?: boolean;
 }
 
 function MetricAreaTooltip({
@@ -110,6 +112,7 @@ export const MetricAreaChart = memo(function MetricAreaChart({
   comparisonColor = color,
   comparisonLabel = "Comparison",
   valueDomain = "zero",
+  edgeFade = true,
 }: MetricAreaChartProps) {
   const gradientId = useId().replace(/:/g, "");
   const { containerRef, isVisible, hasMeasuredVisibility } =
@@ -260,7 +263,9 @@ export const MetricAreaChart = memo(function MetricAreaChart({
             ) : null}
           </AreaChart>
         </ChartContainer>
-        <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-5 bg-gradient-to-r from-card via-card/80 to-transparent" />
+        {edgeFade ? (
+          <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-5 bg-gradient-to-r from-card via-card/80 to-transparent" />
+        ) : null}
       </div>
     </div>
   );

@@ -2,12 +2,10 @@ import { useId } from "react";
 import { ChartContainer, ChartTooltip } from "@insightflare/ui/chart";
 import {
   Area,
-  AreaChart,
   Bar,
-  BarChart,
   CartesianGrid,
+  ComposedChart,
   Line,
-  LineChart,
   ReferenceArea,
   XAxis,
   YAxis,
@@ -23,6 +21,7 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { useCalculatedSeries } from "./calc-data";
 import { useBindingContext, useGoalName, withGoalName } from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
+import { COMPARISON_COLOR, useHeaderComparison } from "./header-comparison";
 import { useValuePresentation } from "./metric-card";
 import { sourceColors } from "./palette";
 import { performanceBands, performanceStatusColor } from "./performance-status";
@@ -56,25 +55,34 @@ export function TimeSeriesCard({
       ? useCalculatedSeries
       : useScalarSeries;
   const window = useBindingContext(bindings[0])().window;
+  const headerComparison = useHeaderComparison(messages);
   // Bindings are stable while mounted: the renderer keys this card by the
   // binding count, so this loop keeps a fixed hook order.
   const results = bindings.map((binding) =>
     // eslint-disable-next-line react-hooks/rules-of-hooks
     useData(binding, slot?.type, {
       withSeries: true,
-      withReference: false,
+      withReference: headerComparison.active,
     }),
+  );
+  const compared = results.some(
+    (result) => (result.series?.comparisonPoints?.length ?? 0) > 0,
   );
   const data = (() => {
     const rows = new Map<number, Record<string, number>>();
     results.forEach((result, index) => {
-      for (const point of result.series?.points ?? []) {
+      const points = result.series?.points ?? [];
+      // The comparison period lines up bucket by bucket with the current one.
+      const comparisonPoints = result.series?.comparisonPoints ?? [];
+      points.forEach((point, position) => {
         const row = rows.get(point.timestampMs) ?? {
           timestampMs: point.timestampMs,
         };
         row[`s${index}`] = point.value;
+        const comparison = comparisonPoints[position];
+        if (comparison) row[`c${index}`] = comparison.value;
         rows.set(point.timestampMs, row);
-      }
+      });
     });
     return [...rows.values()].sort((a, b) => a.timestampMs - b.timestampMs);
   })();
@@ -102,14 +110,27 @@ export function TimeSeriesCard({
   const style = (card.visualization.options.style as string) ?? "line";
   const colors = sourceColors(bindings.length);
   const showAxes = size === "bigCube";
+  // A single series compares in amber, like the analysis pages; several
+  // sources keep their own colour, dashed.
+  const comparisonColor = (index: number) =>
+    bindings.length > 1 ? colors[index % colors.length] : COMPARISON_COLOR;
   const config = Object.fromEntries(
-    bindings.map((binding, index) => [
-      `s${index}`,
-      {
-        label: binding.label || sourceName(binding),
-        color: colors[index % colors.length],
-      },
-    ]),
+    bindings.flatMap((binding, index) => {
+      const name = binding.label || sourceName(binding);
+      return [
+        [`s${index}`, { label: name, color: colors[index % colors.length] }],
+        [
+          `c${index}`,
+          {
+            label:
+              bindings.length > 1
+                ? `${name} · ${headerComparison.label}`
+                : headerComparison.label,
+            color: comparisonColor(index),
+          },
+        ],
+      ];
+    }),
   );
   const gradientId = useId().replace(/:/g, "");
   const { definition, formatValue } = useValuePresentation(
@@ -121,8 +142,9 @@ export function TimeSeriesCard({
     window?.interval === "hour" || window?.interval === "minute"
       ? shortDateTime(locale, value, window.timeZone)
       : shortDate(locale, value, window?.timeZone);
-  const Chart =
-    style === "bar" ? BarChart : style === "area" ? AreaChart : LineChart;
+  // Comparison lines overlay any style, so the chart composes bars, areas
+  // and lines.
+  const Chart = ComposedChart;
   // Counts read from zero; rates, durations and latencies fit their range so
   // movement stays visible (bars always need a zero baseline).
   const fitDomain = style !== "bar" && definition?.unit !== "count";
@@ -142,25 +164,64 @@ export function TimeSeriesCard({
     return [Math.max(0, min - slack - span * 0.2), max + slack + span * 0.1];
   })();
   const bands = performanceBands(definitionId);
-  const legend =
-    bindings.length > 1 ? (
-      <div className="flex shrink-0 flex-wrap justify-center gap-x-4 gap-y-1 px-2 pt-2 text-xs text-muted-foreground">
-        {bindings.map((binding, index) => (
+  const legendItems = [
+    ...(bindings.length > 1
+      ? bindings.map((binding, index) => ({
+          key: binding.id,
+          color: colors[index % colors.length],
+          label: config[`s${index}`]?.label,
+          dashed: false,
+        }))
+      : []),
+    ...(compared
+      ? bindings.length > 1
+        ? [
+            {
+              key: "comparison",
+              color: "var(--color-muted-foreground)",
+              label: headerComparison.label,
+              dashed: true,
+            },
+          ]
+        : [
+            {
+              key: "current",
+              color: colors[0],
+              label: config.s0?.label,
+              dashed: false,
+            },
+            {
+              key: "comparison",
+              color: COMPARISON_COLOR,
+              label: headerComparison.label,
+              dashed: true,
+            },
+          ]
+      : []),
+  ];
+  const legend = legendItems.length ? (
+    <div className="flex shrink-0 flex-wrap justify-center gap-x-4 gap-y-1 px-2 pt-2 text-xs text-muted-foreground">
+      {legendItems.map((item) => (
+        <span
+          key={item.key}
+          className="inline-flex min-w-0 items-center gap-1.5"
+        >
           <span
-            key={binding.id}
-            className="inline-flex min-w-0 items-center gap-1.5"
-          >
-            <span
-              className="size-2 shrink-0"
-              style={{
-                background: colors[index % colors.length],
-              }}
-            />
-            <span className="truncate">{config[`s${index}`]?.label}</span>
-          </span>
-        ))}
-      </div>
-    ) : null;
+            className="shrink-0"
+            style={
+              item.dashed
+                ? {
+                    width: 10,
+                    borderTop: `2px dashed ${item.color}`,
+                  }
+                : { width: 8, height: 8, background: item.color }
+            }
+          />
+          <span className="truncate">{item.label}</span>
+        </span>
+      ))}
+    </div>
+  ) : null;
 
   return (
     <CardShell
@@ -323,6 +384,26 @@ export function TimeSeriesCard({
                   />
                 );
               })}
+              {compared
+                ? bindings.map((binding, index) => {
+                    const color = comparisonColor(index);
+                    return (
+                      <Line
+                        key={`${binding.id}-comparison`}
+                        dataKey={`c${index}`}
+                        stroke={color}
+                        strokeDasharray="4 3"
+                        dot={false}
+                        strokeWidth={1.5}
+                        type="linear"
+                        connectNulls
+                        isAnimationActive
+                        animationDuration={280}
+                        activeDot={{ r: 2, stroke: color, fill: color }}
+                      />
+                    );
+                  })
+                : null}
             </Chart>
           </ChartContainer>
           {legend}

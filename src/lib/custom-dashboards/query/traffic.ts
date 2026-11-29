@@ -15,6 +15,8 @@ export interface ScalarSeries {
   readonly value: number | null;
   readonly reference: number | null;
   readonly points: readonly SeriesPoint[];
+  /** The header comparison's series, aligned to `points` by position. */
+  readonly comparisonPoints?: readonly SeriesPoint[];
 }
 
 type Totals = Pick<

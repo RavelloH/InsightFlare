@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 
+import { useDashboardComparisonQuery } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
 import { useRealtimeChannelSelector } from "@/hooks/use-realtime-channel";
 import type {
   Binding,
@@ -75,7 +76,19 @@ export function useScalarSeries(
   const ready = queryReady && context.effective.ok;
   const siteIds =
     binding?.source.type === "sites" ? binding.source.siteIds : undefined;
-  const reference = previousWindow(window);
+  // The header's Compare control (previous period, or the same period under
+  // another filter) replaces the default previous-period reference and adds
+  // a comparison series.
+  const comparison = useDashboardComparisonQuery(window, filters);
+  const compared = comparison !== null && options.withReference;
+  const reference = comparison?.window ?? previousWindow(window);
+  const referenceFilters = comparison?.filters ?? filters;
+  const referenceKey = [
+    "reference",
+    reference.from,
+    reference.to,
+    filterQueryKey(referenceFilters),
+  ];
 
   const family = !binding
     ? "none"
@@ -144,6 +157,37 @@ export function useScalarSeries(
       schedule: scheduleCardRead,
     }),
   );
+  // Traffic responses carry their own previous period; an explicit
+  // comparison reads the same endpoints for the comparison window/filter.
+  const trafficComparison = useQuery(
+    siteOverviewQueryOptions(
+      siteId ?? "",
+      reference,
+      referenceFilters,
+      ready && family === "traffic" && compared,
+      context.transport,
+    ),
+  );
+  const sitesComparison = useQueries({
+    queries: (siteIds ?? []).map((id) =>
+      siteOverviewQueryOptions(
+        id,
+        reference,
+        referenceFilters,
+        ready && family === "sites" && compared,
+        context.transport,
+      ),
+    ),
+  });
+  const teamComparison = useQuery(
+    teamDashboardQueryOptions({
+      teamId: teamId ?? "",
+      window: reference,
+      enabled: ready && family === "team" && compared,
+      filters: referenceFilters,
+      schedule: scheduleCardRead,
+    }),
+  );
   const eventSummary = useQuery({
     queryKey: key("events-summary"),
     queryFn: ({ signal }) =>
@@ -154,12 +198,31 @@ export function useScalarSeries(
     staleTime: STALE,
   });
   const eventReference = useQuery({
-    queryKey: [...key("events-summary"), "reference"],
+    queryKey: [...key("events-summary"), ...referenceKey],
     queryFn: ({ signal }) =>
       scheduleCardRead(signal, () =>
-        fetchEventsSummary(siteId ?? "", reference, filters, { signal }),
+        fetchEventsSummary(siteId ?? "", reference, referenceFilters, {
+          signal,
+        }),
       ),
     enabled: ready && family === "event" && options.withReference,
+    staleTime: STALE,
+  });
+  const eventTrendComparison = useQuery({
+    queryKey: [...key("events-trend"), ...referenceKey],
+    queryFn: ({ signal }) =>
+      scheduleCardRead(signal, () =>
+        fetchEventsTrend(siteId ?? "", reference, referenceFilters, {
+          signal,
+          limit: 1,
+        }),
+      ),
+    enabled:
+      ready &&
+      family === "event" &&
+      compared &&
+      options.withSeries &&
+      eventHasSeries(definitionId),
     staleTime: STALE,
   });
   const eventTrend = useQuery({
@@ -185,10 +248,12 @@ export function useScalarSeries(
     staleTime: STALE,
   });
   const goalReference = useQuery({
-    queryKey: [...key("goal-summary", goalId), "reference"],
+    queryKey: [...key("goal-summary", goalId), ...referenceKey],
     queryFn: ({ signal }) =>
       scheduleCardRead(signal, () =>
-        fetchGoalSummary(siteId ?? "", goalId, reference, filters, { signal }),
+        fetchGoalSummary(siteId ?? "", goalId, reference, referenceFilters, {
+          signal,
+        }),
       ),
     enabled:
       ready && family === "goal" && Boolean(goalId) && options.withReference,
@@ -204,6 +269,22 @@ export function useScalarSeries(
       ready && family === "goal" && Boolean(goalId) && options.withSeries,
     staleTime: STALE,
   });
+  const goalSeriesComparison = useQuery({
+    queryKey: [...key("goal-timeseries", goalId), ...referenceKey],
+    queryFn: ({ signal }) =>
+      scheduleCardRead(signal, () =>
+        fetchGoalTimeseries(siteId ?? "", goalId, reference, referenceFilters, {
+          signal,
+        }),
+      ),
+    enabled:
+      ready &&
+      family === "goal" &&
+      Boolean(goalId) &&
+      compared &&
+      options.withSeries,
+    staleTime: STALE,
+  });
   const performance = useQuery({
     queryKey: key("performance"),
     queryFn: ({ signal }) =>
@@ -214,10 +295,12 @@ export function useScalarSeries(
     staleTime: STALE,
   });
   const performanceReference = useQuery({
-    queryKey: [...key("performance"), "reference"],
+    queryKey: [...key("performance"), ...referenceKey],
     queryFn: ({ signal }) =>
       scheduleCardRead(signal, () =>
-        fetchPerformance(siteId ?? "", reference, filters, { signal }),
+        fetchPerformance(siteId ?? "", reference, referenceFilters, {
+          signal,
+        }),
       ),
     enabled: ready && family === "performance" && options.withReference,
     staleTime: STALE,
@@ -246,50 +329,117 @@ export function useScalarSeries(
         ? { status: "empty", series }
         : { status: "ready", series };
     };
+    // With a header comparison, the reference value and series come from the
+    // comparison read (null until it arrives, so no stale change shows).
+    const compare = (
+      series: ScalarSeries | null,
+      other: ScalarSeries | null | undefined,
+      replaceReference: boolean,
+    ): ScalarSeries | null =>
+      series && compared
+        ? {
+            ...series,
+            ...(replaceReference ? { reference: other?.value ?? null } : {}),
+            comparisonPoints: other?.points ?? [],
+          }
+        : series;
     switch (family) {
       case "traffic":
         return settle(
-          traffic.data ? projectTraffic(definitionId, traffic.data) : null,
+          compare(
+            traffic.data ? projectTraffic(definitionId, traffic.data) : null,
+            trafficComparison.data
+              ? projectTraffic(definitionId, trafficComparison.data)
+              : null,
+            true,
+          ),
           traffic,
         );
       case "sites": {
         const merged = mergeOverviews(sites.map((query) => query.data));
-        return settle(merged ? projectTraffic(definitionId, merged) : null, {
-          isPending: sites.some((query) => query.isPending),
-          isError: sites.some((query) => query.isError),
-        });
+        const mergedComparison = mergeOverviews(
+          sitesComparison.map((query) => query.data),
+        );
+        return settle(
+          compare(
+            merged ? projectTraffic(definitionId, merged) : null,
+            mergedComparison
+              ? projectTraffic(definitionId, mergedComparison)
+              : null,
+            true,
+          ),
+          {
+            isPending: sites.some((query) => query.isPending),
+            isError: sites.some((query) => query.isError),
+          },
+        );
       }
       case "team":
-        return settle(projectTeamTraffic(definitionId, team.data?.data), team);
+        return settle(
+          compare(
+            projectTeamTraffic(definitionId, team.data?.data),
+            projectTeamTraffic(definitionId, teamComparison.data?.data),
+            true,
+          ),
+          team,
+        );
       case "event":
         return settle(
-          projectEvents(
-            definitionId,
-            eventSummary.data,
-            eventReference.data,
-            eventTrend.data,
+          compare(
+            projectEvents(
+              definitionId,
+              eventSummary.data,
+              eventReference.data,
+              eventTrend.data,
+            ),
+            projectEvents(
+              definitionId,
+              eventReference.data,
+              undefined,
+              eventTrendComparison.data,
+            ),
+            false,
           ),
           eventSummary,
         );
       case "goal":
         if (!goalId) return { status: "unsupported", series: null };
         return settle(
-          projectGoal(
-            definitionId,
-            basis,
-            goalSummary.data,
-            goalReference.data,
-            goalSeries.data,
+          compare(
+            projectGoal(
+              definitionId,
+              basis,
+              goalSummary.data,
+              goalReference.data,
+              goalSeries.data,
+            ),
+            projectGoal(
+              definitionId,
+              basis,
+              goalReference.data,
+              undefined,
+              goalSeriesComparison.data,
+            ),
+            false,
           ),
           goalSummary,
         );
       case "performance":
         return settle(
-          projectPerformance(
-            definitionId,
-            statistic,
-            performance.data,
-            performanceReference.data,
+          compare(
+            projectPerformance(
+              definitionId,
+              statistic,
+              performance.data,
+              performanceReference.data,
+            ),
+            projectPerformance(
+              definitionId,
+              statistic,
+              performanceReference.data,
+              undefined,
+            ),
+            false,
           ),
           performance,
         );
@@ -306,22 +456,28 @@ export function useScalarSeries(
   }, [
     activeNow,
     basis,
+    compared,
     context.effective.ok,
     definitionId,
     eventReference.data,
     eventSummary,
     eventTrend.data,
+    eventTrendComparison.data,
     family,
     filters.root,
     goalId,
     goalReference.data,
     goalSeries.data,
+    goalSeriesComparison.data,
     goalSummary,
     performance,
     performanceReference.data,
     statistic,
     sites,
+    sitesComparison,
     team,
+    teamComparison.data,
     traffic,
+    trafficComparison.data,
   ]);
 }
