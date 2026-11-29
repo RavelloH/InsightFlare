@@ -155,6 +155,14 @@ export async function canManageSite(
   if (!teamId) return false;
   return canManageTeam(env, a, teamId);
 }
+/** Static segments under /app that a team slug would shadow or collide with. */
+export const RESERVED_TEAM_SLUGS: ReadonlySet<string> = new Set([
+  "account",
+  "dashboards",
+  "inbox",
+  "manage",
+]);
+
 export async function uniqueTeamSlug(
   env: Env,
   raw: string,
@@ -166,6 +174,11 @@ export async function uniqueTeamSlug(
   let slug = base;
   let i = 2;
   while (true) {
+    if (RESERVED_TEAM_SLUGS.has(slug)) {
+      slug = `${base}-${i}`;
+      i += 1;
+      continue;
+    }
     const matching = filter(
       teams,
       excludeTeamId

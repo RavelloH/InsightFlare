@@ -170,6 +170,8 @@ export interface SidebarRouteState {
   activeTeamSectionKey?: string;
   activeManagementSectionKey?: string;
   activeSiteSlug?: string;
+  /** Set on /app/dashboards/:id and /app/:team/dashboards/:id. */
+  activeDashboardId?: string;
 }
 export function getTeamSectionIcon(key: string) {
   if (key === "sites") return RiBarChartBoxLine;
@@ -278,6 +280,9 @@ export function parseSidebarRouteState(
   const appLocalPath = appIndex >= 0 ? segments.slice(appIndex + 1) : [];
 
   if (!activeTeamSlug) {
+    if (appLocalPath[0] === "dashboards") {
+      return { mode: "root", activeDashboardId: appLocalPath[1] };
+    }
     if (appLocalPath[0] === "inbox") {
       return {
         mode: "root",
@@ -321,6 +326,11 @@ export function parseSidebarRouteState(
       mode: "team",
       activeTeamSectionKey: "sites",
     };
+  }
+
+  if (localPath[0] === "dashboards") {
+    // Not a site slug: team dashboards live beside the site pages.
+    return { mode: "team", activeDashboardId: localPath[1] };
   }
 
   if (localPath[0] === "settings") {

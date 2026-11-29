@@ -1002,6 +1002,16 @@ describe("mock remaining generator coverage", () => {
 
     generateDemoOverviewGeoTab(
       SITE_ID,
+      { limit: 5, strictFilters: 1, "filter[geo.country]": "DE" },
+      "country",
+    );
+    expect(mockApplyDemoFilters).toHaveBeenLastCalledWith(
+      expect.any(Object),
+      expect.objectContaining({ country: "de" }),
+    );
+
+    generateDemoOverviewGeoTab(
+      SITE_ID,
       { limit: 5, "filter[geo.country]": "DE" },
       "region",
     );

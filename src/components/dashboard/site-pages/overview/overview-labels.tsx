@@ -226,7 +226,7 @@ export function resolveOsLogoIconName(value: string): string | null {
 
   return `${UMAMI_OS_ICON_PREFIX}${iconKey}`;
 }
-function resolveUmamiIconSource(
+export function resolveUmamiIconSource(
   iconName: string,
 ): { src: string; fallbackSrc: string; isAppleGlyph?: boolean } | null {
   if (iconName.startsWith(UMAMI_BROWSER_ICON_PREFIX)) {
@@ -461,7 +461,7 @@ export function resolveTimezoneDisplayLabel(params: {
   if (localizedName) return localizedName;
   return normalized;
 }
-const DomainOrUrlIcon = memo(function DomainOrUrlIcon({
+export const DomainOrUrlIcon = memo(function DomainOrUrlIcon({
   label,
   unknownLabel,
 }: {

@@ -12,7 +12,7 @@ export const productUiLabels = {
     realtimeTrafficTrend: {
       title: "Traffic Trend",
       viewsLabel: "Views",
-      visitorsLabel: "Visitors",
+      visitorsLabel: "Active now",
     },
     realtimeStatus: {
       connected: "Connected",
@@ -148,7 +148,7 @@ export const productUiLabels = {
     realtimeTrafficTrend: {
       title: "访问趋势",
       viewsLabel: "浏览量",
-      visitorsLabel: "访客数",
+      visitorsLabel: "当前在线",
     },
     realtimeStatus: {
       connected: "已连接",
@@ -278,7 +278,7 @@ export const productUiLabels = {
     realtimeTrafficTrend: {
       title: "造訪趨勢",
       viewsLabel: "瀏覽量",
-      visitorsLabel: "訪客數",
+      visitorsLabel: "目前線上",
     },
     realtimeStatus: {
       connected: "已連線",
@@ -408,7 +408,7 @@ export const productUiLabels = {
     realtimeTrafficTrend: {
       title: "トラフィック推移",
       viewsLabel: "表示回数",
-      visitorsLabel: "訪問者",
+      visitorsLabel: "現在アクティブ",
     },
     realtimeStatus: {
       connected: "接続済み",

@@ -16,6 +16,11 @@ import {
   teamDashboardQueryOptions,
   trackSidebarTeamSnapshot,
 } from "@/lib/dashboard/team-dashboard-query";
+import {
+  analyticsFilterRegistry,
+  attachFilterScopePreference,
+  parseFilterDsl,
+} from "@/lib/filter-contract";
 
 const window = {
   from: Date.UTC(2026, 0, 1),
@@ -218,6 +223,45 @@ describe("team dashboard query helpers", () => {
       sites: [],
       trend: [],
     });
+  });
+
+  it("separates filtered team queries from unfiltered snapshots and transmits scope", async () => {
+    const filters = attachFilterScopePreference(
+      parseFilterDsl('page.path eq "/docs"', analyticsFilterRegistry),
+      "session",
+    );
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        new Response(
+          JSON.stringify({ ok: true, data: { sites: [], trend: [] } }),
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    await fetchTeamDashboard("team-1", window, undefined, filters);
+    const url = new URL(
+      String(fetchMock.mock.calls[0]?.[0]),
+      "https://app.test",
+    );
+    expect(url.searchParams.get("filter[page.path]")).toBe("/docs");
+    expect(url.searchParams.get("scope")).toBe("session");
+    expect(teamDashboardQueryKey("team-1", window, filters)).not.toEqual(
+      teamDashboardQueryKey("team-1", window),
+    );
+    const snapshot = {
+      data: { sites: [], trend: [] },
+      window,
+      range: "7d" as const,
+      fetchedAt: 123,
+    };
+    const options = teamDashboardQueryOptions({
+      teamId: "team-1",
+      window,
+      filters,
+      snapshot,
+    });
+    expect(options.initialData).toBeUndefined();
+    expect(options.placeholderData).toBeUndefined();
   });
 
   it("uses only a matching snapshot as initial query data", () => {
