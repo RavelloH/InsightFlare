@@ -44,6 +44,7 @@ import {
   OsMeta,
   ReferrerMeta,
   RelativeTimeValue,
+  resolveVisitorAvatarSeed,
   VisitorAvatar,
   visitorDisplayName,
 } from "@/components/dashboard/journeys/journey-display";
@@ -331,7 +332,10 @@ const VisitorTableRowContent = memo(function VisitorTableRowContent({
         ariaLabel={`${labels.visitor}: ${row.visitorId}`}
       >
         <div className="flex w-28 min-w-0 items-center gap-2">
-          <VisitorAvatar seed={row.visitorId} className="size-6" />
+          <VisitorAvatar
+            seed={resolveVisitorAvatarSeed(row.userId, row.visitorId)}
+            className="size-6"
+          />
           <AnalyticsDetailsTooltipTarget
             className="min-w-0 flex-1 truncate"
             locale={locale}

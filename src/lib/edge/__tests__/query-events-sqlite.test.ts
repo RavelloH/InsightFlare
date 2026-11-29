@@ -972,6 +972,11 @@ describe("event detail D1 SQL", () => {
     const { env, d1 } = createSqliteEventEnv();
 
     try {
+      d1.database
+        .prepare(
+          "UPDATE visits SET user_id = ? WHERE visit_id IN (SELECT visit_id FROM custom_events WHERE event_id = ?)",
+        )
+        .run("account-42", "event-1");
       const records = await queryEventRecordPageFromD1(
         env,
         siteId,
@@ -993,6 +998,7 @@ describe("event detail D1 SQL", () => {
       );
 
       expect(records.rows.map((record) => record.eventId)).toEqual(["event-1"]);
+      expect(records.rows[0]?.userId).toBe("account-42");
       const query = d1.calls.at(-1);
       const plan = d1.database
         .prepare(`EXPLAIN QUERY PLAN ${query?.sql ?? "SELECT 1"}`)

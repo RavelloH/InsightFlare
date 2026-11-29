@@ -23452,6 +23452,8 @@ paths:
                         items:
                           type: object
                           properties:
+                            userId:
+                              type: string
                             eventId:
                               type: string
                             eventName:
@@ -23538,7 +23540,8 @@ paths:
               example:
                 data:
                   items:
-                    - eventId: evt_f1c986cf
+                    - userId: user_1042
+                      eventId: evt_f1c986cf
                       eventName: signup_completed
                       eventKind: custom_event
                       occurredAt: 1795334667000
@@ -23561,7 +23564,8 @@ paths:
                       deviceType: desktop
                       nodeCount: 12
                       valueCount: 248
-                    - eventId: evt_fb286960
+                    - userId: user_2210
+                      eventId: evt_fb286960
                       eventName: pageview
                       eventKind: custom_event
                       occurredAt: 1795331987000
@@ -23584,7 +23588,8 @@ paths:
                       deviceType: mobile
                       nodeCount: 12
                       valueCount: 36
-                    - eventId: evt_9b7b1085
+                    - userId: user_3077
+                      eventId: evt_9b7b1085
                       eventName: pageview
                       eventKind: custom_event
                       occurredAt: 1795327987000
@@ -23847,6 +23852,8 @@ paths:
                       event:
                         type: object
                         properties:
+                          userId:
+                            type: string
                           eventId:
                             type: string
                           eventName:
@@ -23939,6 +23946,7 @@ paths:
               example:
                 data:
                   event:
+                    userId: user_1042
                     eventId: evt_f1c986cf
                     eventName: signup_completed
                     eventKind: custom_event
@@ -29323,6 +29331,8 @@ paths:
                       event:
                         type: object
                         properties:
+                          userId:
+                            type: string
                           eventId:
                             type: string
                           eventName:
@@ -29413,6 +29423,7 @@ paths:
               example:
                 data:
                   event:
+                    userId: user_1042
                     eventId: evt_f1c986cf
                     eventName: signup_completed
                     occurredAt: 1795334667000

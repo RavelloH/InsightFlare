@@ -812,6 +812,7 @@ export const AnalyticsEventsTimeseriesResponseSchema =
   );
 const AnalyticsEventRecordSchema = z
   .object({
+    userId: z.string().optional(),
     eventId: z.string(),
     eventName: z.string(),
     eventKind: z.literal("custom_event").optional(),
