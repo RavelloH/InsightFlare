@@ -189,13 +189,20 @@ export const BrowserCrossBreakdownGrid = memo(
       },
       enabled: queryReady,
     });
+    const currentData = data?.current;
+    const comparisonData = data?.comparison;
+    const comparisonActive = Boolean(comparisonQuery);
     const breakdownData = useMemo(
-      () => data?.current ?? emptyBrowserCrossBreakdown(),
-      [data?.current],
+      () => currentData ?? emptyBrowserCrossBreakdown(),
+      [currentData],
     );
-    const comparisonBreakdownData = comparisonQuery
-      ? (data?.comparison ?? emptyBrowserCrossBreakdown())
-      : undefined;
+    const comparisonBreakdownData = useMemo(
+      () =>
+        comparisonActive
+          ? (comparisonData ?? emptyBrowserCrossBreakdown())
+          : undefined,
+      [comparisonActive, comparisonData],
+    );
     const loading = isPending || isFetching;
     const hydrated = data !== undefined;
 
@@ -229,7 +236,7 @@ export const BrowserCrossBreakdownGrid = memo(
               messages,
             )
           : undefined,
-      [comparisonBreakdownData?.operatingSystem, messages],
+      [comparisonBreakdownData, messages],
     );
     const comparisonDeviceType = useMemo(
       () =>
@@ -253,7 +260,7 @@ export const BrowserCrossBreakdownGrid = memo(
               },
             )
           : undefined,
-      [comparisonBreakdownData?.deviceType, messages],
+      [comparisonBreakdownData, messages],
     );
     const labels = useMemo(
       () => buildBrowserCrossBreakdownLabels(messages),

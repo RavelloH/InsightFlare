@@ -126,7 +126,7 @@ export function PageTransition({ children }: PageTransitionProps) {
         performNavigation(next);
       }, EXIT_DURATION_MS);
     },
-    [performNavigation],
+    [performNavigation, router],
   );
 
   useEffect(() => {

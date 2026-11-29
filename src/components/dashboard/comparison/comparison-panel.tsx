@@ -80,7 +80,10 @@ function ComparisonFilterDialog({
     enabled: open && Boolean(siteId),
     staleTime: 60_000,
   });
-  const savedFilters = savedFiltersQuery.data?.items ?? [];
+  const savedFilters = React.useMemo(
+    () => savedFiltersQuery.data?.items ?? [],
+    [savedFiltersQuery.data?.items],
+  );
   const matchedSavedFilter = React.useMemo(
     () => savedFilters.find((filter) => filter.filterDsl === draftFilterDsl),
     [draftFilterDsl, savedFilters],

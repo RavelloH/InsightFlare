@@ -144,7 +144,7 @@ export function FilterEditor({
   const createId = createEditorNodeId ?? createLocalId;
   const expressionRegistry = useMemo(
     () => new Map(allowedFields(audience).map((field) => [field.id, field])),
-    [audience, observationOnly],
+    [audience],
   );
   const [root, setRoot] = useState<EditorGroup>(() => {
     try {

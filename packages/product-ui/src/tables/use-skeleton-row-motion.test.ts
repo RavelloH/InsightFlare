@@ -10,6 +10,7 @@ describe("skeleton row visibility", () => {
     const disconnect = vi.fn();
     let intersect: IntersectionObserverCallback | undefined;
     let mutate: MutationCallback | undefined;
+    const mutationTargets = new Map<Node, MutationObserverInit>();
     const idle = new Map<number, IdleRequestCallback>();
     let nextId = 0;
     vi.stubGlobal(
@@ -35,8 +36,12 @@ describe("skeleton row visibility", () => {
         constructor(callback: MutationCallback) {
           mutate = callback;
         }
-        observe() {}
-        disconnect() {}
+        observe(target: Node, options: MutationObserverInit) {
+          mutationTargets.set(target, options);
+        }
+        disconnect() {
+          mutationTargets.clear();
+        }
       },
     );
     vi.stubGlobal("requestIdleCallback", (callback: IdleRequestCallback) => {
@@ -56,6 +61,21 @@ describe("skeleton row visibility", () => {
         {} as IntersectionObserver,
       );
     };
+    const emitMutation = (target: Node) => {
+      const emptyNodes = document.createDocumentFragment().childNodes;
+      const record: MutationRecord = {
+        type: "childList",
+        target,
+        addedNodes: emptyNodes,
+        removedNodes: emptyNodes,
+        previousSibling: null,
+        nextSibling: null,
+        attributeName: null,
+        attributeNamespace: null,
+        oldValue: null,
+      };
+      mutate?.([record], {} as MutationObserver);
+    };
     const flush = (budget: number) => {
       const entry = idle.entries().next().value;
       if (!entry) throw new Error("Expected an idle job");
@@ -65,10 +85,15 @@ describe("skeleton row visibility", () => {
     const cleanup = observeSkeletonRows(table);
     try {
       expect(observed.size).toBe(2);
+      expect([...mutationTargets.keys()]).toEqual([table, body]);
+      expect([...mutationTargets.values()]).toEqual([
+        { childList: true },
+        { childList: true },
+      ]);
       emit(row, true);
       emit(next, false);
       expect(row.dataset.skeletonVisible).toBeUndefined();
-      expect(next.dataset.skeletonVisible).toBe("false");
+      expect(next.dataset.skeletonVisible).toBeUndefined();
       flush(0);
       expect(row.dataset.skeletonVisible).toBeUndefined();
       flush(20);
@@ -76,16 +101,30 @@ describe("skeleton row visibility", () => {
       emit(row, false);
       expect(row.dataset.skeletonVisible).toBe("false");
       emit(next, true);
+      flush(20);
+      expect(next.dataset.skeletonVisible).toBe("true");
+      emit(next, false);
+      expect(next.dataset.skeletonVisible).toBe("false");
       const appended = body.insertRow();
       appended.dataset.skeletonMotion = "static";
       row.remove();
-      mutate?.([], {} as MutationObserver);
+      emitMutation(body);
       expect(observed.has(appended)).toBe(true);
       expect(observed.has(row)).toBe(false);
       expect(row.dataset.skeletonVisible).toBeUndefined();
       emit(appended, true);
       expect(idle.size).toBe(1);
       expect(body.querySelectorAll("tr")).toHaveLength(2);
+      const replacement = document.createElement("tbody");
+      const replacementRow = replacement.insertRow();
+      replacementRow.dataset.skeletonMotion = "active";
+      body.replaceWith(replacement);
+      emitMutation(table);
+      expect([...mutationTargets.keys()]).toEqual([table, replacement]);
+      expect(observed).toEqual(new Set([replacementRow]));
+      expect(appended.dataset.skeletonVisible).toBeUndefined();
+      emit(replacementRow, false);
+      expect(replacementRow.dataset.skeletonVisible).toBe("false");
     } finally {
       cleanup();
     }

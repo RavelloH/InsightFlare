@@ -222,16 +222,7 @@ const CountryStatusColumn = memo(function CountryStatusColumn({
         className: "font-mono tabular-nums",
       },
     ];
-  }, [
-    activePanel,
-    comparisonLabel,
-    loading,
-    locale,
-    messages,
-    messages.performance.metricValueColumn,
-    messages.performance.samplesLabel,
-    messages.performance.score,
-  ]);
+  }, [activePanel, comparisonLabel, loading, locale, messages]);
   const tabs = useMemo(
     () =>
       [

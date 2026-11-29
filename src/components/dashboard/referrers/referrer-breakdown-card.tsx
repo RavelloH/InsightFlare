@@ -120,42 +120,34 @@ export const ReferrerBreakdownCard = memo(function ReferrerBreakdownCard({
       messages.overview.sourceTab,
     ],
   );
-  const comparisonColumnsByGroup = useMemo(
-    () =>
-      Object.fromEntries(
-        (
-          Object.keys(comparisonMetricByGroup) as ReferrerBreakdownGroupKey[]
-        ).map((group) => {
-          const metric = comparisonMetricByGroup[group];
-          return [
-            group,
-            createComparisonTableColumns<ReferrerBreakdownRow, ReferrerTab>({
-              metric,
-              comparisonLabel,
-              locale,
-              messages,
-              getCurrent: (row) => row[metric],
-              getReference: (row) => row.reference?.[metric],
-              getChange: (row) => row.change?.[metric],
-            }),
-          ];
-        }),
-      ) as Record<
-        ReferrerBreakdownGroupKey,
-        readonly TabbedDataTableColumn<
-          ReferrerBreakdownRow,
-          ReferrerSortKey,
-          ReferrerTab
-        >[]
-      >,
-    [
-      comparisonLabel,
-      comparisonMetricByGroup.channel,
-      comparisonMetricByGroup.source,
-      locale,
-      messages,
-    ],
-  );
+  const { channel, source } = comparisonMetricByGroup;
+  const comparisonColumnsByGroup = useMemo(() => {
+    const metrics = { channel, source };
+    return Object.fromEntries(
+      (Object.keys(metrics) as ReferrerBreakdownGroupKey[]).map((group) => {
+        const metric = metrics[group];
+        return [
+          group,
+          createComparisonTableColumns<ReferrerBreakdownRow, ReferrerTab>({
+            metric,
+            comparisonLabel,
+            locale,
+            messages,
+            getCurrent: (row) => row[metric],
+            getReference: (row) => row.reference?.[metric],
+            getChange: (row) => row.change?.[metric],
+          }),
+        ];
+      }),
+    ) as Record<
+      ReferrerBreakdownGroupKey,
+      readonly TabbedDataTableColumn<
+        ReferrerBreakdownRow,
+        ReferrerSortKey,
+        ReferrerTab
+      >[]
+    >;
+  }, [comparisonLabel, channel, source, locale, messages]);
   const currentColumns = useMemo<
     readonly TabbedDataTableColumn<
       ReferrerBreakdownRow,

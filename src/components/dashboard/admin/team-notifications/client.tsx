@@ -178,9 +178,18 @@ export function TeamNotificationsClient({
     initialDataUpdatedAt: initialData?.fetchedAt,
     enabled: typeof window !== "undefined",
   });
-  const rules = rulesQuery.data?.rules ?? [];
-  const sites = rulesQuery.data?.sites ?? [];
-  const members = rulesQuery.data?.members ?? [];
+  const rules = useMemo(
+    () => rulesQuery.data?.rules ?? [],
+    [rulesQuery.data?.rules],
+  );
+  const sites = useMemo(
+    () => rulesQuery.data?.sites ?? [],
+    [rulesQuery.data?.sites],
+  );
+  const members = useMemo(
+    () => rulesQuery.data?.members ?? [],
+    [rulesQuery.data?.members],
+  );
   const emailConfigured = rulesQuery.data?.emailConfigured ?? false;
   const loading = rulesQuery.isPending;
 

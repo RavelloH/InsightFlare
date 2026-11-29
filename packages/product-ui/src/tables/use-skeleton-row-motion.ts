@@ -2,7 +2,7 @@ import { type RefObject, useEffect } from "react";
 
 import { registerSkeletonInteraction } from "./skeleton-interaction";
 
-const ROW_SELECTOR = "tr[data-skeleton-motion]";
+const MOTION_ATTRIBUTE = "data-skeleton-motion";
 const VISIBLE_ATTRIBUTE = "data-skeleton-visible";
 
 /**
@@ -25,7 +25,9 @@ export function observeSkeletonRows(table: HTMLTableElement): () => void {
       if (disposed) return;
       for (const row of pending) {
         if (observed.has(row) && table.contains(row)) {
-          row.setAttribute(VISIBLE_ATTRIBUTE, "true");
+          if (row.getAttribute(VISIBLE_ATTRIBUTE) !== "true") {
+            row.setAttribute(VISIBLE_ATTRIBUTE, "true");
+          }
         }
       }
       pending.clear();
@@ -55,7 +57,15 @@ export function observeSkeletonRows(table: HTMLTableElement): () => void {
           pending.add(target);
         } else {
           pending.delete(target);
-          target.setAttribute(VISIBLE_ATTRIBUTE, "false");
+          // Static skeletons are already hidden until first enhancement.
+          const visibility = target.getAttribute(VISIBLE_ATTRIBUTE);
+          if (
+            visibility !== "false" &&
+            (visibility !== null ||
+              target.getAttribute(MOTION_ATTRIBUTE) === "active")
+          ) {
+            target.setAttribute(VISIBLE_ATTRIBUTE, "false");
+          }
         }
       }
       schedule();
@@ -65,7 +75,10 @@ export function observeSkeletonRows(table: HTMLTableElement): () => void {
 
   const reconcile = () => {
     if (disposed) return;
-    const rows = new Set(table.querySelectorAll(ROW_SELECTOR));
+    const rows = new Set<Element>();
+    for (const row of Array.from(table.rows)) {
+      if (row.hasAttribute(MOTION_ATTRIBUTE)) rows.add(row);
+    }
     for (const row of observed) {
       if (!rows.has(row)) {
         observer.unobserve(row);
@@ -86,13 +99,34 @@ export function observeSkeletonRows(table: HTMLTableElement): () => void {
       unregisterInteraction = undefined;
     }
   };
-  // The table body's presence transition may mount the next page of rows
-  // after this effect. Watch structural changes only, never animated styles.
+  // Presence transitions can replace a tbody. Watch direct table sections
+  // and row changes, not the descendants of every cell.
+  let sections: Element[] | undefined;
+  const observeSections = () => {
+    const next = Array.from(table.children).filter((child) =>
+      child.matches("thead, tbody, tfoot"),
+    );
+    if (
+      sections &&
+      next.length === sections.length &&
+      next.every((section, index) => section === sections?.[index])
+    )
+      return;
+    sections = next;
+    mutations?.disconnect();
+    mutations?.observe(table, { childList: true });
+    for (const section of sections)
+      mutations?.observe(section, { childList: true });
+  };
   const mutations =
     typeof MutationObserver === "undefined"
       ? null
-      : new MutationObserver(reconcile);
-  mutations?.observe(table, { childList: true, subtree: true });
+      : new MutationObserver((records) => {
+          if (records.some((record) => record.target === table))
+            observeSections();
+          reconcile();
+        });
+  observeSections();
   reconcile();
 
   return () => {

@@ -742,8 +742,8 @@ export const SiteTrafficStackChart = memo(function SiteTrafficStackChart({
     }
   }
 
+  const cachedOrder = cachedSiteOrderRef.current;
   const orderedSites = useMemo(() => {
-    const cachedOrder = cachedSiteOrderRef.current;
     if (!cachedOrder || sites.length < 2) {
       return sites;
     }
@@ -764,7 +764,7 @@ export const SiteTrafficStackChart = memo(function SiteTrafficStackChart({
     }
 
     return nextSites;
-  }, [sites, hasTrafficData]);
+  }, [sites, cachedOrder]);
 
   const { series, config } = useMemo(() => {
     // Mirrors NeutralPress DimensionStats: start from a base color, invert to complementary,
