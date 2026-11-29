@@ -37,6 +37,8 @@ export interface MetricAreaChartProps {
   valueDomain?: "zero" | "data";
   /** Masks the left edge into the card background. Default on. */
   edgeFade?: boolean;
+  /** "step" draws the realtime page's square, per-bucket steps. */
+  curve?: "linear" | "step";
 }
 
 function MetricAreaTooltip({
@@ -113,6 +115,7 @@ export const MetricAreaChart = memo(function MetricAreaChart({
   comparisonLabel = "Comparison",
   valueDomain = "zero",
   edgeFade = true,
+  curve = "linear",
 }: MetricAreaChartProps) {
   const gradientId = useId().replace(/:/g, "");
   const { containerRef, isVisible, hasMeasuredVisibility } =
@@ -231,7 +234,7 @@ export const MetricAreaChart = memo(function MetricAreaChart({
               }
             />
             <Area
-              type="linear"
+              type={curve}
               dataKey="value"
               name={label}
               stroke={color}
@@ -244,7 +247,7 @@ export const MetricAreaChart = memo(function MetricAreaChart({
             />
             {comparisonPoints ? (
               <Area
-                type="linear"
+                type={curve}
                 dataKey="comparisonValue"
                 name={comparisonLabel}
                 stroke={comparisonColor}

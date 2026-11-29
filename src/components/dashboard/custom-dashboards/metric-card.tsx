@@ -326,8 +326,12 @@ function MetricCardBody({
               label={label}
               formatValue={formatValue}
               animationKey={`${card.id}:${context.window.from}:${context.window.to}`}
+              // Live visitors draw the realtime page's steps from zero.
+              curve={live ? "step" : "linear"}
               valueDomain={
-                definition?.unit === "count" && showArea ? "zero" : "data"
+                live || (definition?.unit === "count" && showArea)
+                  ? "zero"
+                  : "data"
               }
             />
           ) : null}
