@@ -483,7 +483,7 @@ function buildFunnelCteParts(
             identity,
             visitorWindow,
             (options.analysis
-              ? config.steps.length >= 4
+              ? config.steps.length >= 3
               : config.steps.length >= COMPACT_RESULT_MIN_STEPS) &&
               stepIndex < config.steps.length - 1,
             config.steps.length >= COMPACT_RESULT_MIN_STEPS,
