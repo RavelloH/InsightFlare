@@ -1,4 +1,5 @@
 import { MetricAreaChart } from "@insightflare/product-ui/charts";
+import { RealtimeStatusDot } from "@insightflare/product-ui/realtime";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Spinner } from "@insightflare/ui/spinner";
 import { RiArrowDownLine, RiArrowUpLine } from "@remixicon/react";
@@ -28,6 +29,11 @@ import {
 import { useBindingContext, useGoalName, withGoalName } from "./card-data";
 import { CardShell } from "./card-shell";
 import { definitionLabel, formatDefinitionValue } from "./format";
+import {
+  performanceStatusColor,
+  PerformanceStatusIcon,
+  performanceStatusOf,
+} from "./performance-status";
 import { useScalarSeries } from "./scalar-data";
 
 const AREA_COLOR = "var(--color-chart-1)";
@@ -146,14 +152,24 @@ function MetricCardBody({
       definitionLabel(copy.definitions as Record<string, string>, definitionId),
       goalName,
     );
-  const showArea = trend === "area" && status === "ready";
-  const showSparkline = trend === "sparkline" && status === "ready";
+  // Measures without a time series (e.g. visitors with events, realtime)
+  // show no trend rather than a flat zero line.
+  const hasTrend = (series?.points.length ?? 0) > 1;
+  const showArea = trend === "area" && status === "ready" && hasTrend;
+  const showSparkline = trend === "sparkline" && status === "ready" && hasTrend;
+  const live = definitionId === "realtime.active-visitors";
   const change =
     showComparison && series
       ? relativeChange(series.value, series.reference)
       : null;
   const formatValue = present;
   const large = size === "bigCube";
+  // Web Vitals read like the performance page: rated value, rated colour.
+  const rating =
+    status === "ready"
+      ? performanceStatusOf(definitionId, series?.value ?? null)
+      : null;
+  const trendColor = rating ? performanceStatusColor(rating) : AREA_COLOR;
 
   return (
     <CardShell
@@ -185,6 +201,19 @@ function MetricCardBody({
                   definition={definition}
                   label={copy.comparedToPrevious}
                 />
+                {rating ? (
+                  <PerformanceStatusIcon
+                    status={rating}
+                    messages={messages}
+                    className="ml-auto self-center"
+                  />
+                ) : null}
+                {live ? (
+                  // Only ready while the realtime channel is connected.
+                  <span className="ml-auto self-center">
+                    <RealtimeStatusDot status="connected" />
+                  </span>
+                ) : null}
               </p>
             ) : status === "loading" ? (
               // The overview metric tiles show a spinner, not a skeleton.
@@ -200,13 +229,15 @@ function MetricCardBody({
           className={cn(
             "min-h-0",
             showArea && "mt-3 flex-1",
-            showSparkline && "mt-auto h-2/5 min-h-10 pb-3",
+            // The sparkline fits its own range and fills the space below the
+            // value, so a tile never has an empty band above a flat line.
+            showSparkline && "mt-3 min-h-10 flex-1 pb-3",
           )}
         >
           {(showArea || showSparkline) && series ? (
             <MetricAreaChart
               points={series.points}
-              color={AREA_COLOR}
+              color={trendColor}
               locale={locale}
               timeZone={context.window.timeZone}
               interval={context.window.interval}

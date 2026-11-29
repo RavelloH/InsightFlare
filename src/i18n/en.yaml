@@ -3705,6 +3705,7 @@ customDashboards:
     unsupported: This data isn't supported yet
     noData: No data
     expand: Expand
+    activeHours: Active hours
   definitions:
     traffic.visitors: Visitors
     traffic.views: Views

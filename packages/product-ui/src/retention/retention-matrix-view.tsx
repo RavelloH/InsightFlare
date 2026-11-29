@@ -462,8 +462,11 @@ export const RetentionMatrix = memo(function RetentionMatrix({
                   <th
                     className={cn(
                       RETENTION_SIZE_COLUMN,
-                      "sticky left-[var(--retention-cohort-width)] z-40 border-r border-b bg-card px-2 py-2 text-right font-medium whitespace-nowrap text-muted-foreground",
+                      // Truncate rather than spill into the first period
+                      // header when the column is narrow.
+                      "sticky left-[var(--retention-cohort-width)] z-40 truncate border-r border-b bg-card px-2 py-2 text-right font-medium text-muted-foreground",
                     )}
+                    title={labels.cohortSize}
                   >
                     {labels.cohortSize}
                   </th>

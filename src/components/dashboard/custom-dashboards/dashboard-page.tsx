@@ -219,6 +219,7 @@ function EditableCard({
         lifted && "opacity-40",
       )}
       draggable
+      onDoubleClick={onEdit}
       onDragStart={(event) => {
         event.dataTransfer.effectAllowed = "move";
         setLifted(true);
@@ -240,16 +241,9 @@ function EditableCard({
         value={{
           icon: headerIcon(card.visualization.type),
           actions: (
+            // One menu instead of separate edit/more buttons, so the title
+            // keeps its width; double-clicking a card also opens the editor.
             <>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label={copy.cardActions.edit}
-                onClick={onEdit}
-              >
-                <RiEditLine />
-              </Button>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
@@ -262,6 +256,11 @@ function EditableCard({
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={onEdit}>
+                    <RiEditLine />
+                    {copy.cardActions.edit}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
                   <DropdownMenuSub>
                     <DropdownMenuSubTrigger>
                       {copy.cardActions.size}

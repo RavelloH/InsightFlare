@@ -181,7 +181,7 @@ export const DASHBOARD_TEMPLATES: readonly DashboardTemplate[] = [
       metric("traffic.bounce-rate"),
       metric("traffic.avg-duration"),
       metric("traffic.views-per-session"),
-      series("traffic.visitors", "area"),
+      series("traffic.visitors", "bar"),
       category("ranking", "traffic.views", "page.path", "tall"),
       category("ranking", "traffic.visitors", "source.domain", "tall"),
       category("donut", "traffic.visitors", "client.deviceType", "cube"),
@@ -239,7 +239,7 @@ export const DASHBOARD_TEMPLATES: readonly DashboardTemplate[] = [
         "higher-better",
       ),
       category("donut", "traffic.visitors", "source.channel", "fat"),
-      series("traffic.visitors", "area"),
+      series("traffic.visitors", "bar"),
       category("ranking", "traffic.visitors", "source.domain", "tall"),
       category("ranking", "traffic.sessions", "page.entry", "tall"),
       {
@@ -376,8 +376,8 @@ export const DASHBOARD_TEMPLATES: readonly DashboardTemplate[] = [
     sourceSlots: ["team"],
     defaultRange: "30d",
     cards: [
-      series("traffic.visitors", "area", { sources: ["team"] }),
-      series("traffic.views", "area", { sources: ["team"] }),
+      series("traffic.visitors", "bar", { sources: ["team"] }),
+      series("traffic.views", "bar", { sources: ["team"] }),
       metric("traffic.visitors", "area", { source: "team" }),
       // Team totals have no series beyond visitors and views: list the rest.
       {

@@ -172,7 +172,10 @@ export const MetricAreaChart = memo(function MetricAreaChart({
     // At least a quarter of the peak as range: small wobbles stay small,
     // and flat series sit mid-chart instead of on an edge.
     const span = Math.max(max - min, Math.abs(max) * 0.25) || 1;
-    return [Math.max(0, min - span * 0.35), max + span * 0.15];
+    // Any range added beyond the data is split evenly above and below, so a
+    // near-flat line runs through the middle of the tile, not along its foot.
+    const slack = (span - (max - min)) / 2;
+    return [Math.max(0, min - slack - span * 0.25), max + slack + span * 0.15];
   }, [chartDataWithComparison]);
   const areaChartSwitchKey = useMemo(() => {
     const firstTimestamp = chartData[0]?.timestampMs ?? 0;

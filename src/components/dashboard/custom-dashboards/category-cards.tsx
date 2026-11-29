@@ -309,7 +309,9 @@ export function DonutCard({
     copy.definitions as Record<string, string>,
     definitionId,
   );
-  const top = data[0];
+  // The ring centre names the hovered slice, else the largest one.
+  const centered =
+    (highlighted && data.find((slice) => slice.key === highlighted)) || data[0];
   const ring = (
     <DonutChart
       data={chartData}
@@ -346,13 +348,13 @@ export function DonutCard({
             style={{ width: "min(100cqw, 100cqh)" }}
           >
             {ring}
-            {top ? (
-              <div className="pointer-events-none absolute inset-[24%] flex flex-col items-center justify-center text-center">
-                <span className="max-w-full truncate text-[11px] text-muted-foreground">
-                  {top.presentation.label}
+            {centered ? (
+              <div className="pointer-events-none absolute inset-[22%] flex flex-col items-center justify-center gap-0.5 text-center">
+                <span className="line-clamp-2 max-w-full text-[11px] leading-tight break-words text-muted-foreground">
+                  {centered.presentation.label}
                 </span>
                 <span className="font-mono text-sm font-semibold tabular-nums">
-                  {percentFormatWithOneDecimal(locale, top.share)}
+                  {percentFormatWithOneDecimal(locale, centered.share)}
                 </span>
               </div>
             ) : null}

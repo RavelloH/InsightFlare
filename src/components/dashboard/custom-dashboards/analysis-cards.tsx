@@ -304,11 +304,15 @@ export function GeoMapCard({ card, size, locale, messages }: CardProps) {
     <CardShell
       title={
         card.title ||
-        definitionLabel(
-          messages.customDashboards.definitions as Record<string, string>,
-          definitionId,
-        )
+        (messages.customDashboards.dimensions as Record<string, string>)[
+          "geo.country"
+        ] ||
+        ""
       }
+      meta={definitionLabel(
+        messages.customDashboards.definitions as Record<string, string>,
+        definitionId,
+      )}
       status={status}
       messages={messages}
     >
@@ -383,6 +387,11 @@ export function HeatmapCard({ card, locale, messages }: CardProps) {
     [input.window.timeZone, measure, query.data],
   );
   const max = Math.max(1, ...cells.map((cell) => cell.value));
+  // Scale from the quietest hour, not zero: busy and quiet hours stay
+  // distinguishable when every hour has some traffic.
+  const min = Math.min(max, ...cells.map((cell) => cell.value));
+  const intensity = (value: number) =>
+    max > min ? (value - min) / (max - min) : value > 0 ? 1 : 0;
   const status = settle(
     supported,
     input.filterOk,
@@ -399,13 +408,13 @@ export function HeatmapCard({ card, locale, messages }: CardProps) {
   });
   return (
     <CardShell
-      title={
-        card.title ||
-        definitionLabel(
-          messages.customDashboards.definitions as Record<string, string>,
-          definitionId,
-        )
-      }
+      // Named for what it shows, like the ranking cards; the measure is the
+      // secondary header text.
+      title={card.title || messages.customDashboards.card.activeHours}
+      meta={definitionLabel(
+        messages.customDashboards.definitions as Record<string, string>,
+        definitionId,
+      )}
       status={status}
       messages={messages}
     >
@@ -433,7 +442,7 @@ export function HeatmapCard({ card, locale, messages }: CardProps) {
                       title={`${dayLong.format(date)} ${String(cell.hour).padStart(2, "0")}:00 · ${numberFormat(locale, cell.value)}`}
                       className="min-h-0"
                       style={{
-                        background: `color-mix(in srgb, var(--color-chart-4) ${Math.round(6 + 74 * (cell.value / max))}%, var(--color-muted))`,
+                        background: `color-mix(in srgb, var(--color-chart-4) ${Math.round(8 + 82 * intensity(cell.value))}%, var(--color-muted))`,
                       }}
                     />
                   ))}

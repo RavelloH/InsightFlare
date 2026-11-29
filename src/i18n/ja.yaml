@@ -3593,6 +3593,7 @@ customDashboards:
     unsupported: このデータはまだサポートされていません
     noData: データなし
     expand: 拡大表示
+    activeHours: アクティブな時間帯
   definitions:
     traffic.visitors: 訪問者
     traffic.views: 閲覧数

@@ -3577,6 +3577,7 @@ customDashboards:
     unsupported: 暫不支援此資料
     noData: 暫無資料
     expand: 放大檢視
+    activeHours: 活躍時段
   definitions:
     traffic.visitors: 訪客
     traffic.views: 瀏覽量

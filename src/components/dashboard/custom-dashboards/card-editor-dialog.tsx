@@ -224,7 +224,7 @@ function draftFromCard(
     calc: emptyCalcDraft(),
     bindings: [emptyBinding(defaultSource)],
     trend: "area",
-    style: "line",
+    style: "bar",
     text: "",
     size: VISUALIZATIONS.metric.defaultSize,
   };
@@ -705,7 +705,7 @@ function BindingEditor({
               ) : null}
             </div>
           ) : null}
-          <div className="grid gap-2 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
+          <div className="grid gap-2 sm:grid-cols-[minmax(0,15rem)_minmax(0,1fr)]">
             <OptionSelect
               label={editor.filterMode}
               value={binding.filterMode}

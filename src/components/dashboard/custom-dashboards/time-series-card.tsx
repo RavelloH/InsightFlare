@@ -8,6 +8,7 @@ import {
   CartesianGrid,
   Line,
   LineChart,
+  ReferenceArea,
   XAxis,
   YAxis,
 } from "recharts";
@@ -24,6 +25,7 @@ import { useBindingContext, useGoalName, withGoalName } from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
 import { useValuePresentation } from "./metric-card";
 import { sourceColors } from "./palette";
+import { performanceBands, performanceStatusColor } from "./performance-status";
 import { useScalarSeries } from "./scalar-data";
 
 export function TimeSeriesCard({
@@ -136,8 +138,10 @@ export function TimeSeriesCard({
     const max = Math.max(...values);
     // Same rule as the metric tiles: at least a quarter of the peak as range.
     const span = Math.max(max - min, Math.abs(max) * 0.25) || 1;
-    return [Math.max(0, min - span * 0.2), max + span * 0.1];
+    const slack = (span - (max - min)) / 2;
+    return [Math.max(0, min - slack - span * 0.2), max + slack + span * 0.1];
   })();
+  const bands = performanceBands(definitionId);
   const legend =
     bindings.length > 1 ? (
       <div className="flex shrink-0 flex-wrap justify-center gap-x-4 gap-y-1 px-2 pt-2 text-xs text-muted-foreground">
@@ -263,6 +267,18 @@ export function TimeSeriesCard({
                   ) : null
                 }
               />
+              {/* Web Vitals: the performance trend's rating bands. */}
+              {bands.map((band) => (
+                <ReferenceArea
+                  key={band.status}
+                  y1={band.from}
+                  y2={band.to ?? undefined}
+                  ifOverflow="hidden"
+                  fill={performanceStatusColor(band.status)}
+                  fillOpacity={0.08}
+                  stroke="none"
+                />
+              ))}
               {bindings.map((binding, index) => {
                 const color = colors[index % colors.length];
                 const key = `s${index}`;
@@ -272,7 +288,9 @@ export function TimeSeriesCard({
                       key={binding.id}
                       dataKey={key}
                       fill={color}
-                      maxBarSize={28}
+                      // Short ranges get the overview's broad columns, long
+                      // ranges stay readable.
+                      maxBarSize={48}
                       isAnimationActive
                       animationDuration={280}
                     />

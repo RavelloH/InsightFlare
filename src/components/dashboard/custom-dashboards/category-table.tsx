@@ -86,7 +86,7 @@ export function CategoryTable({
       emptyLabel={messages.common.noData}
       // Fixed layout inside a card: numeric columns keep their width and
       // long labels end in an ellipsis instead of widening the table.
-      className="h-full border-0 bg-transparent [&_table]:table-fixed [&_th:first-child]:truncate"
+      className="h-full border-0 bg-transparent [&_table]:table-fixed [&_th:first-child>div]:truncate"
       viewportClassName="h-full max-h-none"
       getRowKey={(row) => row.key}
       getRowInteractive={() => onSelect !== null}
