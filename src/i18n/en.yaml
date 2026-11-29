@@ -3706,6 +3706,7 @@ customDashboards:
     noData: No data
     expand: Expand
     activeHours: Active hours
+    currentPeriod: This period
   definitions:
     traffic.visitors: Visitors
     traffic.views: Views

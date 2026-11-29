@@ -3594,6 +3594,7 @@ customDashboards:
     noData: データなし
     expand: 拡大表示
     activeHours: アクティブな時間帯
+    currentPeriod: 現在の期間
   definitions:
     traffic.visitors: 訪問者
     traffic.views: 閲覧数

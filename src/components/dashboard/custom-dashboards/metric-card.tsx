@@ -78,6 +78,60 @@ function ChangeBadge({
   );
 }
 
+/**
+ * This period against its reference as two bars, for tiles without a trend:
+ * the reference uses the comparison amber, like the trend overlays.
+ */
+function ReferenceBars({
+  value,
+  reference,
+  color,
+  currentLabel,
+  referenceLabel,
+  formatValue,
+}: {
+  readonly value: number;
+  readonly reference: number;
+  readonly color: string;
+  readonly currentLabel: string;
+  readonly referenceLabel: string;
+  readonly formatValue: (value: number) => string;
+}) {
+  const max = Math.max(Math.abs(value), Math.abs(reference)) || 1;
+  const rows = [
+    { key: "current", label: currentLabel, value, color },
+    {
+      key: "reference",
+      label: referenceLabel,
+      value: reference,
+      color: COMPARISON_COLOR,
+    },
+  ];
+  return (
+    <div className="space-y-2.5 px-4 pb-4">
+      {rows.map((row) => (
+        <div key={row.key} className="space-y-1">
+          <div className="flex items-baseline justify-between gap-2 text-xs">
+            <span className="truncate text-muted-foreground">{row.label}</span>
+            <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
+              {formatValue(row.value)}
+            </span>
+          </div>
+          <div className="h-1.5 bg-muted">
+            <div
+              className="h-full transition-[width] duration-300"
+              style={{
+                width: `${Math.max(2, (Math.abs(row.value) / max) * 100)}%`,
+                background: row.color,
+              }}
+            />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 interface MetricCardProps {
   readonly card: DashboardCard;
   readonly size: CardSize;
@@ -163,8 +217,15 @@ function MetricCardBody({
   const showArea = trend === "area" && status === "ready" && hasTrend;
   const showSparkline = trend === "sparkline" && status === "ready" && hasTrend;
   const live = definitionId === "realtime.active-visitors";
-  const numberOnly =
-    trend === "off" || (status === "ready" && !hasTrend) || live;
+  // Without a trend, the space below the value shows this period against the
+  // reference, so every tile in a row carries a figure of similar weight.
+  const showReferenceBars =
+    status === "ready" &&
+    !showArea &&
+    !showSparkline &&
+    series?.value != null &&
+    series.reference != null &&
+    withReference;
   const change =
     withReference && series
       ? relativeChange(series.value, series.reference)
@@ -189,15 +250,10 @@ function MetricCardBody({
       messages={messages}
       loadingIndicator={false}
     >
-      <div
-        className={cn(
-          "@container/metric flex h-full min-h-0 flex-col",
-          // A number without a trend is the whole tile: centred in the body
-          // (offset by the header height) instead of leaving a blank lower
-          // half.
-          numberOnly && "justify-center pb-10",
-        )}
-      >
+      {/* One frame for every metric tile: the value sits top-left at one
+          size, so values line up across a row whatever fills the space
+          below. */}
+      <div className="flex h-full min-h-0 flex-col">
         <div className="px-4">
           <AutoTransition
             transitionKey={status === "ready" ? "value" : "pending"}
@@ -210,33 +266,16 @@ function MetricCardBody({
                 <span
                   className={cn(
                     "font-mono font-semibold leading-none tracking-tight tabular-nums",
-                    numberOnly
-                      ? large
-                        ? "text-4xl @[20rem]/metric:text-5xl"
-                        : "text-3xl @[13rem]/metric:text-4xl"
-                      : large
-                        ? "text-3xl"
-                        : "text-2xl",
+                    large ? "text-3xl" : "text-2xl",
                   )}
                 >
                   {formatValue(series.value)}
                 </span>
-                {change !== null ? (
-                  <span
-                    className={cn(
-                      "inline-flex",
-                      // Same place whatever the number's width: its own line
-                      // under a large figure, beside a compact one.
-                      numberOnly && "order-last basis-full pt-1",
-                    )}
-                  >
-                    <ChangeBadge
-                      change={change}
-                      definition={definition}
-                      label={copy.comparedToPrevious}
-                    />
-                  </span>
-                ) : null}
+                <ChangeBadge
+                  change={change}
+                  definition={definition}
+                  label={copy.comparedToPrevious}
+                />
                 {rating ? (
                   <PerformanceStatusIcon
                     status={rating}
@@ -269,6 +308,7 @@ function MetricCardBody({
             // value, so a tile never has an empty band above a flat line.
             // Flush with the card's bottom edge, like the area trend.
             showSparkline && "mt-3 min-h-10 flex-1",
+            showReferenceBars && "mt-auto",
           )}
         >
           {(showArea || showSparkline) && series ? (
@@ -281,13 +321,28 @@ function MetricCardBody({
               edgeFade={false}
               locale={locale}
               timeZone={context.window.timeZone}
-              interval={context.window.interval}
+              // The live tile charts the last half hour by minute.
+              interval={live ? "minute" : context.window.interval}
               label={label}
               formatValue={formatValue}
               animationKey={`${card.id}:${context.window.from}:${context.window.to}`}
               valueDomain={
                 definition?.unit === "count" && showArea ? "zero" : "data"
               }
+            />
+          ) : null}
+          {showReferenceBars ? (
+            <ReferenceBars
+              value={series.value ?? 0}
+              reference={series.reference ?? 0}
+              color={trendColor}
+              currentLabel={copy.card.currentPeriod}
+              referenceLabel={
+                headerComparison.active
+                  ? headerComparison.label
+                  : messages.dashboardHeader.previousPeriod
+              }
+              formatValue={formatValue}
             />
           ) : null}
         </div>

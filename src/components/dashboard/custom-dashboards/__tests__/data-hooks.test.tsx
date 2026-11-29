@@ -68,7 +68,23 @@ vi.mock("@/lib/dashboard/team-dashboard-query", () => ({
   }),
 }));
 vi.mock("@/hooks/use-realtime-channel", () => ({
-  useRealtimeChannelSelector: () => mocks.activeNow,
+  useRealtimeChannelSelector: (
+    _siteId: string,
+    select: (state: unknown) => unknown,
+  ) =>
+    mocks.activeNow === null
+      ? null
+      : select({
+          status: "connected",
+          activeNow: mocks.activeNow,
+          events: [
+            {
+              eventType: "pageview",
+              eventAt: Date.now(),
+              visitorId: "v1",
+            },
+          ],
+        }),
 }));
 vi.mock("@/lib/dashboard/client/history", () => ({
   replaceUrlWithoutNavigation: mocks.replaceUrl,

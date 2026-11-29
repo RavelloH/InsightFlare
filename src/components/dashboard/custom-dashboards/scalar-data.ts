@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 
 import { useDashboardComparisonQuery } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
+import { buildRealtimeTrendData } from "@/components/dashboard/realtime/realtime-trend-data";
 import { useRealtimeChannelSelector } from "@/hooks/use-realtime-channel";
 import type {
   Binding,
@@ -312,6 +313,20 @@ export function useScalarSeries(
     Object.is,
     { enabled: ready && family === "realtime" && filters.root === null },
   );
+  // The channel's recent events give the live tile a per-minute trend of
+  // distinct visitors over the last half hour, like the realtime page.
+  const realtimeEvents = useRealtimeChannelSelector(
+    siteId,
+    (state) => (state.status === "connected" ? state.events : null),
+    Object.is,
+    {
+      enabled:
+        ready &&
+        family === "realtime" &&
+        filters.root === null &&
+        options.withSeries,
+    },
+  );
 
   return useMemo<ScalarResult>(() => {
     if (family === "none") return { status: "unsupported", series: null };
@@ -448,13 +463,25 @@ export function useScalarSeries(
           ? { status: "loading", series: null }
           : {
               status: "ready",
-              series: { value: activeNow, reference: null, points: [] },
+              series: {
+                value: activeNow,
+                reference: null,
+                points: realtimeEvents
+                  ? buildRealtimeTrendData(realtimeEvents, Date.now()).map(
+                      (point) => ({
+                        timestampMs: point.timestampMs,
+                        value: point.visitors,
+                      }),
+                    )
+                  : [],
+              },
             };
       default:
         return { status: "unsupported", series: null };
     }
   }, [
     activeNow,
+    realtimeEvents,
     basis,
     compared,
     context.effective.ok,

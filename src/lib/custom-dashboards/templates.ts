@@ -314,7 +314,7 @@ export const DASHBOARD_TEMPLATES: readonly DashboardTemplate[] = [
         "percent",
         "higher-better",
       ),
-      metric("realtime.active-visitors", "off"),
+      metric("realtime.active-visitors"),
       series("event.count", "bar"),
       category("ranking", "event.count", "event.name", "tall"),
       {
