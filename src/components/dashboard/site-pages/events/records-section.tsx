@@ -174,6 +174,7 @@ function EventRowSkeletonContent({
     <>
       {columns.map((columnId) => (
         <TableCell
+          adjustCheckboxPadding={false}
           key={`${index}-${columnId}`}
           className={columnId === "visitor" ? "pl-4" : undefined}
         >
@@ -229,7 +230,7 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
   const referrerHost = row.referrerHost.trim();
   const cells: Record<EventRecordTableColumnId, ReactNode> = {
     visitor: (
-      <TableCell className="max-w-36 pl-4">
+      <TableCell adjustCheckboxPadding={false} className="max-w-36 pl-4">
         <div className="flex w-28 min-w-0 items-center gap-2">
           <VisitorAvatar
             seed={resolveVisitorAvatarSeed(row.userId, row.visitorId)}
@@ -257,7 +258,7 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
       </TableCell>
     ),
     eventName: (
-      <TableCell className="max-w-48">
+      <TableCell adjustCheckboxPadding={false} className="max-w-48">
         <AnalyticsDetailsTooltipTarget
           className="block truncate"
           locale={locale}
@@ -277,7 +278,7 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
       </TableCell>
     ),
     eventId: (
-      <TableCell className="max-w-32">
+      <TableCell adjustCheckboxPadding={false} className="max-w-32">
         <AnalyticsDetailsTooltipTarget
           className="block truncate"
           locale={locale}
@@ -299,7 +300,10 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
       </TableCell>
     ),
     occurredAt: (
-      <TableCell className="max-w-36 text-center font-mono text-muted-foreground">
+      <TableCell
+        adjustCheckboxPadding={false}
+        className="max-w-36 text-center font-mono text-muted-foreground"
+      >
         <AnalyticsTimeTooltipTarget
           className="block truncate"
           locale={locale}
@@ -310,7 +314,7 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
       </TableCell>
     ),
     page: (
-      <TableCell className="max-w-64">
+      <TableCell adjustCheckboxPadding={false} className="max-w-64">
         <AnalyticsDetailsTooltipTarget
           className="block truncate"
           locale={locale}
@@ -332,7 +336,7 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
       </TableCell>
     ),
     referrer: (
-      <TableCell className="max-w-44">
+      <TableCell adjustCheckboxPadding={false} className="max-w-44">
         <AnalyticsDetailsTooltipTarget
           className="block"
           locale={locale}
@@ -361,7 +365,7 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
       </TableCell>
     ),
     location: (
-      <TableCell className="max-w-52">
+      <TableCell adjustCheckboxPadding={false} className="max-w-52">
         <AnalyticsDetailsTooltipTarget
           className="block"
           locale={locale}
@@ -395,7 +399,7 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
       </TableCell>
     ),
     os: (
-      <TableCell className="max-w-40">
+      <TableCell adjustCheckboxPadding={false} className="max-w-40">
         <OsMeta
           os={row.os || ""}
           version={row.osVersion}
@@ -405,7 +409,7 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
       </TableCell>
     ),
     browser: (
-      <TableCell className="max-w-40">
+      <TableCell adjustCheckboxPadding={false} className="max-w-40">
         <BrowserMeta
           browser={row.browser || ""}
           version={row.browserVersion}
@@ -415,7 +419,7 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
       </TableCell>
     ),
     device: (
-      <TableCell className="max-w-36">
+      <TableCell adjustCheckboxPadding={false} className="max-w-36">
         <DeviceMeta
           deviceType={row.deviceType || ""}
           deviceLabels={messages.common.deviceLabels}
@@ -425,12 +429,18 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
       </TableCell>
     ),
     payload: (
-      <TableCell className="pr-4 text-right font-mono tabular-nums">
+      <TableCell
+        adjustCheckboxPadding={false}
+        className="pr-4 text-right font-mono tabular-nums"
+      >
         {numberFormat(locale, row.valueCount)}
       </TableCell>
     ),
     nodeCount: (
-      <TableCell className="pr-4 text-right font-mono tabular-nums">
+      <TableCell
+        adjustCheckboxPadding={false}
+        className="pr-4 text-right font-mono tabular-nums"
+      >
         {numberFormat(locale, row.nodeCount)}
       </TableCell>
     ),
