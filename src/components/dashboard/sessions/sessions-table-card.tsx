@@ -126,6 +126,7 @@ function SessionRowSkeletonContent({
     <>
       {columns.map((columnId) => (
         <TableCell
+          adjustCheckboxPadding={false}
           key={`${index}-${columnId}`}
           className={columnId === "visitor" ? "pl-4" : undefined}
         >
@@ -278,6 +279,7 @@ const SessionTimeCell = memo(function SessionTimeCell({
   );
   return (
     <ClickableTableCell
+      adjustCheckboxPadding={false}
       onClick={onClick}
       className={cn(
         "text-center font-mono",
@@ -356,6 +358,7 @@ const SessionTableRowContent = memo(function SessionTableRowContent({
   const cells: Record<SessionTableColumnId, ReactNode> = {
     visitor: (
       <ClickableTableCell
+        adjustCheckboxPadding={false}
         onClick={
           visitorId && onOpenVisitor
             ? () => onOpenVisitor(visitorId)
@@ -416,7 +419,11 @@ const SessionTableRowContent = memo(function SessionTableRowContent({
       </ClickableTableCell>
     ),
     sessionId: (
-      <ClickableTableCell onClick={openSession} className="max-w-32">
+      <ClickableTableCell
+        adjustCheckboxPadding={false}
+        onClick={openSession}
+        className="max-w-32"
+      >
         <div className="flex min-w-0 items-center gap-1">
           <AnalyticsDetailsTooltipTarget
             className="min-w-0 flex-1 truncate"
@@ -455,6 +462,7 @@ const SessionTableRowContent = memo(function SessionTableRowContent({
     ),
     duration: (
       <ClickableTableCell
+        adjustCheckboxPadding={false}
         onClick={openSession}
         className="text-right font-mono tabular-nums"
       >
@@ -462,17 +470,29 @@ const SessionTableRowContent = memo(function SessionTableRowContent({
       </ClickableTableCell>
     ),
     pageViews: (
-      <ClickableTableCell onClick={openSession} className="text-right">
+      <ClickableTableCell
+        adjustCheckboxPadding={false}
+        onClick={openSession}
+        className="text-right"
+      >
         <PageViewsValue locale={locale} views={row.views} />
       </ClickableTableCell>
     ),
     customEvents: (
-      <ClickableTableCell onClick={openSession} className="text-right">
+      <ClickableTableCell
+        adjustCheckboxPadding={false}
+        onClick={openSession}
+        className="text-right"
+      >
         <CustomEventsValue locale={locale} events={row.events} />
       </ClickableTableCell>
     ),
     referrer: (
-      <ClickableTableCell onClick={openSession} className="max-w-48">
+      <ClickableTableCell
+        adjustCheckboxPadding={false}
+        onClick={openSession}
+        className="max-w-48"
+      >
         <AnalyticsDetailsTooltipTarget
           className="block"
           locale={locale}
@@ -487,7 +507,11 @@ const SessionTableRowContent = memo(function SessionTableRowContent({
       </ClickableTableCell>
     ),
     location: (
-      <ClickableTableCell onClick={openSession} className="max-w-52">
+      <ClickableTableCell
+        adjustCheckboxPadding={false}
+        onClick={openSession}
+        className="max-w-52"
+      >
         <AnalyticsDetailsTooltipTarget
           className="block"
           locale={locale}
@@ -522,7 +546,11 @@ const SessionTableRowContent = memo(function SessionTableRowContent({
       </ClickableTableCell>
     ),
     os: (
-      <ClickableTableCell onClick={openSession} className="max-w-40">
+      <ClickableTableCell
+        adjustCheckboxPadding={false}
+        onClick={openSession}
+        className="max-w-40"
+      >
         <OsMeta
           os={row.os}
           version={row.osVersion}
@@ -531,7 +559,11 @@ const SessionTableRowContent = memo(function SessionTableRowContent({
       </ClickableTableCell>
     ),
     browser: (
-      <ClickableTableCell onClick={openSession} className="max-w-40">
+      <ClickableTableCell
+        adjustCheckboxPadding={false}
+        onClick={openSession}
+        className="max-w-40"
+      >
         <BrowserMeta
           browser={row.browser}
           version={row.browserVersion}
@@ -540,7 +572,11 @@ const SessionTableRowContent = memo(function SessionTableRowContent({
       </ClickableTableCell>
     ),
     device: (
-      <ClickableTableCell onClick={openSession} className="max-w-36">
+      <ClickableTableCell
+        adjustCheckboxPadding={false}
+        onClick={openSession}
+        className="max-w-36"
+      >
         <DeviceMeta
           deviceType={row.deviceType}
           deviceLabels={messages.common.deviceLabels}
@@ -550,6 +586,7 @@ const SessionTableRowContent = memo(function SessionTableRowContent({
     ),
     entryPage: (
       <ClickableTableCell
+        adjustCheckboxPadding={false}
         onClick={openSession}
         className="max-w-56 font-mono"
         buttonClassName="truncate"
@@ -574,6 +611,7 @@ const SessionTableRowContent = memo(function SessionTableRowContent({
     ),
     exitPage: (
       <ClickableTableCell
+        adjustCheckboxPadding={false}
         onClick={openSession}
         className="max-w-56 font-mono"
         buttonClassName="truncate pr-4"
@@ -598,6 +636,7 @@ const SessionTableRowContent = memo(function SessionTableRowContent({
     ),
     screenSize: (
       <ClickableTableCell
+        adjustCheckboxPadding={false}
         onClick={openSession}
         className="text-center font-mono"
       >

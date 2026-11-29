@@ -156,6 +156,7 @@ function VisitorRowSkeletonContent({
     <>
       {columns.map((columnId) => (
         <TableCell
+          adjustCheckboxPadding={false}
           key={`${index}-${columnId}`}
           className={columnId === "visitor" ? "pl-4" : undefined}
         >
@@ -325,6 +326,7 @@ const VisitorTableRowContent = memo(function VisitorTableRowContent({
   const cells: Record<VisitorTableColumnId, ReactNode> = {
     visitor: (
       <ClickableTableCell
+        adjustCheckboxPadding={false}
         onClick={openDetail}
         className="w-32"
         buttonClassName="pl-4"
@@ -380,7 +382,11 @@ const VisitorTableRowContent = memo(function VisitorTableRowContent({
       </ClickableTableCell>
     ),
     sessionId: (
-      <ClickableTableCell onClick={openDetail} className="max-w-32">
+      <ClickableTableCell
+        adjustCheckboxPadding={false}
+        onClick={openDetail}
+        className="max-w-32"
+      >
         <div className="flex min-w-0 items-center gap-1">
           <AnalyticsDetailsTooltipTarget
             className="min-w-0 flex-1 truncate"
@@ -409,6 +415,7 @@ const VisitorTableRowContent = memo(function VisitorTableRowContent({
     ),
     firstSeen: (
       <ClickableTableCell
+        adjustCheckboxPadding={false}
         onClick={openDetail}
         className="text-center font-mono text-muted-foreground"
       >
@@ -423,6 +430,7 @@ const VisitorTableRowContent = memo(function VisitorTableRowContent({
     ),
     lastSeen: (
       <ClickableTableCell
+        adjustCheckboxPadding={false}
         onClick={openDetail}
         className="text-center font-mono text-muted-foreground"
       >
@@ -437,6 +445,7 @@ const VisitorTableRowContent = memo(function VisitorTableRowContent({
     ),
     sessions: (
       <ClickableTableCell
+        adjustCheckboxPadding={false}
         onClick={openDetail}
         className="text-right font-mono tabular-nums"
       >
@@ -444,21 +453,33 @@ const VisitorTableRowContent = memo(function VisitorTableRowContent({
       </ClickableTableCell>
     ),
     pageViews: (
-      <ClickableTableCell onClick={openDetail} className="text-right">
+      <ClickableTableCell
+        adjustCheckboxPadding={false}
+        onClick={openDetail}
+        className="text-right"
+      >
         <span className="font-mono tabular-nums">
           {numberFormat(locale, row.views)}
         </span>
       </ClickableTableCell>
     ),
     customEvents: (
-      <ClickableTableCell onClick={openDetail} className="text-right">
+      <ClickableTableCell
+        adjustCheckboxPadding={false}
+        onClick={openDetail}
+        className="text-right"
+      >
         <span className="font-mono tabular-nums">
           {numberFormat(locale, row.events ?? 0)}
         </span>
       </ClickableTableCell>
     ),
     referrer: (
-      <ClickableTableCell onClick={openDetail} className="max-w-48">
+      <ClickableTableCell
+        adjustCheckboxPadding={false}
+        onClick={openDetail}
+        className="max-w-48"
+      >
         <AnalyticsDetailsTooltipTarget
           className="block"
           locale={locale}
@@ -473,7 +494,11 @@ const VisitorTableRowContent = memo(function VisitorTableRowContent({
       </ClickableTableCell>
     ),
     location: (
-      <ClickableTableCell onClick={openDetail} className="max-w-52">
+      <ClickableTableCell
+        adjustCheckboxPadding={false}
+        onClick={openDetail}
+        className="max-w-52"
+      >
         <AnalyticsDetailsTooltipTarget
           className="block"
           locale={locale}
@@ -508,7 +533,11 @@ const VisitorTableRowContent = memo(function VisitorTableRowContent({
       </ClickableTableCell>
     ),
     os: (
-      <ClickableTableCell onClick={openDetail} className="max-w-40">
+      <ClickableTableCell
+        adjustCheckboxPadding={false}
+        onClick={openDetail}
+        className="max-w-40"
+      >
         <OsMeta
           os={row.os || ""}
           version={row.osVersion}
@@ -517,7 +546,11 @@ const VisitorTableRowContent = memo(function VisitorTableRowContent({
       </ClickableTableCell>
     ),
     browser: (
-      <ClickableTableCell onClick={openDetail} className="max-w-40">
+      <ClickableTableCell
+        adjustCheckboxPadding={false}
+        onClick={openDetail}
+        className="max-w-40"
+      >
         <BrowserMeta
           browser={row.browser || ""}
           version={row.browserVersion}
@@ -527,6 +560,7 @@ const VisitorTableRowContent = memo(function VisitorTableRowContent({
     ),
     device: (
       <ClickableTableCell
+        adjustCheckboxPadding={false}
         onClick={openDetail}
         className="max-w-36"
         buttonClassName="pr-4"
@@ -540,6 +574,7 @@ const VisitorTableRowContent = memo(function VisitorTableRowContent({
     ),
     screenSize: (
       <ClickableTableCell
+        adjustCheckboxPadding={false}
         onClick={openDetail}
         className="pr-4 text-center font-mono"
       >
