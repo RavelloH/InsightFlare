@@ -128,9 +128,10 @@ export const BrowserVersionBreakdownGrid = memo(
       },
       enabled: queryReady,
     });
+    const currentData = data?.current;
     const breakdownData = useMemo(
-      () => data?.current ?? emptyBrowserVersionBreakdown(),
-      [data?.current],
+      () => currentData ?? emptyBrowserVersionBreakdown(),
+      [currentData],
     );
     const comparisonBreakdownData = useMemo(
       () => data?.comparison ?? undefined,

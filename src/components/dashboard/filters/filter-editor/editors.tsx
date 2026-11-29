@@ -864,7 +864,7 @@ function ConditionEditor({
           ? [{ ...group, fields: matchingFields }]
           : [];
       }),
-    [groupedFields, messages, normalizedFieldSearch],
+    [groupedFields, normalizedFieldSearch],
   );
   const advancedFieldKind = advancedFilterTargetKindFromField(advancedField);
   const isCurrentTimeTarget = advancedFieldKind === "time";

@@ -260,14 +260,7 @@ export const EventTypeDetailClientPage = memo(
           window,
           filters,
         ),
-      [
-        filters,
-        liveSearchParamsKey,
-        window.from,
-        window.interval,
-        window.timeZone,
-        window.to,
-      ],
+      [filters, liveSearchParamsKey, window],
     );
     const comparisonFiltersKey = useMemo(
       () =>

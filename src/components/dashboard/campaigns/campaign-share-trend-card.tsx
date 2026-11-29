@@ -98,7 +98,7 @@ function AlignedShareTrendRow({ children }: { children: ReactNode }) {
             ? `${periodHeights.comparison}px`
             : undefined,
       }) as CSSProperties,
-    [periodHeights.comparison, periodHeights.current],
+    [periodHeights],
   );
 
   return (
