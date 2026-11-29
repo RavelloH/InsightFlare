@@ -9,15 +9,15 @@ import { cn } from "@/lib/utils";
 // Foreground and neutrals follow the application theme.
 export const filterDslTokenColors = {
   plain: "text-foreground",
-  keyword: "text-[#057a55] dark:text-[#3ee8a4]",
-  operator: "text-[#057a55] dark:text-[#3ee8a4]",
-  function: "text-[#057a55] dark:text-[#3ee8a4] font-semibold",
+  keyword: "text-syntax-keyword",
+  operator: "text-syntax-keyword",
+  function: "text-syntax-keyword font-semibold",
   field: "text-foreground",
   entity: "text-foreground font-semibold",
   context: "text-muted-foreground italic",
   punctuation: "text-muted-foreground",
-  string: "text-[#9a5200] dark:text-[#ffb547]",
-  literal: "text-[#9a5200] dark:text-[#ffb547]",
+  string: "text-syntax-literal",
+  literal: "text-syntax-literal",
 } as const;
 
 export function FilterDslHighlight({

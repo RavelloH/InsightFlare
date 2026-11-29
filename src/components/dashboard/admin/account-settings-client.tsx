@@ -38,6 +38,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import { useTheme } from "@/components/theme-provider";
 import { useReportingTimeZone } from "@/components/time-zone-provider";
 import {
   buildTimeZoneOptions,
@@ -57,6 +58,11 @@ import {
   normalizeNotificationPreferencesData,
   type NotificationPreferencesData,
 } from "@/lib/dashboard-api/client/edge";
+import {
+  isColorVisionPreference,
+  isContrastPreference,
+  normalizeDisplayPreferences,
+} from "@/lib/display-preferences";
 import { isValidLocale, type Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { nativeLocaleName } from "@/lib/i18n/native-locale-names";
@@ -123,6 +129,17 @@ export function AccountSettingsClient({
     browserTimeZone,
     setTimeZonePreference,
   } = useReportingTimeZone();
+  const { setDisplayPreferences } = useTheme();
+  const [displayDraft, setDisplayDraft] = useState(() =>
+    normalizeDisplayPreferences(user),
+  );
+  const [displaySaved, setDisplaySaved] = useState(() =>
+    normalizeDisplayPreferences(user),
+  );
+  const [displaySaving, setDisplaySaving] = useState(false);
+  const displayChanged =
+    displayDraft.contrastPreference !== displaySaved.contrastPreference ||
+    displayDraft.colorVisionPreference !== displaySaved.colorVisionPreference;
   const [profileUser, setProfileUser] = useState(user);
   const [profileName, setProfileName] = useState(user.name || "");
   const [profileUsername, setProfileUsername] = useState(user.username || "");
@@ -215,6 +232,9 @@ export function AccountSettingsClient({
   );
 
   useEffect(() => {
+    const next = normalizeDisplayPreferences(user);
+    setDisplayDraft(next);
+    setDisplaySaved(next);
     setProfileUser(user);
     setProfileName(user.name || "");
     setProfileUsername(user.username || "");
@@ -435,6 +455,42 @@ export function AccountSettingsClient({
       );
     } finally {
       setPreferredLocaleSaving(false);
+    }
+  }
+
+  async function handleDisplayPreferencesSubmit(
+    event: React.FormEvent<HTMLFormElement>,
+  ) {
+    event.preventDefault();
+    if (displaySaving || !displayChanged) return;
+    setDisplaySaving(true);
+    try {
+      const data = await requestAdminService<AccountUserData>("profile", {
+        method: "PATCH",
+        body: {
+          ...(displayDraft.contrastPreference !==
+          displaySaved.contrastPreference
+            ? { contrastPreference: displayDraft.contrastPreference }
+            : {}),
+          ...(displayDraft.colorVisionPreference !==
+          displaySaved.colorVisionPreference
+            ? { colorVisionPreference: displayDraft.colorVisionPreference }
+            : {}),
+        },
+      });
+      const saved = normalizeDisplayPreferences(data);
+      setDisplayDraft(saved);
+      setDisplaySaved(saved);
+      setDisplayPreferences(saved);
+      toast.success(copy.displayPreferencesSaved);
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : copy.displayPreferencesSaveFailed,
+      );
+    } finally {
+      setDisplaySaving(false);
     }
   }
 
@@ -903,6 +959,96 @@ export function AccountSettingsClient({
                       </span>
                     )}
                   </AutoTransition>
+                </Button>
+              </div>
+            </form>
+          </CardContent>
+        </Card>
+
+        <Card className="h-full lg:col-span-2">
+          <CardHeader>
+            <CardTitle className="inline-flex items-center gap-2">
+              <RiComputerLine className="size-4" />
+              {copy.displayPreferencesTitle}
+            </CardTitle>
+            <CardDescription>
+              {copy.displayPreferencesDescription}
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form
+              className="flex flex-col gap-5"
+              onSubmit={handleDisplayPreferencesSubmit}
+            >
+              <Field>
+                <FieldLabel htmlFor="account-color-vision">
+                  {copy.colorVisionLabel}
+                </FieldLabel>
+                <Select
+                  value={displayDraft.colorVisionPreference}
+                  disabled={displaySaving}
+                  onValueChange={(value) => {
+                    if (isColorVisionPreference(value))
+                      setDisplayDraft((current) => ({
+                        ...current,
+                        colorVisionPreference: value,
+                      }));
+                  }}
+                >
+                  <SelectTrigger id="account-color-vision" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="standard">
+                      {copy.displayStandard}
+                    </SelectItem>
+                    <SelectItem value="accessible">
+                      {copy.colorVisionAccessible}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                <FieldDescription>
+                  {copy.colorVisionDescription}
+                </FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="account-contrast">
+                  {copy.contrastLabel}
+                </FieldLabel>
+                <Select
+                  value={displayDraft.contrastPreference}
+                  disabled={displaySaving}
+                  onValueChange={(value) => {
+                    if (isContrastPreference(value))
+                      setDisplayDraft((current) => ({
+                        ...current,
+                        contrastPreference: value,
+                      }));
+                  }}
+                >
+                  <SelectTrigger id="account-contrast" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="system">{copy.displaySystem}</SelectItem>
+                    <SelectItem value="standard">
+                      {copy.displayStandard}
+                    </SelectItem>
+                    <SelectItem value="high">{copy.contrastHigh}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+              <div className="flex justify-start">
+                <Button
+                  type="submit"
+                  disabled={!displayChanged || displaySaving}
+                >
+                  {displaySaving ? (
+                    <Spinner data-icon="inline-start" />
+                  ) : (
+                    <RiSave3Line data-icon="inline-start" />
+                  )}
+                  {displaySaving ? copy.saving : copy.save}
                 </Button>
               </div>
             </form>

@@ -396,8 +396,8 @@ export const GeoCountryStatsPanel = memo(function GeoCountryStatsPanel({
       comparisonChangeValue === null || comparisonChangeValue === undefined
         ? "text-muted-foreground"
         : comparisonChangeValue >= 0
-          ? "text-emerald-600"
-          : "text-rose-600";
+          ? "text-metric-positive"
+          : "text-metric-negative";
     const comparisonChangeText =
       comparisonChange === undefined || comparisonChange === null
         ? "—"

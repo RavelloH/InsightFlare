@@ -137,18 +137,18 @@ export const STATUS_STYLE: Record<
   }
 > = {
   great: {
-    labelClassName: "text-chart-4",
-    softClassName: "bg-chart-4/10 text-chart-4",
+    labelClassName: "text-success-text",
+    softClassName: "bg-success-surface text-success-text",
     icon: RiCheckboxCircleFill,
   },
   "needs-improvement": {
-    labelClassName: "text-[oklch(0.75_0.16_80)]",
-    softClassName: "bg-[oklch(0.75_0.16_80_/_0.12)] text-[oklch(0.75_0.16_80)]",
+    labelClassName: "text-warning-text",
+    softClassName: "bg-warning-surface text-warning-text",
     icon: RiErrorWarningFill,
   },
   poor: {
-    labelClassName: "text-destructive",
-    softClassName: "bg-destructive/10 text-destructive",
+    labelClassName: "text-danger-text",
+    softClassName: "bg-danger-surface text-danger-text",
     icon: RiCloseCircleFill,
   },
   none: {
@@ -444,7 +444,7 @@ export function PerformanceChangeRate({
     <span
       className={cn(
         "inline-flex shrink-0 items-end gap-0.5 font-mono text-xs leading-none tabular-nums",
-        improved ? "text-emerald-600" : "text-rose-600",
+        improved ? "text-metric-positive" : "text-metric-negative",
       )}
     >
       <ChangeIcon className="size-3.5" />
@@ -454,9 +454,9 @@ export function PerformanceChangeRate({
   );
 }
 export function statusColor(status: PerformanceStatus): string {
-  if (status === "great") return "var(--color-chart-4)";
-  if (status === "needs-improvement") return "oklch(0.75 0.16 80)";
-  if (status === "poor") return "var(--color-destructive)";
+  if (status === "great") return "var(--color-success-indicator)";
+  if (status === "needs-improvement") return "var(--color-warning-indicator)";
+  if (status === "poor") return "var(--color-danger-indicator)";
   return "var(--color-muted-foreground)";
 }
 function normalizedSegmentWidths(

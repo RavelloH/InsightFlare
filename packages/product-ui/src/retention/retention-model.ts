@@ -150,6 +150,7 @@ export function retentionCellStyle(
       normalized <= 0
         ? "color-mix(in oklab, var(--color-muted) 82%, var(--color-background))"
         : `color-mix(in oklab, ${colorVariable} ${mix}%, var(--color-muted))`,
-    color: mix >= 42 ? "oklch(0.985 0 0)" : "var(--color-foreground)",
+    // The existing bounded mix remains on the theme surface side of the palette.
+    color: "var(--color-foreground)",
   };
 }

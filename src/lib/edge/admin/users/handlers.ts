@@ -24,6 +24,10 @@ import {
   update,
 } from "@/lib/db";
 import type { SqlExpression } from "@/lib/db/query/expression";
+import {
+  isColorVisionPreference,
+  isContrastPreference,
+} from "@/lib/display-preferences";
 import { uniqueTeamSlug } from "@/lib/edge/admin/access";
 import {
   byId,
@@ -146,7 +150,10 @@ export async function handleAuthLoginAdmin(
   if (!verified) return una("Invalid credentials", undefined, req);
   return jsonResponseFor(req, {
     ok: true,
-    data: { user: toPublicUser(user), teams: await teamsFor(env, user.id) },
+    data: {
+      user: toPublicUser(user, true),
+      teams: await teamsFor(env, user.id),
+    },
   });
 }
 export async function handleAuthMeAdmin(
@@ -159,7 +166,7 @@ export async function handleAuthMeAdmin(
   const sessionTeams = await teamGroupsForSession(env, a);
   return jsonResponseFor(req, {
     ok: true,
-    data: { user: toPublicUser(a.user), ...sessionTeams },
+    data: { user: toPublicUser(a.user, true), ...sessionTeams },
   });
 }
 export async function handleUsersAdmin(
@@ -386,12 +393,70 @@ export async function handleProfileAdmin(
     return jsonResponseFor(req, {
       ok: true,
       data: {
-        user: toPublicUser(a.user),
+        user: toPublicUser(a.user, true),
         teams: await teamsFor(env, a.user.id),
       },
     });
   if (req.method === "POST" || req.method === "PATCH") {
     const body = await parseJson(req);
+    const hasContrast = Object.prototype.hasOwnProperty.call(
+      body,
+      "contrastPreference",
+    );
+    const hasColorVision = Object.prototype.hasOwnProperty.call(
+      body,
+      "colorVisionPreference",
+    );
+    if (hasContrast || hasColorVision) {
+      const contrast = body.contrastPreference;
+      const colorVision = body.colorVisionPreference;
+      if (hasContrast && !isContrastPreference(contrast))
+        return bad("Invalid contrast preference", undefined, req);
+      if (hasColorVision && !isColorVisionPreference(colorVision))
+        return bad("Invalid color vision preference", undefined, req);
+      // A display-only patch must not rewrite stale identity, timezone, or language fields.
+      if (
+        Object.keys(body).some(
+          (key) =>
+            key !== "contrastPreference" && key !== "colorVisionPreference",
+        )
+      )
+        return bad(
+          "Display preferences must be updated separately",
+          undefined,
+          req,
+        );
+      const set = {
+        ...(isContrastPreference(contrast) &&
+        contrast !== a.user.contrast_preference
+          ? { contrast_preference: contrast }
+          : {}),
+        ...(isColorVisionPreference(colorVision) &&
+        colorVision !== a.user.color_vision_preference
+          ? { color_vision_preference: colorVision }
+          : {}),
+      };
+      if (Object.keys(set).length === 0)
+        return jsonResponseFor(req, {
+          ok: true,
+          data: toPublicUser(a.user, true),
+        });
+      await database(env).run(
+        compileD1Mutation(
+          update(schema.users, (columns) => ({
+            set: { ...set, updated_at: unixepoch() },
+            where: eq(columns.id, param(a.user.id)),
+          })),
+          { tag: "admin.users.update_display_preferences" },
+        ),
+      );
+      const saved = await byId(env, a.user.id);
+      if (!saved) return bad("Failed to update profile", undefined, req);
+      return jsonResponseFor(req, {
+        ok: true,
+        data: toPublicUser(saved, true),
+      });
+    }
     const username = normU(String(body.username ?? a.user.username));
     const email = normE(String(body.email ?? a.user.email));
     const name = clampString(String(body.name ?? a.user.name ?? ""), 120);
@@ -450,7 +515,7 @@ export async function handleProfileAdmin(
     );
     const u = await byId(env, a.user.id);
     if (!u) return bad("Failed to update profile", undefined, req);
-    return jsonResponseFor(req, { ok: true, data: toPublicUser(u) });
+    return jsonResponseFor(req, { ok: true, data: toPublicUser(u, true) });
   }
   return na(req);
 }

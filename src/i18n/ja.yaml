@@ -2118,6 +2118,17 @@ siteSettings:
     deleteFailed: サイトを削除できません。
     invalidInput: 有効なサイト名とドメインを入力してください。
 accountSettings:
+  displayPreferencesTitle: "アクセシブル表示"
+  displayPreferencesDescription: "コントラストとグラフの色を調整します。設定はアカウントに保存され、端末間で同期されます。"
+  colorVisionLabel: "色覚サポート"
+  colorVisionAccessible: "色覚補助"
+  colorVisionDescription: "赤と緑の識別が難しい場合にデータや状態を区別しやすくします。"
+  contrastLabel: "コントラスト"
+  displaySystem: "システム設定に従う"
+  displayStandard: "標準"
+  contrastHigh: "強化"
+  displayPreferencesSaved: "表示設定を保存しました。"
+  displayPreferencesSaveFailed: "表示設定を保存できませんでした。"
   title: アカウント設定
   subtitle: 個人情報、ログインパスワード、ダッシュボードのタイムゾーンを管理します。
   profileTitle: 個人情報

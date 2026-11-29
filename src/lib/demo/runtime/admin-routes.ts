@@ -44,6 +44,10 @@ import {
 } from "@/lib/demo/realtime/goals";
 import { demoRequestObservationResponse } from "@/lib/demo/realtime/request-observation-handler";
 import {
+  isColorVisionPreference,
+  isContrastPreference,
+} from "@/lib/display-preferences";
+import {
   defaultNotificationEmailConfig,
   redactNotificationEmailConfig,
 } from "@/lib/notifications/email-config";
@@ -129,6 +133,8 @@ export function handleDemoAdminRoutes(
         name?: unknown;
         timeZone?: unknown;
         username?: unknown;
+        contrastPreference?: unknown;
+        colorVisionPreference?: unknown;
       };
       const hasTimeZone = Object.prototype.hasOwnProperty.call(
         body,
@@ -142,6 +148,16 @@ export function handleDemoAdminRoutes(
           username: String(profileBody.username ?? user.username),
           email: String(profileBody.email ?? user.email),
           name: String(profileBody.name ?? user.name),
+          contrastPreference: isContrastPreference(
+            profileBody.contrastPreference,
+          )
+            ? profileBody.contrastPreference
+            : user.contrastPreference,
+          colorVisionPreference: isColorVisionPreference(
+            profileBody.colorVisionPreference,
+          )
+            ? profileBody.colorVisionPreference
+            : user.colorVisionPreference,
           timeZone: hasTimeZone
             ? normalizeTimeZone(String(profileBody.timeZone ?? ""))
             : user.timeZone,

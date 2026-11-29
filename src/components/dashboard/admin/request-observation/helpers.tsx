@@ -584,11 +584,11 @@ export function CategoryBlocks({
             : 0;
   const activeColor =
     normalized === "normal"
-      ? "bg-emerald-500"
+      ? "bg-success-indicator"
       : normalized === "suspected_bot"
-        ? "bg-amber-500"
+        ? "bg-warning-indicator"
         : normalized === "bot"
-          ? "bg-red-500"
+          ? "bg-danger-indicator"
           : normalized === "custom_block"
             ? "bg-muted-foreground"
             : "";

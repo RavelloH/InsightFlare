@@ -73,6 +73,8 @@ export function getDemoUsers() {
     systemRole: user.systemRole,
     timeZone: user.timeZone,
     preferredLocale: "" as const,
+    contrastPreference: "system" as const,
+    colorVisionPreference: "standard" as const,
     createdAt: now - user.createdDaysAgo * DAY_MS,
     updatedAt: now - user.updatedDaysAgo * DAY_MS,
     teamCount: user.teamCount,

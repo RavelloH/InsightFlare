@@ -96,11 +96,11 @@ function EventIcon({ event }: { event: JourneyEvent }) {
     <span
       className={cn(
         "inline-flex size-[34px] shrink-0 self-center items-center justify-center rounded-none",
-        isSessionStart && "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+        isSessionStart && "bg-event-start-surface text-event-start-text",
         event.kind === "pageview" &&
-          "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
-        isLeave && "bg-rose-500/15 text-rose-600 dark:text-rose-400",
-        isCustom && "bg-sky-500/15 text-sky-600 dark:text-sky-400",
+          "bg-event-view-surface text-event-view-text",
+        isLeave && "bg-event-leave-surface text-event-leave-text",
+        isCustom && "bg-event-custom-surface text-event-custom-text",
       )}
     >
       {isSessionStart ? (

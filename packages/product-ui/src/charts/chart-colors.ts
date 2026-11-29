@@ -197,3 +197,12 @@ export function buildComplementaryOklchPalette(
     return gradient[index] ?? gradient[gradient.length - 1] ?? "#2dd4bf";
   });
 }
+
+/** Preserve the standard RGB-inversion result; CSS can override its display slot in accessible mode. */
+export function displayCategoryColor(color: string, index: number): string {
+  return `var(--data-category-${index % 10}, ${color})`;
+}
+
+export function buildDisplayCategoryPalette(count: number): string[] {
+  return buildComplementaryOklchPalette(count).map(displayCategoryColor);
+}

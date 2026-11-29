@@ -1,4 +1,5 @@
 import type { TeamRole } from "@/lib/dashboard/permissions";
+import type { DisplayPreferences } from "@/lib/display-preferences";
 import type { Locale } from "@/lib/i18n/config";
 
 export interface TeamData {
@@ -43,7 +44,7 @@ export interface MemberData {
   name: string | null;
 }
 
-export interface AccountUserData {
+export interface AccountUserData extends Partial<DisplayPreferences> {
   id: string;
   username: string;
   email: string;

@@ -128,8 +128,8 @@ function MetricRow({
               <span
                 className={cn(
                   "inline-flex items-center font-mono text-[11px] tabular-nums",
-                  tone === "positive" && "text-emerald-600",
-                  tone === "negative" && "text-rose-600",
+                  tone === "positive" && "text-metric-positive",
+                  tone === "negative" && "text-metric-negative",
                   tone === "neutral" && "text-muted-foreground",
                 )}
               >

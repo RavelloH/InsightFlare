@@ -82,8 +82,8 @@ describe("BrowserVersionBreakdownView", () => {
     const text = container.textContent ?? "";
     expect(text).toContain(comparison.labels.currentPeriodLabel);
     expect(text).toContain("Previous period");
-    expect(container.querySelector("span.text-emerald-600")).not.toBeNull();
-    expect(container.querySelector("span.text-rose-600")).not.toBeNull();
+    expect(container.querySelector("span.text-metric-positive")).not.toBeNull();
+    expect(container.querySelector("span.text-metric-negative")).not.toBeNull();
   });
 
   it("lists browsers that exist only in the comparison period", async () => {

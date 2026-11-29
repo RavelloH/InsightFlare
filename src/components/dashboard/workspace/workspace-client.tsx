@@ -466,7 +466,7 @@ export function WorkspaceClient({
             }
           >
             {failedTeams.length || allTeams.length > TEAM_LIMIT ? (
-              <p className="border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+              <p className="border border-warning-border bg-warning-surface px-3 py-2 text-xs text-warning-text">
                 {[
                   failedTeams.length
                     ? formatI18nTemplate(copy.partial, {

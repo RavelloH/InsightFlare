@@ -900,6 +900,8 @@ export async function updateMyProfile(input: {
   password?: string;
   timeZone?: string;
   preferredLocale?: AccountUserData["preferredLocale"];
+  contrastPreference?: AccountUserData["contrastPreference"];
+  colorVisionPreference?: AccountUserData["colorVisionPreference"];
 }): Promise<AccountUserData> {
   const res = await fetchEdgeJson<{ ok: boolean; data: AccountUserData }>({
     method: "POST",

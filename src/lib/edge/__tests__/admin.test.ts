@@ -1828,6 +1828,64 @@ describe("private admin edge handler", () => {
     });
   });
 
+  describe("display preferences", () => {
+    it("updates only explicit display fields for the current account", async () => {
+      setSession(adminSession);
+      const actor = userRow({
+        contrast_preference: "system",
+        color_vision_preference: "standard",
+      });
+      const updated = userRow({ ...actor, contrast_preference: "high" });
+      const update = statement();
+      const { env } = createEnv([
+        statement({ first: actor }),
+        update,
+        statement({ first: updated }),
+      ]);
+      const response = await dispatch(
+        "/api/private/admin/profile",
+        env,
+        jsonInit({ contrastPreference: "high" }),
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        ok: true,
+        data: { contrastPreference: "high", colorVisionPreference: "standard" },
+      });
+      expect(update.bind).toHaveBeenCalledWith("high", actor.id);
+    });
+
+    it("rejects invalid display preferences and returns normalized defaults without a write", async () => {
+      setSession(adminSession);
+      const actor = userRow({
+        contrast_preference: "system",
+        color_vision_preference: "standard",
+      });
+      const invalid = await dispatch(
+        "/api/private/admin/profile",
+        createEnv([statement({ first: actor })]).env,
+        jsonInit({ colorVisionPreference: "unknown" }),
+      );
+      expect(invalid.status).toBe(400);
+      const unchanged = await dispatch(
+        "/api/private/admin/profile",
+        createEnv([statement({ first: actor })]).env,
+        jsonInit({
+          contrastPreference: "system",
+          colorVisionPreference: "standard",
+        }),
+      );
+      expect(unchanged.status).toBe(200);
+      expect(await unchanged.json()).toMatchObject({
+        ok: true,
+        data: {
+          contrastPreference: "system",
+          colorVisionPreference: "standard",
+        },
+      });
+    });
+  });
+
   describe("teams route", () => {
     it("lists every team for system admins and memberships for normal users", async () => {
       setSession(adminSession);

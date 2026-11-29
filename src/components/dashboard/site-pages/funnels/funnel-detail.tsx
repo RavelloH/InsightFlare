@@ -256,7 +256,7 @@ function FunnelStepRow({
                     ) : comparisonAnalysisStep ? (
                       <div
                         key="comparison-ready"
-                        className="h-full bg-amber-500/80 transition-[width] motion-reduce:transition-none dark:bg-amber-300/80"
+                        className="h-full bg-data-comparison/80 transition-[width] motion-reduce:transition-none"
                         style={{ width: comparisonWidth }}
                       />
                     ) : (

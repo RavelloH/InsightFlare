@@ -56,6 +56,7 @@ import { DashboardQueryProvider } from "@/components/dashboard/shell/dashboard-q
 import { SidebarFooterMenus } from "@/components/dashboard/shell/sidebar-footer-menus";
 import { SidebarMenuStage } from "@/components/dashboard/shell/sidebar-menu-stage";
 import { SidebarSiteDetails } from "@/components/dashboard/shell/sidebar-site-details";
+import { useAccountDisplayPreferences } from "@/components/theme-provider";
 import { useAccountTimeZonePreference } from "@/components/time-zone-provider";
 import { APP_WEBSITE_URL } from "@/lib/constants";
 import { canManageTeam } from "@/lib/dashboard/permissions";
@@ -68,6 +69,7 @@ import {
   type SessionTeamGroups,
   type TeamData,
 } from "@/lib/dashboard-api/client/edge";
+import type { DisplayPreferences } from "@/lib/display-preferences";
 import {
   type FilterScope,
   parseFilterScopePreference,
@@ -125,6 +127,8 @@ interface DashboardShellProps {
     email: string;
     systemRole: "admin" | "user";
     timeZone?: string;
+    contrastPreference?: DisplayPreferences["contrastPreference"];
+    colorVisionPreference?: DisplayPreferences["colorVisionPreference"];
   };
   teams: TeamData[];
   teamGroups?: SessionTeamGroups;
@@ -158,6 +162,11 @@ export function DashboardShell({
   children,
 }: DashboardShellProps) {
   useAccountTimeZonePreference(user.timeZone);
+  useAccountDisplayPreferences(
+    user.id,
+    user.contrastPreference,
+    user.colorVisionPreference,
+  );
   const livePathname = usePathname() || pathname;
   const routeSearchParams = useSearchParams();
   const initialFilters = parseFilterDocumentFromSearchParams(routeSearchParams);
