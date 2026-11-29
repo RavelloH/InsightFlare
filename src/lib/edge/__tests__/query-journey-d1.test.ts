@@ -984,6 +984,8 @@ describe("edge journey detail D1 queries", () => {
           "e.site_pk IS NOT NULL AND TRIM(COALESCE(e.session_id, '')) != '' AND NOT EXISTS",
         );
         expect(sql).not.toContain("INNER JOIN scope_final_sessions entity_ids");
+        expect(sql).toContain("SELECT v.visit_id, v.session_id, v.visitor_id");
+        expect(sql).not.toContain("SELECT v.*, 1 AS is_visit_observation");
         expect(actual.rows).toEqual(sessionRows);
         const oldEnv = {
           ...sqlite.env,
@@ -1019,6 +1021,9 @@ describe("edge journey detail D1 queries", () => {
           "INNER JOIN scope_final_sessions entity_ids",
         );
         expect(targeted).toEqual(actual);
+        expect(sqlite.calls[targetBefore].sql).toContain(
+          "SELECT v.*, 1 AS is_visit_observation",
+        );
         expect(sqlite.calls[targetBefore].sql).toContain(
           "AND e.session_id = ?",
         );
@@ -1116,6 +1121,65 @@ describe("edge journey detail D1 queries", () => {
         "",
       );
 
+      const prepared = prepareScopedQuery("sessions", {
+        context: siteQueryContext(siteId, "private-dashboard"),
+        time: createQueryTime(
+          targetWindow.startMs,
+          targetWindow.endExclusiveMs,
+          targetWindow.timeZone,
+          targetWindow.nowMs,
+        ),
+        filters: EMPTY_FILTER_DOCUMENT,
+        scopePreference: "event",
+      }).filters!;
+      const opts = {
+        limit: 1,
+        sort: { key: "startedAt" as const, direction: "desc" as const },
+      };
+      // With no custom events, the old unprepared reader is an independent
+      // full-width oracle for all attributes and the look-ahead cursor.
+      const expected = await querySessionListPageFromD1(
+        sqlite.env,
+        siteId,
+        targetWindow,
+        EMPTY_FILTER_DOCUMENT,
+        opts,
+      );
+      const before = sqlite.calls.length;
+      const compact = await querySessionListPageFromD1(
+        sqlite.env,
+        siteId,
+        targetWindow,
+        prepared,
+        opts,
+      );
+      expect(compact).toEqual(expected);
+      expect(sqlite.calls[before].sql).toContain(
+        "SELECT v.visit_id, v.session_id, v.visitor_id",
+      );
+      expect(compact.nextCursor).not.toBeNull();
+      const cursor = compact.nextCursor;
+      const nextBefore = sqlite.calls.length;
+      expect(
+        await querySessionListPageFromD1(
+          sqlite.env,
+          siteId,
+          targetWindow,
+          prepared,
+          { ...opts, cursor },
+        ),
+      ).toEqual(
+        await querySessionListPageFromD1(
+          sqlite.env,
+          siteId,
+          targetWindow,
+          EMPTY_FILTER_DOCUMENT,
+          { ...opts, cursor },
+        ),
+      );
+      expect(sqlite.calls[nextBefore].sql).toContain(
+        "SELECT v.*, 1 AS is_visit_observation",
+      );
       const visitors = await queryVisitorsFromD1(
         sqlite.env,
         siteId,

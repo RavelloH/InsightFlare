@@ -173,11 +173,62 @@ const EVENT_ONLY_VISIT_PROJECTION = `
     NULL,
     NULL,
     0 AS is_visit_observation`;
+// Default session pages without search consume only these fields after
+// scope qualification. Keep the Visit and Event-only projections aligned;
+// the latter preserves the established event timestamp and null semantics.
+const SESSION_LIST_FACT_COLUMNS = [
+  "visit_id",
+  "session_id",
+  "visitor_id",
+  "started_at",
+  "last_activity_at",
+  "ended_at",
+  "duration_ms",
+  "status",
+  "pathname",
+  "referrer_host",
+  "referrer_url",
+  "country",
+  "region",
+  "region_code",
+  "city",
+  "latitude",
+  "longitude",
+  "browser",
+  "browser_version",
+  "os",
+  "os_version",
+  "device_type",
+  "screen_width",
+  "screen_height",
+  "user_id",
+  "user_name",
+] as const;
+const SESSION_LIST_VISIT_PROJECTION = SESSION_LIST_FACT_COLUMNS.map(
+  (column) => "v." + column,
+).join(", ");
+const SESSION_LIST_EVENT_PROJECTION =
+  SESSION_LIST_FACT_COLUMNS.map((column) => {
+    switch (column) {
+      case "started_at":
+      case "last_activity_at":
+      case "ended_at":
+        return "e.occurred_at";
+      case "duration_ms":
+      case "status":
+      case "latitude":
+      case "longitude":
+        return "NULL";
+      default:
+        return "e." + column;
+    }
+  }).join(", ") + ", 0 AS is_visit_observation";
 function scopedAggregationFilteredVisitsCte(
   dataset: ScopedDatasetSql,
   entity: "visitor" | "session",
   targetClause: string,
   omitRedundantSessionMembership = false,
+  compactSessionFacts = false,
 ): string {
   const column = entity === "visitor" ? "visitor_id" : "session_id";
   const eventTargetClause = targetClause.replace(
@@ -185,11 +236,11 @@ function scopedAggregationFilteredVisitsCte(
     "WHERE e.$1 =",
   );
   return `filtered_visits AS (
-  SELECT v.*, 1 AS is_visit_observation
+  SELECT ${compactSessionFacts ? SESSION_LIST_VISIT_PROJECTION : "v.*"}, 1 AS is_visit_observation
   FROM ${dataset.visitRelation} v
   ${targetClause}
   UNION ALL
-  SELECT ${EVENT_ONLY_VISIT_PROJECTION}
+  SELECT ${compactSessionFacts ? SESSION_LIST_EVENT_PROJECTION : EVENT_ONLY_VISIT_PROJECTION}
   FROM ${dataset.eventRelation} e
   ${
     omitRedundantSessionMembership
@@ -687,18 +738,24 @@ session_search_entities AS (
   // visits and events. A nonblank event session already belongs to it.
   // Keep other datasets and query shapes on the original path.
   const root = filters.root;
-  const omitRedundantSessionMembership =
+  const defaultScopedSessionPage =
     !options.analysis &&
     !options.target &&
     !options.cursor &&
     !options.search?.trim() &&
     options.sort.key === "startedAt" &&
     options.sort.direction === "desc" &&
+    scopedDataset?.sessionRelation === "scope_final_sessions";
+  const omitRedundantSessionMembership =
+    defaultScopedSessionPage &&
     (scopedDataset?.scope === "visitor" ||
       scopedDataset?.scope === "session") &&
-    scopedDataset.sessionRelation === "scope_final_sessions" &&
     root?.kind === "and" &&
     root.children.some((child) => child.kind === "or" || child.kind === "not");
+  const compactSessionFacts =
+    defaultScopedSessionPage &&
+    (omitRedundantSessionMembership ||
+      (scopedDataset?.scope === "event" && root === null));
   const sql = `
 WITH
 ${scopedDataset?.ctes ?? `${buildVisitSourceCte()},\n${buildCustomEventSourceCte()}`},
@@ -710,6 +767,7 @@ ${
         "session",
         targetClause,
         omitRedundantSessionMembership,
+        compactSessionFacts,
       )
     : expandEntities
       ? entityFilterCtes("session", targetClause, searchSql?.condition)
