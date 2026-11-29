@@ -74,7 +74,7 @@ interface UserRow {
   name: string | null;
   password_hash: string | null;
   system_role: string;
-  timezone: string;
+  preferences_json: string;
   created_at: number;
   updated_at: number;
 }
@@ -118,7 +118,7 @@ const user: UserRow = {
   name: "Friend",
   password_hash: "old-hash",
   system_role: "user",
-  timezone: "UTC",
+  preferences_json: JSON.stringify({ timeZone: "UTC" }),
   created_at: 1,
   updated_at: 2,
 };

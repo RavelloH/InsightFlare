@@ -65,8 +65,7 @@ type UserRow = {
   name: string | null;
   password_hash: string | null;
   system_role: string;
-  timezone: string;
-  preferred_locale?: string | null;
+  preferences_json: string;
   created_at: number;
   updated_at: number;
 };
@@ -183,7 +182,7 @@ function userRow(overrides: Partial<UserRow> = {}): UserRow {
     name: "Admin User",
     password_hash: argonHash("secret-password"),
     system_role: "admin",
-    timezone: "UTC",
+    preferences_json: JSON.stringify({ timeZone: "UTC" }),
     created_at: 100,
     updated_at: 200,
     ...overrides,
@@ -196,14 +195,8 @@ function publicUser(row: UserRow) {
     email: row.email,
     name: row.name || "",
     systemRole: row.system_role === "admin" ? "admin" : "user",
-    timeZone: row.timezone || "",
-    preferredLocale:
-      row.preferred_locale === "en" ||
-      row.preferred_locale === "zh" ||
-      row.preferred_locale === "zh-tw" ||
-      row.preferred_locale === "ja"
-        ? row.preferred_locale
-        : "",
+    timeZone: JSON.parse(row.preferences_json).timeZone || "",
+    preferredLocale: JSON.parse(row.preferences_json).preferredLocale || "",
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -1722,7 +1715,7 @@ describe("private admin edge handler", () => {
         username: "new",
         email: "new@example.test",
         name: "New Name",
-        timezone: "Asia/Shanghai",
+        preferences_json: JSON.stringify({ timeZone: "Asia/Shanghai" }),
         updated_at: 301,
       });
       const update = statement();
@@ -1757,8 +1750,7 @@ describe("private admin edge handler", () => {
         "new@example.test",
         "New Name",
         expect.stringMatching(/^argon2id\$/),
-        "Asia/Shanghai",
-        "",
+        JSON.stringify({ timeZone: "Asia/Shanghai" }),
         "user-1",
       );
     });
@@ -1776,11 +1768,17 @@ describe("private admin edge handler", () => {
         const actor = userRow({
           id: "user-1",
           system_role: "user",
-          preferred_locale: "zh",
+          preferences_json: JSON.stringify({
+            timeZone: "UTC",
+            preferredLocale: "zh",
+          }),
         });
         const updated = userRow({
           ...actor,
-          preferred_locale: savedLocale,
+          preferences_json: JSON.stringify({
+            timeZone: "UTC",
+            preferredLocale: savedLocale,
+          }),
           updated_at: 301,
         });
         const update = statement();
@@ -1804,12 +1802,7 @@ describe("private admin edge handler", () => {
           data: { preferredLocale: expectedLocale },
         });
         expect(update.bind).toHaveBeenCalledWith(
-          "admin",
-          "admin@example.test",
-          "Admin User",
-          actor.password_hash,
-          "UTC",
-          savedLocale,
+          JSON.stringify({ preferredLocale: savedLocale }),
           "user-1",
         );
       }
