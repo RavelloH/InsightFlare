@@ -158,6 +158,8 @@ function MetricCardBody({
   const showArea = trend === "area" && status === "ready" && hasTrend;
   const showSparkline = trend === "sparkline" && status === "ready" && hasTrend;
   const live = definitionId === "realtime.active-visitors";
+  const numberOnly =
+    trend === "off" || (status === "ready" && !hasTrend) || live;
   const change =
     showComparison && series
       ? relativeChange(series.value, series.reference)
@@ -178,7 +180,15 @@ function MetricCardBody({
       messages={messages}
       loadingIndicator={false}
     >
-      <div className="flex h-full min-h-0 flex-col">
+      <div
+        className={cn(
+          "@container/metric flex h-full min-h-0 flex-col",
+          // A number without a trend is the whole tile: centred in the body
+          // (offset by the header height) instead of leaving a blank lower
+          // half.
+          numberOnly && "justify-center pb-10",
+        )}
+      >
         <div className="px-4">
           <AutoTransition
             transitionKey={status === "ready" ? "value" : "pending"}
@@ -191,16 +201,33 @@ function MetricCardBody({
                 <span
                   className={cn(
                     "font-mono font-semibold leading-none tracking-tight tabular-nums",
-                    large ? "text-3xl" : "text-2xl",
+                    numberOnly
+                      ? large
+                        ? "text-4xl @[20rem]/metric:text-5xl"
+                        : "text-3xl @[13rem]/metric:text-4xl"
+                      : large
+                        ? "text-3xl"
+                        : "text-2xl",
                   )}
                 >
                   {formatValue(series.value)}
                 </span>
-                <ChangeBadge
-                  change={change}
-                  definition={definition}
-                  label={copy.comparedToPrevious}
-                />
+                {change !== null ? (
+                  <span
+                    className={cn(
+                      "inline-flex",
+                      // Same place whatever the number's width: its own line
+                      // under a large figure, beside a compact one.
+                      numberOnly && "order-last basis-full pt-1",
+                    )}
+                  >
+                    <ChangeBadge
+                      change={change}
+                      definition={definition}
+                      label={copy.comparedToPrevious}
+                    />
+                  </span>
+                ) : null}
                 {rating ? (
                   <PerformanceStatusIcon
                     status={rating}
