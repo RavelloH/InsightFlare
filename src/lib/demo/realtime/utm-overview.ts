@@ -440,8 +440,8 @@ export function generateDemoOverviewGeoTab(
   const to = parseDemoNumber(params.to, Date.now());
   const dataset = buildDemoFactDataset(siteId, from, to);
   const rawFilters = parseDemoFilters(params);
-  const filters =
-    tab === "country" ? withoutDemoGeoFilter(rawFilters) : rawFilters;
+  const stripGeo = tab === "country" && String(params.strictFilters) !== "1";
+  const filters = stripGeo ? withoutDemoGeoFilter(rawFilters) : rawFilters;
   const tabs = collectGeoTabs(
     dataset,
     applyDemoFilters(dataset, filters),
@@ -456,10 +456,9 @@ export function generateDemoOverviewGeoTab(
           comparison.from,
           comparison.to,
         );
-        const referenceFilters =
-          tab === "country"
-            ? withoutDemoGeoFilter(comparison.filters)
-            : comparison.filters;
+        const referenceFilters = stripGeo
+          ? withoutDemoGeoFilter(comparison.filters)
+          : comparison.filters;
         const referenceFiltered = applyDemoFilters(
           referenceDataset,
           referenceFilters,

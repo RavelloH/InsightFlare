@@ -30,7 +30,6 @@ import {
 } from "@insightflare/ui/tooltip";
 import { VerticalScrollMask } from "@insightflare/ui/vertical-scroll-mask";
 import {
-  RiAddLine,
   RiArrowLeftLine,
   RiArrowRightLine,
   RiArrowRightUpLine,
@@ -47,6 +46,10 @@ import { AppShellLayout } from "@/components/app-shell-layout";
 import { AppSidebarBrand } from "@/components/app-sidebar-brand";
 import { TeamSelect } from "@/components/dashboard/admin/team-select";
 import { AnalyticsTabs } from "@/components/dashboard/common/analytics-tabs";
+import {
+  CustomDashboardsSidebarGroup,
+  useDashboardBreadcrumbName,
+} from "@/components/dashboard/custom-dashboards/sidebar-group";
 import { GlobalPerceptionSearch } from "@/components/dashboard/search/global-search";
 import { DashboardHeaderControls } from "@/components/dashboard/shell/dashboard-header-controls";
 import { DashboardQueryProvider } from "@/components/dashboard/shell/dashboard-query-provider";
@@ -348,6 +351,16 @@ export function DashboardShell({
     </>
   );
   const isWorkspace = livePathname.replace(/\/$/, "") === appRootHref;
+  const isCustomDashboardRoute = Boolean(routeState.activeDashboardId);
+  // Creating a dashboard reads no analytics: range/filter controls would
+  // have nothing to apply to.
+  const isNewDashboardRoute = routeState.activeDashboardId === "new";
+  const activeDashboardName = useDashboardBreadcrumbName({
+    userId: user.id,
+    teamId: routeState.mode === "team" ? activeTeamId || null : null,
+    dashboardId: routeState.activeDashboardId,
+    createLabel: workspace.newDashboard,
+  });
   const backLabel =
     routeState.mode === "site"
       ? messages.common.backToTeam
@@ -500,7 +513,7 @@ export function DashboardShell({
       : "mx-auto min-w-0 w-full max-w-[1400px] p-4 md:p-6";
   const mobileCurrentLevelName = hasActiveSite
     ? activeSiteName
-    : activeTeamName || messages.appName;
+    : activeDashboardName || activeTeamName || messages.appName;
   const teamOptions = useMemo(
     () =>
       teams.map((team) => ({
@@ -924,9 +937,14 @@ export function DashboardShell({
                         </SidebarGroup>
                       ) : null}
 
-                      <DashboardSidebarEntry
+                      <CustomDashboardsSidebarGroup
                         label={workspace.personalDashboards}
                         createLabel={workspace.newDashboard}
+                        messages={messages}
+                        userId={user.id}
+                        teamId={null}
+                        hrefFor={(id) => `${appRootHref}/dashboards/${id}`}
+                        activeDashboardId={routeState.activeDashboardId}
                       />
                       <SidebarGroup>
                         <SidebarGroupLabel>
@@ -1053,10 +1071,19 @@ export function DashboardShell({
                                 </SidebarMenu>
                               </SidebarGroupContent>
                             </SidebarGroup>
-                            <DashboardSidebarEntry
-                              label={workspace.teamDashboards}
-                              createLabel={workspace.newDashboard}
-                            />
+                            {activeTeamId && liveActiveTeamSlug ? (
+                              <CustomDashboardsSidebarGroup
+                                label={workspace.teamDashboards}
+                                createLabel={workspace.newDashboard}
+                                messages={messages}
+                                userId={user.id}
+                                teamId={activeTeamId}
+                                hrefFor={(id) =>
+                                  `${appRootHref}/${liveActiveTeamSlug}/dashboards/${id}`
+                                }
+                                activeDashboardId={routeState.activeDashboardId}
+                              />
+                            ) : null}
                           </>
                         ) : (
                           <>
@@ -1124,13 +1151,13 @@ export function DashboardShell({
                   <Breadcrumb className="hidden md:block">
                     <BreadcrumbList className="flex-nowrap">
                       <BreadcrumbItem className="min-w-0">
-                        {hasActiveSite ? (
+                        {hasActiveSite || activeDashboardName ? (
                           <BreadcrumbLink asChild>
                             <Link
                               href={teamRootHref}
                               className="block max-w-[28vw] truncate"
                             >
-                              {activeTeamName}
+                              {activeTeamName || messages.appName}
                             </Link>
                           </BreadcrumbLink>
                         ) : activeTeamName ? (
@@ -1143,6 +1170,17 @@ export function DashboardShell({
                           </BreadcrumbPage>
                         )}
                       </BreadcrumbItem>
+
+                      {activeDashboardName ? (
+                        <>
+                          <BreadcrumbSeparator />
+                          <BreadcrumbItem className="min-w-0">
+                            <BreadcrumbPage className="block max-w-[28vw] truncate">
+                              {activeDashboardName}
+                            </BreadcrumbPage>
+                          </BreadcrumbItem>
+                        </>
+                      ) : null}
 
                       {hasActiveSite ? (
                         <>
@@ -1164,16 +1202,21 @@ export function DashboardShell({
                     siteId={activeSiteId}
                     resolvedScope={dashboardFilterResolvedScope}
                     showControls={
-                      Boolean(liveActiveTeamSlug) ||
-                      isAdminObservabilityRoute ||
-                      isWorkspace
+                      !isNewDashboardRoute &&
+                      (Boolean(liveActiveTeamSlug) ||
+                        isAdminObservabilityRoute ||
+                        isWorkspace ||
+                        isCustomDashboardRoute)
                     }
-                    showFilterSheet={hasActiveSite}
+                    // Dashboards filter across their bindings' own sources.
+                    showFilterSheet={hasActiveSite || isCustomDashboardRoute}
                     comparisonDisabled={
                       hasActiveSite && isComparisonDisabledRoute
                     }
                     filterDisabled={isRealtimeRoute}
-                    showRealtimeBadge={!isAdminObservabilityRoute}
+                    showRealtimeBadge={
+                      !isAdminObservabilityRoute && !isCustomDashboardRoute
+                    }
                   />
                 </div>
               </div>
@@ -1212,34 +1255,5 @@ export function DashboardShell({
         {children}
       </AppShellLayout>
     </DashboardQueryProvider>
-  );
-}
-
-function DashboardSidebarEntry({
-  label,
-  createLabel,
-}: {
-  label: string;
-  createLabel: string;
-}) {
-  return (
-    <SidebarGroup>
-      <SidebarGroupLabel>{label}</SidebarGroupLabel>
-      <SidebarGroupContent>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              type="button"
-              aria-disabled="true"
-              tooltip={createLabel}
-              className="aria-disabled:pointer-events-auto aria-disabled:opacity-100"
-            >
-              <RiAddLine />
-              <span>{createLabel}</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarGroupContent>
-    </SidebarGroup>
   );
 }

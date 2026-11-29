@@ -2810,7 +2810,7 @@ teamManagement:
     remove: メンバーを削除
     removeMemberAction: '"{target}" をメンバーから削除'
     removeMemberConfirm: '"{target}" をこのチームから削除しますか？直ちにアクセスできなくなります。'
-    removeMemberImpact: このチームの非公開フィルター {deleted} 件は削除され、共有フィルター {transferred} 件はチームオーナーに移管されます。
+    removeMemberImpact: このチームの非公開フィルターまたはダッシュボード {deleted} 件は削除され、共有項目 {transferred} 件はチームオーナーに移管されます。
     noMembers: このチームにはメンバーがいません。
     invitesTitle: 招待リンクを作成
     invitesSubtitle: ユーザーは招待を承認した後にのみこのチームへ参加します。
@@ -2993,7 +2993,7 @@ adminUsers:
   creating: 作成中...
   delete: 削除
   deleting: 削除中...
-  deleteConfirm: このユーザーアカウントを削除しますか？非公開フィルターは削除され、共有フィルターは各チームのオーナーに移管されます。
+  deleteConfirm: このユーザーアカウントを削除しますか？非公開のフィルターとダッシュボードは削除され、共有項目は各チームのオーナーに移管されます。
   deleteSuccess: ユーザーを削除しました。
   deleteFailed: ユーザーを削除できません。
   generateResetLink: パスワードリセットリンクを生成
@@ -3576,6 +3576,286 @@ workspace:
   apiReference: API リファレンス
   github: GitHub
   feedback: フィードバック
+customDashboards:
+  showMore: "さらに {count} 件を表示"
+  showLess: 折りたたむ
+  shared: チームと共有中
+  owner: "所有者: {name}"
+  loadFailed: ダッシュボードを読み込めませんでした。しばらくしてから再試行してください。
+  notFound: ダッシュボードが存在しないか、アクセス権がありません。
+  empty: このダッシュボードにはまだカードがありません。
+  emptyList: ダッシュボードはまだありません
+  comparedToPrevious: 前期間比
+  card:
+    filterUnsupported: "チームソースはフィルターに対応していません"
+    error: データを一時的に読み込めません
+    unavailable: ソースが利用できないか、アクセス権がありません
+    unsupported: このデータはまだサポートされていません
+    noData: データなし
+    expand: 拡大表示
+    activeHours: アクティブな時間帯
+    currentPeriod: 現在の期間
+  definitions:
+    traffic.visitors: 訪問者
+    traffic.views: 閲覧数
+    traffic.sessions: セッション
+    traffic.bounces: 直帰数
+    traffic.bounce-rate: 直帰率
+    traffic.avg-duration: 平均滞在時間
+    traffic.views-per-session: セッションあたり閲覧数
+    event.count: "イベント数"
+    event.types: "イベント種類数"
+    event.sessions: "イベントのあるセッション"
+    event.visitors: "イベントのある訪問者"
+    event.avg-per-session: "セッションあたりイベント数"
+    goal.conversion-rate: "目標コンバージョン率"
+    goal.converted: "目標コンバージョン数"
+    goal.total: "目標の母数"
+    funnel.steps: "ファネルステップ"
+    performance.lcp: "LCP"
+    performance.fcp: "FCP"
+    performance.ttfb: "TTFB"
+    performance.inp: "INP"
+    performance.cls: "CLS"
+    realtime.active-visitors: "現在のアクティブ訪問者"
+    retention.cohorts: "リテンション"
+    calculated: "計算指標"
+  other: "その他"
+  returnedCategoryShare: "取得したカテゴリ件数の割合（重複する場合があります）"
+  fullCategoryOther: "その他 / 未分類"
+  dimensions:
+    site: "サイト"
+    page.path: "ページパス"
+    page.title: "ページタイトル"
+    page.hostname: "ホスト名"
+    page.entry: "入口ページ"
+    page.exit: "離脱ページ"
+    source.domain: "参照元ドメイン"
+    source.link: "参照元リンク"
+    source.channel: "チャネル"
+    client.browser: "ブラウザー"
+    client.osVersion: "OS バージョン"
+    client.deviceType: "デバイス種別"
+    client.language: "言語"
+    client.screenSize: "画面サイズ"
+    geo.country: "国/地域"
+    geo.region: "地域"
+    geo.city: "都市"
+    geo.continent: "大陸"
+    geo.timezone: "タイムゾーン"
+    geo.organization: "組織"
+    event.name: "イベント名"
+  visualizations:
+    metric: "指標"
+    metric-list: "指標グループ"
+    time-series: "トレンド"
+    category-bar: "カテゴリー棒グラフ"
+    ranking: "ランキング"
+    donut: "ドーナツ"
+    ratio-bar: "比率バー"
+    table: "テーブル"
+    funnel: "ファネル"
+    geo-map: "地図"
+    heatmap: "ヒートマップ"
+    retention: "リテンション"
+    radar: "レーダー"
+    text: "テキスト"
+  sizes:
+    cube: "キューブ 1×1"
+    fat: "横長 2×1"
+    tall: "縦長 1×2"
+    bigCube: "大 2×2"
+  actions:
+    saveDefaultRange: "現在の期間をデフォルトにする"
+    saveDefaultFilters: "現在のフィルターをデフォルトにする"
+    edit: "編集"
+    more: "その他の操作"
+    settings: "ダッシュボード設定"
+    duplicate: "ダッシュボードを複製"
+    delete: "ダッシュボードを削除"
+    addCard: "カードを追加"
+    save: "保存"
+    saving: "保存中..."
+    cancel: "キャンセル"
+    resetLayout: "自動レイアウトに戻す"
+    undo: "元に戻す"
+    redo: "やり直す"
+    addCardTile: "カードを追加"
+    done: "完了"
+  editing: "編集中 · {columns} 列レイアウト（{mode}）"
+  layoutAuto: "自動"
+  layoutCustom: "カスタム"
+  editingHint: "カードをドラッグして並べ替えます。2 列または 4 列での変更はその列数にのみ適用されます。"
+  cardActions:
+    edit: "カードを編集"
+    size: "サイズ"
+    moveEarlier: "前へ移動"
+    moveLater: "後ろへ移動"
+    duplicate: "カードを複製"
+    remove: "カードを削除"
+  editor:
+    multipleSites: "複数のサイト…"
+    sitesNotice: "複数サイトのデータは各サイトの集計の合計で、複数サイトを訪れた訪問者は重複して数えられます。"
+    calculation: "計算"
+    operands: "オペランド"
+    addOperand: "オペランドを追加"
+    operandSource: "ソース"
+    operandInherit: "カードのソースに従う"
+    formula: "数式"
+    formulaHint: "A–F、数値、+ − × ÷ と括弧が使えます。"
+    formulaInvalid: "数式が無効です"
+    presets: "よく使う式"
+    presetRatio: "比率"
+    presetShare: "構成比"
+    presetDifference: "差"
+    presetSum: "合計"
+    presetRelativeChange: "変化率"
+    format: "表示形式"
+    formatNumber: "整数"
+    formatPercent: "パーセント"
+    formatDuration: "時間"
+    formatDecimal: "小数"
+    decimals: "小数点以下"
+    polarity: "増減の意味"
+    polarityHigher: "高いほど良い"
+    polarityLower: "低いほど良い"
+    polarityNeutral: "中立"
+    goal: "目標"
+    goalPlaceholder: "目標を選択"
+    funnel: "ファネル"
+    funnelPlaceholder: "ファネルを選択"
+    basis: "集計単位"
+    basisSessions: "セッション"
+    basisVisitors: "訪問者"
+    statistic: "統計量"
+    granularity: "粒度"
+    granularityDay: "日別"
+    granularityWeek: "週別"
+    wholeTeam: "チーム全体（アクセス可能なサイト）"
+    teamNotice: "チームのデータは各サイトの集計の合計で、複数サイトを訪れた訪問者は重複して数えられます。"
+    realtimeNotice: "リアルタイムデータは期間に依存せず、有効なフィルターが空である必要があります。"
+    dateRange: "期間"
+    dateInherit: "ダッシュボードの期間を継承"
+    dateFrom: "開始日"
+    dateTo: "終了日（当日を含む）"
+    dateInvalid: "366日以内の有効な期間を選択してください。"
+    dateAxisMismatch: "同じ時系列スロットでは期間を統一してください。"
+    heatmapNotice: "選択した期間の時間別データを曜日 × 時間で集計します。"
+    addTitle: "カードを追加"
+    editTitle: "カードを編集"
+    description: "グラフを選んでデータを設定すると、右側にプレビューが表示されます。"
+    type: "グラフの種類"
+    titleLabel: "タイトル"
+    titlePlaceholder: "空欄の場合は自動生成"
+    data: "データ"
+    metric: "指標"
+    dimension: "ディメンション"
+    source: "ソース"
+    sourcePlaceholder: "サイトを選択"
+    addSource: "ソースを追加"
+    removeSource: "ソースを削除"
+    seriesLabel: "表示名"
+    filterMode: "フィルター"
+    filterInherit: "ダッシュボードのフィルターを継承"
+    filterIndependent: "独立したフィルター"
+    filterDsl: "追加のフィルター条件"
+    filterDslPlaceholder: "例: geo.country eq \"cn\""
+    filterInvalid: "フィルター式が無効です"
+    sectionBasics: "基本情報"
+    sectionSources: "データソース"
+    filterAdd: "フィルターを追加"
+    filterEdit: "フィルターを編集（{count}）"
+    filterClear: "フィルターをクリア"
+    filterApply: "適用"
+    display: "表示"
+    trend: "トレンド"
+    trendArea: "エリア"
+    trendSparkline: "スパークライン"
+    trendOff: "非表示"
+    style: "スタイル"
+    styleLine: "折れ線"
+    styleArea: "エリア"
+    styleBar: "棒"
+    text: "内容"
+    size: "サイズ"
+    preview: "プレビュー"
+    configure: "設定"
+    incomplete: "必須のデータ設定を完了してください。"
+    cancel: "キャンセル"
+    add: "カードを追加"
+    apply: "完了"
+  settings:
+    title: "ダッシュボード設定"
+    name: "名前"
+    description: "説明"
+    visibility: "公開範囲"
+    private: "自分のみ"
+    team: "チームと共有"
+    teamHint: "ダッシュボードのすべての設定（カード、フィルター、名前）がチームメンバーに表示され、以降の変更も共有されます。"
+    save: "保存"
+  create:
+    templates: "テンプレート"
+    templateCount: "{count} 件のテンプレート"
+    details: "詳細"
+    sourcesRequired: "すべてのデータソースを選択すると作成できます。"
+    title: "新しいダッシュボード"
+    subtitle: "テンプレートまたは空白のダッシュボードから始めます。"
+    sources: "データソース"
+    create: "作成して編集"
+    creating: "作成中..."
+    defaultName: "新しいダッシュボード"
+  templates:
+    blank: "空白"
+    traffic-overview: "サイト概要"
+    content: "コンテンツ分析"
+    acquisition: "集客と参照元"
+    audience: "ユーザー属性とデバイス"
+    engagement: "エンゲージメントと継続率"
+    web-vitals: "Web Vitals"
+    site-comparison: "サイト比較"
+    team-overview: "チーム概要"
+  templateDescriptions:
+    blank: "ゼロからカードを追加"
+    traffic-overview: "主要指標、訪問者の推移、人気ページと参照元、デバイス、地図、時間帯"
+    content: "閲覧と滞在、ページ一覧、入口ページ、離脱ページ、タイトルと参照元"
+    acquisition: "チャネル構成、参照ドメイン、ランディングページ、訪問者の推移と地域"
+    audience: "デバイスとブラウザ、OS、画面、言語、地域、活発な時間帯"
+    engagement: "イベントと参加率、人気イベント、継続率コホート、リアルタイム"
+    web-vitals: "LCP、INP、CLS、FCP、TTFB の p75 値と推移"
+    site-comparison: "2 つのサイトの訪問者、閲覧、直帰率とデバイス、チャネル、国の比較"
+    team-overview: "チーム全サイトの合計推移と主要指標、サイトごとの割合"
+  templateCardTitles:
+    viewsPerVisitor: "訪問者あたりの閲覧数"
+    mobileShare: "モバイル訪問者の割合"
+    eventParticipation: "イベント参加率"
+  sourceSlots:
+    primary: "サイト"
+    secondary: "比較サイト"
+    team: "チーム"
+  deleteDialog:
+    title: "ダッシュボードを削除しますか？"
+    description: "この操作は取り消せません。"
+    sharedDescription: "この操作は取り消せません。チームメンバーも閲覧できなくなります。"
+    confirm: "削除"
+  toasts:
+    defaultRangeSaved: "デフォルト期間を更新しました"
+    defaultFiltersSaved: "デフォルトフィルターを更新しました"
+    saved: "ダッシュボードを保存しました"
+    conflict: "このダッシュボードは別の場所で変更されています。再読み込みしてから保存してください。"
+    reload: "再読み込み"
+    saveFailed: "保存できませんでした。しばらくしてから再試行してください。"
+    created: "ダッシュボードを作成しました"
+    deleted: "ダッシュボードを削除しました"
+    duplicated: "ダッシュボードを複製しました"
+    outOfScope: "この範囲で利用できないデータソースが含まれています。"
+    incomplete: "設定が完了していないカードがあります。"
+  unsavedChanges: "保存されていない変更があります。移動しますか？"
+  copySuffix: "{name}（コピー）"
+  copyDialog:
+    description: "同じデータソースを一括置換します。元のダッシュボードは変更されません。"
+    invalidSource: "サイト集合に重複するサイトを含めることはできません。"
+    resources: "新しいソースの目標とファネルを選択してください。"
+    incompatibleResource: "このリソースには互換性のある単一サイトが必要です。"
 search:
   title: 検索
   description: 分析ページ・指標・サイト・データを検索します。

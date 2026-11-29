@@ -4,7 +4,10 @@ import {
   addZonedInterval,
   startOfZonedInterval,
 } from "@/lib/analytics/time-zone";
+import { withFilters } from "@/lib/dashboard/client/utils";
+import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import type { SiteData } from "@/lib/dashboard-api/client/edge";
+import type { FilterDocument } from "@/lib/filter-contract";
 
 import type { RangePreset, TimeWindow } from "./query-state";
 export interface TeamDashboardOverview {
@@ -144,6 +147,7 @@ function bucketStarts(
 export function teamDashboardQueryKey(
   teamId: string,
   window: TeamDashboardWindow,
+  filters?: FilterDocument,
 ) {
   return [
     "dashboard",
@@ -153,6 +157,7 @@ export function teamDashboardQueryKey(
     window.to,
     window.interval,
     window.timeZone,
+    ...(filters?.root ? [filterQueryKey(filters)] : []),
   ] as const;
 }
 export function sameTeamDashboardWindow(
@@ -170,14 +175,23 @@ export async function fetchTeamDashboard(
   teamId: string,
   window: TeamDashboardWindow,
   signal?: AbortSignal,
+  filters?: FilterDocument,
 ): Promise<TeamDashboardData> {
-  const params = new URLSearchParams({
-    teamId,
-    from: String(window.from),
-    to: String(window.to),
-    interval: window.interval,
-    timeZone: window.timeZone,
-  });
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(
+    withFilters(
+      {
+        teamId,
+        from: window.from,
+        to: window.to,
+        interval: window.interval,
+        timeZone: window.timeZone,
+      },
+      filters,
+    ),
+  )) {
+    if (value != null) params.set(key, String(value));
+  }
   const response = await fetch(`/api/private/team-dashboard?${params}`, {
     method: "GET",
     credentials: "include",
@@ -204,16 +218,21 @@ export function teamDashboardQueryOptions(input: {
     Promise<TeamDashboardSnapshot | null> | undefined;
   enabled?: boolean;
   retainInFlight?: boolean;
+  filters?: FilterDocument;
+  /** Custom dashboards may share their bounded client-side read budget. */
+  schedule?: <T>(signal: AbortSignal, run: () => Promise<T>) => Promise<T>;
 }) {
+  const filtered = Boolean(input.filters?.root);
   const initialSnapshot =
+    !filtered &&
     input.snapshot &&
     sameTeamDashboardWindow(input.snapshot.window, input.window)
       ? input.snapshot
       : null;
   return queryOptions({
-    queryKey: teamDashboardQueryKey(input.teamId, input.window),
+    queryKey: teamDashboardQueryKey(input.teamId, input.window, input.filters),
     queryFn: async (context) => {
-      const deferred = input.readDeferredSnapshot?.();
+      const deferred = filtered ? undefined : input.readDeferredSnapshot?.();
       if (deferred) {
         const snapshot = await deferred.catch(() => null);
         if (
@@ -227,8 +246,12 @@ export function teamDashboardQueryOptions(input: {
       // during navigation. Do not consume the query abort signal while
       // joining an already-running server snapshot, either.
       const signal = input.retainInFlight ? undefined : context.signal;
+      const read = () =>
+        fetchTeamDashboard(input.teamId, input.window, signal, input.filters);
       return {
-        data: await fetchTeamDashboard(input.teamId, input.window, signal),
+        data: await (input.schedule && signal
+          ? input.schedule(signal, read)
+          : read()),
         window: input.window,
         range: input.range ?? "30d",
         fetchedAt: Date.now(),
@@ -237,7 +260,7 @@ export function teamDashboardQueryOptions(input: {
     enabled: input.enabled ?? Boolean(input.teamId),
     initialData: initialSnapshot ?? undefined,
     initialDataUpdatedAt: initialSnapshot?.fetchedAt,
-    placeholderData: keepPreviousData,
+    placeholderData: filtered || input.schedule ? undefined : keepPreviousData,
   });
 }
 export function buildTeamAggregateTrend(

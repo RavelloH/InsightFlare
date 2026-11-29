@@ -2799,7 +2799,7 @@ teamManagement:
     remove: 移除成员
     removeMemberAction: 移除成员「{target}」
     removeMemberConfirm: 确认将「{target}」从该团队移除吗？移除后将立即失去访问权限。
-    removeMemberImpact: 其在本团队的 {deleted} 个私有筛选将被删除，{transferred} 个共享筛选将转交给团队所有者。
+    removeMemberImpact: 其在本团队的 {deleted} 个私有筛选或仪表盘将被删除，{transferred} 个共享项将转交给团队所有者。
     noMembers: 当前团队暂无成员。
     invitesTitle: 创建邀请链接
     invitesSubtitle: 用户接受邀请后才会加入此团队。
@@ -2982,7 +2982,7 @@ adminUsers:
   creating: 创建中...
   delete: 删除
   deleting: 删除中...
-  deleteConfirm: 确认删除该用户账号吗？其私有筛选将被删除，共享筛选将转交给对应团队的所有者。
+  deleteConfirm: 确认删除该用户账号吗？其私有筛选与仪表盘将被删除，共享项将转交给对应团队的所有者。
   deleteSuccess: 用户已删除。
   deleteFailed: 删除用户失败。
   generateResetLink: 生成重置密码链接
@@ -3560,6 +3560,286 @@ workspace:
   apiReference: API 参考
   github: GitHub
   feedback: 问题反馈
+customDashboards:
+  showMore: "展开另外 {count} 个"
+  showLess: 收起
+  shared: 已共享给团队
+  owner: "所有者：{name}"
+  loadFailed: 无法加载仪表盘，请稍后重试。
+  notFound: 仪表盘不存在，或你已无权访问。
+  empty: 这个仪表盘还没有卡片。
+  emptyList: 暂无仪表盘
+  comparedToPrevious: 较上一周期
+  card:
+    filterUnsupported: "团队来源不支持筛选条件"
+    error: 数据暂时无法加载
+    unavailable: 来源不可用或无权访问
+    unsupported: 暂不支持此数据
+    noData: 暂无数据
+    expand: 放大查看
+    activeHours: 活跃时段
+    currentPeriod: 本期
+  definitions:
+    traffic.visitors: 访客
+    traffic.views: 浏览量
+    traffic.sessions: 会话
+    traffic.bounces: 跳出次数
+    traffic.bounce-rate: 跳出率
+    traffic.avg-duration: 平均访问时长
+    traffic.views-per-session: 每次会话浏览量
+    event.count: "事件次数"
+    event.types: "事件类型数"
+    event.sessions: "触发事件的会话"
+    event.visitors: "触发事件的访客"
+    event.avg-per-session: "每次会话事件数"
+    goal.conversion-rate: "目标转化率"
+    goal.converted: "目标转化数"
+    goal.total: "目标基数"
+    funnel.steps: "漏斗步骤"
+    performance.lcp: "LCP 最大内容绘制"
+    performance.fcp: "FCP 首次内容绘制"
+    performance.ttfb: "TTFB 首字节时间"
+    performance.inp: "INP 交互延迟"
+    performance.cls: "CLS 累积布局偏移"
+    realtime.active-visitors: "实时在线访客"
+    retention.cohorts: "留存"
+    calculated: "计算指标"
+  other: "其他"
+  returnedCategoryShare: "已返回分类计数的占比（分类可能重叠）"
+  fullCategoryOther: "其他 / 未分类"
+  dimensions:
+    site: "站点"
+    page.path: "页面路径"
+    page.title: "页面标题"
+    page.hostname: "主机名"
+    page.entry: "入口页面"
+    page.exit: "退出页面"
+    source.domain: "来源域名"
+    source.link: "来源链接"
+    source.channel: "来源渠道"
+    client.browser: "浏览器"
+    client.osVersion: "操作系统版本"
+    client.deviceType: "设备类型"
+    client.language: "语言"
+    client.screenSize: "屏幕尺寸"
+    geo.country: "国家/地区"
+    geo.region: "省/州"
+    geo.city: "城市"
+    geo.continent: "大洲"
+    geo.timezone: "时区"
+    geo.organization: "组织"
+    event.name: "事件名称"
+  visualizations:
+    metric: "数值指标"
+    metric-list: "指标组"
+    time-series: "时间趋势"
+    category-bar: "分类柱状图"
+    ranking: "排行榜"
+    donut: "环形图"
+    ratio-bar: "比例条"
+    table: "数据表格"
+    funnel: "漏斗"
+    geo-map: "地图"
+    heatmap: "热力图"
+    retention: "留存"
+    radar: "雷达图"
+    text: "文本"
+  sizes:
+    cube: "方块 1×1"
+    fat: "宽 2×1"
+    tall: "高 1×2"
+    bigCube: "大方块 2×2"
+  actions:
+    saveDefaultRange: "设为默认时间范围"
+    saveDefaultFilters: "将当前筛选设为默认"
+    edit: "编辑"
+    more: "更多操作"
+    settings: "仪表盘设置"
+    duplicate: "复制仪表盘"
+    delete: "删除仪表盘"
+    addCard: "添加卡片"
+    save: "保存"
+    saving: "正在保存..."
+    cancel: "取消"
+    resetLayout: "恢复自动布局"
+    undo: "撤销"
+    redo: "重做"
+    addCardTile: "添加卡片"
+    done: "完成"
+  editing: "正在编辑 · {columns} 列布局（{mode}）"
+  layoutAuto: "自动"
+  layoutCustom: "自定义"
+  editingHint: "拖动卡片可调整顺序；在 2 列或 4 列下所做的调整只影响该列数。"
+  cardActions:
+    edit: "编辑卡片"
+    size: "尺寸"
+    moveEarlier: "前移"
+    moveLater: "后移"
+    duplicate: "复制卡片"
+    remove: "删除卡片"
+  editor:
+    multipleSites: "多个站点…"
+    sitesNotice: "多个站点的数据为各站点独立统计之和，同一访客访问多个站点会被重复计入。"
+    calculation: "计算"
+    operands: "操作数"
+    addOperand: "添加操作数"
+    operandSource: "来源"
+    operandInherit: "跟随所在来源"
+    formula: "公式"
+    formulaHint: "可使用 A–F、数字、+ − × ÷ 与括号。"
+    formulaInvalid: "公式无效"
+    presets: "常用"
+    presetRatio: "比率"
+    presetShare: "占比"
+    presetDifference: "差值"
+    presetSum: "合计"
+    presetRelativeChange: "相对差"
+    format: "显示格式"
+    formatNumber: "整数"
+    formatPercent: "百分比"
+    formatDuration: "时长"
+    formatDecimal: "小数"
+    decimals: "小数位"
+    polarity: "涨跌含义"
+    polarityHigher: "越高越好"
+    polarityLower: "越低越好"
+    polarityNeutral: "中性"
+    goal: "目标"
+    goalPlaceholder: "选择目标"
+    funnel: "漏斗"
+    funnelPlaceholder: "选择漏斗"
+    basis: "统计口径"
+    basisSessions: "按会话"
+    basisVisitors: "按访客"
+    statistic: "统计量"
+    granularity: "粒度"
+    granularityDay: "按天"
+    granularityWeek: "按周"
+    wholeTeam: "整个团队（可访问的站点）"
+    teamNotice: "团队数据为各站点独立统计之和，同一访客访问多个站点会被重复计入。"
+    realtimeNotice: "实时数据不受日期范围影响，且要求有效筛选为空。"
+    dateRange: "日期范围"
+    dateInherit: "继承仪表盘日期"
+    dateFrom: "开始日期"
+    dateTo: "结束日期（含当天）"
+    dateInvalid: "请选择有效的日期范围，最长 366 天。"
+    dateAxisMismatch: "同一趋势插槽必须使用一致的日期范围。"
+    heatmapNotice: "按所选时间范围内每小时的数据汇总到星期 × 小时。"
+    addTitle: "添加卡片"
+    editTitle: "编辑卡片"
+    description: "选择图表并配置数据，右侧会实时预览。"
+    type: "图表类型"
+    titleLabel: "标题"
+    titlePlaceholder: "留空则自动生成"
+    data: "数据"
+    metric: "指标"
+    dimension: "维度"
+    source: "来源"
+    sourcePlaceholder: "选择站点"
+    addSource: "添加来源"
+    removeSource: "移除来源"
+    seriesLabel: "显示名称"
+    filterMode: "筛选"
+    filterInherit: "继承仪表盘筛选"
+    filterIndependent: "独立筛选"
+    filterDsl: "附加筛选条件"
+    filterDslPlaceholder: "例如 geo.country eq \"cn\""
+    filterInvalid: "筛选表达式无效"
+    sectionBasics: "基本信息"
+    sectionSources: "数据来源"
+    filterAdd: "添加筛选"
+    filterEdit: "编辑筛选（{count}）"
+    filterClear: "清除筛选"
+    filterApply: "应用"
+    display: "显示"
+    trend: "趋势"
+    trendArea: "面积图"
+    trendSparkline: "迷你趋势"
+    trendOff: "不显示"
+    style: "样式"
+    styleLine: "折线"
+    styleArea: "面积"
+    styleBar: "柱状"
+    text: "内容"
+    size: "尺寸"
+    preview: "预览"
+    configure: "配置"
+    incomplete: "请先完成必填的数据配置。"
+    cancel: "取消"
+    add: "添加卡片"
+    apply: "完成"
+  settings:
+    title: "仪表盘设置"
+    name: "名称"
+    description: "说明"
+    visibility: "可见性"
+    private: "仅自己可见"
+    team: "与团队共享"
+    teamHint: "仪表盘的全部配置（卡片、筛选条件、名称）将对团队成员可见，之后的修改也会同步给他们。"
+    save: "保存"
+  create:
+    templates: "模板"
+    templateCount: "{count} 个模板"
+    details: "详细信息"
+    sourcesRequired: "为每个数据来源占位选择来源后即可创建。"
+    title: "新建仪表盘"
+    subtitle: "从模板开始，或从空白仪表盘开始。"
+    sources: "数据来源"
+    create: "创建并编辑"
+    creating: "正在创建..."
+    defaultName: "新仪表盘"
+  templates:
+    blank: "空白"
+    traffic-overview: "网站概览"
+    content: "内容表现"
+    acquisition: "获客与来源"
+    audience: "受众与设备"
+    engagement: "互动与留存"
+    web-vitals: "性能体验"
+    site-comparison: "站点对比"
+    team-overview: "团队总览"
+  templateDescriptions:
+    blank: "从零开始添加卡片"
+    traffic-overview: "核心指标、访客趋势、热门页面与来源、设备、地图与访问时段"
+    content: "浏览与停留、页面明细表、入口页、退出页、标题与来源"
+    acquisition: "渠道构成、来源域名、着陆页、访客趋势与地区分布"
+    audience: "设备与浏览器、操作系统、屏幕、语言、地区与活跃时段"
+    engagement: "事件与参与率、热门事件、留存队列与实时在线"
+    web-vitals: "LCP、INP、CLS、FCP、TTFB 的 p75 数值与趋势"
+    site-comparison: "两个站点的访客、浏览、跳出率与设备、渠道、地区对比"
+    team-overview: "团队所有站点的合计趋势、核心指标与各站点占比"
+  templateCardTitles:
+    viewsPerVisitor: "人均浏览量"
+    mobileShare: "移动端访客占比"
+    eventParticipation: "事件参与率"
+  sourceSlots:
+    primary: "站点"
+    secondary: "对比站点"
+    team: "团队"
+  deleteDialog:
+    title: "删除仪表盘？"
+    description: "删除后无法恢复。"
+    sharedDescription: "删除后无法恢复，团队成员也将无法再查看它。"
+    confirm: "删除"
+  toasts:
+    defaultRangeSaved: "默认时间范围已更新"
+    defaultFiltersSaved: "默认筛选已更新"
+    saved: "仪表盘已保存"
+    conflict: "仪表盘已在其他地方被修改，请重新加载后再保存。"
+    reload: "重新加载"
+    saveFailed: "保存失败，请稍后重试。"
+    created: "仪表盘已创建"
+    deleted: "仪表盘已删除"
+    duplicated: "已复制仪表盘"
+    outOfScope: "包含当前范围内不可用的数据来源。"
+    incomplete: "有卡片尚未配置完成。"
+  unsavedChanges: "有未保存的修改，确定要离开吗？"
+  copySuffix: "{name}（副本）"
+  copyDialog:
+    description: "批量替换相同的数据来源，原仪表盘保持不变。"
+    invalidSource: "站点集合不能包含重复站点。"
+    resources: "请重新选择新来源中的目标和漏斗。"
+    incompatibleResource: "此资源需要一个兼容的单站点来源。"
 search:
   title: 搜索
   description: 搜索分析页面、指标、站点和数据。

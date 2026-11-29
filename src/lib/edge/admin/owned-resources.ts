@@ -1,4 +1,5 @@
 import {
+  add,
   aggregate,
   and,
   coalesce,
@@ -26,8 +27,8 @@ import type { SqlExpression } from "@/lib/db/query/expression";
 import type { Env } from "@/lib/edge/types";
 
 /**
- * Lifecycle of user-owned team resources (saved filters today, dashboards
- * next). Policy:
+ * Lifecycle of user-owned team resources (saved filters and dashboards).
+ * Policy:
  * - leaving a team deletes the member's private resources in that team and
  *   hands team-visible ones to the current team owner;
  * - deleting an account does the same across every team, then deletes the
@@ -56,6 +57,18 @@ function teamSiteIds(teamId: string) {
 function teamOwnerOf(teamId: string) {
   const teams = scan(schema.teams);
   const matching = filter(teams, eq(teams.columns.id, param(teamId)));
+  return scalar(
+    limit(
+      project(matching, { ownerUserId: matching.columns.owner_user_id }),
+      1,
+    ),
+  );
+}
+
+/** Owner of `teamId`, correlated to the updated row's team column. */
+function teamOwnerOfColumn(teamId: SqlExpression<string | null>) {
+  const teams = scan(schema.teams);
+  const matching = filter(teams, eq(teams.columns.id, teamId));
   return scalar(
     limit(
       project(matching, { ownerUserId: matching.columns.owner_user_id }),
@@ -113,6 +126,31 @@ export function memberDepartureMutations(
         ),
       })),
       { tag: "admin.owned_resources.saved_filters.transfer_shared" },
+    ),
+    compileD1Mutation(
+      deleteFrom(schema.dashboards, (columns) =>
+        and(
+          eq(columns.owner_user_id, param(userId)),
+          eq(columns.team_id, param(teamId)),
+          eq(columns.visibility, param("private")),
+        ),
+      ),
+      { tag: "admin.owned_resources.dashboards.delete_private" },
+    ),
+    compileD1Mutation(
+      update(schema.dashboards, (columns) => ({
+        set: {
+          owner_user_id: coalesce(teamOwnerOf(teamId), columns.owner_user_id),
+          revision: add(columns.revision, param(1)),
+          updated_at: unixepoch(),
+        },
+        where: and(
+          eq(columns.owner_user_id, param(userId)),
+          eq(columns.team_id, param(teamId)),
+          eq(columns.visibility, param("team")),
+        ),
+      })),
+      { tag: "admin.owned_resources.dashboards.transfer_shared" },
     ),
   ];
 }
@@ -184,6 +222,33 @@ export function accountDeletionMutations(userId: string): CompiledMutation[] {
       })),
       { tag: "admin.owned_resources.saved_filters.transfer_shared" },
     ),
+    // Personal dashboards are private, so this also removes them.
+    compileD1Mutation(
+      deleteFrom(schema.dashboards, (columns) =>
+        and(
+          eq(columns.owner_user_id, param(userId)),
+          eq(columns.visibility, param("private")),
+        ),
+      ),
+      { tag: "admin.owned_resources.dashboards.delete_private" },
+    ),
+    compileD1Mutation(
+      update(schema.dashboards, (columns) => ({
+        set: {
+          owner_user_id: coalesce(
+            teamOwnerOfColumn(columns.team_id),
+            columns.owner_user_id,
+          ),
+          revision: add(columns.revision, param(1)),
+          updated_at: unixepoch(),
+        },
+        where: and(
+          eq(columns.owner_user_id, param(userId)),
+          eq(columns.visibility, param("team")),
+        ),
+      })),
+      { tag: "admin.owned_resources.dashboards.transfer_shared" },
+    ),
   ];
 }
 
@@ -210,12 +275,32 @@ export async function memberDepartureImpact(
     groupBy: { visibility: owned.columns.visibility },
     aggregates: { count: count() },
   });
-  const rows = await createD1DatabaseClient(env.DB).all(
-    compileD1Query(grouped, { tag: "admin.owned_resources.impact" }),
+  const dashboards = scan(schema.dashboards);
+  const ownedDashboards = filter(
+    dashboards,
+    and(
+      eq(dashboards.columns.owner_user_id, param(userId)),
+      eq(dashboards.columns.team_id, param(teamId)),
+    ),
   );
+  const groupedDashboards = aggregate(ownedDashboards, {
+    groupBy: { visibility: ownedDashboards.columns.visibility },
+    aggregates: { count: count() },
+  });
+  const client = createD1DatabaseClient(env.DB);
+  const [filterRows, dashboardRows] = await Promise.all([
+    client.all(
+      compileD1Query(grouped, { tag: "admin.owned_resources.impact" }),
+    ),
+    client.all(
+      compileD1Query(groupedDashboards, {
+        tag: "admin.owned_resources.impact",
+      }),
+    ),
+  ]);
   let deleted = 0;
   let transferred = 0;
-  for (const row of rows.results) {
+  for (const row of [...filterRows.results, ...dashboardRows.results]) {
     const total = Number(row.count ?? 0);
     if (row.visibility === "private") deleted += total;
     else if (row.visibility === "team") transferred += total;

@@ -388,6 +388,11 @@ export interface RetentionMatrixProps {
   readonly comparisonLabel?: string;
   readonly loading?: boolean;
   readonly loadingShape: RetentionLoadingShape;
+  /**
+   * Renders only the matrix, for hosts that already draw the card frame and
+   * title (e.g. custom dashboard cards). The analysis page is unchanged.
+   */
+  readonly embedded?: boolean;
 }
 export const RetentionMatrix = memo(function RetentionMatrix({
   locale,
@@ -397,6 +402,7 @@ export const RetentionMatrix = memo(function RetentionMatrix({
   comparisonLabel,
   loading = false,
   loadingShape,
+  embedded = false,
 }: RetentionMatrixProps) {
   const columns = comparisonViewModel?.columns ?? viewModel.columns;
   const hasComparison = Boolean(comparisonViewModel);
@@ -416,6 +422,312 @@ export const RetentionMatrix = memo(function RetentionMatrix({
       </span>
     </div>
   );
+
+  const body = (
+    <AutoTransition
+      transitionKey={loading ? "loading" : "ready"}
+      initial={false}
+      duration={0.18}
+      type="fade"
+      presenceMode="wait"
+    >
+      {loading ? (
+        <RetentionLoading shape={loadingShape} />
+      ) : (
+        <AnalyticsTooltipProvider>
+          <OverlayScrollbar className="pb-1">
+            <table
+              className={cn(
+                RETENTION_TABLE_COLUMNS,
+                "w-max min-w-full table-fixed border-separate border-spacing-0 text-left text-xs",
+              )}
+            >
+              <colgroup>
+                <col className={RETENTION_COHORT_COLUMN} />
+                <col className={RETENTION_SIZE_COLUMN} />
+                {columns.map((index) => (
+                  <col key={index} className={RETENTION_PERIOD_COLUMN} />
+                ))}
+              </colgroup>
+              <thead>
+                <tr>
+                  <th
+                    className={cn(
+                      RETENTION_COHORT_COLUMN,
+                      "sticky left-0 z-40 truncate border-b bg-card py-2 pr-2 pl-3 font-medium text-muted-foreground",
+                    )}
+                  >
+                    {labels.cohortDate}
+                  </th>
+                  <th
+                    className={cn(
+                      RETENTION_SIZE_COLUMN,
+                      // Truncate rather than spill into the first period
+                      // header when the column is narrow.
+                      "sticky left-[var(--retention-cohort-width)] z-40 truncate border-r border-b bg-card px-2 py-2 text-right font-medium text-muted-foreground",
+                    )}
+                    title={labels.cohortSize}
+                  >
+                    {labels.cohortSize}
+                  </th>
+                  {columns.map((index) => (
+                    <th
+                      key={index}
+                      className={cn(
+                        RETENTION_PERIOD_COLUMN,
+                        "border-b px-1 py-2 text-center font-medium text-muted-foreground",
+                      )}
+                    >
+                      <span className="inline-block w-16 truncate">
+                        {retentionPeriodLabel(labels, index)}
+                      </span>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {hasComparison && comparisonViewModel ? (
+                  <>
+                    <tr>
+                      <th
+                        className={cn(
+                          RETENTION_COHORT_COLUMN,
+                          "sticky left-0 z-30 truncate border-b bg-card py-2 pr-2 pl-3 font-medium text-muted-foreground",
+                        )}
+                      >
+                        {labels.overallRetention}
+                      </th>
+                      <td
+                        className={cn(
+                          RETENTION_SIZE_COLUMN,
+                          "sticky left-[var(--retention-cohort-width)] z-30 border-r border-b bg-card px-2 py-2 text-right font-mono whitespace-nowrap text-muted-foreground",
+                        )}
+                      >
+                        {renderPairValue(
+                          viewModel.summary.totalVisitors,
+                          comparisonViewModel.comparison.summary.totalVisitors,
+                        )}
+                      </td>
+                      {columns.map((index) => {
+                        const currentAverage = retentionAverageAt(
+                          viewModel,
+                          index,
+                        );
+                        const comparisonAverage = retentionAverageAt(
+                          comparisonViewModel.comparison,
+                          index,
+                        );
+                        return (
+                          <RetentionComparisonCell
+                            key={index}
+                            locale={locale}
+                            labels={labels}
+                            current={null}
+                            comparison={null}
+                            currentCell={{
+                              index,
+                              visitors: currentAverage.visitors,
+                              rate: currentAverage.rate ?? 0,
+                              available: currentAverage.rate !== null,
+                            }}
+                            comparisonCell={{
+                              index,
+                              visitors: comparisonAverage.visitors,
+                              rate: comparisonAverage.rate ?? 0,
+                              available: comparisonAverage.rate !== null,
+                            }}
+                            currentTooltipDetail={
+                              currentAverage.rate === null
+                                ? labels.unavailableCell
+                                : `${retentionPeriodLabel(labels, index)} · ${numberFormat(locale, currentAverage.visitors)} · ${percentFormat(locale, currentAverage.rate)}`
+                            }
+                            comparisonTooltipDetail={
+                              comparisonAverage.rate === null
+                                ? labels.unavailableCell
+                                : `${retentionPeriodLabel(labels, index)} · ${numberFormat(locale, comparisonAverage.visitors)} · ${percentFormat(locale, comparisonAverage.rate)}`
+                            }
+                            comparisonLabel={resolvedComparisonLabel}
+                            tooltipKey={`retention-overall:${index}:${currentAverage.rate ?? "unavailable"}:${comparisonAverage.rate ?? "unavailable"}`}
+                          />
+                        );
+                      })}
+                    </tr>
+                    {comparisonViewModel.rows.map((row) => (
+                      <tr key={row.key} className="group">
+                        <th
+                          className={cn(
+                            RETENTION_COHORT_COLUMN,
+                            "sticky left-0 z-30 border-b bg-card py-2 pr-2 pl-3 font-mono font-medium group-hover:bg-muted",
+                          )}
+                        >
+                          <div className="grid h-8 grid-rows-2 items-center overflow-hidden leading-4">
+                            <span className="truncate">
+                              {row.current?.label ?? "--"}
+                            </span>
+                            <span className="truncate text-muted-foreground">
+                              {row.comparison?.label ?? "--"}
+                            </span>
+                          </div>
+                        </th>
+                        <td
+                          className={cn(
+                            RETENTION_SIZE_COLUMN,
+                            "sticky left-[var(--retention-cohort-width)] z-30 border-r border-b bg-card px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap text-muted-foreground group-hover:bg-muted",
+                          )}
+                        >
+                          {renderPairValue(
+                            row.current?.size ?? null,
+                            row.comparison?.size ?? null,
+                          )}
+                        </td>
+                        {columns.map((index) => (
+                          <RetentionComparisonCell
+                            key={`${row.key}-${index}`}
+                            locale={locale}
+                            labels={labels}
+                            current={row.current}
+                            comparison={row.comparison}
+                            currentCell={retentionCellAt(row.current, index)}
+                            comparisonCell={retentionCellAt(
+                              row.comparison,
+                              index,
+                            )}
+                            comparisonLabel={resolvedComparisonLabel}
+                            tooltipKey={`retention-cell:${row.key}:${index}`}
+                          />
+                        ))}
+                      </tr>
+                    ))}
+                  </>
+                ) : (
+                  <>
+                    <tr>
+                      <th
+                        className={cn(
+                          RETENTION_COHORT_COLUMN,
+                          "sticky left-0 z-30 truncate border-b bg-card py-2 pr-2 pl-3 font-medium text-muted-foreground",
+                        )}
+                      >
+                        {labels.overallRetention}
+                      </th>
+                      <td
+                        className={cn(
+                          RETENTION_SIZE_COLUMN,
+                          "sticky left-[var(--retention-cohort-width)] z-30 border-r border-b bg-card px-2 py-2 text-right font-mono whitespace-nowrap text-muted-foreground",
+                        )}
+                      >
+                        {numberFormat(locale, viewModel.summary.totalVisitors)}
+                      </td>
+                      {viewModel.periodAverages.map((average) => {
+                        const tooltipItems =
+                          average.rate === null
+                            ? [
+                                {
+                                  label: retentionPeriodLabel(
+                                    labels,
+                                    average.index,
+                                  ),
+                                  value: labels.unavailableCell,
+                                },
+                              ]
+                            : [
+                                {
+                                  label: labels.overallRetention,
+                                  value: retentionPeriodLabel(
+                                    labels,
+                                    average.index,
+                                  ),
+                                },
+                                {
+                                  label: labels.visitorsDetail,
+                                  value: numberFormat(locale, average.visitors),
+                                },
+                                {
+                                  label: labels.rateDetail,
+                                  value: percentFormat(locale, average.rate),
+                                },
+                              ];
+                        const tooltip = tooltipItems
+                          .map((item) => `${item.label}: ${item.value}`)
+                          .join("\n");
+                        return (
+                          <td
+                            key={average.index}
+                            className={cn(
+                              RETENTION_PERIOD_COLUMN,
+                              "border-b border-r p-1 align-middle",
+                            )}
+                          >
+                            <DetailsTooltipTarget
+                              className="block"
+                              locale={locale}
+                              request={{
+                                key: `retention-overall:${average.index}:${average.rate ?? "unavailable"}`,
+                                items: tooltipItems,
+                              }}
+                            >
+                              <button
+                                type="button"
+                                className={cn(
+                                  "flex h-8 w-full items-center justify-center font-mono text-[11px] tabular-nums outline-none ring-0 transition-transform hover:scale-[1.035] focus-visible:ring-2 focus-visible:ring-ring/70",
+                                  average.rate === null &&
+                                    "text-muted-foreground",
+                                )}
+                                style={retentionCellStyle(
+                                  average.rate ?? 0,
+                                  average.rate !== null,
+                                )}
+                                aria-label={tooltip}
+                              >
+                                {average.rate === null
+                                  ? "--"
+                                  : percentFormat(locale, average.rate)}
+                              </button>
+                            </DetailsTooltipTarget>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                    {viewModel.cohorts.map((cohort) => (
+                      <tr key={cohort.bucket} className="group">
+                        <th
+                          className={cn(
+                            RETENTION_COHORT_COLUMN,
+                            "sticky left-0 z-30 truncate border-b bg-card py-2 pr-2 pl-3 font-mono font-medium group-hover:bg-muted",
+                          )}
+                        >
+                          {cohort.label}
+                        </th>
+                        <td
+                          className={cn(
+                            RETENTION_SIZE_COLUMN,
+                            "sticky left-[var(--retention-cohort-width)] z-30 border-r border-b bg-card px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap text-muted-foreground group-hover:bg-muted",
+                          )}
+                        >
+                          {numberFormat(locale, cohort.size)}
+                        </td>
+                        {cohort.cells.map((cell) => (
+                          <RetentionCell
+                            key={`${cohort.bucket}-${cell.index}`}
+                            locale={locale}
+                            labels={labels}
+                            cohort={cohort}
+                            cell={cell}
+                          />
+                        ))}
+                      </tr>
+                    ))}
+                  </>
+                )}
+              </tbody>
+            </table>
+          </OverlayScrollbar>
+        </AnalyticsTooltipProvider>
+      )}
+    </AutoTransition>
+  );
+  if (embedded)
+    return <div className="h-full min-h-0 overflow-y-auto">{body}</div>;
 
   return (
     <Card>
@@ -459,319 +771,7 @@ export const RetentionMatrix = memo(function RetentionMatrix({
           <span>{labels.legendHigh}</span>
         </div>
       </CardHeader>
-      <CardContent className="px-0">
-        <AutoTransition
-          transitionKey={loading ? "loading" : "ready"}
-          initial={false}
-          duration={0.18}
-          type="fade"
-          presenceMode="wait"
-        >
-          {loading ? (
-            <RetentionLoading shape={loadingShape} />
-          ) : (
-            <AnalyticsTooltipProvider>
-              <OverlayScrollbar className="pb-1">
-                <table
-                  className={cn(
-                    RETENTION_TABLE_COLUMNS,
-                    "w-max min-w-full table-fixed border-separate border-spacing-0 text-left text-xs",
-                  )}
-                >
-                  <colgroup>
-                    <col className={RETENTION_COHORT_COLUMN} />
-                    <col className={RETENTION_SIZE_COLUMN} />
-                    {columns.map((index) => (
-                      <col key={index} className={RETENTION_PERIOD_COLUMN} />
-                    ))}
-                  </colgroup>
-                  <thead>
-                    <tr>
-                      <th
-                        className={cn(
-                          RETENTION_COHORT_COLUMN,
-                          "sticky left-0 z-40 truncate border-b bg-card py-2 pr-2 pl-3 font-medium text-muted-foreground",
-                        )}
-                      >
-                        {labels.cohortDate}
-                      </th>
-                      <th
-                        className={cn(
-                          RETENTION_SIZE_COLUMN,
-                          "sticky left-[var(--retention-cohort-width)] z-40 border-r border-b bg-card px-2 py-2 text-right font-medium whitespace-nowrap text-muted-foreground",
-                        )}
-                      >
-                        {labels.cohortSize}
-                      </th>
-                      {columns.map((index) => (
-                        <th
-                          key={index}
-                          className={cn(
-                            RETENTION_PERIOD_COLUMN,
-                            "border-b px-1 py-2 text-center font-medium text-muted-foreground",
-                          )}
-                        >
-                          <span className="inline-block w-16 truncate">
-                            {retentionPeriodLabel(labels, index)}
-                          </span>
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {hasComparison && comparisonViewModel ? (
-                      <>
-                        <tr>
-                          <th
-                            className={cn(
-                              RETENTION_COHORT_COLUMN,
-                              "sticky left-0 z-30 truncate border-b bg-card py-2 pr-2 pl-3 font-medium text-muted-foreground",
-                            )}
-                          >
-                            {labels.overallRetention}
-                          </th>
-                          <td
-                            className={cn(
-                              RETENTION_SIZE_COLUMN,
-                              "sticky left-[var(--retention-cohort-width)] z-30 border-r border-b bg-card px-2 py-2 text-right font-mono whitespace-nowrap text-muted-foreground",
-                            )}
-                          >
-                            {renderPairValue(
-                              viewModel.summary.totalVisitors,
-                              comparisonViewModel.comparison.summary
-                                .totalVisitors,
-                            )}
-                          </td>
-                          {columns.map((index) => {
-                            const currentAverage = retentionAverageAt(
-                              viewModel,
-                              index,
-                            );
-                            const comparisonAverage = retentionAverageAt(
-                              comparisonViewModel.comparison,
-                              index,
-                            );
-                            return (
-                              <RetentionComparisonCell
-                                key={index}
-                                locale={locale}
-                                labels={labels}
-                                current={null}
-                                comparison={null}
-                                currentCell={{
-                                  index,
-                                  visitors: currentAverage.visitors,
-                                  rate: currentAverage.rate ?? 0,
-                                  available: currentAverage.rate !== null,
-                                }}
-                                comparisonCell={{
-                                  index,
-                                  visitors: comparisonAverage.visitors,
-                                  rate: comparisonAverage.rate ?? 0,
-                                  available: comparisonAverage.rate !== null,
-                                }}
-                                currentTooltipDetail={
-                                  currentAverage.rate === null
-                                    ? labels.unavailableCell
-                                    : `${retentionPeriodLabel(labels, index)} · ${numberFormat(locale, currentAverage.visitors)} · ${percentFormat(locale, currentAverage.rate)}`
-                                }
-                                comparisonTooltipDetail={
-                                  comparisonAverage.rate === null
-                                    ? labels.unavailableCell
-                                    : `${retentionPeriodLabel(labels, index)} · ${numberFormat(locale, comparisonAverage.visitors)} · ${percentFormat(locale, comparisonAverage.rate)}`
-                                }
-                                comparisonLabel={resolvedComparisonLabel}
-                                tooltipKey={`retention-overall:${index}:${currentAverage.rate ?? "unavailable"}:${comparisonAverage.rate ?? "unavailable"}`}
-                              />
-                            );
-                          })}
-                        </tr>
-                        {comparisonViewModel.rows.map((row) => (
-                          <tr key={row.key} className="group">
-                            <th
-                              className={cn(
-                                RETENTION_COHORT_COLUMN,
-                                "sticky left-0 z-30 border-b bg-card py-2 pr-2 pl-3 font-mono font-medium group-hover:bg-muted",
-                              )}
-                            >
-                              <div className="grid h-8 grid-rows-2 items-center overflow-hidden leading-4">
-                                <span className="truncate">
-                                  {row.current?.label ?? "--"}
-                                </span>
-                                <span className="truncate text-muted-foreground">
-                                  {row.comparison?.label ?? "--"}
-                                </span>
-                              </div>
-                            </th>
-                            <td
-                              className={cn(
-                                RETENTION_SIZE_COLUMN,
-                                "sticky left-[var(--retention-cohort-width)] z-30 border-r border-b bg-card px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap text-muted-foreground group-hover:bg-muted",
-                              )}
-                            >
-                              {renderPairValue(
-                                row.current?.size ?? null,
-                                row.comparison?.size ?? null,
-                              )}
-                            </td>
-                            {columns.map((index) => (
-                              <RetentionComparisonCell
-                                key={`${row.key}-${index}`}
-                                locale={locale}
-                                labels={labels}
-                                current={row.current}
-                                comparison={row.comparison}
-                                currentCell={retentionCellAt(
-                                  row.current,
-                                  index,
-                                )}
-                                comparisonCell={retentionCellAt(
-                                  row.comparison,
-                                  index,
-                                )}
-                                comparisonLabel={resolvedComparisonLabel}
-                                tooltipKey={`retention-cell:${row.key}:${index}`}
-                              />
-                            ))}
-                          </tr>
-                        ))}
-                      </>
-                    ) : (
-                      <>
-                        <tr>
-                          <th
-                            className={cn(
-                              RETENTION_COHORT_COLUMN,
-                              "sticky left-0 z-30 truncate border-b bg-card py-2 pr-2 pl-3 font-medium text-muted-foreground",
-                            )}
-                          >
-                            {labels.overallRetention}
-                          </th>
-                          <td
-                            className={cn(
-                              RETENTION_SIZE_COLUMN,
-                              "sticky left-[var(--retention-cohort-width)] z-30 border-r border-b bg-card px-2 py-2 text-right font-mono whitespace-nowrap text-muted-foreground",
-                            )}
-                          >
-                            {numberFormat(
-                              locale,
-                              viewModel.summary.totalVisitors,
-                            )}
-                          </td>
-                          {viewModel.periodAverages.map((average) => {
-                            const tooltipItems =
-                              average.rate === null
-                                ? [
-                                    {
-                                      label: retentionPeriodLabel(
-                                        labels,
-                                        average.index,
-                                      ),
-                                      value: labels.unavailableCell,
-                                    },
-                                  ]
-                                : [
-                                    {
-                                      label: labels.overallRetention,
-                                      value: retentionPeriodLabel(
-                                        labels,
-                                        average.index,
-                                      ),
-                                    },
-                                    {
-                                      label: labels.visitorsDetail,
-                                      value: numberFormat(
-                                        locale,
-                                        average.visitors,
-                                      ),
-                                    },
-                                    {
-                                      label: labels.rateDetail,
-                                      value: percentFormat(
-                                        locale,
-                                        average.rate,
-                                      ),
-                                    },
-                                  ];
-                            const tooltip = tooltipItems
-                              .map((item) => `${item.label}: ${item.value}`)
-                              .join("\n");
-                            return (
-                              <td
-                                key={average.index}
-                                className={cn(
-                                  RETENTION_PERIOD_COLUMN,
-                                  "border-b border-r p-1 align-middle",
-                                )}
-                              >
-                                <DetailsTooltipTarget
-                                  className="block"
-                                  locale={locale}
-                                  request={{
-                                    key: `retention-overall:${average.index}:${average.rate ?? "unavailable"}`,
-                                    items: tooltipItems,
-                                  }}
-                                >
-                                  <button
-                                    type="button"
-                                    className={cn(
-                                      "flex h-8 w-full items-center justify-center font-mono text-[11px] tabular-nums outline-none ring-0 transition-transform hover:scale-[1.035] focus-visible:ring-2 focus-visible:ring-ring/70",
-                                      average.rate === null &&
-                                        "text-muted-foreground",
-                                    )}
-                                    style={retentionCellStyle(
-                                      average.rate ?? 0,
-                                      average.rate !== null,
-                                    )}
-                                    aria-label={tooltip}
-                                  >
-                                    {average.rate === null
-                                      ? "--"
-                                      : percentFormat(locale, average.rate)}
-                                  </button>
-                                </DetailsTooltipTarget>
-                              </td>
-                            );
-                          })}
-                        </tr>
-                        {viewModel.cohorts.map((cohort) => (
-                          <tr key={cohort.bucket} className="group">
-                            <th
-                              className={cn(
-                                RETENTION_COHORT_COLUMN,
-                                "sticky left-0 z-30 truncate border-b bg-card py-2 pr-2 pl-3 font-mono font-medium group-hover:bg-muted",
-                              )}
-                            >
-                              {cohort.label}
-                            </th>
-                            <td
-                              className={cn(
-                                RETENTION_SIZE_COLUMN,
-                                "sticky left-[var(--retention-cohort-width)] z-30 border-r border-b bg-card px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap text-muted-foreground group-hover:bg-muted",
-                              )}
-                            >
-                              {numberFormat(locale, cohort.size)}
-                            </td>
-                            {cohort.cells.map((cell) => (
-                              <RetentionCell
-                                key={`${cohort.bucket}-${cell.index}`}
-                                locale={locale}
-                                labels={labels}
-                                cohort={cohort}
-                                cell={cell}
-                              />
-                            ))}
-                          </tr>
-                        ))}
-                      </>
-                    )}
-                  </tbody>
-                </table>
-              </OverlayScrollbar>
-            </AnalyticsTooltipProvider>
-          )}
-        </AutoTransition>
-      </CardContent>
+      <CardContent className="px-0">{body}</CardContent>
     </Card>
   );
 });
