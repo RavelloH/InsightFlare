@@ -116,7 +116,7 @@ export interface InListExpression<
 }
 
 export type SqlFunctionName =
-  "lower" | "upper" | "trim" | "length" | "abs" | "round";
+  "lower" | "upper" | "trim" | "length" | "abs" | "round" | "json_patch";
 
 export interface FunctionExpression<
   T = unknown,
@@ -777,7 +777,7 @@ export function callFunction<
   ExpressionResultType<"numeric", NullableOf<E>>
 >;
 export function callFunction(
-  name: SqlFunctionName,
+  name: Exclude<SqlFunctionName, "json_patch">,
   expression: SqlExpression,
 ): FunctionExpression {
   let affinity: ExpressionAffinity;
@@ -803,6 +803,19 @@ export function callFunction(
       affinity,
       nullable: expression.resultType.nullable,
     },
+  };
+}
+
+/** Atomic RFC 7396 merge patch of two non-null JSON text values. */
+export function jsonPatch(
+  document: SqlExpression<string, ExpressionResultType<"text", false>>,
+  patch: SqlExpression<string, ExpressionResultType<"text", false>>,
+): FunctionExpression<string, ExpressionResultType<"text", false>> {
+  return {
+    kind: "function",
+    name: "json_patch",
+    arguments: [document, patch],
+    resultType: { affinity: "text", nullable: false },
   };
 }
 

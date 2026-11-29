@@ -479,7 +479,8 @@ CREATE TABLE users (
   system_role TEXT NOT NULL DEFAULT 'user',
   timezone TEXT NOT NULL DEFAULT '',
   notification_preferences_json TEXT NOT NULL DEFAULT '{}',
-  preferred_locale TEXT NOT NULL DEFAULT ''
+  preferred_locale TEXT NOT NULL DEFAULT '',
+  preferences_json TEXT NOT NULL DEFAULT '{}'
 );
 
 CREATE INDEX idx_users_system_role ON users(system_role);
@@ -619,6 +620,30 @@ INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at
 
 INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error") VALUES ('visit_hourly_rollup', 1, 0, NULL, NULL, NULL, NULL);
 
+CREATE TRIGGER trg_users_preferences_legacy_insert
+AFTER INSERT ON users
+WHEN (NEW.timezone <> '' OR NEW.preferred_locale <> '')
+  AND (json_extract(NEW.preferences_json, '$.timeZone') IS NOT NEW.timezone
+    OR json_extract(NEW.preferences_json, '$.preferredLocale') IS NOT NEW.preferred_locale)
+BEGIN
+  UPDATE users
+  SET preferences_json = json_set(NEW.preferences_json,
+    '$.timeZone', NEW.timezone, '$.preferredLocale', NEW.preferred_locale)
+  WHERE id = NEW.id;
+END;
+
+CREATE TRIGGER trg_users_preferences_legacy_update
+AFTER UPDATE OF timezone, preferred_locale ON users
+WHEN (NEW.timezone IS NOT OLD.timezone OR NEW.preferred_locale IS NOT OLD.preferred_locale)
+  AND (json_extract(NEW.preferences_json, '$.timeZone') IS NOT NEW.timezone
+    OR json_extract(NEW.preferences_json, '$.preferredLocale') IS NOT NEW.preferred_locale)
+BEGIN
+  UPDATE users
+  SET preferences_json = json_set(NEW.preferences_json,
+    '$.timeZone', NEW.timezone, '$.preferredLocale', NEW.preferred_locale)
+  WHERE id = NEW.id;
+END;
+
 CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL);
 
 INSERT INTO d1_migrations (name) VALUES
@@ -666,4 +691,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0043_add_saved_filter_scope_preference.sql'),
   ('0044_migrate_legacy_bot_analytics_config.sql'),
   ('0045_team_owner_lookup_index.sql'),
-  ('0046_create_dashboards.sql');
+  ('0046_create_dashboards.sql'),
+  ('0047_user_account_preferences.sql');

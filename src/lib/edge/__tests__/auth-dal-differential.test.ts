@@ -33,7 +33,7 @@ vi.mock("@noble/hashes/argon2.js", () => ({
 const FIXED_TIME = 1_800_000_000;
 const databases = new Set<DatabaseSync>();
 const userColumns =
-  "id,username,email,name,password_hash,system_role,timezone,preferred_locale,created_at,updated_at";
+  "id,username,email,name,password_hash,system_role,timezone,preferred_locale,preferences_json,created_at,updated_at";
 
 function createFixture(
   options: { seedUsers?: boolean; seedGroups?: boolean } = {},

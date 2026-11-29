@@ -333,12 +333,9 @@ describe("admin handler low branches", () => {
     expect(verifyPasswordMock).not.toHaveBeenCalled();
     expect(hashPasswordMock).not.toHaveBeenCalled();
     expect(updateStatement.bind).toHaveBeenCalledWith(
-      "actor",
-      "actor@example.test",
       "Updated Actor",
-      "hash",
       "UTC",
-      "",
+      JSON.stringify({ timeZone: "UTC" }),
       "actor-1",
     );
   });

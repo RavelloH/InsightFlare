@@ -38,7 +38,7 @@ vi.mock("@noble/hashes/argon2.js", () => ({
 const FIXED_TIME = 1_800_000_000;
 const databases = new Set<DatabaseSync>();
 const userColumns =
-  "id,username,email,name,password_hash,system_role,timezone,preferred_locale,created_at,updated_at";
+  "id,username,email,name,password_hash,system_role,timezone,preferred_locale,preferences_json,created_at,updated_at";
 const ADMIN_ID = "00000000-0000-4000-8000-000000000001";
 const TARGET_ID = "00000000-0000-4000-8000-000000000002";
 
@@ -155,7 +155,7 @@ function sqlRows(
 function publicState(database: DatabaseSync) {
   return sqlRows(
     database,
-    "SELECT id,username,email,name,system_role,timezone,preferred_locale,created_at,updated_at FROM users ORDER BY id",
+    "SELECT id,username,email,name,system_role,timezone,preferred_locale,preferences_json,created_at,updated_at FROM users ORDER BY id",
   );
 }
 
@@ -421,6 +421,48 @@ describe("admin users Typed DAL differential checks", () => {
     });
     expect(typed.trace.preparedSql).toHaveLength(6);
     expect(publicState(typed.database)).toEqual(publicState(legacy.database));
+  });
+
+  it("patches independent account preferences without overwriting other fields", async () => {
+    const fixture = createFixture();
+    const patch = (body: Record<string, unknown>) =>
+      handleProfileAdmin(
+        new Request("https://edge.test/api/private/admin/profile", {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        fixture.env,
+      );
+
+    const zone = await patch({ preferences: { timeZone: "Asia/Tokyo" } });
+    expect(zone.status).toBe(200);
+    expect(await zone.json()).toMatchObject({
+      data: { timeZone: "Asia/Tokyo", preferences: { timeZone: "Asia/Tokyo" } },
+    });
+    const language = await patch({ preferences: { preferredLocale: "ja" } });
+    expect(language.status).toBe(200);
+    expect(await language.json()).toMatchObject({
+      data: {
+        timeZone: "Asia/Tokyo",
+        preferredLocale: "ja",
+        preferences: { timeZone: "Asia/Tokyo", preferredLocale: "ja" },
+      },
+    });
+    const invalid = await patch({ preferences: { timeZone: "Mars/Base" } });
+    expect(invalid.status).toBe(400);
+    const auto = await patch({ preferences: { timeZone: "" } });
+    expect(auto.status).toBe(200);
+    expect(await auto.json()).toMatchObject({
+      data: { preferences: { timeZone: "", preferredLocale: "ja" } },
+    });
+    const stored = legacyUser(fixture.database, ADMIN_ID);
+    expect(stored?.timezone).toBe("");
+    expect(stored?.preferred_locale).toBe("ja");
+    expect(JSON.parse(stored?.preferences_json ?? "{}")).toMatchObject({
+      timeZone: "",
+      preferredLocale: "ja",
+    });
   });
 
   it("matches profile identity and timezone update behavior", async () => {

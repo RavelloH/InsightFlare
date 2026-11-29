@@ -45,6 +45,7 @@ export {
   inSubquery,
   isNotNull,
   isNull,
+  jsonPatch,
   lt,
   lte,
   max,

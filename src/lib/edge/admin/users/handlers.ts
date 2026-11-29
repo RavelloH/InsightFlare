@@ -1,4 +1,4 @@
-import { normalizeTimeZone } from "@/lib/analytics/time-zone";
+import { parseAccountPreferencesPatch } from "@/lib/account-preferences";
 import {
   aggregate,
   and,
@@ -12,6 +12,7 @@ import {
   eq,
   filter,
   insert,
+  jsonPatch,
   limit,
   neq,
   param,
@@ -52,7 +53,6 @@ import {
 } from "@/lib/edge/admin/response";
 import type { Env } from "@/lib/edge/types";
 import { clampString } from "@/lib/edge/utils";
-import { isValidLocale } from "@/lib/i18n/config";
 
 function database(env: Env) {
   return createD1DatabaseClient(env.DB);
@@ -397,28 +397,29 @@ export async function handleProfileAdmin(
     const name = clampString(String(body.name ?? a.user.name ?? ""), 120);
     const currentPassword = String(body.currentPassword || "");
     const password = String(body.password || "");
-    const rawTimeZone = String(
-      body.timeZone ?? body.timezone ?? a.user.timezone ?? "",
-    ).trim();
-    const timeZone = rawTimeZone ? normalizeTimeZone(rawTimeZone) : "";
-    const rawPreferredLocale = Object.prototype.hasOwnProperty.call(
-      body,
-      "preferredLocale",
-    )
-      ? String(body.preferredLocale ?? "").trim()
-      : a.user.preferred_locale || "";
-    const preferredLocale =
-      rawPreferredLocale === "" || isValidLocale(rawPreferredLocale)
-        ? rawPreferredLocale
-        : null;
+    // Keep legacy profile payloads valid while new clients send a typed patch.
+    const legacyPreferences = {
+      ...(body.timeZone != null || body.timezone != null
+        ? { timeZone: String(body.timeZone ?? body.timezone) }
+        : {}),
+      ...(Object.prototype.hasOwnProperty.call(body, "preferredLocale")
+        ? { preferredLocale: String(body.preferredLocale ?? "") }
+        : {}),
+    };
+    const legacyResult = parseAccountPreferencesPatch(legacyPreferences);
+    if (!legacyResult.ok) return bad(legacyResult.error, undefined, req);
+    const result = parseAccountPreferencesPatch(
+      Object.prototype.hasOwnProperty.call(body, "preferences")
+        ? body.preferences
+        : {},
+    );
+    if (!result.ok) return bad(result.error, undefined, req);
+    const preferences = { ...legacyResult.patch, ...result.patch };
+    const hasPreferences = Object.keys(preferences).length > 0;
     if (username.length < 3 || !/^[a-z0-9._@-]+$/.test(username))
       return bad("Invalid username", undefined, req);
     if (email.length < 3 || !email.includes("@"))
       return bad("A valid email is required", undefined, req);
-    if (rawTimeZone && !timeZone)
-      return bad("Invalid timezone", undefined, req);
-    if (preferredLocale === null)
-      return bad("Invalid preferred locale", undefined, req);
     if (password.length > 0) {
       if (password.length < 8)
         return bad("Password must be at least 8 characters", undefined, req);
@@ -435,12 +436,24 @@ export async function handleProfileAdmin(
       compileD1Mutation(
         update(schema.users, (columns) => ({
           set: {
-            username,
-            email,
-            name,
-            password_hash: pass,
-            timezone: timeZone,
-            preferred_locale: preferredLocale,
+            ...(body.username != null ? { username } : {}),
+            ...(body.email != null ? { email } : {}),
+            ...(body.name != null ? { name } : {}),
+            ...(password.length > 0 ? { password_hash: pass } : {}),
+            ...(preferences.timeZone !== undefined
+              ? { timezone: preferences.timeZone }
+              : {}),
+            ...(preferences.preferredLocale !== undefined
+              ? { preferred_locale: preferences.preferredLocale }
+              : {}),
+            ...(hasPreferences
+              ? {
+                  preferences_json: jsonPatch(
+                    columns.preferences_json,
+                    param(JSON.stringify(preferences)),
+                  ),
+                }
+              : {}),
             updated_at: unixepoch(),
           },
           where: eq(columns.id, param(a.user.id)),

@@ -1758,7 +1758,7 @@ describe("private admin edge handler", () => {
         "New Name",
         expect.stringMatching(/^argon2id\$/),
         "Asia/Shanghai",
-        "",
+        JSON.stringify({ timeZone: "Asia/Shanghai" }),
         "user-1",
       );
     });
@@ -1804,12 +1804,8 @@ describe("private admin edge handler", () => {
           data: { preferredLocale: expectedLocale },
         });
         expect(update.bind).toHaveBeenCalledWith(
-          "admin",
-          "admin@example.test",
-          "Admin User",
-          actor.password_hash,
-          "UTC",
           savedLocale,
+          JSON.stringify({ preferredLocale: savedLocale }),
           "user-1",
         );
       }
