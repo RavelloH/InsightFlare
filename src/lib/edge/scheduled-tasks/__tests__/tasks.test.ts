@@ -294,16 +294,29 @@ describe("scheduled task runner and admin API", () => {
     }
   });
 
-  it("counts skipped runs independently in run groups", async () => {
+  it.each([
+    {
+      name: "within the same bucket",
+      now: Date.UTC(2026, 5, 15, 4, 2),
+      split: false,
+    },
+    {
+      name: "across a ten-minute boundary",
+      now: Date.UTC(2026, 5, 15, 4, 10, 59, 500),
+      split: true,
+    },
+  ])("counts skipped runs independently $name", async ({ now, split }) => {
+    vi.useFakeTimers();
     const { env, d1 } = createEnv();
-    const now = Date.now();
-    const scheduledAt = now - 60_000;
-    const expiresAt = Math.floor((now + 30 * 24 * 60 * 60 * 1000) / 1000);
+    try {
+      vi.setSystemTime(now);
+      const scheduledAt = now - 60_000;
+      const expiresAt = Math.floor((now + 30 * 24 * 60 * 60 * 1000) / 1000);
 
-    for (const [index, status] of ["success", "skipped"].entries()) {
-      d1.db
-        .prepare(
-          `
+      for (const [index, status] of ["success", "skipped"].entries()) {
+        d1.db
+          .prepare(
+            `
             INSERT INTO scheduled_task_runs (
               id,
               invocation_id,
@@ -321,42 +334,64 @@ describe("scheduled task runner and admin API", () => {
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `,
-        )
-        .run(
-          `run-${index}`,
-          `invocation-${index}`,
-          index === 0 ? "notification_tick" : "visit_hourly_rollup",
-          index === 0 ? "Notification dispatch" : "Hourly visit aggregation",
-          "cron",
-          status,
-          scheduledAt,
-          scheduledAt + index * 1_000,
-          scheduledAt + index * 1_000 + 250,
-          250,
-          "{}",
-          Math.floor(now / 1000),
-          expiresAt,
-        );
+          )
+          .run(
+            `run-${index}`,
+            `invocation-${index}`,
+            index === 0 ? "notification_tick" : "visit_hourly_rollup",
+            index === 0 ? "Notification dispatch" : "Hourly visit aggregation",
+            "cron",
+            status,
+            scheduledAt,
+            scheduledAt + index * 1_000,
+            scheduledAt + index * 1_000 + 250,
+            250,
+            "{}",
+            Math.floor(now / 1000),
+            expiresAt,
+          );
+      }
+
+      const response = await handleScheduledTasksAdmin(
+        new Request("https://edge.test/api/private/admin/scheduled-tasks"),
+        env,
+        new URL("https://edge.test/api/private/admin/scheduled-tasks"),
+        async () => ({ isAdmin: true }),
+      );
+      const payload = (await response.json()) as ScheduledTasksData;
+
+      expect(response.status).toBe(200);
+      if (split) {
+        expect(payload.runs.items).toHaveLength(2);
+        expect(payload.runs.items[0]).toMatchObject({
+          status: "skipped",
+          taskCount: 1,
+          successCount: 0,
+          skippedCount: 1,
+        });
+        expect(payload.runs.items[1]).toMatchObject({
+          status: "success",
+          taskCount: 1,
+          successCount: 1,
+          skippedCount: 0,
+        });
+        expect(payload.health.totalRuns24h).toBe(2);
+        expect(payload.health.successRate24h).toBe(0.5);
+      } else {
+        expect(payload.runs.items).toHaveLength(1);
+        expect(payload.runs.items[0]).toMatchObject({
+          status: "success",
+          taskCount: 2,
+          successCount: 1,
+          skippedCount: 1,
+        });
+        expect(payload.health.totalRuns24h).toBe(1);
+        expect(payload.health.successRate24h).toBe(1);
+      }
+    } finally {
+      vi.useRealTimers();
+      d1.close();
     }
-
-    const response = await handleScheduledTasksAdmin(
-      new Request("https://edge.test/api/private/admin/scheduled-tasks"),
-      env,
-      new URL("https://edge.test/api/private/admin/scheduled-tasks"),
-      async () => ({ isAdmin: true }),
-    );
-    const payload = (await response.json()) as ScheduledTasksData;
-
-    expect(response.status).toBe(200);
-    expect(payload.runs.items[0]).toMatchObject({
-      status: "success",
-      taskCount: 2,
-      successCount: 1,
-      skippedCount: 1,
-    });
-    expect(payload.health.totalRuns24h).toBe(1);
-    expect(payload.health.successRate24h).toBe(1);
-    d1.close();
   });
 
   it("marks failed runs when the handler throws", async () => {
