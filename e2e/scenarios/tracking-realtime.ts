@@ -1513,54 +1513,68 @@ export function registerRealtimeRevocationScenario(context: E2eContext) {
           "p2-revoke-member",
           "isolated-member-password",
         );
-        const observe = async (target: typeof page) =>
-          target.evaluate(async (siteId) => {
-            const endpoint = new URL(
-              "/api/private/realtime/ws",
-              location.origin,
-            );
-            endpoint.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-            endpoint.searchParams.set("siteId", siteId);
-            endpoint.searchParams.set("snapshot", "compact-v1");
-            const socket = new WebSocket(endpoint);
-            const probe = {
-              socket,
-              events: 0,
-              closeCode: null as number | null,
-              revoked: false,
-            };
-            Object.defineProperty(window, "__e2eRevocationProbe", {
-              value: probe,
-              configurable: true,
-            });
-            await new Promise<void>((resolve, reject) => {
-              const timer = setTimeout(
-                () => reject(Error("Missing realtime snapshot")),
-                10000,
+        const observe = async (
+          target: typeof page,
+          probeKey = "__e2eRevocationProbe",
+          acknowledge = true,
+        ) =>
+          target.evaluate(
+            async ({ siteId, probeKey, acknowledge }) => {
+              const endpoint = new URL(
+                "/api/private/realtime/ws",
+                location.origin,
               );
-              socket.addEventListener("message", (event) => {
-                const message = JSON.parse(String(event.data)) as {
-                  type: string;
-                };
-                if (message.type === "snapshot") {
+              endpoint.protocol =
+                location.protocol === "https:" ? "wss:" : "ws:";
+              endpoint.searchParams.set("siteId", siteId);
+              endpoint.searchParams.set("snapshot", "compact-v1");
+              const socket = new WebSocket(endpoint);
+              const probe = {
+                socket,
+                events: 0,
+                closeCode: null as number | null,
+                revoked: false,
+              };
+              Object.defineProperty(window, probeKey, {
+                value: probe,
+                configurable: true,
+              });
+              await new Promise<void>((resolve, reject) => {
+                const timer = setTimeout(
+                  () => reject(Error("Missing realtime snapshot")),
+                  10000,
+                );
+                socket.addEventListener("message", (event) => {
+                  const message = JSON.parse(String(event.data)) as {
+                    type: string;
+                  };
+                  if (message.type === "snapshot") {
+                    clearTimeout(timer);
+                    resolve();
+                  }
+                  if (message.type === "event") probe.events++;
+                  if (message.type === "authorization-revoked") {
+                    probe.revoked = true;
+                    // Mirror the product client on one connection; the other
+                    // deliberately ignores close acknowledgement.
+                    if (acknowledge)
+                      socket.close(4003, "Authorization changed");
+                  }
+                });
+                socket.addEventListener("close", (event) => {
+                  probe.closeCode = event.code;
                   clearTimeout(timer);
-                  resolve();
-                }
-                if (message.type === "event") probe.events++;
-                if (message.type === "authorization-revoked") {
-                  probe.revoked = true;
-                  socket.close(4003, "Authorization changed");
-                }
+                  reject(Error("Socket closed before snapshot"));
+                });
               });
-              socket.addEventListener("close", (event) => {
-                probe.closeCode = event.code;
-                clearTimeout(timer);
-                reject(Error("Socket closed before snapshot"));
-              });
-            });
-          }, id);
-        const readProbe = async (target: typeof page) =>
-          target.evaluate(() => {
+            },
+            { siteId: id, probeKey, acknowledge },
+          );
+        const readProbe = async (
+          target: typeof page,
+          probeKey = "__e2eRevocationProbe",
+        ) =>
+          target.evaluate((probeKey) => {
             const probe = (
               window as Window & {
                 __e2eRevocationProbe?: {
@@ -1570,7 +1584,7 @@ export function registerRealtimeRevocationScenario(context: E2eContext) {
                   closeCode: number | null;
                 };
               }
-            ).__e2eRevocationProbe;
+            )[probeKey as "__e2eRevocationProbe"];
             if (!probe) throw new Error("Missing revocation probe");
             return {
               state: probe.socket.readyState,
@@ -1578,10 +1592,21 @@ export function registerRealtimeRevocationScenario(context: E2eContext) {
               revoked: probe.revoked,
               closeCode: probe.closeCode,
             };
-          });
+          }, probeKey);
         await observe(page);
         await observe(memberPage);
+        const passiveProbe = "__e2eRevocationPassiveProbe";
+        await observe(memberPage, passiveProbe, false);
+        expect((await readProbe(memberPage, passiveProbe)).state).toBe(1);
         expect((await readProbe(memberPage)).state).toBe(1);
+        const now = Date.now();
+        const reportPath = siteQueryPathForWindow(
+          id,
+          "overview",
+          now - 3600000,
+          now,
+        );
+        expect((await memberPage.request.get(reportPath)).status()).toBe(200);
         expect(
           (
             await apiRequest(page, "PATCH", "/api/private/admin/members", {
@@ -1595,14 +1620,24 @@ export function registerRealtimeRevocationScenario(context: E2eContext) {
           .poll(async () => (await readProbe(memberPage)).closeCode)
           .toBe(4003);
         expect((await readProbe(memberPage)).revoked).toBe(true);
+        await expect
+          .poll(async () => (await readProbe(memberPage, passiveProbe)).revoked)
+          .toBe(true);
+        const denied = await memberPage.request.get(reportPath);
+        expect([403, 404]).toContain(denied.status());
+        expect((await page.request.get(reportPath)).status()).toBe(200);
         const ownerBefore = await readProbe(page);
         const memberBefore = await readProbe(memberPage);
+        const passiveBefore = await readProbe(memberPage, passiveProbe);
         expect(ownerBefore.state).toBe(1);
         await collect("/after-revocation");
         await expect
           .poll(async () => (await readProbe(page)).events)
           .toBeGreaterThan(ownerBefore.events);
         expect((await readProbe(memberPage)).events).toBe(memberBefore.events);
+        expect((await readProbe(memberPage, passiveProbe)).events).toBe(
+          passiveBefore.events,
+        );
         const reconnect = await memberPage.evaluate(async (siteId) => {
           const url = new URL("/api/private/realtime/ws", location.origin);
           url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
@@ -1626,7 +1661,8 @@ export function registerRealtimeRevocationScenario(context: E2eContext) {
         }, id);
         expect(reconnect).toBe(false);
         console.log(
-          "P2 member revocation closed the live socket; owner retained live traffic; member reconnect denied",
+          "P2 member revocation: acknowledged close=4003; passive member received no subsequent traffic; private report and reconnect denied; owner retained access. Passive transport state=" +
+            JSON.stringify(await readProbe(memberPage, passiveProbe)),
         );
       } finally {
         await memberContext.close();

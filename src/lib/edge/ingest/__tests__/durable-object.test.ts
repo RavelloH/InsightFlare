@@ -919,6 +919,8 @@ describe("IngestDurableObject", () => {
       failed = attach("member-1"),
       other = attach("member-2");
     failed.failClose = true;
+    const targetClose = vi.spyOn(target, "close");
+    const failedClose = vi.spyOn(failed, "close");
     expect(readWebSocketLease(failed as unknown as WebSocket)).toBe(
       NOW + 60000,
     );
@@ -930,6 +932,8 @@ describe("IngestDurableObject", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: false, revoked: 1, failed: 1 });
     expect(target.closed).toBe(true);
+    expect(targetClose).toHaveBeenCalledWith(4003, "Authorization changed");
+    expect(failedClose).toHaveBeenCalledWith(4003, "Authorization changed");
     expect(other.closed).toBe(false);
     expect(failed.deserializeAttachment()).toMatchObject({ leaseUntilMs: 0 });
     expect(readWebSocketLease(failed as unknown as WebSocket)).toBe(0);
