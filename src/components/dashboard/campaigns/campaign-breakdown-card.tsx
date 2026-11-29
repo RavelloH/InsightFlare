@@ -109,42 +109,34 @@ export const CampaignBreakdownCard = memo(function CampaignBreakdownCard({
       messages.campaigns.tabTerm,
     ],
   );
-  const comparisonColumnsByGroup = useMemo(
-    () =>
-      Object.fromEntries(
-        (
-          Object.keys(comparisonMetricByGroup) as CampaignBreakdownGroupKey[]
-        ).map((group) => {
-          const metric = comparisonMetricByGroup[group];
-          return [
-            group,
-            createComparisonTableColumns<CampaignBreakdownRow, CampaignTab>({
-              metric,
-              comparisonLabel,
-              locale,
-              messages,
-              getCurrent: (row) => row[metric] ?? 0,
-              getReference: (row) => row.reference?.[metric],
-              getChange: (row) => row.change?.[metric],
-            }),
-          ];
-        }),
-      ) as Record<
-        CampaignBreakdownGroupKey,
-        readonly TabbedDataTableColumn<
-          CampaignBreakdownRow,
-          CampaignSortKey,
-          CampaignTab
-        >[]
-      >,
-    [
-      comparisonLabel,
-      comparisonMetricByGroup.acquisition,
-      comparisonMetricByGroup.signals,
-      locale,
-      messages,
-    ],
-  );
+  const { acquisition, signals } = comparisonMetricByGroup;
+  const comparisonColumnsByGroup = useMemo(() => {
+    const metrics = { acquisition, signals };
+    return Object.fromEntries(
+      (Object.keys(metrics) as CampaignBreakdownGroupKey[]).map((group) => {
+        const metric = metrics[group];
+        return [
+          group,
+          createComparisonTableColumns<CampaignBreakdownRow, CampaignTab>({
+            metric,
+            comparisonLabel,
+            locale,
+            messages,
+            getCurrent: (row) => row[metric] ?? 0,
+            getReference: (row) => row.reference?.[metric],
+            getChange: (row) => row.change?.[metric],
+          }),
+        ];
+      }),
+    ) as Record<
+      CampaignBreakdownGroupKey,
+      readonly TabbedDataTableColumn<
+        CampaignBreakdownRow,
+        CampaignSortKey,
+        CampaignTab
+      >[]
+    >;
+  }, [comparisonLabel, acquisition, signals, locale, messages]);
   const currentColumns = useMemo<
     readonly TabbedDataTableColumn<
       CampaignBreakdownRow,

@@ -116,10 +116,6 @@ export const EventFieldsCard = memo(function EventFieldsCard({
   const [payloadFilterDialogOpen, setPayloadFilterDialogOpen] = useState(false);
   const [payloadFilterDraft, setPayloadFilterDraft] = useState("");
   const [payloadFilterError, setPayloadFilterError] = useState("");
-  const payloadFiltersKey = useMemo(
-    () => JSON.stringify(payloadFilters),
-    [payloadFilters],
-  );
   const activePayloadFilterCount = payloadFilters.length;
   const effectiveFilters = useMemo<FilterDocument>(() => {
     if (payloadFilters.length === 0) return filters;
@@ -133,7 +129,7 @@ export const EventFieldsCard = memo(function EventFieldsCard({
         ),
       filters,
     );
-  }, [filters, payloadFilters, payloadFiltersKey]);
+  }, [filters, payloadFilters]);
   const effectiveFiltersKey = useMemo(
     () => filterQueryKey(effectiveFilters),
     [effectiveFilters],
