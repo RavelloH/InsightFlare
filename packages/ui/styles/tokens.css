@@ -615,3 +615,21 @@
   --data-category-8: #8cbbd5;
   --data-category-9: #d999bd;
 }
+
+/* Standard light-mode metric changes can be brighter than status prose.
+   Enhanced contrast and color vision continue to inherit their semantic roles. */
+:root:not(.dark):not(
+    [data-color-vision="accessible"]
+  )[data-contrast="standard"] {
+  --metric-positive: #00805a;
+  --metric-negative: #d42b34;
+}
+
+@media not (prefers-contrast: more) {
+  :root:not(.dark):not([data-color-vision="accessible"]):not(
+      [data-contrast="high"]
+    ) {
+    --metric-positive: #00805a;
+    --metric-negative: #d42b34;
+  }
+}
