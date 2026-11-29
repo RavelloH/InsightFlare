@@ -62,7 +62,8 @@ table[data-skeleton-paused] tr[data-skeleton-motion] .skeleton-loading {
 
 @media (prefers-reduced-motion: no-preference) {
   [data-analytics-row-enter] > td {
-    animation: analytics-data-row-fade-in 480ms ease-out both;
+    /* Apply the initial fade during the stagger delay, but release the effect after it finishes. */
+    animation: analytics-data-row-fade-in 480ms ease-out backwards;
     animation-delay: var(--analytics-data-row-delay, 0ms);
   }
 }
