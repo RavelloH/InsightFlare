@@ -660,7 +660,7 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
     page,
     browser,
   }) => {
-    test.setTimeout(150_000);
+    test.setTimeout(240_000);
     const control = process.env.INSIGHTFLARE_E2E_CONTROL_TOKEN!;
     const ctl = async (path: string, body: Record<string, unknown>) => {
       const response = await page.request.post("/__e2e__/" + path, {
@@ -714,6 +714,19 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           })
         ).status,
       ).toBe(200);
+      const otherSite = await apiRequest<{ id: string }>(
+        page,
+        "POST",
+        "/api/private/admin/sites",
+        {
+          teamId: team.id,
+          name: "P4 Empty Site",
+          domain: "p4-empty.example.test",
+          publicEnabled: false,
+        },
+      );
+      expect(otherSite.status).toBe(200);
+      const otherId = otherSite.payload.data!.id;
       await signIn(page, "p4-native", "isolated-native-password");
       const ids = ["online-a", "online-b"];
       const created = await apiRequest<{ dashboard: { id: string } }>(
@@ -759,6 +772,8 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
       expect(created.status, JSON.stringify(created.payload)).toBe(201);
       const dashboardId = created.payload.dashboard!.id;
       const sockets: {
+        siteId: string | null;
+        snapshotActive: number | null;
         close: boolean;
         snapshots: number;
         pageviews: number;
@@ -770,7 +785,13 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
       });
       page.on("websocket", (ws) => {
         if (!ws.url().includes("/api/private/realtime/ws")) return;
-        const record = { close: false, snapshots: 0, pageviews: 0 };
+        const record = {
+          siteId: new URL(ws.url()).searchParams.get("siteId"),
+          snapshotActive: null as number | null,
+          close: false,
+          snapshots: 0,
+          pageviews: 0,
+        };
         sockets.push(record);
         ws.on("close", () => {
           record.close = true;
@@ -778,7 +799,10 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         ws.on("framereceived", ({ payload }) => {
           try {
             const message = JSON.parse(String(payload));
-            if (message.type === "snapshot") record.snapshots++;
+            if (message.type === "snapshot") {
+              record.snapshots++;
+              record.snapshotActive = message.data?.activeNow ?? null;
+            }
             if (
               message.type === "event" &&
               message.data?.eventKind === "pageview"
@@ -861,6 +885,60 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         expect(reads).toHaveLength(0);
         console.log(
           "P4 native realtime: two same-site cards, one socket and snapshot per active generation, filter release/reacquire, no historical reads",
+        );
+        // Navigate via rendered application links, preserving the document
+        // and the already established channel. The team page is a transit
+        // route, not an independent realtime consumer.
+        const documentStart = await page.evaluate(() => performance.timeOrigin);
+        const sitePath = teamPath + "/p4-native-example-test";
+        const otherPath = teamPath + "/p4-empty-example-test";
+        const navigate = async (href: string) => {
+          const link = page
+            .locator('a[href="' + href + '"]')
+            .filter({ visible: true })
+            .first();
+          await expect(link).toBeVisible({ timeout: 20000 });
+          await link.click();
+          await expect
+            .poll(() => new URL(page.url()).pathname.replace(/\/$/, ""), {
+              timeout: 20000,
+            })
+            .toBe(href);
+          expect(await page.evaluate(() => performance.timeOrigin)).toBe(
+            documentStart,
+          );
+        };
+        await navigate(teamPath);
+        await navigate(sitePath);
+        await navigate(sitePath + "/realtime");
+        await expect(
+          page.getByRole("heading", { name: "实时", exact: true }),
+        ).toBeVisible();
+        expect(
+          sockets.filter((socket) => socket.siteId === siteId),
+        ).toHaveLength(2);
+        expect(sockets[1]!.close).toBe(false);
+        expect(sockets[1]!.snapshots).toBe(1);
+        await navigate(otherPath + "/realtime");
+        await expect
+          .poll(
+            () => sockets.filter((socket) => socket.siteId === otherId).length,
+            { timeout: 20000 },
+          )
+          .toBe(1);
+        const other = sockets.find((socket) => socket.siteId === otherId)!;
+        await expect.poll(() => other.snapshots).toBe(1);
+        expect(other.snapshotActive).toBe(0);
+        await expect(
+          page.getByRole("heading", { name: "实时", exact: true }),
+        ).toBeVisible();
+        await expect
+          .poll(() => sockets[1]?.close, { timeout: 40000 })
+          .toBe(true);
+        expect(other.close).toBe(false);
+        expect(sockets).toHaveLength(3);
+        console.log(
+          "P4 native navigation: same document and socket across dashboard/overview/realtime; independent empty site snapshot; old site released",
         );
       } finally {
         await visitor.close();
