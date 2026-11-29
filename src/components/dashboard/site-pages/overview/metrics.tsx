@@ -344,7 +344,15 @@ function OverviewRealtimeObservationEntry(props: ObservationProps) {
       realtimeAuthorizationScope,
     );
   const scope = useMemo(
-    () => ({}),
+    () => ({
+      siteId,
+      realtimeAuthorizationScope,
+      preset: window.preset,
+      from: window.from,
+      interval: window.interval,
+      timeZone: window.timeZone,
+      eligible,
+    }),
     [
       siteId,
       realtimeAuthorizationScope,
@@ -399,7 +407,19 @@ function OverviewRealtimeObservation({
   const [paused, setPaused] = useState(false);
   const { refreshWindow } = useDashboardQueryControls();
   const refreshScope = useMemo(
-    () => ({}),
+    () => ({
+      siteId,
+      realtimeAuthorizationScope,
+      from: window.from,
+      to: window.to,
+      preset: window.preset,
+      interval: window.interval,
+      timeZone: window.timeZone,
+      previewEnabled,
+      paused,
+      filters,
+      comparisonQuery,
+    }),
     [
       siteId,
       realtimeAuthorizationScope,

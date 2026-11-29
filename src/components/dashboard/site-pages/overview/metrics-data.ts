@@ -184,9 +184,23 @@ export function hasOverviewPageviewActivity(
     resolveObservedOverviewEnd(timeWindow, timeWindow.to, now) !== null
   );
 }
+// Preserve generation identity across equivalent window objects while
+// keeping every semantic window field explicit in the hook dependencies.
+function useStableObservationWindow({
+  preset,
+  from,
+  to,
+  interval,
+  timeZone,
+}: TimeWindow): TimeWindow {
+  return useMemo(
+    () => ({ preset, from, to, interval, timeZone }),
+    [preset, from, to, interval, timeZone],
+  );
+}
 export function useOverviewActivityNotice({
   siteId,
-  window: timeWindow,
+  window: inputWindow,
   filters,
   comparisonQuery,
   authorizationScope,
@@ -201,6 +215,7 @@ export function useOverviewActivityNotice({
   snapshotUpdatedAt: number;
   enabled: boolean;
 }) {
+  const timeWindow = useStableObservationWindow(inputWindow);
   const eligible =
     enabled &&
     Boolean(authorizationScope) &&
@@ -257,16 +272,7 @@ export function useOverviewActivityNotice({
       active = false;
       unsubscribe();
     };
-  }, [
-    token,
-    eligible,
-    siteId,
-    timeWindow.preset,
-    timeWindow.from,
-    timeWindow.to,
-    timeWindow.interval,
-    timeWindow.timeZone,
-  ]);
+  }, [token, eligible, siteId, timeWindow]);
   return {
     visible: eligible && notice?.token === token && notice.phase === "observed",
     dismiss: () => setNotice({ token, phase: "dismissed" }),
@@ -586,12 +592,13 @@ export function isOverviewObservationEligible(
 }
 export function useOverviewRealtimeViews(
   siteId: string,
-  timeWindow: TimeWindow,
+  inputWindow: TimeWindow,
   filters: FilterDocument,
   comparisonQuery: DashboardComparisonQuery | null,
   authorizationGeneration?: string,
   enabled = false,
 ) {
+  const timeWindow = useStableObservationWindow(inputWindow);
   const filtersKey = filterQueryKey(filters);
   const eligible =
     enabled &&
@@ -789,8 +796,7 @@ export function useOverviewRealtimeViews(
     readiness.toMs,
     readiness.pendingOlderVisitsComplete,
     siteId,
-    timeWindow.from,
-    timeWindow.to,
+    timeWindow,
   ]);
 
   return {
