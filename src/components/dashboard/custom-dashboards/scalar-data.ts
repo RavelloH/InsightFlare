@@ -314,7 +314,7 @@ export function useScalarSeries(
     { enabled: ready && family === "realtime" && filters.root === null },
   );
   // The channel's recent events give the live tile a per-minute trend of
-  // distinct visitors over the last half hour, like the realtime page.
+  // visitors online over the last 25 minutes, like the realtime page.
   const realtimeEvents = useRealtimeChannelSelector(
     siteId,
     (state) => (state.status === "connected" ? state.events : null),

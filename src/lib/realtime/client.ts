@@ -649,7 +649,8 @@ function countOnlineVisitorsAt(events: RealtimeEvent[], at: number): number {
  * current minute is read at `now`, so the last point matches `activeNow`).
  * A visitor stays counted until they leave or their activity ages out of the
  * active window, so a visit draws a flat run rather than a one-minute spike.
- * The earliest minutes see less than a full window of retained events.
+ * Points earlier than the retention minus the active window (30 - 5 = 25
+ * minutes) see a partial window, so callers chart at most 25 minutes.
  */
 export function buildRealtimeOnlineSeries(
   events: RealtimeEvent[],

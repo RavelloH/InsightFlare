@@ -3,7 +3,11 @@ import type { TrafficPairDataPoint } from "@insightflare/product-ui/charts";
 import { buildRealtimeOnlineSeries } from "@/lib/realtime/client";
 import type { RealtimeEvent } from "@/lib/realtime/types";
 
-export const TREND_WINDOW_MINUTES = 30;
+/**
+ * Events are retained for 30 minutes and "online" looks back 5, so the last
+ * 25 minutes are the span where every point has its full window.
+ */
+export const TREND_WINDOW_MINUTES = 25;
 export const MINUTE_MS = 60 * 1000;
 const VIEW_EVENT_TYPES = new Set(["visit", "pageview"]);
 
@@ -12,7 +16,7 @@ export function floorToMinute(timestampMs: number): number {
 }
 
 /**
- * The last half hour by minute: views recorded in each minute, and
+ * The last 25 minutes by minute: views recorded in each minute, and
  * `visitors` = visitors online at the end of it (the "Active now" rule), so a
  * visit holds a flat run until the visitor leaves or goes idle.
  */

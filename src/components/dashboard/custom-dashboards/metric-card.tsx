@@ -321,7 +321,7 @@ function MetricCardBody({
               edgeFade={false}
               locale={locale}
               timeZone={context.window.timeZone}
-              // The live tile charts the last half hour by minute.
+              // The live tile charts the last 25 minutes by minute.
               interval={live ? "minute" : context.window.interval}
               label={label}
               formatValue={formatValue}
