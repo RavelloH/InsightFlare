@@ -516,6 +516,56 @@ export async function queryVisitorsFromD1(
   }
   return rows;
 }
+// Only fields consumed by the visitor aggregation after page selection.
+const VISITOR_LIST_FACT_COLUMNS = [
+  "visit_id",
+  "visitor_id",
+  "session_id",
+  "started_at",
+  "country",
+  "region",
+  "region_code",
+  "city",
+  "referrer_host",
+  "referrer_url",
+  "browser",
+  "browser_version",
+  "os",
+  "os_version",
+  "device_type",
+  "screen_width",
+  "screen_height",
+  "user_id",
+  "user_name",
+] as const;
+function visitorPagePresenceFactsCte(dataset: ScopedDatasetSql): string {
+  return `page_facts AS NOT MATERIALIZED (
+  SELECT v.visitor_id, v.started_at, 1 AS is_visit
+  FROM ${dataset.visitRelation} v
+  UNION ALL
+  SELECT e.visitor_id, e.occurred_at AS started_at, 0 AS is_visit
+  FROM ${dataset.eventRelation} e
+  WHERE e.site_pk IS NOT NULL AND COALESCE(e.visitor_id, '') != ''
+)`;
+}
+function visitorPagePresenceDetailsCte(dataset: ScopedDatasetSql): string {
+  const visits = VISITOR_LIST_FACT_COLUMNS.map((column) => "v." + column).join(
+    ", ",
+  );
+  const events = VISITOR_LIST_FACT_COLUMNS.map((column) =>
+    column === "started_at" ? "e.occurred_at" : "e." + column,
+  ).join(", ");
+  return `filtered_visits AS (
+  SELECT ${visits}, 1 AS is_visit_observation
+  FROM ${dataset.visitRelation} v
+  WHERE v.visitor_id IN (SELECT visitorId FROM page_entities)
+  UNION ALL
+  SELECT ${events}, 0 AS is_visit_observation
+  FROM ${dataset.eventRelation} e
+  WHERE e.visitor_id IN (SELECT visitorId FROM page_entities WHERE hasVisit=0)
+    AND e.site_pk IS NOT NULL AND TRIM(COALESCE(e.visitor_id, '')) != ''
+)`;
+}
 export async function queryVisitorListPageFromD1(
   env: Env,
   siteId: string,
@@ -552,13 +602,30 @@ visitor_search_entities AS (
   const cursor = options.cursor
     ? visitorCursorFilter(options.cursor, options.sort)
     : { clause: "", bindings: [] };
+  // A canonical dataset is single-site (site_identities.site_id is unique).
+  // Restrict the shared page metrics to the measured default UI shape.
+  const windowMs = window.endExclusiveMs - window.startMs;
+  const pagePresenceCounts =
+    !options.analysis &&
+    !options.cursor &&
+    !options.search?.trim() &&
+    options.sort.key === "lastSeenAt" &&
+    options.sort.direction === "desc" &&
+    scopedDataset?.scope === "event" &&
+    scopedDataset.visitorRelation === "scope_final_visitors" &&
+    filters.root === null &&
+    options.limit === 50 &&
+    windowMs >= 7 * 86_400_000 &&
+    windowMs <= 30 * 86_400_000;
   const sql = `
 WITH
 ${scopedDataset?.ctes ?? `${buildVisitSourceCte()},\n${buildCustomEventSourceCte()}`},
 ${scopedDataset ? `event_source AS (SELECT * FROM ${scopedDataset.eventRelation}),` : ""}
 ${
   scopedDataset
-    ? scopedAggregationFilteredVisitsCte(scopedDataset, "visitor", "")
+    ? pagePresenceCounts
+      ? visitorPagePresenceFactsCte(scopedDataset)
+      : scopedAggregationFilteredVisitsCte(scopedDataset, "visitor", "")
     : expandEntities
       ? entityFilterCtes("visitor", filter?.clause ?? "", searchSql?.condition)
       : `filtered_visits AS (
@@ -576,6 +643,10 @@ ${buildVisitorAggregationSql({
   limitOffset: "LIMIT ?",
   pageFirst: true,
   pageSortKey: options.sort.key,
+  pagePresenceDetailsCte:
+    pagePresenceCounts && scopedDataset
+      ? visitorPagePresenceDetailsCte(scopedDataset)
+      : undefined,
 })}`;
   const records = await queryD1All<Record<string, unknown>>(env, sql, [
     ...(scopedDataset
