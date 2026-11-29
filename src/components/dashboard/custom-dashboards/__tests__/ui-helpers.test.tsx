@@ -2,6 +2,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { useHeaderComparison } from "@/components/dashboard/custom-dashboards/header-comparison";
 import {
   DISTRIBUTION_COLORS,
   distributionColor,
@@ -15,6 +16,54 @@ import {
   VISUALIZATION_ICONS,
 } from "@/components/dashboard/custom-dashboards/visualization-icons";
 import { VISUALIZATION_TYPES } from "@/lib/custom-dashboards/contract/config";
+import { replaceUrlWithoutNavigation } from "@/lib/dashboard/client/history";
+import type { AppMessages } from "@/lib/i18n/messages";
+
+describe("header comparison", () => {
+  it("tracks comparison state and labels on URL changes without remounting", () => {
+    const previous = window.location.href;
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const messages = {
+      dashboardHeader: {
+        previousPeriod: "Previous period",
+        compareButton: "Compare",
+      },
+    } as AppMessages;
+    function Probe() {
+      const state = useHeaderComparison(messages);
+      return createElement(
+        "span",
+        { "data-active": String(state.active) },
+        state.label,
+      );
+    }
+    const set = (search: string) =>
+      act(() => replaceUrlWithoutNavigation("/" + search));
+    const expectState = (active: boolean, label: string) => {
+      expect(host.firstElementChild?.getAttribute("data-active")).toBe(
+        String(active),
+      );
+      expect(host.textContent).toBe(label);
+    };
+    try {
+      set("");
+      act(() => root.render(createElement(Probe)));
+      expectState(false, "Compare");
+      set("?compare=previous");
+      expectState(true, "Previous period");
+      set("?compare=previous&compareFilter[page.path]=/docs");
+      expectState(true, "Compare");
+      set("?compare=same&compareFilter[page.path]=/docs");
+      expectState(true, "Compare");
+      set("?compare=same");
+      expectState(false, "Compare");
+    } finally {
+      act(() => root.unmount());
+      replaceUrlWithoutNavigation(previous);
+    }
+  });
+});
 
 describe("visualization icons", () => {
   it("has an icon for every visualization", () => {

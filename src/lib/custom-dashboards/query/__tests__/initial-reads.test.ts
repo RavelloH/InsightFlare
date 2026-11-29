@@ -59,6 +59,17 @@ const window = resolveTimeWindow("7d", Date.UTC(2026, 10, 20), {
 });
 
 describe("dashboard initial reads", () => {
+  it("does not start unfiltered SSR reads when a saved default is invalid", () => {
+    const invalid = config([
+      card("a", "metric", "traffic.views", "scalar", [binding(site("s1"))]),
+    ]);
+    invalid.defaults.filterDsl = "((";
+    const plan = planDashboardInitialReads(invalid, window);
+    const transport = vi.fn();
+    expect(plan.siteIds.size).toBe(0);
+    expect(plan.start(transport)).toBe(0);
+    expect(transport).not.toHaveBeenCalled();
+  });
   it("plans traffic and category reads of site sources only", async () => {
     const plan = planDashboardInitialReads(
       config([

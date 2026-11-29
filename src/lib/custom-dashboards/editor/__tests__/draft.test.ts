@@ -64,6 +64,44 @@ const order = (config: ReturnType<typeof base>, columns: 2 | 4 | 6) =>
   );
 
 describe("dashboard copy mapping", () => {
+  it("remaps inherited formula goals and rejects incompatible destination sets", () => {
+    const original = base();
+    const slot = original.cards[0]!.slots.value!;
+    slot.type = {
+      definitionId: "calculated",
+      shape: "scalar",
+      semanticParams: {
+        formula: "A",
+        operands: {
+          A: {
+            definitionId: "goal.converted",
+            source: "inherit",
+            goalId: "old-goal",
+          },
+        },
+      },
+    };
+    expect(planDashboardCopy(original, {}, {}).resources).toHaveLength(0);
+    const draft = planDashboardCopy(original, { "site:s": "new" }, {});
+    expect(draft.complete).toBe(false);
+    expect(draft.resources).toHaveLength(1);
+    expect(draft.resources[0]).toMatchObject({
+      kind: "goal",
+      siteId: "new",
+      previousId: "old-goal",
+    });
+    const mapped = planDashboardCopy(
+      original,
+      { "site:s": "new" },
+      { [draft.resources[0]!.key]: "new-goal" },
+    );
+    expect(mapped.complete).toBe(true);
+    expect(JSON.stringify(mapped.config.cards[0]!.slots)).toContain("new-goal");
+    slot.bindings[0]!.source = { type: "sites", siteIds: ["s", "other"] };
+    const incompatible = planDashboardCopy(original, { "site:s": "new" }, {});
+    expect(incompatible.complete).toBe(false);
+    expect(incompatible.resources[0]?.siteId).toBeNull();
+  });
   it("maps site sets and fixed operands, requires new goal ids, and rewrites layout identities", () => {
     let original = setCardSize(base(), "b", "fat", 2);
     original = moveCard(original, "c", 0, 2);
