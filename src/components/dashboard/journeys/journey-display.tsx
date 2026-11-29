@@ -631,6 +631,57 @@ export const ReferrerMeta = memo(function ReferrerMeta({
     />
   );
 });
+
+type ReferrerIconSubscriber = (loaded: boolean) => void;
+interface ReferrerIconLoad {
+  image: HTMLImageElement;
+  subscribers: Set<ReferrerIconSubscriber>;
+}
+
+// Share only concurrent loads. Settled and abandoned loads never remain cached.
+const pendingReferrerIcons = new Map<string, ReferrerIconLoad>();
+
+function subscribeReferrerIcon(
+  src: string,
+  subscriber: ReferrerIconSubscriber,
+): () => void {
+  let load = pendingReferrerIcons.get(src);
+  if (load) {
+    load.subscribers.add(subscriber);
+  } else {
+    const image = new Image();
+    const subscribers = new Set([subscriber]);
+    const current = { image, subscribers };
+    load = current;
+    pendingReferrerIcons.set(src, current);
+    const finish = (loaded: boolean) => {
+      if (pendingReferrerIcons.get(src) !== current) return;
+      pendingReferrerIcons.delete(src);
+      image.onload = null;
+      image.onerror = null;
+      const callbacks = [...subscribers];
+      subscribers.clear();
+      for (const callback of callbacks) callback(loaded);
+    };
+    image.onload = () => finish(true);
+    image.onerror = () => finish(false);
+    image.src = src;
+  }
+
+  const current = load;
+  return () => {
+    current.subscribers.delete(subscriber);
+    if (
+      current.subscribers.size === 0 &&
+      pendingReferrerIcons.get(src) === current
+    ) {
+      pendingReferrerIcons.delete(src);
+      current.image.onload = null;
+      current.image.onerror = null;
+    }
+  };
+}
+
 function ReferrerIcon({
   src,
   label,
@@ -640,28 +691,17 @@ function ReferrerIcon({
   label: string;
   directLabel: string;
 }) {
-  const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
 
   useEffect(() => {
-    setLoaded(false);
-    setFailed(false);
+    setLoadedSrc(null);
     if (!src) return;
-    let active = true;
-    const image = new Image();
-    image.onload = () => {
-      if (active) setLoaded(true);
-    };
-    image.onerror = () => {
-      if (active) setFailed(true);
-    };
-    image.src = src;
-    return () => {
-      active = false;
-    };
+    return subscribeReferrerIcon(src, (loaded) => {
+      if (loaded) setLoadedSrc(src);
+    });
   }, [src]);
 
-  if (src && loaded && !failed) {
+  if (src && loadedSrc === src) {
     return (
       <img
         src={src}
