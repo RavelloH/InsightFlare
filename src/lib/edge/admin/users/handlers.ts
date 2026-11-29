@@ -12,6 +12,7 @@ import {
   eq,
   filter,
   insert,
+  jsonExtractText,
   jsonPatch,
   limit,
   neq,
@@ -178,8 +179,17 @@ export async function handleUsersAdmin(
       email: users.columns.email,
       name: users.columns.name,
       systemRole: users.columns.system_role,
-      timeZone: users.columns.timezone,
-      preferredLocale: users.columns.preferred_locale,
+      timeZone: coalesce(
+        jsonExtractText(users.columns.preferences_json, param("$.timeZone")),
+        param(""),
+      ),
+      preferredLocale: coalesce(
+        jsonExtractText(
+          users.columns.preferences_json,
+          param("$.preferredLocale"),
+        ),
+        param(""),
+      ),
       createdAt: users.columns.created_at,
       updatedAt: users.columns.updated_at,
       teamCount: teamCountFor(users.columns.id),
@@ -440,12 +450,6 @@ export async function handleProfileAdmin(
             ...(body.email != null ? { email } : {}),
             ...(body.name != null ? { name } : {}),
             ...(password.length > 0 ? { password_hash: pass } : {}),
-            ...(preferences.timeZone !== undefined
-              ? { timezone: preferences.timeZone }
-              : {}),
-            ...(preferences.preferredLocale !== undefined
-              ? { preferred_locale: preferences.preferredLocale }
-              : {}),
             ...(hasPreferences
               ? {
                   preferences_json: jsonPatch(

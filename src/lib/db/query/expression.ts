@@ -116,7 +116,14 @@ export interface InListExpression<
 }
 
 export type SqlFunctionName =
-  "lower" | "upper" | "trim" | "length" | "abs" | "round" | "json_patch";
+  | "lower"
+  | "upper"
+  | "trim"
+  | "length"
+  | "abs"
+  | "round"
+  | "json_patch"
+  | "json_extract";
 
 export interface FunctionExpression<
   T = unknown,
@@ -777,7 +784,7 @@ export function callFunction<
   ExpressionResultType<"numeric", NullableOf<E>>
 >;
 export function callFunction(
-  name: Exclude<SqlFunctionName, "json_patch">,
+  name: Exclude<SqlFunctionName, "json_patch" | "json_extract">,
   expression: SqlExpression,
 ): FunctionExpression {
   let affinity: ExpressionAffinity;
@@ -803,6 +810,19 @@ export function callFunction(
       affinity,
       nullable: expression.resultType.nullable,
     },
+  };
+}
+
+/** Extract a known string-valued JSON property. Missing properties return null. */
+export function jsonExtractText(
+  document: SqlExpression<string, ExpressionResultType<"text", false>>,
+  path: SqlExpression<string, ExpressionResultType<"text", false>>,
+): FunctionExpression<string | null, ExpressionResultType<"text", true>> {
+  return {
+    kind: "function",
+    name: "json_extract",
+    arguments: [document, path],
+    resultType: { affinity: "text", nullable: true },
   };
 }
 

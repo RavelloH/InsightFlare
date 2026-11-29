@@ -238,7 +238,7 @@ function legacyCreatorRecipient(
     (database
       .prepare(
         `SELECT id, email, notification_preferences_json AS preferencesJson,
-                preferred_locale AS preferredLocale, timezone AS timeZone
+                coalesce(json_extract(preferences_json,'$.preferredLocale'),'') AS preferredLocale, coalesce(json_extract(preferences_json,'$.timeZone'),'') AS timeZone
          FROM users WHERE id = ? LIMIT 1`,
       )
       .get(userId) as LegacyRecipientRow | undefined) ?? null
@@ -253,7 +253,7 @@ function legacyUserRecipients(
   return database
     .prepare(
       `SELECT id, email, notification_preferences_json AS preferencesJson,
-              preferred_locale AS preferredLocale, timezone AS timeZone
+              coalesce(json_extract(preferences_json,'$.preferredLocale'),'') AS preferredLocale, coalesce(json_extract(preferences_json,'$.timeZone'),'') AS timeZone
        FROM users WHERE id IN (${userIds.map(() => "?").join(", ")})`,
     )
     .all(...userIds) as unknown as LegacyRecipientRow[];
@@ -272,8 +272,8 @@ function legacyTeamRecipients(
     .prepare(
       `SELECT DISTINCT u.id, u.email,
               u.notification_preferences_json AS preferencesJson,
-              u.preferred_locale AS preferredLocale,
-              u.timezone AS timeZone
+              coalesce(json_extract(u.preferences_json,'$.preferredLocale'),'') AS preferredLocale,
+              coalesce(json_extract(u.preferences_json,'$.timeZone'),'') AS timeZone
        FROM users u
        INNER JOIN team_members tm ON tm.user_id = u.id
        INNER JOIN teams t ON t.id = tm.team_id
@@ -711,10 +711,21 @@ describe("notification rule Typed DAL differential checks", () => {
       expect(chunked).toHaveLength(count);
       expect(trace.preparedSql).toHaveLength(Math.ceil(count / 90));
       expect(trace.bindings.map((bindings) => bindings.length)).toEqual(
-        Array.from({ length: Math.ceil(count / 90) }, (_, index) =>
-          Math.min(90, count - index * 90),
+        Array.from(
+          { length: Math.ceil(count / 90) },
+          (_, index) => 4 + Math.min(90, count - index * 90),
         ),
       );
+      for (const [index, bindings] of trace.bindings.entries()) {
+        expect(bindings.filter((value) => value === "")).toHaveLength(2);
+        expect(bindings).toEqual(
+          expect.arrayContaining([
+            "$.preferredLocale",
+            "$.timeZone",
+            ...chunkIds.slice(index * 90, (index + 1) * 90),
+          ]),
+        );
+      }
       expect(trace.bindings.every((bindings) => bindings.length <= 100)).toBe(
         true,
       );

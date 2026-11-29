@@ -373,7 +373,7 @@ describe("handleAdminWs", () => {
     const database = createMigratedDatabase();
     try {
       const insertUser = database.prepare(
-        "INSERT INTO users (id,email,name,username,system_role,timezone,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+        "INSERT INTO users (id,email,name,username,system_role,preferences_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
       );
       for (const [id, username] of [
         ["site-owner", "site-owner"],
@@ -390,7 +390,7 @@ describe("handleAdminWs", () => {
           username,
           username,
           id === "system-admin" ? "admin" : "user",
-          "UTC",
+          JSON.stringify({ timeZone: "UTC" }),
           1,
           1,
         );

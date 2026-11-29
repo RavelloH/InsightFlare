@@ -45,9 +45,7 @@ export type UserRow = {
   name: string | null;
   password_hash: string | null;
   system_role: string;
-  timezone: string;
-  preferred_locale?: string | null;
-  preferences_json?: string | null;
+  preferences_json: string;
   created_at: number;
   updated_at: number;
 };
@@ -93,8 +91,6 @@ function userQuery() {
     name: users.columns.name,
     password_hash: users.columns.password_hash,
     system_role: users.columns.system_role,
-    timezone: users.columns.timezone,
-    preferred_locale: users.columns.preferred_locale,
     preferences_json: users.columns.preferences_json,
     created_at: users.columns.created_at,
     updated_at: users.columns.updated_at,
@@ -281,10 +277,7 @@ export async function verifyPassword(
 }
 
 export const toPublicUser = (u: UserRow) => {
-  const preferences = readAccountPreferences(u.preferences_json, {
-    timeZone: u.timezone,
-    preferredLocale: u.preferred_locale,
-  });
+  const preferences = readAccountPreferences(u.preferences_json);
   return {
     id: u.id,
     username: u.username,

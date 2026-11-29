@@ -229,15 +229,22 @@ function validateExpression(
       return;
     }
     case "function":
-      if (expression.name === "json_patch") {
+      if (
+        expression.name === "json_patch" ||
+        expression.name === "json_extract"
+      ) {
         if (expression.arguments.length !== 2)
-          invalid("json_patch() requires exactly two arguments");
+          invalid(`${expression.name}() requires exactly two arguments`);
         for (const child of expression.arguments) {
           validateExpression(child, scopes, activeSources, allowExcluded);
           if (child.resultType.affinity !== "text" || child.resultType.nullable)
-            invalid("json_patch() requires non-null text arguments");
+            invalid(`${expression.name}() requires non-null text arguments`);
         }
-        validateResultType(expression, "text", false);
+        validateResultType(
+          expression,
+          "text",
+          expression.name === "json_extract",
+        );
         return;
       }
       if (

@@ -33,7 +33,7 @@ vi.mock("@noble/hashes/argon2.js", () => ({
 const FIXED_TIME = 1_800_000_000;
 const databases = new Set<DatabaseSync>();
 const userColumns =
-  "id,username,email,name,password_hash,system_role,timezone,preferred_locale,preferences_json,created_at,updated_at";
+  "id,username,email,name,password_hash,system_role,preferences_json,created_at,updated_at";
 
 function createFixture(
   options: { seedUsers?: boolean; seedGroups?: boolean } = {},
@@ -44,7 +44,7 @@ function createFixture(
 
   if (options.seedUsers !== false) {
     const insertUser = database.prepare(
-      "INSERT INTO users (id,email,name,username,system_role,timezone,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+      "INSERT INTO users (id,email,name,username,system_role,preferences_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
     );
     insertUser.run(
       "actor",
@@ -52,7 +52,7 @@ function createFixture(
       "Operator",
       "MixedCase",
       "admin",
-      "UTC",
+      JSON.stringify({ timeZone: "UTC" }),
       10,
       10,
     );
@@ -62,7 +62,7 @@ function createFixture(
       "Other Owner",
       "owner2",
       "user",
-      "UTC",
+      JSON.stringify({ timeZone: "UTC" }),
       20,
       20,
     );
@@ -519,7 +519,7 @@ describe("admin auth Typed DAL differential checks", () => {
       for (const fixture of [typed, legacy]) {
         fixture.database
           .prepare(
-            "INSERT INTO users (id,email,name,username,system_role,timezone,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO users (id,email,name,username,system_role,preferences_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
           )
           .run(
             "existing",
@@ -527,7 +527,7 @@ describe("admin auth Typed DAL differential checks", () => {
             "Old Admin",
             "ADMIN",
             "user",
-            "UTC",
+            JSON.stringify({ timeZone: "UTC" }),
             20,
             20,
           );

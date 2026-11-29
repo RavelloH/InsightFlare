@@ -477,9 +477,7 @@ CREATE TABLE users (
   updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
   username TEXT,
   system_role TEXT NOT NULL DEFAULT 'user',
-  timezone TEXT NOT NULL DEFAULT '',
   notification_preferences_json TEXT NOT NULL DEFAULT '{}',
-  preferred_locale TEXT NOT NULL DEFAULT '',
   preferences_json TEXT NOT NULL DEFAULT '{}'
 );
 
@@ -619,30 +617,6 @@ INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at
 INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error") VALUES ('notification_tick', 1, 0, NULL, NULL, NULL, NULL);
 
 INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error") VALUES ('visit_hourly_rollup', 1, 0, NULL, NULL, NULL, NULL);
-
-CREATE TRIGGER trg_users_preferences_legacy_insert
-AFTER INSERT ON users
-WHEN (NEW.timezone <> '' OR NEW.preferred_locale <> '')
-  AND (json_extract(NEW.preferences_json, '$.timeZone') IS NOT NEW.timezone
-    OR json_extract(NEW.preferences_json, '$.preferredLocale') IS NOT NEW.preferred_locale)
-BEGIN
-  UPDATE users
-  SET preferences_json = json_set(NEW.preferences_json,
-    '$.timeZone', NEW.timezone, '$.preferredLocale', NEW.preferred_locale)
-  WHERE id = NEW.id;
-END;
-
-CREATE TRIGGER trg_users_preferences_legacy_update
-AFTER UPDATE OF timezone, preferred_locale ON users
-WHEN (NEW.timezone IS NOT OLD.timezone OR NEW.preferred_locale IS NOT OLD.preferred_locale)
-  AND (json_extract(NEW.preferences_json, '$.timeZone') IS NOT NEW.timezone
-    OR json_extract(NEW.preferences_json, '$.preferredLocale') IS NOT NEW.preferred_locale)
-BEGIN
-  UPDATE users
-  SET preferences_json = json_set(NEW.preferences_json,
-    '$.timeZone', NEW.timezone, '$.preferredLocale', NEW.preferred_locale)
-  WHERE id = NEW.id;
-END;
 
 CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL);
 

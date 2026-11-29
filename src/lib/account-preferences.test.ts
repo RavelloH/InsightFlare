@@ -70,7 +70,7 @@ describe("account preferences", () => {
       expect(parseAccountPreferencesPatch(value)).toMatchObject({ ok: false });
   });
 
-  it("migrates existing accounts and keeps old and new writers interoperable", () => {
+  it("migrates existing accounts and removes obsolete columns in the same migration", () => {
     const db = new DatabaseSync(":memory:");
     try {
       const migrations = loadMigrations();
@@ -110,7 +110,32 @@ describe("account preferences", () => {
         })),
       );
       db.prepare(set.sql).run(...((set.bindings ?? []) as string[]));
-      db.exec("UPDATE users SET timezone='Europe/London' WHERE id='a'");
+      const zone = compileD1Mutation(
+        update(schema.users, (columns) => ({
+          set: {
+            preferences_json: jsonPatch(
+              columns.preferences_json,
+              param('{"timeZone":"Europe/London"}'),
+            ),
+          },
+          where: eq(columns.id, param("a")),
+        })),
+      );
+      db.prepare(zone.sql).run(...((zone.bindings ?? []) as string[]));
+      const columns = db
+        .prepare("PRAGMA table_info(users)")
+        .all()
+        .map((row) => row.name);
+      expect(columns).not.toContain("timezone");
+      expect(columns).not.toContain("preferred_locale");
+      expect(columns).toContain("preferences_json");
+      expect(
+        db
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='users'",
+          )
+          .all(),
+      ).toEqual([]);
       expect(prefs("a")).toEqual({
         timeZone: "Europe/London",
         preferredLocale: "ja",
@@ -119,7 +144,6 @@ describe("account preferences", () => {
       const change = compileD1Mutation(
         update(schema.users, (columns) => ({
           set: {
-            preferred_locale: "en",
             preferences_json: jsonPatch(
               columns.preferences_json,
               param('{"preferredLocale":"en"}'),
@@ -135,9 +159,9 @@ describe("account preferences", () => {
         future: { mode: "high" },
       });
       db.exec(
-        "INSERT INTO users (id,username,email,timezone,preferred_locale) VALUES ('c','ccc','c@example.test','UTC','zh')",
+        "INSERT INTO users (id,username,email) VALUES ('c','ccc','c@example.test')",
       );
-      expect(prefs("c")).toEqual({ timeZone: "UTC", preferredLocale: "zh" });
+      expect(prefs("c")).toEqual({});
     } finally {
       db.close();
     }
