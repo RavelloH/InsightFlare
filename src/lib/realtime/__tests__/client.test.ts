@@ -1189,6 +1189,20 @@ describe("realtime client", () => {
     };
     expect(previous.read()).toEqual({ phase: "invalid", reason: "gap" });
     expect(previous.installBaseline(baseline)).toBe(false);
+    const onChange = vi.fn();
+    const invalidated = client.beginObservedOverviewViews(scope, onChange);
+    releases.push(invalidated.dispose);
+    expect(invalidated.installBaseline(baseline)).toBe(true);
+    invalidated.invalidate("scope");
+    expect(invalidated.read()).toEqual({ phase: "invalid", reason: "scope" });
+    expect(onChange).toHaveBeenLastCalledWith({
+      phase: "invalid",
+      reason: "scope",
+    });
+    const calls = onChange.mock.calls.length;
+    expect(invalidated.installBaseline(baseline)).toBe(false);
+    invalidated.advanceEnd(now + 100);
+    expect(onChange).toHaveBeenCalledTimes(calls);
     const current = client.beginObservedOverviewViews(scope);
     releases.push(current.dispose);
     expect(current.installBaseline(baseline)).toBe(true);

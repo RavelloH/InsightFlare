@@ -448,6 +448,7 @@ describe("useRealtimeListActivity", () => {
       callbacks.push(cb);
       return unsub;
     });
+    let acknowledge: ReturnType<typeof useRealtimeListActivity>["acknowledge"];
     function ListProbe({
       generation,
       enabled,
@@ -462,6 +463,7 @@ describe("useRealtimeListActivity", () => {
         100,
         enabled,
       );
+      acknowledge = state.acknowledge;
       return createElement("span", null, state.count + ":" + state.unknown);
     }
     try {
@@ -474,6 +476,15 @@ describe("useRealtimeListActivity", () => {
         callbacks[0]!({ type: "events", events: [pageview("v1", "s1", 110)] }),
       );
       expect(host.textContent).toBe("1:false");
+      const acknowledgePrevious = acknowledge!;
+      await act(async () =>
+        acknowledgePrevious(new Map([["v1", 109]]), 100, 150),
+      );
+      expect(host.textContent).toBe("1:false");
+      await act(async () =>
+        acknowledgePrevious(new Map([["v1", 110]]), 100, 150),
+      );
+      expect(host.textContent).toBe("0:false");
       await act(async () =>
         root.render(
           createElement(ListProbe, { generation: "b", enabled: true }),
@@ -481,6 +492,15 @@ describe("useRealtimeListActivity", () => {
       );
       expect(unsub).toHaveBeenCalledTimes(1);
       await act(async () => callbacks[0]!({ type: "gap" }));
+      expect(host.textContent).toBe("0:false");
+      await act(async () =>
+        callbacks[1]!({ type: "events", events: [pageview("v1", "s1", 120)] }),
+      );
+      await act(async () =>
+        acknowledgePrevious(new Map([["v1", 120]]), 100, 150),
+      );
+      expect(host.textContent).toBe("1:false");
+      await act(async () => acknowledge!(new Map([["v1", 120]]), 100, 150));
       expect(host.textContent).toBe("0:false");
       await act(async () => callbacks[1]!({ type: "gap" }));
       expect(host.textContent).toBe("0:true");

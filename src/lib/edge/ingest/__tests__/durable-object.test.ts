@@ -1012,6 +1012,60 @@ describe("IngestDurableObject", () => {
     expect(sql).toHaveBeenCalledTimes(4);
     expect(ctx.getAlarmAt()).toBeNull();
   });
+  it("records a failed explicit snapshot refresh without retrying SQL or notifying other sockets", async () => {
+    const points: Array<{
+      indexes: string[];
+      blobs: string[];
+      doubles: number[];
+    }> = [];
+    const ctx = createTestDo({
+      INVOCATION_METRICS: {
+        writeDataPoint: vi.fn((point: (typeof points)[number]) =>
+          points.push(point),
+        ),
+      } as unknown as AnalyticsEngineDataset,
+    });
+    const waitUntil = vi.fn();
+    Object.assign(ctx.state, { waitUntil });
+    await ctx.object.fetch(new Request("https://ingest.internal/active"));
+    await vi.waitFor(() => expect(points).toHaveLength(1));
+    waitUntil.mockClear();
+    const attach = () => {
+      const socket = new FakeWebSocket();
+      socket.serializeAttachment({
+        version: WEBSOCKET_ATTACHMENT_VERSION,
+        connectedAtMs: NOW - 60_000,
+        leaseUntilMs: NOW + 120_000,
+        userId: "user-1",
+        lastSnapshotAtMs: NOW - 30_000,
+      });
+      ctx.state.acceptWebSocket(socket as unknown as WebSocket);
+      return socket;
+    };
+    const requester = attach();
+    const other = attach();
+    const sql = vi.spyOn(ctx.sql, "exec");
+    sql.mockImplementationOnce(() => {
+      throw new Error("snapshot read failed");
+    });
+    const refresh = () =>
+      ctx.object.webSocketMessage(
+        requester as unknown as WebSocket,
+        REALTIME_REFRESH_SNAPSHOT,
+      );
+    await expect(refresh()).resolves.toBeUndefined();
+    await vi.waitFor(() => expect(points).toHaveLength(2));
+    expect(points[1]!.doubles[17]).toBe(500);
+    expect(waitUntil).toHaveBeenCalled();
+    expect(requester.sent).toHaveLength(0);
+    expect(other.sent).toHaveLength(0);
+    const callsAfterFailure = sql.mock.calls.length;
+    expect(callsAfterFailure).toBeGreaterThan(0);
+    await refresh();
+    expect(sql).toHaveBeenCalledTimes(callsAfterFailure);
+    expect(points).toHaveLength(2);
+    expect(ctx.getAlarmAt()).toBeNull();
+  });
   it("uses snapshot defaults and accepts authenticated websocket upgrades", async () => {
     const ctx = createTestDo({ ADMIN_WS_TOKEN: "secret-token" });
 
