@@ -238,232 +238,314 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
     : row.sessionId.trim()
       ? { label: messages.sessionDetail.sessionId, value: row.sessionId.trim() }
       : { label: labels.visit, value: row.visitId.trim() };
-  const referrerHost = row.referrerHost.trim();
-  const cells: Record<EventRecordTableColumnId, ReactNode> = {
-    visitor: (
-      <TableCell adjustCheckboxPadding={false} className="max-w-36 pl-4">
-        <div className="flex w-28 min-w-0 items-center gap-2">
-          <VisitorAvatar
-            seed={resolveVisitorAvatarSeed(row.userId, row.visitorId)}
-            className="size-6"
-          />
-          <AnalyticsDetailsTooltipTarget
-            className="min-w-0 truncate"
-            locale={locale}
-            request={{
-              key: `event-visitor:${row.eventId}:${visitorIdentifier.label}:${visitorIdentifier.value}`,
-              items: [
-                {
-                  label: visitorIdentifier.label,
-                  value: visitorIdentifier.value || messages.common.unknown,
-                  copyValue: visitorIdentifier.value || undefined,
-                },
-              ],
-            }}
-          >
-            <span className="min-w-0 truncate font-mono">
-              {visitorDisplayId}
-            </span>
-          </AnalyticsDetailsTooltipTarget>
-        </div>
-      </TableCell>
-    ),
-    eventName: (
-      <TableCell adjustCheckboxPadding={false} className="max-w-48">
-        <AnalyticsDetailsTooltipTarget
-          className="block truncate"
-          locale={locale}
-          request={{
-            key: `event-name:${row.eventId}:${row.eventName}`,
-            items: [
-              {
-                label: labels.eventName,
-                value: row.eventName || messages.common.unknown,
-                copyValue: row.eventName || undefined,
-              },
-            ],
-          }}
-        >
-          <span className="block truncate font-medium">{row.eventName}</span>
-        </AnalyticsDetailsTooltipTarget>
-      </TableCell>
-    ),
-    eventId: (
-      <TableCell adjustCheckboxPadding={false} className="max-w-32">
-        <AnalyticsDetailsTooltipTarget
-          className="block truncate"
-          locale={locale}
-          request={{
-            key: `event-id:${row.eventId}`,
-            items: [
-              {
-                label: labels.eventId,
-                value: row.eventId || messages.common.unknown,
-                copyValue: row.eventId || undefined,
-              },
-            ],
-          }}
-        >
-          <span className="block truncate font-mono text-muted-foreground">
-            {row.eventId}
-          </span>
-        </AnalyticsDetailsTooltipTarget>
-      </TableCell>
-    ),
-    occurredAt: (
-      <TableCell
-        adjustCheckboxPadding={false}
-        className="max-w-36 text-center font-mono text-muted-foreground"
-      >
-        <AnalyticsTimeTooltipTarget
-          className="block truncate"
-          locale={locale}
-          timestamp={row.occurredAt}
-        >
-          <RelativeTimeValue locale={locale} timestamp={row.occurredAt} />
-        </AnalyticsTimeTooltipTarget>
-      </TableCell>
-    ),
-    page: (
-      <TableCell adjustCheckboxPadding={false} className="max-w-64">
-        <AnalyticsDetailsTooltipTarget
-          className="block truncate"
-          locale={locale}
-          request={{
-            key: `event-page:${row.eventId}:${row.pathname}`,
-            items: [
-              {
-                label: labels.page,
-                value: formatPath(row.pathname),
-                copyValue: formatPath(row.pathname),
-              },
-            ],
-          }}
-        >
-          <span className="block truncate font-mono">
-            {formatPath(row.pathname)}
-          </span>
-        </AnalyticsDetailsTooltipTarget>
-      </TableCell>
-    ),
-    referrer: (
-      <TableCell adjustCheckboxPadding={false} className="max-w-44">
-        <AnalyticsDetailsTooltipTarget
-          className="block"
-          locale={locale}
-          request={{
-            key: `event-referrer:${row.eventId}:${referrerHost}`,
-            items: [
-              referrerHost
-                ? {
-                    label: messages.common.referrerHost,
-                    value: referrerHost,
-                    copyValue: referrerHost,
-                  }
-                : {
-                    label: messages.common.referrer,
-                    value: messages.overview.direct,
-                  },
-            ],
-          }}
-        >
-          <ReferrerMeta
-            referrerHost={row.referrerHost || ""}
-            directLabel={messages.overview.direct}
-            className="w-full"
-          />
-        </AnalyticsDetailsTooltipTarget>
-      </TableCell>
-    ),
-    location: (
-      <TableCell adjustCheckboxPadding={false} className="max-w-52">
-        <AnalyticsDetailsTooltipTarget
-          className="block"
-          locale={locale}
-          request={{
-            key: `event-location:${row.eventId}:${row.country}:${row.region}:${row.city}`,
-            items: [
-              {
-                label: messages.common.location,
-                value: (
+  const cells: ReactNode[] = [];
+  for (const columnId of columns) {
+    switch (columnId) {
+      case "visitor":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <TableCell
+                adjustCheckboxPadding={false}
+                className="max-w-36 pl-4"
+              >
+                <div className="flex w-28 min-w-0 items-center gap-2">
+                  <VisitorAvatar
+                    seed={resolveVisitorAvatarSeed(row.userId, row.visitorId)}
+                    className="size-6"
+                  />
+                  <AnalyticsDetailsTooltipTarget
+                    className="min-w-0 truncate"
+                    locale={locale}
+                    request={{
+                      key: `event-visitor:${row.eventId}:${visitorIdentifier.label}:${visitorIdentifier.value}`,
+                      items: [
+                        {
+                          label: visitorIdentifier.label,
+                          value:
+                            visitorIdentifier.value || messages.common.unknown,
+                          copyValue: visitorIdentifier.value || undefined,
+                        },
+                      ],
+                    }}
+                  >
+                    <span className="min-w-0 truncate font-mono">
+                      {visitorDisplayId}
+                    </span>
+                  </AnalyticsDetailsTooltipTarget>
+                </div>
+              </TableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      case "eventName":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <TableCell adjustCheckboxPadding={false} className="max-w-48">
+                <AnalyticsDetailsTooltipTarget
+                  className="block truncate"
+                  locale={locale}
+                  request={{
+                    key: `event-name:${row.eventId}:${row.eventName}`,
+                    items: [
+                      {
+                        label: labels.eventName,
+                        value: row.eventName || messages.common.unknown,
+                        copyValue: row.eventName || undefined,
+                      },
+                    ],
+                  }}
+                >
+                  <span className="block truncate font-medium">
+                    {row.eventName}
+                  </span>
+                </AnalyticsDetailsTooltipTarget>
+              </TableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      case "eventId":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <TableCell adjustCheckboxPadding={false} className="max-w-32">
+                <AnalyticsDetailsTooltipTarget
+                  className="block truncate"
+                  locale={locale}
+                  request={{
+                    key: `event-id:${row.eventId}`,
+                    items: [
+                      {
+                        label: labels.eventId,
+                        value: row.eventId || messages.common.unknown,
+                        copyValue: row.eventId || undefined,
+                      },
+                    ],
+                  }}
+                >
+                  <span className="block truncate font-mono text-muted-foreground">
+                    {row.eventId}
+                  </span>
+                </AnalyticsDetailsTooltipTarget>
+              </TableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      case "occurredAt":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <TableCell
+                adjustCheckboxPadding={false}
+                className="max-w-36 text-center font-mono text-muted-foreground"
+              >
+                <AnalyticsTimeTooltipTarget
+                  className="block truncate"
+                  locale={locale}
+                  timestamp={row.occurredAt}
+                >
+                  <RelativeTimeValue
+                    locale={locale}
+                    timestamp={row.occurredAt}
+                  />
+                </AnalyticsTimeTooltipTarget>
+              </TableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      case "page":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <TableCell adjustCheckboxPadding={false} className="max-w-64">
+                <AnalyticsDetailsTooltipTarget
+                  className="block truncate"
+                  locale={locale}
+                  request={{
+                    key: `event-page:${row.eventId}:${row.pathname}`,
+                    items: [
+                      {
+                        label: labels.page,
+                        value: formatPath(row.pathname),
+                        copyValue: formatPath(row.pathname),
+                      },
+                    ],
+                  }}
+                >
+                  <span className="block truncate font-mono">
+                    {formatPath(row.pathname)}
+                  </span>
+                </AnalyticsDetailsTooltipTarget>
+              </TableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      case "referrer": {
+        const referrerHost = row.referrerHost.trim();
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <TableCell adjustCheckboxPadding={false} className="max-w-44">
+                <AnalyticsDetailsTooltipTarget
+                  className="block"
+                  locale={locale}
+                  request={{
+                    key: `event-referrer:${row.eventId}:${referrerHost}`,
+                    items: [
+                      referrerHost
+                        ? {
+                            label: messages.common.referrerHost,
+                            value: referrerHost,
+                            copyValue: referrerHost,
+                          }
+                        : {
+                            label: messages.common.referrer,
+                            value: messages.overview.direct,
+                          },
+                    ],
+                  }}
+                >
+                  <ReferrerMeta
+                    referrerHost={row.referrerHost || ""}
+                    directLabel={messages.overview.direct}
+                    className="w-full"
+                  />
+                </AnalyticsDetailsTooltipTarget>
+              </TableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      }
+      case "location":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <TableCell adjustCheckboxPadding={false} className="max-w-52">
+                <AnalyticsDetailsTooltipTarget
+                  className="block"
+                  locale={locale}
+                  request={{
+                    key: `event-location:${row.eventId}:${row.country}:${row.region}:${row.city}`,
+                    items: [
+                      {
+                        label: messages.common.location,
+                        value: (
+                          <CountryRegionMeta
+                            locale={locale}
+                            messages={messages}
+                            country={row.country || ""}
+                            region={row.region}
+                            city={row.city}
+                            className="max-w-none text-background [&_.text-foreground]:text-background"
+                          />
+                        ),
+                      },
+                    ],
+                  }}
+                >
                   <CountryRegionMeta
                     locale={locale}
                     messages={messages}
                     country={row.country || ""}
                     region={row.region}
-                    city={row.city}
-                    className="max-w-none text-background [&_.text-foreground]:text-background"
+                    className="w-full"
                   />
-                ),
-              },
-            ],
-          }}
-        >
-          <CountryRegionMeta
-            locale={locale}
-            messages={messages}
-            country={row.country || ""}
-            region={row.region}
-            className="w-full"
-          />
-        </AnalyticsDetailsTooltipTarget>
-      </TableCell>
-    ),
-    os: (
-      <TableCell adjustCheckboxPadding={false} className="max-w-40">
-        <OsMeta
-          os={row.os || ""}
-          version={row.osVersion}
-          unknownLabel={messages.common.unknown}
-          className="w-full"
-        />
-      </TableCell>
-    ),
-    browser: (
-      <TableCell adjustCheckboxPadding={false} className="max-w-40">
-        <BrowserMeta
-          browser={row.browser || ""}
-          version={row.browserVersion}
-          unknownLabel={messages.common.unknown}
-          className="w-full"
-        />
-      </TableCell>
-    ),
-    device: (
-      <TableCell adjustCheckboxPadding={false} className="max-w-36">
-        <DeviceMeta
-          deviceType={row.deviceType || ""}
-          deviceLabels={messages.common.deviceLabels}
-          unknownLabel={messages.common.unknown}
-          className="w-full"
-        />
-      </TableCell>
-    ),
-    payload: (
-      <TableCell
-        adjustCheckboxPadding={false}
-        className="pr-4 text-right font-mono tabular-nums"
-      >
-        {numberFormat(locale, row.valueCount)}
-      </TableCell>
-    ),
-    nodeCount: (
-      <TableCell
-        adjustCheckboxPadding={false}
-        className="pr-4 text-right font-mono tabular-nums"
-      >
-        {numberFormat(locale, row.nodeCount)}
-      </TableCell>
-    ),
-  };
-
-  return (
-    <>
-      {columns.map((columnId) => (
-        <Fragment key={columnId}>{cells[columnId]}</Fragment>
-      ))}
-    </>
-  );
+                </AnalyticsDetailsTooltipTarget>
+              </TableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      case "os":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <TableCell adjustCheckboxPadding={false} className="max-w-40">
+                <OsMeta
+                  os={row.os || ""}
+                  version={row.osVersion}
+                  unknownLabel={messages.common.unknown}
+                  className="w-full"
+                />
+              </TableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      case "browser":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <TableCell adjustCheckboxPadding={false} className="max-w-40">
+                <BrowserMeta
+                  browser={row.browser || ""}
+                  version={row.browserVersion}
+                  unknownLabel={messages.common.unknown}
+                  className="w-full"
+                />
+              </TableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      case "device":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <TableCell adjustCheckboxPadding={false} className="max-w-36">
+                <DeviceMeta
+                  deviceType={row.deviceType || ""}
+                  deviceLabels={messages.common.deviceLabels}
+                  unknownLabel={messages.common.unknown}
+                  className="w-full"
+                />
+              </TableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      case "payload":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <TableCell
+                adjustCheckboxPadding={false}
+                className="pr-4 text-right font-mono tabular-nums"
+              >
+                {numberFormat(locale, row.valueCount)}
+              </TableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      case "nodeCount":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <TableCell
+                adjustCheckboxPadding={false}
+                className="pr-4 text-right font-mono tabular-nums"
+              >
+                {numberFormat(locale, row.nodeCount)}
+              </TableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      default: {
+        const unexpectedColumn: never = columnId;
+        cells.push(<Fragment key={unexpectedColumn} />);
+      }
+    }
+  }
+  return <>{cells}</>;
 });
 const EventRecordsTable = memo(function EventRecordsTable({
   locale,
