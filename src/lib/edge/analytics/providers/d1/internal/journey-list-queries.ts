@@ -177,9 +177,13 @@ function scopedAggregationFilteredVisitsCte(
   dataset: ScopedDatasetSql,
   entity: "visitor" | "session",
   targetClause: string,
+  omitRedundantSessionMembership = false,
 ): string {
   const column = entity === "visitor" ? "visitor_id" : "session_id";
-  const eventTargetClause = targetClause || "";
+  const eventTargetClause = targetClause.replace(
+    /^WHERE\s+(session_id|visitor_id)\s*=/i,
+    "WHERE e.$1 =",
+  );
   return `filtered_visits AS (
   SELECT v.*, 1 AS is_visit_observation
   FROM ${dataset.visitRelation} v
@@ -187,10 +191,14 @@ function scopedAggregationFilteredVisitsCte(
   UNION ALL
   SELECT ${EVENT_ONLY_VISIT_PROJECTION}
   FROM ${dataset.eventRelation} e
-  INNER JOIN ${entity === "visitor" ? dataset.visitorRelation : dataset.sessionRelation} entity_ids
+  ${
+    omitRedundantSessionMembership
+      ? "WHERE e.site_pk IS NOT NULL AND TRIM(COALESCE(e.session_id, '')) != '' AND"
+      : `INNER JOIN ${entity === "visitor" ? dataset.visitorRelation : dataset.sessionRelation} entity_ids
     ON entity_ids.site_pk = e.site_pk
    AND entity_ids.${column} = e.${column}
-  WHERE NOT EXISTS (
+  WHERE`
+  } NOT EXISTS (
     SELECT 1
     FROM ${dataset.visitRelation} existing_visit
     WHERE existing_visit.site_pk = e.site_pk
@@ -675,13 +683,34 @@ session_search_entities AS (
           value: options.target.value,
         })
     : (filter?.clause ?? "");
+  // The canonical session relation is the distinct union of scoped
+  // visits and events. A nonblank event session already belongs to it.
+  // Keep other datasets and query shapes on the original path.
+  const root = filters.root;
+  const omitRedundantSessionMembership =
+    !options.analysis &&
+    !options.target &&
+    !options.cursor &&
+    !options.search?.trim() &&
+    options.sort.key === "startedAt" &&
+    options.sort.direction === "desc" &&
+    (scopedDataset?.scope === "visitor" ||
+      scopedDataset?.scope === "session") &&
+    scopedDataset.sessionRelation === "scope_final_sessions" &&
+    root?.kind === "and" &&
+    root.children.some((child) => child.kind === "or" || child.kind === "not");
   const sql = `
 WITH
 ${scopedDataset?.ctes ?? `${buildVisitSourceCte()},\n${buildCustomEventSourceCte()}`},
 ${scopedDataset ? `event_source AS (SELECT * FROM ${scopedDataset.eventRelation}),` : ""}
 ${
   scopedDataset
-    ? scopedAggregationFilteredVisitsCte(scopedDataset, "session", targetClause)
+    ? scopedAggregationFilteredVisitsCte(
+        scopedDataset,
+        "session",
+        targetClause,
+        omitRedundantSessionMembership,
+      )
     : expandEntities
       ? entityFilterCtes("session", targetClause, searchSql?.condition)
       : `filtered_visits AS (
