@@ -94,11 +94,13 @@ export function TimeSeriesCard({
         ? "filter-unsupported"
         : results.some((r) => r.status === "error")
           ? "error"
-          : results.some((r) => r.status === "loading")
-            ? "loading"
-            : data.length === 0
-              ? "empty"
-              : "ready";
+          : results.some((r) => r.status === "realtime-limited")
+            ? "realtime-limited"
+            : results.some((r) => r.status === "loading")
+              ? "loading"
+              : data.length === 0
+                ? "empty"
+                : "ready";
   const goalName = useGoalName(slot?.bindings[0], definitionId);
   const label =
     card.title ||

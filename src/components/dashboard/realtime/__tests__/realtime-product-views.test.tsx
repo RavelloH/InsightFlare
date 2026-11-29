@@ -16,7 +16,10 @@ import { TooltipProvider } from "@insightflare/ui/tooltip";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { classifyRealtimeLogEvent } from "@/components/dashboard/realtime/model";
-import { buildRealtimeTrendData } from "@/components/dashboard/realtime/realtime-trend-data";
+import {
+  buildRealtimeTrendData,
+  readRealtimeOnlineTrend,
+} from "@/components/dashboard/realtime/realtime-trend-data";
 import {
   buildPanelMinuteViews,
   RealtimeActiveBadge,
@@ -1438,6 +1441,44 @@ describe("realtime product views", () => {
       ].map(classifyRealtimeLogEvent),
     ).toEqual(["enter", "view", "exit", "visibility", "view"]);
   });
+  it("shares the presence trend without changing historical buckets and rolls over at the minute boundary", () => {
+    const minute = 60_000;
+    const base = 60 * minute;
+    const events = [
+      { eventType: "visit", eventAt: base + 500, visitorId: "b", visitId: "b" },
+      {
+        eventType: "visit",
+        eventAt: base - 4 * minute,
+        visitorId: "a",
+        visitId: "a",
+      },
+    ] as RealtimeEvent[];
+    const initial = readRealtimeOnlineTrend(events, base + 1000, 2);
+    expect(initial).toEqual(
+      buildRealtimeTrendData(events, base + 1000).map((point) => ({
+        timestampMs: point.timestampMs,
+        value: point.visitors,
+      })),
+    );
+    expect(readRealtimeOnlineTrend(events, base + 2000, 2)).toBe(initial);
+    const expired = readRealtimeOnlineTrend(events, base + 3000, 1);
+    expect(expired.slice(0, -1)).toEqual(initial.slice(0, -1));
+    expect(expired.at(-1)?.value).toBe(1);
+    expect(initial.at(-1)?.value).toBe(2);
+    const next = readRealtimeOnlineTrend(events, base + minute, 2);
+    expect(next).not.toBe(expired);
+    expect(next).toEqual(
+      buildRealtimeTrendData(events, base + minute).map((point) => ({
+        timestampMs: point.timestampMs,
+        value: point.visitors,
+      })),
+    );
+    expect(next[0]?.timestampMs).toBe(initial[0]!.timestampMs + minute);
+    expect(readRealtimeOnlineTrend([...events], base + minute, 2)).not.toBe(
+      next,
+    );
+  });
+
   it("projects 30 calendar-minute view buckets with identical array and cached-block results", () => {
     const now = 60 * 60000 + 500,
       first = 31 * 60000;

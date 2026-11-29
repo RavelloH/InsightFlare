@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 
 import { useDashboardComparisonQuery } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
-import { buildRealtimeTrendData } from "@/components/dashboard/realtime/realtime-trend-data";
+import { readRealtimeOnlineTrend } from "@/components/dashboard/realtime/realtime-trend-data";
 import { useRealtimeChannelSelector } from "@/hooks/use-realtime-channel";
 import type {
   Binding,
@@ -38,6 +38,8 @@ import {
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import { teamDashboardQueryOptions } from "@/lib/dashboard/team-dashboard-query";
 import { FILTER_DOCUMENT_VERSION } from "@/lib/filter-contract";
+import { selectRealtimeCoverage } from "@/lib/realtime/coverage";
+import type { RealtimeChannelState } from "@/lib/realtime/types";
 
 import {
   scheduleCardRead,
@@ -53,6 +55,23 @@ export interface ScalarResult {
 
 const EMPTY_FILTERS = { version: FILTER_DOCUMENT_VERSION, root: null } as const;
 const STALE = 60_000;
+
+function selectActiveVisitors(state: RealtimeChannelState) {
+  if (state.status === "failed") return "error" as const;
+  if (state.status !== "connected" || state.snapshotActiveNow === null)
+    return null;
+  return selectRealtimeCoverage(state).presenceReady
+    ? state.activeNow
+    : ("limited" as const);
+}
+
+function selectOnlineTrendEvents(state: RealtimeChannelState) {
+  if (state.status !== "connected") return null;
+  const { presenceReady, snapshotReady } = selectRealtimeCoverage(state);
+  return presenceReady && snapshotReady
+    ? (state.eventCollection ?? state.events)
+    : null;
+}
 
 /**
  * One scalar (plus its series and previous-period reference) for a binding,
@@ -309,7 +328,7 @@ export function useScalarSeries(
   // Realtime ignores the dashboard window and filters by design.
   const activeNow = useRealtimeChannelSelector(
     siteId,
-    (state) => (state.status === "connected" ? state.activeNow : null),
+    selectActiveVisitors,
     Object.is,
     { enabled: ready && family === "realtime" && filters.root === null },
   );
@@ -340,10 +359,7 @@ export function useScalarSeries(
   // visitors online over the last 25 minutes, like the realtime page.
   const realtimeEvents = useRealtimeChannelSelector(
     siteId,
-    (state) =>
-      state.status === "connected"
-        ? (state.eventCollection ?? state.events)
-        : null,
+    selectOnlineTrendEvents,
     Object.is,
     {
       enabled:
@@ -485,6 +501,9 @@ export function useScalarSeries(
           performance,
         );
       case "realtime":
+        if (activeNow === "error") return { status: "error", series: null };
+        if (activeNow === "limited")
+          return { status: "realtime-limited", series: null };
         return activeNow === null
           ? { status: "loading", series: null }
           : {
@@ -493,13 +512,11 @@ export function useScalarSeries(
                 value: activeNow,
                 reference: null,
                 points: realtimeEvents
-                  ? buildRealtimeTrendData(
+                  ? readRealtimeOnlineTrend(
                       realtimeEvents,
                       Math.max(Date.now(), minute),
-                    ).map((point) => ({
-                      timestampMs: point.timestampMs,
-                      value: point.visitors,
-                    }))
+                      activeNow,
+                    )
                   : [],
               },
             };

@@ -97,9 +97,11 @@ export function useCalculatedSeries(
       ? "filter-unsupported"
       : statuses.includes("error")
         ? "error"
-        : statuses.includes("loading")
-          ? "loading"
-          : "ready";
+        : statuses.includes("realtime-limited")
+          ? "realtime-limited"
+          : statuses.includes("loading")
+            ? "loading"
+            : "ready";
   if (status !== "ready") return { status, series: null };
   const pick = (read: (series: ScalarSeries) => number | null) =>
     Object.fromEntries(

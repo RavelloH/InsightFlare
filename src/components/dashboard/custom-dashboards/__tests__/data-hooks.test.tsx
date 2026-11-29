@@ -8,6 +8,10 @@ import type {
   SlotType,
 } from "@/lib/custom-dashboards/contract/config";
 import { FILTER_DOCUMENT_VERSION } from "@/lib/filter-contract";
+import type {
+  RealtimeChannelState,
+  RealtimeEventCollection,
+} from "@/lib/realtime/types";
 
 const mocks = vi.hoisted(() => ({
   query: {
@@ -34,6 +38,11 @@ const mocks = vi.hoisted(() => ({
   fetchTeamDashboard: vi.fn(),
   fetchPrivateJson: vi.fn(),
   activeNow: null as number | null,
+  realtimeStatus: "connected" as RealtimeChannelState["status"],
+  snapshotActiveNow: null as number | null,
+  snapshotCoverage: undefined as RealtimeChannelState["snapshotCoverage"],
+  retentionCoverage: undefined as RealtimeChannelState["retentionCoverage"],
+  eventCollection: undefined as RealtimeEventCollection | undefined,
   replaceUrl: vi.fn(),
   search: "",
 }));
@@ -73,19 +82,19 @@ vi.mock("@/hooks/use-realtime-channel", () => ({
   useRealtimeChannelSelector: (
     _siteId: string,
     select: (state: unknown) => unknown,
+    _equal: unknown,
+    options?: { enabled?: boolean },
   ) =>
-    mocks.activeNow === null
+    options?.enabled === false
       ? null
       : select({
-          status: "connected",
-          activeNow: mocks.activeNow,
-          events: [
-            {
-              eventType: "pageview",
-              eventAt: Date.now(),
-              visitorId: "v1",
-            },
-          ],
+          status: mocks.realtimeStatus,
+          activeNow: mocks.activeNow ?? 0,
+          snapshotActiveNow: mocks.snapshotActiveNow,
+          snapshotCoverage: mocks.snapshotCoverage,
+          retentionCoverage: mocks.retentionCoverage,
+          eventCollection: mocks.eventCollection,
+          events: [],
         }),
 }));
 vi.mock("@/lib/dashboard/client/history", () => ({
@@ -274,6 +283,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.query.filters = { version: FILTER_DOCUMENT_VERSION, root: null };
   mocks.activeNow = null;
+  mocks.realtimeStatus = "connected";
+  mocks.snapshotActiveNow = null;
+  mocks.snapshotCoverage = undefined;
+  mocks.retentionCoverage = undefined;
+  mocks.eventCollection = undefined;
   mocks.search = "";
 });
 afterEach(() => {
@@ -634,20 +648,103 @@ describe("useScalarSeries", () => {
     expect(result.current.series?.value).toBe(4);
   });
 
-  it("uses the realtime channel for active visitors", () => {
+  it("never publishes online counts before a complete presence snapshot", () => {
+    const read = () =>
+      renderHook(() =>
+        useScalarSeries(
+          binding(site),
+          type("realtime.active-visitors"),
+          options,
+        ),
+      ).current;
     mocks.activeNow = 7;
-    const result = renderHook(() =>
-      useScalarSeries(binding(site), type("realtime.active-visitors"), options),
-    );
-    expect(result.current).toMatchObject({
+    expect(read()).toEqual({ status: "loading", series: null });
+    mocks.snapshotActiveNow = 7;
+    expect(read()).toMatchObject({ status: "ready", series: { value: 7 } });
+    mocks.snapshotCoverage = {
+      fromMs: 0,
+      toMs: 1000,
+      eventsComplete: false,
+      visitsComplete: false,
+      presenceWindowComplete: false,
+      recentWindowComplete: false,
+    };
+    expect(read()).toEqual({ status: "realtime-limited", series: null });
+    mocks.snapshotCoverage = {
+      ...mocks.snapshotCoverage,
+      presenceWindowComplete: true,
+    };
+    expect(read()).toMatchObject({
       status: "ready",
-      series: { value: 7 },
+      series: { value: 7, points: [] },
     });
-    mocks.activeNow = null;
-    const pending = renderHook(() =>
-      useScalarSeries(binding(site), type("realtime.active-visitors"), options),
-    );
-    expect(pending.current.status).toBe("loading");
+    mocks.snapshotCoverage = {
+      ...mocks.snapshotCoverage,
+      recentWindowComplete: true,
+    };
+    expect(read().series?.points).toHaveLength(25);
+    mocks.retentionCoverage = {
+      afterMs: 1000,
+      presenceWindowComplete: false,
+      recentWindowComplete: false,
+    };
+    expect(read()).toEqual({ status: "realtime-limited", series: null });
+    mocks.retentionCoverage = {
+      ...mocks.retentionCoverage,
+      presenceWindowComplete: true,
+    };
+    expect(read()).toMatchObject({
+      status: "ready",
+      series: { value: 7, points: [] },
+    });
+    mocks.realtimeStatus = "disconnected";
+    expect(read()).toEqual({ status: "loading", series: null });
+    mocks.realtimeStatus = "connected";
+    mocks.snapshotActiveNow = null;
+    expect(read()).toEqual({ status: "loading", series: null });
+    mocks.realtimeStatus = "failed";
+    expect(read()).toEqual({ status: "error", series: null });
+    mocks.realtimeStatus = "connected";
+    mocks.snapshotActiveNow = 0;
+    mocks.activeNow = 0;
+    mocks.snapshotCoverage = undefined;
+    mocks.retentionCoverage = undefined;
+    expect(read()).toMatchObject({ status: "ready", series: { value: 0 } });
+  });
+
+  it("shares the bounded online projection between same-site trend cards", () => {
+    mocks.activeNow = 3;
+    mocks.snapshotActiveNow = 3;
+    const forEach = vi.fn();
+    mocks.eventCollection = {
+      length: 0,
+      forEach,
+      slice: vi.fn(() => []),
+      find: vi.fn(),
+    };
+    const read = () =>
+      renderHook(() =>
+        useScalarSeries(
+          binding(site),
+          type("realtime.active-visitors"),
+          options,
+        ),
+      ).current;
+    const first = read();
+    const second = read();
+    expect(first.series?.points).toBe(second.series?.points);
+    expect(first.series?.points.at(-1)?.value).toBe(3);
+    expect(forEach).toHaveBeenCalledTimes(1);
+    // Expiry of active visitors alone must not rescan historical buckets.
+    mocks.activeNow = 2;
+    const expired = read();
+    expect(expired.series?.points.at(-1)?.value).toBe(2);
+    expect(first.series?.points.at(-1)?.value).toBe(3);
+    expect(forEach).toHaveBeenCalledTimes(1);
+    mocks.eventCollection = { ...mocks.eventCollection, forEach: vi.fn() };
+    const other = read();
+    expect(other.series?.points).not.toBe(expired.series?.points);
+    expect(mocks.eventCollection.forEach).toHaveBeenCalledTimes(1);
   });
 
   it("sums team sites and forwards the effective filter to the team query", async () => {

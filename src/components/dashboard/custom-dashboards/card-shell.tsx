@@ -30,7 +30,9 @@ export type CardStatus =
   | "unavailable"
   | "unsupported"
   /** The source cannot apply the active filter; never silently ignored. */
-  | "filter-unsupported";
+  | "filter-unsupported"
+  /** The available live facts cannot establish a reliable presence count. */
+  | "realtime-limited";
 
 interface CardChrome {
   /** Header icon for the card's visualization family. */
@@ -62,6 +64,11 @@ function noticeFor(status: CardStatus, messages: AppMessages) {
   switch (status) {
     case "error":
       return { text: copy.error, Icon: RiErrorWarningLine };
+    case "realtime-limited":
+      return {
+        text: messages.realtime.presenceUnavailable,
+        Icon: RiInformationLine,
+      };
     case "filter-unsupported":
       return { text: copy.filterUnsupported, Icon: RiFilterOffLine };
     case "unavailable":
