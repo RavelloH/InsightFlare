@@ -18,6 +18,7 @@ interface SessionAggregationOptions {
   cursorWhere?: string;
   limitOffset?: string;
   pageFirst?: boolean;
+  pageDetailsCte?: string;
 }
 
 export interface ScopedFactsSqlOptions {
@@ -216,6 +217,7 @@ scope_visitor_facts AS (
 function buildPageEntityCtes(
   options: VisitorAggregationOptions | SessionAggregationOptions,
   entity: "visitor" | "session",
+  factsRelation: "filtered_visits" | "page_facts" = "filtered_visits",
 ): string {
   if (!options.pageFirst) return "";
   const id = entity === "visitor" ? "visitor_id" : "session_id";
@@ -248,7 +250,7 @@ function buildPageEntityCtes(
   return `
 page_metrics AS NOT MATERIALIZED (
   SELECT fv.${id}, ${metrics}
-  FROM filtered_visits fv
+  FROM ${factsRelation} fv
   WHERE fv.${id} != ''
   ${options.searchWhere ?? ""}
   GROUP BY fv.${id}
@@ -378,7 +380,7 @@ export function buildSessionAggregationSql(
     ? "first_rank = last_rank"
     : "latest_rank = 1";
   return `
-${buildPageEntityCtes(options, "session")}ranked_visits AS (
+${buildPageEntityCtes(options, "session", options.pageDetailsCte ? "page_facts" : "filtered_visits")}${options.pageDetailsCte ? options.pageDetailsCte + ",\n" : ""}ranked_visits AS (
   SELECT
     fv.*,${
       options.pageFirst

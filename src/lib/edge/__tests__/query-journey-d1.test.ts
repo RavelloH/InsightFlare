@@ -1028,6 +1028,108 @@ describe("edge journey detail D1 queries", () => {
           "AND e.session_id = ?",
         );
       }
+      // Event-only, tied starts, and multi-visit sessions must survive
+      // narrow time pagination with the exact same page boundary.
+      const longWindow = {
+        ...targetWindow,
+        endExclusiveMs: targetWindow.startMs + 7 * 86_400_000,
+        nowMs: targetWindow.startMs + 8 * 86_400_000,
+      };
+      const addVisit = sqlite.database.prepare(
+        "INSERT INTO visits (visit_id, site_id, visitor_id, session_id, status, started_at, last_activity_at, pathname, hostname) VALUES (?, ?, ?, ?, 'closed', ?, ?, '/normal', 'example.test')",
+      );
+      for (let i = 0; i < 12; i++) {
+        const at = baseMs + Math.floor(i / 2) * 1000;
+        addVisit.run(
+          "list-" + i,
+          siteId,
+          "visitor-" + i,
+          "session-" + i,
+          at,
+          at,
+        );
+      }
+      addVisit.run(
+        "list-later",
+        siteId,
+        "visitor-0",
+        "session-0",
+        eventAt + 1000,
+        eventAt + 1000,
+      );
+      addVisit.run(
+        "list-blank",
+        siteId,
+        "visitor-blank",
+        "",
+        eventAt + 2000,
+        eventAt + 2000,
+      );
+      const prepared = prepareScopedQuery("sessions", {
+        context: siteQueryContext(siteId, "private-dashboard"),
+        time: createQueryTime(
+          longWindow.startMs,
+          longWindow.endExclusiveMs,
+          longWindow.timeZone,
+          longWindow.nowMs,
+        ),
+        filters: EMPTY_FILTER_DOCUMENT,
+        scopePreference: "event",
+      }).filters!;
+      const opts = {
+        limit: 10,
+        sort: { key: "startedAt" as const, direction: "desc" as const },
+      };
+      const full = await querySessionListPageFromD1(
+        sqlite.env,
+        siteId,
+        longWindow,
+        prepared,
+        { ...opts, limit: 50 },
+      );
+      expect(full.rows).toHaveLength(13);
+      expect(full.rows[0]).toEqual(sessionRows[0]);
+      expect(sqlite.calls.at(-1)?.sql).not.toContain(
+        "page_facts AS NOT MATERIALIZED",
+      );
+      const first = await querySessionListPageFromD1(
+        sqlite.env,
+        siteId,
+        longWindow,
+        prepared,
+        opts,
+      );
+      expect(first.rows).toEqual(full.rows.slice(0, 10));
+      expect(first.nextCursor).not.toBeNull();
+      expect(sqlite.calls.at(-1)?.sql).toContain(
+        "page_facts AS NOT MATERIALIZED",
+      );
+      expect(sqlite.calls.at(-1)?.sql).toContain(
+        "WHERE v.session_id IN (SELECT sessionId FROM page_entities)",
+      );
+      const next = await querySessionListPageFromD1(
+        sqlite.env,
+        siteId,
+        longWindow,
+        prepared,
+        { ...opts, cursor: first.nextCursor },
+      );
+      expect(next.rows).toEqual(full.rows.slice(10));
+      expect(next.nextCursor).toBeNull();
+      expect(sqlite.calls.at(-1)?.sql).not.toContain(
+        "page_facts AS NOT MATERIALIZED",
+      );
+      const short = await querySessionListPageFromD1(
+        sqlite.env,
+        siteId,
+        targetWindow,
+        prepared,
+        opts,
+      );
+      expect(short).toEqual(first);
+      expect(sqlite.calls.at(-1)?.sql).not.toContain(
+        "page_facts AS NOT MATERIALIZED",
+      );
     } finally {
       sqlite.close();
     }

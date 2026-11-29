@@ -229,22 +229,44 @@ function scopedAggregationFilteredVisitsCte(
   targetClause: string,
   omitRedundantSessionMembership = false,
   compactSessionFacts = false,
+  pageMode?: "time" | "details",
 ): string {
   const column = entity === "visitor" ? "visitor_id" : "session_id";
   const eventTargetClause = targetClause.replace(
     /^WHERE\s+(session_id|visitor_id)\s*=/i,
     "WHERE e.$1 =",
   );
-  return `filtered_visits AS (
-  SELECT ${compactSessionFacts ? SESSION_LIST_VISIT_PROJECTION : "v.*"}, 1 AS is_visit_observation
+  const visitProjection =
+    pageMode === "time"
+      ? "v.session_id, v.started_at"
+      : (compactSessionFacts ? SESSION_LIST_VISIT_PROJECTION : "v.*") +
+        ", 1 AS is_visit_observation";
+  const eventProjection =
+    pageMode === "time"
+      ? "e.session_id, e.occurred_at AS started_at"
+      : compactSessionFacts
+        ? SESSION_LIST_EVENT_PROJECTION
+        : EVENT_ONLY_VISIT_PROJECTION;
+  const pageVisitWhere =
+    pageMode === "details"
+      ? "WHERE v.session_id IN (SELECT sessionId FROM page_entities)"
+      : targetClause;
+  const pageEventWhere =
+    pageMode === "details"
+      ? "e.session_id IN (SELECT sessionId FROM page_entities) AND "
+      : "";
+  return `${pageMode === "time" ? "page_facts AS NOT MATERIALIZED" : "filtered_visits AS"} (
+  SELECT ${visitProjection}
   FROM ${dataset.visitRelation} v
-  ${targetClause}
+  ${pageVisitWhere}
   UNION ALL
-  SELECT ${compactSessionFacts ? SESSION_LIST_EVENT_PROJECTION : EVENT_ONLY_VISIT_PROJECTION}
+  SELECT ${eventProjection}
   FROM ${dataset.eventRelation} e
   ${
     omitRedundantSessionMembership
-      ? "WHERE e.site_pk IS NOT NULL AND TRIM(COALESCE(e.session_id, '')) != '' AND"
+      ? "WHERE " +
+        pageEventWhere +
+        "e.site_pk IS NOT NULL AND TRIM(COALESCE(e.session_id, '')) != '' AND"
       : `INNER JOIN ${entity === "visitor" ? dataset.visitorRelation : dataset.sessionRelation} entity_ids
     ON entity_ids.site_pk = e.site_pk
    AND entity_ids.${column} = e.${column}
@@ -756,6 +778,19 @@ session_search_entities AS (
     defaultScopedSessionPage &&
     (omitRedundantSessionMembership ||
       (scopedDataset?.scope === "event" && root === null));
+  // A narrow time scan plus indexed detail reads is cheaper for measured
+  // small, long-window unfiltered pages. Do not repeat expensive entity
+  // qualification or apply it to larger pages / short windows.
+  const windowMs = window.endExclusiveMs - window.startMs;
+  const narrowDefaultPage =
+    defaultScopedSessionPage &&
+    scopedDataset?.scope === "event" &&
+    root === null &&
+    Number.isInteger(options.limit) &&
+    options.limit >= 10 &&
+    options.limit <= 20 &&
+    windowMs >= 7 * 86_400_000 &&
+    windowMs <= 30 * 86_400_000;
   const sql = `
 WITH
 ${scopedDataset?.ctes ?? `${buildVisitSourceCte()},\n${buildCustomEventSourceCte()}`},
@@ -766,8 +801,9 @@ ${
         scopedDataset,
         "session",
         targetClause,
-        omitRedundantSessionMembership,
+        omitRedundantSessionMembership || narrowDefaultPage,
         compactSessionFacts,
+        narrowDefaultPage ? "time" : undefined,
       )
     : expandEntities
       ? entityFilterCtes("session", targetClause, searchSql?.condition)
@@ -786,6 +822,17 @@ ${buildSessionAggregationSql({
   limitOffset: "LIMIT ?",
   pageFirst: true,
   pageSortKey: options.sort.key,
+  pageDetailsCte:
+    narrowDefaultPage && scopedDataset
+      ? scopedAggregationFilteredVisitsCte(
+          scopedDataset,
+          "session",
+          "",
+          true,
+          true,
+          "details",
+        )
+      : undefined,
 })}`;
   const records = await queryD1All<Record<string, unknown>>(env, sql, [
     ...(scopedDataset
