@@ -255,15 +255,7 @@ export function OverviewTrendSection({
       return buildEmptyTrendData(dataWindow);
     }
     return normalizeTrendData(dataWindow, trendData.data);
-  }, [
-    dataWindow.from,
-    dataWindow.interval,
-    dataWindow.timeZone,
-    dataWindow.to,
-    hasTrendData,
-    isPending,
-    trendData.data,
-  ]);
+  }, [dataWindow, hasTrendData, isPending, trendData.data]);
   const comparisonTrendDisplayData = useMemo(() => {
     if (!comparisonQuery || !trendQueryData?.comparisonTrendData) {
       return undefined;

@@ -171,10 +171,13 @@ export function DashboardShell({
   // The matched team route is the authority for its site list. During a
   // navigation the URL may advance before its context, so never issue a second
   // request using a pathname-derived team or reuse another team's sites.
-  const resolvedSites =
-    activeTeamSlug && activeTeamSlug === liveActiveTeamSlug
-      ? (sites ?? [])
-      : [];
+  const resolvedSites = useMemo(
+    () =>
+      activeTeamSlug && activeTeamSlug === liveActiveTeamSlug
+        ? (sites ?? [])
+        : [],
+    [activeTeamSlug, liveActiveTeamSlug, sites],
+  );
   const isSidebarSitesLoading = Boolean(activeTeamId && sites === undefined);
   const resolvedTeamSections = useMemo(() => {
     if (teamSections) return teamSections;
@@ -725,6 +728,7 @@ export function DashboardShell({
     activeSiteName,
     authorizedActiveSite,
     resolvedActiveSiteSlug,
+    liveActiveTeamSlug,
     appRootHref,
     messages,
   ]);

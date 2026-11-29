@@ -336,11 +336,12 @@ function SelectContent({
   ...props
 }: SelectContentProps) {
   const ctx = useSelectContext("SelectContent");
+  const { itemIdFor, setHighlightedValue } = ctx;
   const viewportRef = React.useRef<HTMLDivElement | null>(null);
 
   const scrollValueIntoView = React.useCallback(
     (value: string) => {
-      const selectedItem = document.getElementById(ctx.itemIdFor(value));
+      const selectedItem = document.getElementById(itemIdFor(value));
       const viewport = viewportRef.current;
       if (!selectedItem || !viewport || viewport.clientHeight === 0) return;
 
@@ -354,15 +355,15 @@ function SelectContent({
         viewport.scrollTop += adjustedRect.bottom - viewportBottom;
       }
     },
-    [ctx.itemIdFor],
+    [itemIdFor],
   );
 
   const focusValue = React.useCallback(
     (val: string) => {
-      ctx.setHighlightedValue(val);
+      setHighlightedValue(val);
       scrollValueIntoView(val);
     },
-    [ctx.setHighlightedValue, scrollValueIntoView],
+    [setHighlightedValue, scrollValueIntoView],
   );
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {

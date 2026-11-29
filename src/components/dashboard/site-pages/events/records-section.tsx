@@ -42,6 +42,7 @@ import {
   OsMeta,
   ReferrerMeta,
   RelativeTimeValue,
+  resolveVisitorAvatarSeed,
   VisitorAvatar,
 } from "@/components/dashboard/journeys/journey-display";
 import { useDashboardQueryReady } from "@/components/dashboard/shell/dashboard-query-provider";
@@ -231,7 +232,7 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
       <TableCell className="max-w-36 pl-4">
         <div className="flex w-28 min-w-0 items-center gap-2">
           <VisitorAvatar
-            seed={visitorDisplayId || row.eventId}
+            seed={resolveVisitorAvatarSeed(row.userId, row.visitorId)}
             className="size-6"
           />
           <AnalyticsDetailsTooltipTarget

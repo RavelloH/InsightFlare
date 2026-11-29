@@ -150,6 +150,7 @@ export function mapEventSummaryCards(cards: EventSummaryCards) {
 }
 export function mapEventRecord(row: EventRecordRow) {
   return {
+    ...(row.userId?.trim() ? { userId: row.userId } : {}),
     eventId: row.eventId,
     eventName: row.eventName,
     occurredAt: row.occurredAt,

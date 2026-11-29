@@ -392,7 +392,10 @@ export function NotificationCenterClient({
     initialDataUpdatedAt: initialData?.fetchedAt,
     enabled: typeof window !== "undefined",
   });
-  const messagesList = messagesQuery.data?.messages ?? [];
+  const messagesList = useMemo(
+    () => messagesQuery.data?.messages ?? [],
+    [messagesQuery.data?.messages],
+  );
   const unreadAttentionCount = messagesQuery.data?.unreadAttentionCount ?? 0;
   const loading = messagesQuery.isPending;
 

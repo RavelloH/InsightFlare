@@ -1178,7 +1178,10 @@ describe("edge query event handlers low-level coverage", () => {
   it("uses a keyset cursor for event records and maps current rows", async () => {
     const { env, calls } = createD1Env([
       [
-        { ...eventRecord({ eventId: "evt-1" }), eventPk: 11 },
+        {
+          ...eventRecord({ eventId: "evt-1", userId: "account-42" }),
+          eventPk: 11,
+        },
         { ...eventRecord({ eventId: "evt-2" }), eventPk: 10 },
       ],
     ]);
@@ -1199,7 +1202,9 @@ describe("edge query event handlers low-level coverage", () => {
     await expect(response.json()).resolves.toMatchObject({
       ok: true,
       data: {
-        items: [{ eventId: "evt-1", eventName: "Signup" }],
+        items: [
+          { eventId: "evt-1", eventName: "Signup", userId: "account-42" },
+        ],
         pagination: {
           limit: 1,
           returned: 1,
@@ -1213,6 +1218,7 @@ describe("edge query event handlers low-level coverage", () => {
     );
     expect(calls[0].sql).not.toContain("OFFSET");
     expect(calls[0].sql).toContain("FROM scope_final_events es");
+    expect(calls[0].sql).toContain("user_id AS userId");
     expect(calls[0].bindings).toEqual([
       ...visitBindings(),
       ...eventBindings(),

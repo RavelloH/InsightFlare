@@ -133,8 +133,10 @@ export function SearchablePayloadPathInput({
         ? lastPage.data.pagination.nextCursor
         : undefined,
   });
-  const fields =
-    fieldsQuery.data?.pages.flatMap((page) => page.data.items) ?? [];
+  const fields = useMemo(
+    () => fieldsQuery.data?.pages.flatMap((page) => page.data.items) ?? [],
+    [fieldsQuery.data],
+  );
   const suggestions = useMemo(() => {
     const search = deferredSearchToken.trim().toLocaleLowerCase();
     return fields

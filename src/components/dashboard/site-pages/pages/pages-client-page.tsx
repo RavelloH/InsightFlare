@@ -214,14 +214,7 @@ export function PagesClientPage({
     () =>
       globalComparisonQuery ??
       resolvePagesListComparisonQuery(new URLSearchParams(), window, filters),
-    [
-      filters,
-      globalComparisonQuery,
-      window.from,
-      window.interval,
-      window.timeZone,
-      window.to,
-    ],
+    [filters, globalComparisonQuery, window],
   );
   const comparisonActive = Boolean(comparisonQuery);
   const [query, setQuery] = useState("");

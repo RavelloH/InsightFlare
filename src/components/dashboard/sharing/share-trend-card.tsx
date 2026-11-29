@@ -172,7 +172,7 @@ type ShareTrendDataWindow = Pick<
   "from" | "to" | "interval" | "timeZone"
 >;
 function buildShareTrendSeries(
-  trendData: BrowserTrendData,
+  seriesData: BrowserTrendData["series"],
   otherLabel: string,
   palette: ReadonlyArray<string>,
   formatSeriesLabel?: (series: BrowserTrendSeries) => string,
@@ -180,7 +180,7 @@ function buildShareTrendSeries(
     series: BrowserTrendSeries,
   ) => ComponentType<{ className?: string }> | undefined,
 ): ShareTrendAreaSeries[] {
-  return trendData.series.map((series, index) => ({
+  return seriesData.map((series, index) => ({
     key: series.key,
     label: seriesDisplayLabel(series, otherLabel, formatSeriesLabel),
     icon: series.isOther ? undefined : resolveSeriesIcon?.(series),
@@ -292,12 +292,12 @@ function alignComparisonTrendData(
   };
 }
 function buildShareTrendAreaData(
-  trendData: BrowserTrendData,
+  points: BrowserTrendData["data"],
   dataWindow: ShareTrendDataWindow,
   hydrated: boolean,
 ): ShareTrendAreaPoint[] {
   return hydrated
-    ? trendData.data.map((point) => ({
+    ? points.map((point) => ({
         timestampMs: point.timestampMs,
         totalVisitors: point.totalVisitors,
         values: point.visitorsBySeries,
@@ -350,7 +350,7 @@ export const ShareTrendChartCard = memo(function ShareTrendChartCard({
   const chartSeries = useMemo(
     () =>
       buildShareTrendSeries(
-        trendData,
+        trendData.series,
         otherLabel,
         CHART_COLORS,
         formatSeriesLabel,
@@ -369,7 +369,7 @@ export const ShareTrendChartCard = memo(function ShareTrendChartCard({
     () =>
       alignedComparisonTrendData
         ? buildShareTrendSeries(
-            alignedComparisonTrendData,
+            alignedComparisonTrendData.series,
             otherLabel,
             COMPARISON_CHART_COLORS,
             formatSeriesLabel,
@@ -385,21 +385,14 @@ export const ShareTrendChartCard = memo(function ShareTrendChartCard({
   );
   const initialChartLoading = loading && !hydrated;
   const chartData = useMemo(
-    () => buildShareTrendAreaData(trendData, dataWindow, hydrated),
-    [
-      dataWindow.from,
-      dataWindow.interval,
-      dataWindow.timeZone,
-      dataWindow.to,
-      hydrated,
-      trendData.data,
-    ],
+    () => buildShareTrendAreaData(trendData.data, dataWindow, hydrated),
+    [dataWindow, hydrated, trendData.data],
   );
   const comparisonChartData = useMemo(
     () =>
       alignedComparisonTrendData && comparisonDataWindow
         ? buildShareTrendAreaData(
-            alignedComparisonTrendData,
+            alignedComparisonTrendData.data,
             comparisonDataWindow,
             true,
           )

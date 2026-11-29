@@ -215,10 +215,15 @@ function TabbedDataTableCardDataControllerImpl<
     onValueChange?.(next);
   }, [controlled, onValueChange, selectedTab, tabsKey]);
 
-  const searchConfig = search === false ? null : (search ?? {});
+  const searchConfig = useMemo(
+    () => (search === false ? null : (search ?? {})),
+    [search],
+  );
   const searchEnabled = searchConfig?.enabled ?? true;
-  const exportConfig =
-    exportConfigProp === false ? null : (exportConfigProp ?? {});
+  const exportConfig = useMemo(
+    () => (exportConfigProp === false ? null : (exportConfigProp ?? {})),
+    [exportConfigProp],
+  );
   const exportEnabled = exportConfig?.enabled ?? true;
   const exportLabels = {
     ...DEFAULT_EXPORT_LABELS,
