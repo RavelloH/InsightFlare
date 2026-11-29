@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { type ReactNode, useId, useMemo, useState } from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
@@ -900,13 +900,11 @@ export function CardEditorDialog({
   const editor = copy.editor;
   const defaultSource =
     catalog.sites.length === 1 ? `site:${catalog.sites[0]?.id}` : "";
+  // The page keys this dialog per opening, so each one starts from the card
+  // as saved; closing keeps the instance for the exit animation.
   const [draft, setDraft] = useState(() =>
     draftFromCard(card, size, defaultSource),
   );
-  useEffect(() => {
-    if (open) setDraft(draftFromCard(card, size, defaultSource));
-    // Reset only when the dialog opens for a (new) card.
-  }, [open, card?.id]);
 
   const built = useMemo(() => buildCard(draft), [draft]);
   const shape = SLOT_FOR[draft.type]?.shape;
@@ -952,14 +950,12 @@ export function CardEditorDialog({
   // Switching between a team and a site source changes which dimensions
   // exist; keep the selection valid instead of leaving a dead value.
   const dimensionOptions = dimensionsFor(draft.definitionId, sourceKind);
-  const dimensionKey = dimensionOptions.join(",");
-  useEffect(() => {
-    if (
-      dimensionOptions.length > 0 &&
-      !dimensionOptions.includes(draft.dimension)
-    )
-      setDraft((current) => ({ ...current, dimension: dimensionOptions[0] }));
-  }, [dimensionKey, draft.dimension]);
+  const validDimension =
+    dimensionOptions.length === 0 || dimensionOptions.includes(draft.dimension);
+  // Adjusted during render (not in an effect) so no frame shows the dead
+  // value; the update converges because the replacement is valid.
+  if (!validDimension)
+    setDraft((current) => ({ ...current, dimension: dimensionOptions[0]! }));
   const setDefinition = (definitionId: string) =>
     setDraft((current) => ({
       ...current,

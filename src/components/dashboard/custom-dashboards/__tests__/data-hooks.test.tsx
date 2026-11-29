@@ -59,11 +59,13 @@ vi.mock("@/lib/dashboard-api/client/edge", () => ({
 vi.mock("@/lib/dashboard/team-dashboard-query", () => ({
   teamDashboardQueryOptions: (input: {
     teamId: string;
+    window: { from: number; to: number; interval: string; timeZone: string };
     enabled?: boolean;
     filters?: unknown;
   }) => ({
-    queryKey: ["team", input.teamId, input.filters],
-    queryFn: () => mocks.fetchTeamDashboard(input.teamId, input.filters),
+    queryKey: ["team", input.teamId, input.window, input.filters],
+    queryFn: () =>
+      mocks.fetchTeamDashboard(input.teamId, input.window, input.filters),
     enabled: input.enabled,
   }),
 }));
@@ -417,6 +419,131 @@ describe("useScalarSeries", () => {
     ]);
   });
 
+  it("reads comparison windows for every family under the header comparison", async () => {
+    mocks.search = "compare=previous";
+    const isCurrent = (window: { from: number }) => window.from === 1_000;
+    const summary = (events: number) => ({
+      ok: true,
+      summary: {
+        events,
+        eventTypes: 1,
+        sessions: 1,
+        visitors: 1,
+        avgEventsPerSession: 1,
+      },
+      cards: {},
+    });
+    mocks.fetchEventsSummary.mockImplementation(async (_s, window) =>
+      summary(isCurrent(window) ? 9 : 3),
+    );
+    mocks.fetchEventsTrend.mockImplementation(async (_s, window) => ({
+      interval: "day",
+      series: [],
+      data: [
+        {
+          bucket: 0,
+          timestampMs: window.from,
+          totalEvents: isCurrent(window) ? 9 : 3,
+          eventsBySeries: {},
+        },
+      ],
+    }));
+    const events = renderHook(() =>
+      useScalarSeries(binding(site), type("event.count"), options),
+    );
+    const metric = (converted: number) => ({
+      total: 10,
+      converted,
+      conversionRate: converted / 10,
+    });
+    mocks.fetchGoalSummary.mockImplementation(async (_s, _g, window) => ({
+      ok: true,
+      data: {
+        goal: {},
+        summary: {
+          sessions: metric(isCurrent(window) ? 4 : 2),
+          visitors: metric(1),
+        },
+      },
+    }));
+    mocks.fetchGoalTimeseries.mockImplementation(async (_s, _g, window) => ({
+      ok: true,
+      data: {
+        goal: {},
+        interval: "day",
+        timeseries: [
+          {
+            timestampMs: window.from,
+            sessions: metric(isCurrent(window) ? 4 : 2),
+            visitors: metric(1),
+          },
+        ],
+      },
+    }));
+    const goals = renderHook(() =>
+      useScalarSeries(
+        binding(site, { sourceParams: { goalId: "g1" } }),
+        type("goal.converted"),
+        options,
+      ),
+    );
+    const stats = (p75: number) => ({
+      avg: p75,
+      p50: p75,
+      p75,
+      p95: p75,
+      samples: 2,
+    });
+    mocks.fetchPerformance.mockImplementation(async (_s, window) => ({
+      summaries: { lcp: stats(isCurrent(window) ? 2_000 : 2_500) },
+      trends: {
+        lcp: [{ timestampMs: window.from, ...stats(2_000) }],
+      },
+      routes: [],
+      countries: [],
+    }));
+    const performance = renderHook(() =>
+      useScalarSeries(binding(site), type("performance.lcp"), options),
+    );
+    mocks.fetchTeamDashboard.mockImplementation(async (_t, window) => ({
+      data: {
+        sites: [{ overview: metrics(isCurrent(window) ? 10 : 6) }],
+        trend: [],
+      },
+    }));
+    const team = renderHook(() =>
+      useScalarSeries(
+        binding({ type: "team", teamId: "t1" }),
+        type("traffic.views"),
+        options,
+      ),
+    );
+    mocks.fetchOverview.mockImplementation(async (_s, window) =>
+      overview(isCurrent(window) ? 40 : 20),
+    );
+    const sites = renderHook(() =>
+      useScalarSeries(
+        binding({ type: "sites", siteIds: ["a", "b"] }),
+        type("traffic.views"),
+        options,
+      ),
+    );
+    await flush();
+    expect(events.current.series).toMatchObject({ value: 9, reference: 3 });
+    expect(events.current.series?.comparisonPoints?.[0]?.value).toBe(3);
+    expect(goals.current.series).toMatchObject({ value: 4, reference: 2 });
+    expect(goals.current.series?.comparisonPoints).toHaveLength(1);
+    expect(performance.current.series).toMatchObject({
+      value: 2_000,
+      reference: 2_500,
+    });
+    expect(team.current.series).toMatchObject({ value: 10, reference: 6 });
+    expect(sites.current.series).toMatchObject({ value: 80, reference: 40 });
+    expect(sites.current.series?.comparisonPoints).toEqual([
+      { timestampMs: 5, value: 40 },
+    ]);
+  });
+
   it("keeps the default reference without a header comparison", async () => {
     mocks.fetchOverview.mockResolvedValue(overview(40));
     const result = renderHook(() =>
@@ -554,6 +681,7 @@ describe("useScalarSeries", () => {
     await flush();
     expect(mocks.fetchTeamDashboard).toHaveBeenLastCalledWith(
       "t1",
+      expect.objectContaining({ from: 1000, to: 2000 }),
       expect.objectContaining({
         root: expect.objectContaining({ kind: "condition" }),
       }),
@@ -631,6 +759,27 @@ describe("useCalculatedSeries", () => {
     expect(result.current.series?.value).toBe(0.25);
     expect(result.current.series?.reference).toBe(0.25);
     expect(result.current.series?.points).toEqual([
+      { timestampMs: 5, value: 0.25 },
+    ]);
+  });
+
+  it("combines the operands' comparison series under the header comparison", async () => {
+    mocks.search = "compare=previous";
+    mocks.fetchOverview.mockImplementation(async (_site, window, filters) =>
+      overview((window.from === 1_000 ? 40 : 20) / (filters?.root ? 4 : 1)),
+    );
+    const result = renderHook(() =>
+      useCalculatedSeries(
+        binding(site),
+        calc("A / B", {
+          A: { definitionId: "traffic.views", filterDsl: 'page.path eq "/"' },
+          B: { definitionId: "traffic.views" },
+        }),
+        options,
+      ),
+    );
+    await flush();
+    expect(result.current.series?.comparisonPoints).toEqual([
       { timestampMs: 5, value: 0.25 },
     ]);
   });

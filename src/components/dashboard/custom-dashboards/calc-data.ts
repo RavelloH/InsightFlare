@@ -10,7 +10,10 @@ import type {
   Binding,
   SlotType,
 } from "@/lib/custom-dashboards/contract/config";
-import type { ScalarSeries } from "@/lib/custom-dashboards/query/traffic";
+import type {
+  ScalarSeries,
+  SeriesPoint,
+} from "@/lib/custom-dashboards/query/traffic";
 import {
   durationFormat,
   intlLocale,
@@ -113,22 +116,36 @@ export function useCalculatedSeries(
     formula.node,
     pick((series) => series.reference),
   );
-  // Only buckets every operand reports are combined.
-  const buckets = new Map<number, Partial<Record<OperandKey, number>>>();
-  for (const [key, result] of used)
-    for (const point of result.series?.points ?? []) {
-      const row = buckets.get(point.timestampMs) ?? {};
-      row[key] = point.value;
-      buckets.set(point.timestampMs, row);
-    }
-  const points = [...buckets.entries()]
-    .filter(([, row]) => used.every(([key]) => row[key] !== undefined))
-    .sort(([a], [b]) => a - b)
-    .flatMap(([timestampMs, row]) => {
-      const result = evaluateFormula(formula.node, row);
-      return result === null ? [] : [{ timestampMs, value: result }];
-    });
-  const series = { value, reference, points };
+  // Only buckets every operand reports are combined; the header comparison
+  // series combines the operands' comparison points the same way.
+  const combine = (read: (series: ScalarSeries) => readonly SeriesPoint[]) => {
+    const buckets = new Map<number, Partial<Record<OperandKey, number>>>();
+    for (const [key, result] of used)
+      for (const point of result.series ? read(result.series) : []) {
+        const row = buckets.get(point.timestampMs) ?? {};
+        row[key] = point.value;
+        buckets.set(point.timestampMs, row);
+      }
+    return [...buckets.entries()]
+      .filter(([, row]) => used.every(([key]) => row[key] !== undefined))
+      .sort(([a], [b]) => a - b)
+      .flatMap(([timestampMs, row]) => {
+        const result = evaluateFormula(formula.node, row);
+        return result === null ? [] : [{ timestampMs, value: result }];
+      });
+  };
+  const points = combine((series) => series.points);
+  const comparisonPoints = used.every(
+    ([, result]) => result.series?.comparisonPoints !== undefined,
+  )
+    ? combine((series) => series.comparisonPoints ?? [])
+    : undefined;
+  const series: ScalarSeries = {
+    value,
+    reference,
+    points,
+    ...(comparisonPoints ? { comparisonPoints } : {}),
+  };
   return { status: value === null ? "empty" : "ready", series };
 }
 

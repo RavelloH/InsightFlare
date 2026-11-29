@@ -220,7 +220,13 @@ function EditableCard({
         lifted && "opacity-40",
       )}
       draggable
-      onDoubleClick={onEdit}
+      onDoubleClick={(event) => {
+        // The card's own menu (portalled, but bubbling through React) and
+        // buttons keep their double-clicks.
+        const target = event.target as HTMLElement;
+        if (target.closest("button, [role=menu], [role=menuitem]")) return;
+        onEdit();
+      }}
       onDragStart={(event) => {
         event.dataTransfer.effectAllowed = "move";
         setLifted(true);
@@ -451,8 +457,13 @@ function DashboardBody({
   } | null>(null);
   // The editor stays mounted with its last card while it animates closed.
   const [lastEditorTarget, setLastEditorTarget] = useState(editorTarget);
-  if (editorTarget && editorTarget !== lastEditorTarget)
+  // Each opening gets a fresh editor instance (keyed), so its draft starts
+  // from the card without a reset effect or a stale first frame.
+  const [editorSession, setEditorSession] = useState(0);
+  if (editorTarget && editorTarget !== lastEditorTarget) {
     setLastEditorTarget(editorTarget);
+    setEditorSession((session) => session + 1);
+  }
   const [settingsOpen, setSettingsOpen] = useState(false);
   // A dialog opened while the menu is still closing loses focus to the
   // menu and closes at once; open it only after the menu has closed.
@@ -542,7 +553,19 @@ function DashboardBody({
       }
     }
     setRangeApplied(true);
-  }, [dashboard.id]);
+    // The ref guard applies defaults once per dashboard; later runs (new
+    // search params, setters, defaults after a save) only confirm the range.
+  }, [
+    appliedDefaults,
+    currentRange,
+    dashboard.config.defaults,
+    dashboard.id,
+    defaultRange,
+    searchParams,
+    setRange,
+    setScopePreference,
+    setUiFilters,
+  ]);
 
   // ?edit=1 only opens the editor once (after creation); drop it so a reload
   // or a shared link shows the saved dashboard.
@@ -586,7 +609,7 @@ function DashboardBody({
         },
       },
     });
-  }, [copy.toasts, dashboard.id, queryClient, userId]);
+  }, [copy.toasts, dashboard.id, queryClient, setDraft, userId]);
 
   const save = useMutation({
     mutationFn: (input: Parameters<typeof updateDashboard>[1]) =>
@@ -1062,6 +1085,7 @@ function DashboardBody({
 
       {lastEditorTarget ? (
         <CardEditorDialog
+          key={editorSession}
           open={editorTarget !== null}
           onOpenChange={(open) => {
             if (!open) setEditorTarget(null);

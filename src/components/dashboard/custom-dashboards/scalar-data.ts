@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 
 import { useDashboardComparisonQuery } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
@@ -313,6 +313,29 @@ export function useScalarSeries(
     Object.is,
     { enabled: ready && family === "realtime" && filters.root === null },
   );
+  // The live trend's last bucket follows the clock even when no event or
+  // count change re-renders the tile.
+  const liveSeries =
+    ready &&
+    family === "realtime" &&
+    filters.root === null &&
+    options.withSeries;
+  const [minute, setMinute] = useState(() => Date.now());
+  useEffect(() => {
+    if (!liveSeries) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      timer = globalThis.setTimeout(
+        () => {
+          setMinute(Date.now());
+          schedule();
+        },
+        60_000 - (Date.now() % 60_000) + 1,
+      );
+    };
+    schedule();
+    return () => globalThis.clearTimeout(timer);
+  }, [liveSeries]);
   // The channel's recent events give the live tile a per-minute trend of
   // visitors online over the last 25 minutes, like the realtime page.
   const realtimeEvents = useRealtimeChannelSelector(
@@ -467,12 +490,13 @@ export function useScalarSeries(
                 value: activeNow,
                 reference: null,
                 points: realtimeEvents
-                  ? buildRealtimeTrendData(realtimeEvents, Date.now()).map(
-                      (point) => ({
-                        timestampMs: point.timestampMs,
-                        value: point.visitors,
-                      }),
-                    )
+                  ? buildRealtimeTrendData(
+                      realtimeEvents,
+                      Math.max(Date.now(), minute),
+                    ).map((point) => ({
+                      timestampMs: point.timestampMs,
+                      value: point.visitors,
+                    }))
                   : [],
               },
             };
@@ -481,6 +505,7 @@ export function useScalarSeries(
     }
   }, [
     activeNow,
+    minute,
     realtimeEvents,
     basis,
     compared,
