@@ -24,6 +24,7 @@ import {
 } from "@/lib/edge/analytics/providers/d1/internal/journey-aggregation-sql";
 import {
   queryJourneyTargetExistsFromD1,
+  querySessionListPageFromD1,
   querySessionsFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/journey-list-queries";
 import {
@@ -949,6 +950,79 @@ describe("edge journey detail D1 queries", () => {
         userName: "Event User",
       });
       expect(visitorRows[0]?.firstSeenAt).not.toBe(0);
+      const root: FilterExpression = {
+        kind: "and",
+        children: [
+          {
+            kind: "or",
+            children: [eventFilter, condition("page.path", "/missing")],
+          },
+          { kind: "not", child: condition("page.path", "/excluded") },
+        ],
+      };
+      for (const scope of ["session", "visitor"] as const) {
+        const filters = prepareScopedFilters(
+          "sessions",
+          scope,
+          root,
+          targetWindow,
+        );
+        const opts = {
+          limit: 10,
+          sort: { key: "startedAt" as const, direction: "desc" as const },
+        };
+        const before = sqlite.calls.length;
+        const actual = await querySessionListPageFromD1(
+          sqlite.env,
+          siteId,
+          targetWindow,
+          filters,
+          opts,
+        );
+        const sql = sqlite.calls[before].sql;
+        expect(sql).toContain(
+          "e.site_pk IS NOT NULL AND TRIM(COALESCE(e.session_id, '')) != '' AND NOT EXISTS",
+        );
+        expect(sql).not.toContain("INNER JOIN scope_final_sessions entity_ids");
+        expect(actual.rows).toEqual(sessionRows);
+        const oldEnv = {
+          ...sqlite.env,
+          DB: {
+            prepare(candidate: string) {
+              return sqlite.env.DB.prepare(
+                candidate.replace(
+                  "WHERE e.site_pk IS NOT NULL AND TRIM(COALESCE(e.session_id, '')) != '' AND NOT EXISTS",
+                  "INNER JOIN scope_final_sessions entity_ids ON entity_ids.site_pk = e.site_pk AND entity_ids.session_id = e.session_id WHERE NOT EXISTS",
+                ),
+              );
+            },
+          } as unknown as D1Database,
+        };
+        expect(
+          await querySessionListPageFromD1(
+            oldEnv,
+            siteId,
+            targetWindow,
+            filters,
+            opts,
+          ),
+        ).toEqual(actual);
+        const targetBefore = sqlite.calls.length;
+        const targeted = await querySessionListPageFromD1(
+          sqlite.env,
+          siteId,
+          targetWindow,
+          filters,
+          { ...opts, target: { type: "session", value: "event-only-session" } },
+        );
+        expect(sqlite.calls[targetBefore].sql).toContain(
+          "INNER JOIN scope_final_sessions entity_ids",
+        );
+        expect(targeted).toEqual(actual);
+        expect(sqlite.calls[targetBefore].sql).toContain(
+          "AND e.session_id = ?",
+        );
+      }
     } finally {
       sqlite.close();
     }
