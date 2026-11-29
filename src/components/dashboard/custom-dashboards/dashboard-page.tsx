@@ -15,6 +15,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@insightflare/ui/alert-dialog";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import {
@@ -448,6 +449,10 @@ function DashboardBody({
     card?: DashboardCard;
     size?: CardSize;
   } | null>(null);
+  // The editor stays mounted with its last card while it animates closed.
+  const [lastEditorTarget, setLastEditorTarget] = useState(editorTarget);
+  if (editorTarget && editorTarget !== lastEditorTarget)
+    setLastEditorTarget(editorTarget);
   const [settingsOpen, setSettingsOpen] = useState(false);
   // A dialog opened while the menu is still closing loses focus to the
   // menu and closes at once; open it only after the menu has closed.
@@ -846,180 +851,232 @@ function DashboardBody({
       <PageHeading
         title={dashboard.name}
         subtitle={meta.join(" · ")}
-        actions={editing ? editActions : viewActions}
+        actions={
+          <AutoTransition
+            transitionKey={editing ? "edit" : "view"}
+            type="fade"
+            duration={0.18}
+            initial={false}
+            className="flex flex-wrap items-center justify-end gap-2"
+          >
+            {editing ? editActions : viewActions}
+          </AutoTransition>
+        }
       />
-      {editing ? (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border border-border bg-muted/40 py-1.5 pr-1.5 pl-3 text-xs text-muted-foreground">
-          <RiLayoutGridLine className="size-4 shrink-0" aria-hidden />
-          <span className="min-w-0 flex-1">
-            <span className="text-foreground">
-              {formatI18nTemplate(copy.editing, {
-                columns,
-                mode: automatic ? copy.layoutAuto : copy.layoutCustom,
-              })}
-            </span>
-            <span className="hidden md:inline">
-              {" · "}
-              {copy.editingHint}
-            </span>
-          </span>
-          <div className="flex items-center gap-1">
-            {!automatic ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                onClick={() =>
-                  setDraft((current) =>
-                    current ? resetLayoutOverride(current, columns) : current,
-                  )
-                }
-              >
-                <RiLayoutMasonryLine data-icon="inline-start" />
-                {copy.actions.resetLayout}
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              disabled={history.past.length === 0}
-              aria-label={copy.actions.undo}
-              title={`${copy.actions.undo} (Ctrl+Z)`}
-              onClick={undo}
-            >
-              <RiArrowGoBackLine />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              disabled={history.future.length === 0}
-              aria-label={copy.actions.redo}
-              title={`${copy.actions.redo} (Ctrl+Shift+Z)`}
-              onClick={redo}
-            >
-              <RiArrowGoForwardLine />
-            </Button>
-          </div>
-        </div>
-      ) : null}
-      {config.cards.length === 0 ? (
-        <p className="border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">
-          {copy.empty}
-        </p>
-      ) : (
-        // SSR planned card reads for the default range; hand them over only
-        // once that range is applied so the first render matches them.
-        <DashboardReadTransportProvider
-          ready={rangeApplied}
-          reads={rangeApplied && currentRange === defaultRange ? reads : null}
+      <AutoResizer initial={false} duration={0.2}>
+        <AutoTransition
+          transitionKey={editing ? "editing" : "viewing"}
+          type="fade"
+          duration={0.18}
+          initial={false}
         >
-          <DashboardGrid
-            layout={config.layout}
-            onColumnsChange={setColumns}
-            renderCard={(placement) => {
-              const card = cards.get(placement.cardId);
-              if (!card) return null;
-              const body = (
-                <CardRenderer
-                  card={card}
-                  size={placement.size}
-                  locale={locale}
-                  messages={messages}
-                  showComparison={showComparison}
-                  catalog={catalog}
-                />
-              );
-              if (!draft) {
-                return (
-                  <div className="group/card h-full">
-                    <CardChromeProvider
-                      value={{
-                        icon: headerIcon(card.visualization.type),
-                        actions: (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-xs"
-                            className="opacity-0 transition-opacity group-hover/card:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
-                            aria-label={copy.card.expand}
-                            title={copy.card.expand}
-                            onClick={() => setExpanded(card)}
-                          >
-                            <RiFullscreenLine />
-                          </Button>
-                        ),
-                      }}
-                    >
-                      {body}
-                    </CardChromeProvider>
-                  </div>
-                );
-              }
-              return (
-                <EditableCard
-                  card={card}
-                  size={placement.size}
-                  columns={columns}
-                  config={draft}
-                  messages={messages}
-                  onChange={setDraft}
-                  onEdit={() => setEditorTarget({ card, size: placement.size })}
-                  onDragStart={() => setDragging(card.id)}
-                  onDrop={() => {
-                    if (!dragging || dragging === card.id) return;
-                    const order = effectiveLayoutItems(
-                      draft.layout,
-                      columns,
-                    ).map((item) => item.cardId);
-                    setDraft(
-                      moveCard(
-                        draft,
-                        dragging,
-                        order.indexOf(card.id),
-                        columns,
-                      ),
-                    );
-                    setDragging(null);
-                  }}
+          {editing ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border border-border bg-muted/40 py-1.5 pr-1.5 pl-3 text-xs text-muted-foreground">
+              <RiLayoutGridLine className="size-4 shrink-0" aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className="text-foreground">
+                  {formatI18nTemplate(copy.editing, {
+                    columns,
+                    mode: automatic ? copy.layoutAuto : copy.layoutCustom,
+                  })}
+                </span>
+                <span className="hidden md:inline">
+                  {" · "}
+                  {copy.editingHint}
+                </span>
+              </span>
+              <div className="flex items-center gap-1">
+                <AutoTransition
+                  transitionKey={automatic ? "automatic" : "custom"}
+                  type="fade"
+                  duration={0.18}
+                  initial={false}
                 >
-                  {body}
-                </EditableCard>
-              );
-            }}
-          />
-        </DashboardReadTransportProvider>
-      )}
+                  {!automatic ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={() =>
+                        setDraft((current) =>
+                          current
+                            ? resetLayoutOverride(current, columns)
+                            : current,
+                        )
+                      }
+                    >
+                      <RiLayoutMasonryLine data-icon="inline-start" />
+                      {copy.actions.resetLayout}
+                    </Button>
+                  ) : (
+                    <span />
+                  )}
+                </AutoTransition>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={history.past.length === 0}
+                  aria-label={copy.actions.undo}
+                  title={`${copy.actions.undo} (Ctrl+Z)`}
+                  onClick={undo}
+                >
+                  <RiArrowGoBackLine />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={history.future.length === 0}
+                  aria-label={copy.actions.redo}
+                  title={`${copy.actions.redo} (Ctrl+Shift+Z)`}
+                  onClick={redo}
+                >
+                  <RiArrowGoForwardLine />
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <span />
+          )}
+        </AutoTransition>
+      </AutoResizer>
+      <AutoTransition
+        transitionKey={config.cards.length === 0 ? "empty" : "grid"}
+        type="fade"
+        duration={0.18}
+        initial={false}
+      >
+        {config.cards.length === 0 ? (
+          <p className="border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">
+            {copy.empty}
+          </p>
+        ) : (
+          // SSR planned card reads for the default range; hand them over only
+          // once that range is applied so the first render matches them.
+          <DashboardReadTransportProvider
+            ready={rangeApplied}
+            reads={rangeApplied && currentRange === defaultRange ? reads : null}
+          >
+            <DashboardGrid
+              layout={config.layout}
+              onColumnsChange={setColumns}
+              renderCard={(placement) => {
+                const card = cards.get(placement.cardId);
+                if (!card) return null;
+                const body = (
+                  <CardRenderer
+                    card={card}
+                    size={placement.size}
+                    locale={locale}
+                    messages={messages}
+                    showComparison={showComparison}
+                    catalog={catalog}
+                  />
+                );
+                if (!draft) {
+                  return (
+                    <div className="group/card h-full">
+                      <CardChromeProvider
+                        value={{
+                          icon: headerIcon(card.visualization.type),
+                          actions: (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              className="opacity-0 transition-opacity group-hover/card:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+                              aria-label={copy.card.expand}
+                              title={copy.card.expand}
+                              onClick={() => setExpanded(card)}
+                            >
+                              <RiFullscreenLine />
+                            </Button>
+                          ),
+                        }}
+                      >
+                        {body}
+                      </CardChromeProvider>
+                    </div>
+                  );
+                }
+                return (
+                  <EditableCard
+                    card={card}
+                    size={placement.size}
+                    columns={columns}
+                    config={draft}
+                    messages={messages}
+                    onChange={setDraft}
+                    onEdit={() =>
+                      setEditorTarget({ card, size: placement.size })
+                    }
+                    onDragStart={() => setDragging(card.id)}
+                    onDrop={() => {
+                      if (!dragging || dragging === card.id) return;
+                      const order = effectiveLayoutItems(
+                        draft.layout,
+                        columns,
+                      ).map((item) => item.cardId);
+                      setDraft(
+                        moveCard(
+                          draft,
+                          dragging,
+                          order.indexOf(card.id),
+                          columns,
+                        ),
+                      );
+                      setDragging(null);
+                    }}
+                  >
+                    {body}
+                  </EditableCard>
+                );
+              }}
+            />
+          </DashboardReadTransportProvider>
+        )}
+      </AutoTransition>
 
-      {editing ? (
-        <button
-          type="button"
-          onClick={() => setEditorTarget({})}
-          className="flex h-20 w-full items-center justify-center gap-2 border border-dashed border-border text-sm text-muted-foreground transition-colors hover:border-primary/60 hover:bg-primary/5 hover:text-foreground focus-visible:outline-1 focus-visible:outline-ring"
+      <AutoResizer initial={false} duration={0.2}>
+        <AutoTransition
+          transitionKey={editing ? "editing" : "viewing"}
+          type="fade"
+          duration={0.18}
+          initial={false}
         >
-          <RiAddLine className="size-4" aria-hidden />
-          {copy.actions.addCardTile}
-        </button>
-      ) : null}
+          {editing ? (
+            <button
+              type="button"
+              onClick={() => setEditorTarget({})}
+              className="flex h-20 w-full items-center justify-center gap-2 border border-dashed border-border text-sm text-muted-foreground transition-colors hover:border-primary/60 hover:bg-primary/5 hover:text-foreground focus-visible:outline-1 focus-visible:outline-ring"
+            >
+              <RiAddLine className="size-4" aria-hidden />
+              {copy.actions.addCardTile}
+            </button>
+          ) : (
+            <span />
+          )}
+        </AutoTransition>
+      </AutoResizer>
 
-      {editorTarget ? (
+      {lastEditorTarget ? (
         <CardEditorDialog
-          open
+          open={editorTarget !== null}
           onOpenChange={(open) => {
             if (!open) setEditorTarget(null);
           }}
-          card={editorTarget.card}
-          size={editorTarget.size}
+          card={lastEditorTarget.card}
+          size={lastEditorTarget.size}
           catalog={catalog}
           locale={locale}
           messages={messages}
           onSubmit={(card, size) => {
             setDraft((current) => {
               const base = current ?? dashboard.config;
-              if (!editorTarget.card) return addCard(base, card, size);
+              if (!lastEditorTarget.card) return addCard(base, card, size);
               const updated = updateCard(base, card);
-              return size === editorTarget.size
+              return size === lastEditorTarget.size
                 ? updated
                 : setCardSize(updated, card.id, size, columns);
             });
@@ -1079,72 +1136,77 @@ function DashboardBody({
                   onChange={(event) => setCopyName(event.target.value)}
                 />
               </div>
-              {copySources.length ? (
-                <p className="text-xs text-muted-foreground">
-                  {copy.copyDialog.description}
-                </p>
-              ) : null}
-              {copySources.map(({ key, source, uses }) => {
-                const original =
-                  source.type === "site" ? source.siteId : source.teamId;
-                const options =
-                  source.type === "site" ? catalog.sites : catalog.teams;
-                const selected = sourceReplacements[key] ?? original;
-                return (
-                  <div className="space-y-1.5" key={key}>
-                    <Label>
-                      {catalog.label(source)} 路 {uses}
-                    </Label>
-                    <Select
-                      value={
-                        options.some((item) => item.id === selected)
-                          ? selected
-                          : undefined
-                      }
-                      onValueChange={(id) =>
-                        setSourceReplacements((previous) => ({
+              {/* Mappings appear as replacements change what needs one. */}
+              <AutoResizer initial={false} duration={0.2}>
+                <div className="space-y-4">
+                  {copySources.length ? (
+                    <p className="text-xs text-muted-foreground">
+                      {copy.copyDialog.description}
+                    </p>
+                  ) : null}
+                  {copySources.map(({ key, source, uses }) => {
+                    const original =
+                      source.type === "site" ? source.siteId : source.teamId;
+                    const options =
+                      source.type === "site" ? catalog.sites : catalog.teams;
+                    const selected = sourceReplacements[key] ?? original;
+                    return (
+                      <div className="space-y-1.5" key={key}>
+                        <Label>
+                          {catalog.label(source)} · {uses}
+                        </Label>
+                        <Select
+                          value={
+                            options.some((item) => item.id === selected)
+                              ? selected
+                              : undefined
+                          }
+                          onValueChange={(id) =>
+                            setSourceReplacements((previous) => ({
+                              ...previous,
+                              [key]: id,
+                            }))
+                          }
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue placeholder={copy.editor.source} />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {options.map((item) => (
+                              <SelectItem key={item.id} value={item.id}>
+                                {item.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    );
+                  })}
+                  {copyPlan.invalidSource ? (
+                    <p className="text-xs text-destructive">
+                      {copy.copyDialog.invalidSource}
+                    </p>
+                  ) : null}
+                  {copyPlan.resources.length ? (
+                    <p className="text-xs text-muted-foreground">
+                      {copy.copyDialog.resources}
+                    </p>
+                  ) : null}
+                  {copyPlan.resources.map((resource) => (
+                    <CopyResourceSelect
+                      key={resource.key}
+                      resource={resource}
+                      messages={messages}
+                      onChange={(value) =>
+                        setResourceReplacements((previous) => ({
                           ...previous,
-                          [key]: id,
+                          [resource.key]: value,
                         }))
                       }
-                    >
-                      <SelectTrigger className="w-full">
-                        <SelectValue placeholder={copy.editor.source} />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {options.map((item) => (
-                          <SelectItem key={item.id} value={item.id}>
-                            {item.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                );
-              })}
-              {copyPlan.invalidSource ? (
-                <p className="text-xs text-destructive">
-                  {copy.copyDialog.invalidSource}
-                </p>
-              ) : null}
-              {copyPlan.resources.length ? (
-                <p className="text-xs text-muted-foreground">
-                  {copy.copyDialog.resources}
-                </p>
-              ) : null}
-              {copyPlan.resources.map((resource) => (
-                <CopyResourceSelect
-                  key={resource.key}
-                  resource={resource}
-                  messages={messages}
-                  onChange={(value) =>
-                    setResourceReplacements((previous) => ({
-                      ...previous,
-                      [resource.key]: value,
-                    }))
-                  }
-                />
-              ))}
+                    />
+                  ))}
+                </div>
+              </AutoResizer>
             </div>
           </ResponsiveDialogBody>
           <ResponsiveDialogFooter>

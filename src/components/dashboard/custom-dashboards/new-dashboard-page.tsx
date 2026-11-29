@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import { Label } from "@insightflare/ui/label";
 import { PageHeading } from "@insightflare/ui/page-heading";
@@ -223,67 +225,86 @@ export function NewDashboardPage({
             canShare={teamId !== null}
             messages={messages}
           />
-          {template && template.sourceSlots.length > 0 ? (
-            <div className="space-y-4">
-              <h3 className="text-sm font-medium">{copy.create.sources}</h3>
-              {template.sourceSlots.map((slot) => (
-                <div key={slot} className="space-y-1.5">
-                  <Label>
-                    {(copy.sourceSlots as Record<string, string>)[slot] ?? slot}
-                  </Label>
-                  <Select
-                    value={sourceFor(slot) || undefined}
-                    onValueChange={(id) =>
-                      setSources((current) => ({ ...current, [slot]: id }))
-                    }
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue
-                        placeholder={copy.editor.sourcePlaceholder}
-                      />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {templateSourceKind(slot) === "team"
-                        ? catalog.teams.map((team) => (
-                            <SelectItem key={team.id} value={team.id}>
-                              {team.name}
-                            </SelectItem>
-                          ))
-                        : null}
-                      {templateSourceKind(slot) === "team"
-                        ? null
-                        : catalog.teams.map((team) => {
-                            const sites = catalog.sites.filter(
-                              (site) => site.teamId === team.id,
-                            );
-                            if (sites.length === 0) return null;
-                            return (
-                              <SelectGroup key={team.id}>
-                                {catalog.teams.length > 1 ? (
-                                  <SelectLabel>{team.name}</SelectLabel>
-                                ) : null}
-                                {sites.map((site) => (
-                                  <SelectItem key={site.id} value={site.id}>
-                                    {site.name}
-                                  </SelectItem>
-                                ))}
-                              </SelectGroup>
-                            );
-                          })}
-                    </SelectContent>
-                  </Select>
+          {/* Templates differ in how many sources they need; the section
+              resizes instead of jumping. */}
+          <AutoResizer initial={false} duration={0.2}>
+            <AutoTransition
+              transitionKey={template?.sourceSlots.join(",") ?? ""}
+              type="fade"
+              duration={0.18}
+              initial={false}
+            >
+              {template && template.sourceSlots.length > 0 ? (
+                <div className="space-y-4">
+                  <h3 className="text-sm font-medium">{copy.create.sources}</h3>
+                  {template.sourceSlots.map((slot) => (
+                    <div key={slot} className="space-y-1.5">
+                      <Label>
+                        {(copy.sourceSlots as Record<string, string>)[slot] ??
+                          slot}
+                      </Label>
+                      <Select
+                        value={sourceFor(slot) || undefined}
+                        onValueChange={(id) =>
+                          setSources((current) => ({ ...current, [slot]: id }))
+                        }
+                      >
+                        <SelectTrigger className="w-full">
+                          <SelectValue
+                            placeholder={copy.editor.sourcePlaceholder}
+                          />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {templateSourceKind(slot) === "team"
+                            ? catalog.teams.map((team) => (
+                                <SelectItem key={team.id} value={team.id}>
+                                  {team.name}
+                                </SelectItem>
+                              ))
+                            : null}
+                          {templateSourceKind(slot) === "team"
+                            ? null
+                            : catalog.teams.map((team) => {
+                                const sites = catalog.sites.filter(
+                                  (site) => site.teamId === team.id,
+                                );
+                                if (sites.length === 0) return null;
+                                return (
+                                  <SelectGroup key={team.id}>
+                                    {catalog.teams.length > 1 ? (
+                                      <SelectLabel>{team.name}</SelectLabel>
+                                    ) : null}
+                                    {sites.map((site) => (
+                                      <SelectItem key={site.id} value={site.id}>
+                                        {site.name}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectGroup>
+                                );
+                              })}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          ) : null}
+              ) : (
+                <span />
+              )}
+            </AutoTransition>
+          </AutoResizer>
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-3 border-t border-border px-4 py-3">
-          {!config ? (
-            <span className="mr-auto text-xs text-muted-foreground">
-              {copy.create.sourcesRequired}
-            </span>
-          ) : null}
+          <AutoTransition
+            as="span"
+            transitionKey={config ? "ready" : "missing"}
+            type="fade"
+            duration={0.18}
+            initial={false}
+            className="mr-auto text-xs text-muted-foreground"
+          >
+            {config ? null : copy.create.sourcesRequired}
+          </AutoTransition>
           <Button
             type="button"
             disabled={!config || create.isPending}

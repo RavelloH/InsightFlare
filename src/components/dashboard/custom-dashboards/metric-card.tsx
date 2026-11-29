@@ -311,44 +311,61 @@ function MetricCardBody({
             showReferenceBars && "mt-auto",
           )}
         >
-          {(showArea || showSparkline) && series ? (
-            <MetricAreaChart
-              points={series.points}
-              color={trendColor}
-              comparisonPoints={comparisonPoints}
-              comparisonColor={COMPARISON_COLOR}
-              comparisonLabel={headerComparison.label}
-              edgeFade={false}
-              locale={locale}
-              timeZone={context.window.timeZone}
-              // The live tile charts the last 25 minutes by minute.
-              interval={live ? "minute" : context.window.interval}
-              label={label}
-              formatValue={formatValue}
-              animationKey={`${card.id}:${context.window.from}:${context.window.to}`}
-              // Live visitors draw the realtime page's steps from zero.
-              curve={live ? "step" : "linear"}
-              valueDomain={
-                live || (definition?.unit === "count" && showArea)
-                  ? "zero"
-                  : "data"
-              }
-            />
-          ) : null}
-          {showReferenceBars ? (
-            <ReferenceBars
-              value={series.value ?? 0}
-              reference={series.reference ?? 0}
-              color={trendColor}
-              currentLabel={copy.card.currentPeriod}
-              referenceLabel={
-                headerComparison.active
-                  ? headerComparison.label
-                  : messages.dashboardHeader.previousPeriod
-              }
-              formatValue={formatValue}
-            />
-          ) : null}
+          {/* Trend, reference bars or nothing: the lower half cross-fades
+              when what it shows changes (e.g. a comparison arriving). */}
+          <AutoTransition
+            transitionKey={
+              showArea || showSparkline
+                ? "trend"
+                : showReferenceBars
+                  ? "bars"
+                  : "none"
+            }
+            type="fade"
+            duration={0.18}
+            initial={false}
+            className="h-full"
+          >
+            {(showArea || showSparkline) && series ? (
+              <MetricAreaChart
+                points={series.points}
+                color={trendColor}
+                comparisonPoints={comparisonPoints}
+                comparisonColor={COMPARISON_COLOR}
+                comparisonLabel={headerComparison.label}
+                edgeFade={false}
+                locale={locale}
+                timeZone={context.window.timeZone}
+                // The live tile charts the last 25 minutes by minute.
+                interval={live ? "minute" : context.window.interval}
+                label={label}
+                formatValue={formatValue}
+                animationKey={`${card.id}:${context.window.from}:${context.window.to}`}
+                // Live visitors draw the realtime page's steps from zero.
+                curve={live ? "step" : "linear"}
+                valueDomain={
+                  live || (definition?.unit === "count" && showArea)
+                    ? "zero"
+                    : "data"
+                }
+              />
+            ) : showReferenceBars ? (
+              <ReferenceBars
+                value={series.value ?? 0}
+                reference={series.reference ?? 0}
+                color={trendColor}
+                currentLabel={copy.card.currentPeriod}
+                referenceLabel={
+                  headerComparison.active
+                    ? headerComparison.label
+                    : messages.dashboardHeader.previousPeriod
+                }
+                formatValue={formatValue}
+              />
+            ) : (
+              <span />
+            )}
+          </AutoTransition>
         </div>
       </div>
     </CardShell>

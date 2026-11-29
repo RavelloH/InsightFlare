@@ -1,3 +1,4 @@
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Spinner } from "@insightflare/ui/spinner";
 import { RiArrowDownLine, RiArrowUpLine } from "@remixicon/react";
 
@@ -100,7 +101,15 @@ function MetricRow({
           </span>
         ) : null}
       </span>
-      <span className="flex shrink-0 items-baseline gap-1.5">
+      {/* Loading, value and failure cross-fade like the metric tiles. */}
+      <AutoTransition
+        as="span"
+        transitionKey={status}
+        type="fade"
+        duration={0.18}
+        initial={false}
+        className="flex shrink-0 items-baseline gap-1.5"
+      >
         {status === "error" || status === "unsupported" ? (
           <span className="text-xs text-muted-foreground">—</span>
         ) : status === "loading" ? (
@@ -134,7 +143,7 @@ function MetricRow({
             ) : null}
           </>
         )}
-      </span>
+      </AutoTransition>
     </li>
   );
 }

@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import { Checkbox } from "@insightflare/ui/checkbox";
 import { Field, FieldLabel } from "@insightflare/ui/field";
@@ -1111,207 +1112,274 @@ export function CardEditorDialog({
               </FormSection>
 
               <FormSection title={editor.sectionBasics}>
-                <Field>
-                  <FieldLabel htmlFor="card-title">
-                    {editor.titleLabel}
-                  </FieldLabel>
-                  <Input
-                    id="card-title"
-                    maxLength={120}
-                    value={draft.title}
-                    placeholder={editor.titlePlaceholder}
-                    onChange={(event) => update({ title: event.target.value })}
-                  />
-                </Field>
-                {draft.type === "text" ? (
-                  <Field>
-                    <FieldLabel htmlFor="card-text">{editor.text}</FieldLabel>
-                    <textarea
-                      id="card-text"
-                      maxLength={1_000}
-                      value={draft.text}
-                      onChange={(event) => update({ text: event.target.value })}
-                      className="flex min-h-28 w-full resize-y border border-input bg-transparent px-2 py-1.5 text-xs outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50"
-                    />
-                  </Field>
-                ) : null}
+                <AutoResizer initial={false} duration={0.2}>
+                  <div className="space-y-4">
+                    <Field>
+                      <FieldLabel htmlFor="card-title">
+                        {editor.titleLabel}
+                      </FieldLabel>
+                      <Input
+                        id="card-title"
+                        maxLength={120}
+                        value={draft.title}
+                        placeholder={editor.titlePlaceholder}
+                        onChange={(event) =>
+                          update({ title: event.target.value })
+                        }
+                      />
+                    </Field>
+                    <AutoTransition
+                      transitionKey={draft.type === "text" ? "text" : "none"}
+                      type="fade"
+                      duration={0.18}
+                      initial={false}
+                    >
+                      {draft.type === "text" ? (
+                        <Field>
+                          <FieldLabel htmlFor="card-text">
+                            {editor.text}
+                          </FieldLabel>
+                          <textarea
+                            id="card-text"
+                            maxLength={1_000}
+                            value={draft.text}
+                            onChange={(event) =>
+                              update({ text: event.target.value })
+                            }
+                            className="flex min-h-28 w-full resize-y border border-input bg-transparent px-2 py-1.5 text-xs outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50"
+                          />
+                        </Field>
+                      ) : null}
+                    </AutoTransition>
+                  </div>
+                </AutoResizer>
               </FormSection>
 
-              {draft.type === "text" ? null : (
-                <>
-                  <FormSection title={editor.data}>
-                    <AutoResizer initial={false} duration={0.2}>
-                      {draft.type !== "metric-list" ? (
-                        <div className="grid items-start gap-3 sm:grid-cols-2">
-                          <OptionSelect
-                            label={editor.metric}
-                            value={draft.definitionId}
-                            options={definitionsFor(draft.type).map((id) => ({
-                              value: id,
-                              label: definitionLabels[id] ?? id,
-                            }))}
-                            onChange={setDefinition}
-                          />
-                          {shape === "category-series" ? (
-                            <OptionSelect
-                              label={editor.dimension}
-                              value={draft.dimension}
-                              options={dimensionOptions.map((id) => ({
-                                value: id,
-                                label:
-                                  (copy.dimensions as Record<string, string>)[
-                                    id
-                                  ] ?? id,
-                              }))}
-                              onChange={(dimension) => update({ dimension })}
-                            />
-                          ) : null}
-                          {params.includes("goal-basis") ? (
-                            <OptionSelect
-                              label={editor.basis}
-                              value={draft.basis}
-                              options={[
-                                {
-                                  value: "sessions",
-                                  label: editor.basisSessions,
-                                },
-                                {
-                                  value: "visitors",
-                                  label: editor.basisVisitors,
-                                },
-                              ]}
-                              onChange={(basis) => update({ basis })}
-                            />
-                          ) : null}
-                          {params.includes("statistic") ? (
-                            <OptionSelect
-                              label={editor.statistic}
-                              value={performanceStatistic(draft.statistic)}
-                              options={PERFORMANCE_STATISTICS.map((value) => ({
-                                value,
-                                label: value.toUpperCase(),
-                              }))}
-                              onChange={(statistic) => update({ statistic })}
-                            />
-                          ) : null}
-                          {draft.definitionId === CALCULATED_DEFINITION_ID ? (
-                            <div className="sm:col-span-2">
-                              <CalculationEditor
-                                value={draft.calc}
-                                onChange={(calc) => update({ calc })}
+              {/* Text cards have no data: the data sections fold away. */}
+              <AutoResizer initial={false} duration={0.2}>
+                <AutoTransition
+                  transitionKey={draft.type === "text" ? "text" : "data"}
+                  type="fade"
+                  duration={0.18}
+                  initial={false}
+                >
+                  {draft.type === "text" ? null : (
+                    <div className="space-y-5">
+                      <FormSection title={editor.data}>
+                        <AutoResizer initial={false} duration={0.2}>
+                          <AutoTransition
+                            transitionKey={`${draft.type}:${shape}:${params.join(",")}:${draft.definitionId === CALCULATED_DEFINITION_ID}`}
+                            type="fade"
+                            duration={0.18}
+                            initial={false}
+                          >
+                            {draft.type !== "metric-list" ? (
+                              <div className="grid items-start gap-3 sm:grid-cols-2">
+                                <OptionSelect
+                                  label={editor.metric}
+                                  value={draft.definitionId}
+                                  options={definitionsFor(draft.type).map(
+                                    (id) => ({
+                                      value: id,
+                                      label: definitionLabels[id] ?? id,
+                                    }),
+                                  )}
+                                  onChange={setDefinition}
+                                />
+                                {shape === "category-series" ? (
+                                  <OptionSelect
+                                    label={editor.dimension}
+                                    value={draft.dimension}
+                                    options={dimensionOptions.map((id) => ({
+                                      value: id,
+                                      label:
+                                        (
+                                          copy.dimensions as Record<
+                                            string,
+                                            string
+                                          >
+                                        )[id] ?? id,
+                                    }))}
+                                    onChange={(dimension) =>
+                                      update({ dimension })
+                                    }
+                                  />
+                                ) : null}
+                                {params.includes("goal-basis") ? (
+                                  <OptionSelect
+                                    label={editor.basis}
+                                    value={draft.basis}
+                                    options={[
+                                      {
+                                        value: "sessions",
+                                        label: editor.basisSessions,
+                                      },
+                                      {
+                                        value: "visitors",
+                                        label: editor.basisVisitors,
+                                      },
+                                    ]}
+                                    onChange={(basis) => update({ basis })}
+                                  />
+                                ) : null}
+                                {params.includes("statistic") ? (
+                                  <OptionSelect
+                                    label={editor.statistic}
+                                    value={performanceStatistic(
+                                      draft.statistic,
+                                    )}
+                                    options={PERFORMANCE_STATISTICS.map(
+                                      (value) => ({
+                                        value,
+                                        label: value.toUpperCase(),
+                                      }),
+                                    )}
+                                    onChange={(statistic) =>
+                                      update({ statistic })
+                                    }
+                                  />
+                                ) : null}
+                                {draft.definitionId ===
+                                CALCULATED_DEFINITION_ID ? (
+                                  <div className="sm:col-span-2">
+                                    <CalculationEditor
+                                      value={draft.calc}
+                                      onChange={(calc) => update({ calc })}
+                                      catalog={catalog}
+                                      messages={messages}
+                                    />
+                                  </div>
+                                ) : null}
+                                {shape === "cohort-matrix" ? (
+                                  <OptionSelect
+                                    label={editor.granularity}
+                                    value={draft.granularity}
+                                    options={[
+                                      {
+                                        value: "day",
+                                        label: editor.granularityDay,
+                                      },
+                                      {
+                                        value: "week",
+                                        label: editor.granularityWeek,
+                                      },
+                                    ]}
+                                    onChange={(granularity) =>
+                                      update({ granularity })
+                                    }
+                                  />
+                                ) : null}
+                              </div>
+                            ) : null}
+                          </AutoTransition>
+                        </AutoResizer>
+                      </FormSection>
+                      <FormSection title={editor.sectionSources}>
+                        <AutoResizer initial={false} duration={0.2}>
+                          <div className="space-y-3">
+                            {draft.bindings.map((binding) => (
+                              <BindingEditor
+                                key={binding.id}
+                                binding={binding}
+                                draft={draft}
                                 catalog={catalog}
                                 messages={messages}
+                                removable={draft.bindings.length > 1}
+                                showLabel={maxBindings > 1}
+                                onChange={(patch) =>
+                                  updateBinding(binding.id, patch)
+                                }
+                                onRemove={() =>
+                                  update({
+                                    bindings: draft.bindings.filter(
+                                      (item) => item.id !== binding.id,
+                                    ),
+                                  })
+                                }
                               />
-                            </div>
-                          ) : null}
-                          {shape === "cohort-matrix" ? (
-                            <OptionSelect
-                              label={editor.granularity}
-                              value={draft.granularity}
-                              options={[
-                                { value: "day", label: editor.granularityDay },
-                                {
-                                  value: "week",
-                                  label: editor.granularityWeek,
-                                },
-                              ]}
-                              onChange={(granularity) =>
-                                update({ granularity })
-                              }
-                            />
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </AutoResizer>
-                  </FormSection>
-                  <FormSection title={editor.sectionSources}>
-                    <AutoResizer initial={false} duration={0.2}>
-                      <div className="space-y-3">
-                        {draft.bindings.map((binding) => (
-                          <BindingEditor
-                            key={binding.id}
-                            binding={binding}
-                            draft={draft}
-                            catalog={catalog}
-                            messages={messages}
-                            removable={draft.bindings.length > 1}
-                            showLabel={maxBindings > 1}
-                            onChange={(patch) =>
-                              updateBinding(binding.id, patch)
-                            }
-                            onRemove={() =>
-                              update({
-                                bindings: draft.bindings.filter(
-                                  (item) => item.id !== binding.id,
-                                ),
-                              })
-                            }
-                          />
-                        ))}
-                        {draft.bindings.length < maxBindings ? (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() =>
-                              update({
-                                bindings: [
-                                  ...draft.bindings,
-                                  {
-                                    ...emptyBinding(defaultSource),
-                                    ...(draft.type === "metric-list"
-                                      ? { definitionId: draft.definitionId }
-                                      : {}),
-                                  },
-                                ],
-                              })
-                            }
-                          >
-                            <RiAddLine data-icon="inline-start" />
-                            {editor.addSource}
-                          </Button>
-                        ) : null}
-                        {notices.map((notice) => (
-                          <p
-                            key={notice}
-                            className="text-xs text-muted-foreground"
-                          >
-                            {notice}
-                          </p>
-                        ))}
-                      </div>
-                    </AutoResizer>
-                  </FormSection>
-                </>
-              )}
+                            ))}
+                            {draft.bindings.length < maxBindings ? (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() =>
+                                  update({
+                                    bindings: [
+                                      ...draft.bindings,
+                                      {
+                                        ...emptyBinding(defaultSource),
+                                        ...(draft.type === "metric-list"
+                                          ? { definitionId: draft.definitionId }
+                                          : {}),
+                                      },
+                                    ],
+                                  })
+                                }
+                              >
+                                <RiAddLine data-icon="inline-start" />
+                                {editor.addSource}
+                              </Button>
+                            ) : null}
+                            {notices.map((notice) => (
+                              <p
+                                key={notice}
+                                className="text-xs text-muted-foreground"
+                              >
+                                {notice}
+                              </p>
+                            ))}
+                          </div>
+                        </AutoResizer>
+                      </FormSection>
+                    </div>
+                  )}
+                </AutoTransition>
+              </AutoResizer>
 
               <FormSection title={editor.display}>
-                <div className="grid items-start gap-3 sm:grid-cols-2">
-                  {draft.type === "metric" ? (
-                    <OptionSelect
-                      label={editor.trend}
-                      value={draft.trend}
-                      options={[
-                        { value: "area", label: editor.trendArea },
-                        { value: "sparkline", label: editor.trendSparkline },
-                        { value: "off", label: editor.trendOff },
-                      ]}
-                      onChange={(trend) => update({ trend })}
-                    />
-                  ) : null}
-                  {draft.type === "time-series" ? (
-                    <OptionSelect
-                      label={editor.style}
-                      value={draft.style}
-                      options={[
-                        { value: "line", label: editor.styleLine },
-                        { value: "area", label: editor.styleArea },
-                        { value: "bar", label: editor.styleBar },
-                      ]}
-                      onChange={(style) => update({ style })}
-                    />
-                  ) : null}
-                </div>
+                <AutoResizer initial={false} duration={0.2}>
+                  <AutoTransition
+                    transitionKey={
+                      draft.type === "metric" || draft.type === "time-series"
+                        ? draft.type
+                        : "none"
+                    }
+                    type="fade"
+                    duration={0.18}
+                    initial={false}
+                  >
+                    <div className="grid items-start gap-3 sm:grid-cols-2">
+                      {draft.type === "metric" ? (
+                        <OptionSelect
+                          label={editor.trend}
+                          value={draft.trend}
+                          options={[
+                            { value: "area", label: editor.trendArea },
+                            {
+                              value: "sparkline",
+                              label: editor.trendSparkline,
+                            },
+                            { value: "off", label: editor.trendOff },
+                          ]}
+                          onChange={(trend) => update({ trend })}
+                        />
+                      ) : null}
+                      {draft.type === "time-series" ? (
+                        <OptionSelect
+                          label={editor.style}
+                          value={draft.style}
+                          options={[
+                            { value: "line", label: editor.styleLine },
+                            { value: "area", label: editor.styleArea },
+                            { value: "bar", label: editor.styleBar },
+                          ]}
+                          onChange={(style) => update({ style })}
+                        />
+                      ) : null}
+                    </div>
+                  </AutoTransition>
+                </AutoResizer>
                 <Field>
                   <FieldLabel id={sizeLabelId}>{editor.size}</FieldLabel>
                   <div
@@ -1379,35 +1447,54 @@ export function CardEditorDialog({
                   {(copy.sizes as Record<string, string>)[draft.size]}
                 </span>
               </div>
-              <div className="flex min-h-64 items-center justify-center overflow-auto border border-border bg-muted/20 p-4">
-                <div
-                  // Real cell size where it fits; narrower screens keep the
-                  // card's proportions instead of overflowing.
-                  style={{
-                    width: `min(100%, ${previewWidth}px)`,
-                    aspectRatio: `${previewWidth} / ${previewHeight}`,
-                  }}
-                >
-                  <CardChromeProvider
-                    value={{ icon: headerIcon(built.visualization.type) }}
+              <AutoResizer initial={false} duration={0.2}>
+                <div className="flex min-h-64 items-center justify-center overflow-auto border border-border bg-muted/20 p-4">
+                  <div
+                    // Real cell size where it fits; narrower screens keep the
+                    // card's proportions instead of overflowing.
+                    style={{
+                      width: `min(100%, ${previewWidth}px)`,
+                      aspectRatio: `${previewWidth} / ${previewHeight}`,
+                    }}
                   >
-                    <CardRenderer
-                      key={`${built.visualization.type}:${draft.definitionId}`}
-                      card={built}
-                      size={draft.size}
-                      locale={locale}
-                      messages={messages}
-                      showComparison
-                      catalog={catalog}
-                    />
-                  </CardChromeProvider>
+                    <CardChromeProvider
+                      value={{ icon: headerIcon(built.visualization.type) }}
+                    >
+                      <AutoTransition
+                        transitionKey={`${built.visualization.type}:${draft.definitionId}`}
+                        type="fade"
+                        duration={0.18}
+                        initial={false}
+                        className="h-full"
+                      >
+                        <CardRenderer
+                          key={`${built.visualization.type}:${draft.definitionId}`}
+                          card={built}
+                          size={draft.size}
+                          locale={locale}
+                          messages={messages}
+                          showComparison
+                          catalog={catalog}
+                        />
+                      </AutoTransition>
+                    </CardChromeProvider>
+                  </div>
                 </div>
-              </div>
-              {!complete ? (
-                <p className="text-xs text-muted-foreground">
-                  {editor.incomplete}
-                </p>
-              ) : null}
+                <AutoTransition
+                  transitionKey={complete ? "complete" : "incomplete"}
+                  type="fade"
+                  duration={0.18}
+                  initial={false}
+                >
+                  {!complete ? (
+                    <p className="pt-4 text-xs text-muted-foreground">
+                      {editor.incomplete}
+                    </p>
+                  ) : (
+                    <span />
+                  )}
+                </AutoTransition>
+              </AutoResizer>
             </section>
           </div>
         </ResponsiveDialogBody>

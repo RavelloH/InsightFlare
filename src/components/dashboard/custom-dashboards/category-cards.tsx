@@ -1,5 +1,6 @@
 import { type ReactNode, useMemo, useState } from "react";
 import { DonutChart } from "@insightflare/product-ui/charts";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { useQuery } from "@tanstack/react-query";
 
 import type { DashboardCard } from "@/lib/custom-dashboards/contract/config";
@@ -349,14 +350,22 @@ export function DonutCard({
           >
             {ring}
             {centered ? (
-              <div className="pointer-events-none absolute inset-[22%] flex flex-col items-center justify-center gap-0.5 text-center">
-                <span className="line-clamp-2 max-w-full text-[11px] leading-tight break-words text-muted-foreground">
-                  {centered.presentation.label}
-                </span>
-                <span className="font-mono text-sm font-semibold tabular-nums">
-                  {percentFormatWithOneDecimal(locale, centered.share)}
-                </span>
-              </div>
+              <AutoTransition
+                transitionKey={centered.key}
+                type="fade"
+                duration={0.15}
+                initial={false}
+                className="pointer-events-none absolute inset-[22%]"
+              >
+                <div className="flex h-full flex-col items-center justify-center gap-0.5 text-center">
+                  <span className="line-clamp-2 max-w-full text-[11px] leading-tight break-words text-muted-foreground">
+                    {centered.presentation.label}
+                  </span>
+                  <span className="font-mono text-sm font-semibold tabular-nums">
+                    {percentFormatWithOneDecimal(locale, centered.share)}
+                  </span>
+                </div>
+              </AutoTransition>
             ) : null}
           </div>
         </div>

@@ -1,3 +1,4 @@
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { Button } from "@insightflare/ui/button";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
@@ -193,112 +194,122 @@ export function CalculationEditor({
   return (
     <div className="space-y-3 border border-border p-3">
       <h4 className="text-xs font-medium">{editor.operands}</h4>
-      {value.operands.map((operand) => (
-        <div key={operand.key} className="flex items-start gap-2">
-          <span className="mt-7 w-4 shrink-0 font-mono text-sm font-semibold">
-            {operand.key}
-          </span>
-          <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-2">
-            <Field
-              label={editor.metric}
-              value={operand.definitionId}
-              options={operandDefinitions().map((id) => ({
-                value: id,
-                label: definitions[id] ?? id,
-              }))}
-              onChange={(definitionId) =>
-                updateOperand(operand.key, { definitionId })
-              }
-            />
-            <div className="min-w-0 space-y-1.5">
-              <Label>{editor.operandSource}</Label>
-              <Select
-                value={operand.source}
-                onValueChange={(source) =>
-                  updateOperand(operand.key, { source })
-                }
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="inherit">
-                    {editor.operandInherit}
-                  </SelectItem>
-                  {catalog.teams.map((team) => (
-                    <SelectGroup key={team.id}>
-                      {catalog.teams.length > 1 ? (
-                        <SelectLabel>{team.name}</SelectLabel>
-                      ) : null}
-                      {catalog.sites
-                        .filter((site) => site.teamId === team.id)
-                        .map((site) => (
-                          <SelectItem key={site.id} value={`site:${site.id}`}>
-                            {site.name}
-                          </SelectItem>
-                        ))}
-                    </SelectGroup>
-                  ))}
-                </SelectContent>
-              </Select>
+      {/* Adding or removing an operand resizes the list smoothly. */}
+      <AutoResizer initial={false} duration={0.2}>
+        <div className="space-y-3">
+          {value.operands.map((operand) => (
+            <div key={operand.key} className="flex items-start gap-2">
+              <span className="mt-7 w-4 shrink-0 font-mono text-sm font-semibold">
+                {operand.key}
+              </span>
+              <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-2">
+                <Field
+                  label={editor.metric}
+                  value={operand.definitionId}
+                  options={operandDefinitions().map((id) => ({
+                    value: id,
+                    label: definitions[id] ?? id,
+                  }))}
+                  onChange={(definitionId) =>
+                    updateOperand(operand.key, { definitionId })
+                  }
+                />
+                <div className="min-w-0 space-y-1.5">
+                  <Label>{editor.operandSource}</Label>
+                  <Select
+                    value={operand.source}
+                    onValueChange={(source) =>
+                      updateOperand(operand.key, { source })
+                    }
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="inherit">
+                        {editor.operandInherit}
+                      </SelectItem>
+                      {catalog.teams.map((team) => (
+                        <SelectGroup key={team.id}>
+                          {catalog.teams.length > 1 ? (
+                            <SelectLabel>{team.name}</SelectLabel>
+                          ) : null}
+                          {catalog.sites
+                            .filter((site) => site.teamId === team.id)
+                            .map((site) => (
+                              <SelectItem
+                                key={site.id}
+                                value={`site:${site.id}`}
+                              >
+                                {site.name}
+                              </SelectItem>
+                            ))}
+                        </SelectGroup>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label>{editor.filterDsl}</Label>
+                  <Input
+                    className="font-mono"
+                    value={operand.filterDsl}
+                    placeholder={editor.filterDslPlaceholder}
+                    onChange={(event) =>
+                      updateOperand(operand.key, {
+                        filterDsl: event.target.value,
+                      })
+                    }
+                  />
+                </div>
+              </div>
+              {value.operands.length > 1 ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  className="mt-7"
+                  aria-label={editor.removeSource}
+                  onClick={() =>
+                    onChange({
+                      ...value,
+                      operands: value.operands.filter(
+                        (item) => item.key !== operand.key,
+                      ),
+                    })
+                  }
+                >
+                  <RiDeleteBinLine />
+                </Button>
+              ) : null}
             </div>
-            <div className="space-y-1.5 sm:col-span-2">
-              <Label>{editor.filterDsl}</Label>
-              <Input
-                className="font-mono"
-                value={operand.filterDsl}
-                placeholder={editor.filterDslPlaceholder}
-                onChange={(event) =>
-                  updateOperand(operand.key, { filterDsl: event.target.value })
-                }
-              />
-            </div>
-          </div>
-          {value.operands.length > 1 ? (
+          ))}
+          {nextKey ? (
             <Button
               type="button"
-              variant="ghost"
-              size="icon-xs"
-              className="mt-7"
-              aria-label={editor.removeSource}
+              variant="outline"
+              size="sm"
               onClick={() =>
                 onChange({
                   ...value,
-                  operands: value.operands.filter(
-                    (item) => item.key !== operand.key,
-                  ),
+                  operands: [
+                    ...value.operands,
+                    {
+                      key: nextKey,
+                      definitionId: "traffic.visitors",
+                      filterDsl: "",
+                      source: "inherit",
+                    },
+                  ],
                 })
               }
             >
-              <RiDeleteBinLine />
+              <RiAddLine data-icon="inline-start" />
+              {editor.addOperand}
             </Button>
           ) : null}
         </div>
-      ))}
-      {nextKey ? (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() =>
-            onChange({
-              ...value,
-              operands: [
-                ...value.operands,
-                {
-                  key: nextKey,
-                  definitionId: "traffic.visitors",
-                  filterDsl: "",
-                  source: "inherit",
-                },
-              ],
-            })
-          }
-        >
-          <RiAddLine data-icon="inline-start" />
-          {editor.addOperand}
-        </Button>
-      ) : null}
+      </AutoResizer>
 
       <div className="space-y-1.5">
         <Label htmlFor="calc-formula">{editor.formula}</Label>
