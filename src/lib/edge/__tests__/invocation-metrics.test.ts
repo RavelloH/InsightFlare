@@ -1,6 +1,9 @@
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { readPerformanceState } from "@/components/dashboard/admin/system-performance/performance-url-state";
+import { normalizeInvocationView } from "@/lib/edge/admin/observability/invocation-metrics-model";
+import { buildInvocationStatements } from "@/lib/edge/admin/observability/invocation-metrics-sql";
 import { HotspotCollector } from "@/lib/edge/analytics-engine/hotspot-collector";
 import {
   INV_COVERAGE_SHIFT,
@@ -568,6 +571,69 @@ describe("AE invocation recording v1 compatibility and v2 production", () => {
     expect(console.error).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    "server_function.handler",
+    "server_function.dashboard.bootstrap",
+    "page.dashboard.workspace",
+    "page.dashboard.team",
+    "page.dashboard.other",
+    ...[
+      "overview",
+      "pages",
+      "referrers",
+      "campaigns",
+      "browsers",
+      "devices",
+      "geo",
+      "performance",
+      "events",
+      "visitors",
+      "sessions",
+    ].map((page) => "page.dashboard.analytics." + page),
+  ])(
+    "keeps trusted route %s across recording, decoding and filters",
+    async (routeKey) => {
+      const f = fixture();
+      registerInvocationMetrics(f.env, f.logger);
+      f.logger.setRouteKey(routeKey);
+      request(f.logger);
+      await f.emit();
+      const point = f.written[0]!;
+      expect(point.blobs[3]).toBe(routeKey);
+      const params = new URLSearchParams({ view: "samples", routeKey });
+      expect(
+        buildInvocationStatements(params, Date.now())?.statements[0]?.sql,
+      ).toContain("blob4 = '" + routeKey + "'");
+      expect(readPerformanceState(params).routeKey).toBe(routeKey);
+      const row = {
+        timestampSeconds: 1790000000,
+        source: point.blobs[0],
+        trigger: point.blobs[1],
+        routeKey: point.blobs[3],
+        appVersion: point.blobs[9],
+        resultClass: point.blobs[5],
+        category: point.blobs[10],
+        code: point.blobs[11],
+        operation: point.blobs[12],
+        hotQueryId: point.blobs[13],
+        variant: point.blobs[14],
+        filterShape: point.blobs[15],
+        scanQueryId: point.blobs[16],
+        dominantPhase: point.blobs[17],
+        details: point.blobs[18],
+        filterFamily: point.blobs[19],
+        sampleInterval: 1,
+        invocationWallMs: point.doubles[0],
+        handlerWallMs: point.doubles[1],
+        httpStatus: point.doubles[17],
+        flags: point.doubles[18],
+      };
+      expect(
+        normalizeInvocationView("samples", { samples: [row] }).data.samples[0]
+          ?.routeKey,
+      ).toBe(routeKey);
+    },
+  );
   it("never serializes private URL, SQL, parameters, raw error messages or stack canaries", async () => {
     const f = fixture();
     const secret =

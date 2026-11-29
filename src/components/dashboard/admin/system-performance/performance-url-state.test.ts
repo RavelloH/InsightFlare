@@ -22,6 +22,16 @@ describe("system performance URL state", () => {
     });
   });
 
+  it.each([
+    "server_function.private.email",
+    "page.dashboard.private",
+    "api:/collect?token=secret",
+    "api:/" + "a".repeat(68),
+  ])("rejects unsafe or oversized route %s", (routeKey) => {
+    expect(
+      readPerformanceState(new URLSearchParams({ routeKey })).routeKey,
+    ).toBe("");
+  });
   it("drops values the API would reject", () => {
     const state = readPerformanceState(
       new URLSearchParams(
