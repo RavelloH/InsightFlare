@@ -38,8 +38,8 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import { useTheme } from "@/components/theme-provider";
-import { useReportingTimeZone } from "@/components/time-zone-provider";
+import { useAccountPreferences } from "@/components/time-zone-provider";
+import { readAccountPreferences } from "@/lib/account-preferences";
 import {
   buildTimeZoneOptions,
   FALLBACK_TIME_ZONE,
@@ -127,14 +127,13 @@ export function AccountSettingsClient({
     timeZone,
     timeZonePreference,
     browserTimeZone,
-    setTimeZonePreference,
-  } = useReportingTimeZone();
-  const { setDisplayPreferences } = useTheme();
+    setAccountPreferences,
+  } = useAccountPreferences();
   const [displayDraft, setDisplayDraft] = useState(() =>
-    normalizeDisplayPreferences(user),
+    normalizeDisplayPreferences(user.preferences),
   );
   const [displaySaved, setDisplaySaved] = useState(() =>
-    normalizeDisplayPreferences(user),
+    normalizeDisplayPreferences(user.preferences),
   );
   const [displaySaving, setDisplaySaving] = useState(false);
   const displayChanged =
@@ -232,7 +231,7 @@ export function AccountSettingsClient({
   );
 
   useEffect(() => {
-    const next = normalizeDisplayPreferences(user);
+    const next = normalizeDisplayPreferences(user.preferences);
     setDisplayDraft(next);
     setDisplaySaved(next);
     setProfileUser(user);
@@ -442,9 +441,10 @@ export function AccountSettingsClient({
     try {
       const data = await requestAdminService<AccountUserData>("profile", {
         method: "POST",
-        body: { preferredLocale },
+        body: { preferences: { preferredLocale } },
       });
       applySavedUser(data);
+      setAccountPreferences(readAccountPreferences(data.preferences, data));
       toast.success(copy.preferredLanguageSaved);
       router.refresh();
     } catch (error) {
@@ -468,20 +468,23 @@ export function AccountSettingsClient({
       const data = await requestAdminService<AccountUserData>("profile", {
         method: "PATCH",
         body: {
-          ...(displayDraft.contrastPreference !==
-          displaySaved.contrastPreference
-            ? { contrastPreference: displayDraft.contrastPreference }
-            : {}),
-          ...(displayDraft.colorVisionPreference !==
-          displaySaved.colorVisionPreference
-            ? { colorVisionPreference: displayDraft.colorVisionPreference }
-            : {}),
+          preferences: {
+            ...(displayDraft.contrastPreference !==
+            displaySaved.contrastPreference
+              ? { contrastPreference: displayDraft.contrastPreference }
+              : {}),
+            ...(displayDraft.colorVisionPreference !==
+            displaySaved.colorVisionPreference
+              ? { colorVisionPreference: displayDraft.colorVisionPreference }
+              : {}),
+          },
         },
       });
-      const saved = normalizeDisplayPreferences(data);
+      const saved = normalizeDisplayPreferences(data.preferences);
       setDisplayDraft(saved);
       setDisplaySaved(saved);
-      setDisplayPreferences(saved);
+      setAccountPreferences(readAccountPreferences(data.preferences, data));
+      applySavedUser(data);
       toast.success(copy.displayPreferencesSaved);
     } catch (error) {
       toast.error(
@@ -506,15 +509,17 @@ export function AccountSettingsClient({
     try {
       const data = await requestAdminService<AccountUserData>("profile", {
         method: "POST",
-        body: { timeZone: nextPreference },
+        body: { preferences: { timeZone: nextPreference } },
       });
-      const savedTimeZone = normalizeTimeZone(data.timeZone) || "";
-      setTimeZonePreference(savedTimeZone);
+      const preferences = readAccountPreferences(data.preferences, data);
+      const savedTimeZone = preferences.timeZone;
+      setAccountPreferences(preferences);
       setMode(savedTimeZone ? "custom" : "browser");
       if (savedTimeZone) {
         setCustomTimeZone(savedTimeZone);
       }
       toast.success(copy.saved);
+      router.refresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : copy.saveFailed);
     } finally {

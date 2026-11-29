@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 
+import { useAccountPreferences } from "@/components/time-zone-provider";
 import {
   type DisplayPreferences,
   normalizeDisplayPreferences,
@@ -18,7 +19,6 @@ export type Theme = "light" | "dark" | "system";
 
 interface ThemeContextValue extends DisplayPreferences {
   resolvedContrast: "standard" | "high";
-  setDisplayPreferences: (value: DisplayPreferences) => void;
   theme: Theme;
   resolvedTheme: "light" | "dark";
   setTheme: (theme: Theme) => void;
@@ -49,8 +49,16 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   const [theme, setThemeState] = useState<Theme>("system");
   const [system, setSystem] = useState<"light" | "dark">("light");
   const [hydrated, setHydrated] = useState(false);
-  const [displayPreferences, setDisplayPreferencesState] = useState(() =>
-    normalizeDisplayPreferences(),
+  const {
+    preferences: { contrastPreference, colorVisionPreference },
+  } = useAccountPreferences();
+  const displayPreferences = useMemo(
+    () =>
+      normalizeDisplayPreferences({
+        contrastPreference,
+        colorVisionPreference,
+      }),
+    [contrastPreference, colorVisionPreference],
   );
   const [systemContrast, setSystemContrast] = useState(false);
   const resolvedContrast =
@@ -59,14 +67,6 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
         ? "high"
         : "standard"
       : displayPreferences.contrastPreference;
-  const setDisplayPreferences = useCallback((next: DisplayPreferences) => {
-    setDisplayPreferencesState((current) =>
-      current.contrastPreference === next.contrastPreference &&
-      current.colorVisionPreference === next.colorVisionPreference
-        ? current
-        : next,
-    );
-  }, []);
   const resolvedTheme = theme === "system" ? system : theme;
 
   useEffect(() => {
@@ -111,16 +111,8 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
       setTheme,
       ...displayPreferences,
       resolvedContrast,
-      setDisplayPreferences,
     }),
-    [
-      resolvedTheme,
-      setTheme,
-      theme,
-      displayPreferences,
-      resolvedContrast,
-      setDisplayPreferences,
-    ],
+    [resolvedTheme, setTheme, theme, displayPreferences, resolvedContrast],
   );
 
   return (
@@ -132,30 +124,4 @@ export function useTheme(): ThemeContextValue {
   const value = useContext(ThemeContext);
   if (!value) throw new Error("useTheme must be used within ThemeProvider");
   return value;
-}
-
-/** Authenticated shell supplies the server-owned preferences; clear them on logout. */
-export function useAccountDisplayPreferences(
-  userId: string,
-  contrastPreference: unknown,
-  colorVisionPreference: unknown,
-) {
-  const { setDisplayPreferences } = useTheme();
-  useIsomorphicLayoutEffect(() => {
-    setDisplayPreferences(
-      normalizeDisplayPreferences({
-        contrastPreference,
-        colorVisionPreference,
-      }),
-    );
-  }, [
-    userId,
-    contrastPreference,
-    colorVisionPreference,
-    setDisplayPreferences,
-  ]);
-  useIsomorphicLayoutEffect(
-    () => () => setDisplayPreferences(normalizeDisplayPreferences()),
-    [setDisplayPreferences],
-  );
 }

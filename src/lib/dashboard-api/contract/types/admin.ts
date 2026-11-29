@@ -1,5 +1,5 @@
+import type { AccountPreferences } from "@/lib/account-preferences";
 import type { TeamRole } from "@/lib/dashboard/permissions";
-import type { DisplayPreferences } from "@/lib/display-preferences";
 import type { Locale } from "@/lib/i18n/config";
 
 export interface TeamData {
@@ -44,7 +44,7 @@ export interface MemberData {
   name: string | null;
 }
 
-export interface AccountUserData extends Partial<DisplayPreferences> {
+export interface AccountUserData {
   id: string;
   username: string;
   email: string;
@@ -52,6 +52,7 @@ export interface AccountUserData extends Partial<DisplayPreferences> {
   systemRole: "admin" | "user";
   timeZone?: string;
   preferredLocale: "" | Locale;
+  preferences?: AccountPreferences;
   createdAt: number;
   updatedAt: number;
   teamCount?: number;

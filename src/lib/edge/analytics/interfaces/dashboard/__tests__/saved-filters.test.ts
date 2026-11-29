@@ -93,9 +93,8 @@ function createEnv(): { env: Env; d1: SqliteD1Database } {
       updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
       username TEXT UNIQUE,
       system_role TEXT NOT NULL DEFAULT 'user',
-      timezone TEXT NOT NULL DEFAULT '',
       notification_preferences_json TEXT NOT NULL DEFAULT '{}',
-      preferred_locale TEXT NOT NULL DEFAULT ''
+      preferences_json TEXT NOT NULL DEFAULT '{}'
     );
     CREATE TABLE saved_filters (
       id TEXT PRIMARY KEY,

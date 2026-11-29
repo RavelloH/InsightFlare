@@ -1,5 +1,6 @@
 import { argon2id } from "@noble/hashes/argon2.js";
 
+import { readAccountPreferences } from "@/lib/account-preferences";
 import { toTeamRole } from "@/lib/dashboard/permissions";
 import {
   aggregate,
@@ -30,13 +31,11 @@ import {
 } from "@/lib/db";
 import type { AnyExpression, SqlExpression } from "@/lib/db/query/expression";
 import type { Relation } from "@/lib/db/query/plan";
-import { normalizeDisplayPreferences } from "@/lib/display-preferences";
 import { uniqueTeamSlug } from "@/lib/edge/admin/access";
 import { requireSession } from "@/lib/edge/auth/session-auth";
 import { memoizeRequestRead } from "@/lib/edge/runtime/request-read-cache";
 import type { Env } from "@/lib/edge/types";
 import { clampString } from "@/lib/edge/utils";
-import { isValidLocale } from "@/lib/i18n/config";
 import { una } from "@/lib/response";
 
 export type UserRow = {
@@ -46,10 +45,7 @@ export type UserRow = {
   name: string | null;
   password_hash: string | null;
   system_role: string;
-  timezone: string;
-  preferred_locale?: string | null;
-  contrast_preference?: string | null;
-  color_vision_preference?: string | null;
+  preferences_json: string;
   created_at: number;
   updated_at: number;
 };
@@ -95,10 +91,7 @@ function userQuery() {
     name: users.columns.name,
     password_hash: users.columns.password_hash,
     system_role: users.columns.system_role,
-    timezone: users.columns.timezone,
-    preferred_locale: users.columns.preferred_locale,
-    contrast_preference: users.columns.contrast_preference,
-    color_vision_preference: users.columns.color_vision_preference,
+    preferences_json: users.columns.preferences_json,
     created_at: users.columns.created_at,
     updated_at: users.columns.updated_at,
   });
@@ -283,26 +276,21 @@ export async function verifyPassword(
   return false;
 }
 
-export const toPublicUser = (
-  u: UserRow,
-  includeDisplayPreferences = false,
-) => ({
-  id: u.id,
-  username: u.username,
-  email: u.email,
-  name: u.name || "",
-  systemRole: u.system_role === "admin" ? "admin" : "user",
-  timeZone: u.timezone || "",
-  preferredLocale: isValidLocale(u.preferred_locale) ? u.preferred_locale : "",
-  ...(includeDisplayPreferences
-    ? normalizeDisplayPreferences({
-        contrastPreference: u.contrast_preference,
-        colorVisionPreference: u.color_vision_preference,
-      })
-    : {}),
-  createdAt: u.created_at,
-  updatedAt: u.updated_at,
-});
+export const toPublicUser = (u: UserRow) => {
+  const preferences = readAccountPreferences(u.preferences_json);
+  return {
+    id: u.id,
+    username: u.username,
+    email: u.email,
+    name: u.name || "",
+    systemRole: u.system_role === "admin" ? "admin" : "user",
+    timeZone: preferences.timeZone,
+    preferredLocale: preferences.preferredLocale,
+    preferences,
+    createdAt: u.created_at,
+    updatedAt: u.updated_at,
+  };
+};
 
 export async function byId(env: Env, id: string): Promise<UserRow | null> {
   const users = userQuery();
