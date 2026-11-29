@@ -10,7 +10,10 @@ import {
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { buildRealtimeTrafficTrendLabels } from "@/lib/product-ui-labels/realtime";
-import type { RealtimeEventCollection } from "@/lib/realtime/types";
+import {
+  type RealtimeEventCollection,
+  resolveRealtimeEventKind,
+} from "@/lib/realtime/types";
 interface RealtimeTrafficTrendCardProps {
   locale: Locale;
   messages: AppMessages;
@@ -19,11 +22,10 @@ interface RealtimeTrafficTrendCardProps {
 }
 const TREND_WINDOW_MINUTES = 30;
 const MINUTE_MS = 60 * 1000;
-const VIEW_EVENT_TYPES = new Set(["visit", "pageview"]);
 function floorToMinute(timestampMs: number): number {
   return Math.floor(timestampMs / MINUTE_MS) * MINUTE_MS;
 }
-function buildRealtimeTrendData(
+export function buildRealtimeTrendData(
   events: RealtimeEventCollection,
   now: number,
 ): TrafficPairDataPoint[] {
@@ -43,7 +45,7 @@ function buildRealtimeTrendData(
   );
 
   events.forEach((event) => {
-    if (!VIEW_EVENT_TYPES.has(event.eventType)) return;
+    if (resolveRealtimeEventKind(event) !== "pageview") return;
 
     const bucketTimestamp = floorToMinute(event.eventAt);
     const pointIndex = pointIndexByTimestamp.get(bucketTimestamp);

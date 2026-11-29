@@ -34,6 +34,7 @@ import {
   REALTIME_BASELINE_TAIL_MAX_MS,
   REALTIME_REFRESH_SNAPSHOT,
   REALTIME_REFRESH_SNAPSHOT_INTERVAL_MS,
+  resolveRealtimeEventKind,
 } from "@/lib/realtime/types";
 const RECORD_WINDOW_MS = 30 * 60 * 1000;
 // A per-channel retained-record guard, not an estimate of total JS heap.
@@ -49,8 +50,6 @@ const EVENT_BATCH_INTERVAL_MS = 80;
 const SNAPSHOT_REFRESH_TIMEOUT_MS = 8_000;
 const CHANNEL_IDLE_GRACE_MS = 30_000;
 const MAX_RENDERABLE_POINTS = 800;
-const PRESENCE_LEAVE_EVENT = "__presence_leave";
-const VIEW_EVENT_TYPES = new Set(["visit", "pageview"]);
 const SOCKET_STATE = {
   CONNECTING: 0,
   OPEN: 1,
@@ -1072,7 +1071,7 @@ class RecentActivityCounters {
     const kind =
       event.eventKind ?? normalizeRealtimeEventKind(undefined, event.eventType);
     if (kind === "visibility" || kind === "identify") return;
-    if (VIEW_EVENT_TYPES.has(event.eventType)) this.views += delta;
+    if (kind === "pageview") this.views += delta;
     if (!event.visitorId) return;
     const count = (this.visitors.get(event.visitorId) ?? 0) + delta;
     if (count === 0) this.visitors.delete(event.visitorId);
@@ -1120,7 +1119,7 @@ function buildPresenceState(
         continue;
       }
       seenVisitors.add(event.visitorId);
-      if (event.eventType === PRESENCE_LEAVE_EVENT) continue;
+      if (eventKind === "leave") continue;
       activeEventTimes.push(event.eventAt);
       if (
         points.length >= MAX_RENDERABLE_POINTS ||
@@ -1751,19 +1750,18 @@ class RecentEventStore {
   }
 }
 function compareRealtimeEventsDesc(
-  left: Pick<RealtimeEvent, "eventAt" | "eventType">,
-  right: Pick<RealtimeEvent, "eventAt" | "eventType">,
+  left: Pick<RealtimeEvent, "eventAt" | "eventType" | "eventKind">,
+  right: Pick<RealtimeEvent, "eventAt" | "eventType" | "eventKind">,
 ): number {
   if (right.eventAt !== left.eventAt) {
     return right.eventAt - left.eventAt;
   }
-  return (
-    realtimeEventPriority(right.eventType) -
-    realtimeEventPriority(left.eventType)
-  );
+  return realtimeEventPriority(right) - realtimeEventPriority(left);
 }
-function realtimeEventPriority(eventType: string): number {
-  return eventType === PRESENCE_LEAVE_EVENT ? 0 : 1;
+function realtimeEventPriority(
+  event: Pick<RealtimeEvent, "eventType" | "eventKind">,
+): number {
+  return resolveRealtimeEventKind(event) === "leave" ? 0 : 1;
 }
 function normalizeRealtimeEvent(payload: unknown): RealtimeEvent | null {
   if (!payload || typeof payload !== "object") return null;
@@ -1892,11 +1890,7 @@ function normalizeRealtimeEventKind(
   ) {
     return value;
   }
-  if (eventType === "visit" || eventType === "pageview") return "pageview";
-  if (eventType === PRESENCE_LEAVE_EVENT) return "leave";
-  if (eventType === "visibility") return "visibility";
-  if (eventType === "identify") return "identify";
-  return "custom_event";
+  return resolveRealtimeEventKind({ eventType });
 }
 function normalizeNullableNumber(value: unknown): number | null {
   if (value === null || value === undefined || value === "") return null;

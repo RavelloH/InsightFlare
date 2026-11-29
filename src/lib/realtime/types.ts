@@ -43,6 +43,19 @@ export const REALTIME_BASELINE_SNAPSHOT_OVERLAP_MS = 60_000;
 export type RealtimeEventKind = RealtimeEntityEventKind;
 export type RealtimeEvent = RealtimeEntityEvent;
 export type RealtimeVisit = RealtimeEntityVisit;
+/** Explicit wire kinds take precedence over arbitrary custom event names.
+ * Legacy snapshots without a kind keep the original name convention. */
+export function resolveRealtimeEventKind(
+  event: Pick<RealtimeEvent, "eventKind" | "eventType">,
+): RealtimeEventKind {
+  if (event.eventKind !== undefined) return event.eventKind;
+  if (event.eventType === "visit" || event.eventType === "pageview")
+    return "pageview";
+  if (event.eventType === "__presence_leave") return "leave";
+  if (event.eventType === "visibility") return "visibility";
+  if (event.eventType === "identify") return "identify";
+  return "custom_event";
+}
 
 /**
  * Internal P2 candidate, derived from the same D1 suffix rows as the

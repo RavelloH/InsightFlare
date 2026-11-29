@@ -19,6 +19,7 @@ import type {
   RealtimeEvent,
   RealtimeEventCollection,
 } from "@/lib/realtime/types";
+import { resolveRealtimeEventKind } from "@/lib/realtime/types";
 import Link from "@/lib/router";
 export const selectRealtimeHeaderState = (state: RealtimeChannelState) => ({
   activeNow: state.activeNow,
@@ -128,9 +129,8 @@ export function buildPanelMinuteViews(
     const i = minute - first;
     if (i >= 0 && i < TREND_MINUTES) counts[i] += count;
   };
-  // Keep the original native 30-minute views metric's event-type convention.
   const isView = (event: RealtimeEvent) =>
-    event.eventType === "visit" || event.eventType === "pageview";
+    resolveRealtimeEventKind(event) === "pageview";
   if (events.forEachBlock) {
     events.forEachBlock((block) => {
       let summary = blockViewCounts.get(block);

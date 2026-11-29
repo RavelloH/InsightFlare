@@ -1425,6 +1425,65 @@ describe("realtime client", () => {
     ]);
   });
 
+  it("keeps explicit custom event names separate from pageviews and presence leaves", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const siteId = "site-explicit-event-kinds";
+    releases.push(client.acquireRealtimeChannel(siteId));
+    const socket = sockets[0]!;
+    socket.open();
+    const now = Date.now();
+    const event = (
+      id: string,
+      eventType: string,
+      eventKind: string | undefined,
+      visitorId: string,
+      at = now,
+    ) => ({
+      id,
+      eventType,
+      eventKind,
+      visitorId,
+      visitId: "visit-" + visitorId,
+      eventAt: at,
+      latitude: 1,
+      longitude: 2,
+    });
+    socket.message(
+      realtimeMessage("snapshot", {
+        activeNow: 2,
+        events: [
+          event("legacy", "visit", undefined, "v1", now - 1000),
+          event("real", "pageview", "pageview", "v2", now - 1000),
+          event("custom-view", "pageview", "custom_event", "v1"),
+          event("custom-leave", "__presence_leave", "custom_event", "v2"),
+        ],
+      }),
+    );
+    expect(client.getRealtimeChannelState(siteId)).toMatchObject({
+      viewsLast30m: 2,
+      activeNow: 2,
+    });
+    socket.message(
+      realtimeMessage(
+        "event",
+        event("real-leave", "__presence_leave", "leave", "v2", now + 1),
+      ),
+    );
+    socket.message(
+      realtimeMessage(
+        "event",
+        event("custom-visit", "visit", "custom_event", "v1", now + 1),
+      ),
+    );
+    vi.advanceTimersByTime(80);
+    expect(client.getRealtimeChannelState(siteId)).toMatchObject({
+      viewsLast30m: 2,
+      activeNow: 1,
+    });
+    vi.advanceTimersByTime(31 * 60_000);
+    expect(client.getRealtimeChannelState(siteId).viewsLast30m).toBe(0);
+  });
   it("patches existing visits from identify events without creating traffic observations", async () => {
     const client = await importClientWithEnv();
     vi.stubGlobal("WebSocket", FakeSocket);

@@ -15,6 +15,8 @@ import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
 import { TooltipProvider } from "@insightflare/ui/tooltip";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { classifyRealtimeLogEvent } from "@/components/dashboard/realtime/model";
+import { buildRealtimeTrendData } from "@/components/dashboard/realtime/realtime-traffic-trend-card";
 import {
   buildPanelMinuteViews,
   RealtimeActiveBadge,
@@ -1395,6 +1397,49 @@ describe("observed overview views union", () => {
 });
 
 describe("realtime product views", () => {
+  it("uses explicit event kinds across native charts and log rows, retaining legacy name fallback", () => {
+    const now = 60 * 60000 + 500;
+    const event = (eventType: string, eventKind?: RealtimeEvent["eventKind"]) =>
+      ({
+        eventType,
+        eventKind,
+        eventAt: now - 1,
+        visitorId: eventType,
+      }) as RealtimeEvent;
+    const legacy = event("visit"),
+      real = event("pageview", "pageview");
+    const collisions = [
+      "visit",
+      "pageview",
+      "__presence_leave",
+      "visibility",
+      "identify",
+    ].map((name) => event(name, "custom_event"));
+    const all = [
+      legacy,
+      real,
+      ...collisions,
+      event("visibility", "visibility"),
+      event("__presence_leave", "leave"),
+    ];
+    expect(buildPanelMinuteViews(all, now)[29]).toBe(2);
+    expect(buildRealtimeTrendData(all, now)[29]).toMatchObject({
+      views: 2,
+      visitors: 2,
+    });
+    expect(collisions.map(classifyRealtimeLogEvent)).toEqual(
+      Array(5).fill("custom"),
+    );
+    expect(
+      [
+        legacy,
+        real,
+        event("__presence_leave", "leave"),
+        event("visibility", "visibility"),
+        event("pageview"),
+      ].map(classifyRealtimeLogEvent),
+    ).toEqual(["enter", "view", "exit", "visibility", "view"]);
+  });
   it("projects 30 calendar-minute view buckets with identical array and cached-block results", () => {
     const now = 60 * 60000 + 500,
       first = 31 * 60000;
