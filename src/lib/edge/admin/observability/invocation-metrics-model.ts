@@ -2,6 +2,7 @@ import {
   DIMENSION_BATCH_OUTCOMES,
   type DimensionBatchSummary,
 } from "@/lib/edge/analytics-engine/hotspot-collector";
+import { isInvocationRouteKey } from "@/lib/edge/analytics-engine/invocation-schema";
 import {
   v2BooleanFlag,
   type V2Coverage,
@@ -371,15 +372,7 @@ function dimensions(sourceRow: Record<string, unknown>): InvocationDimensions {
   const appVersion = sourceRow.appVersion;
   if (typeof source !== "string" || !SOURCES.has(source)) return invalid();
   if (typeof trigger !== "string" || !TRIGGERS.has(trigger)) return invalid();
-  if (
-    typeof routeKey !== "string" ||
-    routeKey.length > 256 ||
-    (routeKey !== "" &&
-      !/^(?:api:\/[A-Za-z0-9_./:{}*-]+|api\.other|page\.other|server_function\.handler|do\.(?:ingest|snapshot|active|diagnostic|reconcile|flush|ws|other|alarm|websocket)|scheduled\.tasks)$/.test(
-        routeKey,
-      ))
-  )
-    return invalid();
+  if (routeKey !== "" && !isInvocationRouteKey(routeKey)) return invalid();
   if (appVersion === "")
     return {
       source: source as InvocationDimensions["source"],
