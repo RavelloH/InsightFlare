@@ -382,11 +382,15 @@ describe("admin handler low branches", () => {
     const ownedTeams = statement({ first: { count: null } });
     const deletePrivateFilters = statement();
     const transferSharedFilters = statement();
+    const deletePrivateDashboards = statement();
+    const transferSharedDashboards = statement();
     const deleteUser = statement();
     const deleteEnv = createEnv([
       ownedTeams,
       deletePrivateFilters,
       transferSharedFilters,
+      deletePrivateDashboards,
+      transferSharedDashboards,
       deleteUser,
     ]);
     const removed = await handleUsersAdmin(
@@ -402,8 +406,11 @@ describe("admin handler low branches", () => {
     expect(deleteEnv.batch).toHaveBeenCalledWith([
       deletePrivateFilters,
       transferSharedFilters,
+      deletePrivateDashboards,
+      transferSharedDashboards,
       deleteUser,
     ]);
+    expect(deletePrivateDashboards.sql).toContain('DELETE FROM "dashboards"');
     expect(deletePrivateFilters.sql).toContain('DELETE FROM "saved_filters"');
     expect(transferSharedFilters.sql).toContain('UPDATE "saved_filters"');
     expect(deleteUser.bind).toHaveBeenCalledWith("target-1");
@@ -421,9 +428,7 @@ describe("admin handler low branches", () => {
     });
     const deleteEnv = createEnv([
       statement({ first: { count: 0 } }),
-      statement(),
-      statement(),
-      statement(),
+      ...Array.from({ length: 5 }, () => statement()),
     ]);
     deleteEnv.batch.mockRejectedValueOnce(
       new Error("D1_ERROR: FOREIGN KEY constraint failed: SQLITE_CONSTRAINT"),
@@ -440,9 +445,7 @@ describe("admin handler low branches", () => {
     byIdMock.mockResolvedValueOnce({ ...actor.user, id: "target-2" });
     const failingEnv = createEnv([
       statement({ first: { count: 0 } }),
-      statement(),
-      statement(),
-      statement(),
+      ...Array.from({ length: 5 }, () => statement()),
     ]);
     failingEnv.batch.mockRejectedValueOnce(new Error("D1 unavailable"));
     await expect(

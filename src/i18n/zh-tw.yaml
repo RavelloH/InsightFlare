@@ -2864,7 +2864,7 @@ teamManagement:
     remove: 移除成員
     removeMemberAction: 移除成員「{target}」
     removeMemberConfirm: 確認將「{target}」從該團隊移除嗎？移除後將立即失去存取權限。
-    removeMemberImpact: 其在本團隊的 {deleted} 個私人篩選將被刪除，{transferred} 個共享篩選將轉交給團隊擁有者。
+    removeMemberImpact: 其在本團隊的 {deleted} 個私人篩選或儀表板將被刪除，{transferred} 個共享項目將轉交給團隊擁有者。
     noMembers: 目前團隊暫無成員。
     invitesTitle: 建立邀請連結
     invitesSubtitle: 使用者接受邀請後才會加入此團隊。
@@ -3047,7 +3047,7 @@ adminUsers:
   creating: 建立中...
   delete: 刪除
   deleting: 刪除中...
-  deleteConfirm: 確認刪除該使用者帳號嗎？其私人篩選將被刪除，共享篩選將轉交給對應團隊的擁有者。
+  deleteConfirm: 確認刪除該使用者帳號嗎？其私人篩選與儀表板將被刪除，共享項目將轉交給對應團隊的擁有者。
   deleteSuccess: 使用者已刪除。
   deleteFailed: 刪除使用者失敗。
   generateResetLink: 產生重設密碼連結
@@ -3623,6 +3623,286 @@ workspace:
   apiReference: API 參考
   github: GitHub
   feedback: 問題回饋
+customDashboards:
+  showMore: "展開另外 {count} 個"
+  showLess: 收合
+  shared: 已共享給團隊
+  owner: "擁有者：{name}"
+  loadFailed: 無法載入儀表板，請稍後再試。
+  notFound: 儀表板不存在，或你已無權存取。
+  empty: 這個儀表板還沒有卡片。
+  emptyList: 尚無儀表板
+  comparedToPrevious: 較上一週期
+  card:
+    filterUnsupported: "團隊來源不支援篩選條件"
+    error: 資料暫時無法載入
+    unavailable: 來源不可用或無權存取
+    unsupported: 暫不支援此資料
+    noData: 暫無資料
+    expand: 放大檢視
+    activeHours: 活躍時段
+    currentPeriod: 本期
+  definitions:
+    traffic.visitors: 訪客
+    traffic.views: 瀏覽量
+    traffic.sessions: 工作階段
+    traffic.bounces: 跳出次數
+    traffic.bounce-rate: 跳出率
+    traffic.avg-duration: 平均造訪時長
+    traffic.views-per-session: 每個工作階段瀏覽量
+    event.count: "事件次數"
+    event.types: "事件類型數"
+    event.sessions: "觸發事件的工作階段"
+    event.visitors: "觸發事件的訪客"
+    event.avg-per-session: "每個工作階段事件數"
+    goal.conversion-rate: "目標轉換率"
+    goal.converted: "目標轉換數"
+    goal.total: "目標基數"
+    funnel.steps: "漏斗步驟"
+    performance.lcp: "LCP 最大內容繪製"
+    performance.fcp: "FCP 首次內容繪製"
+    performance.ttfb: "TTFB 首位元組時間"
+    performance.inp: "INP 互動延遲"
+    performance.cls: "CLS 累積版面位移"
+    realtime.active-visitors: "即時線上訪客"
+    retention.cohorts: "留存"
+    calculated: "計算指標"
+  other: "其他"
+  returnedCategoryShare: "已傳回分類計數的占比（分類可能重疊）"
+  fullCategoryOther: "其他 / 未分類"
+  dimensions:
+    site: "網站"
+    page.path: "頁面路徑"
+    page.title: "頁面標題"
+    page.hostname: "主機名稱"
+    page.entry: "入口頁面"
+    page.exit: "離開頁面"
+    source.domain: "來源網域"
+    source.link: "來源連結"
+    source.channel: "來源管道"
+    client.browser: "瀏覽器"
+    client.osVersion: "作業系統版本"
+    client.deviceType: "裝置類型"
+    client.language: "語言"
+    client.screenSize: "螢幕尺寸"
+    geo.country: "國家/地區"
+    geo.region: "省/州"
+    geo.city: "城市"
+    geo.continent: "洲"
+    geo.timezone: "時區"
+    geo.organization: "組織"
+    event.name: "事件名稱"
+  visualizations:
+    metric: "數值指標"
+    metric-list: "指標組"
+    time-series: "時間趨勢"
+    category-bar: "分類長條圖"
+    ranking: "排行榜"
+    donut: "環形圖"
+    ratio-bar: "比例條"
+    table: "資料表格"
+    funnel: "漏斗"
+    geo-map: "地圖"
+    heatmap: "熱力圖"
+    retention: "留存"
+    radar: "雷達圖"
+    text: "文字"
+  sizes:
+    cube: "方塊 1×1"
+    fat: "寬 2×1"
+    tall: "高 1×2"
+    bigCube: "大方塊 2×2"
+  actions:
+    saveDefaultRange: "設為預設時間範圍"
+    saveDefaultFilters: "將目前篩選設為預設"
+    edit: "編輯"
+    more: "更多操作"
+    settings: "儀表板設定"
+    duplicate: "複製儀表板"
+    delete: "刪除儀表板"
+    addCard: "新增卡片"
+    save: "儲存"
+    saving: "正在儲存..."
+    cancel: "取消"
+    resetLayout: "恢復自動版面"
+    undo: "復原"
+    redo: "重做"
+    addCardTile: "新增卡片"
+    done: "完成"
+  editing: "正在編輯 · {columns} 欄版面（{mode}）"
+  layoutAuto: "自動"
+  layoutCustom: "自訂"
+  editingHint: "拖曳卡片可調整順序；在 2 欄或 4 欄下所做的調整只影響該欄數。"
+  cardActions:
+    edit: "編輯卡片"
+    size: "尺寸"
+    moveEarlier: "前移"
+    moveLater: "後移"
+    duplicate: "複製卡片"
+    remove: "刪除卡片"
+  editor:
+    multipleSites: "多個網站…"
+    sitesNotice: "多個網站的資料為各網站獨立統計之和，同一訪客造訪多個網站會被重複計入。"
+    calculation: "計算"
+    operands: "運算元"
+    addOperand: "新增運算元"
+    operandSource: "來源"
+    operandInherit: "跟隨所在來源"
+    formula: "公式"
+    formulaHint: "可使用 A–F、數字、+ − × ÷ 與括號。"
+    formulaInvalid: "公式無效"
+    presets: "常用"
+    presetRatio: "比率"
+    presetShare: "佔比"
+    presetDifference: "差值"
+    presetSum: "合計"
+    presetRelativeChange: "相對差"
+    format: "顯示格式"
+    formatNumber: "整數"
+    formatPercent: "百分比"
+    formatDuration: "時長"
+    formatDecimal: "小數"
+    decimals: "小數位"
+    polarity: "漲跌含義"
+    polarityHigher: "越高越好"
+    polarityLower: "越低越好"
+    polarityNeutral: "中性"
+    goal: "目標"
+    goalPlaceholder: "選擇目標"
+    funnel: "漏斗"
+    funnelPlaceholder: "選擇漏斗"
+    basis: "統計口徑"
+    basisSessions: "依工作階段"
+    basisVisitors: "依訪客"
+    statistic: "統計量"
+    granularity: "粒度"
+    granularityDay: "依日"
+    granularityWeek: "依週"
+    wholeTeam: "整個團隊（可存取的網站）"
+    teamNotice: "團隊資料為各網站獨立統計之和，同一訪客造訪多個網站會被重複計入。"
+    realtimeNotice: "即時資料不受日期範圍影響，且有效篩選必須為空。"
+    dateRange: "日期範圍"
+    dateInherit: "繼承儀表板日期"
+    dateFrom: "開始日期"
+    dateTo: "結束日期（含當日）"
+    dateInvalid: "請選擇有效的日期範圍，最長 366 天。"
+    dateAxisMismatch: "同一趨勢插槽必須使用一致的日期範圍。"
+    heatmapNotice: "將所選範圍內每小時的資料依星期 × 小時彙總。"
+    addTitle: "新增卡片"
+    editTitle: "編輯卡片"
+    description: "選擇圖表並設定資料，右側會即時預覽。"
+    type: "圖表類型"
+    titleLabel: "標題"
+    titlePlaceholder: "留空則自動產生"
+    data: "資料"
+    metric: "指標"
+    dimension: "維度"
+    source: "來源"
+    sourcePlaceholder: "選擇網站"
+    addSource: "新增來源"
+    removeSource: "移除來源"
+    seriesLabel: "顯示名稱"
+    filterMode: "篩選"
+    filterInherit: "繼承儀表板篩選"
+    filterIndependent: "獨立篩選"
+    filterDsl: "附加篩選條件"
+    filterDslPlaceholder: "例如 geo.country eq \"cn\""
+    filterInvalid: "篩選運算式無效"
+    sectionBasics: "基本資訊"
+    sectionSources: "資料來源"
+    filterAdd: "新增篩選"
+    filterEdit: "編輯篩選（{count}）"
+    filterClear: "清除篩選"
+    filterApply: "套用"
+    display: "顯示"
+    trend: "趨勢"
+    trendArea: "面積圖"
+    trendSparkline: "迷你趨勢"
+    trendOff: "不顯示"
+    style: "樣式"
+    styleLine: "折線"
+    styleArea: "面積"
+    styleBar: "長條"
+    text: "內容"
+    size: "尺寸"
+    preview: "預覽"
+    configure: "設定"
+    incomplete: "請先完成必填的資料設定。"
+    cancel: "取消"
+    add: "新增卡片"
+    apply: "完成"
+  settings:
+    title: "儀表板設定"
+    name: "名稱"
+    description: "說明"
+    visibility: "可見性"
+    private: "僅自己可見"
+    team: "與團隊共享"
+    teamHint: "儀表板的全部設定（卡片、篩選條件、名稱）將對團隊成員可見，之後的修改也會同步給他們。"
+    save: "儲存"
+  create:
+    templates: "範本"
+    templateCount: "{count} 個範本"
+    details: "詳細資訊"
+    sourcesRequired: "為每個資料來源預留位置選擇來源後即可建立。"
+    title: "新增儀表板"
+    subtitle: "從範本開始，或從空白儀表板開始。"
+    sources: "資料來源"
+    create: "建立並編輯"
+    creating: "正在建立..."
+    defaultName: "新儀表板"
+  templates:
+    blank: "空白"
+    traffic-overview: "網站概覽"
+    content: "內容表現"
+    acquisition: "獲客與來源"
+    audience: "受眾與裝置"
+    engagement: "互動與留存"
+    web-vitals: "效能體驗"
+    site-comparison: "網站比較"
+    team-overview: "團隊總覽"
+  templateDescriptions:
+    blank: "從零開始新增卡片"
+    traffic-overview: "核心指標、訪客趨勢、熱門頁面與來源、裝置、地圖與造訪時段"
+    content: "瀏覽與停留、頁面明細表、入口頁、離開頁、標題與來源"
+    acquisition: "管道構成、來源網域、到達頁、訪客趨勢與地區分布"
+    audience: "裝置與瀏覽器、作業系統、螢幕、語言、地區與活躍時段"
+    engagement: "事件與參與率、熱門事件、留存群組與即時線上"
+    web-vitals: "LCP、INP、CLS、FCP、TTFB 的 p75 數值與趨勢"
+    site-comparison: "兩個網站的訪客、瀏覽、跳出率與裝置、管道、地區比較"
+    team-overview: "團隊所有網站的合計趨勢、核心指標與各網站占比"
+  templateCardTitles:
+    viewsPerVisitor: "人均瀏覽量"
+    mobileShare: "行動裝置訪客占比"
+    eventParticipation: "事件參與率"
+  sourceSlots:
+    primary: "網站"
+    secondary: "比較網站"
+    team: "團隊"
+  deleteDialog:
+    title: "刪除儀表板？"
+    description: "刪除後無法復原。"
+    sharedDescription: "刪除後無法復原，團隊成員也將無法再檢視它。"
+    confirm: "刪除"
+  toasts:
+    defaultRangeSaved: "預設時間範圍已更新"
+    defaultFiltersSaved: "預設篩選已更新"
+    saved: "儀表板已儲存"
+    conflict: "儀表板已在其他地方被修改，請重新載入後再儲存。"
+    reload: "重新載入"
+    saveFailed: "儲存失敗，請稍後再試。"
+    created: "儀表板已建立"
+    deleted: "儀表板已刪除"
+    duplicated: "已複製儀表板"
+    outOfScope: "包含目前範圍內無法使用的資料來源。"
+    incomplete: "有卡片尚未設定完成。"
+  unsavedChanges: "有未儲存的修改，確定要離開嗎？"
+  copySuffix: "{name}（副本）"
+  copyDialog:
+    description: "批次替換相同的資料來源，原儀表板保持不變。"
+    invalidSource: "網站集合不能包含重複網站。"
+    resources: "請重新選擇新來源中的目標和漏斗。"
+    incompatibleResource: "此資源需要一個相容的單網站來源。"
 search:
   title: 搜尋
   description: 搜尋分析頁面、指標、網站和資料。

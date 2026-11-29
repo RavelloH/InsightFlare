@@ -5,6 +5,7 @@ import type { AppEnv } from "@/lib/hono/types";
 
 import { privateAdminRoutes } from "./admin";
 import { privateArchiveRoutes } from "./archive";
+import { privateDashboardRoutes } from "./dashboards";
 import { privateNotificationRoutes } from "./notifications";
 import { privateQueryRoutes } from "./query";
 import { privateRealtimeRoutes } from "./realtime";
@@ -19,6 +20,7 @@ privateRoutes.use("/*", requireSessionMiddleware());
 privateRoutes.route("/session", privateSessionRoutes);
 privateRoutes.route("/admin", privateAdminRoutes);
 privateRoutes.route("/archive", privateArchiveRoutes);
+privateRoutes.route("/dashboards", privateDashboardRoutes);
 privateRoutes.route("/notifications", privateNotificationRoutes);
 privateRoutes.route("/realtime", privateRealtimeRoutes);
 privateRoutes.route("/releases", privateReleaseRoutes);

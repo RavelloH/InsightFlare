@@ -1,0 +1,1400 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@insightflare/ui/alert-dialog";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
+import { Button } from "@insightflare/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@insightflare/ui/dropdown-menu";
+import { Input } from "@insightflare/ui/input";
+import { Label } from "@insightflare/ui/label";
+import { PageHeading } from "@insightflare/ui/page-heading";
+import {
+  ResponsiveDialog,
+  ResponsiveDialogBody,
+  ResponsiveDialogContent,
+  ResponsiveDialogFooter,
+  ResponsiveDialogHeader,
+  ResponsiveDialogTitle,
+} from "@insightflare/ui/responsive-dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@insightflare/ui/select";
+import { Spinner } from "@insightflare/ui/spinner";
+import {
+  RiAddLine,
+  RiArrowGoBackLine,
+  RiArrowGoForwardLine,
+  RiCalendarCheckLine,
+  RiCheckLine,
+  RiCloseLine,
+  RiDeleteBinLine,
+  RiEditLine,
+  RiFileCopyLine,
+  RiFullscreenLine,
+  RiLayoutGridLine,
+  RiLayoutMasonryLine,
+  RiMoreLine,
+  RiSettings3Line,
+} from "@remixicon/react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+
+import {
+  useDashboardQuery,
+  useDashboardQueryControls,
+} from "@/components/dashboard/shell/dashboard-query-provider";
+import {
+  createDashboard,
+  dashboardDetailQueryOptions,
+  dashboardKeys,
+  DashboardRequestError,
+  deleteDashboard,
+  updateDashboard,
+} from "@/lib/custom-dashboards/client/api";
+import type {
+  DashboardCard,
+  DashboardConfig,
+} from "@/lib/custom-dashboards/contract/config";
+import type {
+  DashboardDetail,
+  DashboardResponse,
+} from "@/lib/custom-dashboards/contract/resource";
+import {
+  BASE_LAYOUT_COLUMNS,
+  type CardSize,
+  type LayoutColumnCount,
+} from "@/lib/custom-dashboards/contract/sizes";
+import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
+import {
+  addCard,
+  type CopyResource,
+  dashboardCopySources,
+  duplicateCard,
+  freshDashboardCopy,
+  moveCard,
+  planDashboardCopy,
+  removeCard,
+  resetLayoutOverride,
+  setCardSize,
+  updateCard,
+} from "@/lib/custom-dashboards/editor/draft";
+import {
+  draftHistoryReducer,
+  emptyDraftHistory,
+} from "@/lib/custom-dashboards/editor/history";
+import {
+  effectiveLayoutItems,
+  isAutomaticLayout,
+} from "@/lib/custom-dashboards/layout/solver";
+import { fetchFunnels } from "@/lib/dashboard/client/data";
+import { replaceUrlWithoutNavigation } from "@/lib/dashboard/client/history";
+import type { DeferredPrivateReads } from "@/lib/dashboard/client/request";
+import {
+  DASHBOARD_FILTER_CONTROL_KEYS,
+  serializeDashboardSearchParams,
+} from "@/lib/dashboard/filter-state";
+import {
+  analyticsFilterRegistry,
+  attachFilterScopePreference,
+  FILTER_DOCUMENT_VERSION,
+  formatFilterDsl,
+  parseFilterDsl,
+} from "@/lib/filter-contract";
+import type { Locale } from "@/lib/i18n/config";
+import type { AppMessages } from "@/lib/i18n/messages";
+import { formatI18nTemplate } from "@/lib/i18n/template";
+import { navigateWithTransition } from "@/lib/page-transition";
+import { useRouter, useSearchParams } from "@/lib/router";
+import { cn } from "@/lib/utils";
+
+import { scheduleCardRead, siteGoalsQueryOptions } from "./card-data";
+import { CardEditorDialog } from "./card-editor-dialog";
+import { CardRenderer } from "./card-renderer";
+import { CardChromeProvider } from "./card-shell";
+import { DashboardGrid } from "./dashboard-grid";
+import { DashboardReadTransportProvider } from "./read-transport";
+import {
+  DashboardSettingsFields,
+  type DashboardSettingsForm,
+} from "./settings-fields";
+import {
+  type CatalogTeam,
+  type SourceCatalog,
+  useSourceCatalog,
+} from "./source-catalog";
+import { headerIcon } from "./visualization-icons";
+
+export interface DashboardPageLinks {
+  /** Where to go after deleting (workspace or team home). */
+  readonly home: string;
+  readonly dashboard: (id: string) => string;
+}
+
+/** Explicit link filters take precedence over saved defaults; unrelated
+ * route state (such as edit) must not suppress the default. */
+function hasExplicitFilter(search: URLSearchParams): boolean {
+  return [...search.keys()].some(
+    (key) =>
+      key.startsWith("filter[") ||
+      key === "scope" ||
+      key === "geoCountry" ||
+      key === "geoRegion" ||
+      key === "geoCity" ||
+      (DASHBOARD_FILTER_CONTROL_KEYS as readonly string[]).includes(key),
+  );
+}
+
+function errorToast(messages: AppMessages, error: unknown) {
+  const copy = messages.customDashboards.toasts;
+  if (error instanceof DashboardRequestError) {
+    if (error.code === "dashboard_source_out_of_scope")
+      return toast.error(copy.outOfScope);
+    if (error.code === "dashboard_incomplete_card")
+      return toast.error(copy.incomplete);
+  }
+  return toast.error(copy.saveFailed);
+}
+
+function EditableCard({
+  card,
+  size,
+  columns,
+  config,
+  messages,
+  onChange,
+  onEdit,
+  onDragStart,
+  onDrop,
+  children,
+}: {
+  readonly card: DashboardCard;
+  readonly size: CardSize;
+  readonly columns: LayoutColumnCount;
+  readonly config: DashboardConfig;
+  readonly messages: AppMessages;
+  readonly onChange: (config: DashboardConfig) => void;
+  readonly onEdit: () => void;
+  readonly onDragStart: () => void;
+  readonly onDrop: () => void;
+  readonly children: React.ReactNode;
+}) {
+  const copy = messages.customDashboards;
+  const order = effectiveLayoutItems(config.layout, columns).map(
+    (item) => item.cardId,
+  );
+  const index = order.indexOf(card.id);
+  const [over, setOver] = useState(false);
+  const [lifted, setLifted] = useState(false);
+  return (
+    <div
+      className={cn(
+        "group/card relative h-full cursor-grab outline-offset-2 transition-opacity active:cursor-grabbing",
+        over && "outline-2 outline-primary",
+        lifted && "opacity-40",
+      )}
+      draggable
+      onDoubleClick={(event) => {
+        // The card's own menu (portalled, but bubbling through React) and
+        // buttons keep their double-clicks.
+        const target = event.target as HTMLElement;
+        if (target.closest("button, [role=menu], [role=menuitem]")) return;
+        onEdit();
+      }}
+      onDragStart={(event) => {
+        event.dataTransfer.effectAllowed = "move";
+        setLifted(true);
+        onDragStart();
+      }}
+      onDragEnd={() => setLifted(false)}
+      onDragOver={(event) => {
+        event.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(event) => {
+        event.preventDefault();
+        setOver(false);
+        onDrop();
+      }}
+    >
+      <CardChromeProvider
+        value={{
+          icon: headerIcon(card.visualization.type),
+          actions: (
+            // One menu instead of separate edit/more buttons, so the title
+            // keeps its width; double-clicking a card also opens the editor.
+            <>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={copy.actions.more}
+                  >
+                    <RiMoreLine />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={onEdit}>
+                    <RiEditLine />
+                    {copy.cardActions.edit}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger>
+                      {copy.cardActions.size}
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent>
+                      {VISUALIZATIONS[card.visualization.type].sizes.map(
+                        (item) => (
+                          <DropdownMenuItem
+                            key={item}
+                            onSelect={() =>
+                              onChange(
+                                setCardSize(config, card.id, item, columns),
+                              )
+                            }
+                          >
+                            {item === size ? (
+                              <RiCheckLine />
+                            ) : (
+                              <span className="size-4" />
+                            )}
+                            {(copy.sizes as Record<string, string>)[item]}
+                          </DropdownMenuItem>
+                        ),
+                      )}
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                  <DropdownMenuItem
+                    disabled={index <= 0}
+                    onSelect={() =>
+                      onChange(moveCard(config, card.id, index - 1, columns))
+                    }
+                  >
+                    {copy.cardActions.moveEarlier}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={index < 0 || index >= order.length - 1}
+                    onSelect={() =>
+                      onChange(moveCard(config, card.id, index + 1, columns))
+                    }
+                  >
+                    {copy.cardActions.moveLater}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => onChange(duplicateCard(config, card.id))}
+                  >
+                    <RiFileCopyLine />
+                    {copy.cardActions.duplicate}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onSelect={() => onChange(removeCard(config, card.id))}
+                  >
+                    <RiDeleteBinLine />
+                    {copy.cardActions.remove}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          ),
+        }}
+      >
+        {/* Arranging never reloads data: the card body is inert while editing;
+            the header actions stay interactive. */}
+        <div className="h-full select-none [&_[data-slot=card]>div]:pointer-events-none">
+          {children}
+        </div>
+      </CardChromeProvider>
+    </div>
+  );
+}
+
+function CopyResourceSelect({
+  resource,
+  messages,
+  onChange,
+}: {
+  resource: CopyResource;
+  messages: AppMessages;
+  onChange: (value: string) => void;
+}) {
+  const copy = messages.customDashboards;
+  const siteId = resource.siteId ?? "";
+  const goals = useQuery(
+    siteGoalsQueryOptions(siteId, resource.kind === "goal" && Boolean(siteId)),
+  );
+  const funnels = useQuery({
+    queryKey: ["custom-dashboard", "editor-funnels", siteId],
+    queryFn: ({ signal }) =>
+      scheduleCardRead(signal, () => fetchFunnels(siteId, { signal })),
+    enabled: resource.kind === "funnel" && Boolean(siteId),
+    staleTime: 60_000,
+  });
+  const options =
+    resource.kind === "goal"
+      ? (goals.data?.data.items ?? [])
+      : (funnels.data?.data.items ?? []);
+  return (
+    <div className="space-y-1.5">
+      <Label>
+        {resource.cardTitle ||
+          (resource.kind === "goal" ? copy.editor.goal : copy.editor.funnel)}
+      </Label>
+      {siteId ? (
+        <Select
+          value={resource.selectedId || undefined}
+          onValueChange={onChange}
+        >
+          <SelectTrigger className="w-full">
+            <SelectValue
+              placeholder={
+                resource.kind === "goal"
+                  ? copy.editor.goalPlaceholder
+                  : copy.editor.funnelPlaceholder
+              }
+            />
+          </SelectTrigger>
+          <SelectContent>
+            {options.map((item) => (
+              <SelectItem key={item.id} value={item.id}>
+                {item.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      ) : (
+        <p className="text-xs text-destructive">
+          {copy.copyDialog.incompatibleResource}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function DashboardBody({
+  dashboard,
+  userId,
+  locale,
+  messages,
+  catalog,
+  links,
+  reads,
+  appliedDefaults,
+}: {
+  readonly dashboard: DashboardDetail;
+  readonly userId: string;
+  readonly locale: Locale;
+  readonly messages: AppMessages;
+  readonly catalog: SourceCatalog;
+  readonly links: DashboardPageLinks;
+  readonly reads?: DeferredPrivateReads | null;
+  readonly appliedDefaults: { current: string | null };
+}) {
+  const copy = messages.customDashboards;
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const queryClient = useQueryClient();
+  const [history, dispatchHistory] = useReducer(
+    draftHistoryReducer<DashboardConfig>,
+    dashboard.canEdit && searchParams.get("edit") === "1"
+      ? dashboard.config
+      : null,
+    emptyDraftHistory<DashboardConfig>,
+  );
+  const draft = history.present;
+  const setDraft = useCallback(
+    (
+      next:
+        | DashboardConfig
+        | null
+        | ((current: DashboardConfig | null) => DashboardConfig | null),
+    ) =>
+      dispatchHistory(
+        typeof next === "function"
+          ? { type: "update", update: next }
+          : { type: "set", next },
+      ),
+    [],
+  );
+  const undo = useCallback(() => dispatchHistory({ type: "undo" }), []);
+  const redo = useCallback(() => dispatchHistory({ type: "redo" }), []);
+  const [columns, setColumns] =
+    useState<LayoutColumnCount>(BASE_LAYOUT_COLUMNS);
+  const [editorTarget, setEditorTarget] = useState<{
+    card?: DashboardCard;
+    size?: CardSize;
+  } | null>(null);
+  // The editor stays mounted with its last card while it animates closed.
+  const [lastEditorTarget, setLastEditorTarget] = useState(editorTarget);
+  // Each opening gets a fresh editor instance (keyed), so its draft starts
+  // from the card without a reset effect or a stale first frame.
+  const [editorSession, setEditorSession] = useState(0);
+  if (editorTarget && editorTarget !== lastEditorTarget) {
+    setLastEditorTarget(editorTarget);
+    setEditorSession((session) => session + 1);
+  }
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  // A dialog opened while the menu is still closing loses focus to the
+  // menu and closes at once; open it only after the menu has closed.
+  const settingsAfterMenu = useRef(false);
+  const duplicateAfterMenu = useRef(false);
+  const [duplicateOpen, setDuplicateOpen] = useState(false);
+  const [copyName, setCopyName] = useState("");
+  const [sourceReplacements, setSourceReplacements] = useState<
+    Record<string, string>
+  >({});
+  const [resourceReplacements, setResourceReplacements] = useState<
+    Record<string, string>
+  >({});
+  const copySources = useMemo(
+    () => dashboardCopySources(dashboard.config),
+    [dashboard.config],
+  );
+  const copyPlan = useMemo(
+    () =>
+      planDashboardCopy(
+        dashboard.config,
+        sourceReplacements,
+        resourceReplacements,
+      ),
+    [dashboard.config, sourceReplacements, resourceReplacements],
+  );
+  const allCopySourcesReadable = copySources.every(({ key, source }) =>
+    source.type === "site"
+      ? catalog.sites.some(
+          (site) => site.id === (sourceReplacements[key] ?? source.siteId),
+        )
+      : catalog.teams.some(
+          (team) => team.id === (sourceReplacements[key] ?? source.teamId),
+        ),
+  );
+  const [settings, setSettings] = useState<DashboardSettingsForm>({
+    name: dashboard.name,
+    description: dashboard.description,
+    visibility: dashboard.visibility,
+  });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<DashboardCard | null>(null);
+
+  const editing = draft !== null;
+  const config = draft ?? dashboard.config;
+  const dirty = editing && draft !== dashboard.config;
+  const cards = useMemo(
+    () => new Map(config.cards.map((card) => [card.id, card])),
+    [config.cards],
+  );
+  const showComparison = config.defaults.comparison.mode !== "off";
+
+  // Each visit gets its saved defaults. A revision-only remount (saving
+  // settings/cards) must keep the viewer's temporary analysis selection.
+  const defaultRange = dashboard.config.defaults.range.preset;
+  const {
+    range: currentRange,
+    filters: currentFilters,
+    scopePreference: currentScope,
+  } = useDashboardQuery();
+  const { setRange, setUiFilters, setScopePreference } =
+    useDashboardQueryControls();
+  const [rangeApplied, setRangeApplied] = useState(
+    () => appliedDefaults.current === dashboard.id,
+  );
+  useEffect(() => {
+    if (appliedDefaults.current !== dashboard.id) {
+      appliedDefaults.current = dashboard.id;
+      if (currentRange !== defaultRange) setRange(defaultRange);
+      if (!hasExplicitFilter(searchParams)) {
+        const { filterDsl, scopePreference } = dashboard.config.defaults;
+        try {
+          const filters = filterDsl.trim()
+            ? parseFilterDsl(filterDsl, analyticsFilterRegistry, {
+                audience: "private-dashboard",
+              })
+            : { version: FILTER_DOCUMENT_VERSION, root: null };
+          const scope = filters.root ? scopePreference : "auto";
+          setUiFilters(attachFilterScopePreference(filters, scope), filterDsl);
+          setScopePreference(scope);
+        } catch {
+          // Keep historical configurations editable without inheriting another dashboard's filter.
+          setUiFilters({ version: FILTER_DOCUMENT_VERSION, root: null }, "");
+          setScopePreference("auto");
+        }
+      }
+    }
+    setRangeApplied(true);
+    // The ref guard applies defaults once per dashboard; later runs (new
+    // search params, setters, defaults after a save) only confirm the range.
+  }, [
+    appliedDefaults,
+    currentRange,
+    dashboard.config.defaults,
+    dashboard.id,
+    defaultRange,
+    searchParams,
+    setRange,
+    setScopePreference,
+    setUiFilters,
+  ]);
+
+  // ?edit=1 only opens the editor once (after creation); drop it so a reload
+  // or a shared link shows the saved dashboard.
+  useEffect(() => {
+    if (searchParams.get("edit") !== "1") return;
+    const params = new URLSearchParams(searchParams);
+    params.delete("edit");
+    const query = serializeDashboardSearchParams(params);
+    const path = links.dashboard(dashboard.id);
+    replaceUrlWithoutNavigation(query ? `${path}?${query}` : path);
+  }, [dashboard.id, links, searchParams]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  const store = useCallback(
+    (next: DashboardDetail) => {
+      queryClient.setQueryData(dashboardKeys.detail(userId, next.id), {
+        dashboard: next,
+      });
+      void queryClient.invalidateQueries({
+        queryKey: [...dashboardKeys.all(userId), "list"],
+      });
+    },
+    [queryClient, userId],
+  );
+  const onConflict = useCallback(() => {
+    // Keep the draft: the user decides whether to reload and lose it.
+    toast.error(copy.toasts.conflict, {
+      action: {
+        label: copy.toasts.reload,
+        onClick: () => {
+          setDraft(null);
+          void queryClient.invalidateQueries({
+            queryKey: dashboardKeys.detail(userId, dashboard.id),
+          });
+        },
+      },
+    });
+  }, [copy.toasts, dashboard.id, queryClient, setDraft, userId]);
+
+  const save = useMutation({
+    mutationFn: (input: Parameters<typeof updateDashboard>[1]) =>
+      updateDashboard(dashboard.id, input),
+    onSuccess: ({ dashboard: next }) => {
+      store(next);
+      toast.success(copy.toasts.saved);
+    },
+    onError: (error) =>
+      error instanceof DashboardRequestError &&
+      error.code === "dashboard_revision_conflict"
+        ? onConflict()
+        : errorToast(messages, error),
+  });
+  const remove = useMutation({
+    mutationFn: () => deleteDashboard(dashboard.id),
+    onSuccess: () => {
+      queryClient.removeQueries({
+        queryKey: dashboardKeys.detail(userId, dashboard.id),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: [...dashboardKeys.all(userId), "list"],
+      });
+      toast.success(copy.toasts.deleted);
+      navigateWithTransition(router, links.home);
+    },
+    onError: (error) => errorToast(messages, error),
+  });
+  const duplicate = useMutation({
+    mutationFn: () =>
+      createDashboard({
+        teamId: dashboard.teamId,
+        name: copyName.trim(),
+        description: dashboard.description,
+        icon: dashboard.icon,
+        visibility: "private",
+        config: freshDashboardCopy(copyPlan.config),
+      }),
+    onSuccess: ({ dashboard: next }) => {
+      setDuplicateOpen(false);
+      store(next);
+      toast.success(copy.toasts.duplicated);
+      navigateWithTransition(router, links.dashboard(next.id));
+    },
+    onError: (error) => errorToast(messages, error),
+  });
+
+  const meta = [
+    dashboard.description,
+    dashboard.visibility === "team" ? copy.shared : "",
+    dashboard.isOwner
+      ? ""
+      : formatI18nTemplate(copy.owner, { name: dashboard.ownerName }),
+  ].filter(Boolean);
+  const automatic = isAutomaticLayout(config.layout, columns);
+
+  const viewActions = (
+    <>
+      {dashboard.canEdit ? (
+        <Button type="button" onClick={() => setDraft(dashboard.config)}>
+          <RiEditLine data-icon="inline-start" />
+          {copy.actions.edit}
+        </Button>
+      ) : null}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            aria-label={copy.actions.more}
+          >
+            <RiMoreLine />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="end"
+          onCloseAutoFocus={(event) => {
+            if (duplicateAfterMenu.current) {
+              duplicateAfterMenu.current = false;
+              event.preventDefault();
+              setCopyName(
+                formatI18nTemplate(copy.copySuffix, {
+                  name: dashboard.name,
+                }).slice(0, 120),
+              );
+              setSourceReplacements({});
+              setResourceReplacements({});
+              setDuplicateOpen(true);
+              return;
+            }
+            if (!settingsAfterMenu.current) return;
+            settingsAfterMenu.current = false;
+            event.preventDefault();
+            setSettingsOpen(true);
+          }}
+        >
+          {dashboard.canEdit &&
+          currentRange !== "custom" &&
+          currentRange !== dashboard.config.defaults.range.preset ? (
+            <DropdownMenuItem
+              disabled={save.isPending}
+              onSelect={() =>
+                save.mutate(
+                  {
+                    expectedRevision: dashboard.revision,
+                    config: {
+                      ...dashboard.config,
+                      defaults: {
+                        ...dashboard.config.defaults,
+                        range: { preset: currentRange },
+                      },
+                    },
+                  },
+                  {
+                    onSuccess: () =>
+                      toast.success(copy.toasts.defaultRangeSaved),
+                  },
+                )
+              }
+            >
+              <RiCalendarCheckLine />
+              {copy.actions.saveDefaultRange}
+            </DropdownMenuItem>
+          ) : null}
+          {dashboard.canEdit &&
+          (formatFilterDsl(currentFilters) !==
+            dashboard.config.defaults.filterDsl ||
+            currentScope !== dashboard.config.defaults.scopePreference) ? (
+            <DropdownMenuItem
+              disabled={save.isPending}
+              onSelect={() =>
+                save.mutate(
+                  {
+                    expectedRevision: dashboard.revision,
+                    config: {
+                      ...dashboard.config,
+                      defaults: {
+                        ...dashboard.config.defaults,
+                        filterDsl: formatFilterDsl(currentFilters),
+                        scopePreference: currentFilters.root
+                          ? currentScope
+                          : "auto",
+                      },
+                    },
+                  },
+                  {
+                    onSuccess: () =>
+                      toast.success(copy.toasts.defaultFiltersSaved),
+                  },
+                )
+              }
+            >
+              <RiCheckLine />
+              {copy.actions.saveDefaultFilters}
+            </DropdownMenuItem>
+          ) : null}
+          {dashboard.canEdit ? (
+            <DropdownMenuItem
+              onSelect={() => {
+                settingsAfterMenu.current = true;
+              }}
+            >
+              <RiSettings3Line />
+              {copy.actions.settings}
+            </DropdownMenuItem>
+          ) : null}
+          <DropdownMenuItem
+            disabled={duplicate.isPending}
+            onSelect={() => {
+              duplicateAfterMenu.current = true;
+            }}
+          >
+            <RiFileCopyLine />
+            {copy.actions.duplicate}
+          </DropdownMenuItem>
+          {dashboard.canDelete ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                variant="destructive"
+                onSelect={() => setDeleteOpen(true)}
+              >
+                <RiDeleteBinLine />
+                {copy.actions.delete}
+              </DropdownMenuItem>
+            </>
+          ) : null}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
+  );
+  useEffect(() => {
+    if (!editing || editorTarget) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable='true']"))
+        return;
+      const key = event.key.toLowerCase();
+      if (key === "z" && !event.shiftKey) {
+        event.preventDefault();
+        undo();
+      } else if ((key === "z" && event.shiftKey) || key === "y") {
+        event.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editing, editorTarget, redo, undo]);
+
+  const editActions = (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        onClick={() => setEditorTarget({})}
+      >
+        <RiAddLine data-icon="inline-start" />
+        {copy.actions.addCard}
+      </Button>
+      <Button
+        type="button"
+        variant="outline"
+        disabled={save.isPending}
+        onClick={() => {
+          if (dirty && !window.confirm(copy.unsavedChanges)) return;
+          setDraft(null);
+        }}
+      >
+        <RiCloseLine data-icon="inline-start" />
+        {copy.actions.cancel}
+      </Button>
+      <Button
+        type="button"
+        disabled={save.isPending}
+        onClick={() => {
+          if (!draft) return;
+          if (!dirty) {
+            setDraft(null);
+            return;
+          }
+          save.mutate(
+            { expectedRevision: dashboard.revision, config: draft },
+            { onSuccess: () => setDraft(null) },
+          );
+        }}
+      >
+        {save.isPending ? (
+          <Spinner data-icon="inline-start" />
+        ) : (
+          <RiCheckLine data-icon="inline-start" />
+        )}
+        {save.isPending ? copy.actions.saving : copy.actions.save}
+      </Button>
+    </>
+  );
+
+  return (
+    <div className="space-y-4">
+      <PageHeading
+        title={dashboard.name}
+        subtitle={meta.join(" · ")}
+        actions={
+          <AutoTransition
+            transitionKey={editing ? "edit" : "view"}
+            type="fade"
+            duration={0.18}
+            initial={false}
+            className="flex flex-wrap items-center justify-end gap-2"
+          >
+            {editing ? editActions : viewActions}
+          </AutoTransition>
+        }
+      />
+      <AutoResizer initial={false} duration={0.2}>
+        <AutoTransition
+          transitionKey={editing ? "editing" : "viewing"}
+          type="fade"
+          duration={0.18}
+          initial={false}
+        >
+          {editing ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border border-border bg-muted/40 py-1.5 pr-1.5 pl-3 text-xs text-muted-foreground">
+              <RiLayoutGridLine className="size-4 shrink-0" aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className="text-foreground">
+                  {formatI18nTemplate(copy.editing, {
+                    columns,
+                    mode: automatic ? copy.layoutAuto : copy.layoutCustom,
+                  })}
+                </span>
+                <span className="hidden md:inline">
+                  {" · "}
+                  {copy.editingHint}
+                </span>
+              </span>
+              <div className="flex items-center gap-1">
+                <AutoTransition
+                  transitionKey={automatic ? "automatic" : "custom"}
+                  type="fade"
+                  duration={0.18}
+                  initial={false}
+                >
+                  {!automatic ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={() =>
+                        setDraft((current) =>
+                          current
+                            ? resetLayoutOverride(current, columns)
+                            : current,
+                        )
+                      }
+                    >
+                      <RiLayoutMasonryLine data-icon="inline-start" />
+                      {copy.actions.resetLayout}
+                    </Button>
+                  ) : (
+                    <span />
+                  )}
+                </AutoTransition>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={history.past.length === 0}
+                  aria-label={copy.actions.undo}
+                  title={`${copy.actions.undo} (Ctrl+Z)`}
+                  onClick={undo}
+                >
+                  <RiArrowGoBackLine />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={history.future.length === 0}
+                  aria-label={copy.actions.redo}
+                  title={`${copy.actions.redo} (Ctrl+Shift+Z)`}
+                  onClick={redo}
+                >
+                  <RiArrowGoForwardLine />
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <span />
+          )}
+        </AutoTransition>
+      </AutoResizer>
+      <AutoTransition
+        transitionKey={config.cards.length === 0 ? "empty" : "grid"}
+        type="fade"
+        duration={0.18}
+        initial={false}
+      >
+        {config.cards.length === 0 ? (
+          <p className="border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">
+            {copy.empty}
+          </p>
+        ) : (
+          // SSR planned card reads for the default range; hand them over only
+          // once that range is applied so the first render matches them.
+          <DashboardReadTransportProvider
+            ready={rangeApplied}
+            reads={rangeApplied && currentRange === defaultRange ? reads : null}
+          >
+            <DashboardGrid
+              layout={config.layout}
+              onColumnsChange={setColumns}
+              renderCard={(placement) => {
+                const card = cards.get(placement.cardId);
+                if (!card) return null;
+                const body = (
+                  <CardRenderer
+                    card={card}
+                    size={placement.size}
+                    locale={locale}
+                    messages={messages}
+                    showComparison={showComparison}
+                    catalog={catalog}
+                  />
+                );
+                if (!draft) {
+                  return (
+                    <div className="group/card h-full">
+                      <CardChromeProvider
+                        value={{
+                          icon: headerIcon(card.visualization.type),
+                          actions: (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              className="opacity-0 transition-opacity group-hover/card:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+                              aria-label={copy.card.expand}
+                              title={copy.card.expand}
+                              onClick={() => setExpanded(card)}
+                            >
+                              <RiFullscreenLine />
+                            </Button>
+                          ),
+                        }}
+                      >
+                        {body}
+                      </CardChromeProvider>
+                    </div>
+                  );
+                }
+                return (
+                  <EditableCard
+                    card={card}
+                    size={placement.size}
+                    columns={columns}
+                    config={draft}
+                    messages={messages}
+                    onChange={setDraft}
+                    onEdit={() =>
+                      setEditorTarget({ card, size: placement.size })
+                    }
+                    onDragStart={() => setDragging(card.id)}
+                    onDrop={() => {
+                      if (!dragging || dragging === card.id) return;
+                      const order = effectiveLayoutItems(
+                        draft.layout,
+                        columns,
+                      ).map((item) => item.cardId);
+                      setDraft(
+                        moveCard(
+                          draft,
+                          dragging,
+                          order.indexOf(card.id),
+                          columns,
+                        ),
+                      );
+                      setDragging(null);
+                    }}
+                  >
+                    {body}
+                  </EditableCard>
+                );
+              }}
+            />
+          </DashboardReadTransportProvider>
+        )}
+      </AutoTransition>
+
+      <AutoResizer initial={false} duration={0.2}>
+        <AutoTransition
+          transitionKey={editing ? "editing" : "viewing"}
+          type="fade"
+          duration={0.18}
+          initial={false}
+        >
+          {editing ? (
+            <button
+              type="button"
+              onClick={() => setEditorTarget({})}
+              className="flex h-20 w-full items-center justify-center gap-2 border border-dashed border-border text-sm text-muted-foreground transition-colors hover:border-primary/60 hover:bg-primary/5 hover:text-foreground focus-visible:outline-1 focus-visible:outline-ring"
+            >
+              <RiAddLine className="size-4" aria-hidden />
+              {copy.actions.addCardTile}
+            </button>
+          ) : (
+            <span />
+          )}
+        </AutoTransition>
+      </AutoResizer>
+
+      {lastEditorTarget ? (
+        <CardEditorDialog
+          key={editorSession}
+          open={editorTarget !== null}
+          onOpenChange={(open) => {
+            if (!open) setEditorTarget(null);
+          }}
+          card={lastEditorTarget.card}
+          size={lastEditorTarget.size}
+          catalog={catalog}
+          locale={locale}
+          messages={messages}
+          onSubmit={(card, size) => {
+            setDraft((current) => {
+              const base = current ?? dashboard.config;
+              if (!lastEditorTarget.card) return addCard(base, card, size);
+              const updated = updateCard(base, card);
+              return size === lastEditorTarget.size
+                ? updated
+                : setCardSize(updated, card.id, size, columns);
+            });
+            setEditorTarget(null);
+          }}
+        />
+      ) : null}
+
+      <ResponsiveDialog
+        open={expanded !== null}
+        onOpenChange={(open) => {
+          if (!open) setExpanded(null);
+        }}
+      >
+        <ResponsiveDialogContent desktopClassName="max-w-5xl">
+          <ResponsiveDialogHeader>
+            <ResponsiveDialogTitle icon={RiFullscreenLine}>
+              {expanded?.title ||
+                (copy.visualizations as Record<string, string>)[
+                  expanded?.visualization.type ?? ""
+                ] ||
+                copy.card.expand}
+            </ResponsiveDialogTitle>
+          </ResponsiveDialogHeader>
+          <ResponsiveDialogBody>
+            {expanded ? (
+              // The densest size keeps every renderer readable when enlarged.
+              <div className="h-[min(70dvh,40rem)]">
+                <CardRenderer
+                  card={expanded}
+                  size="bigCube"
+                  locale={locale}
+                  messages={messages}
+                  showComparison={showComparison}
+                  catalog={catalog}
+                />
+              </div>
+            ) : null}
+          </ResponsiveDialogBody>
+        </ResponsiveDialogContent>
+      </ResponsiveDialog>
+
+      <ResponsiveDialog open={duplicateOpen} onOpenChange={setDuplicateOpen}>
+        <ResponsiveDialogContent desktopClassName="max-w-lg">
+          <ResponsiveDialogHeader>
+            <ResponsiveDialogTitle icon={RiFileCopyLine}>
+              {copy.actions.duplicate}
+            </ResponsiveDialogTitle>
+          </ResponsiveDialogHeader>
+          <ResponsiveDialogBody>
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <Label>{copy.settings.name}</Label>
+                <Input
+                  value={copyName}
+                  maxLength={120}
+                  onChange={(event) => setCopyName(event.target.value)}
+                />
+              </div>
+              {/* Mappings appear as replacements change what needs one. */}
+              <AutoResizer initial={false} duration={0.2}>
+                <div className="space-y-4">
+                  {copySources.length ? (
+                    <p className="text-xs text-muted-foreground">
+                      {copy.copyDialog.description}
+                    </p>
+                  ) : null}
+                  {copySources.map(({ key, source, uses }) => {
+                    const original =
+                      source.type === "site" ? source.siteId : source.teamId;
+                    const options =
+                      source.type === "site" ? catalog.sites : catalog.teams;
+                    const selected = sourceReplacements[key] ?? original;
+                    return (
+                      <div className="space-y-1.5" key={key}>
+                        <Label>
+                          {catalog.label(source)} · {uses}
+                        </Label>
+                        <Select
+                          value={
+                            options.some((item) => item.id === selected)
+                              ? selected
+                              : undefined
+                          }
+                          onValueChange={(id) =>
+                            setSourceReplacements((previous) => ({
+                              ...previous,
+                              [key]: id,
+                            }))
+                          }
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue placeholder={copy.editor.source} />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {options.map((item) => (
+                              <SelectItem key={item.id} value={item.id}>
+                                {item.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    );
+                  })}
+                  {copyPlan.invalidSource ? (
+                    <p className="text-xs text-destructive">
+                      {copy.copyDialog.invalidSource}
+                    </p>
+                  ) : null}
+                  {copyPlan.resources.length ? (
+                    <p className="text-xs text-muted-foreground">
+                      {copy.copyDialog.resources}
+                    </p>
+                  ) : null}
+                  {copyPlan.resources.map((resource) => (
+                    <CopyResourceSelect
+                      key={resource.key}
+                      resource={resource}
+                      messages={messages}
+                      onChange={(value) =>
+                        setResourceReplacements((previous) => ({
+                          ...previous,
+                          [resource.key]: value,
+                        }))
+                      }
+                    />
+                  ))}
+                </div>
+              </AutoResizer>
+            </div>
+          </ResponsiveDialogBody>
+          <ResponsiveDialogFooter>
+            <Button variant="outline" onClick={() => setDuplicateOpen(false)}>
+              {copy.actions.cancel}
+            </Button>
+            <Button
+              disabled={
+                duplicate.isPending ||
+                catalog.loading ||
+                !allCopySourcesReadable ||
+                !copyPlan.complete ||
+                !copyName.trim()
+              }
+              onClick={() => duplicate.mutate()}
+            >
+              {copy.actions.duplicate}
+            </Button>
+          </ResponsiveDialogFooter>
+        </ResponsiveDialogContent>
+      </ResponsiveDialog>
+
+      <ResponsiveDialog open={settingsOpen} onOpenChange={setSettingsOpen}>
+        <ResponsiveDialogContent desktopClassName="max-w-md">
+          <ResponsiveDialogHeader>
+            <ResponsiveDialogTitle icon={RiSettings3Line}>
+              {copy.settings.title}
+            </ResponsiveDialogTitle>
+          </ResponsiveDialogHeader>
+          <ResponsiveDialogBody>
+            <DashboardSettingsFields
+              form={settings}
+              onChange={setSettings}
+              canShare={dashboard.teamId !== null}
+              messages={messages}
+            />
+          </ResponsiveDialogBody>
+          <ResponsiveDialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setSettingsOpen(false)}
+            >
+              {copy.actions.cancel}
+            </Button>
+            <Button
+              type="button"
+              disabled={save.isPending || !settings.name.trim()}
+              onClick={() =>
+                save.mutate(
+                  {
+                    expectedRevision: dashboard.revision,
+                    name: settings.name.trim(),
+                    description: settings.description,
+                    ...(dashboard.teamId !== null
+                      ? { visibility: settings.visibility }
+                      : {}),
+                  },
+                  { onSuccess: () => setSettingsOpen(false) },
+                )
+              }
+            >
+              {copy.settings.save}
+            </Button>
+          </ResponsiveDialogFooter>
+        </ResponsiveDialogContent>
+      </ResponsiveDialog>
+
+      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <AlertDialogContent size="sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle icon={RiDeleteBinLine}>
+              {copy.deleteDialog.title}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {dashboard.visibility === "team"
+                ? copy.deleteDialog.sharedDescription
+                : copy.deleteDialog.description}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={remove.isPending}>
+              {copy.actions.cancel}
+            </AlertDialogCancel>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={remove.isPending}
+              onClick={() => remove.mutate()}
+            >
+              {remove.isPending ? <Spinner /> : <RiDeleteBinLine />}
+              {copy.deleteDialog.confirm}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
+
+export function CustomDashboardPage({
+  dashboardId,
+  deferred,
+  reads,
+  userId,
+  locale,
+  messages,
+  teams,
+  links,
+}: {
+  readonly dashboardId: string;
+  /** SSR snapshot of the config; null on client navigation. */
+  readonly deferred?: Promise<DashboardResponse | null> | null;
+  /** First-screen card reads streamed by SSR. */
+  readonly reads?: DeferredPrivateReads | null;
+  readonly userId: string;
+  readonly locale: Locale;
+  readonly messages: AppMessages;
+  /** Teams whose sites this dashboard may read (one team for team scope). */
+  readonly teams: readonly CatalogTeam[];
+  readonly links: DashboardPageLinks;
+}) {
+  const copy = messages.customDashboards;
+  const appliedDefaults = useRef<string | null>(null);
+  const query = useQuery(
+    dashboardDetailQueryOptions(userId, dashboardId, deferred),
+  );
+  const teamId = query.data?.dashboard.teamId;
+  const catalogTeams = useMemo(
+    () => (teamId ? teams.filter((team) => team.id === teamId) : teams),
+    [teamId, teams],
+  );
+  const catalog = useSourceCatalog(userId, catalogTeams, teamId ?? null);
+  const state = query.data
+    ? "ready"
+    : query.isError
+      ? query.error instanceof DashboardRequestError &&
+        query.error.status === 404
+        ? "missing"
+        : "error"
+      : "loading";
+  return (
+    <AutoTransition transitionKey={state} type="fade" duration={0.18}>
+      {state === "ready" && query.data ? (
+        <DashboardBody
+          key={`${query.data.dashboard.id}:${query.data.dashboard.revision}`}
+          dashboard={query.data.dashboard}
+          userId={userId}
+          locale={locale}
+          messages={messages}
+          catalog={catalog}
+          links={links}
+          reads={reads}
+          appliedDefaults={appliedDefaults}
+        />
+      ) : state === "loading" ? (
+        <div className="flex min-h-64 items-center justify-center">
+          <Spinner className="size-6" />
+        </div>
+      ) : (
+        <p className="py-16 text-center text-sm text-muted-foreground">
+          {state === "missing" ? copy.notFound : copy.loadFailed}
+        </p>
+      )}
+    </AutoTransition>
+  );
+}

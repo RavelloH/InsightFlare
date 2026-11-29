@@ -1372,6 +1372,65 @@ class RecentVisitProjection {
   }
 }
 
+/**
+ * Online counts at minute boundaries use the same newest-first visibility,
+ * identity and leave rules as the current presence projection. Each event
+ * only contributes to the sample windows that can contain it, without
+ * flattening a block-backed event collection or rescanning it per minute.
+ */
+export function buildRealtimeOnlineSeries(
+  events: RealtimeEventCollection,
+  now: number,
+  minutes = 30,
+): Array<{ timestampMs: number; online: number }> {
+  const minute = 60_000;
+  const end = Math.floor(now / minute) * minute;
+  const start = end - (minutes - 1) * minute;
+  const buckets = Array.from({ length: minutes }, (_, index) => ({
+    timestampMs: start + index * minute,
+    at: Math.min(now, start + (index + 1) * minute - 1),
+    online: 0,
+    visibility: new Map<string, "hidden" | "visible">(),
+    seenVisitors: new Set<string>(),
+  }));
+  events.forEach((event) => {
+    const first = Math.max(0, Math.floor((event.eventAt - start) / minute));
+    const last = Math.min(
+      buckets.length - 1,
+      Math.floor((event.eventAt + ACTIVE_WINDOW_MS - start) / minute),
+    );
+    const kind = resolveRealtimeEventKind(event);
+    if (kind === "identify") return;
+    for (let index = first; index <= last; index++) {
+      const bucket = buckets[index]!;
+      if (
+        event.eventAt > bucket.at ||
+        event.eventAt < bucket.at - ACTIVE_WINDOW_MS
+      )
+        continue;
+      if (kind === "visibility") {
+        if (event.visitId && !bucket.visibility.has(event.visitId)) {
+          bucket.visibility.set(
+            event.visitId,
+            event.visibilityState === "visible" ? "visible" : "hidden",
+          );
+        }
+        continue;
+      }
+      if (
+        !event.visitorId ||
+        event.status === "hidden_pending" ||
+        bucket.visibility.get(event.visitId) === "hidden" ||
+        bucket.seenVisitors.has(event.visitorId)
+      )
+        continue;
+      bucket.seenVisitors.add(event.visitorId);
+      if (kind !== "leave") bucket.online++;
+    }
+  });
+  return buckets.map(({ timestampMs, online }) => ({ timestampMs, online }));
+}
+
 function upsertRecentVisit(
   visitsById: Map<string, RealtimeVisit>,
   event: RealtimeEvent,

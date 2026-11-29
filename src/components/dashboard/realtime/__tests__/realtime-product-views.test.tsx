@@ -16,7 +16,7 @@ import { TooltipProvider } from "@insightflare/ui/tooltip";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { classifyRealtimeLogEvent } from "@/components/dashboard/realtime/model";
-import { buildRealtimeTrendData } from "@/components/dashboard/realtime/realtime-traffic-trend-card";
+import { buildRealtimeTrendData } from "@/components/dashboard/realtime/realtime-trend-data";
 import {
   buildPanelMinuteViews,
   RealtimeActiveBadge,
@@ -1423,10 +1423,8 @@ describe("realtime product views", () => {
       event("__presence_leave", "leave"),
     ];
     expect(buildPanelMinuteViews(all, now)[29]).toBe(2);
-    expect(buildRealtimeTrendData(all, now)[29]).toMatchObject({
-      views: 2,
-      visitors: 2,
-    });
+    expect(buildRealtimeTrendData(all, now)).toHaveLength(25);
+    expect(buildRealtimeTrendData(all, now).at(-1)).toMatchObject({ views: 2 });
     expect(collisions.map(classifyRealtimeLogEvent)).toEqual(
       Array(5).fill("custom"),
     );

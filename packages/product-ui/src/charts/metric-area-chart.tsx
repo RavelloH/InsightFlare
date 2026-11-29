@@ -4,7 +4,7 @@ import {
   ChartTooltip,
   ChartTooltipIndicator,
 } from "@insightflare/ui/chart";
-import { Area, AreaChart, type TooltipProps } from "recharts";
+import { Area, AreaChart, type TooltipProps, YAxis } from "recharts";
 
 import { createChartTooltipDateFormatter } from "./chart-time";
 import type { ChartLocale as Locale, DashboardInterval } from "./types";
@@ -30,6 +30,15 @@ export interface MetricAreaChartProps {
   comparisonPoints?: ReadonlyArray<MetricAreaPoint>;
   comparisonColor?: string;
   comparisonLabel?: string;
+  /**
+   * "zero" (default) anchors the area at zero, right for counts. "data"
+   * fits the observed range so rates and latencies show their movement.
+   */
+  valueDomain?: "zero" | "data";
+  /** Masks the left edge into the card background. Default on. */
+  edgeFade?: boolean;
+  /** "step" draws the realtime page's square, per-bucket steps. */
+  curve?: "linear" | "step";
 }
 
 function MetricAreaTooltip({
@@ -104,6 +113,9 @@ export const MetricAreaChart = memo(function MetricAreaChart({
   comparisonPoints,
   comparisonColor = color,
   comparisonLabel = "Comparison",
+  valueDomain = "zero",
+  edgeFade = true,
+  curve = "linear",
 }: MetricAreaChartProps) {
   const gradientId = useId().replace(/:/g, "");
   const { containerRef, isVisible, hasMeasuredVisibility } =
@@ -153,6 +165,24 @@ export const MetricAreaChart = memo(function MetricAreaChart({
         : null,
     }));
   }, [chartData, comparisonPoints]);
+  const fittedDomain = useMemo((): [number, number] => {
+    const values = chartDataWithComparison.flatMap((point) => {
+      const comparison = (point as { comparisonValue?: number | null })
+        .comparisonValue;
+      return typeof comparison === "number"
+        ? [point.value, comparison]
+        : [point.value];
+    });
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    // At least a quarter of the peak as range: small wobbles stay small,
+    // and flat series sit mid-chart instead of on an edge.
+    const span = Math.max(max - min, Math.abs(max) * 0.25) || 1;
+    // Any range added beyond the data is split evenly above and below, so a
+    // near-flat line runs through the middle of the tile, not along its foot.
+    const slack = (span - (max - min)) / 2;
+    return [Math.max(0, min - slack - span * 0.25), max + slack + span * 0.15];
+  }, [chartDataWithComparison]);
   const areaChartSwitchKey = useMemo(() => {
     const firstTimestamp = chartData[0]?.timestampMs ?? 0;
     const lastTimestamp = chartData[chartData.length - 1]?.timestampMs ?? 0;
@@ -185,6 +215,9 @@ export const MetricAreaChart = memo(function MetricAreaChart({
                 <stop offset="100%" stopColor={color} stopOpacity={0.04} />
               </linearGradient>
             </defs>
+            {valueDomain === "data" ? (
+              <YAxis hide domain={fittedDomain} />
+            ) : null}
             <ChartTooltip
               cursor={false}
               allowEscapeViewBox={{ x: false, y: true }}
@@ -201,7 +234,7 @@ export const MetricAreaChart = memo(function MetricAreaChart({
               }
             />
             <Area
-              type="linear"
+              type={curve}
               dataKey="value"
               name={label}
               stroke={color}
@@ -214,7 +247,7 @@ export const MetricAreaChart = memo(function MetricAreaChart({
             />
             {comparisonPoints ? (
               <Area
-                type="linear"
+                type={curve}
                 dataKey="comparisonValue"
                 name={comparisonLabel}
                 stroke={comparisonColor}
@@ -233,7 +266,9 @@ export const MetricAreaChart = memo(function MetricAreaChart({
             ) : null}
           </AreaChart>
         </ChartContainer>
-        <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-5 bg-gradient-to-r from-card via-card/80 to-transparent" />
+        {edgeFade ? (
+          <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-5 bg-gradient-to-r from-card via-card/80 to-transparent" />
+        ) : null}
       </div>
     </div>
   );
