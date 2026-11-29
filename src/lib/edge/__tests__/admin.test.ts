@@ -2312,12 +2312,14 @@ describe("private admin edge handler", () => {
       const { env, prepare } = createEnv([
         statement({ first: userRow({ id: "user-1", system_role: "user" }) }),
         statement({
-          first: {
-            id: "team-1",
-            ownerUserId: "owner-1",
-            role: "member",
-            siteIdsJson: "[]",
-          },
+          all: [
+            {
+              id: "team-1",
+              ownerUserId: "owner-1",
+              role: "member",
+              siteIdsJson: "[]",
+            },
+          ],
         }),
         statement({ all: rows }),
       ]);
@@ -2337,12 +2339,14 @@ describe("private admin edge handler", () => {
       const { env } = createEnv([
         statement({ first: userRow({ id: "user-1", system_role: "user" }) }),
         statement({
-          first: {
-            id: "team-1",
-            ownerUserId: "owner-1",
-            role: null,
-            siteIdsJson: null,
-          },
+          all: [
+            {
+              id: "team-1",
+              ownerUserId: "owner-1",
+              role: null,
+              siteIdsJson: null,
+            },
+          ],
         }),
       ]);
 
@@ -2377,12 +2381,14 @@ describe("private admin edge handler", () => {
       const { env, prepare } = createEnv([
         statement({ first: userRow({ id: "user-1", system_role: "user" }) }),
         statement({
-          first: {
-            id: "team-1",
-            ownerUserId: "owner-1",
-            role: "member",
-            siteIdsJson: '["site-1"]',
-          },
+          all: [
+            {
+              id: "team-1",
+              ownerUserId: "owner-1",
+              role: "member",
+              siteIdsJson: '["site-1"]',
+            },
+          ],
         }),
         statement({ all: rows }),
       ]);

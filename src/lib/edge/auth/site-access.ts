@@ -1,6 +1,7 @@
 import {
   and,
   compileD1Query,
+  type CompiledQuery,
   createD1DatabaseClient,
   eq,
   filter,
@@ -44,6 +45,15 @@ function database(env: Pick<Env, "DB">) {
   return createD1DatabaseClient(env.DB);
 }
 
+/** All callers compile a LIMIT 1 query. Unlike D1 first(), all() retains
+ * the statement metadata used by invocation resource accounting. */
+async function readAccessRow<Row extends object>(
+  env: Pick<Env, "DB">,
+  query: CompiledQuery<Row>,
+): Promise<Row | null> {
+  const result = await database(env).all(query);
+  return result.results[0] ?? null;
+}
 function withSiteId<Row extends { id: string | null }>(row: Row | null) {
   if (!row || row.id === null) return null;
   return { ...row, id: row.id };
@@ -104,7 +114,8 @@ export async function resolvePrivateSiteForSession(
   const matchingSites = filter(sites, eq(sites.columns.id, param(siteId)));
   if (session.systemRole === "admin") {
     const site = withSiteId(
-      await database(env).first(
+      await readAccessRow(
+        env,
         compileD1Query(
           limit(
             project(matchingSites, {
@@ -156,7 +167,8 @@ export async function resolvePrivateSiteForSession(
     1,
   );
   const site = withSiteId(
-    await database(env).first(
+    await readAccessRow(
+      env,
       compileD1Query(privateSiteQuery, { tag: "auth.sites.first" }),
     ),
   );
@@ -214,7 +226,8 @@ export async function readTeamAccessForIdentity(
           teams,
           eq(teams.columns.id, param(teamId)),
         );
-        const team = await database(env).first(
+        const team = await readAccessRow(
+          env,
           compileD1Query(
             limit(project(matchingTeams, { id: matchingTeams.columns.id }), 1),
             { tag: "auth.teams.first" },
@@ -247,7 +260,8 @@ export async function readTeamAccessForIdentity(
         }),
         1,
       );
-      const teamRow = await database(env).first(
+      const teamRow = await readAccessRow(
+        env,
         compileD1Query(teamQuery, { tag: "auth.teams.first" }),
       );
       if (!teamRow || teamRow.id === null) return null;
@@ -294,7 +308,8 @@ export async function fetchPublicSite(
     ),
   );
   const site = withSiteId(
-    await database(env).first(
+    await readAccessRow(
+      env,
       compileD1Query(
         limit(
           project(publicSites, {

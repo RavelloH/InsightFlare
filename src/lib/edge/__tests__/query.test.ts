@@ -125,7 +125,15 @@ function createStatement(
       const match = matches.find((candidate) =>
         candidate.match(this.sql, this.bindings),
       );
-      return { results: match?.all ?? fallbackAll };
+      return {
+        results:
+          match?.all ??
+          (match && "first" in match
+            ? match.first
+              ? [match.first]
+              : []
+            : fallbackAll),
+      };
     }),
     first: vi.fn(async function (this: MockStatement) {
       const match = matches.find((candidate) =>
