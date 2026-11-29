@@ -36,7 +36,8 @@
 
   [data-page-transition] {
     animation: none !important;
-    transform: none !important;
+    transform: translateY(0) !important;
+    will-change: auto !important;
     opacity: 1 !important;
   }
 }
@@ -45,15 +46,18 @@
   --page-transition-enter-duration: 320ms;
   --page-transition-exit-duration: 280ms;
   min-height: 100%;
-  will-change: opacity, transform;
+  /* Preserve the positioning and stacking context without a permanent compositing hint. */
+  transform: translateY(0);
 }
 
 [data-page-transition][data-transition="enter"] {
+  will-change: opacity, transform;
   animation: page-transition-enter var(--page-transition-enter-duration)
     cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 [data-page-transition][data-transition="exit"] {
+  will-change: opacity, transform;
   animation: page-transition-exit var(--page-transition-exit-duration)
     cubic-bezier(0.4, 0, 1, 1) both;
   pointer-events: none;
