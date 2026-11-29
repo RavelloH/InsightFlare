@@ -116,10 +116,6 @@ export const EventFieldsCard = memo(function EventFieldsCard({
   const [payloadFilterDialogOpen, setPayloadFilterDialogOpen] = useState(false);
   const [payloadFilterDraft, setPayloadFilterDraft] = useState("");
   const [payloadFilterError, setPayloadFilterError] = useState("");
-  const payloadFiltersKey = useMemo(
-    () => JSON.stringify(payloadFilters),
-    [payloadFilters],
-  );
   const activePayloadFilterCount = payloadFilters.length;
   const effectiveFilters = useMemo<FilterDocument>(() => {
     if (payloadFilters.length === 0) return filters;
@@ -133,7 +129,7 @@ export const EventFieldsCard = memo(function EventFieldsCard({
         ),
       filters,
     );
-  }, [filters, payloadFilters, payloadFiltersKey]);
+  }, [filters, payloadFilters]);
   const effectiveFiltersKey = useMemo(
     () => filterQueryKey(effectiveFilters),
     [effectiveFilters],
@@ -334,8 +330,11 @@ export const EventFieldsCard = memo(function EventFieldsCard({
         ? lastPage.data.pagination.nextCursor
         : undefined,
   });
-  const fieldValues =
-    fieldValuesQuery.data?.pages.flatMap((page) => page.data.items) ?? [];
+  const fieldValues = useMemo(
+    () => fieldValuesQuery.data?.pages.flatMap((page) => page.data.items) ?? [],
+    [fieldValuesQuery.data],
+  );
+  const { fetchNextPage: fetchNextFieldValuesPage } = fieldValuesQuery;
   const fieldValuesLoading = fieldValuesQuery.isPending;
   const fieldValuesLoadingMore = fieldValuesQuery.isFetchingNextPage;
   const fieldValuesError = fieldValuesQuery.isError;
@@ -358,12 +357,8 @@ export const EventFieldsCard = memo(function EventFieldsCard({
       return;
     }
     fieldValuesLoadMoreInFlightRef.current = true;
-    void fieldValuesQuery.fetchNextPage();
-  }, [
-    fieldValuesHasMore,
-    fieldValuesLoadingMore,
-    fieldValuesQuery.fetchNextPage,
-  ]);
+    void fetchNextFieldValuesPage();
+  }, [fieldValuesHasMore, fieldValuesLoadingMore, fetchNextFieldValuesPage]);
 
   const fieldValuesSentinelRef = useInfiniteTableSentinel({
     enabled:

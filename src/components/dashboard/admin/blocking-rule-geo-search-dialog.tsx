@@ -244,7 +244,10 @@ export function BlockingRuleGeoSearchDialog({
     enabled: open && field === "regions" && Boolean(selectedCountryCode),
     staleTime: Number.POSITIVE_INFINITY,
   });
-  const stateCodes = countryPayloadQuery.data?.states ?? [];
+  const stateCodes = useMemo(
+    () => countryPayloadQuery.data?.states ?? [],
+    [countryPayloadQuery.data?.states],
+  );
 
   const statePayloadsQuery = useQuery({
     queryKey: [

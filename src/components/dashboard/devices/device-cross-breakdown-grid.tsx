@@ -183,13 +183,15 @@ export const DeviceCrossBreakdownGrid = memo(function DeviceCrossBreakdownGrid({
   });
   const browserQuery = useQuery(options("browser"));
   const osQuery = useQuery(options("operatingSystem"));
+  const currentBrowserData = browserQuery.data?.current;
+  const currentOsData = osQuery.data?.current;
   const browserData = useMemo(
-    () => browserQuery.data?.current ?? emptyDimension(),
-    [browserQuery.data?.current],
+    () => currentBrowserData ?? emptyDimension(),
+    [currentBrowserData],
   );
   const osData = useMemo(
-    () => osQuery.data?.current ?? emptyDimension(),
-    [osQuery.data?.current],
+    () => currentOsData ?? emptyDimension(),
+    [currentOsData],
   );
   const comparisonBrowserData = useMemo(
     () =>

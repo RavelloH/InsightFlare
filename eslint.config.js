@@ -57,7 +57,7 @@ export default [
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
-      "react-hooks/exhaustive-deps": "off",
+      "react-hooks/exhaustive-deps": "error",
       "@typescript-eslint/no-non-null-assertion": "off",
       "no-empty": ["error", { allowEmptyCatch: true }],
       "no-relative-import-paths/no-relative-import-paths": [
@@ -149,6 +149,14 @@ export default [
       "@typescript-eslint/no-unused-vars": "off",
       "@typescript-eslint/no-non-null-assertion": "off",
       "@typescript-eslint/no-extraneous-class": "off",
+    },
+  },
+  // Restore dependency checks for the shared packages first. Application
+  // components remain on the legacy policy until their existing issues are fixed.
+  {
+    files: ["packages/**/*.{ts,tsx,mts,js,jsx}"],
+    rules: {
+      "react-hooks/exhaustive-deps": "error",
     },
   },
   {

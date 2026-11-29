@@ -290,14 +290,7 @@ export function EventsClientPage({
         timeWindow,
         filters,
       ),
-    [
-      filters,
-      searchParamsKey,
-      timeWindow.from,
-      timeWindow.interval,
-      timeWindow.timeZone,
-      timeWindow.to,
-    ],
+    [filters, searchParamsKey, timeWindow],
   );
 
   useEffect(() => {

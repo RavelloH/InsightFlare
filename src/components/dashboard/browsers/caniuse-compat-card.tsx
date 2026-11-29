@@ -194,9 +194,18 @@ export const CanIUseCompatCard = memo(function CanIUseCompatCard({
     retry: false,
     staleTime: Infinity,
   });
-  const searchIndex = catalogQuery.data?.searchIndex ?? [];
-  const hotFeatures = catalogQuery.data?.hotFeatures ?? [];
-  const trendingFeatures = catalogQuery.data?.trendingFeatures ?? [];
+  const searchIndex = useMemo(
+    () => catalogQuery.data?.searchIndex ?? [],
+    [catalogQuery.data?.searchIndex],
+  );
+  const hotFeatures = useMemo(
+    () => catalogQuery.data?.hotFeatures ?? [],
+    [catalogQuery.data?.hotFeatures],
+  );
+  const trendingFeatures = useMemo(
+    () => catalogQuery.data?.trendingFeatures ?? [],
+    [catalogQuery.data?.trendingFeatures],
+  );
   const indexLoading = catalogQuery.isPending;
 
   /* -- browser data -- */
@@ -283,7 +292,10 @@ export const CanIUseCompatCard = memo(function CanIUseCompatCard({
     retry: false,
     staleTime: Infinity,
   });
-  const previewDetails = previewDetailsQuery.data ?? {};
+  const previewDetails = useMemo(
+    () => previewDetailsQuery.data ?? {},
+    [previewDetailsQuery.data],
+  );
 
   const m = messages.browsers;
 
