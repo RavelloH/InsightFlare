@@ -365,7 +365,7 @@ export function handleDemoAnalyticsRoutes(
     return generateDemoPerformance(siteId, params);
   }
   if (path.includes("/overview")) {
-    return generateDemoOverview(siteId, params);
+    return generateDemoOverview(siteId, params, true);
   }
   if (path.includes("/browser-cross-breakdown")) {
     return generateDemoBrowserCrossBreakdown(siteId, params);

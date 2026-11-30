@@ -75,8 +75,6 @@ export function OverviewClientPage({
     resolvedRequestFilters,
   );
   const { refreshWindow } = useDashboardQueryControls();
-  const debug =
-    searchParams.get("realtimePreview") === "1" && import.meta.env.DEV;
   const liveInput = useMemo(
     () => ({
       siteId,
@@ -86,11 +84,7 @@ export function OverviewClientPage({
       transport,
       queryEnabled,
       authorizationScope: realtimeAuthorizationScope,
-      enabled:
-        !debug &&
-        Boolean(realtimeAuthorizationScope) &&
-        (import.meta.env.DEV ||
-          import.meta.env.VITE_REALTIME_OBSERVATION_MODE === "1"),
+      enabled: Boolean(realtimeAuthorizationScope),
       refreshWindow,
     }),
     [
@@ -101,7 +95,6 @@ export function OverviewClientPage({
       transport,
       queryEnabled,
       realtimeAuthorizationScope,
-      debug,
       refreshWindow,
     ],
   );
@@ -152,9 +145,6 @@ export function OverviewClientPage({
         subtitle={messages.overview.subtitle}
       />
       <OverviewMetricsSection
-        realtimeAuthorizationScope={
-          debug ? realtimeAuthorizationScope : undefined
-        }
         liveReport={liveReport}
         locale={locale}
         messages={messages}

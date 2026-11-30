@@ -275,6 +275,41 @@ describe("mock UTM and fact branch coverage", () => {
     }
   });
 
+  it("provides a private mock geographic cutoff in production without exposing one to public or filtered requests", () => {
+    setFacts([makeVisit()]);
+    const now = Date.now();
+    const params = { from: now - 86_400_000, to: now + 30_000, liveGeoCut: 1 };
+    vi.stubEnv("DEV", false);
+    try {
+      const result = generateDemoGeoPoints("demo-site-001", params, true);
+      expect(result.liveCutMs).toEqual(expect.any(Number));
+      expect(Number(result.liveCutMs)).toBeGreaterThanOrEqual(now);
+      expect(Number(result.liveCutMs)).toBeLessThanOrEqual(Date.now());
+      expect(generateDemoGeoPoints("demo-site-001", params)).not.toHaveProperty(
+        "liveCutMs",
+      );
+      expect(
+        generateDemoGeoPoints("public:demo-site-001", params, true),
+      ).not.toHaveProperty("liveCutMs");
+      expect(
+        generateDemoGeoPoints(
+          "demo-site-001",
+          { ...params, applyGeoFilter: 1 },
+          true,
+        ),
+      ).not.toHaveProperty("liveCutMs");
+      expect(
+        generateDemoGeoPoints(
+          "demo-site-001",
+          { ...params, "filter[geo.country]": "US" },
+          true,
+        ),
+      ).not.toHaveProperty("liveCutMs");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("skips blank region and city buckets while still returning country counts", () => {
     setFacts([
       makeVisit({

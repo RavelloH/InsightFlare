@@ -31,7 +31,6 @@ const baseline = {
 beforeEach(() => {
   vi.stubEnv("DEV", false);
   vi.stubEnv("VITE_DEMO_MODE", "0");
-  vi.stubEnv("VITE_REALTIME_OBSERVATION_MODE", "1");
   vi.useFakeTimers();
   vi.setSystemTime(now);
   mocks.execute.mockReset().mockResolvedValue({
@@ -84,61 +83,6 @@ describe("private overview realtime baseline protocol", () => {
     );
   });
 
-  it.each([
-    { flag: "0", demo: "0" },
-    { flag: "1", demo: "1" },
-  ])(
-    "returns only ordinary statistics with the experimental server gate disabled: %j",
-    async ({ flag, demo }) => {
-      vi.stubEnv("VITE_REALTIME_OBSERVATION_MODE", flag);
-      vi.stubEnv("VITE_DEMO_MODE", demo);
-      const response = await handleOverviewContract(
-        {} as Env,
-        "site-1",
-        new URL(
-          "https://app.test/api/private/overview?from=" +
-            (now - 86_400_000) +
-            "&to=" +
-            now +
-            "&includeViewsBaseline=1&viewsBaselineTailFromMs=" +
-            (now - 29 * 60_000),
-        ),
-      );
-      expect(response.status).toBe(200);
-      expect(response.headers.get("cache-control") ?? "").not.toContain(
-        "no-store",
-      );
-      const payload = (await response.json()) as {
-        data: { views: number };
-        viewsBaseline?: unknown;
-      };
-      expect(payload.data.views).toBe(101);
-      expect(payload.viewsBaseline).toBeUndefined();
-      expect(mocks.execute).toHaveBeenCalledWith(
-        "overview",
-        expect.objectContaining({ viewsBaselineTailFromMs: undefined }),
-      );
-    },
-  );
-  it("retains the development protocol when the product switch is off", async () => {
-    vi.stubEnv("DEV", true);
-    vi.stubEnv("VITE_REALTIME_OBSERVATION_MODE", "0");
-    const response = await handleOverviewContract(
-      {} as Env,
-      "site-1",
-      new URL(
-        "https://app.test/api/private/overview?from=" +
-          (now - 86_400_000) +
-          "&to=" +
-          now +
-          "&includeViewsBaseline=1&viewsBaselineTailFromMs=" +
-          (now - 29 * 60_000),
-      ),
-    );
-    expect(
-      ((await response.json()) as { viewsBaseline?: unknown }).viewsBaseline,
-    ).toEqual(baseline);
-  });
   it("does not expose baseline identities to public-share readers", async () => {
     const response = await handleOverviewContract(
       {} as Env,

@@ -2902,6 +2902,7 @@ describe("realtime client", () => {
     expect(createMockRealtimeSocketMock).toHaveBeenCalledWith({
       siteId: "site-mock",
       activeWindowMs: 5 * 60 * 1000,
+      observation: true,
     });
     expect(sockets[0]?.url).toBe("mock://site-mock");
     sockets[0]?.open();
@@ -2910,13 +2911,13 @@ describe("realtime client", () => {
     );
   });
 
-  it("supports a count-only mock observation in UI development mode", async () => {
+  it("supports a count-only mock observation in production Demo mode", async () => {
     createMockRealtimeSocketMock.mockImplementation(
       ({ siteId }: { siteId: string }) => new FakeSocket(`mock://${siteId}`),
     );
     const client = await importClientWithEnv({
       VITE_DEMO_MODE: "1",
-      DEV: "1",
+      DEV: "0",
     });
     const siteId = "site-mock-observation";
     const now = Date.now();

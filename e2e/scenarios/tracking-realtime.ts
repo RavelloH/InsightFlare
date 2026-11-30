@@ -1095,127 +1095,15 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           }
         });
         await ctl("clock/set", { nowMs: Date.now() });
-        await page.goto(
-          "/zh/app/" + team.slug + "/preview-example-test?realtimePreview=1",
-          { waitUntil: "domcontentloaded" },
-        );
-        const card = page.locator("[data-realtime-overview-preview]");
-        if (process.env.INSIGHTFLARE_E2E_PRODUCTION === "1") {
-          // A production build must ignore the developer-only URL switch.
-          await expect.poll(() => sockets, { timeout: 20000 }).toBe(1);
-          await expect(card).toHaveCount(0);
-          const entry = page.locator("[data-realtime-observation-entry]");
-          const enabled = process.env.VITE_REALTIME_OBSERVATION_MODE === "1";
-          const metrics = page.locator("[data-overview-views]");
-          if (enabled) {
-            await expect(entry).toHaveCount(0);
-            await expect(metrics).toHaveAttribute(
-              "data-overview-live",
-              "true",
-              { timeout: 30000 },
-            );
-            await expect(metrics).toHaveAttribute("data-overview-views", "1");
-            await expect(metrics).toHaveAttribute(
-              "data-overview-live-visitors",
-              "1",
-            );
-            await expect(metrics).toHaveAttribute(
-              "data-overview-live-sessions",
-              "1",
-            );
-            const before = requests.length;
-            const beforeBaselines = requests.filter((x) =>
-              x.includes("includeViewsBaseline=1"),
-            ).length;
-            expect(beforeBaselines).toBe(1);
-            await ctl("clock/set", { nowMs: Date.now() });
-            await collect("/preview-production-next");
-            await expect(metrics).toHaveAttribute("data-overview-views", "2", {
-              timeout: 15000,
-            });
-            await expect(metrics).toHaveAttribute(
-              "data-overview-live-visitors",
-              "1",
-            );
-            await expect(metrics).toHaveAttribute(
-              "data-overview-live-sessions",
-              "1",
-            );
-            expect(sockets).toBe(1);
-            expect(requests.length).toBe(before);
-            await expect(card).toHaveCount(0);
-          } else {
-            await expect(entry).toHaveCount(0);
-            // A valid direct private request must not bypass the compiled
-            // server gate when the product is disabled.
-            const now = Date.now();
-            await ctl("clock/set", { nowMs: now });
-            const normalPath =
-              siteQueryPathForWindow(id, "overview", now - 86_400_000, now) +
-              "&includeDetail=1&interval=hour&timeZone=UTC";
-            const normal = await page.request.get(normalPath);
-            expect(normal.status()).toBe(200);
-            const normalData = await normal.json();
-            const disabledPath =
-              normalPath +
-              "&includeViewsBaseline=1&viewsBaselineTailFromMs=" +
-              (now - 29 * 60_000);
-            const direct = await page.request.get(disabledPath);
-            expect(direct.status()).toBe(200);
-            // The private API's outer middleware disables browser caching
-            // even when its internal response cache is used.
-            expect(direct.headers()["cache-control"]).toBe(
-              normal.headers()["cache-control"],
-            );
-            if (normal.headers()["x-insightflare-cache"]) {
-              await expect
-                .poll(async () => {
-                  const cached = await page.request.get(disabledPath);
-                  return cached.headers()["x-insightflare-cache"];
-                })
-                .toBe("HIT");
-            } else {
-              expect(direct.headers()["x-insightflare-cache"]).toBeUndefined();
-            }
-            const ordinary = await direct.json();
-            expect(ordinary.data).toEqual(normalData.data);
-            expect(ordinary.detail).toEqual(normalData.detail);
-            expect(ordinary.data.views).toBe(1);
-            expect(ordinary.viewsBaseline).toBeUndefined();
-            await ctl("clock/set", { nowMs: Date.now() });
-            await collect("/preview-production-next");
-            await expect(metrics).toHaveAttribute(
-              "data-overview-live",
-              "false",
-            );
-            await expect(metrics).toHaveAttribute("data-overview-views", "1");
-            await expect(card).toHaveCount(0);
-            expect(
-              requests.filter((x) => x.includes("includeViewsBaseline=1")),
-            ).toHaveLength(0);
-          }
-          await context.flushSite(page, id);
-          expect((await context.readSiteOverview(page, id)).views).toBe(2);
-          console.log(
-            "Production observation smoke: flag=" +
-              (enabled ? "1" : "0") +
-              ", sockets=" +
-              sockets +
-              ", persisted views=2",
-          );
-          return;
-        }
-        await expect(card).toBeVisible({ timeout: 30_000 });
-        const button = card.getByRole("button", {
-          name: "Refresh summary and capture preview",
-        });
-        await expect(button).toBeEnabled({ timeout: 20_000 });
-        await ctl("clock/set", { nowMs: Date.now() });
-        const responsePromise = page.waitForResponse((r) =>
+        // The production and development builds share the same automatic
+        // report path. No query parameter, button or environment opt-in.
+        const capture = page.waitForResponse((r) =>
           r.url().includes("includeViewsBaseline=1"),
         );
-        await button.click();
-        const response = await responsePromise;
+        await page.goto("/zh/app/" + team.slug + "/preview-example-test", {
+          waitUntil: "domcontentloaded",
+        });
+        const response = await capture;
         expect(response.status()).toBe(200);
         expect(response.headers()["cache-control"]).toContain("no-store");
         const payload = await response.json();
@@ -1227,19 +1115,6 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         expect(payload.viewsBaseline.distinct.singlePageSessionIndices).toEqual(
           [0],
         );
-        const total = card.locator(".text-2xl");
-        await expect(total).toHaveText("1", { timeout: 10_000 });
-        const distinct = card.locator("[data-realtime-observed-distinct]");
-        await expect(distinct).toContainText("Observed visitors: 1");
-        await expect(distinct).toContainText("Observed sessions: 1");
-        await expect(distinct).toContainText("Observed bounce rate: 100%");
-        await expect(distinct).toContainText("Observed views / session: 1");
-        await expect(
-          card.getByText("Observed increment: +0", { exact: true }),
-        ).toBeVisible();
-        const reportDimensions = card.locator(
-          "[data-realtime-report-dimensions]",
-        );
         expect(payload.viewsBaseline.dimensions).toBeDefined();
         for (const field of ["country", "deviceType"] as const) {
           expect(
@@ -1249,86 +1124,50 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
             ),
           ).toBe(1);
         }
-        const assertDimensionTotals = async (expected: number) => {
-          for (const field of ["country", "deviceType"]) {
-            const values = reportDimensions.locator(
-              "[data-report-dimension=" +
-                field +
-                "] [data-report-dimension-count]",
-            );
-            await expect
-              .poll(async () =>
-                (await values.allTextContents()).reduce(
-                  (sum, value) => sum + Number(value),
-                  0,
-                ),
-              )
-              .toBe(expected);
-          }
-        };
-        await assertDimensionTotals(1);
-        expect(payload.viewsBaseline.identityTrend).toBeDefined();
-        const assertIdentityTrend = async (
+        const metrics = page.locator("[data-overview-views]");
+        const assertLive = async (
+          views: number,
           visitors: number,
           sessions: number,
+          bounces: number,
         ) => {
-          for (const [field, expected] of [
-            ["visitors", visitors],
-            ["sessions", sessions],
-          ] as const) {
-            const graph = card.locator("[data-identity-trend=" + field + "]");
-            await expect(graph).toBeVisible();
-            await expect
-              .poll(async () =>
-                (
-                  await graph
-                    .locator("[data-bucket-count]")
-                    .evaluateAll((elements) =>
-                      elements.map((el) =>
-                        Number(el.getAttribute("data-bucket-count")),
-                      ),
-                    )
-                ).reduce((sum, value) => sum + value, 0),
-              )
-              .toBe(expected);
-          }
+          await expect(metrics).toHaveAttribute("data-overview-live", "true", {
+            timeout: 30000,
+          });
+          await expect(metrics).toHaveAttribute(
+            "data-overview-views",
+            String(views),
+          );
+          await expect(metrics).toHaveAttribute(
+            "data-overview-live-visitors",
+            String(visitors),
+          );
+          await expect(metrics).toHaveAttribute(
+            "data-overview-live-sessions",
+            String(sessions),
+          );
+          await expect(metrics).toHaveAttribute(
+            "data-overview-live-bounces",
+            String(bounces),
+          );
+          await expect(metrics).toHaveAttribute(
+            "data-overview-live-identity-trend",
+            /[1-9][0-9]*/,
+          );
         };
-        await assertIdentityTrend(1, 1);
-        const dimensions = card.locator("[data-realtime-increment-dimensions]");
-        await expect(dimensions).toContainText("尚未观测到新增浏览。");
-        const countBefore = requests.length;
+        const countBaselines = () =>
+          requests.filter((x) => x.includes("includeViewsBaseline=1")).length;
+        await assertLive(1, 1, 1, 1);
+        expect(countBaselines()).toBe(1);
+        expect(sockets).toBe(1);
+        const before = requests.length;
+        await ctl("clock/set", { nowMs: Date.now() });
         const second = await collect("/preview-next");
         expect(second.visitorId).toBe(first.visitorId);
         await expect
           .poll(() => pageviews.get("/preview-next")?.sessionId)
           .toBe(payload.viewsBaseline.distinct.sessionIds[0]);
-        const sessionCount = 1;
-        await expect(total).toHaveText("2", { timeout: 10_000 });
-        await expect(
-          card.getByText("Observed increment: +1", { exact: true }),
-        ).toBeVisible();
-        await expect(card.locator("[data-realtime-views-trend]")).toBeVisible();
-        const paths = dimensions.locator("[data-increment-dimension=pathname]");
-        await expect(paths).toContainText("/preview-next");
-        await assertDimensionTotals(2);
-        await assertIdentityTrend(1, 1);
-        await expect(paths).not.toContainText("/preview-initial");
-        await expect(distinct).toContainText("Observed visitors: 1");
-        await expect(distinct).toContainText(
-          "Observed sessions: " + sessionCount,
-        );
-        await expect(distinct).toContainText("Observed bounce rate: 0%");
-        const activityNotice = page.locator("[data-overview-activity-notice]");
-        await expect(activityNotice).toBeVisible();
-        await expect(activityNotice).toContainText(
-          "已收到新的浏览活动，下方指标仍为统计快照。",
-        );
-        await activityNotice
-          .getByRole("button", { name: "关闭", exact: true })
-          .click();
-        await expect(activityNotice).toBeHidden();
-        await expect(distinct).toContainText("Observed views / session: 2");
-        // Real custom event must not contribute another pageview.
+        await assertLive(2, 1, 1, 0);
         const custom = waitForCollectResponse(v, {
           kind: "custom_event",
           pathname: "/preview-next",
@@ -1336,61 +1175,29 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         await v.locator("#signup").click();
         expect((await custom).status()).toBe(204);
         const separate = await browser.newContext();
-        let finalSessions: number;
         try {
+          await ctl("clock/set", { nowMs: Date.now() });
           const third = await collect(
             "/preview-new-visitor",
             await separate.newPage(),
           );
           expect(third.visitorId).not.toBe(first.visitorId);
-          await expect
-            .poll(() => pageviews.get("/preview-new-visitor")?.sessionId)
-            .toBeTruthy();
-          finalSessions = new Set([
-            ...payload.viewsBaseline.distinct.sessionIds,
-            pageviews.get("/preview-new-visitor")!.sessionId,
-          ]).size;
-          expect(finalSessions).toBe(sessionCount + 1);
-          await expect(total).toHaveText("3", { timeout: 10_000 });
-          await expect(paths).toContainText("/preview-new-visitor");
-          await assertDimensionTotals(3);
-          await assertIdentityTrend(2, 2);
-          await expect(paths).not.toContainText("/preview-initial");
-          await expect(
-            dimensions.locator("[data-increment-dimension]"),
-          ).toHaveCount(4);
-          await expect(distinct).toContainText("Observed visitors: 2");
-          await expect(distinct).toContainText(
-            "Observed sessions: " + finalSessions,
-          );
-          await expect(distinct).toContainText("Observed bounce rate: 50%");
-          await expect(activityNotice).toBeHidden();
-          await expect(distinct).toContainText("Observed views / session: 1.5");
+          await assertLive(3, 2, 2, 1);
         } finally {
           await separate.close();
         }
+        expect(requests.length).toBe(before);
+        expect(sockets).toBe(1);
         await context.flushSite(page, id);
-        const oracleStart = requests.length;
-        expect(oracleStart).toBe(countBefore);
         const persisted = await context.readSiteOverview(page, id);
         expect(persisted.views).toBe(3);
         expect(persisted.visitors).toBe(2);
-        expect(persisted.sessions).toBe(finalSessions);
+        expect(persisted.sessions).toBe(2);
         expect(persisted.bounces).toBe(1);
-        const oracleEnd = requests.length;
-        // Wait through at least one full local publication tick.
-        await v.waitForTimeout(1200);
-        await expect(total).toHaveText("3");
-        expect(requests.length).toBe(oracleEnd);
-        expect(
-          requests.filter((x) => x.includes("includeViewsBaseline=1")),
-        ).toHaveLength(1);
-        expect(sockets).toBe(1);
         console.log(
-          "P2 overlap and distinct verified: views=3, visitors=2, sessions=" +
-            finalSessions +
-            "; single WS and baseline",
+          "Automatic overview: overlap, distinct, bounce, custom event exclusion and zero incremental HTTP verified",
         );
+
         const changeSearch = async (key: string, value: string | null) =>
           page.evaluate(
             ({ key, value }) => {
@@ -1402,66 +1209,27 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
             },
             { key, value },
           );
-        const countBaselines = () =>
-          requests.filter((x) => x.includes("includeViewsBaseline=1")).length;
-        // Filter changes happen within the mounted route (not a reload).
         await changeSearch("filter[page.path]", "/preview-next");
-        await expect(activityNotice).toBeHidden();
-        await expect(total).toHaveCount(0);
-        await expect(card.getByRole("img")).toHaveCount(0);
+        await expect(metrics).toHaveAttribute("data-overview-live", "false");
+        await expect(metrics).toHaveAttribute("data-overview-views", "1", {
+          timeout: 15000,
+        });
+        expect(countBaselines()).toBe(1);
+        await ctl("clock/set", { nowMs: Date.now() });
         await changeSearch("filter[page.path]", null);
-        await expect(
-          card.getByRole("button", { name: "Pause and resume to try again" }),
-        ).toBeDisabled();
-        await expect(total).toHaveCount(0);
-        expect(countBaselines()).toBe(1);
-        console.log(
-          "P2 filter scope cleared without resurrecting old generation or querying a new baseline",
-        );
-        // Rearm and capture on the same native socket, without reloading.
-        await card.getByRole("button", { name: "Pause observation" }).click();
-        await expect(
-          card.getByText("Observation paused.", { exact: false }),
-        ).toBeVisible();
-        await card.getByRole("button", { name: "Resume observation" }).click();
-        expect(countBaselines()).toBe(1);
-        await expect
-          .poll(() => snapshotReceivedAt, { timeout: 10000 })
-          .toBeGreaterThan(0);
-        await expect
-          .poll(() => Date.now() - snapshotReceivedAt, { timeout: 40000 })
-          .toBeGreaterThanOrEqual(30_500);
-        const priorSnapshots = snapshotCount;
-        const priorRequests = requests.length;
-        await card
-          .getByRole("button", { name: "Refresh shared snapshot", exact: true })
-          .click();
-        await expect(
-          card.locator("[data-preview-snapshot-refresh]"),
-        ).toHaveText("Shared snapshot is fresh.", { timeout: 15000 });
-        expect(refreshMessages).toBe(1);
-        expect(snapshotCount).toBe(priorSnapshots + 1);
-        expect(sockets).toBe(1);
-        expect(requests.length).toBe(priorRequests);
-        await ctl("clock/set", { nowMs: Date.now() });
-        await card
-          .getByRole("button", { name: "Refresh report window", exact: true })
-          .click();
-        await expect(button).toBeEnabled({ timeout: 20000 });
-        expect(countBaselines()).toBe(1);
-        await ctl("clock/set", { nowMs: Date.now() });
-        const recapture = page.waitForResponse((r) =>
-          r.url().includes("includeViewsBaseline=1"),
-        );
-        await button.click();
-        expect((await recapture).status()).toBe(200);
-        await expect(total).toHaveText("3", { timeout: 10_000 });
-        expect(sockets).toBe(1);
+        await assertLive(3, 2, 2, 1);
         expect(countBaselines()).toBe(2);
-        console.log(
-          "P2 same-page recapture: one explicit compact snapshot refresh, no additional WebSocket",
-        );
-        // Force a real native close, not a synthetic channel state.
+        await changeSearch("compare", "previous");
+        await expect(metrics).toHaveAttribute("data-overview-live", "false");
+        expect(countBaselines()).toBe(2);
+        await ctl("clock/set", { nowMs: Date.now() });
+        await changeSearch("compare", null);
+        await assertLive(3, 2, 2, 1);
+        expect(countBaselines()).toBe(3);
+        expect(sockets).toBe(1);
+
+        // Disconnect the actual native browser socket. Any new report must
+        // belong to a new snapshot generation, never the invalidated one.
         const closed = await page.evaluate(() => {
           const sockets =
             (window as Window & { __e2ePreviewSockets?: WebSocket[] })
@@ -1473,89 +1241,27 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           return active.length;
         });
         expect(closed).toBe(1);
-        await expect(total).toHaveCount(0);
-        await expect(card.getByRole("img")).toHaveCount(0);
         await expect
-          .poll(() => sockets, { timeout: 15_000 })
+          .poll(() => sockets, { timeout: 15000 })
           .toBeGreaterThanOrEqual(2);
-        await expect(total).toHaveCount(0);
-        expect(countBaselines()).toBe(2);
-        console.log(
-          "P2 real socket close/reconnect invalidated the candidate; no implicit baseline repair",
-        );
-        await changeSearch("compare", "previous");
-        await expect(total).toHaveCount(0);
-        await changeSearch("compare", null);
-        await expect(total).toHaveCount(0);
-        expect(countBaselines()).toBe(2);
-        const beforeResume = requests.filter((x) =>
-          x.includes("includeViewsBaseline=1"),
-        ).length;
-        await card.getByRole("button", { name: "Pause observation" }).click();
-        await expect(
-          card.getByText("Observation paused.", { exact: false }),
-        ).toBeVisible();
-        await expect(total).toHaveCount(0);
-        await card.getByRole("button", { name: "Resume observation" }).click();
-        await expect(total).toHaveCount(0);
-        expect(countBaselines()).toBe(beforeResume);
-        await changeSearch("realtimePreview", null);
-        await expect(card).toHaveCount(0);
-        // Leaving the debug preview activates the normal automatic report.
-        // Wait for its fresh generation before sending another visit.
-        await ctl("clock/set", { nowMs: Date.now() });
-        const metrics = page.locator("[data-overview-views]");
-        await expect(metrics).toHaveAttribute("data-overview-live", "true", {
-          timeout: 30000,
-        });
-        await expect(metrics).toHaveAttribute("data-overview-views", "3");
-        await expect(metrics).toHaveAttribute(
-          "data-overview-live-visitors",
-          "2",
-        );
-        await expect(metrics).toHaveAttribute(
-          "data-overview-live-sessions",
-          "2",
-        );
-        expect(countBaselines()).toBe(beforeResume + 1);
+        await assertLive(3, 2, 2, 1);
+        expect(countBaselines()).toBe(4);
+        expect(snapshotCount).toBeGreaterThanOrEqual(2);
+        expect(snapshotReceivedAt).toBeGreaterThan(0);
+        // All snapshot refreshes share the native connection.
+        expect(refreshMessages).toBeLessThanOrEqual(countBaselines());
+
         const automaticRequests = requests.length;
         const automaticSockets = sockets;
         await ctl("clock/set", { nowMs: Date.now() });
         await collect("/preview-refresh");
-        await expect(metrics).toHaveAttribute("data-overview-views", "4", {
-          timeout: 15000,
-        });
-        await expect(metrics).toHaveAttribute(
-          "data-overview-live-visitors",
-          "2",
-        );
-        await expect(metrics).toHaveAttribute(
-          "data-overview-live-sessions",
-          "2",
-        );
-        await expect(activityNotice).toHaveCount(0);
-        // Count application requests before the independent SQL oracle,
-        // whose explicit API read is also observed by this page listener.
+        await assertLive(4, 2, 2, 1);
         expect(requests.length).toBe(automaticRequests);
         expect(sockets).toBe(automaticSockets);
         await context.flushSite(page, id);
         expect((await context.readSiteOverview(page, id)).views).toBe(4);
-        await changeSearch("filter[page.path]", "/preview-next");
-        await expect(metrics).toHaveAttribute("data-overview-live", "false");
-        await expect(metrics).toHaveAttribute("data-overview-views", "1", {
-          timeout: 15000,
-        });
-        expect(countBaselines()).toBe(beforeResume + 1);
-        await ctl("clock/set", { nowMs: Date.now() });
-        await changeSearch("filter[page.path]", null);
-        await expect(metrics).toHaveAttribute("data-overview-live", "true", {
-          timeout: 30000,
-        });
-        await expect(metrics).toHaveAttribute("data-overview-views", "4");
-        expect(countBaselines()).toBe(beforeResume + 2);
-        expect(sockets).toBe(automaticSockets);
         console.log(
-          "P2 automatic overview: one baseline per generation, views 3→4, filter exits and resumes, no incremental HTTP or socket",
+          "Automatic overview: filter/compare exit and recovery, real reconnect recapture, incremental 3→4",
         );
 
         // Exercise the actual D1 rollup reader and private Worker response

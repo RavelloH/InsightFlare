@@ -9,7 +9,6 @@ import {
 } from "@/lib/edge/analytics/contract";
 import { queryWindowToTime } from "@/lib/edge/analytics/contract";
 import {
-  isRealtimeObservationEnabled,
   parseBooleanSearchParam,
   parseLimit,
   parseWindow,
@@ -39,7 +38,6 @@ export async function handleOverviewGeoPointsContract(
   const filters = applyGeoFilter ? rawFilters : withoutGeoFilter(rawFilters);
   const liveCutRequested =
     queryContext.policy.audience === "private-dashboard" &&
-    isRealtimeObservationEnabled() &&
     parseBooleanSearchParam(url, "liveGeoCut") &&
     !applyGeoFilter &&
     rawFilters.root === null;

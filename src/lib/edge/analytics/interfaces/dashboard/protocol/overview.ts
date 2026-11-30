@@ -15,7 +15,6 @@ import {
   type TrendQuery,
 } from "@/lib/edge/analytics/contract";
 import {
-  isRealtimeObservationEnabled,
   parseBooleanFlag,
   parseInterval,
   parseWindow,
@@ -74,14 +73,12 @@ export async function handleOverviewContract(
     : undefined;
   const includeDetail = parseBooleanFlag(url, "includeDetail");
   const includeViewsBaseline =
-    isRealtimeObservationEnabled() &&
     queryContext.policy.audience === "private-dashboard" &&
     parseBooleanFlag(url, "includeViewsBaseline");
   const rawTail = url.searchParams.get("viewsBaselineTailFromMs");
   const requestedViewsBaselineTailFromMs =
     rawTail && /^\d+$/.test(rawTail) ? Number(rawTail) : NaN;
-  // The product switch also gates server-side identity export and extra
-  // baseline work. Development builds retain the local preview protocol.
+  // Export identity state only for an authorized, current, unfiltered report.
   const viewsBaselineTailFromMs =
     includeViewsBaseline &&
     filters.root === null &&
