@@ -24,12 +24,17 @@ import {
   utmDimensionDefinition,
 } from "@/lib/edge/analytics/providers/d1/internal/core";
 import type { Env } from "@/lib/edge/types";
+import type {
+  ShareBucketIdentity,
+  ShareBucketSeed,
+} from "@/lib/realtime/share-trend-projection";
 
 import { technologyVisitSource } from "./scoped-source";
 
 export interface ShareTrendResult {
   series: BrowserTrendSeriesRow[];
   data: BrowserTrendPointRow[];
+  partialSeed?: ShareBucketSeed;
 }
 
 export interface ReferrerAndChannelTrendResult {
@@ -200,6 +205,64 @@ function mapShareTrendRows(
   };
 }
 
+const SHARE_SEED_MAX_IDENTITIES = 512;
+const SHARE_SEED_MAX_BYTES = 64 * 1024;
+const validSeedId = (value: unknown): value is string =>
+  typeof value === "string" && /^[!-~]{1,128}$/.test(value);
+
+/** Identity rows are internal and must never be included in an ordinary or public response. */
+function readShareBucketSeed(
+  rows: ShareTrendQueryRow[],
+  result: ShareTrendResult,
+  bucket: TimeBucket,
+  cut: number,
+): ShareBucketSeed | undefined {
+  const members = rows.filter((row) => row.rowType === "seed");
+  if (members.length > SHARE_SEED_MAX_IDENTITIES) return undefined;
+  const point = result.data.find((row) => row.bucket === bucket.index) ?? {
+    bucket: bucket.index,
+    timestampMs: bucket.startMs,
+    totalVisitors: 0,
+    visitorsBySeries: {},
+  };
+  if (point.totalVisitors !== members.length) return undefined;
+  const labels = new Map(
+    result.series
+      .filter((row) => !row.isOther)
+      .map((row) => [row.label, row.key]),
+  );
+  const counts = new Map<string, number>();
+  const seen = new Set<string>();
+  const identities: ShareBucketIdentity[] = [];
+  for (const row of members) {
+    const { visitors: id, sessions: visitId, views: at, label } = row;
+    if (
+      !validSeedId(id) ||
+      !validSeedId(visitId) ||
+      seen.has(id) ||
+      typeof at !== "number" ||
+      !Number.isSafeInteger(at) ||
+      at < bucket.startMs ||
+      at >= cut ||
+      typeof label !== "string"
+    )
+      return undefined;
+    seen.add(id);
+    const key = labels.get(label.trim()) ?? SHARE_TREND_OTHER_KEY;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    identities.push([id, at, visitId, label]);
+  }
+  for (const [key, count] of Object.entries(point.visitorsBySeries))
+    if (count !== (counts.get(key) ?? 0)) return undefined;
+  for (const [key, count] of counts)
+    if (point.visitorsBySeries[key] !== count) return undefined;
+  const seed = { point, identities };
+  return new TextEncoder().encode(JSON.stringify(seed)).length <=
+    SHARE_SEED_MAX_BYTES
+    ? seed
+    : undefined;
+}
+
 export async function queryShareTrendFromD1(
   env: Env,
   siteId: string,
@@ -209,7 +272,7 @@ export async function queryShareTrendFromD1(
   limit: number,
   labelExpr: string,
   fallbackKeyBase: string,
-  options: { compressIdentities?: boolean } = {},
+  options: { compressIdentities?: boolean; capturePartialSeed?: boolean } = {},
 ): Promise<ShareTrendResult> {
   const source = technologyVisitSource(siteId, window, filters);
   const buckets = buildTimeBuckets(window, interval);
@@ -217,6 +280,47 @@ export async function queryShareTrendFromD1(
     compactUniform: true,
   });
   const normalizedLimit = Math.min(Math.max(1, limit), 12);
+  const cut = window.endExclusiveMs;
+  const last = buckets.at(-1);
+  const seedBucket =
+    options.capturePartialSeed &&
+    filters.root === null &&
+    Number.isSafeInteger(cut) &&
+    cut >= 0 &&
+    cut <= window.nowMs &&
+    last &&
+    last.startMs < cut &&
+    cut < last.endExclusiveMs &&
+    buckets.length <= 512
+      ? last
+      : undefined;
+  // A fixed-width integer prefix preserves SQLite timestamp/visit ID ordering.
+  // Malformed rows poison the seed rather than silently dropping an identity.
+  const seedOrder = seedBucket
+    ? `
+    CASE WHEN bucket = ${seedBucket.index} THEN CASE
+      WHEN typeof(startedAt) = 'integer' AND startedAt >= 0
+        AND length(CAST(visitId AS BLOB)) BETWEEN 1 AND 128
+      THEN printf('%016d', startedAt) || visitId
+      ELSE '~' END END AS seedOrder,`
+    : "";
+  const seedAggregate = seedBucket ? "\n    MAX(seedOrder) AS seedOrder," : "";
+  const seedRows = seedBucket
+    ? `
+  UNION ALL
+  SELECT 'seed', ${seedBucket.index},
+    CASE WHEN length(CAST(bucketLabel AS BLOB)) <= 512 THEN bucketLabel ELSE NULL END,
+    CASE WHEN seedOrder != '~' THEN CAST(substr(seedOrder, 1, 16) AS INTEGER) ELSE NULL END,
+    CASE WHEN length(CAST(visitorId AS BLOB)) BETWEEN 1 AND 128 THEN visitorId ELSE NULL END,
+    substr(seedOrder, 17), 0
+  FROM (
+    SELECT visitorId, bucketLabel, MAX(seedOrder) AS seedOrder
+    FROM ranked_visits
+    WHERE bucket = ${seedBucket.index}
+    GROUP BY visitorId, bucketLabel
+    LIMIT ${SHARE_SEED_MAX_IDENTITIES + 1}
+  )`
+    : "";
   // Enable weighted compression only for dimensions with measured benefit.
   // Sparse labels (notably UTM) may not amortize the extra grouping.
   const rankedName = options.compressIdentities
@@ -225,7 +329,7 @@ export async function queryShareTrendFromD1(
   const rankedCompression = options.compressIdentities
     ? `ranked_visits AS MATERIALIZED (
   SELECT
-    bucket, visitorId, sessionId, globalLabel, bucketLabel,
+    bucket, visitorId, sessionId, globalLabel, bucketLabel,${seedAggregate}
     COUNT(*) AS visitCount
   FROM ranked_raw
   GROUP BY bucket, visitorId, sessionId, globalLabel, bucketLabel
@@ -245,7 +349,7 @@ ranked_raw AS (
   SELECT
     bucket,
     visitorId,
-    sessionId,
+    sessionId,${seedOrder}
     FIRST_VALUE(labelValue) OVER (
       PARTITION BY visitorId, bucket
       ORDER BY startedAt DESC, visitId DESC
@@ -255,7 +359,7 @@ ranked_raw AS (
 ),
 bucket_identity AS (
   SELECT
-    bucket, visitorId, sessionId, bucketLabel,
+    bucket, visitorId, sessionId, bucketLabel,${seedAggregate}
     COUNT(*) AS visitCount
   FROM ranked_raw
   GROUP BY bucket, visitorId, sessionId, bucketLabel
@@ -273,7 +377,7 @@ ranked_visits AS MATERIALIZED (
     bucket,
     visitId,
     visitorId,
-    sessionId,
+    sessionId,${seedOrder}
     FIRST_VALUE(labelValue) OVER (
       PARTITION BY visitorId
       ORDER BY startedAt DESC, visitId DESC
@@ -383,7 +487,7 @@ tagged_rows AS (
     visitors,
     sessions,
     0 AS rowOrder
-  FROM bucket_rows
+  FROM bucket_rows${seedRows}
 )
 SELECT rowType, bucket, label, views, visitors, sessions
 FROM tagged_rows
@@ -395,7 +499,12 @@ ORDER BY rowType ASC, rowOrder ASC, bucket ASC, label ASC
     ...source.filterBindings,
     normalizedLimit,
   ]);
-  return mapShareTrendRows(rows, buckets, fallbackKeyBase);
+  const result = mapShareTrendRows(rows, buckets, fallbackKeyBase);
+  if (seedBucket) {
+    const partialSeed = readShareBucketSeed(rows, result, seedBucket, cut);
+    if (partialSeed) result.partialSeed = partialSeed;
+  }
+  return result;
 }
 
 /**
