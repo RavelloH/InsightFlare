@@ -1106,44 +1106,44 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           await expect(card).toHaveCount(0);
           const entry = page.locator("[data-realtime-observation-entry]");
           const enabled = process.env.VITE_REALTIME_OBSERVATION_MODE === "1";
+          const metrics = page.locator("[data-overview-views]");
           if (enabled) {
-            await expect(entry).toBeVisible();
-            await entry.click();
-            await expect(
-              card.getByText("实时观测 · 实验性", { exact: true }),
-            ).toBeVisible();
-            expect(
-              requests.filter((x) => x.includes("includeViewsBaseline=1")),
-            ).toHaveLength(0);
-            const capture = card.getByRole("button", {
-              name: "刷新总览并开始观测",
-              exact: true,
-            });
-            await expect(capture).toBeEnabled({ timeout: 20000 });
-            await ctl("clock/set", { nowMs: Date.now() });
-            const result = page.waitForResponse((r) =>
-              r.url().includes("includeViewsBaseline=1"),
+            await expect(entry).toHaveCount(0);
+            await expect(metrics).toHaveAttribute(
+              "data-overview-live",
+              "true",
+              { timeout: 30000 },
             );
-            await capture.click();
-            const response = await result;
-            expect(response.status()).toBe(200);
-            expect(response.headers()["cache-control"]).toContain("no-store");
-            expect((await response.json()).data.views).toBe(1);
-            await expect(card.locator(".text-2xl")).toHaveText("1");
+            await expect(metrics).toHaveAttribute("data-overview-views", "1");
+            await expect(metrics).toHaveAttribute(
+              "data-overview-live-visitors",
+              "1",
+            );
+            await expect(metrics).toHaveAttribute(
+              "data-overview-live-sessions",
+              "1",
+            );
+            const before = requests.length;
+            const beforeBaselines = requests.filter((x) =>
+              x.includes("includeViewsBaseline=1"),
+            ).length;
+            expect(beforeBaselines).toBe(1);
             await ctl("clock/set", { nowMs: Date.now() });
             await collect("/preview-production-next");
-            await expect(card.locator(".text-2xl")).toHaveText("2", {
-              timeout: 10000,
+            await expect(metrics).toHaveAttribute("data-overview-views", "2", {
+              timeout: 15000,
             });
+            await expect(metrics).toHaveAttribute(
+              "data-overview-live-visitors",
+              "1",
+            );
+            await expect(metrics).toHaveAttribute(
+              "data-overview-live-sessions",
+              "1",
+            );
             expect(sockets).toBe(1);
-            expect(
-              requests.filter((x) => x.includes("includeViewsBaseline=1")),
-            ).toHaveLength(1);
-            await card
-              .getByRole("button", { name: "结束观测", exact: true })
-              .click();
+            expect(requests.length).toBe(before);
             await expect(card).toHaveCount(0);
-            await expect(entry).toBeVisible();
           } else {
             await expect(entry).toHaveCount(0);
             // A valid direct private request must not bypass the compiled
@@ -1184,9 +1184,11 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
             expect(ordinary.viewsBaseline).toBeUndefined();
             await ctl("clock/set", { nowMs: Date.now() });
             await collect("/preview-production-next");
-            await expect(
-              page.locator("[data-overview-activity-notice]"),
-            ).toBeVisible({ timeout: 15000 });
+            await expect(metrics).toHaveAttribute(
+              "data-overview-live",
+              "false",
+            );
+            await expect(metrics).toHaveAttribute("data-overview-views", "1");
             await expect(card).toHaveCount(0);
             expect(
               requests.filter((x) => x.includes("includeViewsBaseline=1")),
@@ -1499,93 +1501,60 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         expect(countBaselines()).toBe(beforeResume);
         await changeSearch("realtimePreview", null);
         await expect(card).toHaveCount(0);
-        // Refresh the ordinary report, not the preview. A new event only
-        // raises the notice; a user click advances the shared report window.
+        // Leaving the debug preview activates the normal automatic report.
+        // Wait for its fresh generation before sending another visit.
+        await ctl("clock/set", { nowMs: Date.now() });
+        const metrics = page.locator("[data-overview-views]");
+        await expect(metrics).toHaveAttribute("data-overview-live", "true", {
+          timeout: 30000,
+        });
+        await expect(metrics).toHaveAttribute("data-overview-views", "3");
+        await expect(metrics).toHaveAttribute(
+          "data-overview-live-visitors",
+          "2",
+        );
+        await expect(metrics).toHaveAttribute(
+          "data-overview-live-sessions",
+          "2",
+        );
+        expect(countBaselines()).toBe(beforeResume + 1);
+        const automaticRequests = requests.length;
+        const automaticSockets = sockets;
         await ctl("clock/set", { nowMs: Date.now() });
         await collect("/preview-refresh");
-        await context.flushSite(page, id);
-        await expect(activityNotice).toBeVisible({ timeout: 15000 });
-        const refresh = activityNotice.getByRole("button", {
-          name: "刷新",
-          exact: true,
+        await expect(metrics).toHaveAttribute("data-overview-views", "4", {
+          timeout: 15000,
         });
-        await expect(refresh).toBeEnabled({ timeout: 15000 });
-        await ctl("clock/set", { nowMs: Date.now() });
-        const earliest = Date.now();
-        const refreshedResponse = page.waitForResponse((response) => {
-          const url = new URL(response.url());
-          return (
-            url.pathname === "/api/private/overview" &&
-            url.searchParams.get("includeDetail") === "1" &&
-            url.searchParams.get("includeChange") === "1" &&
-            !url.searchParams.has("includeViewsBaseline") &&
-            Number(url.searchParams.get("to")) >= earliest - 1000
-          );
-        });
-        await refresh.click();
-        const refreshed = await refreshedResponse;
-        expect(refreshed.status()).toBe(200);
-        expect(
-          Number(new URL(refreshed.url()).searchParams.get("to")),
-        ).toBeLessThanOrEqual(Date.now());
-        expect((await refreshed.json()).data.views).toBe(4);
-        await expect(activityNotice).toBeHidden();
-        expect(countBaselines()).toBe(beforeResume);
-        console.log(
-          "P2 explicit report refresh: current precise window, ordinary SQL views=4, no new baseline",
+        await expect(metrics).toHaveAttribute(
+          "data-overview-live-visitors",
+          "2",
         );
-        const entry = page.locator("[data-realtime-observation-entry]");
-        if (process.env.VITE_REALTIME_OBSERVATION_MODE === "1") {
-          const previousSockets = sockets,
-            previousBaselines = countBaselines();
-          await expect(entry).toBeVisible();
-          await entry.click();
-          await expect(
-            card.getByText("实时观测 · 实验性", { exact: true }),
-          ).toBeVisible();
-          await expect(
-            card.getByText("观测数据可能不完整", { exact: false }),
-          ).toBeVisible();
-          expect(countBaselines()).toBe(previousBaselines);
-          expect(sockets).toBe(previousSockets);
-          await card
-            .getByRole("button", { name: "刷新共享快照", exact: true })
-            .click();
-          await expect(
-            card.locator("[data-preview-snapshot-refresh]"),
-          ).toHaveText("共享快照已更新。", { timeout: 15000 });
-          const capture = card.getByRole("button", {
-            name: "刷新总览并开始观测",
-            exact: true,
-          });
-          await expect(capture).toBeEnabled({ timeout: 15000 });
-          await ctl("clock/set", { nowMs: Date.now() });
-          const result = page.waitForResponse((r) =>
-            r.url().includes("includeViewsBaseline=1"),
-          );
-          await capture.click();
-          expect((await result).status()).toBe(200);
-          await expect(total).toHaveText("4", { timeout: 10000 });
-          expect(countBaselines()).toBe(previousBaselines + 1);
-          expect(sockets).toBe(previousSockets);
-          await card
-            .getByRole("button", { name: "结束观测", exact: true })
-            .click();
-          await expect(card).toHaveCount(0);
-          await expect(entry).toBeVisible();
-          await entry.click();
-          await expect(card).toBeVisible();
-          await changeSearch("filter[page.path]", "/preview-next");
-          await expect(card).toHaveCount(0);
-          await expect(entry).toHaveCount(0);
-          await changeSearch("filter[page.path]", null);
-          await expect(entry).toBeVisible();
-          await expect(card).toHaveCount(0);
-          expect(countBaselines()).toBe(previousBaselines + 1);
-          console.log(
-            "P2 product observation opt-in, capture, stop and scope isolation verified",
-          );
-        } else await expect(entry).toHaveCount(0);
+        await expect(metrics).toHaveAttribute(
+          "data-overview-live-sessions",
+          "2",
+        );
+        await context.flushSite(page, id);
+        expect((await context.readSiteOverview(page, id)).views).toBe(4);
+        await expect(activityNotice).toHaveCount(0);
+        expect(requests.length).toBe(automaticRequests);
+        expect(sockets).toBe(automaticSockets);
+        await changeSearch("filter[page.path]", "/preview-next");
+        await expect(metrics).toHaveAttribute("data-overview-live", "false");
+        await expect(metrics).toHaveAttribute("data-overview-views", "1", {
+          timeout: 15000,
+        });
+        expect(countBaselines()).toBe(beforeResume + 1);
+        await ctl("clock/set", { nowMs: Date.now() });
+        await changeSearch("filter[page.path]", null);
+        await expect(metrics).toHaveAttribute("data-overview-live", "true", {
+          timeout: 30000,
+        });
+        await expect(metrics).toHaveAttribute("data-overview-views", "4");
+        expect(countBaselines()).toBe(beforeResume + 2);
+        expect(sockets).toBe(automaticSockets);
+        console.log(
+          "P2 automatic overview: one baseline per generation, views 3→4, filter exits and resumes, no incremental HTTP or socket",
+        );
 
         // Exercise the actual D1 rollup reader and private Worker response
         // with nonempty history, not only the small raw-tail browser fixture.
