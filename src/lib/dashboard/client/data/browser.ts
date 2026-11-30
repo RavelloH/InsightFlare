@@ -19,6 +19,7 @@ import {
   attachFilterScopePreference,
   type FilterDocument,
 } from "@/lib/filter-contract";
+import type { ShareTrendCapture } from "@/lib/realtime/share-trend-projection";
 export async function fetchClientDimensionTrend(
   siteId: string,
   window: TimeWindow,
@@ -114,6 +115,28 @@ export async function fetchBrowserTrend(
     },
   );
 }
+/** A direct, abortable capture, intentionally outside deferred reads and Query Cache. */
+export function captureBrowserShareTrend(
+  siteId: string,
+  window: TimeWindow,
+  limit: number,
+  signal: AbortSignal,
+): Promise<ShareTrendCapture> {
+  return fetchPrivateJson<ShareTrendCapture>(
+    "/api/private/browser-trend",
+    {
+      siteId,
+      from: window.from,
+      to: window.to,
+      timeZone: window.timeZone,
+      interval: window.interval,
+      limit,
+      liveShareCut: 1,
+    },
+    { signal, cache: "no-store", dedupe: false },
+  );
+}
+
 export async function fetchBrowserEngineTrend(
   siteId: string,
   window: TimeWindow,

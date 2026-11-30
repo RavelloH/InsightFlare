@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 
+import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { BrowserTrendSeries } from "@/lib/dashboard-api/contract/types/technology";
 import { createPostCutProjection } from "@/lib/realtime/post-cut-projection";
 import {
   createShareTrendPostCutProjector,
+  mergeShareTrendProjection,
+  prepareShareTrendCapture,
   type ShareBucketSeed,
+  type ShareTrendCapture,
 } from "@/lib/realtime/share-trend-projection";
 import type { RealtimeEvent } from "@/lib/realtime/types";
 
@@ -208,5 +212,154 @@ describe("bounded latest-visitor share trend projection", () => {
     );
     p.dispose();
     expect(p.accept(event("c", "v", 210, "Chrome"), 210)).toBe(false);
+  });
+});
+
+describe("share trend capture and chart data", () => {
+  const start = Date.UTC(2026, 10, 30, 12);
+  const cut = start + 30_000;
+  const win = {
+    preset: "today",
+    from: start,
+    to: cut + 1000,
+    interval: "hour",
+    timeZone: "UTC",
+  } satisfies TimeWindow;
+  const point = {
+    bucket: 0,
+    timestampMs: start,
+    totalVisitors: 2,
+    visitorsBySeries: { chrome: 1, firefox: 1 },
+  };
+  const capture: ShareTrendCapture = {
+    ok: true,
+    interval: "hour",
+    liveCutMs: cut,
+    series,
+    data: [point],
+    partialSeed: {
+      point,
+      identities: [
+        ["a", start + 1, "old-a", "Chrome"],
+        ["b", start + 2, "old-b", "Firefox"],
+      ],
+    },
+  };
+  it("validates and consumes an exact seed, retaining historical series totals and adding Other", () => {
+    const prepared = prepareShareTrendCapture(capture, win);
+    expect(prepared?.cut).toBe(cut);
+    expect(prepared?.buckets).toHaveLength(3);
+    expect(prepared?.trend).not.toHaveProperty("partialSeed");
+    expect(prepared?.trend).not.toHaveProperty("liveCutMs");
+    if (!prepared) throw new Error("missing baseline");
+    const p = createShareTrendPostCutProjector({
+      ...prepared,
+      series: prepared.trend.series,
+      resolveLabel: (e) => e.browser ?? "",
+    });
+    expect(p.accept(event("new-a", "a", cut + 1, "Edge"), cut + 1)).toBe(true);
+    expect(p.accept(event("new-c", "c", cut + 2, "Chrome"), cut + 2)).toBe(
+      true,
+    );
+    const merged = mergeShareTrendProjection(prepared.trend, p.read());
+    expect(merged.series.slice(0, 2)).toEqual(series);
+    expect(merged.series[2]).toMatchObject({
+      key: "other",
+      visitors: 0,
+      isOther: true,
+    });
+    expect(merged.data).toEqual([
+      {
+        ...point,
+        totalVisitors: 3,
+        visitorsBySeries: { chrome: 1, firefox: 1, other: 1 },
+      },
+    ]);
+    expect(capture.data).toEqual([point]);
+    expect(
+      p.accept(event("later", "a", start + 3600000, "Chrome"), start + 3600000),
+    ).toBe(true);
+    expect(
+      mergeShareTrendProjection(prepared.trend, p.read()).data.map(
+        (x) => x.totalVisitors,
+      ),
+    ).toEqual([3, 1]);
+  });
+  it("rejects stale, malformed and incoherent snapshots", () => {
+    for (const response of [
+      { ...capture, ok: false },
+      { ...capture, liveCutMs: undefined },
+      { ...capture, liveCutMs: win.to + 1 },
+      { ...capture, liveCutMs: win.from },
+      { ...capture, interval: "day" as const },
+      { ...capture, series: [...series, series[0]] },
+      { ...capture, data: [] },
+      { ...capture, data: [{ ...point, timestampMs: start + 1 }] },
+      { ...capture, data: [{ ...point, totalVisitors: 3 }] },
+      {
+        ...capture,
+        data: [{ ...point, visitorsBySeries: { chrome: 1, unknown: 1 } }],
+      },
+      {
+        ...capture,
+        data: [{ ...point, visitorsBySeries: { chrome: -1, firefox: 3 } }],
+      },
+    ])
+      expect(prepareShareTrendCapture(response, win)).toBeNull();
+    expect(
+      prepareShareTrendCapture(capture, { ...win, to: cut + 61000 }),
+    ).toBeNull();
+    expect(
+      prepareShareTrendCapture(capture, {
+        ...win,
+        from: start - 513 * 3600000,
+      }),
+    ).toBeNull();
+  });
+  it("keeps an incomplete partial bucket static, then accepts a complete later bucket", () => {
+    const prepared = prepareShareTrendCapture(
+      {
+        ...capture,
+        partialSeed: { point: { ...point, totalVisitors: 0 }, identities: [] },
+      },
+      win,
+    );
+    expect(prepared?.partialSeed).toBeUndefined();
+    if (!prepared) throw new Error("missing baseline");
+    const p = createShareTrendPostCutProjector({
+      ...prepared,
+      series: prepared.trend.series,
+      resolveLabel: (e) => e.browser ?? "",
+    });
+    expect(p.read().unavailableBucket).toBe(0);
+    expect(p.accept(event("next", "a", cut, "Chrome"), cut)).toBe(true);
+    expect(mergeShareTrendProjection(prepared.trend, p.read())).toBe(
+      prepared.trend,
+    );
+    expect(
+      p.accept(event("new", "a", start + 3600000, "Chrome"), start + 3600000),
+    ).toBe(true);
+    expect(mergeShareTrendProjection(prepared.trend, p.read()).data[0]).toBe(
+      point,
+    );
+  });
+  it("handles an empty seed and an aligned cut without inventing historical data", () => {
+    const emptyPoint = { ...point, totalVisitors: 0, visitorsBySeries: {} };
+    const empty = prepareShareTrendCapture(
+      {
+        ...capture,
+        data: [],
+        series: [],
+        partialSeed: { point: emptyPoint, identities: [] },
+      },
+      win,
+    );
+    expect(empty?.partialSeed?.identities).toEqual([]);
+    const aligned = prepareShareTrendCapture(
+      { ...capture, liveCutMs: start + 3600000 },
+      { ...win, to: start + 3600000 },
+    );
+    expect(aligned?.partialSeed).toBeUndefined();
+    expect(aligned?.buckets[1].startMs).toBe(start + 3600000);
   });
 });

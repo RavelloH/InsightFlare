@@ -1,4 +1,10 @@
+import {
+  addZonedInterval,
+  startOfZonedInterval,
+} from "@/lib/analytics/time-zone";
+import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type {
+  BrowserTrendData,
   BrowserTrendPoint,
   BrowserTrendSeries,
 } from "@/lib/dashboard-api/contract/types/technology";
@@ -54,7 +60,10 @@ interface ShareTrendProjectionInput {
   maxBytes?: number;
 }
 const safeId = (id: string) =>
-  typeof id === "string" && id.length > 0 && id.length <= 128;
+  typeof id === "string" &&
+  id.length > 0 &&
+  id.length <= 128 &&
+  !/[^!-~]/.test(id);
 const memberBytes = (id: string, member: Member) =>
   96 + 2 * (id.length + member.visitId.length + member.key.length);
 
@@ -267,5 +276,177 @@ export function createShareTrendPostCutProjector(
       dirty = false;
       cached = { points: [], needsOther: false };
     },
+  };
+}
+
+/** This response is fetched directly into the active chart, never Query Cache. */
+export interface ShareTrendCapture extends BrowserTrendData {
+  liveCutMs?: number;
+  partialSeed?: ShareBucketSeed;
+}
+export interface PreparedShareTrendCapture {
+  cut: number;
+  trend: BrowserTrendData;
+  buckets: ShareProjectionBucket[];
+  partialSeed?: ShareBucketSeed;
+}
+
+function samePoint(a: BrowserTrendPoint, b: BrowserTrendPoint): boolean {
+  return (
+    a.bucket === b.bucket &&
+    a.timestampMs === b.timestampMs &&
+    a.totalVisitors === b.totalVisitors &&
+    Object.keys(a.visitorsBySeries).length ===
+      Object.keys(b.visitorsBySeries).length &&
+    Object.entries(a.visitorsBySeries).every(
+      ([key, value]) => b.visitorsBySeries[key] === value,
+    )
+  );
+}
+
+/** Validate the response against the exact requested calendar and historical
+ * point, then extend the plan by two buckets. Missing membership only disables
+ * the partial bucket; complete later buckets can still be observed. */
+export function prepareShareTrendCapture(
+  response: ShareTrendCapture,
+  window: TimeWindow,
+): PreparedShareTrendCapture | null {
+  const cut = response.liveCutMs;
+  if (
+    !response.ok ||
+    response.interval !== window.interval ||
+    typeof cut !== "number" ||
+    !Number.isSafeInteger(cut) ||
+    cut <= window.from ||
+    cut > window.to ||
+    window.to - cut > 60_000 ||
+    !Array.isArray(response.series) ||
+    !Array.isArray(response.data) ||
+    response.series.length > MAX_SERIES
+  )
+    return null;
+  const buckets: ShareProjectionBucket[] = [];
+  let cursor = startOfZonedInterval(
+    window.from,
+    window.interval,
+    window.timeZone,
+  );
+  if (!Number.isSafeInteger(cursor) || cursor > window.from) return null;
+  while (cursor < cut && buckets.length < MAX_BUCKETS) {
+    const next = addZonedInterval(cursor, window.interval, window.timeZone);
+    if (!Number.isSafeInteger(next) || next <= cursor) return null;
+    buckets.push({
+      index: buckets.length,
+      startMs: cursor,
+      endExclusiveMs: next,
+    });
+    cursor = next;
+  }
+  if (cursor < cut || !buckets.length) return null;
+  const keys = new Set(response.series.map((row) => row.key));
+  if (
+    keys.size !== response.series.length ||
+    response.series.some(
+      (row) =>
+        !row.key ||
+        typeof row.label !== "string" ||
+        (row.key === OTHER_KEY) !== Boolean(row.isOther),
+    )
+  )
+    return null;
+  if (response.data.length !== (keys.size ? buckets.length : 0)) return null;
+  for (let index = 0; index < response.data.length; index++) {
+    const point = response.data[index];
+    if (
+      point.bucket !== index ||
+      point.timestampMs !== buckets[index].startMs ||
+      !Number.isSafeInteger(point.totalVisitors) ||
+      point.totalVisitors < 0 ||
+      !point.visitorsBySeries ||
+      Object.keys(point.visitorsBySeries).length !== keys.size
+    )
+      return null;
+    let total = 0;
+    for (const [key, count] of Object.entries(point.visitorsBySeries)) {
+      if (!keys.has(key) || !Number.isSafeInteger(count) || count < 0)
+        return null;
+      total += count;
+    }
+    if (total !== point.totalVisitors) return null;
+  }
+  const last = buckets.at(-1)!;
+  const point = response.data.at(-1) ?? {
+    bucket: last.index,
+    timestampMs: last.startMs,
+    totalVisitors: 0,
+    visitorsBySeries: {},
+  };
+  const candidate = response.partialSeed;
+  const partialSeed =
+    last.startMs < cut &&
+    cut < last.endExclusiveMs &&
+    candidate &&
+    candidate.point &&
+    candidate.point.visitorsBySeries &&
+    Array.isArray(candidate.identities) &&
+    candidate.identities.length <= 512 &&
+    candidate.identities.every(
+      (row) => Array.isArray(row) && row.length === 4,
+    ) &&
+    samePoint(point, candidate.point)
+      ? candidate
+      : undefined;
+  for (let i = 0; i < 2 && buckets.length < MAX_BUCKETS; i++) {
+    const next = addZonedInterval(cursor, window.interval, window.timeZone);
+    if (!Number.isSafeInteger(next) || next <= cursor) return null;
+    buckets.push({
+      index: buckets.length,
+      startMs: cursor,
+      endExclusiveMs: next,
+    });
+    cursor = next;
+  }
+  if (cursor <= cut) return null;
+  return {
+    cut,
+    buckets,
+    partialSeed,
+    trend: {
+      ok: true,
+      interval: response.interval,
+      series: response.series,
+      data: response.data,
+    },
+  };
+}
+
+/** Replace complete bucket counts instead of adding visitor deltas. The
+ * range-wide series totals remain historical; new categories use Other. */
+export function mergeShareTrendProjection(
+  baseline: BrowserTrendData,
+  delta: ShareTrendProjectionDelta,
+): BrowserTrendData {
+  if (!delta.points.length) return baseline;
+  const hasOther = baseline.series.some((row) => row.isOther);
+  const series =
+    delta.needsOther && !hasOther
+      ? [
+          ...baseline.series,
+          {
+            key: OTHER_KEY,
+            label: "Other",
+            views: 0,
+            visitors: 0,
+            sessions: 0,
+            isOther: true,
+          },
+        ]
+      : baseline.series;
+  const points = new Map(baseline.data.map((point) => [point.bucket, point]));
+  for (const point of delta.points) points.set(point.bucket, point);
+  return {
+    ...baseline,
+    series,
+    data: [...points.values()].sort((a, b) => a.bucket - b.bucket),
   };
 }
