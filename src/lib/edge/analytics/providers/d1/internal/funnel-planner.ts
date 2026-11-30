@@ -453,26 +453,40 @@ function buildFunnelCteParts(
     repeatedPrefix = 0;
   }
 
+  // In a three-stage A/B/A analysis, the first and last matching
+  // observations are identical. Reuse the witness relation, not the
+  // reached relation: the final stage still requires a later occurrence.
+  // Leave membership and noncanonical sources on their independent plans.
+  const reuseFirstWitness =
+    options.analysis &&
+    dataset.uniqueObservationIds === true &&
+    repeatedPrefix === 0 &&
+    config.steps.length === 3 &&
+    config.steps[0]!.filterDsl === config.steps[2]!.filterDsl &&
+    config.steps[0]!.filterDsl !== config.steps[1]!.filterDsl;
+
   config.steps.slice(repeatedPrefix).forEach((step, offset) => {
     const stepIndex = offset + repeatedPrefix;
-    const filter = executeObservationFilterOnScopedDataset(
-      dataset,
-      parseFunnelStepFilter(step),
-      `funnel_step_${stepIndex}`,
-    );
-    funnelCtes.push(filter.ctes.trim());
-    filterBindings.push(...filter.bindings);
-    if (stepIndex === 0) firstFilter = filter;
-
-    const witnesses = `funnel_step_${stepIndex}_witnesses`;
-    funnelCtes.push(
-      witnessCte(
-        stepIndex,
-        filter,
-        identity,
-        dataset.uniqueObservationIds === true,
-      ),
-    );
+    const reuse = reuseFirstWitness && stepIndex === 2;
+    const witnesses = `funnel_step_${reuse ? 0 : stepIndex}_witnesses`;
+    if (!reuse) {
+      const filter = executeObservationFilterOnScopedDataset(
+        dataset,
+        parseFunnelStepFilter(step),
+        `funnel_step_${stepIndex}`,
+      );
+      funnelCtes.push(filter.ctes.trim());
+      filterBindings.push(...filter.bindings);
+      if (stepIndex === 0) firstFilter = filter;
+      funnelCtes.push(
+        witnessCte(
+          stepIndex,
+          filter,
+          identity,
+          dataset.uniqueObservationIds === true,
+        ),
+      );
+    }
     funnelCtes.push(
       stepIndex === 0
         ? reachedZeroCte(witnesses, identity)
@@ -483,7 +497,7 @@ function buildFunnelCteParts(
             identity,
             visitorWindow,
             (options.analysis
-              ? config.steps.length >= 4
+              ? config.steps.length >= 3
               : config.steps.length >= COMPACT_RESULT_MIN_STEPS) &&
               stepIndex < config.steps.length - 1,
             config.steps.length >= COMPACT_RESULT_MIN_STEPS,
