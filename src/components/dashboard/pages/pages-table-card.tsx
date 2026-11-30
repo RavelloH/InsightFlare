@@ -237,7 +237,7 @@ function formatChange(locale: Locale, value: number, suffix: string): string {
 function changeClass(value: number | null, lowerIsBetter = false): string {
   if (value === null) return "text-muted-foreground";
   const improvement = lowerIsBetter ? value <= 0 : value >= 0;
-  return improvement ? "text-emerald-600" : "text-rose-600";
+  return improvement ? "text-metric-positive" : "text-metric-negative";
 }
 function ChangeValue({
   locale,

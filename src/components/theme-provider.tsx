@@ -9,9 +9,16 @@ import {
   useState,
 } from "react";
 
+import { useAccountPreferences } from "@/components/time-zone-provider";
+import {
+  type DisplayPreferences,
+  normalizeDisplayPreferences,
+} from "@/lib/display-preferences";
+
 export type Theme = "light" | "dark" | "system";
 
-interface ThemeContextValue {
+interface ThemeContextValue extends DisplayPreferences {
+  resolvedContrast: "standard" | "high";
   theme: Theme;
   resolvedTheme: "light" | "dark";
   setTheme: (theme: Theme) => void;
@@ -42,16 +49,41 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   const [theme, setThemeState] = useState<Theme>("system");
   const [system, setSystem] = useState<"light" | "dark">("light");
   const [hydrated, setHydrated] = useState(false);
+  const {
+    preferences: { contrastPreference, colorVisionPreference },
+  } = useAccountPreferences();
+  const displayPreferences = useMemo(
+    () =>
+      normalizeDisplayPreferences({
+        contrastPreference,
+        colorVisionPreference,
+      }),
+    [contrastPreference, colorVisionPreference],
+  );
+  const [systemContrast, setSystemContrast] = useState(false);
+  const resolvedContrast =
+    displayPreferences.contrastPreference === "system"
+      ? systemContrast
+        ? "high"
+        : "standard"
+      : displayPreferences.contrastPreference;
   const resolvedTheme = theme === "system" ? system : theme;
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     const update = () => setSystem(media.matches ? "dark" : "light");
+    const contrast = window.matchMedia("(prefers-contrast: more)");
+    const updateContrast = () => setSystemContrast(contrast.matches);
     setThemeState(storedTheme());
     update();
+    updateContrast();
+    contrast.addEventListener("change", updateContrast);
     media.addEventListener("change", update);
     setHydrated(true);
-    return () => media.removeEventListener("change", update);
+    return () => {
+      media.removeEventListener("change", update);
+      contrast.removeEventListener("change", updateContrast);
+    };
   }, []);
 
   useIsomorphicLayoutEffect(() => {
@@ -60,14 +92,27 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
     document.documentElement.style.colorScheme = resolvedTheme;
   }, [hydrated, resolvedTheme]);
 
+  useIsomorphicLayoutEffect(() => {
+    document.documentElement.dataset.contrast =
+      displayPreferences.contrastPreference;
+    document.documentElement.dataset.colorVision =
+      displayPreferences.colorVisionPreference;
+  }, [displayPreferences]);
+
   const setTheme = useCallback((nextTheme: Theme) => {
     window.localStorage.setItem(STORAGE_KEY, nextTheme);
     setThemeState(nextTheme);
   }, []);
 
   const value = useMemo(
-    () => ({ theme, resolvedTheme, setTheme }),
-    [resolvedTheme, setTheme, theme],
+    () => ({
+      theme,
+      resolvedTheme,
+      setTheme,
+      ...displayPreferences,
+      resolvedContrast,
+    }),
+    [resolvedTheme, setTheme, theme, displayPreferences, resolvedContrast],
   );
 
   return (

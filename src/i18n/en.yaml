@@ -2176,6 +2176,17 @@ siteSettings:
     deleteFailed: Failed to delete site.
     invalidInput: Please provide a valid site name and domain.
 accountSettings:
+  displayPreferencesTitle: "Accessible Display"
+  displayPreferencesDescription: "Adjust contrast and chart colors. These preferences follow your account across devices."
+  colorVisionLabel: "Color vision"
+  colorVisionAccessible: "Color vision assistance"
+  colorVisionDescription: "Improves differentiation of red and green data and states."
+  contrastLabel: "Contrast"
+  displaySystem: "Follow system"
+  displayStandard: "Standard"
+  contrastHigh: "Enhanced"
+  displayPreferencesSaved: "Display preferences saved."
+  displayPreferencesSaveFailed: "Failed to save display preferences."
   title: Account Settings
   subtitle: Manage your personal details, login password, and dashboard time zone.
   profileTitle: Personal Details

@@ -67,8 +67,8 @@ function ChangeBadge({
       title={label}
       className={cn(
         "inline-flex items-center gap-0.5 font-mono text-xs leading-none tabular-nums",
-        tone === "positive" && "text-emerald-600",
-        tone === "negative" && "text-rose-600",
+        tone === "positive" && "text-metric-positive",
+        tone === "negative" && "text-metric-negative",
         tone === "neutral" && "text-muted-foreground",
       )}
     >

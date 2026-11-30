@@ -70,6 +70,39 @@ describe("account preferences", () => {
       expect(parseAccountPreferencesPatch(value)).toMatchObject({ ok: false });
   });
 
+  it("reads and validates optional accessible display preferences", () => {
+    expect(
+      readAccountPreferences({
+        timeZone: "Asia/Tokyo",
+        contrastPreference: "high",
+        colorVisionPreference: "accessible",
+      }),
+    ).toEqual({
+      timeZone: "Asia/Tokyo",
+      preferredLocale: "",
+      contrastPreference: "high",
+      colorVisionPreference: "accessible",
+    });
+    expect(
+      readAccountPreferences({
+        contrastPreference: "bad",
+        colorVisionPreference: null,
+      }),
+    ).toEqual({ timeZone: "", preferredLocale: "" });
+    expect(
+      parseAccountPreferencesPatch({ contrastPreference: "system" }),
+    ).toEqual({ ok: true, patch: { contrastPreference: "system" } });
+    expect(
+      parseAccountPreferencesPatch({ colorVisionPreference: "accessible" }),
+    ).toEqual({ ok: true, patch: { colorVisionPreference: "accessible" } });
+    expect(
+      parseAccountPreferencesPatch({ contrastPreference: "dark" }),
+    ).toMatchObject({ ok: false });
+    expect(
+      parseAccountPreferencesPatch({ colorVisionPreference: true }),
+    ).toMatchObject({ ok: false });
+  });
+
   it("migrates existing accounts and removes obsolete columns in the same migration", () => {
     const db = new DatabaseSync(":memory:");
     try {
@@ -103,7 +136,13 @@ describe("account preferences", () => {
           set: {
             preferences_json: jsonPatch(
               columns.preferences_json,
-              param(JSON.stringify({ future: { mode: "high" } })),
+              param(
+                JSON.stringify({
+                  future: { mode: "high" },
+                  contrastPreference: "high",
+                  colorVisionPreference: "accessible",
+                }),
+              ),
             ),
           },
           where: eq(columns.id, param("a")),
@@ -140,6 +179,8 @@ describe("account preferences", () => {
         timeZone: "Europe/London",
         preferredLocale: "ja",
         future: { mode: "high" },
+        contrastPreference: "high",
+        colorVisionPreference: "accessible",
       });
       const change = compileD1Mutation(
         update(schema.users, (columns) => ({
@@ -157,6 +198,8 @@ describe("account preferences", () => {
         timeZone: "Europe/London",
         preferredLocale: "en",
         future: { mode: "high" },
+        contrastPreference: "high",
+        colorVisionPreference: "accessible",
       });
       db.exec(
         "INSERT INTO users (id,username,email) VALUES ('c','ccc','c@example.test')",

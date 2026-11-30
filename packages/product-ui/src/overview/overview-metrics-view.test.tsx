@@ -62,8 +62,8 @@ describe("OverviewMetricsView", () => {
     );
     const bounce = changes.find((node) => node.textContent === "-3.2%");
     const views = changes.find((node) => node.textContent === "+12.4%");
-    expect(bounce?.className).toContain("text-emerald-600");
-    expect(views?.className).toContain("text-emerald-600");
+    expect(bounce?.className).toContain("text-metric-positive");
+    expect(views?.className).toContain("text-metric-positive");
   });
 
   it("hides values while loading", async () => {

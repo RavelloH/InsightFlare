@@ -1,7 +1,12 @@
 import { normalizeTimeZone } from "@/lib/analytics/time-zone";
+import {
+  type DisplayPreferences,
+  isColorVisionPreference,
+  isContrastPreference,
+} from "@/lib/display-preferences";
 import { isValidLocale, type Locale } from "@/lib/i18n/config";
 
-export interface AccountPreferences {
+export interface AccountPreferences extends Partial<DisplayPreferences> {
   timeZone: string;
   preferredLocale: "" | Locale;
 }
@@ -31,6 +36,12 @@ export function readAccountPreferences(
       ? record.preferredLocale
       : legacy.preferredLocale;
   return {
+    ...(isContrastPreference(record.contrastPreference)
+      ? { contrastPreference: record.contrastPreference }
+      : {}),
+    ...(isColorVisionPreference(record.colorVisionPreference)
+      ? { colorVisionPreference: record.colorVisionPreference }
+      : {}),
     timeZone: normalizeTimeZone(zone),
     preferredLocale: isValidLocale(locale) ? locale : "",
   };
@@ -58,6 +69,14 @@ export function parseAccountPreferencesPatch(
       if (locale !== "" && !isValidLocale(locale))
         return { ok: false, error: "Invalid preferred locale" };
       patch.preferredLocale = locale;
+    } else if (key === "contrastPreference") {
+      if (!isContrastPreference(raw))
+        return { ok: false, error: "Invalid contrast preference" };
+      patch.contrastPreference = raw;
+    } else if (key === "colorVisionPreference") {
+      if (!isColorVisionPreference(raw))
+        return { ok: false, error: "Invalid color vision preference" };
+      patch.colorVisionPreference = raw;
     } else {
       return { ok: false, error: "Unknown account preference" };
     }

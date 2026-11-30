@@ -99,18 +99,18 @@ export const SESSION_PERFORMANCE_THRESHOLDS: Record<
 };
 export const SESSION_PERFORMANCE_STATUS_STYLE = {
   great: {
-    labelClassName: "text-chart-4",
-    softClassName: "bg-chart-4/10 text-chart-4",
+    labelClassName: "text-success-text",
+    softClassName: "bg-success-surface text-success-text",
     icon: RiCheckboxCircleFill,
   },
   "needs-improvement": {
-    labelClassName: "text-[oklch(0.75_0.16_80)]",
-    softClassName: "bg-[oklch(0.75_0.16_80_/_0.12)] text-[oklch(0.75_0.16_80)]",
+    labelClassName: "text-warning-text",
+    softClassName: "bg-warning-surface text-warning-text",
     icon: RiErrorWarningFill,
   },
   poor: {
-    labelClassName: "text-destructive",
-    softClassName: "bg-destructive/10 text-destructive",
+    labelClassName: "text-danger-text",
+    softClassName: "bg-danger-surface text-danger-text",
     icon: RiCloseCircleFill,
   },
   none: {

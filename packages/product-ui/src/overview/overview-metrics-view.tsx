@@ -68,7 +68,7 @@ function metricCellBorderClasses(index: number): string {
 
 function changeRateClass(value: number, lowerIsBetter: boolean): string {
   const isImprovement = lowerIsBetter ? value <= 0 : value >= 0;
-  return isImprovement ? "text-emerald-600" : "text-rose-600";
+  return isImprovement ? "text-metric-positive" : "text-metric-negative";
 }
 
 const ChangeRateInline = memo(function ChangeRateInline({

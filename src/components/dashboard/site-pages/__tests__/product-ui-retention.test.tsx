@@ -305,7 +305,7 @@ describe("retention model helpers", () => {
     expect(retentionCellStyle(0.05, true).backgroundColor).toContain(
       "color-mix",
     );
-    expect(retentionCellStyle(1, true).color).toBe("oklch(0.985 0 0)");
+    expect(retentionCellStyle(1, true).color).toBe("var(--color-foreground)");
     expect(retentionCellStyle(0.02, true).color).toBe(
       "var(--color-foreground)",
     );

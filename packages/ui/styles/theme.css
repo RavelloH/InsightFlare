@@ -1,6 +1,66 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  --color-brand-base: var(--brand-base);
+  --color-brand-text: var(--brand-text);
+  --color-brand-solid: var(--brand-solid);
+  --color-brand-on-solid: var(--brand-on-solid);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-pressed: var(--brand-pressed);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-selected: var(--brand-selected);
+  --color-brand-border: var(--brand-border);
+  --color-success-text: var(--success-text);
+  --color-success-indicator: var(--success-indicator);
+  --color-success-surface: var(--success-surface);
+  --color-success-border: var(--success-border);
+  --color-success-solid: var(--success-solid);
+  --color-success-on-solid: var(--success-on-solid);
+  --color-warning-text: var(--warning-text);
+  --color-warning-indicator: var(--warning-indicator);
+  --color-warning-surface: var(--warning-surface);
+  --color-warning-border: var(--warning-border);
+  --color-warning-solid: var(--warning-solid);
+  --color-warning-on-solid: var(--warning-on-solid);
+  --color-danger-text: var(--danger-text);
+  --color-danger-indicator: var(--danger-indicator);
+  --color-danger-surface: var(--danger-surface);
+  --color-danger-border: var(--danger-border);
+  --color-danger-solid: var(--danger-solid);
+  --color-danger-on-solid: var(--danger-on-solid);
+  --color-neutral-indicator: var(--neutral-indicator);
+  --color-foreground-secondary: var(--foreground-secondary);
+  --color-foreground-disabled: var(--foreground-disabled);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+  --color-border-control: var(--border-control);
+  --color-interaction-hover: var(--interaction-hover);
+  --color-interaction-pressed: var(--interaction-pressed);
+  --color-interaction-selected: var(--interaction-selected);
+  --color-data-neutral-fill: var(--data-neutral-fill);
+  --color-data-gridline: var(--data-gridline);
+  --color-data-axis: var(--data-axis);
+  --color-data-track: var(--data-track);
+  --color-data-placeholder: var(--data-placeholder);
+  --color-event-start-text: var(--event-start-text);
+  --color-event-start-surface: var(--event-start-surface);
+  --color-event-view-text: var(--event-view-text);
+  --color-event-view-surface: var(--event-view-surface);
+  --color-event-leave-text: var(--event-leave-text);
+  --color-event-leave-surface: var(--event-leave-surface);
+  --color-event-custom-text: var(--event-custom-text);
+  --color-event-custom-surface: var(--event-custom-surface);
+  --color-syntax-keyword: var(--syntax-keyword);
+  --color-syntax-literal: var(--syntax-literal);
+  --color-syntax-comment: var(--syntax-comment);
+  --color-overlay-scrim: var(--overlay-scrim);
+  --color-overlay-scrim-light: var(--overlay-scrim-light);
+  --color-metric-positive: var(--metric-positive);
+  --color-metric-negative: var(--metric-negative);
+  --color-metric-neutral: var(--metric-neutral);
+  --color-data-comparison: var(--data-comparison);
+  --color-data-primary: var(--data-primary);
+  --color-data-other: var(--data-other);
   --font-mono:
     ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
     monospace;
@@ -60,7 +120,7 @@
   }
 
   ::selection {
-    background: color-mix(in oklch, var(--primary) 28%, transparent);
+    background: var(--brand-selected);
     color: var(--foreground);
   }
 }

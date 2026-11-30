@@ -55,17 +55,17 @@ const COLUMN_CLASSES: Record<
 
 const VALUE_TONE_CLASSES: Record<MetricSummaryTone, string> = {
   default: "text-foreground",
-  positive: "text-primary",
-  warning: "text-amber-500",
-  critical: "text-destructive",
+  positive: "text-success-text",
+  warning: "text-warning-text",
+  critical: "text-danger-text",
 };
 
 const CHANGE_TONE_CLASSES: Record<
   NonNullable<MetricSummaryChange["tone"]>,
   string
 > = {
-  positive: "text-emerald-600",
-  negative: "text-rose-600",
+  positive: "text-metric-positive",
+  negative: "text-metric-negative",
   neutral: "text-muted-foreground",
 };
 

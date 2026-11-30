@@ -46,7 +46,9 @@ export function AccountPreferencesProvider({
   const setAccountPreferences = useCallback((next: AccountPreferences) => {
     setPreferences((current) =>
       current.timeZone === next.timeZone &&
-      current.preferredLocale === next.preferredLocale
+      current.preferredLocale === next.preferredLocale &&
+      current.contrastPreference === next.contrastPreference &&
+      current.colorVisionPreference === next.colorVisionPreference
         ? current
         : next,
     );
@@ -138,15 +140,29 @@ export function useAccountPreferencesFromUser(user: {
 }) {
   const { setAccountPreferences } = useAccountPreferences();
   const userId = user.id;
-  const { timeZone, preferredLocale } = readAccountPreferences(
-    user.preferences,
-    user,
-  );
+  const {
+    timeZone,
+    preferredLocale,
+    contrastPreference,
+    colorVisionPreference,
+  } = readAccountPreferences(user.preferences, user);
   useClientLayoutEffect(() => {
     if (!userId) return;
-    setAccountPreferences({ timeZone, preferredLocale });
+    setAccountPreferences({
+      timeZone,
+      preferredLocale,
+      contrastPreference,
+      colorVisionPreference,
+    });
     return () => setAccountPreferences(readAccountPreferences(null));
-  }, [setAccountPreferences, timeZone, preferredLocale, userId]);
+  }, [
+    setAccountPreferences,
+    timeZone,
+    preferredLocale,
+    contrastPreference,
+    colorVisionPreference,
+    userId,
+  ]);
 }
 
 /** Compatibility for callers that supply only a reporting zone. */

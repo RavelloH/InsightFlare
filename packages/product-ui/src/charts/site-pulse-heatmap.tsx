@@ -139,7 +139,7 @@ function cellColor(level: number) {
   if (level === 0) return "var(--color-muted)";
   const strength = 22 + ((Math.abs(level) - 1) / (LEVELS - 1)) * 70;
   const color =
-    level > 0 ? "var(--color-chart-4)" : "var(--color-chart-secondary-3)";
+    level > 0 ? "var(--data-pulse-positive)" : "var(--data-pulse-negative)";
   return `color-mix(in srgb, ${color} ${Math.round(strength)}%, var(--color-muted))`;
 }
 
@@ -509,9 +509,9 @@ export const SitePulseHeatmap = memo(function SitePulseHeatmap({
               style={{
                 color:
                   pulseLevel(hoveredValue, hoveredUsual) > 0
-                    ? "var(--color-chart-4)"
+                    ? "var(--data-pulse-positive)"
                     : pulseLevel(hoveredValue, hoveredUsual) < 0
-                      ? "var(--color-chart-secondary-3)"
+                      ? "var(--data-pulse-negative)"
                       : undefined,
               }}
             >
