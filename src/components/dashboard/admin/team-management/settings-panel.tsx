@@ -151,7 +151,7 @@ export function TeamManagementSettingsPanel() {
               setTransferDialogOpen(open);
             }}
           >
-            <Card className="h-full border-amber-500/40">
+            <Card className="h-full border-warning-border">
               <CardHeader>
                 <CardTitle className="inline-flex items-center gap-2">
                   <RiArrowRightLine className="size-4" />
@@ -194,6 +194,7 @@ export function TeamManagementSettingsPanel() {
                 <div className="mt-auto flex pt-2">
                   <AlertDialogTrigger asChild>
                     <Button
+                      variant="warning"
                       type="button"
                       disabled={
                         transferring ||
@@ -240,6 +241,7 @@ export function TeamManagementSettingsPanel() {
                   <span>{messages.teamSelect.cancel}</span>
                 </AlertDialogCancel>
                 <AlertDialogAction
+                  variant="warning"
                   disabled={transferring}
                   onClick={(event) => {
                     event.preventDefault();

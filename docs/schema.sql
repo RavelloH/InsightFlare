@@ -213,6 +213,39 @@ CREATE INDEX idx_custom_events_site_pk_time
 CREATE INDEX idx_custom_events_site_pk_visit_time
   ON custom_events(site_pk, visit_id, occurred_at, event_pk);
 
+CREATE TABLE dashboards (
+  id TEXT PRIMARY KEY,
+  owner_user_id TEXT NOT NULL,
+  team_id TEXT,
+  visibility TEXT NOT NULL DEFAULT 'private'
+    CHECK (visibility IN ('private', 'team')),
+  name TEXT NOT NULL
+    CHECK (length(trim(name)) BETWEEN 1 AND 120),
+  description TEXT NOT NULL DEFAULT ''
+    CHECK (length(description) <= 2000),
+  icon TEXT NOT NULL DEFAULT ''
+    CHECK (length(icon) <= 64),
+  -- Cards with bindings plus defaults and layout. The application contract
+  -- for config_version validates it.
+  config_json TEXT NOT NULL
+    CHECK (length(config_json) <= 262144),
+  config_version INTEGER NOT NULL DEFAULT 1
+    CHECK (config_version >= 1),
+  -- Optimistic concurrency token incremented on every write.
+  revision INTEGER NOT NULL DEFAULT 1
+    CHECK (revision >= 1),
+  created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  CHECK (team_id IS NOT NULL OR visibility = 'private'),
+  FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE RESTRICT,
+  FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_dashboards_owner_team_updated
+  ON dashboards(owner_user_id, team_id, updated_at DESC, id DESC);
+CREATE INDEX idx_dashboards_team_visibility_updated
+  ON dashboards(team_id, visibility, updated_at DESC, id DESC);
+
 CREATE TABLE notification_messages (
   id TEXT PRIMARY KEY,
   team_id TEXT NOT NULL,
@@ -444,9 +477,8 @@ CREATE TABLE users (
   updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
   username TEXT,
   system_role TEXT NOT NULL DEFAULT 'user',
-  timezone TEXT NOT NULL DEFAULT '',
   notification_preferences_json TEXT NOT NULL DEFAULT '{}',
-  preferred_locale TEXT NOT NULL DEFAULT ''
+  preferences_json TEXT NOT NULL DEFAULT '{}'
 );
 
 CREATE INDEX idx_users_system_role ON users(system_role);
@@ -632,4 +664,6 @@ INSERT INTO d1_migrations (name) VALUES
   ('0042_internal_scheduled_tasks.sql'),
   ('0043_add_saved_filter_scope_preference.sql'),
   ('0044_migrate_legacy_bot_analytics_config.sql'),
-  ('0045_team_owner_lookup_index.sql');
+  ('0045_team_owner_lookup_index.sql'),
+  ('0046_create_dashboards.sql'),
+  ('0047_user_account_preferences.sql');

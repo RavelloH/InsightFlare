@@ -172,14 +172,7 @@ export const PageDetailClientPage = memo(function PageDetailClientPage({
         window,
         detailFilters,
       ),
-    [
-      detailFilters,
-      liveSearchParamsKey,
-      window.from,
-      window.interval,
-      window.timeZone,
-      window.to,
-    ],
+    [detailFilters, liveSearchParamsKey, window],
   );
   const comparisonLabel = comparisonLabelForPageDetail(
     messages,

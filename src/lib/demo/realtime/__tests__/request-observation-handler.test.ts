@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { generateData } = vi.hoisted(() => ({
+const { generateData, aggregateData } = vi.hoisted(() => ({
   generateData: vi.fn(),
+  aggregateData: vi.fn(),
 }));
 
 vi.mock("@/lib/demo/realtime/request-observation", () => ({
-  generateDemoRequestObservationData: generateData,
+  generateDemoRequestObservationEvents: generateData,
+  aggregateDemoRequestObservationData: aggregateData,
 }));
 
 import { demoRequestObservationResponse } from "@/lib/demo/realtime/request-observation-handler";
@@ -120,7 +122,10 @@ const demoData = {
 };
 
 beforeEach(() => {
+  generateData.mockClear();
+  aggregateData.mockClear();
   generateData.mockReturnValue(demoData);
+  aggregateData.mockReturnValue(demoData);
 });
 
 describe("demo request observation response handler", () => {
@@ -129,7 +134,11 @@ describe("demo request observation response handler", () => {
       from: "bad",
       to: "0",
     }) as Record<string, any>;
-    expect(generateData).toHaveBeenLastCalledWith(60, undefined);
+    expect(generateData).toHaveBeenLastCalledWith(60, undefined, {
+      includeMetadataJson: false,
+    });
+    expect(aggregateData).toHaveBeenCalledTimes(1);
+    expect(aggregateData).toHaveBeenCalledWith(demoData);
     expect(invalidWindow.events[0]).not.toHaveProperty("sampleWeight");
     expect(invalidWindow.blocked.events).toHaveLength(6);
     expect(invalidWindow.included.events).toHaveLength(1);
@@ -138,16 +147,27 @@ describe("demo request observation response handler", () => {
     ).toEqual(["normal"]);
 
     demoRequestObservationResponse({ from: 0, to: 61 * 60_000 });
-    expect(generateData).toHaveBeenLastCalledWith(1440, 61 * 60_000);
+    expect(generateData).toHaveBeenLastCalledWith(1440, 61 * 60_000, {
+      includeMetadataJson: false,
+    });
     demoRequestObservationResponse({ from: 0, to: 7 * 24 * 60 * 60_000 });
-    expect(generateData).toHaveBeenLastCalledWith(10080, 7 * 24 * 60 * 60_000);
+    expect(generateData).toHaveBeenLastCalledWith(10080, 7 * 24 * 60 * 60_000, {
+      includeMetadataJson: false,
+    });
     demoRequestObservationResponse({ from: 0, to: 31 * 24 * 60 * 60_000 });
-    expect(generateData).toHaveBeenLastCalledWith(43200, 31 * 24 * 60 * 60_000);
+    expect(generateData).toHaveBeenLastCalledWith(
+      43200,
+      31 * 24 * 60 * 60_000,
+      { includeMetadataJson: false },
+    );
 
     const missing = demoRequestObservationResponse({
       detail: "1",
       traceId: "missing",
     }) as Record<string, any>;
+    expect(generateData).toHaveBeenLastCalledWith(60, undefined, {
+      metadataMatch: { traceId: "missing", rayId: "" },
+    });
     expect(missing.detail).toBeNull();
     const detail = demoRequestObservationResponse({
       detail: "1",
@@ -160,11 +180,24 @@ describe("demo request observation response handler", () => {
       rayId: "ray-included",
     }) as Record<string, any>;
     expect(detailByRay.detail.disposition).toBe("included");
+    expect(generateData).toHaveBeenLastCalledWith(60, undefined, {
+      metadataMatch: { traceId: "", rayId: "ray-included" },
+    });
+    const conflicting = demoRequestObservationResponse({
+      detail: "1",
+      traceId: "trace-included",
+      rayId: "ray-1",
+    }) as Record<string, any>;
+    expect(conflicting.detail.traceId).toBe("trace-1");
 
     const blocked = demoRequestObservationResponse({
       source: "abnormal",
       limit: "0",
     }) as Record<string, any>;
+    expect(generateData).toHaveBeenLastCalledWith(60, undefined, {
+      includeMetadataJson: false,
+      source: "blocked",
+    });
     expect(blocked.source).toBe("blocked");
     expect(blocked.data.pagination.limit).toBe(1);
     expect(blocked.data.items[0]).toHaveProperty("reasons");
@@ -173,10 +206,15 @@ describe("demo request observation response handler", () => {
       source: "normal",
       limit: "999",
     }) as Record<string, any>;
+    expect(generateData).toHaveBeenLastCalledWith(60, undefined, {
+      includeMetadataJson: false,
+      source: "included",
+    });
     expect(included.source).toBe("included");
     expect(included.data.pagination.limit).toBe(100);
     expect(included.data.items[0]).toHaveProperty("hostname");
     expect(included.data.items[0]).not.toHaveProperty("ip");
+    expect(aggregateData).toHaveBeenCalledTimes(4);
   });
 
   it("groups supported dimensions with source aliases, weighted counts, and unknown fallbacks", () => {
@@ -207,6 +245,10 @@ describe("demo request observation response handler", () => {
         dimensionGroup,
         dimensionTab,
       }) as Record<string, any>;
+      expect(generateData).toHaveBeenLastCalledWith(60, undefined, {
+        includeMetadataJson: false,
+        source: "blocked",
+      });
       expect(result.dimension).toMatchObject({
         group: dimensionGroup,
         tab: dimensionTab,
@@ -234,5 +276,6 @@ describe("demo request observation response handler", () => {
       dimensionSource: "unexpected",
     }) as Record<string, any>;
     expect(unknownSource.dimension.source).toBe("blocked");
+    expect(aggregateData).not.toHaveBeenCalled();
   });
 });

@@ -12,6 +12,7 @@ export function demoEventRecordFromFact(event: DemoCustomEventFact) {
     visitId: visit.visitId,
     sessionId: visit.sessionId,
     visitorId: visit.visitorId,
+    ...(visit.userId?.trim() ? { userId: visit.userId } : {}),
     pathname: visit.pathname,
     title: visit.title,
     hostname: visit.hostname,

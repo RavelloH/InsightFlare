@@ -1,5 +1,8 @@
 import { demoPage } from "@/lib/demo/realtime/pagination";
-import { generateDemoRequestObservationData } from "@/lib/demo/realtime/request-observation";
+import {
+  aggregateDemoRequestObservationData,
+  generateDemoRequestObservationEvents,
+} from "@/lib/demo/realtime/request-observation";
 
 export function demoRequestObservationResponse(
   params: Record<string, string | number>,
@@ -18,9 +21,35 @@ export function demoRequestObservationResponse(
         : requestedMinutes <= 10080
           ? 10080
           : 43200;
-  const data = generateDemoRequestObservationData(
+  const detailRequested = params.detail === "1";
+  const traceId = String(params.traceId || "");
+  const rayId = String(params.rayId || "");
+  const rawPage = String(params.source || "");
+  const source =
+    rawPage === "abnormal"
+      ? "blocked"
+      : rawPage === "normal"
+        ? "included"
+        : rawPage;
+  const rawDimensionSource = String(params.dimensionSource || "blocked");
+  const dimensionSource =
+    rawDimensionSource === "normal" || rawDimensionSource === "included"
+      ? "included"
+      : "blocked";
+  const eventSource =
+    source === "blocked" || source === "included"
+      ? source
+      : params.dimensionTab
+        ? dimensionSource
+        : undefined;
+  const data = generateDemoRequestObservationEvents(
     minutes,
     Number.isFinite(to) && to > 0 ? to : undefined,
+    detailRequested
+      ? { metadataMatch: { traceId, rayId } }
+      : eventSource
+        ? { includeMetadataJson: false, source: eventSource }
+        : { includeMetadataJson: false },
   );
   const serializeDetailEvent = (event: Record<string, unknown>) => {
     const { sampleWeight: _sampleWeight, ...serialized } = event;
@@ -72,12 +101,10 @@ export function demoRequestObservationResponse(
     Record<string, unknown>
   >;
 
-  if (params.detail === "1") {
-    const traceId = String(params.traceId || "");
-    const rayId = String(params.rayId || "");
-    const detail = [...blockedEvents, ...includedEvents].find(
-      (event) => event.traceId === traceId || event.rayId === rayId,
-    );
+  if (detailRequested) {
+    const matches = (event: Record<string, unknown>) =>
+      event.traceId === traceId || event.rayId === rayId;
+    const detail = blockedEvents.find(matches) ?? includedEvents.find(matches);
     return {
       ok: true,
       configured: data.configured,
@@ -87,13 +114,6 @@ export function demoRequestObservationResponse(
     };
   }
 
-  const rawPage = String(params.source || "");
-  const source =
-    rawPage === "abnormal"
-      ? "blocked"
-      : rawPage === "normal"
-        ? "included"
-        : rawPage;
   const events = source === "included" ? includedEvents : blockedEvents;
   if (source === "blocked" || source === "included") {
     const page = demoPage(
@@ -126,15 +146,6 @@ export function demoRequestObservationResponse(
   if (params.dimensionTab) {
     const group = String(params.dimensionGroup || "");
     const tab = String(params.dimensionTab);
-    const rawDimensionSource = String(params.dimensionSource || "blocked");
-    const dimensionSource =
-      rawDimensionSource === "abnormal"
-        ? "blocked"
-        : rawDimensionSource === "normal"
-          ? "included"
-          : rawDimensionSource === "included"
-            ? "included"
-            : "blocked";
     const dimensionEvents =
       dimensionSource === "included" ? includedEvents : blockedEvents;
     const counts = new Map<
@@ -219,8 +230,9 @@ export function demoRequestObservationResponse(
     serializeListEvent(event, "included"),
   );
 
+  const overviewData = aggregateDemoRequestObservationData(data);
   return {
-    ...data,
+    ...overviewData,
     events: serializedBlockedEvents,
     normalEvents: serializedIncludedEvents.filter(
       (event) => event.category === "normal",
@@ -228,12 +240,12 @@ export function demoRequestObservationResponse(
     blockedEvents: serializedBlockedEvents,
     includedEvents: serializedIncludedEvents,
     blocked: {
-      ...data.blocked,
+      ...overviewData.blocked,
       events: serializedBlockedEvents,
       pagination: blockedPage.pagination,
     },
     included: {
-      ...data.included,
+      ...overviewData.included,
       events: serializedIncludedEvents,
       pagination: includedPage.pagination,
     },

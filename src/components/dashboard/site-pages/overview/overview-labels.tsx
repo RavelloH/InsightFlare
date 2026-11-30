@@ -10,6 +10,7 @@ import {
   UNKNOWN_ICON_KEY,
 } from "@insightflare/product-ui/icons";
 import { DomainOrUrlIcon } from "@insightflare/product-ui/site-icon";
+export { DomainOrUrlIcon } from "@insightflare/product-ui/site-icon";
 
 import { intlLocale } from "@/lib/dashboard/format";
 import type { Locale } from "@/lib/i18n/config";
@@ -27,7 +28,7 @@ export function resolveBrowserLogoIconName(value: string): string | null {
 export function resolveOsLogoIconName(value: string): string | null {
   return value.trim() ? OS_ICON_PREFIX + resolveOsIconKey(value) : null;
 }
-function resolveTechnologyIconSource(iconName: string) {
+export function resolveTechnologyIconSource(iconName: string) {
   if (iconName.startsWith(BROWSER_ICON_PREFIX)) {
     const key = iconName.slice(BROWSER_ICON_PREFIX.length);
     return {

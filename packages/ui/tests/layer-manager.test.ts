@@ -50,6 +50,25 @@ describe("LayerManager", () => {
     expect(c?.frameElement.style.zIndex).toBe("0");
   });
 
+  it("shares a stable frame snapshot until the manager changes", () => {
+    const { manager } = createManager();
+    const empty = manager.getFrameSnapshot();
+    expect(manager.getFrameSnapshot()).toBe(empty);
+    manager.registerFrame({ id: "a", kind: "drawer", parentFrameId: null });
+    const opening = manager.getFrameSnapshot();
+    expect(opening).not.toBe(empty);
+    expect(manager.getFrameSnapshot()).toBe(opening);
+    expect(opening[0]?.state).toBe("opening");
+    manager.updateFrameState("a", "closing");
+    const closing = manager.getFrameSnapshot();
+    expect(closing).not.toBe(opening);
+    expect(closing[0]?.state).toBe("closing");
+    expect(opening[0]?.state).toBe("opening");
+    expect(manager.getFrameSnapshot()).toBe(closing);
+    manager.unregisterFrame("a");
+    expect(manager.getFrameSnapshot()).toEqual([]);
+  });
+
   it("keeps a closing frame until it is explicitly unregistered", () => {
     const { manager, overlayRoot } = createManager();
     manager.registerFrame({ id: "a", kind: "drawer", parentFrameId: null });

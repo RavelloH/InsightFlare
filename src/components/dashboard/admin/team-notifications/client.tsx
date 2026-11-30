@@ -178,9 +178,18 @@ export function TeamNotificationsClient({
     initialDataUpdatedAt: initialData?.fetchedAt,
     enabled: typeof window !== "undefined",
   });
-  const rules = rulesQuery.data?.rules ?? [];
-  const sites = rulesQuery.data?.sites ?? [];
-  const members = rulesQuery.data?.members ?? [];
+  const rules = useMemo(
+    () => rulesQuery.data?.rules ?? [],
+    [rulesQuery.data?.rules],
+  );
+  const sites = useMemo(
+    () => rulesQuery.data?.sites ?? [],
+    [rulesQuery.data?.sites],
+  );
+  const members = useMemo(
+    () => rulesQuery.data?.members ?? [],
+    [rulesQuery.data?.members],
+  );
   const emailConfigured = rulesQuery.data?.emailConfigured ?? false;
   const loading = rulesQuery.isPending;
 
@@ -613,14 +622,14 @@ export function TeamNotificationsClient({
           <ResponsiveDialogBody>
             <div className="space-y-3 text-sm text-muted-foreground">
               <div className="flex items-center gap-2 text-foreground">
-                <RiCheckboxCircleLine className="size-4 text-emerald-600" />
+                <RiCheckboxCircleLine className="size-4 text-success-text" />
                 {copy.inAppTestHint}
               </div>
               <div
                 className={`flex items-center gap-2${emailConfigured ? " text-foreground" : ""}`}
               >
                 <RiMailSendLine
-                  className={`size-4${emailConfigured ? " text-emerald-600" : ""}`}
+                  className={`size-4${emailConfigured ? " text-success-text" : ""}`}
                 />
                 {emailConfigured
                   ? copy.emailTestConfiguredHint

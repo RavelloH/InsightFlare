@@ -374,9 +374,11 @@ export function ScheduledTasksClient({
             detail: t.successRateDescription,
             detailLoadingIndicator: "none",
             tone:
-              (data?.health.successRate24h ?? 1) >= 0.95
-                ? "positive"
-                : "warning",
+              data?.health.successRate24h == null
+                ? "default"
+                : data.health.successRate24h >= 0.95
+                  ? "positive"
+                  : "warning",
           },
           {
             id: "problem-runs-24h",
@@ -388,7 +390,13 @@ export function ScheduledTasksClient({
             detail: data
               ? `${t.failed}: ${numberFormat(locale, data.health.failedRuns24h)} / ${t.partial}: ${numberFormat(locale, data.health.partialRuns24h)}`
               : "",
-            tone: failedOrPartial > 0 ? "critical" : "positive",
+            tone: !data
+              ? "default"
+              : data.health.failedRuns24h > 0
+                ? "critical"
+                : data.health.partialRuns24h > 0
+                  ? "warning"
+                  : "positive",
           },
           {
             id: "last-run",

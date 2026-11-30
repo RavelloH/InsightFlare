@@ -51,6 +51,14 @@ function createD1Env(resultSets: D1Row[][], firstRows: Array<D1Row | null>) {
     bind: vi.fn((...bindings: Binding[]) => ({
       all: vi.fn(async () => {
         calls.push({ kind: "all", sql, bindings });
+        if (
+          sql.includes('FROM "teams"') &&
+          /LIMIT \?/i.test(sql) &&
+          pendingFirst.length > 0
+        ) {
+          const row = pendingFirst.shift();
+          return { results: row ? [row] : [] };
+        }
         return { results: pendingAll.shift() ?? [] };
       }),
       first: vi.fn(async () => {
@@ -189,7 +197,7 @@ describe("edge team query low branch coverage", () => {
       data: { sites: [], trend: [] },
     });
     expect(calls[0]).toMatchObject({
-      kind: "first",
+      kind: "all",
       bindings: ["user-1", "team-1", 1],
     });
     expect(calls[0].sql).toContain('FROM "team_members"');
@@ -212,7 +220,7 @@ describe("edge team query low branch coverage", () => {
     });
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
-      kind: "first",
+      kind: "all",
       bindings: ["missing-team", 1],
     });
   });

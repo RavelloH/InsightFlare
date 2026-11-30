@@ -311,6 +311,7 @@ export interface EventSummaryRow {
   visitors: number;
 }
 export interface EventRecordRow {
+  userId?: string;
   eventId: string;
   eventName: string;
   occurredAt: number;

@@ -1,3 +1,5 @@
+import { DatabaseSync } from "node:sqlite";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -308,11 +310,11 @@ describe("edge query core parsers", () => {
 });
 describe("edge public site lookup", () => {
   function envWithPublicSite(row: Record<string, unknown> | null) {
-    const first = vi.fn().mockResolvedValue(row);
-    const bind = vi.fn(() => ({ first }));
+    const all = vi.fn().mockResolvedValue({ results: row ? [row] : [] });
+    const bind = vi.fn(() => ({ all }));
     const prepare = vi.fn((_sql: string) => ({ bind }));
     const env = { DB: { prepare } } as unknown as Env;
-    return { env, prepare, bind, first };
+    return { env, prepare, bind, all };
   }
 
   it("requires enabled public sharing for slug lookup", async () => {
@@ -336,7 +338,7 @@ describe("edge public site lookup", () => {
   });
 
   it("returns 404 for disabled, deleted, old, empty, or malformed slugs", async () => {
-    const { env, first } = envWithPublicSite(null);
+    const { env, all } = envWithPublicSite(null);
 
     for (const path of [
       "/api/public/disabled/site",
@@ -350,7 +352,7 @@ describe("edge public site lookup", () => {
       expect(response).toBeInstanceOf(Response);
       expect((response as Response).status, path).toBe(404);
     }
-    expect(first).toHaveBeenCalledTimes(3);
+    expect(all).toHaveBeenCalledTimes(3);
 
     const empty = await fetchPublicSite(
       env,
@@ -447,6 +449,72 @@ describe("edge query core time helpers", () => {
         `AND started_at < ${Date.UTC(2026, 0, 2, 3)} THEN 1 ELSE NULL END`,
       bindings: [],
     });
+  });
+
+  it("compacts only contiguous equal-width calendar buckets and preserves exact SQL boundaries", () => {
+    const from = Date.UTC(2026, 2, 1, 1, 30);
+    const to = from + 30 * 86400000;
+    const queryWindow: QueryWindow = {
+      startMs: from,
+      endExclusiveMs: to,
+      nowMs: to,
+      timeZone: "UTC",
+    };
+    const buckets = buildTimeBuckets(queryWindow, "hour");
+    const old = timeBucketCase(buckets, "ts");
+    const compact = timeBucketCase(buckets, "ts", { compactUniform: true });
+    expect(compact.sql.length).toBeLessThan(200);
+    expect(compact.bindings).toEqual([]);
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec("CREATE TABLE observations(ts INTEGER)");
+      const insert = db.prepare("INSERT INTO observations VALUES (?)");
+      insert.run(null);
+      for (const bucket of buckets) {
+        for (const value of [
+          bucket.startMs - 1,
+          bucket.startMs - 0.25,
+          bucket.startMs,
+          bucket.startMs + 0.25,
+          bucket.endExclusiveMs - 1,
+          bucket.endExclusiveMs - 0.25,
+          bucket.endExclusiveMs,
+        ]) {
+          insert.run(value);
+        }
+      }
+      expect(
+        db.prepare(`SELECT ts, ${old.sql} AS bucket FROM observations`).all(),
+      ).toEqual(
+        db
+          .prepare(`SELECT ts, ${compact.sql} AS bucket FROM observations`)
+          .all(),
+      );
+    } finally {
+      db.close();
+    }
+    for (const irregular of [
+      buckets.slice(0, 15),
+      buckets.filter((_, i) => i !== 10),
+      buckets.map((b, i) => (i === 1 ? { ...b, index: 2 } : b)),
+      buckets.map((b, i) =>
+        i === 1 ? { ...b, endExclusiveMs: b.endExclusiveMs - 1 } : b,
+      ),
+      buckets.map((b) => ({
+        ...b,
+        startMs: b.startMs - from - 7200000,
+        endExclusiveMs: b.endExclusiveMs - from - 7200000,
+      })),
+      buildTimeBuckets({ ...queryWindow, timeZone: "America/New_York" }, "day"),
+      buildTimeBuckets(
+        { ...queryWindow, endExclusiveMs: from + 730 * 86400000 },
+        "month",
+      ),
+    ]) {
+      expect(timeBucketCase(irregular, "ts", { compactUniform: true })).toEqual(
+        timeBucketCase(irregular, "ts"),
+      );
+    }
   });
 
   it("keeps calendar-day boundaries across daylight saving changes", () => {

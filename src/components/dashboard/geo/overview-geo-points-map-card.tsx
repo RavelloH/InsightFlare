@@ -129,6 +129,7 @@ export const OverviewGeoPointsMapCard = memo(function OverviewGeoPointsMapCard({
           onCountrySelect={onCountrySelect}
           heightClassName="h-[460px]"
           bordered={false}
+          deferUntilVisible
         />
       </div>
     </Card>

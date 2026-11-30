@@ -21,7 +21,7 @@ export function ChangeText({ value }: { value: number | null }) {
     <span
       className={cn(
         "inline-flex items-center gap-0.5 font-mono tabular-nums",
-        value > 0 ? "text-emerald-600" : "text-rose-600",
+        value > 0 ? "text-metric-positive" : "text-metric-negative",
       )}
     >
       <Icon className="size-3.5" />
@@ -64,7 +64,7 @@ export function greeting(
 
 const severityDot: Record<string, string> = {
   critical: "bg-destructive",
-  warning: "bg-amber-500",
+  warning: "bg-warning-indicator",
 };
 
 export function AttentionRow({

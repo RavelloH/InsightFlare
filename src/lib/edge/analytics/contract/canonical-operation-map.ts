@@ -89,6 +89,7 @@ export interface DimensionOverviewTabQuery extends BaseQuery {
   readonly sort?: string;
   readonly direction?: "asc" | "desc";
   readonly search?: string;
+  readonly includeTotalViews?: boolean;
   readonly comparison?: OverviewTableComparisonQuery;
   readonly current?: ComparisonDatasetQuery;
   readonly reference?: ComparisonDatasetQuery;
@@ -98,6 +99,7 @@ export interface OverviewTabResult {
   readonly data: {
     readonly items: readonly OverviewTabItem[];
     readonly pagination: PaginationMeta;
+    readonly totalViews?: number;
   };
 }
 
@@ -142,6 +144,7 @@ export interface ChannelOverviewTabQuery extends BaseQuery {
   readonly direction?: "asc" | "desc";
   readonly search?: string;
   readonly sort?: string;
+  readonly includeTotalViews?: boolean;
   readonly comparison?: OverviewTableComparisonQuery;
   readonly current?: ComparisonDatasetQuery;
   readonly reference?: ComparisonDatasetQuery;

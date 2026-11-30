@@ -21,6 +21,7 @@ import { Spinner } from "@insightflare/ui/spinner";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
 import { cn } from "../utils/cn";
+import { displayCategoryColor } from "./chart-colors";
 import { intlLocale, numberFormat } from "./chart-format";
 import { formatI18nTemplate } from "./chart-format";
 import {
@@ -318,7 +319,12 @@ function buildSiteColorPairs(
     Math.max(count, 2),
   );
   return Array.from({ length: count }, (_, index) => {
-    const views = gradient[index] ?? gradient[gradient.length - 1] ?? "#2dd4bf";
+    const views = displayCategoryColor(
+      gradient[index] ??
+        gradient[gradient.length - 1] ??
+        "var(--color-chart-3)",
+      index,
+    );
     return {
       views,
       visitors: views,
@@ -742,8 +748,8 @@ export const SiteTrafficStackChart = memo(function SiteTrafficStackChart({
     }
   }
 
+  const cachedOrder = cachedSiteOrderRef.current;
   const orderedSites = useMemo(() => {
-    const cachedOrder = cachedSiteOrderRef.current;
     if (!cachedOrder || sites.length < 2) {
       return sites;
     }
@@ -764,7 +770,7 @@ export const SiteTrafficStackChart = memo(function SiteTrafficStackChart({
     }
 
     return nextSites;
-  }, [sites, hasTrafficData]);
+  }, [sites, cachedOrder]);
 
   const { series, config } = useMemo(() => {
     // Mirrors NeutralPress DimensionStats: start from a base color, invert to complementary,
@@ -773,8 +779,8 @@ export const SiteTrafficStackChart = memo(function SiteTrafficStackChart({
     const nextSeries: SiteTrafficSeriesItem[] = orderedSites.map(
       (site, index) => {
         const colors = pairs[index] ?? {
-          views: "#2dd4bf",
-          visitors: "#2dd4bf",
+          views: "var(--color-chart-3)",
+          visitors: "var(--color-chart-3)",
         };
         const key =
           "site_" +

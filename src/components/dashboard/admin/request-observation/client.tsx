@@ -417,7 +417,7 @@ export function RequestObservationClient({
         AsyncDimensionBreakdownTab<DetectionDimensionTab>,
         ...AsyncDimensionBreakdownTab<DetectionDimensionTab>[],
       ],
-    [copy],
+    [copy, ui.blockedRequests],
   );
   const targetTabs = useMemo(
     () =>
@@ -547,7 +547,7 @@ export function RequestObservationClient({
         AsyncDimensionBreakdownTab<ClientDimensionTab>,
         ...AsyncDimensionBreakdownTab<ClientDimensionTab>[],
       ],
-    [copy],
+    [copy, ui.blockedRequests],
   );
 
   const loadBlockedDimensionRows = useMemo(
@@ -580,7 +580,7 @@ export function RequestObservationClient({
                   }
                 : undefined,
         ),
-    [copy.emptyValue, locale, timeWindow],
+    [copy, locale, timeWindow],
   );
   const loadIncludedDimensionRows = useMemo(
     () =>

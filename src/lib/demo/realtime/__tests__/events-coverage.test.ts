@@ -252,6 +252,7 @@ describe("mock/events coverage", () => {
         startedAt: 3_000,
         sessionId: "s3",
         visitorId: "u3",
+        userId: "account-42",
       }),
     ];
     const dataset = makeDataset(visits);
@@ -277,6 +278,10 @@ describe("mock/events coverage", () => {
       "second:signup",
     ]);
 
+    expect(result.data.items[0]).toMatchObject({
+      userId: "account-42",
+      visitorId: "u3",
+    });
     const nextPage = generateDemoEventsRecords("site", {
       from: 0,
       to: 10_000,

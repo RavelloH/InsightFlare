@@ -1077,7 +1077,7 @@ filterBuilder:
       description: "Select visitors matching: Visitors with multiple recorded countries."
   savedFiltersPersonal: Personal filters
   savedFiltersTeam: Team filters
-  savedFiltersAuthor: "Author: {name}"
+  savedFiltersAuthor: "Owner: {name}"
   savedFiltersPrivate: Personal
   savedFiltersTeamShared: Shared with team
   saveThisFilter: Save this filter
@@ -1096,12 +1096,14 @@ filterBuilder:
   savedFilterVisibility: Visibility
   savedFilterVisibilityPrivate: Only me
   savedFilterVisibilityTeam: Share with team
+  savedFilterVisibilityTeamHint: The name, description and conditions will be visible to team members, and later changes are shared with them too.
   savedFilterCreateDescription: Save the current filter expression to apply it again later.
   savedFilterManageDescription: Update this filter's details or start editing its conditions.
   editSavedFilter: Edit this filter
   deleteSavedFilter: Delete this filter
   deleteSavedFilterTitle: Delete this filter?
   deleteSavedFilterDescription: This cannot be undone, and team members will no longer be able to use it.
+  deleteSharedSavedFilterDescription: This filter was shared with the team by "{name}". This cannot be undone, and team members will no longer be able to use it.
   savedFilterCancel: Cancel
   savedFilterSave: Save
   savedFilterSaving: Saving...
@@ -2174,6 +2176,17 @@ siteSettings:
     deleteFailed: Failed to delete site.
     invalidInput: Please provide a valid site name and domain.
 accountSettings:
+  displayPreferencesTitle: "Accessible Display"
+  displayPreferencesDescription: "Adjust contrast and chart colors. These preferences follow your account across devices."
+  colorVisionLabel: "Color vision"
+  colorVisionAccessible: "Color vision assistance"
+  colorVisionDescription: "Improves differentiation of red and green data and states."
+  contrastLabel: "Contrast"
+  displaySystem: "Follow system"
+  displayStandard: "Standard"
+  contrastHigh: "Enhanced"
+  displayPreferencesSaved: "Display preferences saved."
+  displayPreferencesSaveFailed: "Failed to save display preferences."
   title: Account Settings
   subtitle: Manage your personal details, login password, and dashboard time zone.
   profileTitle: Personal Details
@@ -2891,6 +2904,7 @@ teamManagement:
     remove: Remove member
     removeMemberAction: Remove member "{target}"
     removeMemberConfirm: Remove "{target}" from this team? They will lose access immediately.
+    removeMemberImpact: "{deleted} private filters or dashboards in this team will be deleted and {transferred} shared items will be transferred to the team owner."
     noMembers: No members found for this team.
     invitesTitle: Create invite link
     invitesSubtitle: Users join this team only after accepting an invite.
@@ -3082,7 +3096,7 @@ adminUsers:
   creating: Creating...
   delete: Delete
   deleting: Deleting...
-  deleteConfirm: Delete this user account?
+  deleteConfirm: Delete this user account? Their private filters and dashboards will be deleted and shared items transferred to each team owner.
   deleteSuccess: User deleted.
   deleteFailed: Failed to delete user.
   generateResetLink: Generate password reset link
@@ -3685,6 +3699,286 @@ workspace:
   apiReference: API reference
   github: GitHub
   feedback: Send feedback
+customDashboards:
+  showMore: "Show {count} more"
+  showLess: Show less
+  shared: Shared with team
+  owner: "Owner: {name}"
+  loadFailed: Couldn't load this dashboard. Please try again later.
+  notFound: This dashboard doesn't exist, or you no longer have access.
+  empty: This dashboard has no cards yet.
+  emptyList: No dashboards yet
+  comparedToPrevious: vs previous period
+  card:
+    filterUnsupported: "Team sources don't support filters"
+    error: Data is temporarily unavailable
+    unavailable: Source unavailable or access denied
+    unsupported: This data isn't supported yet
+    noData: No data
+    expand: Expand
+    activeHours: Active hours
+    currentPeriod: This period
+  definitions:
+    traffic.visitors: Visitors
+    traffic.views: Views
+    traffic.sessions: Sessions
+    traffic.bounces: Bounces
+    traffic.bounce-rate: Bounce rate
+    traffic.avg-duration: Avg. visit duration
+    traffic.views-per-session: Views per session
+    event.count: "Events"
+    event.types: "Event types"
+    event.sessions: "Sessions with events"
+    event.visitors: "Visitors with events"
+    event.avg-per-session: "Events per session"
+    goal.conversion-rate: "Goal conversion rate"
+    goal.converted: "Goal conversions"
+    goal.total: "Goal base"
+    funnel.steps: "Funnel steps"
+    performance.lcp: "LCP"
+    performance.fcp: "FCP"
+    performance.ttfb: "TTFB"
+    performance.inp: "INP"
+    performance.cls: "CLS"
+    realtime.active-visitors: "Active visitors now"
+    retention.cohorts: "Retention"
+    calculated: "Calculated metric"
+  other: "Other"
+  returnedCategoryShare: "Share of returned category counts; categories may overlap"
+  fullCategoryOther: "Other / unclassified"
+  dimensions:
+    site: "Site"
+    page.path: "Page path"
+    page.title: "Page title"
+    page.hostname: "Hostname"
+    page.entry: "Entry page"
+    page.exit: "Exit page"
+    source.domain: "Referrer domain"
+    source.link: "Referrer link"
+    source.channel: "Channel"
+    client.browser: "Browser"
+    client.osVersion: "OS version"
+    client.deviceType: "Device type"
+    client.language: "Language"
+    client.screenSize: "Screen size"
+    geo.country: "Country/region"
+    geo.region: "Region"
+    geo.city: "City"
+    geo.continent: "Continent"
+    geo.timezone: "Time zone"
+    geo.organization: "Organization"
+    event.name: "Event name"
+  visualizations:
+    metric: "Metric"
+    metric-list: "Metric group"
+    time-series: "Trend"
+    category-bar: "Category bars"
+    ranking: "Ranking"
+    donut: "Donut"
+    ratio-bar: "Ratio bar"
+    table: "Table"
+    funnel: "Funnel"
+    geo-map: "Map"
+    heatmap: "Heatmap"
+    retention: "Retention"
+    radar: "Radar"
+    text: "Text"
+  sizes:
+    cube: "Cube 1×1"
+    fat: "Wide 2×1"
+    tall: "Tall 1×2"
+    bigCube: "Large 2×2"
+  actions:
+    saveDefaultRange: "Use current range as default"
+    saveDefaultFilters: "Use current filters as default"
+    edit: "Edit"
+    more: "More actions"
+    settings: "Dashboard settings"
+    duplicate: "Duplicate dashboard"
+    delete: "Delete dashboard"
+    addCard: "Add card"
+    save: "Save"
+    saving: "Saving..."
+    cancel: "Cancel"
+    resetLayout: "Restore automatic layout"
+    undo: "Undo"
+    redo: "Redo"
+    addCardTile: "Add a card"
+    done: "Done"
+  editing: "Editing · {columns}-column layout ({mode})"
+  layoutAuto: "automatic"
+  layoutCustom: "custom"
+  editingHint: "Drag cards to reorder. Changes made at 2 or 4 columns only apply to that column count."
+  cardActions:
+    edit: "Edit card"
+    size: "Size"
+    moveEarlier: "Move earlier"
+    moveLater: "Move later"
+    duplicate: "Duplicate card"
+    remove: "Remove card"
+  editor:
+    multipleSites: "Multiple sites…"
+    sitesNotice: "Multiple sites sum each site's own counts, so a visitor of several sites is counted more than once."
+    calculation: "Calculation"
+    operands: "Operands"
+    addOperand: "Add operand"
+    operandSource: "Source"
+    operandInherit: "Follow the card's source"
+    formula: "Formula"
+    formulaHint: "Use A–F, numbers, + − × ÷ and parentheses."
+    formulaInvalid: "Invalid formula"
+    presets: "Presets"
+    presetRatio: "Ratio"
+    presetShare: "Share"
+    presetDifference: "Difference"
+    presetSum: "Sum"
+    presetRelativeChange: "Relative change"
+    format: "Format"
+    formatNumber: "Integer"
+    formatPercent: "Percent"
+    formatDuration: "Duration"
+    formatDecimal: "Decimal"
+    decimals: "Decimals"
+    polarity: "Change direction"
+    polarityHigher: "Higher is better"
+    polarityLower: "Lower is better"
+    polarityNeutral: "Neutral"
+    goal: "Goal"
+    goalPlaceholder: "Select a goal"
+    funnel: "Funnel"
+    funnelPlaceholder: "Select a funnel"
+    basis: "Basis"
+    basisSessions: "Sessions"
+    basisVisitors: "Visitors"
+    statistic: "Statistic"
+    granularity: "Granularity"
+    granularityDay: "Daily"
+    granularityWeek: "Weekly"
+    wholeTeam: "Whole team (accessible sites)"
+    teamNotice: "Team data sums each site's own counts, so a visitor of several sites is counted more than once."
+    realtimeNotice: "Realtime data ignores the date range and requires no effective filter."
+    dateRange: "Date range"
+    dateInherit: "Inherit dashboard range"
+    dateFrom: "Start date"
+    dateTo: "End date (inclusive)"
+    dateInvalid: "Choose a valid date range of at most 366 days."
+    dateAxisMismatch: "Series in one slot must use the same date range."
+    heatmapNotice: "Hourly data in the selected range, summed by weekday × hour."
+    addTitle: "Add card"
+    editTitle: "Edit card"
+    description: "Choose a chart and configure its data; the preview updates live."
+    type: "Chart type"
+    titleLabel: "Title"
+    titlePlaceholder: "Leave empty to generate one"
+    data: "Data"
+    metric: "Metric"
+    dimension: "Dimension"
+    source: "Source"
+    sourcePlaceholder: "Select a site"
+    addSource: "Add source"
+    removeSource: "Remove source"
+    seriesLabel: "Display name"
+    filterMode: "Filter"
+    filterInherit: "Inherit dashboard filter"
+    filterIndependent: "Independent filter"
+    filterDsl: "Additional filter"
+    filterDslPlaceholder: "e.g. geo.country eq \"cn\""
+    filterInvalid: "Invalid filter expression"
+    sectionBasics: "Basics"
+    sectionSources: "Data sources"
+    filterAdd: "Add filter"
+    filterEdit: "Edit filter ({count})"
+    filterClear: "Clear filter"
+    filterApply: "Apply"
+    display: "Display"
+    trend: "Trend"
+    trendArea: "Area"
+    trendSparkline: "Sparkline"
+    trendOff: "Hidden"
+    style: "Style"
+    styleLine: "Line"
+    styleArea: "Area"
+    styleBar: "Bars"
+    text: "Content"
+    size: "Size"
+    preview: "Preview"
+    configure: "Configure"
+    incomplete: "Complete the required data first."
+    cancel: "Cancel"
+    add: "Add card"
+    apply: "Done"
+  settings:
+    title: "Dashboard settings"
+    name: "Name"
+    description: "Description"
+    visibility: "Visibility"
+    private: "Only me"
+    team: "Share with team"
+    teamHint: "The whole dashboard (cards, filters, names) will be visible to team members, and later changes are shared with them too."
+    save: "Save"
+  create:
+    templates: "Templates"
+    templateCount: "{count} templates"
+    details: "Details"
+    sourcesRequired: "Choose a source for every placeholder to continue."
+    title: "New dashboard"
+    subtitle: "Start from a template or from a blank dashboard."
+    sources: "Data sources"
+    create: "Create and edit"
+    creating: "Creating..."
+    defaultName: "New dashboard"
+  templates:
+    blank: "Blank"
+    traffic-overview: "Website overview"
+    content: "Content performance"
+    acquisition: "Acquisition"
+    audience: "Audience & devices"
+    engagement: "Engagement & retention"
+    web-vitals: "Web Vitals"
+    site-comparison: "Site comparison"
+    team-overview: "Team overview"
+  templateDescriptions:
+    blank: "Start from scratch"
+    traffic-overview: "Key metrics, visitor trend, top pages and referrers, devices, map and busy hours"
+    content: "Views and time on site, page table, entry and exit pages, titles and referrers"
+    acquisition: "Channel mix, referring domains, landing pages, visitor trend and regions"
+    audience: "Devices and browsers, OS, screens, languages, regions and active hours"
+    engagement: "Events and participation, top events, retention cohorts and live visitors"
+    web-vitals: "p75 values and trends for LCP, INP, CLS, FCP and TTFB"
+    site-comparison: "Visitors, views, bounce rate, devices, channels and countries of two sites"
+    team-overview: "Combined trends and key metrics, plus each site's share of the team"
+  templateCardTitles:
+    viewsPerVisitor: "Views per visitor"
+    mobileShare: "Mobile visitor share"
+    eventParticipation: "Event participation"
+  sourceSlots:
+    primary: "Site"
+    secondary: "Comparison site"
+    team: "Team"
+  deleteDialog:
+    title: "Delete this dashboard?"
+    description: "This cannot be undone."
+    sharedDescription: "This cannot be undone, and team members will no longer be able to view it."
+    confirm: "Delete"
+  toasts:
+    defaultRangeSaved: "Default range updated"
+    defaultFiltersSaved: "Default filters updated"
+    saved: "Dashboard saved"
+    conflict: "This dashboard was changed elsewhere. Reload before saving again."
+    reload: "Reload"
+    saveFailed: "Couldn't save. Please try again later."
+    created: "Dashboard created"
+    deleted: "Dashboard deleted"
+    duplicated: "Dashboard duplicated"
+    outOfScope: "Some data sources aren't available in this scope."
+    incomplete: "Some cards aren't fully configured."
+  unsavedChanges: "You have unsaved changes. Leave anyway?"
+  copySuffix: "{name} (copy)"
+  copyDialog:
+    description: "Replace data sources for all matching bindings. The original dashboard stays unchanged."
+    invalidSource: "A site set cannot contain duplicate sites."
+    resources: "Select the corresponding goals and funnels in the new source."
+    incompatibleResource: "This resource requires a single compatible site."
 search:
   title: Search
   description: Search analytics pages, metrics, sites and data.

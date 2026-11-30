@@ -54,7 +54,7 @@ vi.mock("@/lib/edge/admin/auth", () => ({
     email: string;
     name: string | null;
     system_role: string;
-    timezone: string;
+    preferences_json: string;
     created_at: number;
     updated_at: number;
   }) => ({
@@ -63,7 +63,7 @@ vi.mock("@/lib/edge/admin/auth", () => ({
     email: u.email,
     name: u.name || "",
     systemRole: u.system_role === "admin" ? "admin" : "user",
-    timeZone: u.timezone || "",
+    timeZone: JSON.parse(u.preferences_json).timeZone || "",
     createdAt: u.created_at,
     updatedAt: u.updated_at,
   }),
@@ -100,7 +100,7 @@ type Actor = {
     name: string | null;
     password_hash: string | null;
     system_role: string;
-    timezone: string;
+    preferences_json: string;
     created_at: number;
     updated_at: number;
   };
@@ -121,7 +121,7 @@ const actor: Actor = {
     name: "Actor",
     password_hash: "hash",
     system_role: "admin",
-    timezone: "UTC",
+    preferences_json: JSON.stringify({ timeZone: "UTC" }),
     created_at: 100,
     updated_at: 200,
   },
@@ -309,7 +309,7 @@ describe("admin handler low branches", () => {
     const updateStatement = statement();
     const updatedUser = {
       ...actor.user,
-      timezone: "UTC",
+      preferences_json: JSON.stringify({ timeZone: "UTC" }),
       updated_at: 300,
     };
     byIdMock.mockResolvedValueOnce(updatedUser);
@@ -333,12 +333,8 @@ describe("admin handler low branches", () => {
     expect(verifyPasswordMock).not.toHaveBeenCalled();
     expect(hashPasswordMock).not.toHaveBeenCalled();
     expect(updateStatement.bind).toHaveBeenCalledWith(
-      "actor",
-      "actor@example.test",
       "Updated Actor",
-      "hash",
-      "UTC",
-      "",
+      JSON.stringify({ timeZone: "UTC" }),
       "actor-1",
     );
   });
@@ -380,20 +376,83 @@ describe("admin handler low branches", () => {
     };
     byIdMock.mockResolvedValueOnce(targetUser);
     const ownedTeams = statement({ first: { count: null } });
+    const deletePrivateFilters = statement();
+    const transferSharedFilters = statement();
+    const deletePrivateDashboards = statement();
+    const transferSharedDashboards = statement();
     const deleteUser = statement();
+    const deleteEnv = createEnv([
+      ownedTeams,
+      deletePrivateFilters,
+      transferSharedFilters,
+      deletePrivateDashboards,
+      transferSharedDashboards,
+      deleteUser,
+    ]);
     const removed = await handleUsersAdmin(
       request(
         "/admin/users",
         jsonInit({ userId: "target-1", intent: "delete" }, "PATCH"),
       ),
-      createEnv([ownedTeams, deleteUser]).env,
+      deleteEnv.env,
     );
     expect(removed.status).toBe(200);
     expect(ownedTeams.bind).toHaveBeenCalledWith("target-1");
+    // Resource cleanup and the user delete run as one atomic batch.
+    expect(deleteEnv.batch).toHaveBeenCalledWith([
+      deletePrivateFilters,
+      transferSharedFilters,
+      deletePrivateDashboards,
+      transferSharedDashboards,
+      deleteUser,
+    ]);
+    expect(deletePrivateDashboards.sql).toContain('DELETE FROM "dashboards"');
+    expect(deletePrivateFilters.sql).toContain('DELETE FROM "saved_filters"');
+    expect(transferSharedFilters.sql).toContain('UPDATE "saved_filters"');
     expect(deleteUser.bind).toHaveBeenCalledWith("target-1");
     await expect(jsonOf(removed)).resolves.toMatchObject({
       data: { userId: "target-1", removed: true },
     });
+  });
+
+  it("reports a retryable conflict when resources change during account deletion", async () => {
+    byIdMock.mockResolvedValueOnce({
+      ...actor.user,
+      id: "target-1",
+      username: "target",
+      email: "target@example.test",
+    });
+    const deleteEnv = createEnv([
+      statement({ first: { count: 0 } }),
+      ...Array.from({ length: 5 }, () => statement()),
+    ]);
+    deleteEnv.batch.mockRejectedValueOnce(
+      new Error("D1_ERROR: FOREIGN KEY constraint failed: SQLITE_CONSTRAINT"),
+    );
+    const response = await handleUsersAdmin(
+      request(
+        "/admin/users",
+        jsonInit({ userId: "target-1", intent: "delete" }, "PATCH"),
+      ),
+      deleteEnv.env,
+    );
+    expect(response.status).toBe(409);
+
+    byIdMock.mockResolvedValueOnce({ ...actor.user, id: "target-2" });
+    const failingEnv = createEnv([
+      statement({ first: { count: 0 } }),
+      ...Array.from({ length: 5 }, () => statement()),
+    ]);
+    failingEnv.batch.mockRejectedValueOnce(new Error("D1 unavailable"));
+    await expect(
+      handleUsersAdmin(
+        request(
+          "/admin/users",
+          jsonInit({ userId: "target-2", intent: "delete" }, "PATCH"),
+        ),
+        failingEnv.env,
+      ),
+    ).rejects.toThrow("D1 unavailable");
   });
 
   it("rejects short replacement passwords when admins update users", async () => {

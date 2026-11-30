@@ -230,12 +230,13 @@ export const RealtimeLogStreamCard = memo(function RealtimeLogStreamCard({
   );
 
   useEffect(() => {
+    const closeTimers = nestedEventDetailCloseTimersRef.current;
     return () => {
       clearSelectedEventTimer();
-      nestedEventDetailCloseTimersRef.current.forEach((timerId) => {
+      closeTimers.forEach((timerId) => {
         window.clearTimeout(timerId);
       });
-      nestedEventDetailCloseTimersRef.current.clear();
+      closeTimers.clear();
       if (nestedEventDetailsClearTimerRef.current !== null) {
         window.clearTimeout(nestedEventDetailsClearTimerRef.current);
       }

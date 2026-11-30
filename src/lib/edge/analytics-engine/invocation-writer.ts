@@ -25,6 +25,7 @@ import {
   INVOCATION_METRICS_SCHEMA_VERSION,
   type InvocationMetricsPoint,
   type InvocationResultClass,
+  isInvocationRouteKey,
 } from "./invocation-schema";
 import {
   INVOCATION_METRICS_SCHEMA_V2,
@@ -194,15 +195,7 @@ function trustedRouteKey(snapshot: InvocationSnapshot): string {
   const candidate = snapshot.routeKey;
   // Only an explicit trusted route template/fixed key may become an index.
   // The cap leaves space for the resultClass suffix (<=96 bytes in total).
-  if (
-    candidate &&
-    encoder.encode(candidate).length <= 72 &&
-    /^(?:api:\/[A-Za-z0-9_./:{}*-]+|api\.other|page\.(?:other|dashboard\.(?:workspace|team|other|analytics\.(?:overview|pages|referrers|campaigns|browsers|devices|geo|performance|events|visitors|sessions)))|server_function\.(?:handler|dashboard\.bootstrap)|do\.(?:ingest|snapshot|active|diagnostic|reconcile|flush|ws|other|alarm|websocket)|scheduled\.tasks)$/.test(
-      candidate,
-    )
-  ) {
-    return candidate;
-  }
+  if (isInvocationRouteKey(candidate)) return candidate;
   return fallback[snapshot.routeGroup];
 }
 function trustedSignals(

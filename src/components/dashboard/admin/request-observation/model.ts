@@ -1,6 +1,7 @@
 import type { RequestObservationTrendPoint } from "@insightflare/product-ui/charts";
 
 import { durationFormat, intlLocale } from "@/lib/dashboard/format";
+import { MAP_ACCENT_RGB, MAP_BLOCKED_RGB } from "@/lib/dashboard/map-colors";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
@@ -461,15 +462,13 @@ export const NORMAL_REQUEST_COLUMN_ALIGNMENTS: Record<
   edgeLatency: "right",
 };
 
-export const BLOCKED_POINT_COLOR: [number, number, number] = [239, 68, 68];
+export const BLOCKED_POINT_COLOR = MAP_BLOCKED_RGB;
 
-export const INCLUDED_POINT_COLOR: [number, number, number] = [34, 197, 154];
-
-const PERFORMANCE_WARNING_COLOR = "oklch(0.75 0.16 80)";
+export const INCLUDED_POINT_COLOR = MAP_ACCENT_RGB;
 
 export const NORMAL_TRAFFIC_SHARE_COLOR = "var(--color-chart-4)";
 
-export const SUSPECTED_BOT_TRAFFIC_COLOR = PERFORMANCE_WARNING_COLOR;
+export const SUSPECTED_BOT_TRAFFIC_COLOR = "var(--color-chart-secondary-3)";
 
 export const BOT_TRAFFIC_COLOR = "var(--color-destructive)";
 

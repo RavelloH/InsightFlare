@@ -60,14 +60,7 @@ export function RetentionClientPage({
   const granularity = timeWindow.interval;
   const loadingShape = useMemo(
     () => retentionLoadingShape(timeWindow, granularity, filters),
-    [
-      filters,
-      filtersKey,
-      granularity,
-      timeWindow.from,
-      timeWindow.timeZone,
-      timeWindow.to,
-    ],
+    [filters, granularity, timeWindow],
   );
 
   const {
@@ -120,17 +113,18 @@ export function RetentionClientPage({
   const initialLoading = isPending && queryData === undefined;
   const resolvedLoading = loading || initialLoading;
 
+  const currentData = queryData?.current;
   const viewModel = useMemo(
     () =>
       buildRetentionViewModel(
-        queryData?.current ?? null,
+        currentData ?? null,
         locale,
         messages,
         labels,
         granularity,
         timeWindow,
       ),
-    [queryData?.current, locale, messages, labels, granularity, timeWindow],
+    [currentData, locale, messages, labels, granularity, timeWindow],
   );
   const comparisonViewModel = useMemo(() => {
     if (!comparisonQuery || !queryData?.comparison) return null;

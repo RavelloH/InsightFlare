@@ -5,7 +5,11 @@ import { describe, expect, it, vi } from "vitest";
 import type { FilterDocument } from "@/lib/edge/analytics/contract";
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
 import { handlePerformanceContract as handlePerformance } from "@/lib/edge/analytics/interfaces/dashboard/protocol/analysis";
-import type { QueryWindow } from "@/lib/edge/analytics/providers/d1/internal/core";
+import {
+  buildTimeBuckets,
+  type QueryWindow,
+  timeBucketCase,
+} from "@/lib/edge/analytics/providers/d1/internal/core";
 import {
   queryAllPerformanceTrendsFromD1,
   queryPerformanceCountriesFromD1,
@@ -1202,6 +1206,106 @@ describe("edge query performance D1 helpers", () => {
       error: { message: "Invalid time window" },
     });
     expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it("uses compact uniform buckets for long all-metric trends without changing independent statistics", async () => {
+    const { env, d1 } = createSqlitePerformanceEnv();
+    const longWindow = {
+      ...window,
+      endExclusiveMs: window.startMs + 48 * 3600000,
+    };
+    try {
+      const insert = d1.database.prepare(
+        "INSERT INTO visits(visit_id,site_id,started_at,pathname,country,perf_ttfb_ms,perf_fcp_ms,perf_lcp_ms,perf_cls,perf_inp_ms) VALUES(?,?,?,'/','US',?,?,?,?,?)",
+      );
+      for (let i = 0; i < 100; i++) {
+        insert.run(
+          "compact-" + i,
+          siteId,
+          longWindow.startMs + i * 1700000,
+          i % 7,
+          i % 13,
+          i % 3 === 0 ? null : i % 11,
+          (i % 9) / 1000,
+          i % 4 === 0 ? null : i % 17,
+        );
+      }
+      insert.run(
+        "outside",
+        siteId,
+        longWindow.endExclusiveMs,
+        999,
+        999,
+        999,
+        999,
+        999,
+      );
+      const buckets = buildTimeBuckets(longWindow, "hour");
+      const compact = timeBucketCase(buckets, "started_at", {
+        compactUniform: true,
+      }).sql;
+      const original = timeBucketCase(buckets, "started_at").sql;
+      const baseline = {
+        ...env,
+        DB: {
+          prepare(sql: string) {
+            return d1.prepare(sql.replaceAll(compact, original));
+          },
+        } as unknown as D1Database,
+      };
+      const result = await queryAllPerformanceTrendsFromD1(
+        env,
+        siteId,
+        longWindow,
+        "hour",
+        EMPTY_FILTER_DOCUMENT,
+      );
+      expect(d1.calls[0]?.sql).toContain("CAST(started_at AS INTEGER)");
+      for (const metric of ["ttfb", "fcp", "lcp", "cls", "inp"] as const) {
+        const independent = await queryPerformanceTrendFromD1(
+          env,
+          siteId,
+          longWindow,
+          "hour",
+          EMPTY_FILTER_DOCUMENT,
+          metric,
+        );
+        expect(d1.calls.at(-1)?.sql).toContain(compact);
+        expect(result[metric]).toEqual(independent);
+        expect(independent).toEqual(
+          await queryPerformanceTrendFromD1(
+            baseline,
+            siteId,
+            longWindow,
+            "hour",
+            EMPTY_FILTER_DOCUMENT,
+            metric,
+          ),
+        );
+      }
+      const dashboard = await queryPerformanceDashboardFromD1(
+        env,
+        siteId,
+        longWindow,
+        "hour",
+        EMPTY_FILTER_DOCUMENT,
+        10,
+      );
+      expect(d1.calls.at(-1)?.sql).toContain(compact);
+      expect(dashboard).toEqual(
+        await queryPerformanceDashboardFromD1(
+          baseline,
+          siteId,
+          longWindow,
+          "hour",
+          EMPTY_FILTER_DOCUMENT,
+          10,
+        ),
+      );
+      expect(dashboard.trends).toEqual(result);
+    } finally {
+      d1.close();
+    }
   });
 
   it("matches exact nearest ranks at percentile boundaries, ties and sparse samples", async () => {

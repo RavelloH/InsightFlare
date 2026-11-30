@@ -106,7 +106,7 @@ function percentageChangeFormat(
 function percentageChangeClass(current: number, comparison: number): string {
   const change = relativeChange(current, comparison);
   if (change === null) return "text-muted-foreground";
-  return change >= 0 ? "text-emerald-600" : "text-rose-600";
+  return change >= 0 ? "text-metric-positive" : "text-metric-negative";
 }
 
 export const BrowserVersionDonutCardView = memo(

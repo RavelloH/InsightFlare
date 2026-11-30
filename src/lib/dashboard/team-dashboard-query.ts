@@ -4,7 +4,10 @@ import {
   addZonedInterval,
   startOfZonedInterval,
 } from "@/lib/analytics/time-zone";
+import { withFilters } from "@/lib/dashboard/client/utils";
+import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import type { SiteData } from "@/lib/dashboard-api/client/edge";
+import type { FilterDocument } from "@/lib/filter-contract";
 
 import type { RangePreset, TimeWindow } from "./query-state";
 export interface TeamDashboardOverview {
@@ -60,8 +63,29 @@ export interface DeferredSidebarTeamSnapshot {
   promise: Promise<TeamDashboardSnapshot | null>;
 }
 const consumedSidebarSnapshots = new WeakSet<object>();
-/** Route loader data can outlive the page. Only an exact, fresh team/window
- * may join the streamed snapshot, and a consumed promise cannot be replayed. */
+const SIDEBAR_HANDOFF_FRESH_MS = 15_000;
+const sidebarHandoffExpiry = new WeakMap<object, number>();
+
+/** Observe the stream when the client shell receives it, even if the sidebar
+ * is collapsed. A pending stream can finish independently; a resolved,
+ * unclaimed stream is not a second cache. Never compare server and browser
+ * wall clocks or renew a previous handoff on a rerender. */
+export function trackSidebarTeamSnapshot(
+  deferred: DeferredSidebarTeamSnapshot | null | undefined,
+): void {
+  if (!deferred || sidebarHandoffExpiry.has(deferred.promise)) return;
+  sidebarHandoffExpiry.set(deferred.promise, Infinity);
+  const settle = () => {
+    sidebarHandoffExpiry.set(
+      deferred.promise,
+      performance.now() + SIDEBAR_HANDOFF_FRESH_MS,
+    );
+  };
+  void deferred.promise.then(settle, settle);
+}
+
+/** Only an exact, still available team/window may claim a streamed snapshot.
+ * fetchedAt remains the server's data timestamp, not a handoff deadline. */
 export function takeSidebarTeamSnapshot(
   deferred: DeferredSidebarTeamSnapshot | null | undefined,
   teamId: string,
@@ -71,13 +95,12 @@ export function takeSidebarTeamSnapshot(
     !deferred ||
     deferred.teamId !== teamId ||
     !sameTeamDashboardWindow(deferred.window, window) ||
-    consumedSidebarSnapshots.has(deferred.promise)
+    consumedSidebarSnapshots.has(deferred.promise) ||
+    performance.now() >= (sidebarHandoffExpiry.get(deferred.promise) ?? 0)
   )
     return undefined;
   consumedSidebarSnapshots.add(deferred.promise);
-  return deferred.promise.then((snapshot) =>
-    snapshot && Date.now() - snapshot.fetchedAt <= 15_000 ? snapshot : null,
-  );
+  return deferred.promise;
 }
 export interface TeamTrafficPoint {
   timestampMs: number;
@@ -124,6 +147,7 @@ function bucketStarts(
 export function teamDashboardQueryKey(
   teamId: string,
   window: TeamDashboardWindow,
+  filters?: FilterDocument,
 ) {
   return [
     "dashboard",
@@ -133,6 +157,7 @@ export function teamDashboardQueryKey(
     window.to,
     window.interval,
     window.timeZone,
+    ...(filters?.root ? [filterQueryKey(filters)] : []),
   ] as const;
 }
 export function sameTeamDashboardWindow(
@@ -150,14 +175,23 @@ export async function fetchTeamDashboard(
   teamId: string,
   window: TeamDashboardWindow,
   signal?: AbortSignal,
+  filters?: FilterDocument,
 ): Promise<TeamDashboardData> {
-  const params = new URLSearchParams({
-    teamId,
-    from: String(window.from),
-    to: String(window.to),
-    interval: window.interval,
-    timeZone: window.timeZone,
-  });
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(
+    withFilters(
+      {
+        teamId,
+        from: window.from,
+        to: window.to,
+        interval: window.interval,
+        timeZone: window.timeZone,
+      },
+      filters,
+    ),
+  )) {
+    if (value != null) params.set(key, String(value));
+  }
   const response = await fetch(`/api/private/team-dashboard?${params}`, {
     method: "GET",
     credentials: "include",
@@ -184,16 +218,21 @@ export function teamDashboardQueryOptions(input: {
     Promise<TeamDashboardSnapshot | null> | undefined;
   enabled?: boolean;
   retainInFlight?: boolean;
+  filters?: FilterDocument;
+  /** Custom dashboards may share their bounded client-side read budget. */
+  schedule?: <T>(signal: AbortSignal, run: () => Promise<T>) => Promise<T>;
 }) {
+  const filtered = Boolean(input.filters?.root);
   const initialSnapshot =
+    !filtered &&
     input.snapshot &&
     sameTeamDashboardWindow(input.snapshot.window, input.window)
       ? input.snapshot
       : null;
   return queryOptions({
-    queryKey: teamDashboardQueryKey(input.teamId, input.window),
+    queryKey: teamDashboardQueryKey(input.teamId, input.window, input.filters),
     queryFn: async (context) => {
-      const deferred = input.readDeferredSnapshot?.();
+      const deferred = filtered ? undefined : input.readDeferredSnapshot?.();
       if (deferred) {
         const snapshot = await deferred.catch(() => null);
         if (
@@ -207,8 +246,12 @@ export function teamDashboardQueryOptions(input: {
       // during navigation. Do not consume the query abort signal while
       // joining an already-running server snapshot, either.
       const signal = input.retainInFlight ? undefined : context.signal;
+      const read = () =>
+        fetchTeamDashboard(input.teamId, input.window, signal, input.filters);
       return {
-        data: await fetchTeamDashboard(input.teamId, input.window, signal),
+        data: await (input.schedule && signal
+          ? input.schedule(signal, read)
+          : read()),
         window: input.window,
         range: input.range ?? "30d",
         fetchedAt: Date.now(),
@@ -217,7 +260,7 @@ export function teamDashboardQueryOptions(input: {
     enabled: input.enabled ?? Boolean(input.teamId),
     initialData: initialSnapshot ?? undefined,
     initialDataUpdatedAt: initialSnapshot?.fetchedAt,
-    placeholderData: keepPreviousData,
+    placeholderData: filtered || input.schedule ? undefined : keepPreviousData,
   });
 }
 export function buildTeamAggregateTrend(

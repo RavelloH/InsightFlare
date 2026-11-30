@@ -83,7 +83,6 @@ export function useOverviewComparisonQuery(
 ): DashboardComparisonQuery | null {
   const searchParams = useLiveSearchParams();
   const searchParamsKey = searchParams.toString();
-  const filtersKey = useMemo(() => filterQueryKey(filters), [filters]);
 
   return useMemo(
     () =>
@@ -94,16 +93,7 @@ export function useOverviewComparisonQuery(
             filters,
           )
         : null,
-    [
-      enabled,
-      filters,
-      filtersKey,
-      searchParamsKey,
-      timeWindow.from,
-      timeWindow.interval,
-      timeWindow.timeZone,
-      timeWindow.to,
-    ],
+    [enabled, filters, searchParamsKey, timeWindow],
   );
 }
 export function overviewSummaryQueryOptions({

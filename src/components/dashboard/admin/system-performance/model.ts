@@ -202,8 +202,8 @@ export function categoryLabel(copy: PerformanceCopy, category: string | null) {
 export function resultTone(result: string) {
   if (result === "failure") return "text-destructive";
   if (result === "client_error" || result === "canceled")
-    return "text-amber-600 dark:text-amber-400";
-  return "text-emerald-600 dark:text-emerald-400";
+    return "text-warning-text";
+  return "text-success-text";
 }
 
 /** Strips the build metadata hash for compact display (`0.7.1+abc123` → `0.7.1`). */

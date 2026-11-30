@@ -84,7 +84,11 @@ export async function queryGoalTimeseriesFromD1(
   );
   const goal = compileMarkedObservationSource(dataset, goalFilter, true);
   const buckets = buildTimeBuckets(window, interval);
-  const observationBucket = timeBucketCase(buckets, "observations.observed_at");
+  const observationBucket = timeBucketCase(
+    buckets,
+    "observations.observed_at",
+    { compactUniform: true },
+  );
 
   const rows = await queryD1All<Record<string, unknown>>(
     env,

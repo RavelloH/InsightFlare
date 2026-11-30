@@ -19,6 +19,7 @@ import {
   applyVectorBasemapColorOverrides,
   getVectorBasemapStyleUrl,
 } from "@/lib/dashboard/map-basemap";
+import { MAP_ACCENT_RGB, resolveMapColor } from "@/lib/dashboard/map-colors";
 import { resolveCountryLabel } from "@/lib/i18n/code-labels";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -58,7 +59,6 @@ interface ClusteredGeoPoint {
 }
 type EffectiveMapTheme = "light" | "dark";
 const DEFAULT_MAP_HEIGHT_CLASS = "h-[460px]";
-const MAP_ACCENT_RGB: [number, number, number] = [34, 197, 154];
 const MAP_POINT_ALPHA_VISIBLE = 112;
 const CLUSTER_RADIUS_PX = 26;
 const CLUSTER_ZOOM_STEP = 0.25;
@@ -356,13 +356,18 @@ export function FlatGeoPointsMap({
   heightClassName = DEFAULT_MAP_HEIGHT_CLASS,
   initialZoom,
   countryHoverEnabled = true,
-  pointColor = MAP_ACCENT_RGB,
+  pointColor: requestedPointColor = MAP_ACCENT_RGB,
   bordered = true,
   reuseMaps = false,
   selectedCountryCode,
   onCountrySelect,
 }: GeoPointsMapProps) {
-  const { resolvedTheme } = useTheme();
+  const { resolvedTheme, colorVisionPreference } = useTheme();
+  const pointColor = resolveMapColor(
+    requestedPointColor,
+    colorVisionPreference,
+  );
+  const mapAccent = resolveMapColor(MAP_ACCENT_RGB, colorVisionPreference);
   const isMobile = useIsMobile();
   const [mounted, setMounted] = useState(false);
   const [countryGeoJson, setCountryGeoJson] = useState<GeoJSON | null>(null);
@@ -599,17 +604,17 @@ export function FlatGeoPointsMap({
           normalizedSelectedCountryCode &&
           resolveCountryCodeFromFeature(feature) ===
             normalizedSelectedCountryCode
-            ? withAlpha(MAP_ACCENT_RGB, 80)
+            ? withAlpha(mapAccent, 80)
             : [0, 0, 0, 0],
         getLineColor: (feature) =>
           countryHoverEnabled &&
           normalizedSelectedCountryCode &&
           resolveCountryCodeFromFeature(feature) ===
             normalizedSelectedCountryCode
-            ? withAlpha(MAP_ACCENT_RGB, 255)
+            ? withAlpha(mapAccent, 255)
             : countryHoverEnabled &&
                 resolveCountryFeatureKey(feature) === hoveredCountryKey
-              ? withAlpha(MAP_ACCENT_RGB, 240)
+              ? withAlpha(mapAccent, 240)
               : [0, 0, 0, 0],
         getLineWidth: (feature) =>
           countryHoverEnabled &&
@@ -665,6 +670,7 @@ export function FlatGeoPointsMap({
     outgoingAlpha,
     outgoingClusters,
     pointColor,
+    mapAccent,
   ]);
 
   const hoveredCountryLabel = useMemo(() => {

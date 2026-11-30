@@ -1277,6 +1277,7 @@ export function OverviewPagesSection({
       );
     },
     [
+      messages.common.open,
       messages.common.search,
       messages.common.unknown,
       pageCardDefaultHostname,
@@ -1286,6 +1287,8 @@ export function OverviewPagesSection({
       pageCardTargetUrlResolvers,
       pageDetailBasePath,
       openPageCardRowDetail,
+      openPageCardRowDetailAction,
+      openPageCardRowTarget,
       resolvedPageCardDetailTabs,
       resolvedPageCardNavigableTabs,
     ],
@@ -1461,7 +1464,6 @@ export function OverviewPagesSection({
       pageCardFilterValue,
       resolvedPageCardDetailTabs,
       resolvedPageCardNavigableTabs,
-      router,
       setPageCardFilter,
     ],
   );
@@ -1521,6 +1523,7 @@ export function OverviewPagesSection({
       },
     }),
     [
+      messages.common.open,
       openPageCardRowTarget,
       setSourceCardFilter,
       sourceCardFilterValue,

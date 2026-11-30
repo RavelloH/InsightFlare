@@ -302,7 +302,9 @@ export async function queryTeamTrendFromD1(
 ): Promise<TeamTrendRow[]> {
   if (siteIds.length === 0) return [];
   const buckets = buildTimeBuckets(window, interval);
-  const bucket = timeBucketCase(buckets, "started_at");
+  const bucket = timeBucketCase(buckets, "started_at", {
+    compactUniform: true,
+  });
   const result: TeamTrendRow[] = [];
   const datasets = hasEffectiveFilter(filters)
     ? scopedDatasetsForSites(siteIds, window, filters)
@@ -370,7 +372,9 @@ export async function queryTeamScopedCurrentFromD1(
   const overview = new Map<string, OverviewAggregateRow>();
   const trend: TeamTrendRow[] = [];
   const buckets = buildTimeBuckets(window, interval);
-  const bucket = timeBucketCase(buckets, "started_at");
+  const bucket = timeBucketCase(buckets, "started_at", {
+    compactUniform: true,
+  });
   for (const { siteIds: chunk, dataset } of scopedDatasetsForSites(
     siteIds,
     window,

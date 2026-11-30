@@ -66,6 +66,8 @@ export interface SqlQualificationSources {
   readonly uniqueLocalOccurrences?: boolean;
   /** Canonical global sources have unique occurrences within the read range. */
   readonly uniqueGlobalOccurrences?: boolean;
+  /** Canonical physical visits in the authorized R domain. */
+  readonly indexedGlobalTimelineVisits?: boolean;
 }
 
 interface SqlFragment {
@@ -932,6 +934,103 @@ class SqlCollectionCompiler {
       (step) => JSON.stringify(step) === JSON.stringify(steps[0]),
     );
     const bound = target.kind === "selector" ? target.predicate : null;
+    // Narrow report universes can seek only their own historical Event
+    // witnesses instead of grouping every entity in the retained history.
+    // The time ratio, step count and probe cap are cost guards, not
+    // restrictions on the authorized historical range.
+    const start = this.clock?.readStartMs;
+    const end = this.clock?.readEndExclusiveMs;
+    const qStart = this.clock?.rangeStartMs;
+    const qEnd = this.clock?.rangeEndExclusiveMs;
+    const firstStep = steps[0]!;
+    const historyRoot =
+      firstStep.kind === "selector" ? firstStep.collection : firstStep;
+    const getNameSelector = (step: FilterTargetExpression) =>
+      step.kind === "selector" &&
+      step.collection.kind === "entity-root" &&
+      step.collection.entity === "event" &&
+      step.predicate.kind === "condition" &&
+      this.currentMember(step.predicate.target, "event") === "event.name" &&
+      ["eq", "exists"].includes(step.predicate.operator)
+        ? step.predicate
+        : null;
+    const nameSelector = getNameSelector(firstStep);
+    if (
+      this.sources.indexedGlobalTimelineVisits &&
+      target.kind === "sequence" &&
+      identical &&
+      count <= 5 &&
+      historyRoot.kind === "entity-root" &&
+      historyRoot.entity === "event" &&
+      (firstStep.kind === "entity-root" || nameSelector !== null) &&
+      !this.clock?.filterRangeExplicit &&
+      start !== undefined &&
+      end !== undefined &&
+      qStart !== undefined &&
+      qEnd !== undefined &&
+      qEnd > qStart &&
+      qEnd - qStart <= 3600000 &&
+      end - start >= 24 * (qEnd - qStart)
+    ) {
+      const identity =
+        frame.anchorKind === "session" ? "session_id" : "visitor_id";
+      const name = `scope_global_sequence_${this.globalSequenceCtes.length}`;
+      const universe =
+        frame.anchorKind === "session"
+          ? "scope_filter_sessions"
+          : "scope_filter_visitors";
+      const anchor = frame.anchorAlias;
+      const namePredicate = (alias: string) =>
+        nameSelector
+          ? onlyApplicable(
+              this.expression(nameSelector, {
+                ...frame,
+                currentAlias: alias,
+                currentKind: "event",
+              }),
+            )
+          : { sql: "1", bindings: [], applicable: true };
+      const seekPredicate = namePredicate("history_name");
+      const found = `EXISTS (
+        SELECT 1 FROM visits history_visit
+        CROSS JOIN custom_events history_event
+        INNER JOIN ${nameSelector ? "(SELECT id,name AS event_name FROM custom_event_names)" : "custom_event_names"} history_name ON history_name.id=history_event.event_name_id
+        WHERE history_visit.site_pk=${anchor}.site_pk AND history_visit.${identity}=${anchor}.${identity}
+          AND history_event.site_pk=history_visit.site_pk AND history_event.visit_id=history_visit.visit_id
+          AND history_event.occurred_at>=? AND history_event.occurred_at<?
+          ${nameSelector ? `AND (${seekPredicate.sql})` : ""}
+        LIMIT 1 OFFSET ${count - 1})`;
+      const item = this.alias();
+      const setPredicate = namePredicate(item);
+      // Bound the number of independent history probes. CASE is lazy in
+      // SQLite: a dense report universe retains the set-based scan, and a
+      // small universe never evaluates that historical aggregate.
+      this.globalSequenceCtes.push(
+        boundCte(
+          name,
+          `${name} AS (
+          SELECT ${item}.site_pk, ${item}.${identity} AS entity_id
+          FROM ${this.source("event", true)} ${item}
+          WHERE ${item}.site_pk IS NOT NULL AND TRIM(COALESCE(${item}.${identity},''))!=''
+            ${nameSelector ? `AND (${setPredicate.sql})` : ""}
+          GROUP BY ${item}.site_pk,${item}.${identity}
+          HAVING COUNT(*) >= ${count})`,
+          setPredicate.bindings,
+        ),
+      );
+      const membership = `CASE WHEN EXISTS (SELECT 1 FROM ${universe} LIMIT 1 OFFSET 64)
+        THEN COALESCE((${anchor}.site_pk,${anchor}.${identity}) IN (SELECT site_pk,entity_id FROM ${name}),0)
+        ELSE ${found} END`;
+      return {
+        sql:
+          condition.operator === "notExists"
+            ? `NOT (${membership})`
+            : membership,
+        bindings: [start, end, ...seekPredicate.bindings],
+        applicable: true,
+      };
+    }
+
     if (
       adjacent &&
       (count > 5 ||
@@ -1070,6 +1169,8 @@ class SqlCollectionCompiler {
     const first = compileStep(steps[0]!);
     if (!first) return null;
     let sql: string;
+    let withoutSqlForSource: ((source: string) => string) | undefined;
+    let adjacentLocal: SqlFragment | undefined;
     const bindings = [...first.bindings];
     const compared =
       bound?.kind === "condition" && !same
@@ -1103,15 +1204,15 @@ class SqlCollectionCompiler {
       // A start may itself be excluded, but every interior witness must
       // be non-excluded. An end may be excluded too. A reachable prefix
       // remains usable until the next strictly intervening exclusion.
-      const ctes = [
-        `ranked AS (
+      const ranked = (source: string) => `ranked AS (
         SELECT *, ROW_NUMBER() OVER (${partition} ORDER BY activity_time, activity_id COLLATE BINARY) AS position
         FROM (SELECT ${first.key}, ${item}.occurred_at AS activity_time,
           ${item}.event_id AS activity_id, ${flags.join(", ")}
-          FROM ${this.source("event", true)} ${item}
+          FROM ${source} ${item}
           WHERE ${item}.site_pk IS NOT NULL AND TRIM(COALESCE(${item}.${identity}, '')) != '')
         WHERE excluded = 1 OR ${stages.map((_, i) => `match_${i} = 1`).join(" OR ")}
-      )`,
+      )`;
+      const ctes = [
         `prefix_0 AS (
         SELECT *, MAX(CASE WHEN excluded = 1 THEN position END) OVER (${previous}) AS last_excluded,
           match_0 AS reachable
@@ -1136,7 +1237,9 @@ class SqlCollectionCompiler {
         )`);
         prefix = next;
       }
-      sql = `WITH ${ctes.join(", ")} SELECT DISTINCT site_pk, entity_id FROM ${prefix} WHERE reachable = 1`;
+      withoutSqlForSource = (source) =>
+        `WITH ${[ranked(source), ...ctes].join(", ")} SELECT DISTINCT site_pk, entity_id FROM ${prefix} WHERE reachable = 1`;
+      sql = withoutSqlForSource(this.source("event", true));
     } else if (without) {
       const last = compileStep(steps[1]!, first.item);
       const excluded = compileStep(target.excluded, first.item);
@@ -1153,11 +1256,11 @@ class SqlCollectionCompiler {
         bindings.push(...step.bindings);
         return `CASE WHEN (${step.predicate}) THEN 1 ELSE 0 END AS match_${index}`;
       });
-      const events = `SELECT ${first.key},
+      const events = (source: string) => `SELECT ${first.key},
           ${item}.occurred_at AS activity_time, 1 AS kind_rank,
           ${item}.event_id AS activity_id,
           ${flags.join(", ")}
-          FROM ${this.source("event", true)} ${item}
+          FROM ${source} ${item}
           WHERE ${item}.site_pk IS NOT NULL
             AND TRIM(COALESCE(${item}.${identity}, '')) != ''`;
       // Only matching endpoints and exclusions affect existence. Other
@@ -1168,9 +1271,9 @@ class SqlCollectionCompiler {
       const order =
         "ORDER BY activity_time, kind_rank, activity_id COLLATE BINARY";
       const previous = `${partition} ORDER BY position ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING`;
-      sql = `WITH ranked AS (
+      withoutSqlForSource = (source) => `WITH ranked AS (
         SELECT *, ROW_NUMBER() OVER (${partition} ${order}) AS position
-        FROM (${events})
+        FROM (${events(source)})
         WHERE match_0 = 1 OR match_1 = 1 OR match_2 = 1
       ), predecessors AS (
         SELECT site_pk, entity_id, match_1,
@@ -1180,6 +1283,7 @@ class SqlCollectionCompiler {
       )
       SELECT DISTINCT site_pk, entity_id FROM predecessors
       WHERE match_1 = 1 AND last_start >= COALESCE(last_excluded, 0)`;
+      sql = withoutSqlForSource(this.source("event", true));
     } else if (adjacent) {
       const matched = identical
         ? [first]
@@ -1208,12 +1312,69 @@ class SqlCollectionCompiler {
       // complete timeline for each candidate, including sessionless rows
       // whose visit IDs collide with candidate session IDs.
       const eventStage = stages.find((step) => step.kind === "event")!;
-      const candidateSql = `SELECT ${eventStage.key} ${eventStage.from}
-        GROUP BY ${eventStage.item}.site_pk, ${eventStage.item}.${identity}
-        ${identical ? `HAVING COUNT(*) >= ${count}` : ""}`;
+      const eventStages = stages.filter((step) => step.kind === "event");
+      // Each distinct Event stage needs a witness and the entity must
+      // contain enough occurrences. Overlapping predicates may still
+      // share a witness here: the complete timeline checks strict order.
+      const hasPayload = (expression: FilterExpression): boolean => {
+        if (expression.kind === "not") return hasPayload(expression.child);
+        if (expression.kind === "condition")
+          return expression.target.kind === "current-payload";
+        return expression.children.some(hasPayload);
+      };
+      // Payload traversal can be expensive on unrelated events. Keep the
+      // original candidate path for those selectors until separately measured.
+      const stronger =
+        !identical &&
+        eventStages.length > 1 &&
+        steps.every(
+          (step) => step.kind !== "selector" || !hasPayload(step.predicate),
+        );
+      const candidateSql = stronger
+        ? `SELECT ${eventStage.key} FROM ${eventStage.relation} ${item}
+          WHERE ${item}.site_pk IS NOT NULL AND ${eligible}
+          GROUP BY ${item}.site_pk, ${item}.${identity}
+          HAVING COUNT(*) >= ${eventStages.length}
+            AND ${eventStages.map((step) => `MAX(CASE WHEN (${step.predicate}) THEN 1 ELSE 0 END) = 1`).join(" AND ")}`
+        : `SELECT ${eventStage.key} ${eventStage.from}
+          GROUP BY ${eventStage.item}.site_pk, ${eventStage.item}.${identity}
+          ${identical ? `HAVING COUNT(*) >= ${count}` : ""}`;
       bindings.length = 0;
-      bindings.push(...eventStage.bindings);
+      bindings.push(
+        ...(stronger
+          ? eventStages.flatMap((step) => step.bindings)
+          : eventStage.bindings),
+      );
+      const readStart = this.clock?.readStartMs;
+      const readEnd = this.clock?.readEndExclusiveMs;
+      const indexedPages =
+        this.sources.indexedGlobalTimelineVisits &&
+        readStart !== undefined &&
+        readEnd !== undefined;
       const branches = (["page", "event"] as const).map((kind) => {
+        if (kind === "page" && indexedPages) {
+          const flags = stages.map((step, index) => {
+            if (step.kind !== "page") return `0 AS match_${index}`;
+            bindings.push(...step.bindings);
+            return `CASE WHEN ${eligible} AND (${step.predicate}) THEN 1 ELSE 0 END AS match_${index}`;
+          });
+          const project = (
+            flags: readonly string[],
+          ) => `SELECT ${item}.site_pk, candidate.entity_id,
+            ${item}.started_at AS activity_time, 0 AS kind_rank,
+            ${item}.visit_id AS activity_id, ${flags.join(", ")}
+            FROM candidate_entities candidate CROSS JOIN visits ${item}
+            WHERE ${item}.site_pk = candidate.site_pk AND ${item}.started_at >= ? AND ${item}.started_at < ?`;
+          bindings.push(readStart, readEnd);
+          const direct = `${project(flags)} AND ${item}.${identity} = candidate.entity_id`;
+          if (frame.anchorKind !== "session") return direct;
+          // The disjoint sessionless branch keeps position-only collision
+          // blockers while allowing both physical keys to use their indexes.
+          bindings.push(readStart, readEnd);
+          return `${direct} UNION ALL ${project(stages.map((_, i) => `0 AS match_${i}`))}
+            AND ${item}.visit_id = candidate.entity_id
+            AND (${item}.session_id IS NULL OR ${item}.session_id = '')`;
+        }
         const flags = stages.map((step, index) => {
           if (step.kind !== kind) return `0 AS match_${index}`;
           bindings.push(...step.bindings);
@@ -1246,6 +1407,72 @@ class SqlCollectionCompiler {
         SELECT site_pk,entity_id,${checks.join(", ")}
         FROM (${branches.join(" UNION ALL ")})
       ) WHERE qualifies = 1`;
+      const simpleStep = (step: FilterTargetExpression) =>
+        step.kind === "entity-root" ||
+        getNameSelector(step) !== null ||
+        (step.kind === "selector" &&
+          step.collection.kind === "entity-root" &&
+          step.collection.entity === "page" &&
+          step.predicate.kind === "condition" &&
+          this.currentMember(step.predicate.target, "page") === "page.path" &&
+          ["eq", "exists", "contains"].includes(step.predicate.operator));
+      if (
+        indexedPages &&
+        !this.clock?.filterRangeExplicit &&
+        steps.every(simpleStep) &&
+        start !== undefined &&
+        end !== undefined &&
+        qStart !== undefined &&
+        qEnd !== undefined &&
+        qEnd > qStart &&
+        qEnd - qStart <= 3600000 &&
+        end - start >= 24 * (qEnd - qStart)
+      ) {
+        const anchor = frame.anchorAlias;
+        const localBindings: (string | number | null)[] = [];
+        const localBranches: string[] = [];
+        for (const kind of ["page", "event"] as const) {
+          const flags = stages.map((stage, index) => {
+            if (stage.kind !== kind) return `0 AS match_${index}`;
+            localBindings.push(...stage.bindings);
+            return `CASE WHEN ${eligible} AND (${stage.predicate}) THEN 1 ELSE 0 END AS match_${index}`;
+          });
+          const project = (columns: readonly string[], collision: boolean) => {
+            const key = collision
+              ? `history_visit.visit_id=${anchor}.${identity} AND (history_visit.session_id IS NULL OR history_visit.session_id='')`
+              : `history_visit.${identity}=${anchor}.${identity}`;
+            const physical =
+              kind === "page"
+                ? `SELECT history_visit.* FROM visits history_visit WHERE history_visit.site_pk=${anchor}.site_pk AND ${key} AND history_visit.started_at>=? AND history_visit.started_at<?`
+                : `SELECT history_event.site_pk,history_visit.session_id,history_visit.visitor_id,history_visit.visit_id,history_event.occurred_at,history_event.event_id,history_name.name AS event_name
+                FROM visits history_visit CROSS JOIN custom_events history_event
+                INNER JOIN custom_event_names history_name ON history_name.id=history_event.event_name_id
+                WHERE history_visit.site_pk=${anchor}.site_pk AND ${key}
+                AND history_event.site_pk=history_visit.site_pk AND history_event.visit_id=history_visit.visit_id
+                AND history_event.occurred_at>=? AND history_event.occurred_at<?`;
+            localBindings.push(start, end);
+            return `SELECT ${item}.site_pk,${anchor}.${identity} AS entity_id,
+              ${item}.${kind === "page" ? "started_at" : "occurred_at"} AS activity_time,
+              ${kind === "page" ? 0 : 1} AS kind_rank,
+              ${item}.${kind === "page" ? "visit_id" : "event_id"} AS activity_id,
+              ${columns.join(", ")} FROM (${physical}) ${item}`;
+          };
+          localBranches.push(project(flags, false));
+          if (frame.anchorKind === "session")
+            localBranches.push(
+              project(
+                stages.map((_, i) => `0 AS match_${i}`),
+                true,
+              ),
+            );
+        }
+        adjacentLocal = {
+          sql: `EXISTS(SELECT 1 FROM (
+          SELECT ${checks.join(", ")} FROM (${localBranches.join(" UNION ALL ")})
+        ) WHERE qualifies=1)`,
+          bindings: localBindings,
+        };
+      }
     } else if (multiStage) {
       if (first.kind !== "event") return null;
       const matched = steps
@@ -1416,11 +1643,328 @@ class SqlCollectionCompiler {
     this.globalSequenceCtes.push(
       boundCte(name, `${name} AS (${sql})`, bindings),
     );
-    const found = `COALESCE((${frame.anchorAlias}.site_pk, ${frame.anchorAlias}.${identity})
+    let found = `COALESCE((${frame.anchorAlias}.site_pk, ${frame.anchorAlias}.${identity})
       IN (SELECT site_pk, entity_id FROM ${name}), 0)`;
+    const firstName = getNameSelector(steps[0]!);
+    const lastName = getNameSelector(steps[1]!);
+    const seekBindings: (string | number | null)[] = [];
+    if (adjacentLocal) {
+      const universe =
+        frame.anchorKind === "session"
+          ? "scope_filter_sessions"
+          : "scope_filter_visitors";
+      found = `CASE WHEN EXISTS(SELECT 1 FROM ${universe} LIMIT 1 OFFSET 64)
+        THEN ${found} ELSE ${adjacentLocal.sql} END`;
+      seekBindings.push(...adjacentLocal.bindings);
+    }
+    const simpleEventStep = (step: FilterTargetExpression) =>
+      (step.kind === "entity-root" && step.entity === "event") ||
+      getNameSelector(step) !== null;
+    if (
+      withoutSqlForSource &&
+      without &&
+      target.kind === "without" &&
+      this.sources.indexedGlobalTimelineVisits &&
+      steps.every(simpleEventStep) &&
+      simpleEventStep(target.excluded) &&
+      !this.clock?.filterRangeExplicit &&
+      start !== undefined &&
+      end !== undefined &&
+      qStart !== undefined &&
+      qEnd !== undefined &&
+      qEnd > qStart &&
+      qEnd - qStart <= 3600000 &&
+      end - start >= 24 * (qEnd - qStart)
+    ) {
+      const universe =
+        frame.anchorKind === "session"
+          ? "scope_filter_sessions"
+          : "scope_filter_visitors";
+      // The original window logic already preserves strict exclusion boundaries.
+      // Restrict only its input to the current report entity, not the history.
+      const physical = `(SELECT history_event.site_pk, history_visit.${identity},
+          history_event.occurred_at, history_event.event_id, history_name.name AS event_name
+        FROM visits history_visit
+        CROSS JOIN custom_events history_event
+        INNER JOIN custom_event_names history_name ON history_name.id=history_event.event_name_id
+        WHERE history_visit.site_pk=${frame.anchorAlias}.site_pk
+          AND history_visit.${identity}=${frame.anchorAlias}.${identity}
+          AND history_event.site_pk=history_visit.site_pk
+          AND history_event.visit_id=history_visit.visit_id
+          AND history_event.occurred_at>=? AND history_event.occurred_at<?)`;
+      const localSql = withoutSqlForSource(physical);
+      seekBindings.push(...bindings, start, end);
+      found = `CASE WHEN EXISTS (SELECT 1 FROM ${universe} LIMIT 1 OFFSET 64)
+        THEN ${found} ELSE EXISTS(SELECT 1 FROM (${localSql})) END`;
+    }
+
+    if (
+      this.sources.indexedGlobalTimelineVisits &&
+      target.kind === "sequence" &&
+      !identical &&
+      count === 2 &&
+      firstName &&
+      lastName &&
+      !this.clock?.filterRangeExplicit &&
+      start !== undefined &&
+      end !== undefined &&
+      qStart !== undefined &&
+      qEnd !== undefined &&
+      qEnd > qStart &&
+      qEnd - qStart <= 3600000 &&
+      end - start >= 24 * (qEnd - qStart)
+    ) {
+      const universe =
+        frame.anchorKind === "session"
+          ? "scope_filter_sessions"
+          : "scope_filter_visitors";
+      const extreme = (
+        selector: FilterCondition,
+        direction: "ASC" | "DESC",
+      ) => {
+        const predicate = onlyApplicable(
+          this.expression(selector, {
+            ...frame,
+            currentAlias: "history_name",
+            currentKind: "event",
+          }),
+        );
+        seekBindings.push(start, end, ...predicate.bindings);
+        return `(SELECT history_event.occurred_at, history_event.event_id COLLATE BINARY
+          FROM visits history_visit
+          CROSS JOIN custom_events history_event
+          INNER JOIN (SELECT id,name AS event_name FROM custom_event_names) history_name ON history_name.id=history_event.event_name_id
+          WHERE history_visit.site_pk=${frame.anchorAlias}.site_pk AND history_visit.${identity}=${frame.anchorAlias}.${identity}
+          AND history_event.site_pk=history_visit.site_pk AND history_event.visit_id=history_visit.visit_id
+          AND history_event.occurred_at>=? AND history_event.occurred_at<?
+          AND (${predicate.sql})
+          ORDER BY history_event.occurred_at ${direction}, history_event.event_id COLLATE BINARY ${direction} LIMIT 1)`;
+      };
+      const earliest = extreme(firstName, "ASC");
+      const latest = extreme(lastName, "DESC");
+      found = `CASE WHEN EXISTS(SELECT 1 FROM ${universe} LIMIT 1 OFFSET 64)
+        THEN ${found} ELSE COALESCE(${earliest} < ${latest},0) END`;
+    }
+
+    if (
+      this.sources.indexedGlobalTimelineVisits &&
+      target.kind === "selector" &&
+      !identical &&
+      count === 2 &&
+      firstName &&
+      lastName &&
+      compared &&
+      upper &&
+      historyRoot.kind === "entity-root" &&
+      historyRoot.entity === "event" &&
+      !this.clock?.filterRangeExplicit &&
+      start !== undefined &&
+      end !== undefined &&
+      qStart !== undefined &&
+      qEnd !== undefined &&
+      qEnd > qStart &&
+      qEnd - qStart <= 3600000 &&
+      end - start >= 24 * (qEnd - qStart)
+    ) {
+      const universe =
+        frame.anchorKind === "session"
+          ? "scope_filter_sessions"
+          : "scope_filter_visitors";
+      const anchor = frame.anchorAlias;
+      const flags = [firstName, lastName].map((selector, index) => {
+        const predicate = onlyApplicable(
+          this.expression(selector, {
+            ...frame,
+            currentAlias: "history_name",
+            currentKind: "event",
+          }),
+        );
+        seekBindings.push(...predicate.bindings);
+        return `CASE WHEN (${predicate.sql}) THEN 1 ELSE 0 END AS match_${index}`;
+      });
+      seekBindings.push(start, end);
+      // Physical Event occurrences are unique. The latest strictly earlier
+      // first-stage witness minimizes the gap for each second-stage witness.
+      // One source with two flags avoids visiting the same history twice.
+      const ranked = `SELECT match_1, activity_time -
+        MAX(CASE WHEN match_0=1 THEN activity_time END) OVER (
+          ORDER BY activity_time,activity_id COLLATE BINARY
+          ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS span_delta
+        FROM (SELECT history_event.occurred_at AS activity_time,
+          history_event.event_id AS activity_id,${flags.join(", ")}
+          FROM visits history_visit
+          CROSS JOIN custom_events history_event
+          INNER JOIN (SELECT id,name AS event_name FROM custom_event_names) history_name
+            ON history_name.id=history_event.event_name_id
+          WHERE history_visit.site_pk=${anchor}.site_pk
+            AND history_visit.${identity}=${anchor}.${identity}
+            AND history_event.site_pk=history_visit.site_pk
+            AND history_event.visit_id=history_visit.visit_id
+            AND history_event.occurred_at>=? AND history_event.occurred_at<?)`;
+      const local = `EXISTS(SELECT 1 FROM (${ranked})
+        WHERE match_1=1 AND ${compared.sql})`;
+      seekBindings.push(...compared.bindings);
+      found = `CASE WHEN EXISTS(SELECT 1 FROM ${universe} LIMIT 1 OFFSET 64)
+        THEN ${found} ELSE ${local} END`;
+    }
+
+    if (
+      this.sources.indexedGlobalTimelineVisits &&
+      identical &&
+      count <= 5 &&
+      compared &&
+      historyRoot.kind === "entity-root" &&
+      historyRoot.entity === "event" &&
+      (firstStep.kind === "entity-root" || nameSelector !== null) &&
+      !this.clock?.filterRangeExplicit &&
+      start !== undefined &&
+      end !== undefined &&
+      qStart !== undefined &&
+      qEnd !== undefined &&
+      qEnd > qStart &&
+      qEnd - qStart <= 3600000 &&
+      end - start >= 24 * (qEnd - qStart)
+    ) {
+      const universe =
+        frame.anchorKind === "session"
+          ? "scope_filter_sessions"
+          : "scope_filter_visitors";
+      const predicate = nameSelector
+        ? onlyApplicable(
+            this.expression(nameSelector, {
+              ...frame,
+              currentAlias: "history_name",
+              currentKind: "event",
+            }),
+          )
+        : { sql: "1", bindings: [] };
+      const physical = () => {
+        seekBindings.push(start, end, ...predicate.bindings);
+        return `FROM visits history_visit
+          CROSS JOIN custom_events history_event
+          INNER JOIN ${nameSelector ? "(SELECT id,name AS event_name FROM custom_event_names)" : "custom_event_names"} history_name ON history_name.id=history_event.event_name_id
+          WHERE history_visit.site_pk=${frame.anchorAlias}.site_pk AND history_visit.${identity}=${frame.anchorAlias}.${identity}
+          AND history_event.site_pk=history_visit.site_pk AND history_event.visit_id=history_visit.visit_id
+          AND history_event.occurred_at>=? AND history_event.occurred_at<?
+          AND (${predicate.sql})`;
+      };
+      const intrinsic = bound?.kind === "condition" ? bound.target : null;
+      const from =
+        intrinsic?.kind === "context-intrinsic" && intrinsic.intrinsic === "gap"
+          ? intrinsic.from
+          : 1;
+      const to =
+        intrinsic?.kind === "context-intrinsic" && intrinsic.intrinsic === "gap"
+          ? intrinsic.to
+          : count;
+      let local: string;
+      if (upper) {
+        // An upper bound is satisfied by the tightest feasible N-occurrence
+        // window. Use the same (time, binary event ID) ordering as sequence
+        // evaluation, then compare the time delta between the requested steps.
+        const distance = to - from;
+        const suffix = count - to;
+        const order =
+          "ORDER BY history_event.occurred_at, history_event.event_id COLLATE BINARY";
+        const prefixGuard =
+          from > 1
+            ? `, LAG(history_event.event_id, ${to - 1}) OVER (${order}) IS NOT NULL AS has_prefix`
+            : "";
+        const suffixGuard =
+          suffix > 0
+            ? `, LEAD(history_event.event_id, ${suffix}) OVER (${order}) IS NOT NULL AS has_suffix`
+            : "";
+        const guards = [
+          ...(from > 1 ? ["has_prefix"] : []),
+          ...(suffix > 0 ? ["has_suffix"] : []),
+        ];
+        const ranked = `SELECT
+            history_event.occurred_at -
+              LAG(history_event.occurred_at, ${distance}) OVER (${order}) AS span_delta
+            ${prefixGuard}${suffixGuard}
+          ${physical()}`;
+        local = `EXISTS(SELECT 1 FROM (${ranked})
+          WHERE ${compared.sql}${guards.map((guard) => ` AND ${guard}`).join("")})`;
+        seekBindings.push(...compared.bindings);
+      } else if (from === 1 && to === count) {
+        local = `EXISTS(SELECT 1 FROM (SELECT MAX(history_event.occurred_at)-MIN(history_event.occurred_at) AS span_delta
+          ${physical()} HAVING COUNT(*)>=${count}) WHERE ${compared.sql})`;
+        seekBindings.push(...compared.bindings);
+      } else {
+        const enough = `EXISTS(SELECT 1 ${physical()} LIMIT 1 OFFSET ${count - 1})`;
+        const extreme = (
+          direction: "ASC" | "DESC",
+          offset: number,
+        ) => `(SELECT history_event.occurred_at ${physical()}
+          ORDER BY history_event.occurred_at ${direction},history_event.event_id COLLATE BINARY ${direction} LIMIT 1 OFFSET ${offset})`;
+        const last = extreme("DESC", count - to);
+        const first = extreme("ASC", from - 1);
+        local = `CASE WHEN ${enough} THEN EXISTS(SELECT 1 FROM (SELECT ${last}-${first} AS span_delta) WHERE ${compared.sql}) ELSE 0 END`;
+        seekBindings.push(...compared.bindings);
+      }
+      found = `CASE WHEN EXISTS(SELECT 1 FROM ${universe} LIMIT 1 OFFSET 64) THEN ${found} ELSE (${local}) END`;
+    }
+
+    if (
+      this.sources.indexedGlobalTimelineVisits &&
+      multiStage &&
+      target.kind === "sequence" &&
+      steps.every((step) => getNameSelector(step) !== null) &&
+      !this.clock?.filterRangeExplicit &&
+      start !== undefined &&
+      end !== undefined &&
+      qStart !== undefined &&
+      qEnd !== undefined &&
+      qEnd > qStart &&
+      qEnd - qStart <= 3600000 &&
+      end - start >= 24 * (qEnd - qStart)
+    ) {
+      const universe =
+        frame.anchorKind === "session"
+          ? "scope_filter_sessions"
+          : "scope_filter_visitors";
+      const flags = steps.map((step, index) => {
+        const predicate = onlyApplicable(
+          this.expression(getNameSelector(step)!, {
+            ...frame,
+            currentAlias: "history_name",
+            currentKind: "event",
+          }),
+        );
+        seekBindings.push(...predicate.bindings);
+        return `CASE WHEN (${predicate.sql}) THEN 1 ELSE 0 END AS match_${index}`;
+      });
+      seekBindings.push(start, end);
+      // One ordered source per entity; the earliest reachable prefix
+      // dominates every later witness for an unconstrained sequence.
+      // Reusing strict positions also prevents overlapping selectors from
+      // matching the same occurrence twice.
+      const ranked = `history_ranked AS (
+        SELECT ROW_NUMBER() OVER (ORDER BY history_event.occurred_at,history_event.event_id COLLATE BINARY) AS position,
+          ${flags.join(", ")}
+        FROM visits history_visit
+        CROSS JOIN custom_events history_event
+        INNER JOIN (SELECT id,name AS event_name FROM custom_event_names) history_name ON history_name.id=history_event.event_name_id
+        WHERE history_visit.site_pk=${frame.anchorAlias}.site_pk AND history_visit.${identity}=${frame.anchorAlias}.${identity}
+          AND history_event.site_pk=history_visit.site_pk AND history_event.visit_id=history_visit.visit_id
+          AND history_event.occurred_at>=? AND history_event.occurred_at<?)`;
+      const ctes = [ranked];
+      let previous = "history_ranked";
+      for (let index = 0; index < count - 1; index++) {
+        const next = `history_reachable_${index}`;
+        ctes.push(`${next} AS (
+          SELECT *, MIN(CASE WHEN match_${index}=1 THEN position END) OVER () AS reached_${index}
+          FROM ${previous} ${index === 0 ? "" : `WHERE position > reached_${index - 1}`})`);
+        previous = next;
+      }
+      const local = `EXISTS(WITH ${ctes.join(", ")}
+        SELECT 1 FROM ${previous} WHERE match_${count - 1}=1 AND position > reached_${count - 2})`;
+      found = `CASE WHEN EXISTS(SELECT 1 FROM ${universe} LIMIT 1 OFFSET 64) THEN ${found} ELSE ${local} END`;
+    }
+
     return {
       sql: condition.operator === "notExists" ? `NOT (${found})` : found,
-      bindings: [],
+      bindings: seekBindings,
       applicable: true,
     };
   }
@@ -2006,6 +2550,7 @@ export function compileCollectionSqlQualification(
       timelineEvents: sources.timelineEvents,
       uniqueLocalOccurrences: sources.uniqueLocalOccurrences,
       uniqueGlobalOccurrences: sources.uniqueGlobalOccurrences,
+      indexedGlobalTimelineVisits: sources.indexedGlobalTimelineVisits,
     },
     clock,
   );

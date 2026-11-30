@@ -12,7 +12,9 @@ export function buildRealtimeTrafficTrendLabels(
   return {
     title: messages.overview.trendTitle,
     viewsLabel: messages.common.views,
-    visitorsLabel: messages.common.visitors,
+    // The realtime trend's visitor series counts visitors online, the same
+    // rule as the "Active now" figure.
+    visitorsLabel: messages.realtime.activeNow,
   };
 }
 

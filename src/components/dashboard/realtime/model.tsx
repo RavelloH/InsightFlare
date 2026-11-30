@@ -3,7 +3,10 @@ import {
   resolveOsIconKey,
 } from "@insightflare/product-ui/icons";
 
-import { formatPathWithHash } from "@/components/dashboard/journeys/journey-display";
+import {
+  formatPathWithHash,
+  resolveVisitorAvatarSeed,
+} from "@/components/dashboard/journeys/journey-display";
 import { parseGeoLocationValue } from "@/lib/analytics/geo-location";
 import { intlLocale } from "@/lib/dashboard/format";
 import {
@@ -261,7 +264,7 @@ export function resolveRealtimeEventDisplayData(
   return {
     kind,
     title: formatLogTitle(messages, event, kind),
-    avatarSeed: event.visitorId.trim() || event.sessionId.trim() || event.id,
+    avatarSeed: resolveVisitorAvatarSeed(event.userId, event.visitorId),
     browserLabel: event.browser.trim() || messages.common.unknown,
     browserIconKey: resolveBrowserIconKey(event.browser),
     osLabel: event.os?.trim() || messages.common.unknown,

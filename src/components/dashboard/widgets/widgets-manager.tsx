@@ -332,7 +332,7 @@ export function WidgetsManager({ locale, teamId, sites }: WidgetsManagerProps) {
         Boolean(origin),
       ),
     };
-  }, [config, selectedSiteId, originText, copy]);
+  }, [config, selectedSiteId, originText]);
 
   const loadPreview = useCallback(async () => {
     const nextConfig = getFormConfig();
@@ -362,7 +362,7 @@ export function WidgetsManager({ locale, teamId, sites }: WidgetsManagerProps) {
     } finally {
       if (requestRevision === formRevision.current) setPreviewBusy(false);
     }
-  }, [getFormConfig, basePath, selectedSiteId, copy]);
+  }, [getFormConfig, basePath, selectedSiteId, copy, config?.type]);
 
   useEffect(() => {
     if (!editorOpen || !config || !selectedSiteId) return;

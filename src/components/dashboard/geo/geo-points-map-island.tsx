@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { Spinner } from "@insightflare/ui/spinner";
 import { createIsomorphicFn } from "@tanstack/react-start";
 
@@ -10,6 +10,7 @@ import type {
   GeoPointsMapCountryCount,
   GeoPointsMapPoint,
 } from "./geo-points-map-3d";
+import { useInViewOnce } from "./lazy-geo-location-label";
 interface GeoPointsMapIslandProps {
   locale: Locale;
   messages: AppMessages;
@@ -25,10 +26,14 @@ interface GeoPointsMapIslandProps {
   reuseMaps?: boolean;
   projectionMode?: "mercator" | "globe";
   autoRotate?: boolean;
+  /** Globe only: start (and minimum) zoom, e.g. to fit a small card. */
+  globeZoom?: number;
   selectedCountryCode?: string | null;
   onCountrySelect?: (countryCode: string | null) => void;
   collapseOverlappingPointColors?: boolean;
   pointCrossfadeEnabled?: boolean;
+  /** Keep the map module and renderer out of the initial mount until visible in the viewport. */
+  deferUntilVisible?: boolean;
 }
 const DEFAULT_MAP_HEIGHT_CLASS = "h-[460px]";
 function GeoPointsMapFallback() {
@@ -38,16 +43,36 @@ function GeoPointsMapFallback() {
     </div>
   );
 }
+function DeferredGeoPointsMap({
+  className,
+  children,
+}: {
+  className: string;
+  children: ReactNode;
+}) {
+  const { ref, isInView } = useInViewOnce<HTMLDivElement>();
+  return (
+    <div
+      ref={ref}
+      className={className}
+      data-geo-map-deferred={isInView ? undefined : ""}
+    >
+      {isInView ? children : <GeoPointsMapFallback />}
+    </div>
+  );
+}
+
 type FlatGeoPointsMapProps = Omit<
   GeoPointsMapIslandProps,
   | "projectionMode"
+  | "deferUntilVisible"
   | "autoRotate"
   | "collapseOverlappingPointColors"
   | "pointCrossfadeEnabled"
 >;
 type GeoPointsMap3DProps = Omit<
   GeoPointsMapIslandProps,
-  "projectionMode" | "initialZoom" | "reuseMaps"
+  "projectionMode" | "initialZoom" | "reuseMaps" | "deferUntilVisible"
 >;
 const FlatGeoPointsMapClient = createIsomorphicFn()
   .server(() => GeoPointsMapFallback)
@@ -86,28 +111,32 @@ export const GeoPointsMapIsland = memo(function GeoPointsMapIsland({
   reuseMaps,
   collapseOverlappingPointColors,
   pointCrossfadeEnabled,
+  deferUntilVisible = false,
   ...props
 }: GeoPointsMapIslandProps) {
   const isGlobe = projectionMode === "globe";
 
-  return (
-    <div className={`${heightClassName ?? DEFAULT_MAP_HEIGHT_CLASS} w-full`}>
-      {isGlobe ? (
-        <GeoPointsMap3DClient
-          {...props}
-          autoRotate={autoRotate}
-          collapseOverlappingPointColors={collapseOverlappingPointColors}
-          pointCrossfadeEnabled={pointCrossfadeEnabled}
-          heightClassName="h-full"
-        />
-      ) : (
-        <FlatGeoPointsMapClient
-          {...props}
-          heightClassName="h-full"
-          initialZoom={initialZoom}
-          reuseMaps={reuseMaps}
-        />
-      )}
-    </div>
+  const className = `${heightClassName ?? DEFAULT_MAP_HEIGHT_CLASS} w-full`;
+  const content = isGlobe ? (
+    <GeoPointsMap3DClient
+      {...props}
+      autoRotate={autoRotate}
+      collapseOverlappingPointColors={collapseOverlappingPointColors}
+      pointCrossfadeEnabled={pointCrossfadeEnabled}
+      heightClassName="h-full"
+    />
+  ) : (
+    <FlatGeoPointsMapClient
+      {...props}
+      heightClassName="h-full"
+      initialZoom={initialZoom}
+      reuseMaps={reuseMaps}
+    />
+  );
+
+  return deferUntilVisible ? (
+    <DeferredGeoPointsMap className={className}>{content}</DeferredGeoPointsMap>
+  ) : (
+    <div className={className}>{content}</div>
   );
 });

@@ -73,6 +73,7 @@ export function getDemoUsers() {
     systemRole: user.systemRole,
     timeZone: user.timeZone,
     preferredLocale: "" as const,
+    preferences: { timeZone: user.timeZone, preferredLocale: "" as const },
     createdAt: now - user.createdDaysAgo * DAY_MS,
     updatedAt: now - user.updatedDaysAgo * DAY_MS,
     teamCount: user.teamCount,

@@ -153,15 +153,12 @@ export type SiteAnalyticsInitialPage =
   | "events"
   | "visitors"
   | "sessions";
-export async function startSiteAnalyticsStream(input: {
-  request: Request;
-  env: Env;
-  siteId: string;
-  window: TimeWindow;
-  search: string;
-  page?: SiteAnalyticsInitialPage;
-}): Promise<DeferredPrivateReads> {
-  const { request, env, siteId, window, search, page = "overview" } = input;
+/** Resolves the private site for an SSR read; null when not readable. */
+export async function resolveSsrPrivateSite(
+  request: Request,
+  env: Env,
+  siteId: string,
+): Promise<{ readonly id: string } | null> {
   const authUrl = new URL(request.url);
   authUrl.searchParams.set("siteId", siteId);
   const demoSession =
@@ -171,14 +168,24 @@ export async function startSiteAnalyticsStream(input: {
   const site = demoSession
     ? await resolvePrivateSiteForSession(request, env, authUrl, demoSession)
     : await resolvePrivateSite(request, env, authUrl);
-  if (site instanceof Response) return {};
-  const reads: DeferredPrivateReads = {};
+  return site instanceof Response ? null : site;
+}
+
+/**
+ * SSR transport for one authorized site: runs the same private query and
+ * dashboard cache as the browser API, and records each read in `reads` under
+ * the identity the client transport looks up.
+ */
+export function createSsrPrivateReadTransport(input: {
+  readonly request: Request;
+  readonly env: Env;
+  readonly siteId: string;
+  readonly allowedPaths: ReadonlySet<string>;
+  readonly reads: DeferredPrivateReads;
+}): PrivateReadTransport {
+  const { request, env, siteId, allowedPaths, reads } = input;
   const pending = new Map<string, Promise<ManagementJsonValue>>();
   const logger = currentInvocationLogger();
-  // A fixed page identifier separates complete SSR invocations from CSR APIs.
-  if (!authUrl.pathname.startsWith("/_serverFn/")) {
-    logger?.setRouteKey(`page.dashboard.analytics.${page}`);
-  }
   const capturedAtMs = appNow();
   const cacheContext = logger
     ? ({
@@ -187,6 +194,89 @@ export async function startSiteAnalyticsStream(input: {
         },
       } as ExecutionContext)
     : undefined;
+  return <T>(path: string, params?: PrivateRequestParams): Promise<T> => {
+    const pathname = path.replace(/^\/api\/private\//, "");
+    if (
+      !allowedPaths.has(pathname) ||
+      path !== "/api/private/" + pathname ||
+      params?.siteId !== siteId
+    )
+      return Promise.reject(new Error("invalid_ssr_query"));
+    const key = privateReadIdentity(path, params);
+    const existing = pending.get(key);
+    if (existing) return existing as Promise<T>;
+    const url = new URL(path + toQueryString(params), request.url);
+    const child = new Request(url, {
+      headers: request.headers,
+      signal: request.signal,
+    });
+    // Large map responses are already JSON. Preserve the bounded UTF-8 body
+    // instead of parsing thousands of rows and walking them again in Seroval.
+    // Both geo planners start the raw request without consuming its value.
+    const rawJson = pathname === "overview-geo-points";
+    const execute = async (): Promise<ManagementJsonValue> => {
+      const response = await withDashboardCache(
+        cacheContext,
+        url,
+        () =>
+          executePrivateQuery({
+            env,
+            siteId,
+            pathname,
+            url,
+            request: child,
+            dashboardMode: true,
+            deferJsonSerialization: rawJson,
+            batchExecution: { capturedAtMs, signal: request.signal },
+          }),
+        {
+          identity: { scope: "private", tenantId: siteId, route: pathname },
+          // Map normalization discards requestId/timestamp. On a cache hit
+          // the sanitized JSON is sufficient; don't parse and re-stringify
+          // the entire map just to reconstruct those two envelope fields.
+          request: rawJson ? undefined : child,
+          canonicalDeferredJson: rawJson,
+        },
+      );
+      if (!response.ok) throw new Error("ssr_query_failed_" + response.status);
+      const body = await readBoundedBody(response, 2 * 1024 * 1024);
+      if (!body.ok) throw new Error("ssr_query_response_limit");
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(body.bytes);
+      return rawJson ? text : (JSON.parse(text) as ManagementJsonValue);
+    };
+    const promise = logger
+      ? logger.measure("dashboard.ssr.analytics", execute, {
+          operation: pathname,
+        })
+      : execute();
+    pending.set(key, promise);
+    const deferred = promise.then(
+      (value) =>
+        rawJson && typeof value === "string" ? { json: value } : { value },
+      () => null,
+    );
+    reads[key] = logger ? logger.track(deferred) : deferred;
+    return promise as Promise<T>;
+  };
+}
+
+export async function startSiteAnalyticsStream(input: {
+  request: Request;
+  env: Env;
+  siteId: string;
+  window: TimeWindow;
+  search: string;
+  page?: SiteAnalyticsInitialPage;
+}): Promise<DeferredPrivateReads> {
+  const { request, env, siteId, window, search, page = "overview" } = input;
+  const site = await resolveSsrPrivateSite(request, env, siteId);
+  if (!site) return {};
+  const reads: DeferredPrivateReads = {};
+  const logger = currentInvocationLogger();
+  // A fixed page identifier separates complete SSR invocations from CSR APIs.
+  if (!new URL(request.url).pathname.startsWith("/_serverFn/")) {
+    logger?.setRouteKey(`page.dashboard.analytics.${page}`);
+  }
   const allowedPaths = new Set(
     page === "events"
       ? [
@@ -240,64 +330,13 @@ export async function startSiteAnalyticsStream(input: {
                             "overview-geo-points",
                           ],
   );
-  const transport: PrivateReadTransport = <T>(
-    path: string,
-    params?: PrivateRequestParams,
-  ): Promise<T> => {
-    const pathname = path.replace(/^\/api\/private\//, "");
-    if (
-      !allowedPaths.has(pathname) ||
-      path !== "/api/private/" + pathname ||
-      params?.siteId !== site.id
-    )
-      return Promise.reject(new Error("invalid_ssr_query"));
-    const key = privateReadIdentity(path, params);
-    const existing = pending.get(key);
-    if (existing) return existing as Promise<T>;
-    const url = new URL(path + toQueryString(params), request.url);
-    const child = new Request(url, {
-      headers: request.headers,
-      signal: request.signal,
-    });
-    const execute = async (): Promise<ManagementJsonValue> => {
-      const response = await withDashboardCache(
-        cacheContext,
-        url,
-        () =>
-          executePrivateQuery({
-            env,
-            siteId: site.id,
-            pathname,
-            url,
-            request: child,
-            dashboardMode: true,
-            batchExecution: { capturedAtMs, signal: request.signal },
-          }),
-        {
-          identity: { scope: "private", tenantId: site.id, route: pathname },
-          request: child,
-        },
-      );
-      if (!response.ok) throw new Error("ssr_query_failed_" + response.status);
-      const body = await readBoundedBody(response, 2 * 1024 * 1024);
-      if (!body.ok) throw new Error("ssr_query_response_limit");
-      return JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(body.bytes),
-      ) as ManagementJsonValue;
-    };
-    const promise = logger
-      ? logger.measure("dashboard.ssr.analytics", execute, {
-          operation: pathname,
-        })
-      : execute();
-    pending.set(key, promise);
-    const deferred = promise.then(
-      (value) => ({ value }),
-      () => null,
-    );
-    reads[key] = logger ? logger.track(deferred) : deferred;
-    return promise as Promise<T>;
-  };
+  const transport = createSsrPrivateReadTransport({
+    request,
+    env,
+    siteId: site.id,
+    allowedPaths,
+    reads,
+  });
   if (page === "events" || page === "visitors" || page === "sessions") {
     const start =
       page === "events"

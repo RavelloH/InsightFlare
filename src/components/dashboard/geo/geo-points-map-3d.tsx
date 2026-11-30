@@ -21,6 +21,7 @@ import {
   getVectorBasemapSky,
   getVectorBasemapStyleUrl,
 } from "@/lib/dashboard/map-basemap";
+import { MAP_ACCENT_RGB, resolveMapColor } from "@/lib/dashboard/map-colors";
 import { resolveCountryLabel } from "@/lib/i18n/code-labels";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -48,6 +49,8 @@ interface GeoPointsMap3DProps {
   countryHoverEnabled?: boolean;
   pointColor?: [number, number, number];
   autoRotate?: boolean;
+  /** Start and minimum zoom of the globe; defaults suit the full page. */
+  globeZoom?: number;
   bordered?: boolean;
   selectedCountryCode?: string | null;
   onCountrySelect?: (countryCode: string | null) => void;
@@ -64,7 +67,6 @@ interface ClusteredGeoPoint {
 }
 type EffectiveMapTheme = "light" | "dark";
 const DEFAULT_MAP_HEIGHT_CLASS = "h-[460px]";
-const MAP_ACCENT_RGB: [number, number, number] = [34, 197, 154];
 const MAP_POINT_ALPHA_VISIBLE = 112;
 const CLUSTER_RADIUS_PX = 26;
 const CLUSTER_ZOOM_STEP = 0.25;
@@ -450,15 +452,21 @@ export function GeoPointsMap3D({
   emptyLabel,
   heightClassName = DEFAULT_MAP_HEIGHT_CLASS,
   countryHoverEnabled = true,
-  pointColor = MAP_ACCENT_RGB,
+  pointColor: requestedPointColor = MAP_ACCENT_RGB,
   autoRotate = false,
+  globeZoom,
   bordered = true,
   selectedCountryCode,
   onCountrySelect,
   collapseOverlappingPointColors = false,
   pointCrossfadeEnabled = true,
 }: GeoPointsMap3DProps) {
-  const { resolvedTheme } = useTheme();
+  const { resolvedTheme, colorVisionPreference } = useTheme();
+  const pointColor = resolveMapColor(
+    requestedPointColor,
+    colorVisionPreference,
+  );
+  const mapAccent = resolveMapColor(MAP_ACCENT_RGB, colorVisionPreference);
   const isMobile = useIsMobile();
   const [mounted, setMounted] = useState(false);
   const [countryGeoJson, setCountryGeoJson] = useState<GeoJSON | null>(null);
@@ -544,12 +552,18 @@ export function GeoPointsMap3D({
 
   const initialViewState = useMemo(
     () =>
-      isGlobe
-        ? isMobile
-          ? GLOBE_MOBILE_VIEW_STATE
-          : GLOBE_VIEW_STATE
-        : computeInitialViewState(normalizedPoints),
-    [isGlobe, isMobile, normalizedPoints],
+      isGlobe && globeZoom !== undefined
+        ? {
+            ...GLOBE_VIEW_STATE,
+            zoom: globeZoom,
+            minZoom: Math.min(globeZoom, GLOBE_VIEW_STATE.minZoom ?? globeZoom),
+          }
+        : isGlobe
+          ? isMobile
+            ? GLOBE_MOBILE_VIEW_STATE
+            : GLOBE_VIEW_STATE
+          : computeInitialViewState(normalizedPoints),
+    [globeZoom, isGlobe, isMobile, normalizedPoints],
   );
   const mobileMinZoom =
     initialViewState.minZoom ?? DEFAULT_VIEW_STATE.minZoom ?? 0;
@@ -686,7 +700,13 @@ export function GeoPointsMap3D({
       new ScatterplotLayer<ClusteredGeoPoint>({
         id,
         data,
-        getFillColor: (item) => withAlpha(item.color ?? pointColor, alpha),
+        getFillColor: (item) =>
+          withAlpha(
+            item.color
+              ? resolveMapColor(item.color, colorVisionPreference)
+              : pointColor,
+            alpha,
+          ),
         getPosition: (item) => [item.longitude, item.latitude],
         getRadius: (item) => computeClusterPointRadius(item.count, currentZoom),
         radiusUnits: "pixels",
@@ -732,17 +752,17 @@ export function GeoPointsMap3D({
           normalizedSelectedCountryCode &&
           resolveCountryCodeFromFeature(feature) ===
             normalizedSelectedCountryCode
-            ? withAlpha(MAP_ACCENT_RGB, 80)
+            ? withAlpha(mapAccent, 80)
             : [0, 0, 0, 0],
         getLineColor: (feature) =>
           countryHoverEnabled &&
           normalizedSelectedCountryCode &&
           resolveCountryCodeFromFeature(feature) ===
             normalizedSelectedCountryCode
-            ? withAlpha(MAP_ACCENT_RGB, 255)
+            ? withAlpha(mapAccent, 255)
             : countryHoverEnabled &&
                 resolveCountryFeatureKey(feature) === hoveredCountryKey
-              ? withAlpha(MAP_ACCENT_RGB, 240)
+              ? withAlpha(mapAccent, 240)
               : [0, 0, 0, 0],
         getLineWidth: (feature) =>
           countryHoverEnabled &&
@@ -798,6 +818,8 @@ export function GeoPointsMap3D({
     outgoingAlpha,
     outgoingClusters,
     pointColor,
+    mapAccent,
+    colorVisionPreference,
   ]);
 
   const hoveredCountryLabel = useMemo(() => {

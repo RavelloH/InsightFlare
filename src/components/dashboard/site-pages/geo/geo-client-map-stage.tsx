@@ -25,6 +25,7 @@ import {
   applyVectorBasemapColorOverrides,
   getVectorBasemapStyleUrl,
 } from "@/lib/dashboard/map-basemap";
+import { MAP_ACCENT_RGB, resolveMapColor } from "@/lib/dashboard/map-colors";
 import { resolveCountryLabel } from "@/lib/i18n/code-labels";
 import type { Locale } from "@/lib/i18n/config";
 export interface GeoClientMapPoint {
@@ -81,7 +82,6 @@ const DEFAULT_VIEW_STATE: MapViewState = {
   pitch: 0,
   bearing: 0,
 };
-const MAP_ACCENT_RGB: [number, number, number] = [34, 197, 154];
 const MAP_POINT_ALPHA_VISIBLE = 112;
 const CLUSTER_RADIUS_PX = 26;
 const CLUSTER_ZOOM_STEP = 0.25;
@@ -408,7 +408,8 @@ export const GeoClientMapStage = memo(function GeoClientMapStage({
   sessionsLabel,
   onSelectLocation,
 }: GeoClientMapStageProps) {
-  const { resolvedTheme } = useTheme();
+  const { resolvedTheme, colorVisionPreference } = useTheme();
+  const mapAccent = resolveMapColor(MAP_ACCENT_RGB, colorVisionPreference);
   const [countryGeoJson, setCountryGeoJson] = useState<GeoJSON | null>(null);
   const [hoveredCountryKey, setHoveredCountryKey] = useState<string | null>(
     null,
@@ -587,7 +588,7 @@ export const GeoClientMapStage = memo(function GeoClientMapStage({
       new ScatterplotLayer<ClusteredGeoPoint>({
         id,
         data,
-        getFillColor: withAlpha(MAP_ACCENT_RGB, alpha),
+        getFillColor: withAlpha(mapAccent, alpha),
         getPosition: (item) => [item.longitude, item.latitude],
         getRadius: (item) => computeClusterPointRadius(item.count, currentZoom),
         radiusUnits: "pixels",
@@ -628,7 +629,7 @@ export const GeoClientMapStage = memo(function GeoClientMapStage({
           getFillColor: () => [0, 0, 0, 0],
           getLineColor: (feature) =>
             resolveCountryFeatureKey(feature) === hoveredCountryKey
-              ? withAlpha(MAP_ACCENT_RGB, 240)
+              ? withAlpha(mapAccent, 240)
               : [0, 0, 0, 0],
           getLineWidth: (feature) =>
             resolveCountryFeatureKey(feature) === hoveredCountryKey ? 2.5 : 0,
@@ -670,6 +671,7 @@ export const GeoClientMapStage = memo(function GeoClientMapStage({
     outgoingAlpha,
     outgoingClusters,
     showCountryHover,
+    mapAccent,
   ]);
 
   const hoveredCountryLabel = useMemo(() => {
