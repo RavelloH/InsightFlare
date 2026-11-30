@@ -185,6 +185,34 @@ describe("annotation resource HTTP API", () => {
         canManage: true,
       });
       expect((await privatePatch()).status).toBe(200);
+      for (const query of [
+        "?siteId=a&limit=0",
+        "?siteId=a&limit=2&limit=3",
+        "?siteId=a&unexpected=1",
+      ]) {
+        expect((await app.request(privateUrl + query, {}, env)).status).toBe(
+          400,
+        );
+      }
+      const malformed = await app.request(
+        privateUrl + "?siteId=a",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{",
+        },
+        env,
+      );
+      expect(malformed.status).toBe(400);
+      expect(
+        (
+          await app.request(
+            privateUrl + "?siteId=a",
+            { method: "POST", body: "bad" },
+            env,
+          )
+        ).status,
+      ).toBe(415);
       const privateCreated = await app.request(
         privateUrl + "?siteId=a",
         {

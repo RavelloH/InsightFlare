@@ -127,7 +127,8 @@ export async function executeAuthorizedAnnotationOperation(
 }
 
 const isDemoBuild = import.meta.env.VITE_DEMO_MODE === "1";
-const demoCursorSecret = isDemoBuild ? crypto.randomUUID() : "";
+// Worker isolates may generate randomness only within a request handler.
+let demoCursorSecret: string | undefined;
 
 /** Session and site authorization must already have been checked. */
 export async function executePrivateAnnotationOperation(
@@ -138,7 +139,9 @@ export async function executePrivateAnnotationOperation(
   input: ApiV1ApplicationOperationMap[AnnotationOperation]["input"],
 ): Promise<AnnotationOutcome> {
   return executeAuthorizedAnnotationOperation(
-    isDemoBuild ? { ...env, MAIN_SECRET: demoCursorSecret } : env,
+    isDemoBuild
+      ? { ...env, MAIN_SECRET: (demoCursorSecret ??= crypto.randomUUID()) }
+      : env,
     { siteId, audience: ["private", userId], actorId: userId },
     operation,
     input,

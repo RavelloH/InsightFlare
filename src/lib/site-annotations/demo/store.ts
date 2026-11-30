@@ -8,7 +8,7 @@ import type {
 
 import { DEMO_ANNOTATION_SEEDS } from "./seeds";
 const MAX_SITE_ANNOTATIONS = 1000;
-const SEED_REFERENCE_TIME = Math.floor(Date.now() / 60_000) * 60_000;
+let seedReferenceTime: number | undefined;
 const sites = new Map<string, Map<string, SiteAnnotation>>();
 
 function rowsForSite(siteId: string) {
@@ -17,7 +17,8 @@ function rowsForSite(siteId: string) {
     rows = new Map();
     // Minute-aligned reference time keeps the relative scenarios stable in
     // one demo session and avoids future timestamps.
-    const now = SEED_REFERENCE_TIME;
+    const now = (seedReferenceTime ??=
+      Math.floor(Date.now() / 60_000) * 60_000);
     const examples = DEMO_ANNOTATION_SEEDS[siteId] ?? [];
     for (const [
       index,

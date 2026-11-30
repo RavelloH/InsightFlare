@@ -90,4 +90,13 @@ describe("annotation streamed first page", () => {
     expect(await Object.values(reads)[0]).toBeNull();
     expect(execute).not.toHaveBeenCalled();
   });
+
+  it("falls back to the browser when the streamed annotation request fails", async () => {
+    session.mockResolvedValue({ userId: "u" });
+    execute.mockRejectedValueOnce(new Error("D1 unavailable"));
+    const reads: DeferredPrivateReads = {};
+    startAnnotationInitialRead({ ...base, reads });
+    expect(await Object.values(reads)[0]).toBeNull();
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
 });
