@@ -2967,6 +2967,25 @@ describe("realtime client", () => {
       persistedTail: [["old", now - 1000]],
     });
     expect(baseline?.distinct).toBeUndefined();
+    expect(observer.createMockBaseline(0)).toBeNull();
+    const trendTemplate = {
+      trend: [
+        [now - 86400000, now - 1800000, 40],
+        [now - 1800000, now + 1000, 60],
+      ] as const,
+      trendCalendar: { interval: "hour", timeZone: "UTC" } as const,
+    };
+    const weighted = observer.createMockBaseline(100, trendTemplate);
+    expect(weighted?.trend?.reduce((sum, row) => sum + row[2], 0)).toBe(100);
+    expect(weighted?.trend?.[1]?.[2]).toBeGreaterThanOrEqual(1);
+    const emptyWeights = observer.createMockBaseline(100, {
+      ...trendTemplate,
+      trend: [
+        [now - 86400000, now - 1800000, 0],
+        [now - 1800000, now + 1000, 0],
+      ],
+    });
+    expect(emptyWeights?.trend?.map((row) => row[2])).toEqual([0, 100]);
     expect(observer.installBaseline(baseline!)).toBe(true);
     expect(observer.read()).toMatchObject({
       phase: "observed",
@@ -2999,5 +3018,28 @@ describe("realtime client", () => {
     expect(
       client.getRealtimeChannelState("site-release-before-mock").status,
     ).toBe("disconnected");
+  });
+
+  it("shares live badge ownership across reports without creating sockets", async () => {
+    const client = await importClientWithEnv();
+    const listener = vi.fn();
+    const unsubscribe = client.subscribeLiveOverview(listener);
+    expect(client.isLiveOverview()).toBe(false);
+    const first = client.retainLiveOverview("site-a");
+    const second = client.retainLiveOverview("site-a");
+    const other = client.retainLiveOverview("site-b");
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(client.isLiveOverview("site-a")).toBe(true);
+    first();
+    first();
+    expect(client.isLiveOverview("site-a")).toBe(true);
+    second();
+    expect(client.isLiveOverview("site-a")).toBe(false);
+    expect(client.isLiveOverview("site-b")).toBe(true);
+    expect(listener).toHaveBeenCalledTimes(3);
+    unsubscribe();
+    other();
+    expect(listener).toHaveBeenCalledTimes(3);
+    expect(sockets).toHaveLength(0);
   });
 });

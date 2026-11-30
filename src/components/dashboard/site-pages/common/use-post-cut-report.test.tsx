@@ -1,5 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resolveTimeWindow } from "@/lib/dashboard/query-state";
@@ -10,6 +11,10 @@ const mocks = vi.hoisted(() => ({
   state: null as unknown as RealtimeChannelState,
   begin: vi.fn(),
   retain: vi.fn(),
+  beginOverview: vi.fn(),
+  refresh: vi.fn(),
+  fetchOverview: vi.fn(),
+  fetchTrend: vi.fn(),
 }));
 vi.mock("@/hooks/use-realtime-channel", () => ({
   useRealtimeChannelSelector: (
@@ -17,13 +22,35 @@ vi.mock("@/hooks/use-realtime-channel", () => ({
     select: (s: RealtimeChannelState) => unknown,
     _equal: unknown,
     options: { enabled: boolean },
-  ) => (options.enabled ? select(mocks.state) : null),
+  ) =>
+    select(
+      options.enabled
+        ? mocks.state
+        : ({
+            status: "disconnected",
+            snapshotActiveNow: null,
+            events: [],
+            visits: [],
+            points: [],
+          } as unknown as RealtimeChannelState),
+    ),
 }));
 vi.mock("@/lib/realtime/client", () => ({
   beginObservedPostCut: mocks.begin,
   retainLiveOverview: mocks.retain,
+  beginObservedOverviewViews: mocks.beginOverview,
+  requestRealtimeSnapshotRefresh: mocks.refresh,
+}));
+vi.mock("@/lib/dashboard/client/data/index", () => ({
+  fetchOverview: mocks.fetchOverview,
+  fetchTrend: mocks.fetchTrend,
 }));
 import { usePostCutReport } from "@/components/dashboard/site-pages/common/use-post-cut-report";
+import {
+  overviewSummaryQueryOptions,
+  useOverviewLiveReport,
+} from "@/components/dashboard/site-pages/overview/metrics-data";
+import { EMPTY_DASHBOARD_FILTER_DOCUMENT } from "@/lib/dashboard/filter-state";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const now = Date.UTC(2026, 10, 30, 12, 0);
@@ -171,5 +198,176 @@ describe("post-cut report page lifecycle", () => {
     await render();
     expect(container.textContent).toBe("static");
     expect(mocks.retain).not.toHaveBeenCalled();
+  });
+});
+
+describe("overview live report capture and recovery", () => {
+  let container: HTMLDivElement, root: Root, queryClient: QueryClient;
+  let visibility: "visible" | "hidden";
+  let state: unknown;
+  let onChange: (value: unknown) => void;
+  const refreshWindow = vi.fn();
+  const dispose = vi.fn();
+  const baseline = { historicalViews: 10 };
+  const observed = {
+    phase: "observed",
+    views: 10,
+    additionalViews: 0,
+    endExclusiveMs: now + 1,
+    distinct: { visitors: 2, sessions: 2, bounces: 1 },
+  };
+  const session = {
+    read: () => state,
+    readTrend: () => null,
+    readIdentityTrend: () => null,
+    readDimensions: () => null,
+    installBaseline: vi.fn(() => {
+      state = observed;
+      return true;
+    }),
+    invalidate: vi.fn((reason: string) => {
+      state = { phase: "invalid", reason };
+      onChange(state);
+    }),
+    advanceEnd: vi.fn(),
+    dispose,
+    createMockBaseline: vi.fn(() => baseline),
+  };
+  const props = {
+    siteId: "overview-site",
+    window: { ...win, to: now + 1 },
+    filters: EMPTY_DASHBOARD_FILTER_DOCUMENT,
+    comparisonQuery: null,
+    authorizationScope: "auth",
+    enabled: true,
+    refreshWindow,
+  };
+  function Page(input: typeof props) {
+    const report = useOverviewLiveReport(input);
+    return <div>{report.displayResult?.phase ?? "static"}</div>;
+  }
+  async function render(input = props) {
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <Page {...input} />
+        </QueryClientProvider>,
+      );
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+  }
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+    vi.stubEnv("VITE_DEMO_MODE", "0");
+    visibility = "visible";
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(
+      () => visibility,
+    );
+    vi.clearAllMocks();
+    state = { phase: "collecting" };
+    mocks.state = {
+      status: "connected",
+      hasConnected: true,
+      activeNow: 1,
+      visitorsLast30m: 1,
+      viewsLast30m: 1,
+      snapshotActiveNow: 1,
+      events: [],
+      visits: [],
+      points: [],
+      snapshotCoverage: {
+        fromMs: now - 1800000,
+        toMs: now,
+        eventsComplete: true,
+        visitsComplete: true,
+        pendingOlderVisitsComplete: true,
+      },
+    } as RealtimeChannelState;
+    mocks.beginOverview.mockImplementation((_scope, callback) => {
+      onChange = callback;
+      return session;
+    });
+    mocks.refresh.mockResolvedValue(true);
+    mocks.fetchOverview.mockResolvedValue({
+      ok: true,
+      data: { views: 10 },
+      previousData: { views: 5 },
+      detail: { interval: "hour", data: [] },
+      viewsBaseline: baseline,
+    });
+    queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    queryClient.setQueryData<unknown>(
+      overviewSummaryQueryOptions(props).queryKey,
+      {
+        overview: { ok: true, data: { views: 10 } },
+      },
+    );
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    queryClient.clear();
+    container.remove();
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+  it("captures once, removes the identity baseline from the query cache, and freezes verified data during budget recovery", async () => {
+    await render();
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+    expect(session.installBaseline).toHaveBeenCalledWith(baseline);
+    expect(container.textContent).toBe("observed");
+    expect(
+      queryClient.getQueryData(overviewSummaryQueryOptions(props).queryKey),
+    ).not.toHaveProperty("overview.viewsBaseline");
+    await act(async () => {
+      session.invalidate("budget");
+    });
+    expect(refreshWindow).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toBe("observed");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30001);
+    });
+    expect(container.textContent).toBe("invalid");
+    expect(refreshWindow).toHaveBeenCalledTimes(1);
+    await render({ ...props, enabled: false });
+    expect(container.textContent).toBe("static");
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+  it("does not capture while hidden or retry an unavailable refresh", async () => {
+    visibility = "hidden";
+    mocks.refresh.mockResolvedValue(false);
+    await render();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    visibility = "visible";
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+    expect(mocks.beginOverview).not.toHaveBeenCalled();
+    await render();
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  });
+  it("does not install a response from a cancelled generation", async () => {
+    let resolve!: (value: boolean) => void;
+    mocks.refresh.mockReturnValue(
+      new Promise<boolean>((done) => {
+        resolve = done;
+      }),
+    );
+    await render();
+    await render({ ...props, enabled: false });
+    await act(async () => {
+      resolve(true);
+    });
+    expect(mocks.beginOverview).not.toHaveBeenCalled();
+    expect(session.installBaseline).not.toHaveBeenCalled();
   });
 });

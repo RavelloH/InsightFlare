@@ -213,4 +213,41 @@ describe("bounded disjoint report suffix", () => {
       { country: "JP", views: 2, visitors: 1, sessions: 2 },
     ]);
   });
+
+  it("drops only distinct membership when identity storage exceeds its budget", () => {
+    const projector = createGeoPostCutProjector();
+    expect(
+      projector.accept(fact("a", 101, { visitorId: "x".repeat(129) }), 101),
+    ).toBe(true);
+    expect(projector.read().countryDistinct).toBeUndefined();
+    expect(projector.read().countryViews).toEqual([["US", 1]]);
+    expect(projector.accept(fact("b", 102), 102)).toBe(true);
+    expect(projector.read().countryViews).toEqual([["US", 2]]);
+    const bounded = createGeoPostCutProjector();
+    for (let i = 0; i < 5000; i++)
+      bounded.accept(fact("v" + i, 102, { visitorId: "v" + i }), 102);
+    expect(bounded.read().countryDistinct).toBeUndefined();
+    expect(bounded.read().countryViews).toEqual([["US", 5000]]);
+  });
+  it("rejects oversized country and coordinate domains rather than publishing partial maps", () => {
+    const p = createGeoPostCutProjector();
+    expect(p.accept(fact("a", 101, { country: "x".repeat(17) }), 101)).toBe(
+      false,
+    );
+    for (let i = 0; i < 300; i++)
+      expect(p.accept(fact("v" + i, 101, { country: "X" + i }), 101)).toBe(
+        true,
+      );
+    expect(p.accept(fact("b", 101, { country: "OTHER" }), 101)).toBe(false);
+    const q = createGeoPostCutProjector();
+    let accepted = 0;
+    while (
+      accepted < 1100 &&
+      q.accept(fact("v" + accepted, 101, { latitude: accepted / 1000 }), 101)
+    )
+      accepted++;
+    expect(accepted).toBeGreaterThan(0);
+    expect(accepted).toBeLessThanOrEqual(1024);
+    expect(mergeGeoPostCutCountries([], [["not-a-code", 1]])).toEqual([]);
+  });
 });

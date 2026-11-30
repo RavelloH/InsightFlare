@@ -83,4 +83,40 @@ describe("fixed dimension deltas", () => {
     p.activate("unknown", 101);
     expect(p.read()).toBeUndefined();
   });
+
+  it("bounds pending captures and deduplicates a repeated buffered visit", () => {
+    const p = createFixedDimensionDeltas(100);
+    p.capture({ visitId: "v", country: "JP" }, 100);
+    p.capture({ visitId: "v", country: "US" }, 100);
+    p.activate("v", 100);
+    expect(p.read()?.rows.country).toEqual([["JP", 1]]);
+    for (let i = 0; i < 5001; i++)
+      p.capture({ visitId: String(i), pathname: "/path" }, 100);
+    expect(p.read()).toBeUndefined();
+  });
+  it("discards oversized coordinate groups while preserving country views and invalidates only session paths", () => {
+    const p = createFixedDimensionDeltas(100);
+    p.installSessionPaths(undefined);
+    for (let i = 0; i < 1100; i++) {
+      const id = String(i);
+      p.capture(
+        {
+          visitId: id,
+          country: "JP",
+          latitude: i / 1000,
+          longitude: 10,
+          sessionId: "s",
+          pathname: "/a",
+        },
+        100 + i,
+      );
+      p.activate(id, 100 + i, false, i === 0);
+    }
+    expect(p.read()?.points).toBeUndefined();
+    expect(p.read()?.rows.country).toEqual([["JP", 1100]]);
+    expect(p.read()?.sessionPaths?.entry).toEqual([["/a", 1]]);
+    p.invalidateSessionPaths();
+    expect(p.read()?.sessionPaths).toBeUndefined();
+    expect(p.read()?.rows.country).toEqual([["JP", 1100]]);
+  });
 });

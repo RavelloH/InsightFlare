@@ -264,9 +264,9 @@ function createScrollbar(
     rail.className = "os-scrollbar-track";
     const handle = document.createElement("div");
     handle.className = "os-scrollbar-handle";
-    rail.append(handle);
-    element.append(rail);
-    host.append(element);
+    rail.appendChild(handle);
+    element.appendChild(rail);
+    host.appendChild(element);
     const track: ScrollbarTrack = {
       axis,
       element,

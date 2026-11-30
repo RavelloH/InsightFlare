@@ -68,4 +68,36 @@ describe("session path projection", () => {
       q.observe(String(i), "v" + i, 101, "/p/" + i, true);
     expect(q.read()).toBeUndefined();
   });
+
+  it("rejects oversized historical candidates and keeps unknown historical paths out of the projection", () => {
+    const collector = createSessionPathSeedCollector();
+    collector.add("s", "v", 90, "/".repeat(513));
+    expect(collector.read(new Map([["s", 1]]))).toBeUndefined();
+    const bounded = createSessionPathSeedCollector();
+    for (let i = 0; i < 2049; i++) bounded.add("s" + i, "v", 90, "");
+    expect(bounded.read(new Map())).toBeUndefined();
+    const duplicate = createSessionPathProjection(100);
+    duplicate.install([
+      ["s", null, null],
+      ["s", null, null],
+    ]);
+    duplicate.observe("new", "n", 101, "/new", true);
+    expect(duplicate.read()).toBeUndefined();
+    const p = createSessionPathProjection(100);
+    p.install(undefined);
+    p.install([["s", null, null]]);
+    p.observe("s", "n", 101, "/unknown", false);
+    expect(p.read()).toBeUndefined();
+    p.observe("new", "n", 101, "/new", true);
+    expect(p.read()?.entry).toEqual([["/new", 1]]);
+    p.observe("new", "v", 102, "/".repeat(513), true);
+    expect(p.read()).toBeUndefined();
+  });
+  it("bounds tracked bytes even when all sessions use the same path", () => {
+    const p = createSessionPathProjection(100);
+    p.install(undefined);
+    for (let i = 0; i < 512; i++)
+      p.observe("s" + i, "v", 101, "/".repeat(500), true);
+    expect(p.read()).toBeUndefined();
+  });
 });
