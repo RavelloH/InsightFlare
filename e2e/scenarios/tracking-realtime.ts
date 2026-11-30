@@ -1533,11 +1533,13 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           "data-overview-live-sessions",
           "2",
         );
-        await context.flushSite(page, id);
-        expect((await context.readSiteOverview(page, id)).views).toBe(4);
         await expect(activityNotice).toHaveCount(0);
+        // Count application requests before the independent SQL oracle,
+        // whose explicit API read is also observed by this page listener.
         expect(requests.length).toBe(automaticRequests);
         expect(sockets).toBe(automaticSockets);
+        await context.flushSite(page, id);
+        expect((await context.readSiteOverview(page, id)).views).toBe(4);
         await changeSearch("filter[page.path]", "/preview-next");
         await expect(metrics).toHaveAttribute("data-overview-live", "false");
         await expect(metrics).toHaveAttribute("data-overview-views", "1", {
