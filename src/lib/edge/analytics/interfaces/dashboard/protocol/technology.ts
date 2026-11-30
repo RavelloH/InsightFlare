@@ -7,8 +7,6 @@ import {
 } from "@/lib/edge/analytics/contract";
 import { queryWindowToTime } from "@/lib/edge/analytics/contract";
 import {
-  isRealtimeObservationEnabled,
-  parseBooleanSearchParam,
   parseInterval,
   parseLimit,
   parseQueryLimit,
@@ -21,7 +19,6 @@ import {
 import {
   badRequest,
   jsonResponseWith,
-  PRIVATE_CACHE_HEADERS,
   queryErrorResponse,
   type ResponseContext,
 } from "@/lib/edge/analytics/interfaces/dashboard/protocol/responses";
@@ -55,66 +52,14 @@ async function executeTechnology<T>(
     ...shape(result.data as T),
   });
 }
-export async function handleBrowserTrendContract(
+export function handleBrowserTrendContract(
   env: Env,
   siteId: string,
   url: URL,
   ctx?: ResponseContext,
   queryContext = siteQueryContext(siteId, "private-dashboard"),
-  allowLiveCapture = false,
 ) {
   const interval = parseInterval(url);
-  const limit = parseLimit(url, 5, 12);
-  const liveRequested =
-    allowLiveCapture &&
-    queryContext.policy.audience === "private-dashboard" &&
-    isRealtimeObservationEnabled() &&
-    parseBooleanSearchParam(url, "liveShareCut");
-  if (liveRequested) {
-    const window = parseWindow(url);
-    if (!window) return badRequest("Invalid time window");
-    const filters = parseFilterUrlForAudience(
-      queryContext.policy.audience,
-      url,
-    );
-    const cut = Math.min(window.endExclusiveMs, window.nowMs);
-    if (
-      filters.root === null &&
-      !url.searchParams.has("compare") &&
-      cut > window.startMs &&
-      Math.abs(window.endExclusiveMs - window.nowMs) <= 60_000
-    ) {
-      const result = await createEdgeSiteAnalyticsRuntime({
-        env,
-        siteId,
-      }).execute("share-trend", {
-        context: queryContext,
-        time: queryWindowToTime({ ...window, endExclusiveMs: cut }),
-        filters,
-        variant: "browser",
-        interval,
-        limit,
-        capturePartialSeed: true,
-      });
-      if (!result.ok) return queryErrorResponse(result.error);
-      const trend = result.data as TechnologyTrend & { partialSeed?: unknown };
-      return jsonResponseWith(
-        ctx!,
-        {
-          ok: true,
-          interval,
-          series: trend.series,
-          data: trend.data,
-          liveCutMs: cut,
-          ...(trend.partialSeed === undefined
-            ? {}
-            : { partialSeed: trend.partialSeed }),
-        },
-        200,
-        PRIVATE_CACHE_HEADERS,
-      );
-    }
-  }
   return executeTechnology<TechnologyTrend>(
     "share-trend",
     env,
@@ -122,7 +67,7 @@ export async function handleBrowserTrendContract(
     url,
     ctx,
     queryContext,
-    { variant: "browser", interval, limit },
+    { variant: "browser", interval, limit: parseLimit(url, 5, 12) },
     (trend) => ({ interval, series: trend.series, data: trend.data }),
   );
 }

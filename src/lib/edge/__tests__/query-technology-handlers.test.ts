@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { siteQueryContext } from "@/lib/edge/analytics/contract";
 import {
   handleBrowserCrossBreakdownContract as handleBrowserCrossBreakdown,
   handleBrowserEngineTrendContract as handleBrowserEngineTrend,
@@ -199,68 +198,6 @@ describe("edge query technology handlers", () => {
     );
   });
 
-  it("forwards the direct current browser capture through the real runtime and preserves ordinary calls", async () => {
-    const now = toMs + 15000;
-    vi.stubEnv("DEV", false);
-    vi.stubEnv("VITE_DEMO_MODE", "0");
-    vi.stubEnv("VITE_REALTIME_OBSERVATION_MODE", "1");
-    vi.useFakeTimers();
-    vi.setSystemTime(now);
-    const partialSeed = {
-      point: { ...trendData[0], totalVisitors: 0, visitorsBySeries: {} },
-      identities: [],
-    };
-    queryMocks.queryBrowserTrendFromD1.mockResolvedValue({
-      ...trendResult,
-      partialSeed,
-    });
-    try {
-      const url = testUrl({
-        to: now + 15000,
-        interval: "hour",
-        liveShareCut: 1,
-      });
-      const response = await handleBrowserTrend(
-        env,
-        siteId,
-        url,
-        undefined,
-        siteQueryContext(siteId, "private-dashboard"),
-        true,
-      );
-      expect(await responseJson(response)).toMatchObject({
-        ok: true,
-        liveCutMs: now,
-        partialSeed,
-      });
-      expect(queryMocks.queryBrowserTrendFromD1).toHaveBeenLastCalledWith(
-        env,
-        siteId,
-        expect.objectContaining({ endExclusiveMs: now }),
-        "hour",
-        expect.any(Object),
-        5,
-        true,
-      );
-      const ordinary = await handleBrowserTrend(env, siteId, url);
-      expect(await responseJson(ordinary)).toEqual({
-        ok: true,
-        interval: "hour",
-        ...trendResult,
-      });
-      expect(queryMocks.queryBrowserTrendFromD1).toHaveBeenLastCalledWith(
-        env,
-        siteId,
-        expect.objectContaining({ endExclusiveMs: now + 15000 }),
-        "hour",
-        expect.any(Object),
-        5,
-      );
-    } finally {
-      vi.useRealTimers();
-      vi.unstubAllEnvs();
-    }
-  });
   it("falls back browser engine trend interval and limit", async () => {
     queryMocks.queryBrowserEngineTrendFromD1.mockResolvedValue(trendResult);
 

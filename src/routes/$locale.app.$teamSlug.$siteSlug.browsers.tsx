@@ -73,16 +73,6 @@ function Page() {
   return (
     <BrowsersClientPage
       deferredReads={reads}
-      realtimeAuthorizationScope={JSON.stringify([
-        c.user.id,
-        c.user.systemRole,
-        c.user.updatedAt,
-        c.activeTeam.id,
-        c.activeTeam.membershipRole,
-        c.activeTeam.updatedAt,
-        c.activeSite.id,
-        c.activeSite.updatedAt,
-      ])}
       locale={locale}
       messages={messages}
       siteId={c.activeSite.id}

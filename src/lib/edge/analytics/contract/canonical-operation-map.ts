@@ -253,7 +253,6 @@ export type LegacyTeamDashboardQuery = BaseQuery & {
 };
 export type CanonicalShareTrendQuery =
   | (BaseQuery & {
-      readonly capturePartialSeed?: boolean;
       readonly variant:
         "browser" | "browser-engine" | "referrer" | "referrer-channel";
       readonly interval: Interval;

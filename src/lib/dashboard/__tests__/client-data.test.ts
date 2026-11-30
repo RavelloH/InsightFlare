@@ -59,10 +59,7 @@ import {
   toQueryString,
   withFilters,
 } from "@/lib/dashboard/client/data";
-import {
-  captureBrowserShareTrend,
-  startTechnologyInitialReads,
-} from "@/lib/dashboard/client/data/browser";
+import { startTechnologyInitialReads } from "@/lib/dashboard/client/data/browser";
 import { startEventsInitialReads } from "@/lib/dashboard/client/data/events";
 import { startGeoInitialReads } from "@/lib/dashboard/client/data/geo";
 import { startOverviewInitialReads } from "@/lib/dashboard/client/data/overview";
@@ -2054,86 +2051,6 @@ describe("Dashboard Client Data Processing Utilities", () => {
       expect(fetchMock).toHaveBeenCalledTimes(10);
       for (const [, init] of fetchMock.mock.calls) {
         expect((init as RequestInit).signal).toBe(controller.signal);
-      }
-    });
-
-    it("fetches a live browser share capture directly without cache or request dedupe", async () => {
-      const body = {
-        ok: true,
-        interval: mockWindow.interval,
-        series: [],
-        data: [],
-        liveCutMs: mockWindow.to,
-      };
-      const fetchMock = vi
-        .fn()
-        .mockImplementation(() => Promise.resolve(freshJsonResponse(body)));
-      globalThis.fetch = fetchMock as any;
-      const controller = new AbortController();
-      const [a, b] = await Promise.all([
-        captureBrowserShareTrend(
-          "capture-site",
-          mockWindow,
-          5,
-          controller.signal,
-        ),
-        captureBrowserShareTrend(
-          "capture-site",
-          mockWindow,
-          5,
-          controller.signal,
-        ),
-      ]);
-      expect(a).toEqual(body);
-      expect(b).toEqual(body);
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-      for (const [url, init] of fetchMock.mock.calls) {
-        expect(String(url)).toContain("/api/private/browser-trend?");
-        expect(String(url)).toContain("liveShareCut=1");
-        expect(init).toMatchObject({
-          cache: "no-store",
-          signal: controller.signal,
-        });
-      }
-      await fetchBrowserTrend("capture-site", mockWindow);
-      expect(String(fetchMock.mock.calls[2][0])).not.toContain("liveShareCut");
-    });
-
-    it("captures local weighted Demo data without requesting an identity wire payload", async () => {
-      vi.stubEnv("DEV", true);
-      vi.stubEnv("VITE_DEMO_MODE", "1");
-      try {
-        const point = {
-          bucket: 0,
-          timestampMs: mockWindow.from,
-          totalVisitors: 0,
-          visitorsBySeries: {},
-        };
-        const body = {
-          ok: true,
-          interval: mockWindow.interval,
-          series: [],
-          data: [point, { ...point, timestampMs: mockWindow.to }],
-        };
-        const fetchMock = vi
-          .fn()
-          .mockImplementation(() => Promise.resolve(freshJsonResponse(body)));
-        globalThis.fetch = fetchMock as any;
-        const result = await captureBrowserShareTrend(
-          "demo-capture",
-          mockWindow,
-          5,
-          new AbortController().signal,
-        );
-        expect(result.liveCutMs).toBe(Math.min(mockWindow.to, Date.now()));
-        expect(
-          result.data.every((p) => p.timestampMs < result.liveCutMs!),
-        ).toBe(true);
-        expect(String(fetchMock.mock.calls[0][0])).not.toContain(
-          "liveShareCut",
-        );
-      } finally {
-        vi.unstubAllEnvs();
       }
     });
 

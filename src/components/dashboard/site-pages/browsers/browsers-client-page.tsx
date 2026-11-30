@@ -24,14 +24,12 @@ interface BrowsersClientPageProps {
   siteId: string;
   pathname: string;
   deferredReads?: DeferredPrivateReads | null;
-  realtimeAuthorizationScope?: string;
 }
 export function BrowsersClientPage({
   locale,
   messages,
   siteId,
   deferredReads,
-  realtimeAuthorizationScope,
 }: BrowsersClientPageProps) {
   const { filters, window } = useDashboardQuery() as {
     filters: FilterDocument;
@@ -59,7 +57,6 @@ export function BrowsersClientPage({
       />
 
       <BrowserShareTrendCard
-        realtimeAuthorizationScope={realtimeAuthorizationScope}
         locale={locale}
         messages={messages}
         siteId={siteId}

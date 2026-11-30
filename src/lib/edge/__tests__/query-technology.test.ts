@@ -262,322 +262,48 @@ describe("edge query technology dimension parsers", () => {
 });
 
 describe("edge query technology D1 mapping", () => {
-  it.each([false, true])(
-    "captures complete latest identities in one visit scan (compression=%s)",
-    async (compressIdentities) => {
-      const { env, d1 } = createSqliteTrendEnv();
-      const window = queryWindow();
-      const at = (minute: number) => Date.UTC(2026, 0, 1, 0, minute);
-      const insert = d1.database.prepare(
-        "INSERT INTO visits(visit_id,site_id,visitor_id,session_id,started_at,browser) VALUES(?,'site-1',?,?,?,?)",
-      );
-      try {
-        insert.run("old", "alpha", "s", at(30), "Chrome");
-        insert.run("a", "alpha", "s", at(65), "Chrome");
-        insert.run("z", "alpha", "s2", at(65), "Firefox");
-        insert.run("b", "bravo", "s3", at(66), "Edge");
-        insert.run("cut", "late", "s4", at(70), "Chrome");
-        insert.run("anonymous", "", "s5", at(67), "Chrome");
-        const query = (
-          capturePartialSeed: boolean,
-          filters = EMPTY_FILTER_DOCUMENT,
-          range = window,
-        ) =>
-          queryShareTrendFromD1(
-            env,
-            "site-1",
-            range,
-            "hour",
-            filters,
-            1,
-            "TRIM(COALESCE(browser, ''))",
-            "browser",
-            { compressIdentities, capturePartialSeed },
-          );
-        const ordinary = await query(false);
-        const captured = await query(true);
-        const { partialSeed, ...historical } = captured;
-        expect(historical).toEqual(ordinary);
-        expect(ordinary).not.toHaveProperty("partialSeed");
-        expect(partialSeed?.point).toEqual(ordinary.data[1]);
-        expect(partialSeed?.identities).toHaveLength(2);
-        expect(partialSeed?.identities).toEqual(
-          expect.arrayContaining([
-            ["alpha", at(65), "z", "Firefox"],
-            ["bravo", at(66), "b", "Edge"],
-          ]),
-        );
-        expect(d1.calls).toHaveLength(2);
-        expect(d1.calls[0].sql).not.toContain("seedOrder");
-        expect(d1.calls[1].sql).toContain("LIMIT 513");
+  it("shares one indexed historical scan for independent browser and engine trends", async () => {
+    const { env, d1 } = createSqliteTrendEnv();
+    const window = queryWindow();
+    const at = (minute: number) => Date.UTC(2026, 0, 1, 0, minute);
+    const insert = d1.database.prepare(
+      "INSERT INTO visits(visit_id,site_id,visitor_id,session_id,started_at,browser,os,country) VALUES(?,'site-1',?,?,?,?,?,?)",
+    );
+    try {
+      insert.run("a0", "a", "s1", at(15), "Firefox", "Windows", "US");
+      insert.run("a1", "a", "s1", at(65), "Safari", "iOS", "US");
+      insert.run("a2", "a", "s2", at(65), "Chrome", "iOS", "US");
+      insert.run("b1", "b", "s2", at(66), "Firefox", "Linux", "US");
+      insert.run("c1", "c", "s3", at(67), "Chrome", "Windows", "CA");
+      insert.run("d1", "d", "s3", at(68), "Unknown", "Windows", "CA");
+      insert.run("anon", "", "s4", at(68), "Chrome", "Windows", "US");
+      insert.run("future", "a", "s5", at(70), "Firefox", "Linux", "US");
+      for (const filters of [
+        EMPTY_FILTER_DOCUMENT,
+        filterFixture({ country: "US" }),
+      ]) {
+        const args = [env, "site-1", window, "hour", filters, 2] as const;
+        const paired = await queryBrowserAndEngineTrendFromD1(...args);
+        const call = d1.calls.at(-1)!;
         const plan = d1.database
-          .prepare("EXPLAIN QUERY PLAN " + d1.calls[1].sql)
-          .all(...d1.calls[1].bindings) as Array<{ detail: string }>;
+          .prepare("EXPLAIN QUERY PLAN " + call.sql)
+          .all(...call.bindings) as Array<{ detail: string }>;
         expect(
           plan.filter((row) =>
             row.detail.includes("SEARCH visits USING INDEX"),
           ),
         ).toHaveLength(1);
-        expect(
-          (await query(true, filterFixture({ country: "US" }))).partialSeed,
-        ).toBeUndefined();
-        expect(d1.calls[2].sql).not.toContain("seedOrder");
-        expect(
-          (
-            await query(true, EMPTY_FILTER_DOCUMENT, {
-              ...window,
-              endExclusiveMs: at(60),
-            })
-          ).partialSeed,
-        ).toBeUndefined();
-        expect(
-          (
-            await query(true, EMPTY_FILTER_DOCUMENT, {
-              ...window,
-              nowMs: at(69),
-            })
-          ).partialSeed,
-        ).toBeUndefined();
-      } finally {
-        d1.close();
+        expect(call.sql).not.toContain("seedOrder");
+        expect(paired).toEqual({
+          browser: await queryBrowserTrendFromD1(...args),
+          engine: await queryBrowserEngineTrendFromD1(...args),
+        });
+        expect(paired.browser).not.toHaveProperty("partialSeed");
+        expect(paired.engine).not.toHaveProperty("partialSeed");
       }
-    },
-  );
-
-  it("only returns a complete bounded seed and preserves historical data on rejection", async () => {
-    const { env, d1 } = createSqliteTrendEnv();
-    const window = queryWindow();
-    const at = Date.UTC(2026, 0, 1, 1, 5);
-    const insert = d1.database.prepare(
-      "INSERT INTO visits(visit_id,site_id,visitor_id,session_id,started_at,browser) VALUES(?,'site-1',?,?,?,?)",
-    );
-    const query = () =>
-      queryShareTrendFromD1(
-        env,
-        "site-1",
-        window,
-        "hour",
-        EMPTY_FILTER_DOCUMENT,
-        5,
-        "TRIM(COALESCE(browser, ''))",
-        "browser",
-        { compressIdentities: true, capturePartialSeed: true },
-      );
-    try {
-      const empty = await query();
-      expect(empty.partialSeed).toEqual({
-        point: {
-          bucket: 1,
-          timestampMs: Date.UTC(2026, 0, 1, 1),
-          totalVisitors: 0,
-          visitorsBySeries: {},
-        },
-        identities: [],
-      });
-      insert.run("bad", "x".repeat(129), "s", at, "Chrome");
-      const invalid = await query();
-      expect(invalid.partialSeed).toBeUndefined();
-      expect(invalid.data[1].totalVisitors).toBe(1);
-      d1.database.exec("DELETE FROM visits");
-      insert.run("bad", "v", "s", at, "X".repeat(513));
-      expect((await query()).partialSeed).toBeUndefined();
-      d1.database.exec("DELETE FROM visits");
-      insert.run("bad", "v", "s", at + 0.5, "Chrome");
-      expect((await query()).partialSeed).toBeUndefined();
-      d1.database.exec("DELETE FROM visits");
-      for (let i = 0; i < 513; i++)
-        insert.run("visit-" + i, "visitor-" + i, "session-" + i, at, "Chrome");
-      const overflow = await query();
-      expect(overflow.partialSeed).toBeUndefined();
-      expect(overflow.data[1].totalVisitors).toBe(513);
-      d1.database.exec("DELETE FROM visits");
-      for (let i = 0; i < 180; i++)
-        insert.run("v" + i, "u" + i, "s" + i, at, "L".repeat(500));
-      const oversized = await query();
-      expect(oversized.partialSeed).toBeUndefined();
-      expect(oversized.data[1].totalVisitors).toBe(180);
     } finally {
       d1.close();
     }
-  });
-
-  it("captures browser and engine trends with one scan and independent rankings", async () => {
-    const { env, d1 } = createSqliteTrendEnv();
-    const window = queryWindow();
-    const at = (minute: number) => Date.UTC(2026, 0, 1, 0, minute);
-    const insert = d1.database.prepare(
-      "INSERT INTO visits(visit_id,site_id,visitor_id,session_id,started_at,browser,os) VALUES(?,'site-1',?,?,?,?,?)",
-    );
-    const args = [
-      env,
-      "site-1",
-      window,
-      "hour",
-      EMPTY_FILTER_DOCUMENT,
-      2,
-    ] as const;
-    try {
-      insert.run("a0", "a", "s1", at(15), "Firefox", "Windows");
-      insert.run("a1", "a", "s1", at(65), "Safari", "iOS");
-      insert.run("a2", "a", "s2", at(65), "Chrome", "iOS");
-      insert.run("b1", "b", "s2", at(66), "Firefox", "Linux");
-      insert.run("c1", "c", "s3", at(67), "Chrome", "Windows");
-      insert.run("d1", "d", "s3", at(68), "Unknown", "Windows");
-      insert.run("anon", "", "s4", at(68), "Chrome", "Windows");
-      insert.run("future", "a", "s5", at(70), "Firefox", "Linux");
-      const paired = await queryBrowserAndEngineTrendFromD1(...args, true);
-      expect(d1.calls).toHaveLength(1);
-      const plan = d1.database
-        .prepare("EXPLAIN QUERY PLAN " + d1.calls[0].sql)
-        .all(...d1.calls[0].bindings) as Array<{ detail: string }>;
-      expect(
-        plan.filter((row) => row.detail.includes("SEARCH visits USING INDEX")),
-      ).toHaveLength(1);
-      expect(d1.calls[0].sql).toContain("LIMIT 513");
-      const browser = await queryBrowserTrendFromD1(...args, true);
-      const engine = await queryBrowserEngineTrendFromD1(...args);
-      expect(paired.browser).toEqual({
-        ...browser,
-        partialSeed: {
-          point: browser.partialSeed?.point,
-          identities: expect.arrayContaining(browser.partialSeed!.identities),
-        },
-      });
-      expect(paired.browser.partialSeed?.identities).toHaveLength(
-        browser.partialSeed!.identities.length,
-      );
-      expect(paired.engine).toEqual({
-        ...engine,
-        partialSeed: {
-          point: engine.data[1],
-          identities: [
-            ["a", at(65), "a2", "WebKit"],
-            ["b", at(66), "b1", "Gecko"],
-            ["c", at(67), "c1", "Blink"],
-            ["d", at(68), "d1", ""],
-          ],
-        },
-      });
-      const ordinary = await queryBrowserAndEngineTrendFromD1(...args);
-      expect(ordinary).toEqual({
-        browser: { series: browser.series, data: browser.data },
-        engine,
-      });
-      expect(d1.calls.at(-1)?.sql).not.toContain("seedOrder");
-      const filtered = await queryBrowserAndEngineTrendFromD1(
-        env,
-        "site-1",
-        window,
-        "hour",
-        filterFixture({ country: "US" }),
-        2,
-        true,
-      );
-      expect(filtered.browser.partialSeed).toBeUndefined();
-      expect(filtered.engine.partialSeed).toBeUndefined();
-      const aligned = await queryBrowserAndEngineTrendFromD1(
-        env,
-        "site-1",
-        { ...window, endExclusiveMs: at(60) },
-        "hour",
-        EMPTY_FILTER_DOCUMENT,
-        2,
-        true,
-      );
-      expect(aligned.browser.partialSeed).toBeUndefined();
-      expect(aligned.engine.partialSeed).toBeUndefined();
-    } finally {
-      d1.close();
-    }
-  });
-
-  it("bounds the shared identity scan and degrades each chart independently", async () => {
-    const { env, d1 } = createSqliteTrendEnv();
-    const window = queryWindow();
-    const at = Date.UTC(2026, 0, 1, 1, 5);
-    const insert = d1.database.prepare(
-      "INSERT INTO visits(visit_id,site_id,visitor_id,session_id,started_at,browser,os) VALUES(?,'site-1',?,?,?,?,?)",
-    );
-    const query = () =>
-      queryBrowserAndEngineTrendFromD1(
-        env,
-        "site-1",
-        window,
-        "hour",
-        EMPTY_FILTER_DOCUMENT,
-        5,
-        true,
-      );
-    try {
-      const empty = await query();
-      expect(empty.browser.partialSeed?.identities).toEqual([]);
-      expect(empty.engine.partialSeed?.identities).toEqual([]);
-      insert.run("long", "v", "s", at, "Chrome" + "x".repeat(513), "Windows");
-      const long = await query();
-      expect(long.browser.partialSeed).toBeUndefined();
-      expect(long.engine.partialSeed?.identities).toEqual([
-        ["v", at, "long", "Blink"],
-      ]);
-      expect(long.browser.data[1].totalVisitors).toBe(1);
-      d1.database.exec("DELETE FROM visits");
-      insert.run("bad", "v", "s", at + 0.5, "Chrome", "Windows");
-      const invalid = await query();
-      expect(invalid.browser.partialSeed).toBeUndefined();
-      expect(invalid.engine.partialSeed).toBeUndefined();
-      d1.database.exec("DELETE FROM visits");
-      for (let i = 0; i < 513; i++)
-        insert.run("v" + i, "u" + i, "s" + i, at, "Chrome", "Windows");
-      const overflow = await query();
-      expect(overflow.browser.partialSeed).toBeUndefined();
-      expect(overflow.engine.partialSeed).toBeUndefined();
-      expect(overflow.browser.data[1].totalVisitors).toBe(513);
-      expect(overflow.engine.data[1].totalVisitors).toBe(513);
-      d1.database.exec("DELETE FROM visits");
-      for (let i = 0; i < 300; i++)
-        insert.run(
-          "v" + i,
-          "u" + i,
-          "s" + i,
-          at,
-          "Chrome" + "x".repeat(490),
-          "Windows",
-        );
-      const overBytes = await query();
-      expect(overBytes.browser.partialSeed).toBeUndefined();
-      expect(overBytes.engine.partialSeed).toBeUndefined();
-      expect(overBytes.browser.data[1].totalVisitors).toBe(300);
-      expect(overBytes.engine.data[1].totalVisitors).toBe(300);
-      d1.database.exec("DELETE FROM visits");
-      insert.run("v", "bad\n", "s", at, "Chrome", "Windows");
-      const malformed = await query();
-      expect(malformed.browser.partialSeed).toBeUndefined();
-      expect(malformed.engine.partialSeed).toBeUndefined();
-    } finally {
-      d1.close();
-    }
-  });
-
-  it.each([
-    "{",
-    "null",
-    "[null]",
-    "[[]]",
-    JSON.stringify(Array.from({ length: 513 }, () => ({}))),
-  ])("ignores malformed optional paired seed data (#%#)", async (seed) => {
-    const { env } = createD1Env([[{ source: "{}", channel: "{}", seed }]]);
-    const result = await queryBrowserAndEngineTrendFromD1(
-      env,
-      "site-1",
-      queryWindow(),
-      "hour",
-      EMPTY_FILTER_DOCUMENT,
-      5,
-      true,
-    );
-    expect(result).toEqual({
-      browser: { series: [], data: [] },
-      engine: { series: [], data: [] },
-    });
   });
 
   it("executes the consolidated share trend SQL against a SQLite fixture", async () => {

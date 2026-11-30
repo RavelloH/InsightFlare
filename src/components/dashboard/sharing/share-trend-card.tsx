@@ -31,10 +31,6 @@ import {
 } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
 import { useDashboardQueryReady } from "@/components/dashboard/shell/dashboard-query-provider";
 import {
-  type ShareTrendCaptureFetcher,
-  useCapturedShareTrend,
-} from "@/components/dashboard/site-pages/common/use-post-cut-report";
-import {
   addZonedInterval,
   startOfZonedInterval,
 } from "@/lib/analytics/time-zone";
@@ -52,8 +48,6 @@ import type {
 import type { FilterDocument } from "@/lib/filter-contract/index";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
-import { isReportObservationEligible } from "@/lib/realtime/report-window";
-import type { RealtimeEvent } from "@/lib/realtime/types";
 import type { Annotation } from "@/lib/site-annotations/client/api";
 const CHART_COLORS = [
   "var(--color-chart-1)",
@@ -96,9 +90,6 @@ interface ShareTrendCardProps {
   queryKey: readonly unknown[];
   title: string;
   fetchTrend: ShareTrendFetcher;
-  realtimeAuthorizationScope?: string;
-  fetchCapture?: ShareTrendCaptureFetcher;
-  resolveRealtimeLabel?: (event: RealtimeEvent) => string;
   transport?: PrivateReadTransport;
   limit?: number;
   otherLabel?: string;
@@ -325,7 +316,6 @@ function ShareTrendPeriodLabel({ label }: { label: string }) {
   );
 }
 export interface ShareTrendChartCardProps {
-  realtime?: boolean;
   annotations?: readonly Annotation[];
   annotationStatus?: AnnotationCoverageStatus;
   locale: Locale;
@@ -348,7 +338,6 @@ export interface ShareTrendChartCardProps {
   ) => ComponentType<{ className?: string }> | undefined;
 }
 export const ShareTrendChartCard = memo(function ShareTrendChartCard({
-  realtime,
   locale,
   messages,
   title,
@@ -432,11 +421,7 @@ export const ShareTrendChartCard = memo(function ShareTrendChartCard({
     : "hidden";
 
   return (
-    <Card
-      className="h-full overflow-visible"
-      data-share-trend-live={realtime ? "true" : "false"}
-      data-share-trend-last-visitors={trendData.data.at(-1)?.totalVisitors}
-    >
+    <Card className="h-full overflow-visible">
       <CardHeader>
         <CardTitle className="inline-flex items-center gap-2">
           <RiLineChartLine className="size-4" />
@@ -572,9 +557,6 @@ function areShareTrendCardPropsEqual(
     previous.filters === next.filters &&
     previous.title === next.title &&
     previous.fetchTrend === next.fetchTrend &&
-    previous.realtimeAuthorizationScope === next.realtimeAuthorizationScope &&
-    previous.fetchCapture === next.fetchCapture &&
-    previous.resolveRealtimeLabel === next.resolveRealtimeLabel &&
     previous.transport === next.transport &&
     previous.limit === next.limit &&
     previous.otherLabel === next.otherLabel &&
@@ -682,9 +664,6 @@ export const ShareTrendCard = memo(function ShareTrendCard({
   queryKey,
   title,
   fetchTrend,
-  realtimeAuthorizationScope,
-  fetchCapture,
-  resolveRealtimeLabel,
   transport,
   limit = 5,
   otherLabel = messages.browsers.otherLabel,
@@ -719,7 +698,6 @@ export const ShareTrendCard = memo(function ShareTrendCard({
     data: trendQueryData,
     isFetching,
     isPending,
-    isPlaceholderData,
   } = useQuery({
     ...shareTrendQueryOptions({
       siteId,
@@ -739,33 +717,7 @@ export const ShareTrendCard = memo(function ShareTrendCard({
     () => emptyTrendData(window.interval),
     [window.interval],
   );
-  const liveTrendData = useCapturedShareTrend({
-    siteId,
-    window,
-    limit,
-    scope: JSON.stringify([realtimeAuthorizationScope, siteId, ...queryKey]),
-    enabled: Boolean(
-      fetchCapture &&
-      resolveRealtimeLabel &&
-      queryReady &&
-      !loading &&
-      !isPlaceholderData &&
-      trendQueryData?.trendData.ok &&
-      (import.meta.env.DEV ||
-        import.meta.env.VITE_REALTIME_OBSERVATION_MODE === "1") &&
-      isReportObservationEligible(
-        siteId,
-        window,
-        filters,
-        comparisonQuery,
-        realtimeAuthorizationScope,
-      ),
-    ),
-    fetchCapture,
-    resolveLabel: resolveRealtimeLabel,
-  });
-  const trendData =
-    liveTrendData ?? trendQueryData?.trendData ?? fallbackTrendData;
+  const trendData = trendQueryData?.trendData ?? fallbackTrendData;
   const dataWindow = trendQueryData?.dataWindow ?? currentDataWindow;
   const { annotations, annotationStatus } = useSiteChartAnnotations(
     siteId,
@@ -793,7 +745,6 @@ export const ShareTrendCard = memo(function ShareTrendCard({
 
   return (
     <ShareTrendChartCard
-      realtime={Boolean(liveTrendData)}
       locale={locale}
       messages={messages}
       title={title}

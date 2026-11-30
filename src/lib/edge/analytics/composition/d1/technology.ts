@@ -45,10 +45,6 @@ export function registerTechnologyProviders(
                 interval,
                 filters,
                 limit,
-                ...(request.capturePartialSeed &&
-                request.context.policy.audience === "private-dashboard"
-                  ? [true]
-                  : []),
               )
             : variant === "browser-engine"
               ? await queryBrowserEngineTrendFromD1(

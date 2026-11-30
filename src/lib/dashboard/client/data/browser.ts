@@ -19,7 +19,6 @@ import {
   attachFilterScopePreference,
   type FilterDocument,
 } from "@/lib/filter-contract";
-import type { ShareTrendCapture } from "@/lib/realtime/share-trend-projection";
 export async function fetchClientDimensionTrend(
   siteId: string,
   window: TimeWindow,
@@ -115,37 +114,6 @@ export async function fetchBrowserTrend(
     },
   );
 }
-/** A direct, abortable capture, intentionally outside deferred reads and Query Cache. */
-export async function captureBrowserShareTrend(
-  siteId: string,
-  window: TimeWindow,
-  limit: number,
-  signal: AbortSignal,
-): Promise<ShareTrendCapture> {
-  const demo = import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE === "1";
-  const cut = demo ? Math.min(window.to, Date.now()) : window.to;
-  const response = await fetchPrivateJson<ShareTrendCapture>(
-    "/api/private/browser-trend",
-    {
-      siteId,
-      from: window.from,
-      to: cut,
-      timeZone: window.timeZone,
-      interval: window.interval,
-      limit,
-      ...(demo ? {} : { liveShareCut: 1 }),
-    },
-    { signal, cache: "no-store", dedupe: false },
-  );
-  if (!demo) return response;
-  // Demo includes an empty endpoint bucket on aligned cuts.
-  return {
-    ...response,
-    liveCutMs: cut,
-    data: response.data.filter((point) => point.timestampMs < cut),
-  };
-}
-
 export async function fetchBrowserEngineTrend(
   siteId: string,
   window: TimeWindow,

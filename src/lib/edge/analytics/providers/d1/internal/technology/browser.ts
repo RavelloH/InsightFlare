@@ -39,8 +39,10 @@ export async function queryBrowserTrendFromD1(
   interval: Interval,
   filters: FilterDocument,
   limit: number,
-  capturePartialSeed?: boolean,
-): Promise<ShareTrendResult> {
+): Promise<{
+  series: BrowserTrendSeriesRow[];
+  data: BrowserTrendPointRow[];
+}> {
   return queryShareTrendFromD1(
     env,
     siteId,
@@ -50,7 +52,7 @@ export async function queryBrowserTrendFromD1(
     limit,
     "TRIM(COALESCE(browser, ''))",
     "browser",
-    { compressIdentities: true, capturePartialSeed },
+    { compressIdentities: true },
   );
 }
 
@@ -77,7 +79,7 @@ export async function queryBrowserEngineTrendFromD1(
   );
 }
 
-/** Internal joint capture; no public or cached adapter exposes the seeds. */
+/** Shared historical read, available to a future normal-query consolidation. */
 export async function queryBrowserAndEngineTrendFromD1(
   env: Env,
   siteId: string,
@@ -85,7 +87,6 @@ export async function queryBrowserAndEngineTrendFromD1(
   interval: Interval,
   filters: FilterDocument,
   limit: number,
-  capturePartialSeed = false,
 ): Promise<{ browser: ShareTrendResult; engine: ShareTrendResult }> {
   const { source: browser, channel: engine } =
     await queryPairedShareTrendsFromD1(
@@ -100,7 +101,6 @@ export async function queryBrowserAndEngineTrendFromD1(
         labelExpr: browserEngineCaseSql("browser", "os"),
         fallbackKeyBase: "engine",
       },
-      capturePartialSeed,
     );
   return { browser, engine };
 }

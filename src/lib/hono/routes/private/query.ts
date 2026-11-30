@@ -42,7 +42,6 @@ function privateQuery(pathname: string) {
       url: requestUrl(c),
       request: c.req.raw,
       dashboardMode: true,
-      allowLiveShareCapture: pathname === "browser-trend",
     });
   };
 }
@@ -329,14 +328,6 @@ for (const path of DASHBOARD_QUERY_PATHS) {
           c.set("requestUrl", normalized);
         }
       }
-      if (path === "browser-trend" && !isRealtimeObservationEnabled()) {
-        const url = requestUrl(c);
-        if (url.searchParams.has("liveShareCut")) {
-          const normalized = new URL(url);
-          normalized.searchParams.delete("liveShareCut");
-          c.set("requestUrl", normalized);
-        }
-      }
       await next();
     },
     dashboardCacheMiddleware(
@@ -352,13 +343,7 @@ for (const path of DASHBOARD_QUERY_PATHS) {
                 allowsOverviewBaselineRequest() &&
                 parseBooleanFlag(new URL(request.url), "liveGeoCut"),
             }
-          : path === "browser-trend"
-            ? {
-                bypass: (request) =>
-                  isRealtimeObservationEnabled() &&
-                  parseBooleanFlag(new URL(request.url), "liveShareCut"),
-              }
-            : undefined,
+          : undefined,
     ),
     privateQuery(path),
   );
