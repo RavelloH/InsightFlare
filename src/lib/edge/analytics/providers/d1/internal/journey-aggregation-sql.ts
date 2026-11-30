@@ -8,6 +8,7 @@ interface VisitorAggregationOptions {
   cursorWhere?: string;
   limitOffset?: string;
   pageFirst?: boolean;
+  pagePresenceDetailsCte?: string;
 }
 
 interface SessionAggregationOptions {
@@ -276,8 +277,32 @@ export function buildVisitorAggregationSql(
   options: VisitorAggregationOptions,
 ): string {
   const browserVersion = options.browserVersionExpression ?? "browser_version";
+  // The unfiltered single-site page uses visit timestamps when any visit
+  // exists. Event-only visitors use event timestamps instead; all events
+  // contribute to the count, including legacy whitespace IDs with visits.
+  const pageCtes = options.pagePresenceDetailsCte
+    ? `
+page_metrics AS NOT MATERIALIZED (
+  SELECT fv.visitor_id,
+    COALESCE(MAX(CASE WHEN is_visit=1 THEN started_at END), MAX(CASE WHEN is_visit=0 AND TRIM(fv.visitor_id) != '' THEN started_at END)) AS lastSeenAt,
+    MAX(is_visit) AS hasVisit,
+    COUNT(CASE WHEN is_visit=0 THEN 1 END) AS events
+  FROM page_facts fv
+  WHERE fv.visitor_id != ''
+  GROUP BY fv.visitor_id HAVING MAX(is_visit)=1 OR TRIM(fv.visitor_id) != ''
+),
+page_entities AS MATERIALIZED (
+  SELECT vm.visitor_id AS visitorId, vm.hasVisit, vm.events
+  FROM page_metrics vm
+  WHERE 1 = 1
+  ORDER BY ${options.orderBy}
+  ${options.limitOffset ?? ""}
+),
+${options.pagePresenceDetailsCte},
+`
+    : buildPageEntityCtes(options, "visitor");
   return `
-${buildPageEntityCtes(options, "visitor")}ranked_visits AS (
+${pageCtes}ranked_visits AS (
   SELECT
     fv.*,
     ROW_NUMBER() OVER (
@@ -326,12 +351,16 @@ visitor_metrics AS (
   FROM ranked_visits
   GROUP BY visitor_id
 ),
-event_counts AS (
+${
+  options.pagePresenceDetailsCte
+    ? "event_counts AS (SELECT visitorId AS visitor_id,events FROM page_entities)"
+    : `event_counts AS (
   SELECT visitor_id, COUNT(*) AS events
   FROM event_source
   WHERE ${options.pageFirst ? "visitor_id IN (SELECT visitorId FROM page_entities)" : "visitor_id != ''"}
   GROUP BY visitor_id
-)
+)`
+}
 SELECT
   vm.visitor_id AS visitorId,
   COALESCE(vm.sessionId, '') AS sessionId,
