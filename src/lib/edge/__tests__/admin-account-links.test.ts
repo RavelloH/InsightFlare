@@ -22,7 +22,7 @@ const adminActor = {
     name: "Admin",
     password_hash: "hash",
     system_role: "admin",
-    timezone: "UTC",
+    preferences_json: JSON.stringify({ timeZone: "UTC" }),
     created_at: 1,
     updated_at: 2,
   },
@@ -36,7 +36,7 @@ const user = {
   name: "User",
   password_hash: "hash",
   system_role: "user",
-  timezone: "UTC",
+  preferences_json: JSON.stringify({ timeZone: "UTC" }),
   created_at: 1,
   updated_at: 2,
 };

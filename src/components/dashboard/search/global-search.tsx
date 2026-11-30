@@ -1,4 +1,5 @@
 import {
+  type RefObject,
   useCallback,
   useEffect,
   useId,
@@ -194,6 +195,117 @@ export function GlobalPerceptionSearch({
 }) {
   const copy = messages.search;
   const [open, setOpen] = useState(false);
+  const [session, setSession] = useState(0);
+  const [shortcut, setShortcut] = useState("Ctrl K");
+  const trigger = useRef<HTMLButtonElement>(null);
+  const controller = useRef<AbortController | null>(null);
+  const navigationController = useRef<AbortController | null>(null);
+  const id = useId();
+  const changeOpen = useCallback((next: boolean) => {
+    controller.current?.abort();
+    navigationController.current?.abort();
+    if (next) setSession((value) => value + 1);
+    setOpen(next);
+  }, []);
+  useEffect(() => {
+    if (/Mac|iPhone|iPad/u.test(navigator.platform)) setShortcut("⌘ K");
+  }, []);
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if (
+        event.isComposing ||
+        event.repeat ||
+        !(event.ctrlKey || event.metaKey) ||
+        event.key.toLowerCase() !== "k"
+      )
+        return;
+      event.preventDefault();
+      changeOpen(!open);
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, [changeOpen, open]);
+
+  return (
+    <>
+      <button
+        ref={trigger}
+        type="button"
+        data-slot="select-trigger"
+        data-size="default"
+        data-placeholder=""
+        className={selectTriggerStyles + " w-full"}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={copy.trigger}
+        aria-keyshortcuts="Control+K Meta+K"
+        data-testid="perception-search-trigger"
+        onClick={() => changeOpen(true)}
+      >
+        <span className="flex min-w-0 items-center gap-1.5">
+          <RiSearchLine aria-hidden="true" />
+          <span>{copy.trigger}</span>
+        </span>
+        <span aria-hidden="true" className="text-[10px] tracking-wide">
+          {shortcut}
+        </span>
+      </button>
+      <Dialog open={open} onOpenChange={changeOpen}>
+        <DialogContent
+          desktopClassName="top-[18vh] max-w-xl translate-y-0 gap-0 p-0"
+          drawerClassName="h-[80dvh] gap-0 overflow-y-auto p-0 pb-[env(safe-area-inset-bottom)]"
+          showCloseButton={false}
+          aria-describedby={id + "-description"}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            trigger.current?.focus();
+          }}
+        >
+          <SearchPalette
+            key={session}
+            locale={locale}
+            messages={messages}
+            section={section}
+            siteDomain={siteDomain}
+            siteName={siteName}
+            id={id}
+            open={open}
+            changeOpen={changeOpen}
+            controller={controller}
+            navigationController={navigationController}
+          />
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+// The responsive overlay owns this subtree's mount and exit lifetime. Closed
+// searches no longer subscribe to the perception index or build hidden results.
+function SearchPalette({
+  locale,
+  messages,
+  section,
+  siteDomain,
+  siteName,
+  id,
+  open,
+  changeOpen,
+  controller,
+  navigationController,
+}: {
+  locale: Locale;
+  messages: AppMessages;
+  section: string;
+  siteDomain?: string;
+  siteName?: string;
+  id: string;
+  open: boolean;
+  changeOpen: (next: boolean) => void;
+  controller: RefObject<AbortController | null>;
+  navigationController: RefObject<AbortController | null>;
+}) {
+  const copy = messages.search;
   const [query, setQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState<LookupPrefix>();
   const [selected, setSelected] = useState<string>();
@@ -203,12 +315,7 @@ export function GlobalPerceptionSearch({
   const [override, setOverride] = useState<TimeWindow>();
   const [dateOpen, setDateOpen] = useState(false);
   const [dateRange, setDateRange] = useState<DateRange>();
-  const [shortcut, setShortcut] = useState("Ctrl K");
   const input = useRef<HTMLInputElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const controller = useRef<AbortController | null>(null);
-  const navigationController = useRef<AbortController | null>(null);
-  const id = useId();
   useSyncExternalStore(subscribePerception, getPerceptionVersion, () => "0:0");
   const dashboardWindow = useDashboardTimeWindow();
   const range = override ?? dashboardWindow;
@@ -246,12 +353,9 @@ export function GlobalPerceptionSearch({
       controller.current?.abort();
       navigationController.current?.abort();
     },
-    [scopeKey],
+    [controller, navigationController, scopeKey],
   );
-  useEffect(() => () => controller.current?.abort(), [requestKey]);
-  useEffect(() => {
-    if (/Mac|iPhone|iPad/u.test(navigator.platform)) setShortcut("⌘ K");
-  }, []);
+  useEffect(() => () => controller.current?.abort(), [controller, requestKey]);
 
   const contextMode = activeSite ? "site" : activeTeam ? "team" : "root";
   const placeholder =
@@ -504,46 +608,20 @@ export function GlobalPerceptionSearch({
       document.getElementById(activeId)?.scrollIntoView?.({ block: "nearest" });
   }, [open, activeId]);
 
-  const changeQuery = useCallback((next: string) => {
-    controller.current?.abort();
-    navigationController.current?.abort();
-    setQuery(next);
-    setSelected(undefined);
-    setNotice("");
-    setLookupState(undefined);
-  }, []);
-  const changeOpen = useCallback(
-    (next: boolean) => {
-      if (next) {
-        changeQuery("");
-        setTypeFilter(undefined);
-        setView(null);
-        setOverride(undefined);
-      } else {
-        controller.current?.abort();
-        navigationController.current?.abort();
-      }
-      setDateOpen(false);
-      setOpen(next);
+  const changeQuery = useCallback(
+    (next: string) => {
+      controller.current?.abort();
+      navigationController.current?.abort();
+      setQuery(next);
+      setSelected(undefined);
+      setNotice("");
+      setLookupState(undefined);
     },
-    [changeQuery],
+    [controller, navigationController],
   );
-
   useEffect(() => {
-    const onShortcut = (event: KeyboardEvent) => {
-      if (
-        event.isComposing ||
-        event.repeat ||
-        !(event.ctrlKey || event.metaKey) ||
-        event.key.toLowerCase() !== "k"
-      )
-        return;
-      event.preventDefault();
-      changeOpen(!open);
-    };
-    window.addEventListener("keydown", onShortcut);
-    return () => window.removeEventListener("keydown", onShortcut);
-  }, [changeOpen, open]);
+    if (!open) setDateOpen(false);
+  }, [open]);
 
   async function submit(lookup: Lookup) {
     if (!currentPerceptionScope(actionScope.siteId)) return;
@@ -711,262 +789,226 @@ export function GlobalPerceptionSearch({
 
   return (
     <>
-      <button
-        ref={trigger}
-        type="button"
-        data-slot="select-trigger"
-        data-size="default"
-        data-placeholder=""
-        className={selectTriggerStyles + " w-full"}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-label={copy.trigger}
-        aria-keyshortcuts="Control+K Meta+K"
-        data-testid="perception-search-trigger"
-        onClick={() => changeOpen(true)}
-      >
-        <span className="flex min-w-0 items-center gap-1.5">
-          <RiSearchLine aria-hidden="true" />
-          <span>{copy.trigger}</span>
-        </span>
-        <span aria-hidden="true" className="text-[10px] tracking-wide">
-          {shortcut}
-        </span>
-      </button>
-      <Dialog open={open} onOpenChange={changeOpen}>
-        <DialogContent
-          desktopClassName="top-[18vh] max-w-xl translate-y-0 gap-0 p-0"
-          drawerClassName="h-[80dvh] gap-0 overflow-y-auto p-0 pb-[env(safe-area-inset-bottom)]"
-          showCloseButton={false}
-          aria-describedby={id + "-description"}
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            changeQuery("");
-            trigger.current?.focus();
+      <DialogTitle className="sr-only">{copy.title}</DialogTitle>
+      <DialogDescription id={id + "-description"} className="sr-only">
+        {copy.description}
+      </DialogDescription>
+      <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-border px-3">
+        {view ? (
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={copy.actions.back}
+            className="text-muted-foreground hover:text-foreground"
+            onClick={() => activate(viewRow(null, copy.actions.back))}
+          >
+            <RiArrowLeftLine className="size-4" />
+          </button>
+        ) : (
+          <RiSearchLine
+            aria-hidden="true"
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+        )}
+        <input
+          autoFocus
+          ref={input}
+          value={query}
+          aria-label={placeholder}
+          aria-controls="perception-search-results"
+          aria-activedescendant={activeId}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded="true"
+          placeholder={placeholder}
+          spellCheck={false}
+          autoComplete="off"
+          className="h-full min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground md:text-sm"
+          onChange={(event) => changeQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              event.preventDefault();
+              if (!rows.length) return;
+              const step = event.key === "ArrowDown" ? 1 : -1;
+              setSelected(
+                rows[(activeIndex + step + rows.length) % rows.length]?.key,
+              );
+            }
+            if (event.key === "Enter" && active) {
+              event.preventDefault();
+              activate(active);
+            }
+            if (event.key === "Backspace" && !query) {
+              if (typeFilter) chooseType(undefined);
+              else if (view) activate(viewRow(null, copy.actions.back));
+            }
           }}
+        />
+        {siteName && contextMode === "site" && !view ? (
+          <span className="max-w-40 shrink-0 truncate border border-border px-1.5 py-0.5 text-xs text-muted-foreground">
+            {siteName}
+          </span>
+        ) : null}
+      </div>
+      {showData ? (
+        <div
+          role="toolbar"
+          aria-label={copy.groups.data}
+          className="flex gap-1.5 overflow-x-auto border-b border-border px-3 py-2"
         >
-          <DialogTitle className="sr-only">{copy.title}</DialogTitle>
-          <DialogDescription id={id + "-description"} className="sr-only">
-            {copy.description}
-          </DialogDescription>
-          <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-border px-3">
-            {view ? (
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label={copy.actions.back}
-                className="text-muted-foreground hover:text-foreground"
-                onClick={() => activate(viewRow(null, copy.actions.back))}
-              >
-                <RiArrowLeftLine className="size-4" />
-              </button>
-            ) : (
-              <RiSearchLine
-                aria-hidden="true"
-                className="size-4 shrink-0 text-muted-foreground"
-              />
-            )}
-            <input
-              autoFocus
-              ref={input}
-              value={query}
-              aria-label={placeholder}
-              aria-controls="perception-search-results"
-              aria-activedescendant={activeId}
-              role="combobox"
-              aria-autocomplete="list"
-              aria-expanded="true"
-              placeholder={placeholder}
-              spellCheck={false}
-              autoComplete="off"
-              className="h-full min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground md:text-sm"
-              onChange={(event) => changeQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing) return;
-                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                  event.preventDefault();
-                  if (!rows.length) return;
-                  const step = event.key === "ArrowDown" ? 1 : -1;
-                  setSelected(
-                    rows[(activeIndex + step + rows.length) % rows.length]?.key,
-                  );
-                }
-                if (event.key === "Enter" && active) {
-                  event.preventDefault();
-                  activate(active);
-                }
-                if (event.key === "Backspace" && !query) {
-                  if (typeFilter) chooseType(undefined);
-                  else if (view) activate(viewRow(null, copy.actions.back));
-                }
-              }}
+          <TypeChip
+            active={!activeType}
+            label={copy.types.all}
+            onSelect={() => chooseType(undefined)}
+          />
+          {lookupPrefixes.map((prefix) => (
+            <TypeChip
+              key={prefix}
+              active={activeType === prefix}
+              label={copy.types[chipType[prefix]]}
+              onSelect={() => chooseType(prefix)}
             />
-            {siteName && contextMode === "site" && !view ? (
-              <span className="max-w-40 shrink-0 truncate border border-border px-1.5 py-0.5 text-xs text-muted-foreground">
-                {siteName}
-              </span>
-            ) : null}
-          </div>
-          {showData ? (
-            <div
-              role="toolbar"
-              aria-label={copy.groups.data}
-              className="flex gap-1.5 overflow-x-auto border-b border-border px-3 py-2"
-            >
-              <TypeChip
-                active={!activeType}
-                label={copy.types.all}
-                onSelect={() => chooseType(undefined)}
-              />
-              {lookupPrefixes.map((prefix) => (
-                <TypeChip
-                  key={prefix}
-                  active={activeType === prefix}
-                  label={copy.types[chipType[prefix]]}
-                  onSelect={() => chooseType(prefix)}
-                />
-              ))}
-            </div>
-          ) : null}
-          {notice ? (
-            <p
-              role="alert"
-              className="border-b border-border bg-destructive/5 px-3 py-2 text-xs text-destructive"
-            >
-              {notice}
-            </p>
-          ) : null}
-          <AutoResizer className="w-full" duration={0.2}>
-            {dateOpen ? (
-              <div className="flex flex-col items-center gap-3 p-3">
-                <Calendar
-                  mode="range"
-                  captionLayout="dropdown"
-                  selected={dateRange}
-                  onSelect={setDateRange}
-                />
-                <div className="flex w-full justify-end gap-2">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setDateOpen(false);
-                      input.current?.focus();
-                    }}
-                  >
-                    {copy.range.cancel}
-                  </Button>
-                  <Button
-                    size="sm"
-                    disabled={!pendingRange}
-                    onClick={() => {
-                      if (!pendingRange) return;
-                      controller.current?.abort();
-                      setLookupState(undefined);
-                      setSelected(undefined);
-                      setOverride(
-                        resolveTimeWindow("custom", Date.now(), {
-                          customRange: pendingRange,
-                          timeZone: range.timeZone,
-                        }),
-                      );
-                      setDateOpen(false);
-                      input.current?.focus();
-                    }}
-                  >
-                    {copy.range.apply}
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <div
-                id="perception-search-results"
-                role="listbox"
-                aria-label={copy.title}
-                aria-busy={effectiveLookup?.pending || undefined}
-                className="max-h-[min(26rem,45dvh)] overflow-y-auto py-1 md:max-h-[min(26rem,55vh)]"
-              >
-                {sections.map(({ group, items }) => (
-                  <PaletteGroup
-                    key={group}
-                    label={groupLabels[group]}
-                    status={group === "data" ? dataStatus : undefined}
-                    busy={group === "data" && effectiveLookup?.pending}
-                  >
-                    {items.map((item) => (
-                      <PaletteRow
-                        key={item.key}
-                        id={id + "-" + rows.indexOf(item)}
-                        active={item.key === active?.key}
-                        icon={item.icon}
-                        label={
-                          item.highlight ? (
-                            <Highlight text={item.label} query={listQuery} />
-                          ) : (
-                            item.label
-                          )
-                        }
-                        detail={
-                          item.detail && item.highlight ? (
-                            <Highlight text={item.detail} query={listQuery} />
-                          ) : (
-                            item.detail
-                          )
-                        }
-                        tag={item.tag}
-                        onHover={() => setSelected(item.key)}
-                        onSelect={() => activate(item)}
-                      />
-                    ))}
-                  </PaletteGroup>
-                ))}
-                {!rows.length && !dataStatus ? (
-                  <p
-                    role="status"
-                    className="px-3 py-6 text-center text-xs text-muted-foreground"
-                  >
-                    {copy.empty}
-                  </p>
-                ) : null}
-              </div>
-            )}
-          </AutoResizer>
-          <div className="flex h-9 shrink-0 items-center gap-3 border-t border-border px-3 text-xs text-muted-foreground">
-            <span className="hidden items-center gap-1 md:flex">
-              <Kbd>↑</Kbd>
-              <Kbd>↓</Kbd>
-              <span className="ml-0.5">{copy.keys.select}</span>
-            </span>
-            <span className="hidden items-center gap-1 md:flex">
-              <Kbd>↵</Kbd>
-              <span className="ml-0.5">{copy.keys.open}</span>
-            </span>
-            <span className="hidden items-center gap-1 sm:flex">
-              <Kbd>Esc</Kbd>
-              <span className="ml-0.5">{copy.keys.close}</span>
-            </span>
-            {dateRelevant ? (
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-expanded={dateOpen}
-                aria-label={copy.range.label + " " + dateLabel}
-                className="ml-auto flex min-w-0 items-center gap-1.5 hover:text-foreground"
+          ))}
+        </div>
+      ) : null}
+      {notice ? (
+        <p
+          role="alert"
+          className="border-b border-border bg-destructive/5 px-3 py-2 text-xs text-destructive"
+        >
+          {notice}
+        </p>
+      ) : null}
+      <AutoResizer className="w-full" duration={0.2}>
+        {dateOpen ? (
+          <div className="flex flex-col items-center gap-3 p-3">
+            <Calendar
+              mode="range"
+              captionLayout="dropdown"
+              selected={dateRange}
+              onSelect={setDateRange}
+            />
+            <div className="flex w-full justify-end gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
                 onClick={() => {
-                  if (!dateOpen)
-                    setDateRange(
-                      toDateRange(range.from, range.to - 1, range.timeZone),
-                    );
-                  setDateOpen(!dateOpen);
+                  setDateOpen(false);
+                  input.current?.focus();
                 }}
               >
-                <RiCalendarLine aria-hidden="true" className="size-3.5" />
-                <span className="truncate">{dateLabel}</span>
-              </button>
+                {copy.range.cancel}
+              </Button>
+              <Button
+                size="sm"
+                disabled={!pendingRange}
+                onClick={() => {
+                  if (!pendingRange) return;
+                  controller.current?.abort();
+                  setLookupState(undefined);
+                  setSelected(undefined);
+                  setOverride(
+                    resolveTimeWindow("custom", Date.now(), {
+                      customRange: pendingRange,
+                      timeZone: range.timeZone,
+                    }),
+                  );
+                  setDateOpen(false);
+                  input.current?.focus();
+                }}
+              >
+                {copy.range.apply}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div
+            id="perception-search-results"
+            role="listbox"
+            aria-label={copy.title}
+            aria-busy={effectiveLookup?.pending || undefined}
+            className="max-h-[min(26rem,45dvh)] overflow-y-auto py-1 md:max-h-[min(26rem,55vh)]"
+          >
+            {sections.map(({ group, items }) => (
+              <PaletteGroup
+                key={group}
+                label={groupLabels[group]}
+                status={group === "data" ? dataStatus : undefined}
+                busy={group === "data" && effectiveLookup?.pending}
+              >
+                {items.map((item) => (
+                  <PaletteRow
+                    key={item.key}
+                    id={id + "-" + rows.indexOf(item)}
+                    active={item.key === active?.key}
+                    icon={item.icon}
+                    label={
+                      item.highlight ? (
+                        <Highlight text={item.label} query={listQuery} />
+                      ) : (
+                        item.label
+                      )
+                    }
+                    detail={
+                      item.detail && item.highlight ? (
+                        <Highlight text={item.detail} query={listQuery} />
+                      ) : (
+                        item.detail
+                      )
+                    }
+                    tag={item.tag}
+                    onHover={() => setSelected(item.key)}
+                    onSelect={() => activate(item)}
+                  />
+                ))}
+              </PaletteGroup>
+            ))}
+            {!rows.length && !dataStatus ? (
+              <p
+                role="status"
+                className="px-3 py-6 text-center text-xs text-muted-foreground"
+              >
+                {copy.empty}
+              </p>
             ) : null}
           </div>
-        </DialogContent>
-      </Dialog>
+        )}
+      </AutoResizer>
+      <div className="flex h-9 shrink-0 items-center gap-3 border-t border-border px-3 text-xs text-muted-foreground">
+        <span className="hidden items-center gap-1 md:flex">
+          <Kbd>↑</Kbd>
+          <Kbd>↓</Kbd>
+          <span className="ml-0.5">{copy.keys.select}</span>
+        </span>
+        <span className="hidden items-center gap-1 md:flex">
+          <Kbd>↵</Kbd>
+          <span className="ml-0.5">{copy.keys.open}</span>
+        </span>
+        <span className="hidden items-center gap-1 sm:flex">
+          <Kbd>Esc</Kbd>
+          <span className="ml-0.5">{copy.keys.close}</span>
+        </span>
+        {dateRelevant ? (
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-expanded={dateOpen}
+            aria-label={copy.range.label + " " + dateLabel}
+            className="ml-auto flex min-w-0 items-center gap-1.5 hover:text-foreground"
+            onClick={() => {
+              if (!dateOpen)
+                setDateRange(
+                  toDateRange(range.from, range.to - 1, range.timeZone),
+                );
+              setDateOpen(!dateOpen);
+            }}
+          >
+            <RiCalendarLine aria-hidden="true" className="size-3.5" />
+            <span className="truncate">{dateLabel}</span>
+          </button>
+        ) : null}
+      </div>
     </>
   );
 }

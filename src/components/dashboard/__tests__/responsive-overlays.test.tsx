@@ -29,6 +29,10 @@ import {
 } from "@insightflare/ui/sheet";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { GlobalPerceptionSearch } from "@/components/dashboard/search/global-search";
+import { getMessages } from "@/lib/i18n/messages";
+import * as perceptionRuntime from "@/lib/perception-search/runtime";
+
 // happy-dom cannot cancel native animations; use the same fallback as other UI tests.
 vi.hoisted(() => {
   Reflect.deleteProperty(Element.prototype, "animate");
@@ -245,5 +249,54 @@ describe("responsive overlay controls", () => {
     expect(options?.[0]?.getAttribute("aria-selected")).toBe("true");
     await act(async () => options?.[1]?.click());
     expect(change).toHaveBeenCalledWith("two");
+  });
+
+  it("only subscribes the global search palette while its overlay is mounted", async () => {
+    const unsubscribe = vi.fn();
+    const subscribe = vi
+      .spyOn(perceptionRuntime, "subscribePerception")
+      .mockImplementation(() => unsubscribe);
+    try {
+      await render(
+        1200,
+        <GlobalPerceptionSearch
+          locale="zh"
+          messages={getMessages("zh")}
+          section="overview"
+        />,
+      );
+      const trigger = container.querySelector<HTMLButtonElement>(
+        '[data-testid="perception-search-trigger"]',
+      )!;
+      expect(trigger).not.toBeNull();
+      expect(subscribe).not.toHaveBeenCalled();
+      await act(async () => trigger.click());
+      expect(
+        document.querySelector('[aria-controls="perception-search-results"]'),
+      ).not.toBeNull();
+      expect(subscribe).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "k",
+            ctrlKey: true,
+            bubbles: true,
+          }),
+        );
+      });
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+      await vi.waitFor(
+        async () => {
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          });
+          expect(unsubscribe).toHaveBeenCalledTimes(1);
+        },
+        { timeout: 2000 },
+      );
+      expect(subscribe).toHaveBeenCalledTimes(1);
+    } finally {
+      subscribe.mockRestore();
+    }
   });
 });

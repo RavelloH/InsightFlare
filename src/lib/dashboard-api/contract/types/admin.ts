@@ -1,3 +1,4 @@
+import type { AccountPreferences } from "@/lib/account-preferences";
 import type { TeamRole } from "@/lib/dashboard/permissions";
 import type { Locale } from "@/lib/i18n/config";
 
@@ -51,6 +52,7 @@ export interface AccountUserData {
   systemRole: "admin" | "user";
   timeZone?: string;
   preferredLocale: "" | Locale;
+  preferences?: AccountPreferences;
   createdAt: number;
   updatedAt: number;
   teamCount?: number;

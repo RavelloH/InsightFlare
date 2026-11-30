@@ -20,6 +20,66 @@ import {
 } from "@/lib/dashboard/geo-translation";
 import { resolveCountryFlagCode } from "@/lib/i18n/code-labels";
 import type { Locale } from "@/lib/i18n/config";
+type VisibilitySubscription = () => void;
+interface VisibilityObserverPool {
+  observer: IntersectionObserver;
+  targets: Map<Element, Set<VisibilitySubscription>>;
+}
+
+const visibilityObserverPools = new Map<string, VisibilityObserverPool>();
+
+function observeVisibilityOnce(
+  target: Element,
+  rootMargin: string,
+  onVisible: VisibilitySubscription,
+): () => void {
+  let pool = visibilityObserverPools.get(rootMargin);
+  if (!pool) {
+    const targets = new Map<Element, Set<VisibilitySubscription>>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting && entry.intersectionRatio <= 0) continue;
+          const subscriptions = targets.get(entry.target);
+          if (!subscriptions) continue;
+          for (const callback of [...subscriptions]) callback();
+        }
+      },
+      { root: null, rootMargin, threshold: 0.01 },
+    );
+    pool = { observer, targets };
+    visibilityObserverPools.set(rootMargin, pool);
+  }
+  const { observer, targets } = pool;
+  let subscriptions = targets.get(target);
+  if (!subscriptions) {
+    subscriptions = new Set();
+    targets.set(target, subscriptions);
+  }
+
+  const unsubscribe = () => {
+    if (!subscriptions.delete(activate)) return;
+    if (subscriptions.size === 0) {
+      targets.delete(target);
+      observer.unobserve(target);
+    }
+    if (targets.size === 0) {
+      observer.disconnect();
+      if (visibilityObserverPools.get(rootMargin) === pool) {
+        visibilityObserverPools.delete(rootMargin);
+      }
+    }
+  };
+  const activate = () => {
+    unsubscribe();
+    onVisible();
+  };
+
+  subscriptions.add(activate);
+  if (subscriptions.size === 1) observer.observe(target);
+  return unsubscribe;
+}
+
 export function useInViewOnce<TElement extends Element = HTMLSpanElement>(
   rootMargin = "0px",
 ): {
@@ -39,27 +99,7 @@ export function useInViewOnce<TElement extends Element = HTMLSpanElement>(
       return;
     }
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0];
-        const visible = Boolean(
-          entry?.isIntersecting || (entry?.intersectionRatio ?? 0) > 0,
-        );
-        if (!visible) return;
-        setIsInView(true);
-        observer.disconnect();
-      },
-      {
-        root: null,
-        rootMargin,
-        threshold: 0.01,
-      },
-    );
-
-    observer.observe(target);
-    return () => {
-      observer.disconnect();
-    };
+    return observeVisibilityOnce(target, rootMargin, () => setIsInView(true));
   }, [isInView, rootMargin]);
 
   return { ref, isInView };
