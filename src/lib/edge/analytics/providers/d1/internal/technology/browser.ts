@@ -26,7 +26,7 @@ import {
 import type { Env } from "@/lib/edge/types";
 
 import { technologyVisitSource } from "./scoped-source";
-import { queryShareTrendFromD1 } from "./share-trend";
+import { queryShareTrendFromD1, type ShareTrendResult } from "./share-trend";
 
 export async function queryBrowserTrendFromD1(
   env: Env,
@@ -35,10 +35,8 @@ export async function queryBrowserTrendFromD1(
   interval: Interval,
   filters: FilterDocument,
   limit: number,
-): Promise<{
-  series: BrowserTrendSeriesRow[];
-  data: BrowserTrendPointRow[];
-}> {
+  capturePartialSeed?: boolean,
+): Promise<ShareTrendResult> {
   return queryShareTrendFromD1(
     env,
     siteId,
@@ -48,7 +46,7 @@ export async function queryBrowserTrendFromD1(
     limit,
     "TRIM(COALESCE(browser, ''))",
     "browser",
-    { compressIdentities: true },
+    { compressIdentities: true, capturePartialSeed },
   );
 }
 

@@ -203,6 +203,56 @@ describe("Hono private query routes", () => {
     },
   );
 
+  it("allows only direct authorized browser trend reads to bypass the cache", async () => {
+    vi.mocked(executePrivateQuery).mockResolvedValueOnce(
+      Response.json({ ok: true }),
+    );
+    const res = await createApp().fetch(
+      request("/api/private/browser-trend?siteId=site-1&liveShareCut=1"),
+      env as never,
+      ctx,
+    );
+    expect(res.status).toBe(200);
+    expect(resolvePrivateSiteForSession).toHaveBeenCalledTimes(1);
+    expect(withDashboardCache).not.toHaveBeenCalled();
+    expect(executePrivateQuery).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pathname: "browser-trend",
+        allowLiveShareCapture: true,
+      }),
+    );
+  });
+  it("normalizes the live trend flag when disabled and preserves cache identity", async () => {
+    vi.stubEnv("VITE_REALTIME_OBSERVATION_MODE", "0");
+    vi.mocked(executePrivateQuery).mockResolvedValueOnce(
+      Response.json({ ok: true }),
+    );
+    const res = await createApp().fetch(
+      request("/api/private/browser-trend?siteId=site-1&liveShareCut=1"),
+      env as never,
+      ctx,
+    );
+    expect(res.status).toBe(200);
+    expect(withDashboardCache).toHaveBeenCalledWith(
+      ctx,
+      new URL("https://app.test/api/private/browser-trend?siteId=site-1"),
+      expect.any(Function),
+      expect.any(Object),
+    );
+  });
+  it("does not dispatch live browser trends for an unreadable site", async () => {
+    vi.mocked(resolvePrivateSiteForSession).mockResolvedValueOnce(
+      new Response("denied", { status: 404 }),
+    );
+    const res = await createApp().fetch(
+      request("/api/private/browser-trend?siteId=missing&liveShareCut=1"),
+      env as never,
+      ctx,
+    );
+    expect(res.status).toBe(404);
+    expect(withDashboardCache).not.toHaveBeenCalled();
+    expect(executePrivateQuery).not.toHaveBeenCalled();
+  });
   it("does not enter the cache generator when private site resolution fails", async () => {
     vi.mocked(resolvePrivateSiteForSession).mockResolvedValueOnce(
       new Response("denied", { status: 404 }),
@@ -266,6 +316,7 @@ describe("Hono private query routes", () => {
 
   it.each([
     ["goals", "site-1", 100],
+    ["browser-trend", "site-1", 100],
     ["overview-page-path", "site-2", 100],
     ["overview-page-path", "site-1", 101],
   ])(

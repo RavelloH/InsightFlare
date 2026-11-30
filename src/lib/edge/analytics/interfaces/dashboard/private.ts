@@ -49,6 +49,7 @@ export interface PrivateQueryAdapterInput {
     readonly signal?: AbortSignal;
   };
   readonly deferJsonSerialization?: boolean;
+  readonly allowLiveShareCapture?: boolean;
 }
 export interface PrivateTeamDashboardAdapterInput {
   readonly env: Env;
@@ -548,6 +549,24 @@ export function executePrivateQuery(
           dimension,
           ctx,
           queryContext,
+        ),
+    );
+  }
+  if (
+    input.pathname === "browser-trend" &&
+    input.allowLiveShareCapture &&
+    !input.batchExecution &&
+    !input.deferJsonSerialization
+  ) {
+    return import("./protocol/technology").then(
+      ({ handleBrowserTrendContract }) =>
+        handleBrowserTrendContract(
+          input.env,
+          input.siteId,
+          input.url,
+          ctx,
+          queryContext,
+          true,
         ),
     );
   }
