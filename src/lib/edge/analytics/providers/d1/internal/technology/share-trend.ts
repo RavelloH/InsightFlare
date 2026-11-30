@@ -208,7 +208,10 @@ function mapShareTrendRows(
 const SHARE_SEED_MAX_IDENTITIES = 512;
 const SHARE_SEED_MAX_BYTES = 64 * 1024;
 const validSeedId = (value: unknown): value is string =>
-  typeof value === "string" && /^[!-~]{1,128}$/.test(value);
+  typeof value === "string" &&
+  value.length > 0 &&
+  value.length <= 128 &&
+  !/[^!-~]/.test(value);
 
 /** Identity rows are internal and must never be included in an ordinary or public response. */
 function readShareBucketSeed(
@@ -300,6 +303,7 @@ export async function queryShareTrendFromD1(
     ? `
     CASE WHEN bucket = ${seedBucket.index} THEN CASE
       WHEN typeof(startedAt) = 'integer' AND startedAt >= 0
+        AND startedAt <= 9007199254740991
         AND length(CAST(visitId AS BLOB)) BETWEEN 1 AND 128
       THEN printf('%016d', startedAt) || visitId
       ELSE '~' END END AS seedOrder,`
@@ -508,17 +512,20 @@ ORDER BY rowType ASC, rowOrder ASC, bucket ASC, label ASC
 }
 
 /**
- * Reads the visit window once and produces the source-domain and traffic-
- * channel share trends independently. The two dimensions intentionally use
+ * Reads the visit window once and produces two share trends independently.
+ * The two dimensions intentionally use
  * separate top/series/bucket CTEs instead of joining their bucket rows.
  */
-export async function queryReferrerAndChannelTrendFromD1(
+export async function queryPairedShareTrendsFromD1(
   env: Env,
   siteId: string,
   window: QueryWindow,
   interval: Interval,
   filters: FilterDocument,
   limit: number,
+  first: { labelExpr: string; fallbackKeyBase: string },
+  second: { labelExpr: string; fallbackKeyBase: string },
+  capturePartialSeed = false,
 ): Promise<ReferrerAndChannelTrendResult> {
   const source = technologyVisitSource(siteId, window, filters);
   const buckets = buildTimeBuckets(window, interval);
@@ -526,8 +533,51 @@ export async function queryReferrerAndChannelTrendFromD1(
     compactUniform: true,
   });
   const normalizedLimit = Math.min(Math.max(1, limit), 12);
-  const sourceDefinition = referrerDomainDimensionDefinition();
-  const channelExpression = buildTrafficChannelSqlExpression();
+  const cut = window.endExclusiveMs;
+  const last = buckets.at(-1);
+  const seedBucket =
+    capturePartialSeed &&
+    filters.root === null &&
+    Number.isSafeInteger(cut) &&
+    cut >= 0 &&
+    cut <= window.nowMs &&
+    last &&
+    last.startMs < cut &&
+    cut < last.endExclusiveMs &&
+    buckets.length <= 512
+      ? last
+      : undefined;
+  const seedOrder = seedBucket
+    ? `
+    CASE WHEN bucket = ${seedBucket.index} THEN CASE
+      WHEN typeof(startedAt) = 'integer' AND startedAt >= 0
+        AND startedAt <= 9007199254740991
+        AND length(CAST(visitId AS BLOB)) BETWEEN 1 AND 128
+      THEN printf('%016d', startedAt) || visitId
+      ELSE '~' END END AS seedOrder,`
+    : "";
+  const seedAggregate = seedBucket ? "\n    MAX(seedOrder) AS seedOrder," : "";
+  // Both dimensions use the same latest visit identity. Read the bounded
+  // joint seed only once, then validate each label against its own chart.
+  const seedColumn = seedBucket
+    ? `,
+  (SELECT CASE WHEN COUNT(*) <= ${SHARE_SEED_MAX_IDENTITIES}
+    AND COALESCE(SUM(length(CAST(member AS BLOB))), 0) + COUNT(*) + 2 <= ${2 * SHARE_SEED_MAX_BYTES}
+    THEN json_group_array(json(member)) ELSE NULL END
+    FROM (SELECT json_object(
+    'visitors', CASE WHEN length(CAST(visitorId AS BLOB)) BETWEEN 1 AND 128 THEN visitorId ELSE NULL END,
+    'views', CASE WHEN seedOrder != '~' THEN CAST(substr(seedOrder, 1, 16) AS INTEGER) ELSE NULL END,
+    'sessions', substr(seedOrder, 17),
+    'sourceLabel', CASE WHEN length(CAST(sourceBucketLabel AS BLOB)) <= 512 THEN sourceBucketLabel ELSE NULL END,
+    'channelLabel', CASE WHEN length(CAST(channelBucketLabel AS BLOB)) <= 512 THEN channelBucketLabel ELSE NULL END
+  ) AS member FROM (
+    SELECT visitorId, sourceBucketLabel, channelBucketLabel, MAX(seedOrder) AS seedOrder
+    FROM ranked_visits
+    WHERE bucket = ${seedBucket.index}
+    GROUP BY visitorId, sourceBucketLabel, channelBucketLabel
+    LIMIT ${SHARE_SEED_MAX_IDENTITIES + 1}
+  ))) AS seed`
+    : "";
   // Preserve the latest labels before compressing repeated observations. Each
   // identity group carries its original visit count; DISTINCT identity counts
   // and the independent source/channel Other semantics remain unchanged.
@@ -545,7 +595,7 @@ ranked_raw AS (
   SELECT
     bucket,
     visitorId,
-    sessionId,
+    sessionId,${seedOrder}
     FIRST_VALUE(sourceLabelValue) OVER (
       PARTITION BY visitorId, bucket
       ORDER BY startedAt DESC, visitId DESC
@@ -563,7 +613,7 @@ bucket_identity AS (
     visitorId,
     sessionId,
     sourceBucketLabel,
-    channelBucketLabel,
+    channelBucketLabel,${seedAggregate}
     COUNT(*) AS visitCount
   FROM ranked_raw
   GROUP BY bucket, visitorId, sessionId, sourceBucketLabel, channelBucketLabel
@@ -586,7 +636,7 @@ ranked_raw AS (
     bucket,
     visitId,
     visitorId,
-    sessionId,
+    sessionId,${seedOrder}
     FIRST_VALUE(sourceLabelValue) OVER (
       PARTITION BY visitorId
       ORDER BY startedAt DESC, visitId DESC
@@ -614,7 +664,7 @@ ranked_visits AS MATERIALIZED (
     sourceGlobalLabel,
     sourceBucketLabel,
     channelGlobalLabel,
-    channelBucketLabel,
+    channelBucketLabel,${seedAggregate}
     COUNT(*) AS visitCount
   FROM ranked_raw
   GROUP BY
@@ -630,8 +680,8 @@ filtered_visits AS NOT MATERIALIZED (
     ${bucket.sql} AS bucket,
     visit_id AS visitId,
     started_at AS startedAt,
-    ${sourceDefinition.labelExpr} AS sourceLabelValue,
-    ${channelExpression} AS channelLabelValue,
+    ${first.labelExpr} AS sourceLabelValue,
+    ${second.labelExpr} AS channelLabelValue,
     visitor_id AS visitorId,
     session_id AS sessionId
   FROM ${source.relation}
@@ -808,7 +858,7 @@ SELECT
       ))
       FROM channel_bucket_rows
     )
-  ) AS channel
+  ) AS channel${seedColumn}
 `;
   const rows = await queryD1All<ShareTrendQueryRow>(env, sql, [
     ...source.bindings,
@@ -819,18 +869,74 @@ SELECT
   ]);
 
   const row = rows[0];
-  return {
+  const result = {
     source: mapShareTrendRows(
       combinedShareTrendRows(row?.source),
       buckets,
-      sourceDefinition.fallbackKeyBase,
+      first.fallbackKeyBase,
     ),
     channel: mapShareTrendRows(
       combinedShareTrendRows(row?.channel),
       buckets,
-      "channel",
+      second.fallbackKeyBase,
     ),
   };
+  if (seedBucket && typeof row?.seed === "string") {
+    try {
+      const members: unknown = JSON.parse(row.seed);
+      if (
+        Array.isArray(members) &&
+        members.length <= SHARE_SEED_MAX_IDENTITIES &&
+        members.every(
+          (member) =>
+            member && typeof member === "object" && !Array.isArray(member),
+        )
+      ) {
+        for (const [key, label] of [
+          ["source", "sourceLabel"],
+          ["channel", "channelLabel"],
+        ] as const) {
+          const partialSeed = readShareBucketSeed(
+            members.map((member) => ({
+              ...member,
+              rowType: "seed",
+              label: member[label],
+            })),
+            result[key],
+            seedBucket,
+            cut,
+          );
+          if (partialSeed) result[key].partialSeed = partialSeed;
+        }
+      }
+    } catch {
+      // Malformed optional seed cannot compromise either historical result.
+    }
+  }
+  return result;
+}
+
+export function queryReferrerAndChannelTrendFromD1(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  interval: Interval,
+  filters: FilterDocument,
+  limit: number,
+): Promise<ReferrerAndChannelTrendResult> {
+  return queryPairedShareTrendsFromD1(
+    env,
+    siteId,
+    window,
+    interval,
+    filters,
+    limit,
+    referrerDomainDimensionDefinition(),
+    {
+      labelExpr: buildTrafficChannelSqlExpression(),
+      fallbackKeyBase: "channel",
+    },
+  );
 }
 
 export async function queryClientDimensionTrendFromD1(

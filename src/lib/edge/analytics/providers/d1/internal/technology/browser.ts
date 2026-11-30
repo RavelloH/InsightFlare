@@ -26,7 +26,11 @@ import {
 import type { Env } from "@/lib/edge/types";
 
 import { technologyVisitSource } from "./scoped-source";
-import { queryShareTrendFromD1, type ShareTrendResult } from "./share-trend";
+import {
+  queryPairedShareTrendsFromD1,
+  queryShareTrendFromD1,
+  type ShareTrendResult,
+} from "./share-trend";
 
 export async function queryBrowserTrendFromD1(
   env: Env,
@@ -71,6 +75,34 @@ export async function queryBrowserEngineTrendFromD1(
     browserEngineCaseSql("browser", "os"),
     "engine",
   );
+}
+
+/** Internal joint capture; no public or cached adapter exposes the seeds. */
+export async function queryBrowserAndEngineTrendFromD1(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  interval: Interval,
+  filters: FilterDocument,
+  limit: number,
+  capturePartialSeed = false,
+): Promise<{ browser: ShareTrendResult; engine: ShareTrendResult }> {
+  const { source: browser, channel: engine } =
+    await queryPairedShareTrendsFromD1(
+      env,
+      siteId,
+      window,
+      interval,
+      filters,
+      limit,
+      { labelExpr: "TRIM(COALESCE(browser, ''))", fallbackKeyBase: "browser" },
+      {
+        labelExpr: browserEngineCaseSql("browser", "os"),
+        fallbackKeyBase: "engine",
+      },
+      capturePartialSeed,
+    );
+  return { browser, engine };
 }
 
 export async function queryBrowserVersionBreakdownFromD1(
