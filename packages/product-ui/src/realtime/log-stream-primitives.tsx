@@ -1,10 +1,4 @@
-import {
-  type ReactNode,
-  type SyntheticEvent,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, type SyntheticEvent, useEffect, useRef } from "react";
 import {
   Tooltip,
   TooltipContent,
@@ -16,13 +10,16 @@ import type { PartialOptions } from "overlayscrollbars";
 import { cn } from "../utils/cn";
 
 const LOAD_MORE_THRESHOLD_PX = 160;
-const ABSOLUTE_URL_PATTERN = /^[a-z][a-z\d+\-.]*:\/\//i;
 
 export const BROWSER_ICON_DIR = "/images/browser";
 export const OS_ICON_DIR = "/images/os";
-export const UNKNOWN_ICON_KEY = "unknown";
-export const BROWSER_APPLE_ICON_KEYS = new Set(["ios", "ios-webview"]);
-export const OS_APPLE_ICON_KEYS = new Set(["ios", "mac-os"]);
+export {
+  BROWSER_APPLE_ICON_KEYS,
+  BROWSER_MONOCHROME_ICON_KEYS,
+  OS_APPLE_ICON_KEYS,
+  OS_MONOCHROME_ICON_KEYS,
+  UNKNOWN_ICON_KEY,
+} from "../icons";
 export const VISITOR_AVATAR_COLORS = [
   "#0f172a",
   "#1d4ed8",
@@ -49,40 +46,6 @@ const PANEL_SCROLLBAR_OPTIONS = {
   },
 } satisfies PartialOptions;
 
-function sanitizeHostname(value: string): string {
-  return value
-    .trim()
-    .replace(/^[a-z][a-z\d+\-.]*:\/\//i, "")
-    .replace(/\/+.*$/, "");
-}
-
-function resolveFaviconUrlForLabel(value: string): string | null {
-  const raw = value.trim();
-  if (raw.length === 0 || raw.startsWith("/")) return null;
-  try {
-    if (ABSOLUTE_URL_PATTERN.test(raw)) {
-      const parsed = new URL(raw);
-      return `${parsed.origin}/favicon.ico`;
-    }
-    if (raw.startsWith("//")) {
-      const parsed = new URL(`https:${raw}`);
-      return `${parsed.origin}/favicon.ico`;
-    }
-    const hostname = sanitizeHostname(raw);
-    if (!hostname) return null;
-    const parsed = new URL(`https://${hostname}`);
-    return `${parsed.origin}/favicon.ico`;
-  } catch {
-    return null;
-  }
-}
-
-function leadingLabelLetter(value: string): string {
-  const normalized = value.trim();
-  if (!normalized) return "?";
-  return normalized.slice(0, 1).toUpperCase();
-}
-
 function handleImageFallback(
   event: SyntheticEvent<HTMLImageElement>,
   fallbackSrc: string,
@@ -104,11 +67,12 @@ export function LogoIcon({
 }) {
   return (
     <img
+      key={src}
       src={src}
       alt=""
       width={16}
       height={16}
-      className={`block h-4 w-4 shrink-0 ${invertInDark ? "dark:invert" : ""}`}
+      className={`block h-4 w-4 shrink-0 object-contain ${invertInDark ? "dark:invert" : ""}`}
       loading="lazy"
       decoding="async"
       onError={(event) => {
@@ -118,63 +82,7 @@ export function LogoIcon({
   );
 }
 
-export function DomainOrUrlIcon({
-  label,
-  unknownLabel,
-}: {
-  label: string;
-  unknownLabel: string;
-}) {
-  const normalized = label.trim();
-  const src =
-    normalized.length === 0 || normalized === unknownLabel
-      ? null
-      : resolveFaviconUrlForLabel(normalized);
-  const [iconLoaded, setIconLoaded] = useState(false);
-  const [iconFailed, setIconFailed] = useState(false);
-
-  useEffect(() => {
-    setIconLoaded(false);
-    setIconFailed(false);
-
-    if (!src) return;
-
-    let active = true;
-    const image = new Image();
-    image.onload = () => {
-      if (!active) return;
-      setIconLoaded(true);
-    };
-    image.onerror = () => {
-      if (!active) return;
-      setIconFailed(true);
-    };
-    image.src = src;
-
-    return () => {
-      active = false;
-    };
-  }, [src]);
-
-  const showFavicon = Boolean(src) && iconLoaded && !iconFailed;
-  const fallbackValue = normalized === unknownLabel ? "" : normalized;
-
-  return showFavicon ? (
-    <img
-      src={src!}
-      alt=""
-      width={16}
-      height={16}
-      className="block size-4 shrink-0 object-contain"
-      loading="lazy"
-      decoding="async"
-    />
-  ) : (
-    <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-[2px] bg-card text-[10px] font-medium leading-none text-muted-foreground">
-      {leadingLabelLetter(fallbackValue)}
-    </span>
-  );
-}
+export { DomainOrUrlIcon } from "../site-icon";
 
 export function MetaItem({
   icon,

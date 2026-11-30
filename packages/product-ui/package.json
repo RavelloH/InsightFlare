@@ -121,6 +121,16 @@
       "types": "./dist/site-scope-selector/index.d.ts",
       "development": "./src/site-scope-selector/index.ts",
       "import": "./dist/site-scope-selector/index.js"
+    },
+    "./icons": {
+      "types": "./dist/icons/index.d.ts",
+      "development": "./src/icons/index.ts",
+      "import": "./dist/icons/index.js"
+    },
+    "./site-icon": {
+      "types": "./dist/site-icon/index.d.ts",
+      "development": "./src/site-icon/index.tsx",
+      "import": "./dist/site-icon/index.js"
     }
   },
   "scripts": {

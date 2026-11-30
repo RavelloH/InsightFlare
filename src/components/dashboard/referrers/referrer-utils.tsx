@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { DomainOrUrlIcon } from "@insightflare/product-ui/site-icon";
 
 import {
   TRAFFIC_CHANNEL_IDS,
@@ -60,95 +60,6 @@ export function toAbsoluteHttpsUrl(value: string): string | null {
   } catch {
     return null;
   }
-}
-function resolveFaviconUrlForLabel(value: string): string | null {
-  const raw = value.trim();
-  if (!raw || raw.startsWith("/")) return null;
-
-  try {
-    if (ABSOLUTE_URL_PATTERN.test(raw)) {
-      const parsed = new URL(raw);
-      return `${parsed.origin}/favicon.ico`;
-    }
-    if (raw.startsWith("//")) {
-      const parsed = new URL(`https:${raw}`);
-      return `${parsed.origin}/favicon.ico`;
-    }
-    const hostname = sanitizeHostname(raw);
-    if (!hostname) return null;
-    const parsed = new URL(`https://${hostname}`);
-    return `${parsed.origin}/favicon.ico`;
-  } catch {
-    return null;
-  }
-}
-function leadingLabelLetter(value: string): string {
-  const normalized = value.trim();
-  if (!normalized) return "?";
-  return normalized.slice(0, 1).toUpperCase();
-}
-function DomainOrUrlIcon({
-  label,
-  fallbackLabel,
-  unknownLabel,
-}: {
-  label: string;
-  fallbackLabel?: string;
-  unknownLabel: string;
-}) {
-  const src = useMemo(() => {
-    const normalized = label.trim();
-    if (!normalized || normalized === unknownLabel) return null;
-    return resolveFaviconUrlForLabel(normalized);
-  }, [label, unknownLabel]);
-  const [iconLoaded, setIconLoaded] = useState(false);
-  const [iconFailed, setIconFailed] = useState(false);
-
-  useEffect(() => {
-    setIconLoaded(false);
-    setIconFailed(false);
-
-    if (!src) return;
-
-    let active = true;
-    const image = new Image();
-    image.onload = () => {
-      if (!active) return;
-      setIconLoaded(true);
-    };
-    image.onerror = () => {
-      if (!active) return;
-      setIconFailed(true);
-    };
-    image.src = src;
-
-    return () => {
-      active = false;
-    };
-  }, [src]);
-
-  const showFavicon = Boolean(src) && iconLoaded && !iconFailed;
-  const fallbackDisplayLabel = fallbackLabel ?? label;
-  const fallbackValue =
-    fallbackDisplayLabel === unknownLabel ? "" : fallbackDisplayLabel;
-
-  if (showFavicon) {
-    return (
-      <img
-        src={src!}
-        alt=""
-        width={16}
-        height={16}
-        className="block size-4 shrink-0 object-contain"
-      />
-    );
-  }
-
-  return (
-    <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-[2px] bg-card text-[10px] leading-none font-medium text-muted-foreground">
-      {leadingLabelLetter(fallbackValue)}
-    </span>
-  );
 }
 export function LabelWithOptionalIcon({
   label,

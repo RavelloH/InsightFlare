@@ -17,6 +17,8 @@ it("only caches versioned static assets and preserves custom configuration", asy
     expect(content.split("\n").filter((line) => line.startsWith("/"))).toEqual([
       "/assets/*",
       "/images/flagpack/*",
+      "/images/browser/*",
+      "/images/os/*",
       "/widgets/embed.js",
     ]);
     expect(content.match(/max-age=31536000, immutable/g)).toHaveLength(2);

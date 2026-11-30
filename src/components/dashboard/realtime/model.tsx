@@ -1,4 +1,7 @@
-import { UNKNOWN_ICON_KEY } from "@insightflare/product-ui/realtime";
+import {
+  resolveBrowserIconKey,
+  resolveOsIconKey,
+} from "@insightflare/product-ui/icons";
 
 import { formatPathWithHash } from "@/components/dashboard/journeys/journey-display";
 import { parseGeoLocationValue } from "@/lib/analytics/geo-location";
@@ -105,83 +108,6 @@ export function formatLogTitle(
       ? event.eventType.trim() || messages.common.unknown
       : formatPathWithHash(event.pathname, event.hash);
   return `${prefix}${separator}${content}`;
-}
-function resolveBrowserIconKey(value: string): string {
-  const normalized = value.trim().toLocaleLowerCase();
-  if (!normalized) return UNKNOWN_ICON_KEY;
-  if (
-    normalized.includes("android webview") ||
-    normalized.includes("android-webview")
-  ) {
-    return "android-webview";
-  }
-  if (normalized.includes("chromium-webview")) return "chromium-webview";
-  if (normalized.includes("edge ios")) return "edge-ios";
-  if (normalized.includes("edge")) return "edge-chromium";
-  if (normalized.includes("chrome ios") || normalized.includes("crios"))
-    return "crios";
-  if (normalized.includes("firefox ios") || normalized.includes("fxios"))
-    return "fxios";
-  if (normalized.includes("ios webview")) return "ios-webview";
-  if (normalized === "ios") return "ios";
-  if (normalized.includes("arc")) return "arc";
-  if (normalized.includes("opera mini")) return "opera-mini";
-  if (normalized.includes("opera gx")) return "opera-gx";
-  if (normalized.includes("opera")) return "opera";
-  if (normalized.includes("samsung")) return "samsung";
-  if (normalized.includes("wechat")) return "wechat";
-  if (normalized.includes("duckduckgo")) return "duckduckgo";
-  if (normalized.includes("instagram")) return "instagram";
-  if (normalized.includes("facebook")) return "facebook";
-  if (normalized.includes("huawei")) return "huawei";
-  if (
-    normalized.includes("qqbrowser") ||
-    normalized.includes("qq browser") ||
-    normalized === "qq"
-  ) {
-    return "qq";
-  }
-  if (normalized.includes("ucbrowser") || normalized.includes("uc browser"))
-    return "uc";
-  if (normalized.includes("brave")) return "brave";
-  if (normalized.includes("miui")) return "miui";
-  if (normalized.includes("firefox")) return "firefox";
-  if (normalized.includes("safari")) return "safari";
-  if (normalized.includes("chrome") || normalized.includes("chromium"))
-    return "chrome";
-  if (normalized.includes("android")) return "android";
-  return UNKNOWN_ICON_KEY;
-}
-function resolveOsIconKey(value: string): string {
-  const normalized = value.trim().toLocaleLowerCase();
-  if (!normalized) return UNKNOWN_ICON_KEY;
-  if (normalized.includes("windows 11")) return "windows-11";
-  if (normalized.includes("windows 10")) return "windows-10";
-  if (normalized.startsWith("windows")) return "windows-10";
-  if (
-    normalized.startsWith("mac") ||
-    normalized.startsWith("os x") ||
-    normalized.startsWith("darwin")
-  ) {
-    return "mac-os";
-  }
-  if (normalized.startsWith("ios")) return "ios";
-  if (normalized.startsWith("android")) return "android-os";
-  if (
-    normalized.startsWith("chrome os") ||
-    normalized.startsWith("chromium os")
-  ) {
-    return "chrome-os";
-  }
-  if (
-    normalized.includes("linux") ||
-    normalized.startsWith("ubuntu") ||
-    normalized.startsWith("debian") ||
-    normalized.startsWith("fedora")
-  ) {
-    return "linux";
-  }
-  return UNKNOWN_ICON_KEY;
 }
 export function formatDetailDateTime(
   locale: Locale,
