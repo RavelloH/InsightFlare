@@ -1,4 +1,4 @@
-import { buildComplementaryOklchPalette } from "@insightflare/product-ui/charts";
+import { buildDisplayCategoryPalette } from "@insightflare/product-ui/charts";
 
 /**
  * Palettes shared with the analysis pages:
@@ -43,5 +43,5 @@ const SOURCE_COLORS = [
 export function sourceColors(count: number): readonly string[] {
   if (count <= 1) return [SINGLE_SERIES_COLOR];
   if (count <= SOURCE_COLORS.length) return SOURCE_COLORS.slice(0, count);
-  return buildComplementaryOklchPalette(count);
+  return buildDisplayCategoryPalette(count);
 }

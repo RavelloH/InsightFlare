@@ -412,12 +412,12 @@ describe("dashboard domain model helpers", () => {
     expect(formatRetentionChange(-2)).toBe("-2.0%");
     expect(formatRetentionChange(Number.NaN)).toBeNull();
     expect(retentionChangeClass(null)).toBe("text-muted-foreground");
-    expect(retentionChangeClass(1)).toContain("emerald");
-    expect(retentionChangeClass(-1)).toContain("rose");
+    expect(retentionChangeClass(1)).toContain("metric-positive");
+    expect(retentionChangeClass(-1)).toContain("metric-negative");
     expect(retentionCellStyle(0.5, false)).toEqual({});
     expect(retentionCellStyle(0, true).backgroundColor).toContain("color-mix");
     expect(retentionCellStyle(0.05, true).backgroundColor).toContain("chart-4");
-    expect(retentionCellStyle(0.8, true).color).toBe("oklch(0.985 0 0)");
+    expect(retentionCellStyle(0.8, true).color).toBe("var(--color-foreground)");
 
     const comparison = buildRetentionViewModel(
       { ...payload, cohorts: [{ ...cohort, bucket: start + 86_400_000 }] },
@@ -569,9 +569,9 @@ describe("dashboard domain model helpers", () => {
     expect(formatChangeRate(1.25)).toBe("+1.3%");
     expect(formatChangeRate(-1.25)).toBe("-1.3%");
     expect(changeRateClass(null)).toContain("muted");
-    expect(changeRateClass(2)).toContain("emerald");
-    expect(changeRateClass(-2)).toContain("rose");
-    expect(changeRateClass(-2, true)).toContain("emerald");
+    expect(changeRateClass(2)).toContain("metric-positive");
+    expect(changeRateClass(-2)).toContain("metric-negative");
+    expect(changeRateClass(-2, true)).toContain("metric-positive");
     expect(epochSecondsToMs(10)).toBe(10_000);
     expect(epochSecondsToMs(100_000_000_000)).toBe(100_000_000_000);
     expect(safeSlug(" My Site.EXAMPLE ")).toBe("my-site-example");

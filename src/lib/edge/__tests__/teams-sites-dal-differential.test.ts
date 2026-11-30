@@ -86,7 +86,7 @@ const actor = {
     name: "Owner",
     password_hash: null,
     system_role: "admin",
-    timezone: "UTC",
+    preferences_json: JSON.stringify({ timeZone: "UTC" }),
     created_at: 10,
     updated_at: 10,
   },
@@ -99,7 +99,7 @@ const member = {
   name: "Member Two",
   password_hash: null,
   system_role: "user",
-  timezone: "UTC",
+  preferences_json: JSON.stringify({ timeZone: "UTC" }),
   created_at: 20,
   updated_at: 20,
 };
@@ -115,7 +115,7 @@ function createFixture(options: { previousOwnerRole?: string } = {}): Fixture {
   database.function("unixepoch", () => FIXED_TIME);
   databases.add(database);
   const insertUser = database.prepare(
-    "INSERT INTO users (id,email,name,username,system_role,timezone,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+    "INSERT INTO users (id,email,name,username,system_role,preferences_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
   );
   insertUser.run(
     "owner-1",
@@ -123,7 +123,7 @@ function createFixture(options: { previousOwnerRole?: string } = {}): Fixture {
     "Owner",
     "owner",
     "admin",
-    "UTC",
+    JSON.stringify({ timeZone: "UTC" }),
     10,
     10,
   );
@@ -133,7 +133,7 @@ function createFixture(options: { previousOwnerRole?: string } = {}): Fixture {
     "Member",
     "member",
     "user",
-    "UTC",
+    JSON.stringify({ timeZone: "UTC" }),
     20,
     20,
   );
@@ -143,7 +143,7 @@ function createFixture(options: { previousOwnerRole?: string } = {}): Fixture {
     "Member Two",
     "member2",
     "user",
-    "UTC",
+    JSON.stringify({ timeZone: "UTC" }),
     30,
     30,
   );

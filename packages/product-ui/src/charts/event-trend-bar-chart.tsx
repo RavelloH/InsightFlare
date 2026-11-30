@@ -14,7 +14,7 @@ import { RiSearchLine } from "@remixicon/react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
 import { cn } from "../utils/cn";
-import { buildComplementaryOklchPalette } from "./chart-colors";
+import { buildDisplayCategoryPalette } from "./chart-colors";
 import { intlLocale, numberFormat } from "./chart-format";
 import {
   createChartAxisDateFormatter,
@@ -87,9 +87,7 @@ export function createEventTrendChartSeries(
 ): EventTrendChartSeries[] {
   const palette =
     colors ??
-    buildComplementaryOklchPalette(
-      series.filter((item) => !item.isOther).length,
-    );
+    buildDisplayCategoryPalette(series.filter((item) => !item.isOther).length);
   let paletteIndex = 0;
 
   return series.map((item) => {
@@ -102,7 +100,9 @@ export function createEventTrendChartSeries(
     }
 
     const color =
-      palette[paletteIndex] ?? palette[palette.length - 1] ?? "#2dd4bf";
+      palette[paletteIndex] ??
+      palette[palette.length - 1] ??
+      "var(--color-chart-3)";
     paletteIndex += 1;
 
     return {
@@ -141,9 +141,7 @@ export function createEventTrendComparisonChartSeries(
   });
   const currentPalette =
     colors ??
-    buildComplementaryOklchPalette(
-      entries.filter((item) => !item.isOther).length,
-    );
+    buildDisplayCategoryPalette(entries.filter((item) => !item.isOther).length);
   let currentPaletteIndex = 0;
 
   const current = entries.map((item) => {

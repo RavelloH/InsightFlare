@@ -28,7 +28,7 @@ import { AppToaster } from "@/components/app-toaster";
 import { GlobalScrollbars } from "@/components/global-scrollbars";
 import { AppQueryProvider } from "@/components/query-client-provider";
 import { ThemeProvider } from "@/components/theme-provider";
-import { TimeZoneProvider } from "@/components/time-zone-provider";
+import { AccountPreferencesProvider } from "@/components/time-zone-provider";
 import { APP_NAME } from "@/lib/constants";
 import { setExternalServices } from "@/lib/external-services";
 import { loadExternalServices } from "@/lib/external-services.functions";
@@ -126,14 +126,14 @@ function RootDocument() {
             <LayerManagerProvider>
               {import.meta.env.DEV && <DevelopmentFixtures />}
               <AppQueryProvider>
-                <TimeZoneProvider>
+                <AccountPreferencesProvider>
                   <ThemeProvider>
                     <TooltipProvider>
                       <Outlet />
                     </TooltipProvider>
                     <AppToaster />
                   </ThemeProvider>
-                </TimeZoneProvider>
+                </AccountPreferencesProvider>
               </AppQueryProvider>
             </LayerManagerProvider>
           </FlagAssetProvider>

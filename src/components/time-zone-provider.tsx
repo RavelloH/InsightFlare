@@ -10,6 +10,10 @@ import {
 } from "react";
 
 import {
+  type AccountPreferences,
+  readAccountPreferences,
+} from "@/lib/account-preferences";
+import {
   normalizeTimeZone,
   resolveReportingTimeZone,
 } from "@/lib/analytics/time-zone";
@@ -17,17 +21,38 @@ import {
   browserTimeZone as detectBrowserTimeZone,
   writeReportingTimeZoneCookie,
 } from "@/lib/dashboard/time-zone";
-interface TimeZoneContextValue {
+interface AccountPreferencesContextValue {
+  preferences: AccountPreferences;
+  setAccountPreferences: (preferences: AccountPreferences) => void;
   timeZone: string;
   timeZonePreference: string;
   browserTimeZone: string;
   setTimeZonePreference: (timeZone: string) => void;
 }
-const TimeZoneContext = createContext<TimeZoneContextValue | null>(null);
+const TimeZoneContext = createContext<AccountPreferencesContextValue | null>(
+  null,
+);
 const useClientLayoutEffect =
   typeof window === "undefined" ? useEffect : useLayoutEffect;
-export function TimeZoneProvider({ children }: { children: ReactNode }) {
-  const [timeZonePreference, setTimeZonePreferenceState] = useState("");
+export function AccountPreferencesProvider({
+  children,
+}: {
+  children: ReactNode;
+}) {
+  const [preferences, setPreferences] = useState<AccountPreferences>(() =>
+    readAccountPreferences(null),
+  );
+  const timeZonePreference = preferences.timeZone;
+  const setAccountPreferences = useCallback((next: AccountPreferences) => {
+    setPreferences((current) =>
+      current.timeZone === next.timeZone &&
+      current.preferredLocale === next.preferredLocale &&
+      current.contrastPreference === next.contrastPreference &&
+      current.colorVisionPreference === next.colorVisionPreference
+        ? current
+        : next,
+    );
+  }, []);
   // Read the browser zone during the first client render so API consumers do
   // not briefly construct their initial windows with the UTC server fallback.
   const [browserTimeZone, setBrowserTimeZone] = useState(() =>
@@ -60,17 +85,31 @@ export function TimeZoneProvider({ children }: { children: ReactNode }) {
   }, [timeZone]);
 
   const setTimeZonePreference = useCallback((next: string) => {
-    setTimeZonePreferenceState(normalizeTimeZone(next));
+    const normalized = normalizeTimeZone(next);
+    setPreferences((current) =>
+      current.timeZone === normalized
+        ? current
+        : { ...current, timeZone: normalized },
+    );
   }, []);
 
-  const value = useMemo<TimeZoneContextValue>(
+  const value = useMemo<AccountPreferencesContextValue>(
     () => ({
+      preferences,
+      setAccountPreferences,
       timeZone,
       timeZonePreference,
       browserTimeZone,
       setTimeZonePreference,
     }),
-    [browserTimeZone, setTimeZonePreference, timeZone, timeZonePreference],
+    [
+      browserTimeZone,
+      preferences,
+      setAccountPreferences,
+      setTimeZonePreference,
+      timeZone,
+      timeZonePreference,
+    ],
   );
 
   return (
@@ -79,16 +118,54 @@ export function TimeZoneProvider({ children }: { children: ReactNode }) {
     </TimeZoneContext.Provider>
   );
 }
-export function useReportingTimeZone(): TimeZoneContextValue {
+export function useAccountPreferences(): AccountPreferencesContextValue {
   const context = useContext(TimeZoneContext);
   if (!context) {
     throw new Error(
-      "useReportingTimeZone must be used within TimeZoneProvider",
+      "useAccountPreferences must be used within AccountPreferencesProvider",
     );
   }
   return context;
 }
-/** Connects an authenticated dashboard shell to the global client manager. */
+// Compatibility for existing reporting consumers; there is only one provider.
+export const TimeZoneProvider = AccountPreferencesProvider;
+export const useReportingTimeZone = useAccountPreferences;
+
+/** Connects authenticated profile preferences to the global manager. */
+export function useAccountPreferencesFromUser(user: {
+  id: string;
+  preferences?: AccountPreferences;
+  timeZone?: string;
+  preferredLocale?: string;
+}) {
+  const { setAccountPreferences } = useAccountPreferences();
+  const userId = user.id;
+  const {
+    timeZone,
+    preferredLocale,
+    contrastPreference,
+    colorVisionPreference,
+  } = readAccountPreferences(user.preferences, user);
+  useClientLayoutEffect(() => {
+    if (!userId) return;
+    setAccountPreferences({
+      timeZone,
+      preferredLocale,
+      contrastPreference,
+      colorVisionPreference,
+    });
+    return () => setAccountPreferences(readAccountPreferences(null));
+  }, [
+    setAccountPreferences,
+    timeZone,
+    preferredLocale,
+    contrastPreference,
+    colorVisionPreference,
+    userId,
+  ]);
+}
+
+/** Compatibility for callers that supply only a reporting zone. */
 export function useAccountTimeZonePreference(
   timeZone: string | null | undefined,
 ) {

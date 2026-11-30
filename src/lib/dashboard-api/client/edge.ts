@@ -900,6 +900,7 @@ export async function updateMyProfile(input: {
   password?: string;
   timeZone?: string;
   preferredLocale?: AccountUserData["preferredLocale"];
+  preferences?: Partial<NonNullable<AccountUserData["preferences"]>>;
 }): Promise<AccountUserData> {
   const res = await fetchEdgeJson<{ ok: boolean; data: AccountUserData }>({
     method: "POST",

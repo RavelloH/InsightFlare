@@ -94,12 +94,12 @@ export interface RequestObservationTrendChartProps {
   latencyFormatter?: (valueMs: number) => string;
 }
 
-const PERFORMANCE_WARNING_COLOR = "oklch(0.75 0.16 80)";
+const PERFORMANCE_WARNING_COLOR = "var(--color-warning-indicator)";
 const NORMAL_TRAFFIC_SHARE_COLOR = "var(--color-chart-4)";
-const SUSPECTED_BOT_TRAFFIC_COLOR = PERFORMANCE_WARNING_COLOR;
+const SUSPECTED_BOT_TRAFFIC_COLOR = "var(--color-chart-secondary-3)";
 const BOT_TRAFFIC_COLOR = "var(--color-destructive)";
 const CUSTOM_BLOCKED_TRAFFIC_COLOR = "var(--muted-foreground)";
-const BUSINESS_CUSTOM_EVENT_COLOR = PERFORMANCE_WARNING_COLOR;
+const BUSINESS_CUSTOM_EVENT_COLOR = "var(--color-chart-secondary-3)";
 const BUSINESS_IDENTIFY_COLOR = "oklch(0.7 0.14 250)";
 
 type RequestObservationHoverHighlightProps = Pick<

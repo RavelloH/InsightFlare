@@ -156,7 +156,7 @@ function PageViewsValue({ locale, views }: { locale: Locale; views: number }) {
   const value = numberFormat(locale, views);
   if (views === 1) {
     return (
-      <span className="font-mono font-semibold tabular-nums text-amber-600 dark:text-amber-400">
+      <span className="font-mono font-semibold tabular-nums text-warning-text">
         {value}
       </span>
     );

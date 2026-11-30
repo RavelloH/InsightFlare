@@ -477,9 +477,8 @@ CREATE TABLE users (
   updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
   username TEXT,
   system_role TEXT NOT NULL DEFAULT 'user',
-  timezone TEXT NOT NULL DEFAULT '',
   notification_preferences_json TEXT NOT NULL DEFAULT '{}',
-  preferred_locale TEXT NOT NULL DEFAULT ''
+  preferences_json TEXT NOT NULL DEFAULT '{}'
 );
 
 CREATE INDEX idx_users_system_role ON users(system_role);
@@ -666,4 +665,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0043_add_saved_filter_scope_preference.sql'),
   ('0044_migrate_legacy_bot_analytics_config.sql'),
   ('0045_team_owner_lookup_index.sql'),
-  ('0046_create_dashboards.sql');
+  ('0046_create_dashboards.sql'),
+  ('0047_user_account_preferences.sql');

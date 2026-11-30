@@ -292,7 +292,7 @@ function BlockingRuleTestDialog({
                       "space-y-3 border p-3",
                       fieldResult.decision === "block"
                         ? "border-destructive/30 bg-destructive/[0.04]"
-                        : "border-emerald-500/30 bg-emerald-500/[0.04]",
+                        : "border-success-border bg-success-surface",
                     )}
                   >
                     <div
@@ -300,7 +300,7 @@ function BlockingRuleTestDialog({
                         "inline-flex items-center gap-2 text-sm font-medium",
                         fieldResult.decision === "block"
                           ? "text-destructive"
-                          : "text-emerald-700 dark:text-emerald-400",
+                          : "text-success-text",
                       )}
                     >
                       {fieldResult.decision === "block" ? (
@@ -445,7 +445,7 @@ export function BlockingRuleEditorCard({
     errors.length > 0
       ? "text-destructive"
       : hasRules
-        ? "text-emerald-700 dark:text-emerald-400"
+        ? "text-success-text"
         : "text-muted-foreground";
   return (
     <Card className="h-full">

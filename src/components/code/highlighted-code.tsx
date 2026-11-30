@@ -7,22 +7,22 @@ import { jsx } from "@tanstack/highlight/languages/jsx";
 const highlighter = createHighlighter({ languages: [jsx] });
 
 const TOKEN_CLASSES: Partial<Record<HighlightTokenClass, string>> = {
-  attr: "text-chart-2",
-  comment: "text-muted-foreground/70",
-  deleted: "text-destructive",
-  function: "text-chart-3",
-  inserted: "text-chart-1",
-  keyword: "text-primary",
-  literal: "text-chart-secondary",
+  attr: "text-foreground",
+  comment: "text-syntax-comment",
+  deleted: "text-danger-text",
+  function: "text-syntax-keyword",
+  inserted: "text-success-text",
+  keyword: "text-syntax-keyword",
+  literal: "text-syntax-literal",
   meta: "text-muted-foreground",
-  number: "text-chart-secondary",
+  number: "text-syntax-literal",
   operator: "text-muted-foreground",
-  property: "text-chart-2",
-  selector: "text-chart-2",
-  string: "text-emerald-800 dark:text-chart-1",
-  tag: "text-primary",
-  type: "text-chart-2",
-  variable: "text-chart-secondary",
+  property: "text-foreground",
+  selector: "text-foreground",
+  string: "text-syntax-literal",
+  tag: "text-syntax-keyword",
+  type: "text-foreground",
+  variable: "text-syntax-literal",
 };
 
 export function HighlightedCode({

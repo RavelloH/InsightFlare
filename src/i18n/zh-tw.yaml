@@ -2174,6 +2174,17 @@ siteSettings:
     deleteFailed: 刪除站點失敗。
     invalidInput: 請填寫有效的站點名稱和網域。
 accountSettings:
+  displayPreferencesTitle: "輔助顯示"
+  displayPreferencesDescription: "調整介面與資料圖表的可辨識度，設定隨帳戶在裝置間同步。"
+  colorVisionLabel: "色覺適配"
+  colorVisionAccessible: "色覺輔助"
+  colorVisionDescription: "改善紅綠色覺辨識困難時的資料及狀態區分。"
+  contrastLabel: "對比度"
+  displaySystem: "跟隨系統"
+  displayStandard: "標準"
+  contrastHigh: "增強"
+  displayPreferencesSaved: "輔助顯示設定已儲存。"
+  displayPreferencesSaveFailed: "儲存輔助顯示設定失敗。"
   title: 帳戶設定
   subtitle: 管理你的個人資訊、登入密碼和儀表盤時區。
   profileTitle: 個人資訊

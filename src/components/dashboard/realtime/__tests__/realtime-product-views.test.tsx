@@ -1811,10 +1811,10 @@ describe("realtime product views", () => {
 
   describe("RealtimeStatusDot", () => {
     const expectations: ReadonlyArray<[RealtimeConnectionState, string]> = [
-      ["connected", "bg-emerald-500"],
-      ["connecting", "bg-neutral-500"],
-      ["disconnected", "bg-amber-500"],
-      ["failed", "bg-rose-500"],
+      ["connected", "bg-success-indicator"],
+      ["connecting", "bg-neutral-indicator"],
+      ["disconnected", "bg-warning-indicator"],
+      ["failed", "bg-danger-indicator"],
     ];
 
     for (const [status, colorClass] of expectations) {

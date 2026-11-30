@@ -8,6 +8,7 @@ interface VisitorAggregationOptions {
   cursorWhere?: string;
   limitOffset?: string;
   pageFirst?: boolean;
+  pagePresenceDetailsCte?: string;
 }
 
 interface SessionAggregationOptions {
@@ -18,6 +19,8 @@ interface SessionAggregationOptions {
   cursorWhere?: string;
   limitOffset?: string;
   pageFirst?: boolean;
+  pageDetailsCte?: string;
+  pagePresenceCounts?: boolean;
 }
 
 export interface ScopedFactsSqlOptions {
@@ -216,6 +219,8 @@ scope_visitor_facts AS (
 function buildPageEntityCtes(
   options: VisitorAggregationOptions | SessionAggregationOptions,
   entity: "visitor" | "session",
+  factsRelation: "filtered_visits" | "page_facts" = "filtered_visits",
+  presenceCounts = false,
 ): string {
   if (!options.pageFirst) return "";
   const id = entity === "visitor" ? "visitor_id" : "session_id";
@@ -247,14 +252,14 @@ function buildPageEntityCtes(
     .join(",\n      ");
   return `
 page_metrics AS NOT MATERIALIZED (
-  SELECT fv.${id}, ${metrics}
-  FROM filtered_visits fv
+  SELECT fv.${id}, ${presenceCounts ? "COALESCE(MIN(CASE WHEN is_visit=1 THEN started_at END), MIN(CASE WHEN is_visit=0 AND TRIM(fv.session_id) != '' THEN started_at END)) AS startedAt, MAX(is_visit) AS hasVisit, COUNT(CASE WHEN is_visit=0 THEN 1 END) AS events" : metrics}
+  FROM ${factsRelation} fv
   WHERE fv.${id} != ''
   ${options.searchWhere ?? ""}
-  GROUP BY fv.${id}
+  GROUP BY fv.${id}${presenceCounts ? " HAVING MAX(is_visit)=1 OR TRIM(fv.session_id) != ''" : ""}
 ),
 page_entities AS MATERIALIZED (
-  SELECT ${alias}.${id} AS ${key}
+  SELECT ${alias}.${id} AS ${key}${presenceCounts ? ", sm.hasVisit, sm.events" : ""}
   FROM page_metrics ${alias}
   WHERE 1 = 1
   ${options.cursorWhere ?? ""}
@@ -272,8 +277,32 @@ export function buildVisitorAggregationSql(
   options: VisitorAggregationOptions,
 ): string {
   const browserVersion = options.browserVersionExpression ?? "browser_version";
+  // The unfiltered single-site page uses visit timestamps when any visit
+  // exists. Event-only visitors use event timestamps instead; all events
+  // contribute to the count, including legacy whitespace IDs with visits.
+  const pageCtes = options.pagePresenceDetailsCte
+    ? `
+page_metrics AS NOT MATERIALIZED (
+  SELECT fv.visitor_id,
+    COALESCE(MAX(CASE WHEN is_visit=1 THEN started_at END), MAX(CASE WHEN is_visit=0 AND TRIM(fv.visitor_id) != '' THEN started_at END)) AS lastSeenAt,
+    MAX(is_visit) AS hasVisit,
+    COUNT(CASE WHEN is_visit=0 THEN 1 END) AS events
+  FROM page_facts fv
+  WHERE fv.visitor_id != ''
+  GROUP BY fv.visitor_id HAVING MAX(is_visit)=1 OR TRIM(fv.visitor_id) != ''
+),
+page_entities AS MATERIALIZED (
+  SELECT vm.visitor_id AS visitorId, vm.hasVisit, vm.events
+  FROM page_metrics vm
+  WHERE 1 = 1
+  ORDER BY ${options.orderBy}
+  ${options.limitOffset ?? ""}
+),
+${options.pagePresenceDetailsCte},
+`
+    : buildPageEntityCtes(options, "visitor");
   return `
-${buildPageEntityCtes(options, "visitor")}ranked_visits AS (
+${pageCtes}ranked_visits AS (
   SELECT
     fv.*,
     ROW_NUMBER() OVER (
@@ -322,12 +351,16 @@ visitor_metrics AS (
   FROM ranked_visits
   GROUP BY visitor_id
 ),
-event_counts AS (
+${
+  options.pagePresenceDetailsCte
+    ? "event_counts AS (SELECT visitorId AS visitor_id,events FROM page_entities)"
+    : `event_counts AS (
   SELECT visitor_id, COUNT(*) AS events
   FROM event_source
   WHERE ${options.pageFirst ? "visitor_id IN (SELECT visitorId FROM page_entities)" : "visitor_id != ''"}
   GROUP BY visitor_id
-)
+)`
+}
 SELECT
   vm.visitor_id AS visitorId,
   COALESCE(vm.sessionId, '') AS sessionId,
@@ -378,7 +411,7 @@ export function buildSessionAggregationSql(
     ? "first_rank = last_rank"
     : "latest_rank = 1";
   return `
-${buildPageEntityCtes(options, "session")}ranked_visits AS (
+${buildPageEntityCtes(options, "session", options.pageDetailsCte ? "page_facts" : "filtered_visits", options.pagePresenceCounts)}${options.pageDetailsCte ? options.pageDetailsCte + ",\n" : ""}ranked_visits AS (
   SELECT
     fv.*,${
       options.pageFirst
@@ -472,12 +505,16 @@ ${
   FROM ranked_visits
   GROUP BY session_id
 ),
-event_counts AS (
+${
+  options.pagePresenceCounts
+    ? "event_counts AS (SELECT sessionId AS session_id, events FROM page_entities)"
+    : `event_counts AS (
   SELECT session_id, COUNT(*) AS events
   FROM event_source
   WHERE ${options.pageFirst ? "session_id IN (SELECT sessionId FROM page_entities)" : "session_id != ''"}
   GROUP BY session_id
-)${
+)`
+}${
     options.pageFirst
       ? ""
       : `,

@@ -2172,6 +2172,17 @@ siteSettings:
     deleteFailed: 删除站点失败。
     invalidInput: 请填写有效的站点名称和域名。
 accountSettings:
+  displayPreferencesTitle: "辅助显示"
+  displayPreferencesDescription: "调整界面与数据图表的可辨识度，设置随账户在设备间同步。"
+  colorVisionLabel: "色觉适配"
+  colorVisionAccessible: "色觉辅助"
+  colorVisionDescription: "改善红绿色觉辨识困难时的数据及状态区分。"
+  contrastLabel: "对比度"
+  displaySystem: "跟随系统"
+  displayStandard: "标准"
+  contrastHigh: "增强"
+  displayPreferencesSaved: "辅助显示设置已保存。"
+  displayPreferencesSaveFailed: "保存辅助显示设置失败。"
   title: 账户设置
   subtitle: 管理你的个人信息、登录密码和仪表盘时区。
   profileTitle: 个人信息

@@ -180,8 +180,8 @@ function Snapshot({
         ]}
       />
       {flagged.length ? (
-        <div className="border border-amber-500/40 bg-amber-500/5 p-3">
-          <p className="text-sm font-medium text-amber-700 dark:text-amber-400">
+        <div className="border border-warning-border bg-warning-surface p-3">
+          <p className="text-sm font-medium text-warning-text">
             {copy.durableObjects.attention}
           </p>
           <ul className="mt-2 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
@@ -196,7 +196,7 @@ function Snapshot({
           </ul>
         </div>
       ) : (
-        <p className="text-sm text-emerald-600 dark:text-emerald-400">
+        <p className="text-sm text-success-text">
           {copy.durableObjects.healthy}
         </p>
       )}
@@ -217,12 +217,12 @@ function EntryState({
     );
   if (hasIssues(entry.diagnostic))
     return (
-      <Badge variant="outline" className="text-amber-600 dark:text-amber-400">
+      <Badge variant="outline" className="text-warning-text">
         {copy.durableObjects.attention}
       </Badge>
     );
   return (
-    <Badge variant="outline" className="text-emerald-600 dark:text-emerald-400">
+    <Badge variant="outline" className="text-success-text">
       {copy.durableObjects.reachable}
     </Badge>
   );

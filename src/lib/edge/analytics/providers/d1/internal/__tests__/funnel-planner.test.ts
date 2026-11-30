@@ -692,7 +692,7 @@ scope_final_events(event_pk, event_id, site_pk, session_id, visitor_id, occurred
     ).toThrow("session_funnel_conversion_window_must_be_null");
   });
 
-  it("keeps short funnels inline and materializes only reused long intermediates", () => {
+  it("materializes reused analysis intermediates but not final stages", () => {
     for (const n of [3, 4, 10]) {
       const plan = buildFunnelSqlPlan(
         config(
@@ -702,7 +702,7 @@ scope_final_events(event_pk, event_id, site_pk, session_id, visitor_id, occurred
         ),
         dataset,
       );
-      expect(plan.sql.includes("reached_1 AS MATERIALIZED")).toBe(n >= 4);
+      expect(plan.sql).toContain("reached_1 AS MATERIALIZED");
       expect(plan.sql).not.toContain("reached_" + (n - 1) + " AS MATERIALIZED");
       expect(plan.sql.includes("CROSS JOIN counted_0")).toBe(n >= 6);
       const rows = runPlan(plan);
@@ -724,6 +724,74 @@ scope_final_events(event_pk, event_id, site_pk, session_id, visitor_id, occurred
     }
   });
 
+  it("shares the middle stage of a three-step analysis without changing witnesses or membership", () => {
+    for (const scope of ["session", "visitor"] as const) {
+      const steps = [
+        step("landing", 'page.path eq "/landing"'),
+        step("signup", 'event.name eq "signup"'),
+        step("return", 'page.path eq "/landing"'),
+      ];
+      const conversionWindow = scope === "visitor" ? 60 : null;
+      const source = { ...dataset, uniqueObservationIds: true };
+      const funnel = config(steps, scope, conversionWindow);
+      const plan = buildFunnelSqlPlan(funnel, source);
+      expect(plan.sql).toContain("reached_1 AS MATERIALIZED");
+      expect(plan.sql).not.toContain("reached_0 AS MATERIALIZED");
+      expect(plan.sql).not.toContain("reached_2 AS MATERIALIZED");
+      const old = {
+        ...plan,
+        sql: plan.sql.replace("reached_1 AS MATERIALIZED", "reached_1 AS"),
+      };
+      const rows = runPlan(plan);
+      expect(rows).toEqual(runPlan(old));
+      expect(rows.map((row) => row.sessions)).toEqual(
+        scope === "visitor" ? [2, 2, 0] : [2, 2, 1],
+      );
+      expect(
+        buildFunnelMembershipSqlPlan(funnel, source, 2).ctes,
+      ).not.toContain("reached_1 AS MATERIALIZED");
+      const two = buildFunnelSqlPlan(
+        config(steps.slice(0, 2), scope, conversionWindow),
+        source,
+      );
+      expect(two.sql).not.toContain("reached_1 AS MATERIALIZED");
+    }
+  });
+  it("reuses nonconsecutive equal witnesses without reusing reached rows or changing bindings", () => {
+    for (const scope of ["session", "visitor"] as const) {
+      const funnel = config(
+        [
+          step("landing", 'page.path eq "/landing"'),
+          step("signup", 'event.name eq "signup"'),
+          step("return", 'page.path eq "/landing"'),
+        ],
+        scope,
+        scope === "visitor" ? 100 : null,
+      );
+      const unique = { ...dataset, uniqueObservationIds: true };
+      const plan = buildFunnelSqlPlan(funnel, unique);
+      const reference = buildFunnelSqlPlan(funnel, dataset);
+      expect(plan.sql).not.toContain("funnel_step_2_witnesses");
+      expect(plan.sql).toContain("FROM reached_1 previous");
+      expect(plan.sql).toContain(
+        "INNER JOIN funnel_step_0_witnesses candidate",
+      );
+      expect(plan.bindings.map((b) => b.value)).toEqual([
+        ...(scope === "visitor" ? [100] : []),
+        "/landing",
+        "/landing",
+        "signup",
+        "landing",
+        "signup",
+        "return",
+      ]);
+      expect(runPlan(plan)).toEqual(runPlan(reference));
+      expect(runPlan(plan).map((row) => row.sessions)).toEqual([2, 2, 1]);
+      expect(buildFunnelMembershipSqlPlan(funnel, unique, 2).ctes).toContain(
+        "funnel_step_2_witnesses",
+      );
+    }
+  });
   it("keeps long visitor windows and historical funnel stages exact", () => {
     for (const n of [10, 12]) {
       const plan = buildFunnelSqlPlan(

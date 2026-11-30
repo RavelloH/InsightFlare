@@ -622,14 +622,14 @@ export function TeamNotificationsClient({
           <ResponsiveDialogBody>
             <div className="space-y-3 text-sm text-muted-foreground">
               <div className="flex items-center gap-2 text-foreground">
-                <RiCheckboxCircleLine className="size-4 text-emerald-600" />
+                <RiCheckboxCircleLine className="size-4 text-success-text" />
                 {copy.inAppTestHint}
               </div>
               <div
                 className={`flex items-center gap-2${emailConfigured ? " text-foreground" : ""}`}
               >
                 <RiMailSendLine
-                  className={`size-4${emailConfigured ? " text-emerald-600" : ""}`}
+                  className={`size-4${emailConfigured ? " text-success-text" : ""}`}
                 />
                 {emailConfigured
                   ? copy.emailTestConfiguredHint
