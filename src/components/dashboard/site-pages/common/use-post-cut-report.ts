@@ -54,8 +54,16 @@ export function usePostCutReport<T>({
     [window.preset, window.from, window.to, window.interval, window.timeZone],
   );
   const token = useMemo(
-    () => ({ scope, snapshotAt, visible, enabled, stableWindow }),
-    [scope, snapshotAt, visible, enabled, stableWindow],
+    () => ({
+      siteId,
+      scope,
+      snapshotAt,
+      visible,
+      enabled,
+      stableWindow,
+      create,
+    }),
+    [siteId, scope, snapshotAt, visible, enabled, stableWindow, create],
   );
   const [published, setPublished] = useState<{
     token: typeof token;
@@ -79,6 +87,7 @@ export function usePostCutReport<T>({
       active = false;
       clearInterval(timer);
       release();
+      release = () => {};
       setPublished((current) => (current?.token === token ? null : current));
     };
     const session = beginObservedPostCut(
@@ -122,6 +131,7 @@ export function usePostCutReport<T>({
       active = false;
       clearInterval(timer);
       release();
+      release = () => {};
       session.dispose();
       globalThis.window.removeEventListener("pagehide", pageHide);
     };

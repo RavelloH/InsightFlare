@@ -1002,6 +1002,133 @@ describe("realtime client", () => {
     expect(observer.installBaseline(baseline)).toBe(false);
   });
 
+  it("hands off the disjoint report suffix without another socket and fails closed on a gap", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const siteId = "post-cut-site",
+      now = Date.now(),
+      cut = now - 1000;
+    const fact = (id: string, at: number) => ({
+      id,
+      visitId: id,
+      eventKind: "pageview",
+      eventType: "visit",
+      siteId,
+      eventAt: at,
+      startedAt: at,
+      visitorId: "v",
+    });
+    const makeProjector = () => {
+      let count = 0;
+      return {
+        accept: vi.fn(() => {
+          count++;
+          return true;
+        }),
+        read: () => count,
+        dispose: vi.fn(),
+      };
+    };
+    const absent = makeProjector(),
+      missing = vi.fn();
+    expect(
+      client.beginObservedPostCut(siteId, cut, absent, missing).read(),
+    ).toBeNull();
+    expect(missing).toHaveBeenCalledTimes(1);
+    expect(absent.dispose).toHaveBeenCalledTimes(1);
+    releases.push(client.acquireRealtimeChannel(siteId));
+    const socket = sockets[0]!;
+    socket.open();
+    socket.message(
+      realtimeMessage("snapshot", {
+        activeNow: 1,
+        events: [fact("old", cut - 1), fact("retained", cut)],
+        visits: [],
+        coverage: {
+          fromMs: now - 1800000,
+          toMs: now,
+          eventsComplete: true,
+          visitsComplete: true,
+        },
+      }),
+    );
+    const reject = vi.fn();
+    expect(
+      client
+        .beginObservedPostCut(siteId, now - 1800001, makeProjector(), reject)
+        .read(),
+    ).toBeNull();
+    expect(reject).toHaveBeenCalledTimes(1);
+    socket.message(realtimeMessage("event", fact("pending", now - 500)));
+    const projector = makeProjector(),
+      invalid = vi.fn();
+    const report = client.beginObservedPostCut(siteId, cut, projector, invalid);
+    releases.push(report.dispose);
+    socket.message(realtimeMessage("event", fact("live", now - 200)));
+    socket.message(realtimeMessage("event", fact("pending", now - 500)));
+    socket.message(realtimeMessage("event", fact("future", now + 500)));
+    vi.advanceTimersByTime(80);
+    expect(report.read()).toEqual({ revision: 3, value: 3 });
+    report.advance(now + 500);
+    expect(report.read()).toEqual({ revision: 4, value: 4 });
+    expect(sockets).toHaveLength(1);
+    socket.closeFromServer();
+    expect(report.read()).toBeNull();
+    expect(invalid).toHaveBeenCalledTimes(1);
+    report.advance(now + 1000);
+    report.dispose();
+    expect(projector.dispose).toHaveBeenCalledTimes(1);
+  });
+  it("releases an invalid suffix immediately on an inconsistent retained fact", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const now = Date.now(),
+      siteId = "post-cut-invalid";
+    releases.push(client.acquireRealtimeChannel(siteId));
+    const socket = sockets[0]!;
+    socket.open();
+    socket.message(
+      realtimeMessage("snapshot", {
+        activeNow: 1,
+        events: [
+          {
+            id: "a",
+            visitId: "a",
+            eventKind: "pageview",
+            eventType: "visit",
+            siteId,
+            eventAt: now,
+            startedAt: now - 1,
+            visitorId: "v",
+          },
+        ],
+        visits: [],
+        coverage: {
+          fromMs: now - 1800000,
+          toMs: now,
+          eventsComplete: true,
+          visitsComplete: true,
+        },
+      }),
+    );
+    const invalid = vi.fn(),
+      projector = {
+        accept: vi.fn(() => true),
+        read: () => 0,
+        dispose: vi.fn(),
+      };
+    const report = client.beginObservedPostCut(
+      siteId,
+      now - 1000,
+      projector,
+      invalid,
+    );
+    expect(report.read()).toBeNull();
+    expect(invalid).toHaveBeenCalledTimes(1);
+    expect(projector.accept).not.toHaveBeenCalled();
+    report.dispose();
+    expect(projector.dispose).toHaveBeenCalledTimes(1);
+  });
   it("captures duration between snapshot and observer subscription without modifying presence", async () => {
     const client = await importClientWithEnv();
     vi.stubGlobal("WebSocket", FakeSocket);

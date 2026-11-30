@@ -195,6 +195,92 @@ describe("observed overview views union", () => {
     expect(p.read()).not.toHaveProperty("totalDurationMs");
   });
 
+  it("keeps pageviews usable when optional duration baselines are malformed or incomplete", () => {
+    const valid = {
+      totalDurationMs: 30,
+      mutable: [
+        ["a", 110, 0, null],
+        ["b", 150, 1, 30],
+      ] as const,
+    };
+    const malformed = [
+      undefined,
+      {
+        ...valid,
+        mutable: [
+          ["a", 110, 0, 5],
+          ["b", 150, 1, 30],
+        ],
+      },
+      {
+        ...valid,
+        mutable: [
+          ["a", 110, 2, null],
+          ["b", 150, 1, 30],
+        ],
+      },
+      {
+        ...valid,
+        mutable: [
+          ["a", 110, 0, null],
+          ["b", 200, 1, 30],
+        ],
+      },
+      { ...valid, mutable: [["a", 110, 0, null]] },
+      { ...valid, totalDurationMs: 10 },
+    ] as RealtimeViewsBaseline["durationBaseline"][];
+    for (const durationBaseline of malformed) {
+      const p = createObservedOverviewViews({
+        ...scope,
+        tailFromMs: 100,
+        endExclusiveMs: 200,
+        observeDuration: true,
+      });
+      expect(p.installBaseline({ ...baseline, durationBaseline })).toBe(true);
+      p.observeBatch([view("new", 201)], 202);
+      expect(p.read()).toMatchObject({ phase: "observed", views: 10 });
+      expect(p.read()).not.toHaveProperty("totalDurationMs");
+    }
+  });
+  it("rejects malformed, conflicting and uncovered duration facts independently of views", () => {
+    const make = () =>
+      createObservedOverviewViews({
+        ...scope,
+        tailFromMs: 100,
+        endExclusiveMs: 200,
+        observeDuration: true,
+      });
+    const source: RealtimeViewsBaseline = {
+      ...baseline,
+      durationBaseline: {
+        totalDurationMs: 0,
+        mutable: [
+          ["a", 110, 0, null],
+          ["b", 150, 0, null],
+        ],
+      },
+    };
+    for (const facts of [
+      [["a", 110, -1]],
+      [
+        ["a", 110, 1],
+        ["a", 110, 2],
+      ],
+      [["a", 111, 1]],
+      [["uncovered", 10, 1]],
+      Array.from({ length: 5001 }, (_, i) => ["pending-" + i, 151, 1]),
+    ]) {
+      const p = make();
+      for (const fact of facts) p.observeDuration(fact);
+      expect(p.installBaseline(source)).toBe(true);
+      expect(p.read()).not.toHaveProperty("totalDurationMs");
+      expect(p.read()).toMatchObject({ phase: "observed", views: 9 });
+    }
+    const p = make();
+    p.observeDuration(["outside-report", -1, 0]);
+    expect(p.installBaseline(source)).toBe(true);
+    expect(p.read()).not.toHaveProperty("totalDurationMs");
+  });
   it("deduplicates visitors per bucket and moves existing sessions to earlier observed buckets", () => {
     const reducer = createObservedOverviewViews({
       siteId: "s",
