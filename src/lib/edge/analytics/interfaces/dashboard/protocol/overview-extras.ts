@@ -9,6 +9,7 @@ import {
 } from "@/lib/edge/analytics/contract";
 import { queryWindowToTime } from "@/lib/edge/analytics/contract";
 import {
+  isRealtimeObservationEnabled,
   parseBooleanSearchParam,
   parseLimit,
   parseWindow,
@@ -16,6 +17,7 @@ import {
 import {
   badRequest,
   jsonResponseWith,
+  PRIVATE_CACHE_HEADERS,
   queryErrorResponse,
   type ResponseContext,
 } from "@/lib/edge/analytics/interfaces/dashboard/protocol/responses";
@@ -29,21 +31,42 @@ export async function handleOverviewGeoPointsContract(
 ): Promise<Response> {
   const window = parseWindow(url);
   if (!window) return badRequest("Invalid time window");
-  const filters = parseBooleanSearchParam(url, "applyGeoFilter")
-    ? parseFilterUrlForAudience(queryContext.policy.audience, url)
-    : withoutGeoFilter(
-        parseFilterUrlForAudience(queryContext.policy.audience, url),
-      );
+  const rawFilters = parseFilterUrlForAudience(
+    queryContext.policy.audience,
+    url,
+  );
+  const applyGeoFilter = parseBooleanSearchParam(url, "applyGeoFilter");
+  const filters = applyGeoFilter ? rawFilters : withoutGeoFilter(rawFilters);
+  const liveCutRequested =
+    queryContext.policy.audience === "private-dashboard" &&
+    isRealtimeObservationEnabled() &&
+    parseBooleanSearchParam(url, "liveGeoCut") &&
+    !applyGeoFilter &&
+    rawFilters.root === null;
+  const cut = Math.min(window.endExclusiveMs, window.nowMs);
+  const liveCutMs = liveCutRequested && cut > window.startMs ? cut : undefined;
+  const queryWindow =
+    liveCutMs === undefined ? window : { ...window, endExclusiveMs: liveCutMs };
   const result = await createEdgeSiteAnalyticsRuntime({ env, siteId }).execute(
     "geo-points",
     {
       context: queryContext,
-      time: queryWindowToTime(window),
+      time: queryWindowToTime(queryWindow),
       filters,
       limit: parseLimit(url, 5000, 20000),
     } as BaseQuery & { readonly limit: number },
   );
   if (!result.ok) return queryErrorResponse(result.error);
   const { points, ...summary } = result.data;
-  return jsonResponseWith(ctx!, { ok: true, ...summary, data: points });
+  return jsonResponseWith(
+    ctx!,
+    {
+      ok: true,
+      ...summary,
+      data: points,
+      ...(liveCutMs === undefined ? {} : { liveCutMs }),
+    },
+    200,
+    liveCutRequested ? PRIVATE_CACHE_HEADERS : undefined,
+  );
 }

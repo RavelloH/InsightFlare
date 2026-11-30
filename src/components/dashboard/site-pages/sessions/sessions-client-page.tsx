@@ -4,9 +4,6 @@ import {
   AnalyticsTableColumnSettings,
   useAnalyticsTableColumns,
 } from "@insightflare/product-ui/tables";
-import { AutoResizer } from "@insightflare/ui/auto-resizer";
-import { AutoTransition } from "@insightflare/ui/auto-transition";
-import { Button } from "@insightflare/ui/button";
 import { Input } from "@insightflare/ui/input";
 import { PageHeading } from "@insightflare/ui/page-heading";
 import { RiSearchLine } from "@remixicon/react";
@@ -21,6 +18,7 @@ import {
 } from "@/components/dashboard/sessions/sessions-table-card";
 import { useDashboardDeferredReadTransport } from "@/components/dashboard/shell/dashboard-query-provider";
 import { DETAIL_QUERY_PARAM } from "@/components/dashboard/site-pages/common/detail-query-param";
+import { ListActivityNotice } from "@/components/dashboard/site-pages/common/list-activity-notice";
 import {
   isLiveListWindow,
   useDashboardQuery,
@@ -51,7 +49,6 @@ import type {
 import type { FilterDocument } from "@/lib/filter-contract/index";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
-import { formatI18nTemplate } from "@/lib/i18n/template";
 interface SessionsClientPageProps {
   locale: Locale;
   messages: AppMessages;
@@ -183,6 +180,7 @@ export function SessionsClientPage({
         signal,
         strict: true,
       }),
+    onRefreshStarted: activity.beginRefresh,
     onSuccess: (page, window) =>
       activity.acknowledge(
         new Map(page.data.items.map((row) => [row.sessionId, row.startedAt])),
@@ -351,44 +349,20 @@ export function SessionsClientPage({
       />
 
       <div>
-        <AutoResizer initial={false}>
-          <AutoTransition initial={false} type="fade">
-            {activityEnabled && (activity.count > 0 || activity.unknown) ? (
-              <div
-                key="live-activity-notice"
-                className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm"
-              >
-                <div role="status" className="min-w-0">
-                  {activity.unknown
-                    ? messages.realtime.listActivityUnknown
-                    : formatI18nTemplate(
-                        messages.realtime.listSessionsActivity,
-                        {
-                          count: activity.count > 99 ? "99+" : activity.count,
-                        },
-                      )}
-                  {listRefresh.refreshError ? (
-                    <p className="text-xs text-destructive">
-                      {messages.realtime.listRefreshError}
-                    </p>
-                  ) : null}
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={listRefresh.refreshing || isFetching}
-                  onClick={() => void listRefresh.refresh()}
-                >
-                  {listRefresh.refreshing
-                    ? messages.realtime.listRefreshing
-                    : messages.realtime.listRefresh}
-                </Button>
-              </div>
-            ) : null}
-          </AutoTransition>
-        </AutoResizer>
-
         <SessionsTableCard
+          notice={
+            <ListActivityNotice
+              messages={messages.realtime}
+              kind="session"
+              enabled={activityEnabled}
+              count={activity.count}
+              unknown={activity.unknown}
+              refreshing={listRefresh.refreshing}
+              fetching={isFetching}
+              refreshError={listRefresh.refreshError}
+              onRefresh={() => void listRefresh.refresh()}
+            />
+          }
           locale={locale}
           messages={messages}
           labels={labels}

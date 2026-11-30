@@ -21,6 +21,7 @@ vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<typeof ReactModule>();
   return {
     ...actual,
+    useCallback: (callback: unknown) => callback,
     useMemo: (factory: () => unknown) => factory(),
     useRef: (initial: unknown) => ({ current: initial }),
     useEffect: (effect: () => undefined | (() => void)) => {
@@ -202,10 +203,15 @@ describe("overview query hooks", () => {
       ),
     ).toBe(false);
     vi.stubEnv("VITE_DEMO_MODE", "1");
+    vi.stubEnv("DEV", false);
     try {
       expect(
         isOverviewObservationEligible("site-1", window, filters, null, "scope"),
       ).toBe(false);
+      vi.stubEnv("DEV", true);
+      expect(
+        isOverviewObservationEligible("site-1", window, filters, null, "scope"),
+      ).toBe(true);
     } finally {
       vi.unstubAllEnvs();
     }

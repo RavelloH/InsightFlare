@@ -10,9 +10,13 @@ export interface DemoCustomEventFact {
 }
 
 function demoCustomEventOccurredAt(visit: DemoVisitFact): number {
-  return Math.min(
-    visit.startedAt + 1000,
-    visit.startedAt + Math.max(1000, visit.durationMs),
+  // The seeded inverse-CDF sampler can produce fractional milliseconds.
+  // Match the real event-record API contract used by strict list refresh.
+  return Math.floor(
+    Math.min(
+      visit.startedAt + 1000,
+      visit.startedAt + Math.max(1000, visit.durationMs),
+    ),
   );
 }
 
@@ -25,11 +29,12 @@ export function createDemoCustomEventFacts(
     .map((visit) => {
       const sequence = (eventCounters.get(visit.visitId) ?? 0) + 1;
       eventCounters.set(visit.visitId, sequence);
+      const occurredAt = demoCustomEventOccurredAt(visit);
       return {
         eventId: `${visit.visitId}:${visit.eventType}`,
         eventName: visit.eventType,
-        occurredAt: demoCustomEventOccurredAt(visit),
-        receivedAt: demoCustomEventOccurredAt(visit) + 120,
+        occurredAt,
+        receivedAt: occurredAt + 120,
         sequence,
         visit,
       };

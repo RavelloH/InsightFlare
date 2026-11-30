@@ -141,6 +141,14 @@ function page(
 }
 function renderTable(
   loader: TabbedDataTableLoader<TestTab, TestRow, TestSortKey>,
+  delta?: {
+    rows: readonly TestRow[];
+    merge: (
+      snapshot: readonly TestRow[],
+      delta: readonly TestRow[],
+      complete: boolean,
+    ) => readonly TestRow[];
+  },
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { gcTime: 0, retry: false } },
@@ -155,6 +163,9 @@ function renderTable(
           tabs={tabs}
           columns={columns}
           loader={loader}
+          liveDeltaRows={delta ? { all: delta.rows } : undefined}
+          mergeLiveDeltaRows={delta?.merge}
+          liveSortKey="value"
           limit={2}
           sortActionLabel={(label) => `Sort by ${label}`}
           loadingLabel="Loading"
@@ -245,6 +256,51 @@ describe("TabbedDataTableCard loader contract", () => {
     expect(renderedLabels(container!)).toEqual(["low", "high"]);
   });
 
+  it("overlays only known candidates while paginated and keeps the original cursor", async () => {
+    const loader = vi.fn(
+      async ({ cursor }: TabbedDataTableLoaderOptions<TestTab, TestSortKey>) =>
+        cursor === null
+          ? page(
+              [
+                { key: "a", value: 10 },
+                { key: "b", value: 5 },
+              ],
+              "next",
+            )
+          : page([{ key: "c", value: 2 }]),
+    );
+    const delta = [
+      { key: "b", value: 10 },
+      { key: "new", value: 100 },
+    ];
+    const merge = vi.fn(
+      (
+        snapshot: readonly TestRow[],
+        rows: readonly TestRow[],
+        complete: boolean,
+      ) => {
+        const byKey = new Map(rows.map((row) => [row.key, row]));
+        const result = snapshot.map((row) => ({
+          ...row,
+          value: row.value + (byKey.get(row.key)?.value ?? 0),
+        }));
+        if (complete)
+          for (const row of rows)
+            if (!snapshot.some((x) => x.key === row.key)) result.push(row);
+        return result;
+      },
+    );
+    ({ client, container, root } = renderTable(loader, { rows: delta, merge }));
+    await settle();
+    expect(renderedLabels(container!)).toEqual(["b", "a"]);
+    expect(merge.mock.calls.some((call) => call[2] === false)).toBe(true);
+    act(() => sentinelState.onReachEnd?.());
+    await settle();
+    expect(loader).toHaveBeenCalledTimes(2);
+    expect(loader.mock.calls[1][0].cursor).toBe("next");
+    expect(merge.mock.calls.some((call) => call[2] === true)).toBe(true);
+    expect(renderedLabels(container!)).toContain("new");
+  });
   it("appends pages without changing their loader order", async () => {
     const loader = vi.fn(
       async ({ cursor }: TabbedDataTableLoaderOptions<TestTab, TestSortKey>) =>

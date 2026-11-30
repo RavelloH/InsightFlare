@@ -165,6 +165,24 @@ export interface TabbedDataTableCardProps<
     context: TabbedDataTableRowContext<TRow, TTab, TKey>,
   ) => ReactNode;
   loader: TabbedDataTableLoader<TTab, TRow, TKey>;
+  /** Complete local rows, independent of the query key and pagination. */
+  liveRows?: Partial<Record<TTab, readonly TRow[]>>;
+  /** Post-cut additions to a fixed historical dataset. Keep pagination and
+   * do not treat unknown historical candidates as zero. */
+  liveDeltaRows?:
+    | Partial<Record<TTab, readonly TRow[]>>
+    | ((tab: TTab) => readonly TRow[] | undefined);
+  mergeLiveDeltaRows?: (
+    snapshot: readonly TRow[],
+    delta: readonly TRow[],
+    complete: boolean,
+  ) => readonly TRow[];
+  liveSortKey?: TKey;
+  liveDeltaSortKeys?: readonly TKey[];
+  mergeLiveRows?: (
+    live: readonly TRow[],
+    snapshot: readonly TRow[],
+  ) => readonly TRow[];
   limit?: number;
   normalizeRows?: (rows: readonly TRow[], tab: TTab) => TRow[];
   filterRows?: (rows: readonly TRow[], tab: TTab) => TRow[];

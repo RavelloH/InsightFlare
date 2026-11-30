@@ -125,7 +125,7 @@ export function RealtimeClientPage({
       {realtime.coverageLimited || realtime.presenceLimited ? (
         <p
           role="status"
-          className="rounded-md border mx-4 px-3 py-2 text-sm text-muted-foreground"
+          className="rounded-none border mx-4 px-3 py-2 text-sm text-muted-foreground"
         >
           {realtime.retentionLimited
             ? messages.realtime.retentionLimited

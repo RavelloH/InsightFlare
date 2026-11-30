@@ -71,7 +71,7 @@ export function RealtimeActiveBadge({
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-label={`${messages.realtime.panelTitle}: ${label}: ${valueText} · ${statusText}`}
-          className="inline-flex h-9 items-center rounded-md px-1 text-xs font-medium text-foreground/90 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex h-9 items-center rounded-none px-1 text-xs font-medium text-foreground/90 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <AutoTransition
             type="fade"
@@ -187,7 +187,7 @@ export function RealtimePanelTrend({
   const max = Math.max(1, ...values);
   const format = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   return (
-    <div className="space-y-2 rounded-lg border p-3">
+    <div className="space-y-2 rounded-none border p-3">
       <p className="text-xs text-muted-foreground">{label}</p>
       <div
         role="img"
@@ -200,7 +200,7 @@ export function RealtimePanelTrend({
         {values.map((value, i) => (
           <div
             key={minute - (TREND_MINUTES - 1 - i) * MINUTE_MS}
-            className="min-w-0 flex-1 rounded-sm bg-foreground/60"
+            className="min-w-0 flex-1 rounded-none bg-foreground/60"
             style={{
               height:
                 value === 0 ? "1px" : Math.max(2, (value / max) * 48) + "px",
@@ -233,14 +233,16 @@ const equalPanelState = (left: PanelState, right: PanelState) =>
   left.viewsLast30m === right.viewsLast30m &&
   left.events === right.events;
 
-export type HeaderAnalysisMode = "native" | "filtered" | "snapshot";
+export type HeaderAnalysisMode =
+  "native" | "incremental" | "filtered" | "snapshot";
 
 export function resolveHeaderAnalysisMode(
   native: boolean,
   filtered: boolean,
+  incremental = false,
 ): HeaderAnalysisMode {
   if (native) return "native";
-  return filtered ? "filtered" : "snapshot";
+  return filtered ? "filtered" : incremental ? "incremental" : "snapshot";
 }
 
 export function RealtimeStatusPanel({
@@ -268,9 +270,11 @@ export function RealtimeStatusPanel({
   const modeText =
     mode === "native"
       ? labels.panelModeNative
-      : mode === "filtered"
-        ? labels.panelModeFiltered
-        : labels.panelModeSnapshot;
+      : mode === "incremental"
+        ? labels.panelModeIncremental
+        : mode === "filtered"
+          ? labels.panelModeFiltered
+          : labels.panelModeSnapshot;
   const ready = state.snapshotReady && state.status === "connected";
   const presenceReady = state.presenceReady && state.status === "connected";
 
@@ -294,7 +298,7 @@ export function RealtimeStatusPanel({
             [labels.panelViews30m, state.viewsLast30m],
           ] as const
         ).map(([label, value]) => (
-          <div key={label} className="min-w-0 rounded-lg border p-3">
+          <div key={label} className="min-w-0 rounded-none border p-3">
             <p className="text-xs text-muted-foreground">{label}</p>
             <div className="mt-1 font-mono text-xl font-medium tabular-nums">
               {ready ? <AnimatedNumber value={value} continuous /> : "--"}

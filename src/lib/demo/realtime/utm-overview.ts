@@ -32,13 +32,24 @@ export {
 export function generateDemoGeoPoints(
   siteId: string,
   params: Record<string, string | number>,
+  allowLiveCut = false,
 ): Record<string, unknown> {
   const limit = parseDemoLimit(params.limit, 5000, 1, 20_000);
   const from = parseDemoNumber(
     params.from,
     Math.max(0, Date.now() - 24 * 3600 * 1000),
   );
-  const to = parseDemoNumber(params.to, Date.now());
+  const now = Date.now();
+  const requestedTo = parseDemoNumber(params.to, now);
+  const liveCut =
+    allowLiveCut &&
+    import.meta.env.DEV &&
+    parseDemoBoolean(params.liveGeoCut) &&
+    !parseDemoBoolean(params.applyGeoFilter);
+  const to =
+    liveCut && Math.min(requestedTo, now) > from
+      ? Math.min(requestedTo, now)
+      : requestedTo;
   const rawFilters = parseDemoFilters(params);
   const filters = parseDemoBoolean(params.applyGeoFilter)
     ? rawFilters
@@ -219,6 +230,7 @@ export function generateDemoGeoPoints(
 
   return {
     ok: true,
+    ...(liveCut && to > from ? { liveCutMs: to } : {}),
     data: sortedAggregated.slice(0, limit),
     countryCounts,
     regionCounts,

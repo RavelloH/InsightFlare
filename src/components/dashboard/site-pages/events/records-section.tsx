@@ -14,9 +14,6 @@ import {
   AnalyticsTableColumnSettings,
   useAnalyticsTableColumns,
 } from "@insightflare/product-ui/tables";
-import { AutoResizer } from "@insightflare/ui/auto-resizer";
-import { AutoTransition } from "@insightflare/ui/auto-transition";
-import { Button } from "@insightflare/ui/button";
 import { Input } from "@insightflare/ui/input";
 import { Skeleton } from "@insightflare/ui/skeleton";
 import { TableCell, TableHead, TableRow } from "@insightflare/ui/table";
@@ -49,6 +46,7 @@ import {
   VisitorAvatar,
 } from "@/components/dashboard/journeys/journey-display";
 import { useDashboardQueryReady } from "@/components/dashboard/shell/dashboard-query-provider";
+import { ListActivityNotice } from "@/components/dashboard/site-pages/common/list-activity-notice";
 import {
   isLiveListWindow,
   useListActivityRefresh,
@@ -548,6 +546,7 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
   return <>{cells}</>;
 });
 const EventRecordsTable = memo(function EventRecordsTable({
+  notice,
   locale,
   messages,
   labels,
@@ -563,6 +562,7 @@ const EventRecordsTable = memo(function EventRecordsTable({
   onLoadMore,
   visibleColumnIds,
 }: {
+  notice?: ReactNode;
   locale: Locale;
   messages: AppMessages;
   labels: EventPageCopy;
@@ -677,6 +677,7 @@ const EventRecordsTable = memo(function EventRecordsTable({
 
   return (
     <AnalyticsDataTable
+      notice={notice}
       minTableWidth="92rem"
       tableClassName="min-w-[92rem]"
       header={header}
@@ -878,6 +879,7 @@ export const EventRecordsSection = memo(function EventRecordsSection({
         signal,
         strict: true,
       }),
+    onRefreshStarted: activity.beginRefresh,
     onSuccess: (page, window) =>
       activity.acknowledge(
         new Map(page.data.items.map((row) => [row.eventId, row.occurredAt])),
@@ -1031,41 +1033,20 @@ export const EventRecordsSection = memo(function EventRecordsSection({
       </div>
 
       <div>
-        <AutoResizer initial={false}>
-          <AutoTransition initial={false} type="fade">
-            {activityEnabled && (activity.count > 0 || activity.unknown) ? (
-              <div
-                key="live-activity-notice"
-                className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm"
-              >
-                <div role="status" className="min-w-0">
-                  {activity.unknown
-                    ? messages.realtime.listActivityUnknown
-                    : formatI18nTemplate(messages.realtime.listEventsActivity, {
-                        count: activity.count > 99 ? "99+" : activity.count,
-                      })}
-                  {listRefresh.refreshError ? (
-                    <p className="text-xs text-destructive">
-                      {messages.realtime.listRefreshError}
-                    </p>
-                  ) : null}
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={listRefresh.refreshing || isFetching}
-                  onClick={() => void listRefresh.refresh()}
-                >
-                  {listRefresh.refreshing
-                    ? messages.realtime.listRefreshing
-                    : messages.realtime.listRefresh}
-                </Button>
-              </div>
-            ) : null}
-          </AutoTransition>
-        </AutoResizer>
-
         <EventRecordsTable
+          notice={
+            <ListActivityNotice
+              messages={messages.realtime}
+              kind="event"
+              enabled={activityEnabled}
+              count={activity.count}
+              unknown={activity.unknown}
+              refreshing={listRefresh.refreshing}
+              fetching={isFetching}
+              refreshError={listRefresh.refreshError}
+              onRefresh={() => void listRefresh.refresh()}
+            />
+          }
           locale={locale}
           messages={messages}
           labels={labels}

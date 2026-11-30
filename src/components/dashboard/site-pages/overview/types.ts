@@ -10,6 +10,10 @@ import { type FilterScope } from "@/lib/filter-contract/index";
 import { type FilterDocument } from "@/lib/filter-contract/index";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+import type { FixedDimensionDeltas } from "@/lib/realtime/dimension-deltas";
+import type { RealtimeLowCardinalityBaseline } from "@/lib/realtime/types";
+
+import type { OverviewLiveReport } from "./metrics-data";
 
 export interface OverviewClientPageProps {
   locale: Locale;
@@ -136,6 +140,9 @@ export type PageCardDetailClickResolver = (params: {
 }) => void;
 
 export interface PageCardRow {
+  liveSessionDelta?: number;
+  /** Hot visitor estimate absent from report membership. */
+  liveVisitorDelta?: number;
   key: string;
   label: string;
   displayLabel?: string;
@@ -177,6 +184,8 @@ export interface PageCardRow {
 }
 
 export interface SourceCardRow {
+  /** Hot visitor estimate absent from report membership. */
+  liveVisitorDelta?: number;
   key: string;
   label: string;
   displayLabel?: string;
@@ -191,6 +200,8 @@ export interface SourceCardRow {
 }
 
 export interface OverviewPagesSectionProps extends OverviewClientPageProps {
+  liveDimensions?: RealtimeLowCardinalityBaseline;
+  liveDimensionDeltas?: FixedDimensionDeltas;
   filters: FilterDocument;
   resolvedScope?: FilterScope;
   loading?: boolean;
@@ -228,6 +239,7 @@ export interface OverviewPagesSectionProps extends OverviewClientPageProps {
 }
 
 export interface OverviewDataSectionProps {
+  liveReport?: OverviewLiveReport;
   realtimeAuthorizationScope?: string;
   transport?: PrivateReadTransport;
   queryEnabled?: boolean;

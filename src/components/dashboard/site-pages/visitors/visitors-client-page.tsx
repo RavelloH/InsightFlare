@@ -1,4 +1,5 @@
 import { useDashboardDeferredReadTransport } from "@/components/dashboard/shell/dashboard-query-provider";
+import { ListActivityNotice } from "@/components/dashboard/site-pages/common/list-activity-notice";
 export {
   DEFAULT_VISITOR_SORT,
   VISITOR_PAGE_SIZE,
@@ -19,9 +20,6 @@ import {
   AnalyticsTableColumnSettings,
   useAnalyticsTableColumns,
 } from "@insightflare/product-ui/tables";
-import { AutoResizer } from "@insightflare/ui/auto-resizer";
-import { AutoTransition } from "@insightflare/ui/auto-transition";
-import { Button } from "@insightflare/ui/button";
 import { ClickableTableCell } from "@insightflare/ui/clickable-table-cell";
 import { Input } from "@insightflare/ui/input";
 import { PageHeading } from "@insightflare/ui/page-heading";
@@ -699,6 +697,7 @@ function detailQueryTarget(
   return query ? `${pathname}?${query}` : pathname;
 }
 export const VisitorAnalyticsTable = memo(function VisitorAnalyticsTable({
+  notice,
   locale,
   messages,
   labels,
@@ -717,6 +716,7 @@ export const VisitorAnalyticsTable = memo(function VisitorAnalyticsTable({
   hasMore,
   onLoadMore,
 }: {
+  notice?: ReactNode;
   locale: Locale;
   messages: AppMessages;
   labels: AppMessages["visitors"];
@@ -847,6 +847,7 @@ export const VisitorAnalyticsTable = memo(function VisitorAnalyticsTable({
 
   return (
     <AnalyticsDataTable
+      notice={notice}
       header={header}
       rows={rows}
       renderRow={renderRow}
@@ -968,6 +969,7 @@ export function VisitorsClientPage({
         signal,
         strict: true,
       }),
+    onRefreshStarted: activity.beginRefresh,
     onSuccess: (page, window) =>
       activity.acknowledge(
         new Map(page.data.items.map((row) => [row.visitorId, row.lastSeenAt])),
@@ -1140,44 +1142,20 @@ export function VisitorsClientPage({
       />
 
       <div>
-        <AutoResizer initial={false}>
-          <AutoTransition initial={false} type="fade">
-            {activityEnabled && (activity.count > 0 || activity.unknown) ? (
-              <div
-                key="live-activity-notice"
-                className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm"
-              >
-                <div role="status" className="min-w-0">
-                  {activity.unknown
-                    ? messages.realtime.listActivityUnknown
-                    : formatI18nTemplate(
-                        messages.realtime.listVisitorsActivity,
-                        {
-                          count: activity.count > 99 ? "99+" : activity.count,
-                        },
-                      )}
-                  {listRefresh.refreshError ? (
-                    <p className="text-xs text-destructive">
-                      {messages.realtime.listRefreshError}
-                    </p>
-                  ) : null}
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={listRefresh.refreshing || isFetching}
-                  onClick={() => void listRefresh.refresh()}
-                >
-                  {listRefresh.refreshing
-                    ? messages.realtime.listRefreshing
-                    : messages.realtime.listRefresh}
-                </Button>
-              </div>
-            ) : null}
-          </AutoTransition>
-        </AutoResizer>
-
         <VisitorAnalyticsTable
+          notice={
+            <ListActivityNotice
+              messages={messages.realtime}
+              kind="visitor"
+              enabled={activityEnabled}
+              count={activity.count}
+              unknown={activity.unknown}
+              refreshing={listRefresh.refreshing}
+              fetching={isFetching}
+              refreshError={listRefresh.refreshError}
+              onRefresh={() => void listRefresh.refresh()}
+            />
+          }
           locale={locale}
           messages={messages}
           labels={labels}

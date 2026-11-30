@@ -521,7 +521,7 @@ export const DomainOrUrlIcon = memo(function DomainOrUrlIcon({
       ) : (
         <span
           key="fallback"
-          className="inline-flex size-4 shrink-0 items-center justify-center rounded-[2px] bg-card text-[10px] leading-none font-medium text-muted-foreground"
+          className="inline-flex size-4 shrink-0 items-center justify-center rounded-none bg-card text-[10px] leading-none font-medium text-muted-foreground"
         >
           {leadingLabelLetter(fallbackValue)}
         </span>

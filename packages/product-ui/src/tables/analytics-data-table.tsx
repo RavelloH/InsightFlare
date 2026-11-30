@@ -33,6 +33,8 @@ export interface AnalyticsDataTableRow {
 }
 export interface AnalyticsDataTableProps<TRow> {
   toolbar?: ReactNode;
+  /** Inline table notices occupy the card width, outside the horizontal scroll. */
+  notice?: ReactNode;
   header: ReactNode;
   rows: readonly TRow[];
   renderRow: (row: TRow, index: number) => AnalyticsDataTableRow;
@@ -265,6 +267,7 @@ const AnalyticsDataTableBody = memo(function AnalyticsDataTableBody<TRow>({
 }) as <TRow>(props: AnalyticsDataTableBodyProps<TRow>) => ReactNode;
 export function AnalyticsDataTable<TRow>({
   toolbar,
+  notice,
   header,
   rows,
   renderRow,
@@ -301,8 +304,13 @@ export function AnalyticsDataTable<TRow>({
   });
 
   const table = (
-    <AnalyticsTableCard minTableWidth={minTableWidth} className={className}>
+    <AnalyticsTableCard
+      minTableWidth={minTableWidth}
+      activityNotice={notice != null}
+      className={className}
+    >
       {toolbar ? <div className="border-b px-4 py-3">{toolbar}</div> : null}
+      {notice}
       <Table ref={tableRef} className={tableClassName}>
         <TableHeader>{header}</TableHeader>
         <AnalyticsDataTableBody

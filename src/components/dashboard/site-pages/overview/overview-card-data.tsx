@@ -423,3 +423,113 @@ export function buildGeoDimensionRows(
     };
   });
 }
+
+/** Overlay known post-cut view increments. New rows are safe only after
+ * the entire historical dataset has loaded. Never invent visitor counts. */
+export function mergeOverviewDimensionDeltaRows<
+  T extends {
+    views: number;
+    visitors: number;
+    label: string;
+    filterValue?: string;
+    rawLabel?: string;
+    liveVisitorDelta?: number;
+    liveSessionDelta?: number;
+  },
+>(
+  snapshot: readonly T[],
+  delta: readonly T[],
+  complete: boolean,
+): readonly T[] {
+  const key = (row: T) => row.rawLabel ?? row.filterValue ?? row.label;
+  const counts = new Map<string, T>(),
+    duplicates = new Set<string>();
+  for (const row of delta) {
+    const k = key(row);
+    if (counts.has(k)) duplicates.add(k);
+    else counts.set(k, row);
+  }
+  const seen = new Set<string>();
+  for (const row of snapshot) {
+    const k = key(row);
+    if (seen.has(k)) duplicates.add(k);
+    seen.add(k);
+  }
+  if (delta.some((row) => row.liveSessionDelta !== undefined)) {
+    // Signed path moves use a dedicated merge: the table row value is a
+    // session count. Unknown historical candidates must not be fabricated.
+    if (duplicates.size) return snapshot;
+    const merged: T[] = [];
+    for (const row of snapshot) {
+      const amount = counts.get(key(row))?.liveSessionDelta ?? 0;
+      const views = row.views + amount;
+      if (
+        !Number.isSafeInteger(amount) ||
+        !Number.isSafeInteger(views) ||
+        views < 0
+      )
+        return snapshot;
+      if (!amount) merged.push(row);
+      else if (views > 0)
+        merged.push({
+          ...row,
+          views,
+          visitors: Number.isFinite(row.visitors)
+            ? Math.min(row.visitors, views)
+            : Number.NaN,
+        });
+    }
+    if (complete)
+      for (const [k, row] of counts) {
+        if (seen.has(k)) continue;
+        const amount = row.liveSessionDelta;
+        if (
+          typeof amount !== "number" ||
+          !Number.isSafeInteger(amount) ||
+          amount < 0
+        )
+          return snapshot;
+        if (amount > 0)
+          merged.push({ ...row, views: amount, visitors: Number.NaN });
+      }
+    return merged;
+  }
+  let changed = false;
+  const merged = snapshot.map((row) => {
+    const k = key(row),
+      add = counts.get(k);
+    if (
+      !add ||
+      duplicates.has(k) ||
+      !Number.isSafeInteger(add.views) ||
+      add.views <= 0 ||
+      !Number.isSafeInteger(row.views + add.views)
+    )
+      return row;
+    changed = true;
+    return {
+      ...row,
+      views: row.views + add.views,
+      visitors:
+        Number.isFinite(add.liveVisitorDelta) && Number.isFinite(row.visitors)
+          ? Math.min(
+              row.views + add.views,
+              row.visitors + add.liveVisitorDelta!,
+            )
+          : row.visitors,
+    };
+  });
+  if (complete)
+    for (const [k, row] of counts) {
+      if (
+        seen.has(k) ||
+        duplicates.has(k) ||
+        !Number.isSafeInteger(row.views) ||
+        row.views <= 0
+      )
+        continue;
+      merged.push({ ...row, visitors: row.visitors });
+      changed = true;
+    }
+  return changed ? merged : snapshot;
+}

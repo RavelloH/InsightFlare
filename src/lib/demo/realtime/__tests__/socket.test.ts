@@ -53,6 +53,56 @@ afterEach(() => {
 });
 
 describe("mock/socket", () => {
+  it("emits a separate duration finalization in observation mode and cancels timers on close", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(BASE_TIME);
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    buildDemoFactDatasetMock.mockReturnValue(
+      makeDataset([
+        makeVisit({
+          visitId: "next",
+          startedAt: BASE_TIME + 1000,
+          durationMs: 500,
+        }),
+        makeVisit({
+          visitId: "later",
+          startedAt: BASE_TIME + 3000,
+          durationMs: 1000,
+        }),
+      ]),
+    );
+    const socket = createMockRealtimeSocket({
+      siteId: SITE_ID,
+      observation: true,
+    });
+    const onmessage = vi.fn();
+    socket.onmessage = onmessage;
+    await vi.advanceTimersByTimeAsync(1500);
+    const messages = onmessage.mock.calls.map(([message]) =>
+      JSON.parse(message.data),
+    );
+    expect(messages[0]).toMatchObject({
+      type: "snapshot",
+      data: { coverage: { durationFinalizationsV1: true } },
+    });
+    expect(
+      messages.some(
+        (message) =>
+          message.type === "event" && message.data.visitId === "next",
+      ),
+    ).toBe(true);
+    expect(
+      messages.filter((message) => message.type === "duration-finalized-v1"),
+    ).toEqual([
+      { type: "duration-finalized-v1", data: ["next", BASE_TIME + 1000, 500] },
+    ]);
+    await vi.advanceTimersByTimeAsync(1500);
+    socket.close();
+    const count = onmessage.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(onmessage.mock.calls).toHaveLength(count);
+  });
+
   it("loads the initial dataset through a worker before opening", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(BASE_TIME);
@@ -205,6 +255,45 @@ describe("mock/socket", () => {
       }),
     );
 
+    socket.close();
+  });
+
+  it("emits coverage and integer immutable pageview times for UI observation", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(BASE_TIME);
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    buildDemoFactDatasetMock.mockReturnValue(
+      makeDataset([
+        makeVisit({ visitId: "past", startedAt: BASE_TIME - 100.5 }),
+        makeVisit({ visitId: "future", startedAt: BASE_TIME + 1000.5 }),
+        makeVisit({ visitId: "later", startedAt: BASE_TIME + 60_000 }),
+      ]),
+    );
+    const socket = createMockRealtimeSocket({
+      siteId: SITE_ID,
+      observation: true,
+    });
+    const onmessage = vi.fn();
+    socket.onmessage = onmessage;
+    await vi.advanceTimersByTimeAsync(120);
+    const snapshot = messagesFrom(onmessage)[0] as SnapshotMessage;
+    expect(snapshot.data).toMatchObject({
+      coverage: { eventsComplete: true, pendingOlderVisitsComplete: true },
+    });
+    expect(snapshot.data.events[0]).toMatchObject({
+      eventAt: BASE_TIME - 101,
+      startedAt: BASE_TIME - 101,
+    });
+    await vi.advanceTimersByTimeAsync(1200);
+    const emitted = messagesFrom(onmessage).find(
+      (m): m is EventMessage => m.type === "event",
+    )!;
+    expect(Number.isSafeInteger(emitted.data.eventAt)).toBe(true);
+    expect(emitted.data.startedAt).toBe(emitted.data.eventAt);
+    socket.send?.("refresh-snapshot-v1");
+    expect(
+      messagesFrom(onmessage).filter((m) => m.type === "snapshot"),
+    ).toHaveLength(2);
     socket.close();
   });
 

@@ -37,6 +37,13 @@ import type {
   RealtimeEventCollection,
   RealtimeViewsBaseline,
 } from "@/lib/realtime/types";
+import {
+  buildRealtimeBloomDistinct,
+  buildRealtimeRecentBloomDistinct,
+  openPackedRealtimeDistinct,
+  openRealtimeBloomDistinct,
+  packRealtimeDistinct,
+} from "@/lib/realtime/types";
 
 // happy-dom cannot cancel native animations; motion falls back to JS animations without WAAPI.
 vi.hoisted(() => {
@@ -107,6 +114,87 @@ describe("observed overview views union", () => {
     startedAt,
     eventAt: startedAt,
   });
+  it("reconciles duration finalizations before and after SQL capture without double counting", () => {
+    const p = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+      observeDuration: true,
+    });
+    p.observeDuration(["a", 110, 30]);
+    p.observeDuration(["old", 10, 50]);
+    p.observeDuration(["future", 200, 40]);
+    p.observeBatch([view("future", 200)]);
+    expect(
+      p.installBaseline({
+        ...baseline,
+        durationBaseline: {
+          totalDurationMs: 330,
+          mutable: [
+            ["a", 110, 1, 30],
+            ["b", 150, 0, null],
+            ["old", 10, 0, null],
+          ],
+        },
+      }),
+    ).toBe(true);
+    expect(p.read()).toMatchObject({ views: 9, totalDurationMs: 380 });
+    p.observeDuration(["old", 10, 50]);
+    p.observeDuration(["b", 150, 20]);
+    p.observeDuration(["b", 150, 20]);
+    expect(p.read()).toMatchObject({ views: 9, totalDurationMs: 400 });
+    p.advanceEnd(201);
+    expect(p.read()).toMatchObject({ views: 10, totalDurationMs: 440 });
+    p.observeDuration(["unknown", 10, 100]);
+    expect(p.read()).toMatchObject({ views: 10 });
+    expect(p.read()).not.toHaveProperty("totalDurationMs");
+  });
+  it("attributes finalized duration to the visit start bucket and preserves the identity series", () => {
+    const p = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+      observeDuration: true,
+    });
+    expect(
+      p.installBaseline({
+        ...baseline,
+        trend: [
+          [0, 100, 7],
+          [100, 150, 1],
+          [150, 300, 1],
+        ],
+        distinct: { visitorIds: ["v"], sessionIds: ["s"] },
+        identityTrend: {
+          visitorIndicesByBucket: [[0], [0], [0]],
+          firstBucketBySession: [0],
+        },
+        durationBaseline: {
+          totalDurationMs: 120,
+          mutable: [
+            ["a", 110, 0, null],
+            ["b", 150, 1, 20],
+            ["old", 10, 0, null],
+          ],
+          bucketDurations: [100, 0, 20],
+        },
+      }),
+    ).toBe(true);
+    p.observeDuration(["old", 10, 40]);
+    p.observeDuration(["a", 110, 30]);
+    expect(p.readIdentityTrend()?.map((row) => row[5])).toEqual([140, 30, 20]);
+    expect(p.read()).toMatchObject({ totalDurationMs: 190 });
+    p.observeDuration(["a", 110, 31]);
+    expect(p.readIdentityTrend()?.map((row) => row[5])).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(p.read()).not.toHaveProperty("totalDurationMs");
+  });
+
   it("deduplicates visitors per bucket and moves existing sessions to earlier observed buckets", () => {
     const reducer = createObservedOverviewViews({
       siteId: "s",
@@ -168,6 +256,221 @@ describe("observed overview views union", () => {
     reducer.observeBatch([fact("again", 141, "wrong", "s2")]);
     expect(reducer.readIdentityTrend()).toBeNull();
     expect(reducer.readTrend()).not.toBeNull();
+  });
+  it("keeps scalar history and updates only active visitor buckets using shared session membership", () => {
+    const reducer = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+    });
+    const global = buildRealtimeBloomDistinct(
+      new Set(["v1", "v2"]),
+      new Map([
+        ["s1", 7],
+        ["s2", 2],
+      ]),
+      9,
+      0,
+    )!;
+    const filter = (id: string) =>
+      buildRealtimeBloomDistinct(new Set([id]), new Map(), 1, 0)!;
+    const source: RealtimeViewsBaseline = {
+      ...baseline,
+      trend: [
+        [0, 100, 7],
+        [100, 150, 1],
+        [150, 300, 1],
+      ],
+      bloomDistinct: global,
+      activeIdentityTrend: {
+        counts: [
+          [2, 1],
+          [1, 0],
+          [1, 1],
+        ],
+        active: [
+          [1, filter("v1")],
+          [2, filter("v2")],
+        ],
+      },
+    };
+    expect(reducer.installBaseline(source)).toBe(true);
+    const fact = (
+      id: string,
+      at: number,
+      visitorId: string,
+      sessionId: string,
+    ) => ({ ...view(id, at), visitorId, sessionId });
+    expect(reducer.readIdentityTrend()).toEqual([
+      [0, 100, 2, 1],
+      [100, 150, 1, 0],
+      [150, 300, 1, 1],
+    ]);
+    const historical = reducer.readIdentityTrend()?.[0];
+    const old = fact("c", 140, "v2", "s2");
+    const fresh = fact("d", 180, "v3", "s3");
+    reducer.observeBatch([old, old, fresh, fresh]);
+    expect(reducer.readIdentityTrend()).toEqual([
+      [0, 100, 2, 1],
+      [100, 150, 2, 0],
+      [150, 300, 2, 2],
+    ]);
+    reducer.observeBatch([fact("e", 145, "v3", "s3")]);
+    expect(reducer.readIdentityTrend()).toEqual([
+      [0, 100, 2, 1],
+      [100, 150, 3, 1],
+      [150, 300, 2, 1],
+    ]);
+    expect(reducer.readIdentityTrend()?.[0]).toBe(historical);
+    expect(reducer.read()).toMatchObject({
+      views: 12,
+      distinct: { visitors: 3, sessions: 3 },
+    });
+    const invalid = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+    });
+    expect(
+      invalid.installBaseline({
+        ...source,
+        activeIdentityTrend: {
+          ...source.activeIdentityTrend!,
+          active: [[1, filter("v1")]],
+        },
+      }),
+    ).toBe(true);
+    expect(invalid.readIdentityTrend()).toBeNull();
+    expect(invalid.read()).toMatchObject({
+      views: 9,
+      distinct: { visitors: 2, sessions: 2 },
+    });
+  });
+  it("retracts bounces in their original session bucket, on exact and recent Bloom paths", () => {
+    for (const approximate of [false, true]) {
+      const p = createObservedOverviewViews({
+        siteId: "s",
+        fromMs: 0,
+        tailFromMs: 100,
+        endExclusiveMs: 200,
+      });
+      const members = new Set(["v1", "v2"]),
+        sessions = new Map([
+          ["s1", 1],
+          ["s2", 8],
+        ]);
+      const filter = (id: string) =>
+        buildRealtimeBloomDistinct(new Set([id]), new Map(), 1, 0)!;
+      const exact = {
+        distinct: {
+          visitorIds: ["v1", "v2"],
+          sessionIds: ["s1", "s2"],
+          singlePageSessionIndices: [0],
+        },
+        identityTrend: {
+          visitorIndicesByBucket: [[0, 1], [1], [1]],
+          firstBucketBySession: [0, 0],
+        },
+        bounceTrend: { counts: [1, 0, 0] },
+      };
+      const large = {
+        bloomDistinct: buildRealtimeBloomDistinct(members, sessions, 9, 1)!,
+        activeIdentityTrend: {
+          counts: [
+            [2, 2],
+            [1, 0],
+            [1, 0],
+          ] as const,
+          active: [
+            [1, filter("v2")],
+            [2, filter("v2")],
+          ] as const,
+        },
+        bounceTrend: {
+          counts: [1, 0, 0],
+          recentSingletons: [[0, filter("s1")]] as const,
+        },
+      };
+      expect(
+        p.installBaseline({
+          ...baseline,
+          trend: [
+            [0, 100, 7],
+            [100, 150, 1],
+            [150, 300, 1],
+          ],
+          ...(approximate ? large : exact),
+        }),
+      ).toBe(true);
+      const fact = (
+        id: string,
+        at: number,
+        visitorId: string,
+        sessionId: string,
+      ) => ({ ...view(id, at), visitorId, sessionId });
+      expect(p.readIdentityTrend()).toEqual([
+        [0, 100, 2, 2, 1],
+        [100, 150, 1, 0, 0],
+        [150, 300, 1, 0, 0],
+      ]);
+      const old = fact("old-second", 180, "v1", "s1"),
+        fresh = fact("fresh", 181, "v3", "s3");
+      p.observeBatch([old, old, fresh, fresh]);
+      expect(p.readIdentityTrend()?.map((row) => [row[3], row[4]])).toEqual([
+        [2, 0],
+        [0, 0],
+        [1, 1],
+      ]);
+      expect(p.read()).toMatchObject({ distinct: { sessions: 3, bounces: 1 } });
+      p.observeBatch([fact("fresh-earlier", 140, "v3", "s3")]);
+      expect(p.readIdentityTrend()?.map((row) => [row[3], row[4]])).toEqual([
+        [2, 0],
+        [1, 0],
+        [0, 0],
+      ]);
+      expect(p.read()).toMatchObject({ distinct: { sessions: 3, bounces: 0 } });
+    }
+  });
+  it("drops only bounce trend if a cold singleton transition lacks its bucket", () => {
+    const p = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+    });
+    const f = buildRealtimeBloomDistinct(new Set(["v"]), new Map(), 1, 0)!;
+    expect(
+      p.installBaseline({
+        ...baseline,
+        trend: [
+          [0, 100, 7],
+          [100, 300, 2],
+        ],
+        bloomDistinct: buildRealtimeBloomDistinct(
+          new Set(["v"]),
+          new Map([["old", 1]]),
+          9,
+          1,
+        )!,
+        activeIdentityTrend: {
+          counts: [
+            [1, 1],
+            [1, 0],
+          ],
+          active: [[1, f]],
+        },
+        bounceTrend: { counts: [1, 0], recentSingletons: [] },
+      }),
+    ).toBe(true);
+    expect(p.readIdentityTrend()?.[0][4]).toBe(1);
+    p.observeBatch([
+      { ...view("next", 180), visitorId: "v", sessionId: "old" },
+    ]);
+    expect(p.readIdentityTrend()?.[0]).toEqual([0, 100, 1, 1]);
+    expect(p.read()).toMatchObject({ distinct: { bounces: 0 } });
+    expect(p.readTrend()).not.toBeNull();
   });
   it("rejects malformed bucket membership without losing valid views or totals", () => {
     const variants = [
@@ -368,11 +671,182 @@ describe("observed overview views union", () => {
       additionalViews: 3,
     });
     reducer.observeBatch([fact("e", 180, "/conflict")]);
-    expect(reducer.readDimensions()).toBeNull();
+    expect(reducer.readDimensions()?.completeTotals).toBeUndefined();
+    expect(reducer.readDimensions()?.pathname).toEqual([]);
+    expect(reducer.readDimensions()?.afterCut?.rows.path).toEqual([
+      ["/future", 1],
+    ]);
     expect(reducer.read()).toMatchObject({
       phase: "observed",
       additionalViews: 3,
     });
+  });
+  it("captures post-cut dimensions once and independently from the historical tail", () => {
+    const p = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+      observeDimensions: true,
+    });
+    const fact = (id: string, at: number) => ({
+      ...view(id, at),
+      pathname: "/docs",
+      queryString: "?lang=ja",
+      title: "Docs",
+      hostname: "example.com",
+      referrerHost: "google.com",
+      referrerUrl: "https://google.com/",
+      country: "JP",
+      regionCode: "13",
+      region: "Tokyo",
+      city: "Tokyo",
+      deviceType: "mobile",
+      browser: "Safari",
+      os: "iOS",
+      osVersion: "27",
+      language: "ja",
+      screenWidth: 390,
+      screenHeight: 844,
+      continent: "AS",
+      timezone: "Asia/Tokyo",
+      organization: "ISP",
+    });
+    p.observeBatch([
+      fact("a", 110),
+      fact("prior", 199),
+      fact("next", 200),
+      fact("next", 200),
+    ]);
+    expect(p.installBaseline(baseline)).toBe(true);
+    expect(p.readDimensions()?.afterCut).toBeUndefined();
+    p.advanceEnd(201);
+    const first = p.readDimensions()?.afterCut;
+    expect(first?.fromMs).toBe(200);
+    expect(first?.rows).toEqual({
+      path: [["/docs", 1]],
+      query: [["?lang=ja", 1]],
+      title: [["Docs", 1]],
+      hostname: [["example.com", 1]],
+      domain: [["google.com", 1]],
+      link: [["https://google.com/", 1]],
+      channel: [["organic_search", 1]],
+      country: [["JP", 1]],
+      region: [["JP::13::Tokyo", 1]],
+      city: [["JP::13::Tokyo::Tokyo", 1]],
+      deviceType: [["mobile", 1]],
+      browser: [["Safari", 1]],
+      osVersion: [["iOS 27", 1]],
+      language: [["ja", 1]],
+      screenSize: [["390x844", 1]],
+      continent: [["AS", 1]],
+      timezone: [["Asia/Tokyo", 1]],
+      organization: [["ISP", 1]],
+    });
+    p.observeBatch([fact("next", 200)]);
+    expect(p.readDimensions()?.afterCut).toBe(first);
+    p.invalidate("gap");
+    expect(p.readDimensions()).toBeNull();
+  });
+  it("shares the report visitor membership across hot dimension rows, including buffered activations", () => {
+    const p = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+      observeDimensions: true,
+    });
+    const fact = (
+      id: string,
+      at: number,
+      visitorId: string,
+      pathname: string,
+    ) => ({
+      ...view(id, at),
+      visitorId,
+      sessionId: "s-" + visitorId,
+      pathname,
+      referrerHost: "",
+      country: "JP",
+      deviceType: "mobile",
+      latitude: 35.1,
+      longitude: 139.1,
+    });
+    p.observeBatch([
+      fact("x", 200, "new", "/a"),
+      fact("x", 200, "new", "/a"),
+      fact("y", 201, "old", "/a"),
+    ]);
+    p.advanceEnd(202);
+    expect(
+      p.installBaseline({
+        ...baseline,
+        distinct: { visitorIds: ["old"], sessionIds: ["s-old"] },
+      }),
+    ).toBe(true);
+    expect(p.readDimensions()?.afterCut?.visitorRows?.path).toEqual([
+      ["/a", 2, 1],
+    ]);
+    expect(p.readDimensions()?.afterCut?.points?.[0].pointCount).toBe(2);
+    p.observeBatch([fact("z", 201, "new", "/b"), fact("w", 201, "new", "/a")]);
+    expect(p.readDimensions()?.afterCut?.visitorRows?.path).toEqual([
+      ["/a", 2, 1],
+      ["/b", 1, 1],
+    ]);
+    expect(p.readDimensions()?.afterCut?.points?.[0].pointCount).toBe(4);
+    expect(p.read()).toMatchObject({ views: 13, distinct: { visitors: 2 } });
+  });
+  it("revises session paths from the fixed cut while preserving additive page counts", () => {
+    const p = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+      observeDimensions: true,
+    });
+    const fact = (
+      id: string,
+      at: number,
+      sessionId: string,
+      pathname: string,
+    ) => ({
+      ...view(id, at),
+      sessionId,
+      visitorId: "v-" + sessionId,
+      pathname,
+    });
+    p.observeBatch([
+      fact("x", 201, "old", "/new"),
+      fact("x", 201, "old", "/new"),
+      fact("y", 202, "fresh", "/first"),
+    ]);
+    p.advanceEnd(203);
+    expect(
+      p.installBaseline({
+        ...baseline,
+        distinct: {
+          visitorIds: ["v-old", "v-missing"],
+          sessionIds: ["old", "missing"],
+        },
+        sessionPathSeed: [["old", [10, "a", "/home"], [150, "b", "/last"]]],
+      }),
+    ).toBe(true);
+    p.observeBatch(
+      [fact("z", 204, "fresh", "/last"), fact("w", 205, "missing", "/unknown")],
+      206,
+    );
+    expect(p.readDimensions()?.afterCut?.sessionPaths).toEqual({
+      entry: [["/first", 1]],
+      exit: [["/new", 1]],
+    });
+    expect(p.readDimensions()?.afterCut?.rows.path).toEqual([
+      ["/new", 1],
+      ["/first", 1],
+      ["/last", 1],
+      ["/unknown", 1],
+    ]);
+    p.invalidate("gap");
+    expect(p.readDimensions()).toBeNull();
   });
   it("ranks all candidates before slicing and fails closed only for dimension overflow", () => {
     const reducer = createObservedOverviewViews({
@@ -676,6 +1150,325 @@ describe("observed overview views union", () => {
     });
     reducer.observeBatch([{ ...empty, sessionId: "different" }]);
     expect(reducer.read()).not.toHaveProperty("distinct");
+  });
+  it("merges a packed cold history beyond the old dictionary limit without double-counting or losing bounce transitions", () => {
+    const uuid = (i: number) =>
+      "00000000-0000-4000-8000-" + i.toString(16).padStart(12, "0");
+    const sha = (i: number) => i.toString(16).padStart(64, "0");
+    const visitors = new Set(Array.from({ length: 7000 }, (_, i) => uuid(i)));
+    const sessions = new Map(
+      Array.from({ length: 7000 }, (_, i) => [sha(i), i % 2 ? 2 : 1]),
+    );
+    const packed = packRealtimeDistinct(visitors, sessions, 10500, 3500)!;
+    expect(packed).not.toBeNull();
+    const reducer = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+    });
+    const fact = (
+      id: string,
+      at: number,
+      visitorId: string,
+      sessionId: string,
+    ) => ({ ...view(id, at), visitorId, sessionId });
+    const repeated = fact("existing", 150, uuid(42), sha(42));
+    const persisted = fact("persisted", 120, uuid(44), sha(44));
+    reducer.observeBatch([
+      persisted,
+      repeated,
+      repeated,
+      fact("future", 200, uuid(7000), sha(7000)),
+    ]);
+    expect(
+      reducer.installBaseline({
+        ...baseline,
+        historicalViews: 10499,
+        persistedTail: [["persisted", 120]],
+        packedDistinct: packed,
+      }),
+    ).toBe(true);
+    expect(reducer.read()).toMatchObject({
+      views: 10501,
+      distinct: { visitors: 7000, sessions: 7000, bounces: 3499 },
+    });
+    reducer.advanceEnd(201);
+    expect(reducer.read()).toMatchObject({
+      views: 10502,
+      distinct: { visitors: 7001, sessions: 7001, bounces: 3500 },
+    });
+    reducer.observeBatch([
+      fact("second", 200, uuid(7000), sha(7000)),
+      fact("third", 200, uuid(42), sha(42)),
+    ]);
+    expect(reducer.read()).toMatchObject({
+      views: 10504,
+      distinct: {
+        visitors: 7001,
+        sessions: 7001,
+        bounces: 3499,
+        viewsPerSession: 10504 / 7001,
+        bounceRate: 3499 / 7001,
+      },
+    });
+    reducer.observeBatch([fact("second", 200, "conflict", sha(7000))]);
+    expect(reducer.read()).not.toHaveProperty("distinct");
+  });
+
+  it("validates packed canonical bytes, ordering, singleton bits and exact identity equality", () => {
+    const uuid = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+    const sha = "a".repeat(64);
+    const packed = packRealtimeDistinct(
+      new Set([uuid, sha]),
+      new Map([[sha, 1]]),
+      2,
+      1,
+    )!;
+    const cold = openPackedRealtimeDistinct(packed, 2)!;
+    expect(cold.hasVisitor(uuid)).toBe(true);
+    expect(cold.hasVisitor(uuid.toUpperCase())).toBe(false);
+    expect(cold.hasVisitor(sha)).toBe(true);
+    expect(cold.hasVisitor("b".repeat(64))).toBe(false);
+    expect(cold.observeSession(sha)).toBe(true);
+    expect(cold.observeSession(sha)).toBe(false);
+    expect(cold.observeSession("b".repeat(64))).toBeNull();
+    expect(
+      packRealtimeDistinct(new Set(["custom-id"]), new Map(), 1, 0),
+    ).toBeNull();
+    expect(
+      packRealtimeDistinct(new Set(), new Map([[sha, 0]]), 1, 0),
+    ).toBeNull();
+    expect(
+      packRealtimeDistinct(new Set(), new Map([[sha, 1]]), 1, 0),
+    ).toBeNull();
+    for (const bad of [
+      { ...packed, encoding: "other" },
+      { ...packed, visitorUuids: "not base64" },
+      { ...packed, visitorUuids: packed.visitorUuids + "\n" },
+      { ...packed, visitorHashes: btoa(atob(packed.visitorHashes).repeat(2)) },
+      { ...packed, singletonBits: btoa(String.fromCharCode(129)) },
+      { ...packed, singletonBits: "" },
+      { ...packed, sessionHashes: btoa("a") },
+    ]) {
+      const reducer = createObservedOverviewViews({
+        siteId: "s",
+        fromMs: 0,
+        tailFromMs: 100,
+        endExclusiveMs: 200,
+      });
+      expect(
+        reducer.installBaseline({
+          ...baseline,
+          historicalViews: 2,
+          persistedTail: [],
+          packedDistinct: bad as typeof packed,
+        }),
+      ).toBe(true);
+      expect(reducer.read()).toMatchObject({ views: 2, phase: "observed" });
+      expect(reducer.read()).not.toHaveProperty("distinct");
+    }
+  });
+  it("retains exact SQL starting counts and applies bounded probabilistic session transitions only once", () => {
+    const visitors = new Set(Array.from({ length: 5000 }, (_, i) => "v-" + i));
+    const sessions = new Map(
+      Array.from({ length: 5000 }, (_, i) => ["s-" + i, i % 2 ? 2 : 1]),
+    );
+    const bloom = buildRealtimeBloomDistinct(visitors, sessions, 7500, 2500)!;
+    const cold = openRealtimeBloomDistinct(bloom, 7500)!;
+    expect(cold).toMatchObject({
+      visitorCount: 5000,
+      sessionCount: 5000,
+      bounces: 2500,
+      approximate: true,
+    });
+    const oldSingle = [...sessions].find(
+      ([id, n]) => n === 1 && cold.classifySession(id) === "single",
+    )![0];
+    const oldMulti = "s-1";
+    let index = 5000;
+    while (
+      cold.hasVisitor("v-" + index) ||
+      cold.classifySession("s-" + index) !== null
+    )
+      index++;
+    const newV = "v-" + index,
+      newS = "s-" + index;
+    const reducer = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+    });
+    expect(
+      reducer.installBaseline({
+        ...baseline,
+        historicalViews: 7500,
+        persistedTail: [],
+        bloomDistinct: bloom,
+      }),
+    ).toBe(true);
+    expect(reducer.read()).toMatchObject({
+      views: 7500,
+      distinct: {
+        visitors: 5000,
+        sessions: 5000,
+        bounces: 2500,
+        approximate: true,
+      },
+    });
+    const fact = (id: string, visitorId: string, sessionId: string) => ({
+      ...view(id, 150),
+      visitorId,
+      sessionId,
+    });
+    const a = fact("a", "v-0", oldSingle);
+    reducer.observeBatch([
+      a,
+      a,
+      fact("b", "v-0", oldSingle),
+      fact("c", "v-1", oldMulti),
+    ]);
+    expect(reducer.read()).toMatchObject({
+      views: 7503,
+      distinct: { visitors: 5000, sessions: 5000, bounces: 2499 },
+    });
+    reducer.observeBatch([fact("d", newV, newS)]);
+    expect(reducer.read()).toMatchObject({
+      views: 7504,
+      distinct: { visitors: 5001, sessions: 5001, bounces: 2500 },
+    });
+    reducer.observeBatch([fact("e", newV, newS)]);
+    expect(reducer.read()).toMatchObject({
+      views: 7505,
+      distinct: { visitors: 5001, sessions: 5001, bounces: 2499 },
+    });
+  });
+  it("validates Bloom capacity, has no false negatives and measures bounded false positives", () => {
+    const n = 40000;
+    const ids = new Set(
+      Array.from({ length: n }, (_, i) => "historical-visitor-" + i),
+    );
+    const sessions = new Map(
+      Array.from({ length: n }, (_, i) => [
+        "historical-session-" + i,
+        i % 2 ? 2 : 1,
+      ]),
+    );
+    const bloom = buildRealtimeBloomDistinct(ids, sessions, n * 1.5, n / 2)!;
+    expect(bloom).not.toBeNull();
+    expect(
+      buildRealtimeBloomDistinct(ids, sessions, n * 1.5, n / 2, 100),
+    ).toBeNull();
+    expect(
+      buildRealtimeBloomDistinct(ids, sessions, n * 1.5, n / 2 - 1),
+    ).toBeNull();
+    const index = openRealtimeBloomDistinct(bloom, n * 1.5)!;
+    expect(index).not.toBeNull();
+    for (const id of ids)
+      if (!index.hasVisitor(id)) throw Error("visitor false negative");
+    for (const id of sessions.keys())
+      if (index.classifySession(id) === null)
+        throw Error("session false negative");
+    let fpVisitor = 0,
+      fpSession = 0,
+      maskedSingleton = 0;
+    for (let i = 0; i < n; i++) {
+      if (index.hasVisitor("future-visitor-" + i)) fpVisitor++;
+      if (index.classifySession("future-session-" + i) !== null) fpSession++;
+      if (
+        i % 2 === 0 &&
+        index.classifySession("historical-session-" + i) !== "single"
+      )
+        maskedSingleton++;
+    }
+    expect(fpVisitor / n).toBeLessThan(0.01);
+    expect(fpSession / n).toBeLessThan(0.02);
+    expect(maskedSingleton / (n / 2)).toBeLessThan(0.01);
+    expect(
+      openRealtimeBloomDistinct(
+        { ...bloom, visitors: { ...bloom.visitors, bits: "bad" } },
+        n * 1.5,
+      ),
+    ).toBeNull();
+    expect(
+      openRealtimeBloomDistinct(
+        {
+          ...bloom,
+          singletonSessions: { ...bloom.singletonSessions, count: n * 2 },
+        },
+        n * 1.5,
+      ),
+    ).toBeNull();
+    expect(
+      openRealtimeBloomDistinct(
+        {
+          ...bloom,
+          visitors: {
+            ...bloom.visitors,
+            bits: btoa(String.fromCharCode(255).repeat(n * 1.5)),
+          },
+        },
+        n * 1.5,
+      ),
+    ).toBeNull();
+  });
+  it("uses exact report totals with a smaller recent membership baseline", () => {
+    const bloom = buildRealtimeRecentBloomDistinct(
+      new Set(["recent"]),
+      new Map([["single", 1]]),
+      12000,
+      {
+        visitors: 9000,
+        sessions: 10000,
+        bounces: 8000,
+        visitorFromMs: 10,
+        sessionFromMs: 80,
+      },
+      1024,
+    )!;
+    const cold = openRealtimeBloomDistinct(bloom, 12000)!;
+    expect(cold).toMatchObject({
+      visitorCount: 9000,
+      sessionCount: 10000,
+      bounces: 8000,
+      transitionLimit: 1,
+    });
+    const reducer = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+    });
+    expect(
+      reducer.installBaseline({
+        ...baseline,
+        historicalViews: 12000,
+        persistedTail: [],
+        bloomDistinct: bloom,
+      }),
+    ).toBe(true);
+    const event = {
+      ...view("new", 150),
+      visitorId: "recent",
+      sessionId: "single",
+    };
+    reducer.observeBatch([event, event, { ...event, visitId: "newer" }]);
+    expect(reducer.read()).toMatchObject({
+      views: 12002,
+      distinct: {
+        visitors: 9000,
+        sessions: 10000,
+        bounces: 7999,
+        approximate: true,
+      },
+    });
+    expect(
+      openRealtimeBloomDistinct(
+        { ...bloom, totals: { ...bloom.totals!, bounces: 0 } },
+        12000,
+      ),
+    ).toBeNull();
   });
   it("counts future and historical dictionary entries toward the same hard unique and byte budgets", () => {
     const make = () =>
@@ -1826,7 +2619,7 @@ describe("realtime product views", () => {
 
     it("can suppress the connection ripple without changing its color", async () => {
       await render(<RealtimeStatusDot status="connected" pulse={false} />);
-      expect(container.innerHTML).toContain("bg-emerald-500");
+      expect(container.innerHTML).toContain("bg-success-indicator");
       expect(container.innerHTML).not.toContain("animate-ping");
     });
 

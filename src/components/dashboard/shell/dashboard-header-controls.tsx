@@ -1,5 +1,13 @@
 import type { CSSProperties } from "react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { type DateRange } from "react-day-picker";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
@@ -103,7 +111,11 @@ import {
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
-import { isRealtimeMockEnabled } from "@/lib/realtime/client";
+import {
+  isLiveOverview,
+  isRealtimeMockEnabled,
+  subscribeLiveOverview,
+} from "@/lib/realtime/client";
 import { usePathname } from "@/lib/router";
 import { cn } from "@/lib/utils";
 
@@ -351,16 +363,8 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
   const comparisonTriggerClassName = cn(
     headerTriggerClassName,
     hasActiveComparison &&
-      "!border-chart-secondary/60 !bg-chart-secondary/10 !text-chart-secondary hover:!bg-chart-secondary/15 hover:!text-chart-secondary aria-expanded:!bg-chart-secondary/15 dark:!border-chart-secondary/60 dark:!bg-chart-secondary/20 dark:hover:!bg-chart-secondary/25",
+      "!border-data-comparison/60 !bg-data-comparison/10 !text-data-comparison hover:!bg-data-comparison/15 hover:!text-data-comparison aria-expanded:!bg-data-comparison/15 dark:!border-data-comparison/60 dark:!bg-data-comparison/20 dark:hover:!bg-data-comparison/25",
   );
-  const filterTriggerStyle = hasActiveFilters
-    ? {
-        borderColor: "hsl(var(--primary) / 0.6)",
-        backgroundColor: "hsl(var(--primary) / 0.12)",
-        color: "hsl(var(--primary))",
-      }
-    : undefined;
-
   const selectedDateRange = useMemo(
     () => toDateRange(customRange?.from, customRange?.to, timeZone),
     [customRange?.from, customRange?.to, timeZone],
@@ -394,9 +398,15 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
     showFilterSheet &&
     (Boolean(siteId) || USE_REALTIME_MOCK);
   const realtimeEnabled = showControls && showRealtimeBadge;
+  const liveOverview = useSyncExternalStore(
+    subscribeLiveOverview,
+    () => isLiveOverview(realtimeSiteId),
+    () => false,
+  );
   const realtimeMode = resolveHeaderAnalysisMode(
     filterDisabled,
     hasActiveFilters,
+    liveOverview,
   );
   const realtimeHeaderState = useRealtimeChannelSelector(
     realtimeSiteId,
@@ -669,7 +679,8 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
                 label={messages.realtime.activeNow}
                 messages={messages}
                 pulse={
-                  realtimeMode === "native" &&
+                  (realtimeMode === "native" ||
+                    realtimeMode === "incremental") &&
                   realtimeSnapshotReady &&
                   realtimePresenceReady
                 }
@@ -746,7 +757,6 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
                 messages={messages}
                 onClick={() => setMobileFilterDrawerOpen(true)}
                 scopePreference={scopePreference}
-                style={filterTriggerStyle}
               />
               <DrawerContent className="h-[80dvh] max-h-[80dvh] flex flex-col overflow-hidden">
                 <DrawerHeader>
@@ -931,7 +941,8 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
                 label={messages.realtime.activeNow}
                 messages={messages}
                 pulse={
-                  realtimeMode === "native" &&
+                  (realtimeMode === "native" ||
+                    realtimeMode === "incremental") &&
                   realtimeSnapshotReady &&
                   realtimePresenceReady
                 }
@@ -1014,7 +1025,6 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
                 messages={messages}
                 onClick={() => setDesktopFilterSheetOpen(true)}
                 scopePreference={scopePreference}
-                style={filterTriggerStyle}
               />
               <SheetContent
                 side="right"

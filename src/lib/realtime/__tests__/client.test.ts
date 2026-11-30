@@ -87,7 +87,8 @@ async function importClientWithEnv(
   vi.resetModules();
   vi.unstubAllEnvs();
   for (const [key, value] of Object.entries(env)) {
-    vi.stubEnv(key, value);
+    if (key === "DEV") vi.stubEnv("DEV", value === "1");
+    else vi.stubEnv(key, value);
   }
   return import("@/lib/realtime/client");
 }
@@ -999,6 +1000,68 @@ describe("realtime client", () => {
     socket.closeFromServer();
     expect(observer.read()).toEqual({ phase: "invalid", reason: "gap" });
     expect(observer.installBaseline(baseline)).toBe(false);
+  });
+
+  it("captures duration between snapshot and observer subscription without modifying presence", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const siteId = "duration-site",
+      now = Date.now(),
+      tailFromMs = now - 1740000;
+    const scope = {
+      siteId,
+      fromMs: now - 86400000,
+      tailFromMs,
+      endExclusiveMs: now + 1,
+    };
+    releases.push(client.acquireRealtimeChannel(siteId));
+    const socket = sockets[0]!;
+    socket.open();
+    socket.message(
+      realtimeMessage("snapshot", {
+        activeNow: 0,
+        events: [],
+        visits: [],
+        coverage: {
+          fromMs: now - 1800000,
+          toMs: now,
+          eventsComplete: true,
+          visitsComplete: true,
+          pendingOlderVisitsComplete: true,
+          durationFinalizationsV1: true,
+        },
+      }),
+    );
+    const send = (value: number) =>
+      socket.message(
+        JSON.stringify({
+          type: "duration-finalized-v1",
+          data: ["old", now - 3600000, value],
+        }),
+      );
+    send(300);
+    const observer = client.beginObservedOverviewViews(scope);
+    releases.push(observer.dispose);
+    expect(
+      observer.installBaseline({
+        version: 1,
+        ...scope,
+        capturedAtMs: now,
+        historicalViews: 1,
+        persistedTail: [],
+        durationBaseline: {
+          totalDurationMs: 0,
+          mutable: [["old", now - 3600000, 0, null]],
+        },
+      }),
+    ).toBe(true);
+    expect(observer.read()).toMatchObject({ views: 1, totalDurationMs: 300 });
+    send(300);
+    expect(observer.read()).toMatchObject({ views: 1, totalDurationMs: 300 });
+    expect(client.getRealtimeChannelSnapshot(siteId).events).toHaveLength(0);
+    expect(client.getRealtimeChannelSnapshot(siteId).activeNow).toBe(0);
+    socket.closeFromServer();
+    expect(observer.read()).toEqual({ phase: "invalid", reason: "gap" });
   });
 
   it("requires a clean older DO buffer only when the report has a historical prefix", async () => {
@@ -2701,6 +2764,7 @@ describe("realtime client", () => {
     );
     const client = await importClientWithEnv({
       VITE_DEMO_MODE: "1",
+      DEV: "0",
     });
 
     releases.push(client.acquireRealtimeChannel("site-mock"));
@@ -2717,6 +2781,77 @@ describe("realtime client", () => {
     expect(client.getRealtimeChannelState("site-mock").status).toBe(
       "connected",
     );
+  });
+
+  it("supports a count-only mock observation in UI development mode", async () => {
+    createMockRealtimeSocketMock.mockImplementation(
+      ({ siteId }: { siteId: string }) => new FakeSocket(`mock://${siteId}`),
+    );
+    const client = await importClientWithEnv({
+      VITE_DEMO_MODE: "1",
+      DEV: "1",
+    });
+    const siteId = "site-mock-observation";
+    const now = Date.now();
+    releases.push(client.acquireRealtimeChannel(siteId));
+    await flushMicrotasks();
+    expect(createMockRealtimeSocketMock).toHaveBeenCalledWith({
+      siteId,
+      activeWindowMs: 300000,
+      observation: true,
+    });
+    const socket = sockets[0]!;
+    socket.open();
+    const fact = (visitId: string, at: number) => ({
+      id: visitId,
+      visitId,
+      eventType: "visit",
+      eventKind: "pageview",
+      siteId,
+      eventAt: at,
+      startedAt: at,
+      visitorId: "v",
+    });
+    const coverage = {
+      fromMs: now - 1800000,
+      toMs: now,
+      eventsComplete: true,
+      visitsComplete: true,
+      pendingOlderVisitsComplete: true,
+    };
+    socket.message(
+      realtimeMessage("snapshot", {
+        activeNow: 1,
+        events: [fact("old", now - 1000)],
+        visits: [],
+        coverage,
+      }),
+    );
+    const observer = client.beginObservedOverviewViews({
+      siteId,
+      fromMs: now - 86400000,
+      tailFromMs: now - 1740000,
+      endExclusiveMs: now + 1000,
+    });
+    releases.push(observer.dispose);
+    const baseline = observer.createMockBaseline(100);
+    expect(baseline).toMatchObject({
+      historicalViews: 99,
+      persistedTail: [["old", now - 1000]],
+    });
+    expect(baseline?.distinct).toBeUndefined();
+    expect(observer.installBaseline(baseline!)).toBe(true);
+    expect(observer.read()).toMatchObject({
+      phase: "observed",
+      views: 100,
+      additionalViews: 0,
+    });
+    socket.message(realtimeMessage("event", fact("old", now - 1000)));
+    socket.message(realtimeMessage("event", fact("new", now)));
+    vi.advanceTimersByTime(80);
+    expect(observer.read()).toMatchObject({ views: 101, additionalViews: 1 });
+    socket.closeFromServer();
+    expect(observer.read()).toEqual({ phase: "invalid", reason: "gap" });
   });
 
   it("abandons async mock socket creation if the channel is released first", async () => {

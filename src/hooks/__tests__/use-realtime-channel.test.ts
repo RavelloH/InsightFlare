@@ -373,6 +373,47 @@ describe("RealtimeListActivity", () => {
     expect(activity.state.count).toBe(1);
   });
 
+  it("dismisses only the activity captured before a successful explicit refresh", () => {
+    const activity = new RealtimeListActivity("visitor", 100);
+    activity.update({
+      type: "events",
+      events: [pageview("old", "s1", 110), pageview("repeat", "s2", 120)],
+    });
+    activity.update({ type: "gap" });
+    const complete = activity.captureRefresh();
+    // An uncompleted (failed or cancelled) refresh has no side effects.
+    expect(activity.state).toEqual({ count: 2, unknown: true });
+    activity.update({
+      type: "events",
+      events: [pageview("repeat", "s2", 130), pageview("new", "s3", 140)],
+    });
+    complete(100, 150);
+    expect(activity.state).toEqual({ count: 2, unknown: false });
+    activity.update({ type: "events", events: [pageview("old", "s1", 110)] });
+    expect(activity.state.count).toBe(2);
+    const again = activity.captureRefresh();
+    activity.update({ type: "gap" });
+    again(100, 160);
+    expect(activity.state).toEqual({ count: 0, unknown: true });
+    activity.captureRefresh()(100, 170);
+    expect(activity.state).toEqual({ count: 0, unknown: false });
+  });
+  it("reclaims exhausted notice capacity on an explicit successful refresh", () => {
+    const activity = new RealtimeListActivity("session", 100, 2);
+    activity.update({
+      type: "events",
+      events: [
+        pageview("v", "a", 110),
+        pageview("v", "b", 120),
+        pageview("v", "c", 130),
+      ],
+    });
+    expect(activity.state).toEqual({ count: 2, unknown: true });
+    activity.captureRefresh()(100, 140);
+    expect(activity.state).toEqual({ count: 0, unknown: false });
+    activity.update({ type: "events", events: [pageview("v", "d", 150)] });
+    expect(activity.state).toEqual({ count: 1, unknown: false });
+  });
   it("counts only custom event IDs and acknowledges only matching returned records", () => {
     const activity = new RealtimeListActivity("event", 100);
     const custom = (eventId: string, eventAt: number) => ({

@@ -40,6 +40,7 @@ interface ListRefreshOptions<Page> {
   queryKey: (window: TimeWindow) => QueryKey;
   fetchFirstPage: (window: TimeWindow, signal: AbortSignal) => Promise<Page>;
   onSuccess: (page: Page, window: TimeWindow) => void;
+  onRefreshStarted?: () => ((from: number, to: number) => void) | undefined;
 }
 
 /** Replace only the first page after a successful user-initiated read.
@@ -52,6 +53,7 @@ export function useListActivityRefresh<Page>({
   queryKey,
   fetchFirstPage,
   onSuccess,
+  onRefreshStarted,
 }: ListRefreshOptions<Page>) {
   const client = useQueryClient();
   const [override, setOverride] = useState<{
@@ -84,6 +86,7 @@ export function useListActivityRefresh<Page>({
     active.current = controller;
     setStatus({ generation, loading: true, error: false });
     const target = resolveListRefreshWindow(baseWindow);
+    const completeNotice = onRefreshStarted?.();
     const current = () =>
       !controller.signal.aborted &&
       active.current === controller &&
@@ -103,6 +106,7 @@ export function useListActivityRefresh<Page>({
       });
       setOverride({ generation, window: target });
       onSuccess(page, target);
+      completeNotice?.(target.from, target.to);
       setStatus({ generation, loading: false, error: false });
     } catch {
       if (current()) setStatus({ generation, loading: false, error: true });
@@ -116,6 +120,7 @@ export function useListActivityRefresh<Page>({
     fetchFirstPage,
     generation,
     onSuccess,
+    onRefreshStarted,
     queryKey,
     window,
   ]);

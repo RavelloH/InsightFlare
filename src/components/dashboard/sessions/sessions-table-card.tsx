@@ -80,6 +80,7 @@ export function createSessionTableColumnDefinitions(
   ];
 }
 interface SessionsTableCardProps {
+  notice?: ReactNode;
   locale: Locale;
   messages: AppMessages;
   labels: SessionsTableLabels;
@@ -758,6 +759,7 @@ const SessionTableRowContent = memo(function SessionTableRowContent({
   return <>{cells}</>;
 });
 export const SessionsTableCard = memo(function SessionsTableCard({
+  notice,
   locale,
   messages,
   labels,
@@ -877,6 +879,7 @@ export const SessionsTableCard = memo(function SessionsTableCard({
 
   return (
     <AnalyticsDataTable
+      notice={notice}
       header={header}
       rows={rows}
       renderRow={renderRow}

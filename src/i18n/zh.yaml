@@ -502,8 +502,8 @@ filterBuilder:
     unknown_operator: "不支持此操作符。"
     invalid_operator: "不支持此操作符。"
     missing_selector_brace: "集合筛选缺少右花括号「}」。"
-    expected_payload_path: "请提供有效的 JSON 指针路径，例如 \"/metadata/value\"。"
-    invalid_json_path: "请提供有效的 JSON 指针路径，例如 \"/metadata/value\"。"
+    expected_payload_path: '请提供有效的 JSON 指针路径，例如 "/metadata/value"。'
+    invalid_json_path: '请提供有效的 JSON 指针路径，例如 "/metadata/value"。'
     explicit_projection_required: "集合成员必须通过投影符号「->」访问。"
     collection_member_requires_projection: "集合成员必须通过投影符号「->」访问。"
     expected_target: "此处需要有效的筛选对象，例如字段或集合。"
@@ -1174,6 +1174,7 @@ realtime:
   retentionLimited: "已达到本地实时活动记录上限。仍可查看近期日志，受影响的统计将在数据窗口完整后恢复。"
   snapshotLimited: "初始活动快照超出资源预算。仍可查看近期日志，但暂时无法提供完整实时统计。"
   panelModeNative: "实时活动正在自动更新。"
+  panelModeIncremental: "已支持的总览指标正在实时更新，其余指标使用统计快照。"
   panelModeFiltered: "已应用筛选，分析数据使用普通查询。"
   panelModeSnapshot: "当前页面使用普通查询。"
   panelViewsTrend: "每分钟浏览量 · 最近 30 分钟"
@@ -3817,7 +3818,7 @@ customDashboards:
     filterInherit: "继承仪表盘筛选"
     filterIndependent: "独立筛选"
     filterDsl: "附加筛选条件"
-    filterDslPlaceholder: "例如 geo.country eq \"cn\""
+    filterDslPlaceholder: '例如 geo.country eq "cn"'
     filterInvalid: "筛选表达式无效"
     sectionBasics: "基本信息"
     sectionSources: "数据来源"

@@ -839,14 +839,12 @@ export function GeoPointsMap3D({
     locale,
     hoveredCountryCounts?.views ?? 0,
   );
-  const hoveredVisitorsText = numberFormat(
-    locale,
-    hoveredCountryCounts?.visitors ?? 0,
-  );
-  const hoveredSessionsText = numberFormat(
-    locale,
-    hoveredCountryCounts?.sessions ?? 0,
-  );
+  const hoveredVisitorsText = Number.isNaN(hoveredCountryCounts?.visitors)
+    ? "—"
+    : numberFormat(locale, hoveredCountryCounts?.visitors ?? 0);
+  const hoveredSessionsText = Number.isNaN(hoveredCountryCounts?.sessions)
+    ? "—"
+    : numberFormat(locale, hoveredCountryCounts?.sessions ?? 0);
   const showCountryToolbar = countryHoverEnabled && Boolean(hoveredCountryKey);
 
   const pauseAutoRotate = useCallback(() => {

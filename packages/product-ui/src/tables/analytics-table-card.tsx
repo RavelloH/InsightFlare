@@ -6,6 +6,7 @@ import { cn } from "../utils/cn";
 interface AnalyticsTableCardProps {
   children: ReactNode;
   className?: string;
+  activityNotice?: boolean;
   /** Documents the intended horizontal layout width for consuming tables. */
   minTableWidth?: string;
 }
@@ -15,6 +16,7 @@ export function AnalyticsTableCard({
   children,
   className,
   minTableWidth,
+  activityNotice,
 }: AnalyticsTableCardProps) {
   return (
     <Card
@@ -23,6 +25,7 @@ export function AnalyticsTableCard({
         className,
       )}
       data-analytics-table-card=""
+      data-analytics-list-activity={activityNotice ? "" : undefined}
       style={
         minTableWidth
           ? ({ "--analytics-table-min-width": minTableWidth } as CSSProperties)

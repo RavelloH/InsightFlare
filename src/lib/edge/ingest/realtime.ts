@@ -1,4 +1,8 @@
 import {
+  type DurationFinalization,
+  REALTIME_DURATION_FINALIZED,
+} from "@/lib/realtime/duration-projection";
+import {
   COMPACT_SNAPSHOT_PROTOCOL,
   encodeCompactRealtimeSnapshot,
   type RealtimeSnapshotProtocol,
@@ -693,6 +697,7 @@ export async function pushInitialRealtimeSnapshot(
             now,
             WS_SNAPSHOT_BYTES_LIMIT,
             activeVisitSnapshot?.pendingOlderVisitsComplete ?? false,
+            true,
           )
         : bounded
           ? encodeInitialRealtimeSnapshot(
@@ -721,15 +726,25 @@ export async function pushRealtimeRecordToSockets(
   sockets: Iterable<WebSocket>,
   record: RealtimeSnapshotRecord,
 ): Promise<void> {
+  broadcastRealtimePayload(sockets, () =>
+    JSON.stringify({ type: "event", data: toRealtimePayload(record) }),
+  );
+}
+export function pushDurationFinalizationToSockets(
+  sockets: Iterable<WebSocket>,
+  fact: DurationFinalization,
+): void {
+  broadcastRealtimePayload(sockets, () =>
+    JSON.stringify({ type: REALTIME_DURATION_FINALIZED, data: fact }),
+  );
+}
+function broadcastRealtimePayload(
+  sockets: Iterable<WebSocket>,
+  encode: () => string,
+) {
   const activeSockets = [...sockets];
-  if (activeSockets.length === 0) {
-    return;
-  }
-
-  const payload = JSON.stringify({
-    type: "event",
-    data: toRealtimePayload(record),
-  });
+  if (activeSockets.length === 0) return;
+  const payload = encode();
   const staleSockets: WebSocket[] = [];
   let sent = 0;
 

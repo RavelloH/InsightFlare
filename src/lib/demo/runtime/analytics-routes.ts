@@ -271,7 +271,7 @@ export function handleDemoAnalyticsRoutes(
     );
   }
   if (path.includes("/overview-geo-points")) {
-    return generateDemoGeoPoints(siteId, params);
+    return generateDemoGeoPoints(siteId, params, true);
   }
   if (
     path.includes("/journey-event-detail") ||

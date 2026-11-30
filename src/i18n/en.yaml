@@ -506,8 +506,8 @@ filterBuilder:
     unknown_operator: "This operator is not supported."
     invalid_operator: "This operator is not supported."
     missing_selector_brace: "Missing closing brace “}” in the collection selector."
-    expected_payload_path: "Provide a valid JSON pointer, such as \"/metadata/value\"."
-    invalid_json_path: "Provide a valid JSON pointer, such as \"/metadata/value\"."
+    expected_payload_path: 'Provide a valid JSON pointer, such as "/metadata/value".'
+    invalid_json_path: 'Provide a valid JSON pointer, such as "/metadata/value".'
     explicit_projection_required: "Use “->” to project members from a collection."
     collection_member_requires_projection: "Use “->” to project members from a collection."
     expected_target: "Expected a valid filter target, such as a field or collection."
@@ -1178,6 +1178,7 @@ realtime:
   retentionLimited: "The local live activity limit was reached. Recent logs remain available; affected statistics will resume when their windows are complete."
   snapshotLimited: "The initial activity snapshot exceeded its resource budget. Recent logs remain available, but complete live statistics are temporarily unavailable."
   panelModeNative: "Live activity is updating automatically."
+  panelModeIncremental: "Supported overview metrics update live; other metrics use their report snapshot."
   panelModeFiltered: "Filters are applied; analysis uses standard queries."
   panelModeSnapshot: "This page uses standard queries."
   panelViewsTrend: "Views by minute · last 30 minutes"
@@ -3945,7 +3946,7 @@ customDashboards:
     filterInherit: "Inherit dashboard filter"
     filterIndependent: "Independent filter"
     filterDsl: "Additional filter"
-    filterDslPlaceholder: "e.g. geo.country eq \"cn\""
+    filterDslPlaceholder: 'e.g. geo.country eq "cn"'
     filterInvalid: "Invalid filter expression"
     sectionBasics: "Basics"
     sectionSources: "Data sources"

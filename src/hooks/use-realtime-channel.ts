@@ -178,6 +178,11 @@ export class RealtimeListActivity {
   private readonly seen = new Map<string, number>();
   private readonly pending = new Map<string, number>();
   private unknown = false;
+  private unknownRevision = 0;
+  private markUnknown() {
+    this.unknown = true;
+    this.unknownRevision++;
+  }
 
   constructor(
     private readonly kind: ListActivityKind,
@@ -187,7 +192,7 @@ export class RealtimeListActivity {
 
   update(update: RealtimeActivityUpdate) {
     if (update.type === "gap") {
-      this.unknown = true;
+      this.markUnknown();
       return;
     }
     for (const event of update.events) {
@@ -202,7 +207,7 @@ export class RealtimeListActivity {
             ? event.visitorId
             : event.sessionId;
       if (!id || !Number.isSafeInteger(event.eventAt)) {
-        if (this.kind === "event") this.unknown = true;
+        if (this.kind === "event") this.markUnknown();
         continue;
       }
       const previous = this.seen.get(id);
@@ -211,12 +216,12 @@ export class RealtimeListActivity {
         previous !== undefined &&
         previous !== event.eventAt
       ) {
-        this.unknown = true;
+        this.markUnknown();
         continue;
       }
       if (previous !== undefined && previous >= event.eventAt) continue;
       if (previous === undefined && this.seen.size >= this.capacity) {
-        this.unknown = true;
+        this.markUnknown();
         continue;
       }
       this.seen.set(id, event.eventAt);
@@ -233,6 +238,27 @@ export class RealtimeListActivity {
     }
   }
 
+  /** A user-requested refresh acknowledges the notice, not proof that each
+   * entity has already been flushed to D1 or belongs to the first page.
+   * Only dismiss activity captured at request start and keep later arrivals. */
+  captureRefresh() {
+    const captured = new Map(this.pending),
+      unknownRevision = this.unknownRevision;
+    return (from: number, to: number) => {
+      this.from = from;
+      for (const [id, at] of this.pending) {
+        if (at < from || (at < to && captured.get(id) === at))
+          this.pending.delete(id);
+      }
+      if (this.unknownRevision === unknownRevision) this.unknown = false;
+      // Recover capacity only after successful explicit refresh. Keep
+      // deduplication normally; when full, release acknowledged entries.
+      if (this.seen.size >= this.capacity) {
+        for (const id of this.seen.keys())
+          if (!this.pending.has(id)) this.seen.delete(id);
+      }
+    };
+  }
   get state() {
     return { count: this.pending.size, unknown: this.unknown };
   }
@@ -297,9 +323,20 @@ export function useRealtimeListActivity(
     [generation, publish],
   );
 
+  const beginRefresh = useCallback(() => {
+    const value = current.current;
+    if (!value || value.generation !== generation) return undefined;
+    const complete = value.activity.captureRefresh();
+    return (from: number, to: number) => {
+      if (current.current !== value) return;
+      complete(from, to);
+      publish();
+    };
+  }, [generation, publish]);
   return {
     count: enabled && notice.generation === generation ? notice.count : 0,
     unknown: enabled && notice.generation === generation && notice.unknown,
     acknowledge,
+    beginRefresh,
   };
 }

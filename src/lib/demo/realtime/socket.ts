@@ -2,7 +2,16 @@ import { findSiteProfile } from "@/lib/demo/data/site-profiles";
 import { buildDemoFactDataset } from "@/lib/demo/realtime/fact-builder";
 import type { DemoFactDatasetWorkerMessage } from "@/lib/demo/realtime/fact-dataset.worker";
 import type { DemoFactDataset, DemoVisitFact } from "@/lib/demo/realtime/types";
-import type { RealtimeEvent, RealtimeVisit } from "@/lib/realtime/types";
+import {
+  type DurationFinalization,
+  REALTIME_DURATION_FINALIZED,
+} from "@/lib/realtime/duration-projection";
+import {
+  REALTIME_REFRESH_SNAPSHOT,
+  type RealtimeEvent,
+  type RealtimeSnapshotCoverage,
+  type RealtimeVisit,
+} from "@/lib/realtime/types";
 // ---------------------------------------------------------------------------
 //  Realtime mock socket
 // ---------------------------------------------------------------------------
@@ -14,12 +23,14 @@ type RealtimeSocketMessage =
         activeNow: number;
         events: RealtimeEvent[];
         visits: RealtimeVisit[];
+        coverage?: RealtimeSnapshotCoverage;
       };
     }
   | {
       type: "event";
       data: RealtimeEvent;
-    };
+    }
+  | { type: typeof REALTIME_DURATION_FINALIZED; data: DurationFinalization };
 
 export type RealtimeSocketLike = Pick<
   WebSocket,
@@ -32,6 +43,7 @@ export type RealtimeSocketLike = Pick<
 interface MockRealtimeSocketOptions {
   siteId: string;
   activeWindowMs?: number;
+  observation?: boolean;
 }
 
 const READY_STATE = {
@@ -247,6 +259,7 @@ class MockRealtimeSocket implements RealtimeSocketLike {
 
   private readonly siteId: string;
   private readonly activeWindowMs: number;
+  private readonly observation: boolean;
   private windowStart: number;
   private windowEnd: number;
   // Stable visit fact slice; events are derived from this by replaying
@@ -264,13 +277,16 @@ class MockRealtimeSocket implements RealtimeSocketLike {
   private handshakeTimer: ReturnType<typeof setTimeout> | null = null;
   private nextEmitTimer: ReturnType<typeof setTimeout> | null = null;
   private dropTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly durationTimers = new Set<ReturnType<typeof setTimeout>>();
 
   constructor({
     siteId,
     activeWindowMs = 5 * 60 * 1000,
+    observation = false,
   }: MockRealtimeSocketOptions) {
     this.siteId = siteId;
     this.activeWindowMs = activeWindowMs;
+    this.observation = observation;
     const now = Date.now();
     this.windowStart = now - RECENT_RECORD_WINDOW_MS;
     this.windowEnd = now + FUTURE_PRELOAD_MS;
@@ -281,6 +297,11 @@ class MockRealtimeSocket implements RealtimeSocketLike {
       this.datasetReady = true;
     }
     this.beginHandshake();
+  }
+
+  send(message: string | ArrayBufferLike | Blob | ArrayBufferView): void {
+    if (this.observation && message === REALTIME_REFRESH_SNAPSHOT)
+      this.emitSnapshot();
   }
 
   close(code?: number, reason?: string): void {
@@ -297,7 +318,7 @@ class MockRealtimeSocket implements RealtimeSocketLike {
 
   private beginHandshake(): void {
     const handshakeDelayMs = randomInt(120, 780);
-    this.shouldFailHandshake = Math.random() < 0.2;
+    this.shouldFailHandshake = !this.observation && Math.random() < 0.2;
     this.handshakeTimer = setTimeout(() => {
       this.handshakeTimer = null;
       if (this.readyState !== READY_STATE.CONNECTING) return;
@@ -318,7 +339,7 @@ class MockRealtimeSocket implements RealtimeSocketLike {
     this.emitOpen();
     this.emitSnapshot();
     this.scheduleNextEmit();
-    this.scheduleDisconnect();
+    if (!this.observation) this.scheduleDisconnect();
   }
 
   /**
@@ -416,6 +437,7 @@ class MockRealtimeSocket implements RealtimeSocketLike {
       this.windowStart = now - RECENT_RECORD_WINDOW_MS;
       this.windowEnd = now + FUTURE_PRELOAD_MS;
       this.loadWindowSlice(now);
+      if (this.observation) this.emitSnapshot();
       if (this.futureVisits.length === 0) return;
     }
 
@@ -457,8 +479,39 @@ class MockRealtimeSocket implements RealtimeSocketLike {
     this.lastEmitAt = now;
     this.prune(now);
     this.emitMessage({ type: "event", data: event });
+    if (
+      this.observation &&
+      event.eventKind === "pageview" &&
+      typeof event.startedAt === "number" &&
+      Number.isSafeInteger(event.startedAt) &&
+      typeof event.durationMs === "number" &&
+      Number.isSafeInteger(event.durationMs) &&
+      event.durationMs > 0 &&
+      this.durationTimers.size < 5000
+    ) {
+      const fact: DurationFinalization = [
+        event.visitId,
+        event.startedAt,
+        event.durationMs,
+      ];
+      // Demo compresses long waits so duration updates can be inspected in
+      // a short interactive session, without changing the reported duration.
+      const timer = setTimeout(
+        () => {
+          this.durationTimers.delete(timer);
+          if (this.readyState === READY_STATE.OPEN)
+            this.emitMessage({ type: REALTIME_DURATION_FINALIZED, data: fact });
+        },
+        Math.max(250, Math.min(10_000, event.durationMs)),
+      );
+      this.durationTimers.add(timer);
+    }
 
-    if (this.recentEvents.length > 0 && this.recentEvents.length % 12 === 0) {
+    if (
+      !this.observation &&
+      this.recentEvents.length > 0 &&
+      this.recentEvents.length % 12 === 0
+    ) {
       this.emitSnapshot();
     }
     this.scheduleNextEmit();
@@ -515,6 +568,21 @@ class MockRealtimeSocket implements RealtimeSocketLike {
         activeNow,
         events,
         visits: this.buildSnapshotVisits(),
+        ...(this.observation
+          ? {
+              coverage: {
+                fromMs: Math.max(
+                  this.windowStart,
+                  now - RECENT_RECORD_WINDOW_MS,
+                ),
+                toMs: now,
+                eventsComplete: true,
+                visitsComplete: true,
+                pendingOlderVisitsComplete: true,
+                durationFinalizationsV1: true,
+              },
+            }
+          : {}),
       },
     });
   }
@@ -547,7 +615,10 @@ class MockRealtimeSocket implements RealtimeSocketLike {
       .split("x")
       .map((value) => Number(value));
     const isPageview = visit.eventType === "pageview";
-    const eventAt = overrideEventAt ?? visit.startedAt;
+    const rawEventAt = overrideEventAt ?? visit.startedAt;
+    // Demo inverse-CDF samples are fractional; the production pageview
+    // protocol requires identical, integer millisecond timestamps.
+    const eventAt = this.observation ? Math.floor(rawEventAt) : rawEventAt;
     const status = overrideEventAt === undefined ? "completed" : "active";
     const eventId = this.nextEventId();
     const previous = this.lastVisitsByVisitorId.get(visit.visitorId);
@@ -566,7 +637,7 @@ class MockRealtimeSocket implements RealtimeSocketLike {
       eventData: demoEventData(visit, eventId, isPageview),
       visitId: visit.visitId,
       sessionId: visit.sessionId,
-      startedAt: visit.startedAt,
+      startedAt: this.observation ? eventAt : visit.startedAt,
       previousVisitId:
         previous && previous.sessionId !== visit.sessionId
           ? previous.visitId
@@ -655,6 +726,8 @@ class MockRealtimeSocket implements RealtimeSocketLike {
   }
 
   private clearTimers(): void {
+    for (const timer of this.durationTimers) clearTimeout(timer);
+    this.durationTimers.clear();
     if (this.datasetWorker) {
       this.datasetWorker.terminate();
       this.datasetWorker = null;

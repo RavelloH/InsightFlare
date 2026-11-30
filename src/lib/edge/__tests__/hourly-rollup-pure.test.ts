@@ -13,6 +13,10 @@ import {
   queryTrendForSitesFromHourlyRollups,
 } from "@/lib/edge/analytics/providers/d1/internal/hourly-rollup-queries";
 import type { Env } from "@/lib/edge/types";
+import {
+  openPackedRealtimeDistinct,
+  openRealtimeBloomDistinct,
+} from "@/lib/realtime/types";
 function makeDbMock(firstResult: unknown = null, allResults: unknown[] = []) {
   return {
     prepare: vi.fn().mockReturnThis(),
@@ -436,12 +440,14 @@ describe("queryOverviewAndTrendForSitesFromHourlyRollupsPartial", () => {
     expect(all?.trend).toBeDefined();
     expect(all?.distinct?.singlePageSessionIndices).toEqual([0]);
     expect(all?.identityTrend).toBeDefined();
+    expect(all?.bounceTrend).toEqual({ counts: [0, 1] });
     expect(all?.dimensions).toBeDefined();
     const {
       trend,
       trendCalendar,
       distinct,
       identityTrend,
+      bounceTrend,
       dimensions,
       ...core
     } = all!;
@@ -451,6 +457,7 @@ describe("queryOverviewAndTrendForSitesFromHourlyRollupsPartial", () => {
       (value: typeof core) => ({ ...value, distinct: membership }),
       (value: typeof core) => ({ ...value, distinct }),
       (value: typeof core) => ({ ...value, identityTrend }),
+      (value: typeof core) => ({ ...value, bounceTrend }),
       (value: typeof core) => ({ ...value, dimensions }),
     ];
     let cumulative: typeof core = core;
@@ -471,6 +478,12 @@ describe("queryOverviewAndTrendForSitesFromHourlyRollupsPartial", () => {
           for (let i = 0; i < fragments.length; i++) {
             if ((i === 2 || i === 3) && !expected.distinct) continue;
             if (i === 3 && !expected.trend) continue;
+            if (
+              i === 4 &&
+              (!expected.identityTrend ||
+                !expected.distinct?.singlePageSessionIndices)
+            )
+              continue;
             const candidate: NonNullable<typeof all> = fragments[i](expected);
             if (bytes(candidate) <= cap) expected = candidate;
           }
@@ -515,9 +528,121 @@ describe("queryOverviewAndTrendForSitesFromHourlyRollupsPartial", () => {
       undefined,
       { viewsBaselineTailFromMs: baselineTail, includeViewsTrend: true },
     );
+    expect(result.viewsBaseline?.activeIdentityTrend?.counts).toEqual([
+      [5001, 0],
+      [5001, 0],
+    ]);
+    expect(result.viewsBaseline?.activeIdentityTrend?.active).toHaveLength(1);
+    expect(result.viewsBaseline?.activeIdentityTrend?.active[0][0]).toBe(1);
+    expect(
+      result.viewsBaseline?.activeIdentityTrend?.active[0][1].visitors.count,
+    ).toBe(5001);
     expect(result.viewsBaseline?.distinct?.visitorIds).toHaveLength(5001);
     expect(result.viewsBaseline?.trend).toBeDefined();
     expect(result.viewsBaseline?.identityTrend).toBeUndefined();
+    expect(result.viewsBaseline?.bounceTrend).toEqual({
+      counts: [0, 0],
+      recentSingletons: [],
+    });
+    expect(db.all).toHaveBeenCalledTimes(3);
+  });
+  it("captures only recent singleton bucket attribution on the bounded trend fallback", async () => {
+    const ids = Array.from({ length: 5001 }, (_, i) => "v" + i);
+    const db = makeDbMock();
+    db.all
+      .mockResolvedValueOnce({
+        results: [{ siteId: "site-1", aggregatedUntilHour: 1 }],
+      })
+      .mockResolvedValueOnce({
+        results: [
+          {
+            siteId: "site-1",
+            hourBucket: 1,
+            views: 5001,
+            durationMsSum: 0,
+            durationMsCount: 0,
+            visitorSetJson: JSON.stringify(ids),
+            sessionCountsJson: '[["historic",1]]',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        results: ids.map((visitorId, i) => ({
+          ...tailRow("raw" + i, 2 * baselineHour + i),
+          visitorId,
+          sessionId: i === 0 ? "recent" : "",
+          lastActivityAt: 2 * baselineHour + i,
+        })),
+      });
+    const result = await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+      { DB: db } as unknown as Env,
+      ["site-1"],
+      baselineWindow,
+      "hour",
+      undefined,
+      { viewsBaselineTailFromMs: baselineTail, includeViewsTrend: true },
+    );
+    expect(result.viewsBaseline?.activeIdentityTrend).toBeDefined();
+    const bounce = result.viewsBaseline?.bounceTrend;
+    expect(bounce?.counts).toEqual([1, 1]);
+    expect(
+      bounce?.recentSingletons?.some(
+        ([i, m]) =>
+          i === 1 && openRealtimeBloomDistinct(m, 5001)?.hasVisitor("recent"),
+      ),
+    ).toBe(true);
+    expect(db.all).toHaveBeenCalledTimes(3);
+  });
+  it("packs more than 10000 exact historical identities using the same D1 reads and 512KiB envelope", async () => {
+    const visitorIds = Array.from(
+      { length: 7000 },
+      (_, i) => "00000000-0000-4000-8000-" + i.toString(16).padStart(12, "0"),
+    );
+    const sessionIds = Array.from({ length: 7000 }, (_, i) =>
+      i.toString(16).padStart(64, "0"),
+    );
+    const db = makeDbMock();
+    db.all
+      .mockResolvedValueOnce({
+        results: [{ siteId: "site-1", aggregatedUntilHour: 1 }],
+      })
+      .mockResolvedValueOnce({
+        results: [
+          {
+            siteId: "site-1",
+            hourBucket: 1,
+            views: 7000,
+            durationMsSum: 0,
+            durationMsCount: 0,
+            visitorSetJson: JSON.stringify(visitorIds),
+            sessionCountsJson: JSON.stringify(sessionIds.map((id) => [id, 1])),
+          },
+        ],
+      })
+      .mockResolvedValueOnce({ results: [] });
+    const result = await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+      { DB: db } as unknown as Env,
+      ["site-1"],
+      baselineWindow,
+      "hour",
+      undefined,
+      { viewsBaselineTailFromMs: baselineTail, includeViewsTrend: true },
+    );
+    const baseline = result.viewsBaseline!;
+    expect(baseline.distinct).toBeUndefined();
+    expect(baseline.packedDistinct).toBeDefined();
+    expect(baseline.trend).toBeDefined();
+    expect(
+      new TextEncoder().encode(JSON.stringify(baseline)).byteLength,
+    ).toBeLessThanOrEqual(512 * 1024);
+    const cold = openPackedRealtimeDistinct(baseline.packedDistinct!, 7000)!;
+    expect(cold).toMatchObject({
+      visitorCount: 7000,
+      sessionCount: 7000,
+      bounces: 7000,
+    });
+    expect(cold.hasVisitor(visitorIds[6999])).toBe(true);
+    expect(cold.observeSession(sessionIds[0])).toBe(true);
     expect(db.all).toHaveBeenCalledTimes(3);
   });
   it("omits oversized distinct membership independently of views and trend", async () => {
@@ -540,6 +665,151 @@ describe("queryOverviewAndTrendForSitesFromHourlyRollupsPartial", () => {
     expect(result.viewsBaseline?.trend).toBeDefined();
     expect(result.overview.get("site-1")?.visitors).toBe(5001);
     expect(db.all).toHaveBeenCalledTimes(3);
+  });
+  it("uses Bloom membership for larger exact historical counts without extra D1 reads", async () => {
+    const n = 40000;
+    const visitorIds = Array.from({ length: n }, (_, i) => "visitor-" + i);
+    const sessions = Array.from({ length: n }, (_, i) => [
+      "session-" + i,
+      i % 2 ? 2 : 1,
+    ]);
+    const db = makeDbMock();
+    db.all
+      .mockResolvedValueOnce({
+        results: [{ siteId: "site-1", aggregatedUntilHour: 1 }],
+      })
+      .mockResolvedValueOnce({
+        results: [
+          {
+            siteId: "site-1",
+            hourBucket: 1,
+            views: n * 1.5,
+            durationMsSum: 0,
+            durationMsCount: 0,
+            visitorSetJson: JSON.stringify(visitorIds),
+            sessionCountsJson: JSON.stringify(sessions),
+          },
+        ],
+      })
+      .mockResolvedValueOnce({ results: [] });
+    const result = await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+      { DB: db } as unknown as Env,
+      ["site-1"],
+      baselineWindow,
+      "hour",
+      undefined,
+      { viewsBaselineTailFromMs: baselineTail, includeViewsTrend: true },
+    );
+    const baseline = result.viewsBaseline!;
+    expect(baseline.distinct).toBeUndefined();
+    expect(baseline.packedDistinct).toBeUndefined();
+    const cold = openRealtimeBloomDistinct(baseline.bloomDistinct!, n * 1.5)!;
+    expect(cold).toMatchObject({
+      visitorCount: n,
+      sessionCount: n,
+      bounces: n / 2,
+      approximate: true,
+    });
+    expect(cold.hasVisitor(visitorIds[39999])).toBe(true);
+    expect(cold.classifySession("session-39999")).toBe("multi");
+    expect(
+      new TextEncoder().encode(JSON.stringify(baseline)).length,
+    ).toBeLessThanOrEqual(512 * 1024);
+    expect(db.all).toHaveBeenCalledTimes(3);
+  });
+  it("keeps whole-report counts but only recent visitor and active session identities", async () => {
+    const h = baselineHour,
+      n = 20000;
+    const window = {
+      startMs: h,
+      endExclusiveMs: 721 * h,
+      nowMs: 721 * h,
+      timeZone: "UTC",
+    };
+    const oldV = Array.from({ length: n }, (_, i) => "old-v-" + i);
+    const oldS = Array.from({ length: n }, (_, i) => ["old-s-" + i, 1]);
+    const db = makeDbMock();
+    db.all
+      .mockResolvedValueOnce({
+        results: [{ siteId: "site-1", aggregatedUntilHour: 708 }],
+      })
+      .mockResolvedValueOnce({
+        results: [
+          {
+            siteId: "site-1",
+            hourBucket: 1,
+            views: n,
+            durationMsSum: 0,
+            durationMsCount: 0,
+            visitorSetJson: JSON.stringify(oldV),
+            sessionCountsJson: JSON.stringify(oldS),
+          },
+          {
+            siteId: "site-1",
+            hourBucket: 700,
+            views: 1,
+            durationMsSum: 0,
+            durationMsCount: 0,
+            visitorSetJson: '["recent-v"]',
+            sessionCountsJson: '[["expired-s",1]]',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        results: [
+          {
+            ...tailRow("long-visit", 710 * h),
+            visitorId: "old-v-0",
+            sessionId: "old-s-0",
+            lastActivityAt: 720.75 * h,
+          },
+          {
+            ...tailRow("new-visit", 720.25 * h),
+            visitorId: "new-v",
+            sessionId: "new-s",
+            lastActivityAt: 720.25 * h,
+          },
+        ],
+      });
+    const result = await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+      { DB: db, SESSION_WINDOW_MINUTES: "30" } as unknown as Env,
+      ["site-1"],
+      window,
+      null,
+      undefined,
+      { viewsBaselineTailFromMs: 720.5 * h },
+    );
+    const packed = result.viewsBaseline?.bloomDistinct;
+    expect(packed).toBeDefined();
+    if (!packed) throw new Error("Missing distinct baseline");
+    expect(packed.totals).toEqual({
+      visitors: n + 2,
+      sessions: n + 2,
+      bounces: n + 1,
+      visitorFromMs: 553 * h,
+      sessionFromMs: 719 * h,
+    });
+    expect(packed.visitors.count).toBe(3);
+    expect(packed.singletonSessions.count).toBe(1);
+    expect(packed.multiPageSessions.count).toBe(1);
+    const cold = openRealtimeBloomDistinct(packed, n + 3)!;
+    expect(cold).toMatchObject({
+      visitorCount: n + 2,
+      sessionCount: n + 2,
+      bounces: n + 1,
+      transitionLimit: 1,
+      approximate: true,
+    });
+    expect(cold.hasVisitor("old-v-0")).toBe(true);
+    expect(cold.classifySession("old-s-0")).toBe("multi");
+    expect(cold.classifySession("new-s")).toBe("single");
+    expect(db.all).toHaveBeenCalledTimes(3);
+    expect(String(db.prepare.mock.calls[2][0])).toContain(
+      "last_activity_at AS lastActivityAt",
+    );
+    expect(
+      new TextEncoder().encode(JSON.stringify(packed)).byteLength,
+    ).toBeLessThan(600);
   });
   it("captures bounded visit identities from the same suffix read, without another query", async () => {
     const rows = [
@@ -594,12 +864,136 @@ describe("queryOverviewAndTrendForSitesFromHourlyRollupsPartial", () => {
     );
     expect(candidate.bind.mock.calls[2]).toEqual([
       baselineTail,
+      Math.max(0, baselineTail - 30 * 60_000),
+      baselineHour,
+      baselineHour,
+      baselineTail,
       "site-1",
       2 * baselineHour,
       3 * baselineHour,
     ]);
   });
 
+  it("captures duration preimages and scalar bucket sums using the same three D1 reads", async () => {
+    const db = baselineFixture([
+      {
+        ...tailRow("a", baselineTail),
+        durationVisitId: "a",
+        durationStatus: "complete",
+        durationMs: 400,
+      },
+      {
+        ...tailRow("b", baselineTail + 1),
+        durationVisitId: "b",
+        durationStatus: "open",
+        durationMs: null,
+      },
+    ]);
+    const result = await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+      { DB: db } as unknown as Env,
+      ["site-1"],
+      baselineWindow,
+      "hour",
+      undefined,
+      { viewsBaselineTailFromMs: baselineTail, includeViewsTrend: true },
+    );
+    expect(result.viewsBaseline?.durationBaseline).toEqual({
+      totalDurationMs: 400,
+      mutable: [
+        ["a", baselineTail, 1, 400],
+        ["b", baselineTail + 1, 0, null],
+      ],
+      bucketDurations: [0, 400],
+    });
+    expect(result.overview.get("site-1")?.totalDuration).toBe(400);
+    expect(db.all).toHaveBeenCalledTimes(3);
+    expect(String(db.prepare.mock.calls[2][0])).toContain("AS durationVisitId");
+  });
+
+  it("returns bounded complete raw session edges without another query or historical path guesses", async () => {
+    const db = baselineFixture([
+      {
+        ...tailRow("b", baselineTail + 10),
+        sessionId: "recent",
+        edgeVisitId: "b",
+        edgePathname: "/last",
+      },
+      {
+        ...tailRow("a", baselineTail),
+        sessionId: "recent",
+        edgeVisitId: "a",
+        edgePathname: "/first",
+      },
+      {
+        ...tailRow("c", baselineTail),
+        sessionId: "s",
+        edgeVisitId: "c",
+        edgePathname: "/incomplete",
+      },
+    ]);
+    const result = await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+      { DB: db } as unknown as Env,
+      ["site-1"],
+      baselineWindow,
+      "hour",
+      undefined,
+      { viewsBaselineTailFromMs: baselineTail },
+    );
+    expect(result.viewsBaseline?.sessionPathSeed).toEqual([
+      [
+        "recent",
+        [baselineTail, "a", "/first"],
+        [baselineTail + 10, "b", "/last"],
+      ],
+    ]);
+    expect(String(db.prepare.mock.calls[2][0])).toContain("AS edgePathname");
+    expect(db.all).toHaveBeenCalledTimes(3);
+  });
+  it("aggregates unsorted raw batches without sorting all visits or changing session attribution", async () => {
+    const rows = [
+      {
+        ...tailRow("a", baselineTail),
+        visitorId: "v1",
+        sessionId: "s1",
+        durationMs: 12,
+      },
+      {
+        ...tailRow("b", baselineTail + 10),
+        visitorId: "v1",
+        sessionId: "s1",
+        durationMs: 34,
+      },
+      {
+        ...tailRow("c", baselineTail + 20),
+        visitorId: "v2",
+        sessionId: "s2",
+        durationMs: 56,
+      },
+    ];
+    const ordered = baselineFixture(rows),
+      shuffled = baselineFixture([...rows].reverse());
+    const query = (db: typeof ordered) =>
+      queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+        { DB: db } as unknown as Env,
+        ["site-1"],
+        baselineWindow,
+        "hour",
+        undefined,
+        { viewsBaselineTailFromMs: baselineTail, includeViewsTrend: true },
+      );
+    const a = await query(ordered),
+      b = await query(shuffled);
+    expect(b.overview).toEqual(a.overview);
+    expect(b.trend).toEqual(a.trend);
+    expect(b.viewsBaseline?.persistedTail).toEqual(
+      a.viewsBaseline?.persistedTail,
+    );
+    expect(b.viewsBaseline?.trend).toEqual(a.viewsBaseline?.trend);
+    expect(shuffled.all).toHaveBeenCalledTimes(3);
+    expect(String(shuffled.prepare.mock.calls[2][0])).not.toContain(
+      "ORDER BY started_at",
+    );
+  });
   it("declines unsupported tails without adding a read or changing ordinary aggregation", async () => {
     for (const tail of [
       baselineTail - 2 * 60_000 - 1,

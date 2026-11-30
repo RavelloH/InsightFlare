@@ -98,6 +98,12 @@ function TabbedDataTableCardDataControllerImpl<
   rowAdapter,
   renderLabel,
   loader,
+  liveRows,
+  liveDeltaRows,
+  mergeLiveDeltaRows,
+  liveSortKey,
+  liveDeltaSortKeys,
+  mergeLiveRows,
   limit = 100,
   queryEnabled = true,
   normalizeRows = defaultNormalizeRows,
@@ -272,10 +278,14 @@ function TabbedDataTableCardDataControllerImpl<
       ]),
     [activeTab, deferredSearchTerm, requestKey, tabsKey],
   );
-  const completedRows =
+  const activeLiveRows =
+    liveSortKey === undefined || liveSortKey === activeSort.key
+      ? liveRows?.[activeTab]
+      : undefined;
+  const snapshotRows =
     completedRowsByDatasetRef.current.get(datasetKey) ?? null;
-  const querySortKey = completedRows ? "local" : activeSort.key;
-  const querySortDirection = completedRows ? "local" : activeSort.direction;
+  const querySortKey = snapshotRows ? "local" : activeSort.key;
+  const querySortDirection = snapshotRows ? "local" : activeSort.direction;
   const dataQuery = useDataQuery({
     queryKey: [
       "dashboard",
@@ -315,7 +325,10 @@ function TabbedDataTableCardDataControllerImpl<
         : undefined;
     },
     enabled:
-      typeof window !== "undefined" && queryEnabled && completedRows === null,
+      typeof window !== "undefined" &&
+      queryEnabled &&
+      snapshotRows === null &&
+      (!activeLiveRows || Boolean(mergeLiveRows)),
   });
   const {
     fetchNextPage,
@@ -343,20 +356,71 @@ function TabbedDataTableCardDataControllerImpl<
     );
   }, [dataQuery.data, datasetKey, isPlaceholderData]);
 
+  const completedRows = useMemo(() => {
+    if (!activeLiveRows) return snapshotRows;
+    if (!mergeLiveRows) return activeLiveRows;
+    const ordinary =
+      snapshotRows ??
+      (!isPlaceholderData
+        ? (dataQuery.data?.pages.flatMap((page) => page.items) ?? [])
+        : []);
+    return mergeLiveRows(activeLiveRows, ordinary);
+  }, [
+    activeLiveRows,
+    snapshotRows,
+    mergeLiveRows,
+    dataQuery.data,
+    isPlaceholderData,
+  ]);
+  const activeDelta = useMemo(
+    () =>
+      !activeLiveRows &&
+      !deferredSearchTerm.trim() &&
+      (liveDeltaSortKeys
+        ? liveDeltaSortKeys.includes(activeSort.key)
+        : liveSortKey === undefined || liveSortKey === activeSort.key)
+        ? typeof liveDeltaRows === "function"
+          ? liveDeltaRows(activeTab)
+          : liveDeltaRows?.[activeTab]
+        : undefined,
+    [
+      activeLiveRows,
+      deferredSearchTerm,
+      liveSortKey,
+      liveDeltaSortKeys,
+      activeSort.key,
+      liveDeltaRows,
+      activeTab,
+    ],
+  );
   const rawActiveRows = useMemo(() => {
-    if (completedRows) {
-      return sortLocalTableRows(
-        completedRows,
-        activeSort,
-        activeColumns,
-        activeTab,
-        localSortText,
-      );
-    }
-    return (
+    const ordinary =
+      completedRows ??
       dataQuery.data?.pages.flatMap((page) => page.items) ??
-      (null as readonly TRow[] | null)
-    );
+      null;
+    if (!ordinary) return null;
+    // The cursor always belongs to the unmodified SQL result. A partial
+    // candidate overlay must not mark that result complete or hide Load more.
+    const delta = activeDelta && mergeLiveDeltaRows && !isPlaceholderData;
+    const rows = delta
+      ? mergeLiveDeltaRows(
+          ordinary,
+          activeDelta,
+          Boolean(
+            snapshotRows ||
+            dataQuery.data?.pages.at(-1)?.pagination.hasMore === false,
+          ),
+        )
+      : ordinary;
+    return completedRows || delta
+      ? sortLocalTableRows(
+          rows,
+          activeSort,
+          activeColumns,
+          activeTab,
+          localSortText,
+        )
+      : rows;
   }, [
     activeColumns,
     activeSort,
@@ -364,6 +428,10 @@ function TabbedDataTableCardDataControllerImpl<
     completedRows,
     dataQuery.data,
     localSortText,
+    activeDelta,
+    mergeLiveDeltaRows,
+    isPlaceholderData,
+    snapshotRows,
   ]);
   const rawRowsByTab = useMemo(
     () =>
@@ -432,7 +500,7 @@ function TabbedDataTableCardDataControllerImpl<
     pendingSort.tab === activeTab &&
     pendingSort.sort.key === activeSort.key &&
     pendingSort.sort.direction === activeSort.direction;
-  const activeError = dataQuery.isError ?? false;
+  const activeError = activeLiveRows ? false : (dataQuery.isError ?? false);
   const activeLoading = completedRows
     ? false
     : isPending ||
@@ -482,8 +550,8 @@ function TabbedDataTableCardDataControllerImpl<
   ]);
   const activeSearchColumns = getColumnsForTab(columns, activeSearchTab);
   const searchColSpan = 1 + activeSearchColumns.length;
-  const activeHasMore = Boolean(hasNextPage);
-  const activeLoadingMore = isFetchingNextPage;
+  const activeHasMore = !activeLiveRows && Boolean(hasNextPage);
+  const activeLoadingMore = !activeLiveRows && isFetchingNextPage;
   const loadMoreInFlightRef = useRef(false);
   useEffect(() => {
     if (!activeLoadingMore) loadMoreInFlightRef.current = false;
@@ -984,7 +1052,7 @@ function TabbedDataTableCardDataControllerImpl<
               </p>
             ) : null}
             {exportError ? (
-              <p className="text-xs text-destructive" role="alert">
+              <p className="text-xs text-danger-text" role="alert">
                 {exportError}
               </p>
             ) : null}

@@ -8,6 +8,7 @@ import {
 import { GeoCountryStatsPanel } from "@/components/dashboard/geo/geo-country-stats-panel";
 import { useDashboardDeferredReadTransport } from "@/components/dashboard/shell/dashboard-query-provider";
 import { useDashboardQuery } from "@/components/dashboard/site-pages/common/use-dashboard-query";
+import { usePostCutReport } from "@/components/dashboard/site-pages/common/use-post-cut-report";
 import type { GeoClientMapStageProps } from "@/components/dashboard/site-pages/geo/geo-client-map-stage";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { parentGeoLocationValue } from "@/lib/analytics/geo-location";
@@ -15,6 +16,7 @@ import {
   GEO_PAGE_POINT_LIMIT,
   geoPageStatsLimit,
   resolveGeoPageRequest,
+  shouldUseGeoLiveBaseline,
 } from "@/lib/dashboard/client/data/geo";
 import {
   fetchOverviewGeoDimensionTab,
@@ -36,6 +38,12 @@ import type { FilterDocument } from "@/lib/filter-contract";
 import { resolveCountryLabel } from "@/lib/i18n/code-labels";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+import {
+  createGeoPostCutProjector,
+  mergeGeoPostCutCountries,
+  mergeGeoPostCutPoints,
+} from "@/lib/realtime/geo-post-cut";
+import { isReportObservationEligible } from "@/lib/realtime/report-window";
 const GeoClientMapStage = dynamic<GeoClientMapStageProps>(
   () =>
     import("@/components/dashboard/site-pages/geo/geo-client-map-stage").then(
@@ -68,6 +76,7 @@ interface GeoClientPageProps {
   messages: AppMessages;
   siteId: string;
   deferredReads?: DeferredPrivateReads | null;
+  realtimeAuthorizationScope?: string;
 }
 // World Bank, World, GDP per capita (current US$), most recent value for 2024.
 
@@ -79,6 +88,7 @@ export function geoAnalyticsQueryOptions(input: {
   locationValue: string | null;
   transport?: PrivateReadTransport;
   enabled?: boolean;
+  realtime?: boolean;
 }) {
   const {
     siteId,
@@ -88,6 +98,7 @@ export function geoAnalyticsQueryOptions(input: {
     locationValue,
     transport,
     enabled: queryReady = true,
+    realtime = false,
   } = input;
   const {
     location: activeLocation,
@@ -109,14 +120,28 @@ export function geoAnalyticsQueryOptions(input: {
     locationKey,
     requestFiltersKey,
   ];
+  const liveBaseline = shouldUseGeoLiveBaseline(
+    siteId,
+    window,
+    filters,
+    comparisonQuery,
+    locationValue,
+    realtime,
+  );
   const points = queryOptions({
-    queryKey: ["dashboard", "geo-points", ...baseKey],
+    queryKey: [
+      "dashboard",
+      "geo-points",
+      ...baseKey,
+      ...(liveBaseline ? ["live-cut"] : []),
+    ],
     queryFn: async ({ signal }) => ({
       siteId,
       locationKey,
       value: await fetchOverviewGeoPoints(siteId, window, requestFilters, {
         limit: GEO_PAGE_POINT_LIMIT,
         applyGeoFilter: Boolean(activeLocation),
+        liveGeoCut: liveBaseline,
         signal,
         ...(transport ? { transport } : {}),
       }),
@@ -162,16 +187,17 @@ export function geoAnalyticsQueryOptions(input: {
       previous?.siteId === siteId && previous.locationKey === locationKey
         ? previous
         : undefined,
-    enabled: queryReady,
+    enabled: queryReady && !liveBaseline,
   });
 
-  return { points, stats };
+  return { points, stats, liveBaseline };
 }
 export function GeoClientPage({
   locale,
   messages,
   siteId,
   deferredReads,
+  realtimeAuthorizationScope,
 }: GeoClientPageProps) {
   const isMobile = useIsMobile();
   const { window, filters, queryReady } = useDashboardQuery();
@@ -194,9 +220,17 @@ export function GeoClientPage({
     locationValue,
     transport,
     enabled: queryReady,
+    realtime: Boolean(realtimeAuthorizationScope),
   });
   const pointsQuery = useQuery(options.points);
-  const statsQuery = useQuery(options.stats);
+  const fallbackStats =
+    options.liveBaseline &&
+    pointsQuery.isSuccess &&
+    !pointsQuery.data?.value.ok;
+  const statsQuery = useQuery({
+    ...options.stats,
+    enabled: options.stats.enabled || Boolean(queryReady && fallbackStats),
+  });
   // Locale metadata is public and potentially much slower (e.g. country
   // directories). It enriches analytics, but does not gate their rendering.
   const localeQuery = useQuery({
@@ -210,9 +244,71 @@ export function GeoClientPage({
       ),
     enabled: queryReady,
   });
-  const geoPointsData = pointsQuery.data?.value ?? EMPTY_GEO_POINTS;
-  const geoTabRows = statsQuery.data?.value ?? EMPTY_GEO_ROWS;
-  const loading = statsQuery.isPending || statsQuery.isFetching;
+  const historicalPointsData = pointsQuery.data?.value ?? EMPTY_GEO_POINTS;
+  const useCountryBaseline = options.liveBaseline && historicalPointsData.ok;
+  const historicalTabRows = useCountryBaseline
+    ? EMPTY_GEO_ROWS
+    : (statsQuery.data?.value ?? EMPTY_GEO_ROWS);
+  const liveCut = historicalPointsData.liveCutMs;
+  const liveWindow = useMemo(
+    () => ({ ...window, to: liveCut ?? window.to }),
+    [window, liveCut],
+  );
+  const createProjection = useCallback(
+    () => createGeoPostCutProjector(historicalPointsData.countryCounts),
+    [historicalPointsData.countryCounts],
+  );
+  const delta = usePostCutReport({
+    siteId,
+    window: liveWindow,
+    scope: JSON.stringify([
+      realtimeAuthorizationScope,
+      siteId,
+      filterQueryKey(filters),
+      locationKey,
+    ]),
+    enabled:
+      queryReady &&
+      !locationValue &&
+      !activeLocation &&
+      (import.meta.env.DEV ||
+        import.meta.env.VITE_REALTIME_OBSERVATION_MODE === "1") &&
+      isReportObservationEligible(
+        siteId,
+        window,
+        filters,
+        comparisonQuery,
+        realtimeAuthorizationScope,
+      ) &&
+      pointsQuery.isSuccess &&
+      historicalPointsData.ok &&
+      options.liveBaseline &&
+      liveCut !== undefined &&
+      !pointsQuery.isPlaceholderData &&
+      !pointsQuery.isFetching,
+    create: createProjection,
+  });
+  const geoPointsData = useMemo(() => {
+    if (!delta) return historicalPointsData;
+    return {
+      ...historicalPointsData,
+      data: mergeGeoPostCutPoints(
+        historicalPointsData.data,
+        delta.points,
+        GEO_PAGE_POINT_LIMIT,
+      ),
+      countryCounts: mergeGeoPostCutCountries(
+        historicalPointsData.countryCounts,
+        delta.countryViews,
+        delta.countryDistinct,
+      ),
+    };
+  }, [historicalPointsData, delta]);
+  const geoTabRows = historicalTabRows;
+  const loading =
+    options.liveBaseline && !fallbackStats
+      ? pointsQuery.isPending || pointsQuery.isFetching
+      : statsQuery.isPending || statsQuery.isFetching;
   const locationFocus = localeQuery.data?.focus ?? null;
   const geoInvestigation = localeQuery.data?.investigation ?? null;
   const geoDirectoryEntries = localeQuery.data?.directoryEntries ?? null;
@@ -229,15 +325,24 @@ export function GeoClientPage({
     [activeLocation, geoPointsData],
   );
 
+  const historicalPoints = useMemo(
+    () => resolveGeoPoints(historicalPointsData, activeLocation),
+    [historicalPointsData, activeLocation],
+  );
   const initialViewState = useMemo(
     () =>
       resolveFocusedViewState(
-        points,
+        historicalPoints,
         activeLocation,
         locationFocus,
         geoDirectoryEntries?.length ?? 0,
       ),
-    [activeLocation, geoDirectoryEntries?.length, locationFocus, points],
+    [
+      activeLocation,
+      geoDirectoryEntries?.length,
+      locationFocus,
+      historicalPoints,
+    ],
   );
 
   const statsEntries = useMemo<GeoStatsEntry[]>(() => {
@@ -492,7 +597,14 @@ export function GeoClientPage({
 
   if (isMobile) {
     return (
-      <div className="space-y-6 pb-6">
+      <div
+        className="space-y-6 pb-6"
+        data-geo-live={Boolean(delta)}
+        data-geo-cut={liveCut}
+        data-geo-live-views={
+          delta?.countryViews.reduce((n, row) => n + row[1], 0) ?? 0
+        }
+      >
         <div className="relative h-[min(68svh,calc(100svh-10.5rem))] min-h-[19rem] overflow-hidden">
           {mapViewport}
         </div>
@@ -507,6 +619,11 @@ export function GeoClientPage({
   return (
     <div
       className="relative h-full min-h-0 flex-1 overflow-hidden"
+      data-geo-live={Boolean(delta)}
+      data-geo-cut={liveCut}
+      data-geo-live-views={
+        delta?.countryViews.reduce((n, row) => n + row[1], 0) ?? 0
+      }
       style={MAP_VIEWPORT_RENDER_ISOLATION_STYLE}
     >
       {mapViewport}

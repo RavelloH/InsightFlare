@@ -1454,6 +1454,13 @@ describe("IngestDurableObject", () => {
 
   it("closes previous pageviews, handles leave events, and attaches performance metrics", async () => {
     const ctx = createTestDo();
+    const durationSocket = new FakeWebSocket();
+    ctx.state.acceptWebSocket(durationSocket as unknown as WebSocket);
+    const { rememberWebSocketLease } = await import("../websocket-support");
+    rememberWebSocketLease(
+      durationSocket as unknown as WebSocket,
+      NOW + 60_000,
+    );
 
     await postIngest(
       ctx.object,
@@ -1542,6 +1549,17 @@ describe("IngestDurableObject", () => {
       },
     ]);
 
+    const finalized = () =>
+      durationSocket.sent
+        .map((payload) => JSON.parse(payload))
+        .filter((message) => message.type === "duration-finalized-v1");
+    expect(finalized()).toEqual([
+      {
+        type: "duration-finalized-v1",
+        data: ["visit-1", NOW - 20_000, 10_000],
+      },
+      { type: "duration-finalized-v1", data: ["visit-2", NOW - 10_000, 5_000] },
+    ]);
     const beforeDuplicateLeave = localRows<{ buffer_revision: number }>(
       ctx.sql,
       "SELECT buffer_revision FROM buffered_visits WHERE visit_id = ?",
@@ -1564,6 +1582,7 @@ describe("IngestDurableObject", () => {
         },
       }),
     );
+    expect(finalized()).toHaveLength(2);
     expect(
       localRows<{ buffer_revision: number }>(
         ctx.sql,
@@ -1945,6 +1964,13 @@ describe("IngestDurableObject", () => {
 
   it("finalizes stale hidden visits at hidden_at during flush", async () => {
     const ctx = createTestDo();
+    const durationSocket = new FakeWebSocket();
+    ctx.state.acceptWebSocket(durationSocket as unknown as WebSocket);
+    const { rememberWebSocketLease } = await import("../websocket-support");
+    rememberWebSocketLease(
+      durationSocket as unknown as WebSocket,
+      NOW + 60_000,
+    );
     const startedAt = NOW - 40 * 60 * 1000;
     const hiddenAt = NOW - RECENT_EVENT_RETENTION_MS - 60_000;
 
@@ -1976,6 +2002,16 @@ describe("IngestDurableObject", () => {
       new Request("https://ingest.internal/flush", { method: "POST" }),
     );
 
+    expect(
+      durationSocket.sent
+        .map((payload) => JSON.parse(payload))
+        .filter((message) => message.type === "duration-finalized-v1"),
+    ).toEqual([
+      {
+        type: "duration-finalized-v1",
+        data: ["hidden-timeout-visit", startedAt, hiddenAt - startedAt],
+      },
+    ]);
     expect(flush.status).toBe(200);
     expect(
       ctx.d1.all<{
@@ -3244,9 +3280,20 @@ describe("IngestDurableObject", () => {
       }),
     );
 
-    const eventMessages = healthyServer.sent
+    const messages = healthyServer.sent
       .slice(1)
       .map((payload) => JSON.parse(payload));
+    expect(
+      messages.filter((message) => message.type === "duration-finalized-v1"),
+    ).toEqual([
+      {
+        type: "duration-finalized-v1",
+        data: ["socket-visit", NOW - 2000, 2000],
+      },
+    ]);
+    const eventMessages = messages.filter(
+      (message) => message.type === "event",
+    );
     expect(eventMessages.map((message) => message.data.eventType)).toEqual([
       "visit",
       "Socket Event",
@@ -3295,7 +3342,7 @@ describe("IngestDurableObject", () => {
       }),
     );
     expect(healthyServer.closed).toBe(true);
-    expect(healthyServer.sent).toHaveLength(7);
+    expect(healthyServer.sent).toHaveLength(8);
     ctx.object.webSocketClose(
       healthyServer as unknown as WebSocket,
       1000,
@@ -3308,7 +3355,7 @@ describe("IngestDurableObject", () => {
         visitId: "after-close",
       }),
     );
-    expect(healthyServer.sent).toHaveLength(7);
+    expect(healthyServer.sent).toHaveLength(8);
 
     const snapshot = await ctx.object.fetch(
       new Request("https://ingest.internal/snapshot?from=NaN&to=NaN&limit=NaN"),

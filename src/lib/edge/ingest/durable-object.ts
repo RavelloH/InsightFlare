@@ -63,6 +63,7 @@ import {
 import { jsonResponse, type RealtimeSnapshotRecord } from "./normalize";
 import { pageviewTrafficSnapshot } from "./pageview-snapshot";
 import {
+  pushDurationFinalizationToSockets,
   pushInitialRealtimeSnapshot,
   pushRealtimeRecordToSockets,
   readActiveRealtimeVisits,
@@ -808,6 +809,11 @@ export class IngestDurableObject extends DurableObject {
           },
           logger,
         );
+        this.pushDurationFinalization(
+          record.previousVisitId,
+          record.previousVisitStartedAt,
+          durationMs,
+        );
         logger.info("do.ingest.previous_visit_closed");
       }
     }
@@ -1272,6 +1278,11 @@ export class IngestDurableObject extends DurableObject {
       logger,
     );
 
+    this.pushDurationFinalization(
+      visit.visitId,
+      visit.startedAt,
+      closedDurationMs,
+    );
     if (!hasOpenVisitsForVisitor(this.sql, visit.siteId, visit.visitorId)) {
       await this.pushRealtimeRecord({
         id: `leave:${visit.visitId}`,
@@ -1849,6 +1860,19 @@ export class IngestDurableObject extends DurableObject {
     );
   }
 
+  private pushDurationFinalization(
+    visitId: string,
+    startedAt: number,
+    durationMs: number | null,
+  ): void {
+    // A timeout contributes zero. It needs no analytics broadcast.
+    if (durationMs === null || durationMs === 0) return;
+    pushDurationFinalizationToSockets(
+      getDurableObjectWebSockets(this.doState),
+      [visitId, startedAt, durationMs],
+    );
+  }
+
   private async pushRealtimeRecord(
     record: RealtimeSnapshotRecord,
   ): Promise<void> {
@@ -2010,6 +2034,7 @@ export class IngestDurableObject extends DurableObject {
       hasOpenVisitsForVisitor: (siteId: string, visitorId: string) =>
         hasOpenVisitsForVisitor(this.sql, siteId, visitorId),
       pushRealtimeRecord: this.pushRealtimeRecord.bind(this),
+      pushDurationFinalization: this.pushDurationFinalization.bind(this),
       writeTrafficVisitFinalizedFact: (
         input: Parameters<typeof writeTrafficVisitFinalizedFact>[1],
       ) => writeTrafficVisitFinalizedFact(this.doEnv, input, logger),

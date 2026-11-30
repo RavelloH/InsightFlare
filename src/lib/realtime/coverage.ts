@@ -8,7 +8,11 @@ import type {
   RealtimeViewsTrendBucket,
 } from "@/lib/realtime/types";
 import {
+  openPackedRealtimeDistinct,
+  openRealtimeBloomDistinct,
+  REALTIME_ACTIVE_TREND_MAX_BYTES,
   REALTIME_BASELINE_TAIL_MAX_MS,
+  REALTIME_BOUNCE_TREND_MAX_BYTES,
   REALTIME_DISTINCT_MAX_ID_BYTES,
   REALTIME_DISTINCT_MAX_IDS,
   REALTIME_IDENTITY_TREND_MAX_REFERENCES,
@@ -16,6 +20,17 @@ import {
   REALTIME_LOW_CARDINALITY_MAX_BYTES,
   REALTIME_LOW_CARDINALITY_MAX_KEYS,
 } from "@/lib/realtime/types";
+
+import {
+  createFixedDimensionDeltas,
+  type FixedDimensionDeltas,
+} from "./dimension-deltas";
+import {
+  createDurationProjection,
+  decodeDurationFinalization,
+  type DurationFinalization,
+  MAX_DURATION_TRACKED_VISITS,
+} from "./duration-projection";
 
 type ObservedPageview = Pick<
   RealtimeEvent,
@@ -30,6 +45,29 @@ type ObservedPageview = Pick<
       | "referrerHost"
       | "country"
       | "deviceType"
+      | "queryString"
+      | "title"
+      | "hostname"
+      | "referrerUrl"
+      | "utmSource"
+      | "utmMedium"
+      | "utmCampaign"
+      | "browser"
+      | "os"
+      | "osVersion"
+      | "language"
+      | "screenWidth"
+      | "screenHeight"
+      | "region"
+      | "regionCode"
+      | "city"
+      | "continent"
+      | "timezone"
+      | "organization"
+      | "latitude"
+      | "longitude"
+      | "status"
+      | "durationMs"
     >
   >;
 
@@ -115,6 +153,7 @@ export interface ObservedViewsScope {
   tailFromMs: number;
   endExclusiveMs: number;
   observeDimensions?: boolean;
+  observeDuration?: boolean;
 }
 
 export type ObservedViewsResult =
@@ -123,12 +162,14 @@ export type ObservedViewsResult =
       phase: "observed";
       views: number;
       additionalViews: number;
+      totalDurationMs?: number;
       distinct?: {
         visitors: number;
         sessions: number;
         bounces?: number;
         bounceRate?: number | null;
         viewsPerSession: number | null;
+        approximate?: true;
       };
       endExclusiveMs: number;
     }
@@ -233,10 +274,259 @@ function createObservedTrend(baseline: RealtimeViewsBaseline) {
     sessions: number[];
     references: number;
   } | null = null;
+  let activeIdentity: {
+    visitors: number[];
+    sessions: number[];
+    cold: Map<
+      number,
+      NonNullable<ReturnType<typeof openRealtimeBloomDistinct>>
+    >;
+    hot: Map<number, Set<string>>;
+    firstBucket: Map<string, number>;
+    references: number;
+  } | null = null;
+  const installActiveIdentity = (
+    source: RealtimeViewsBaseline,
+    expectedSessions: number,
+  ) => {
+    const candidate = source.activeIdentityTrend;
+    if (
+      identity ||
+      !candidate ||
+      !Array.isArray(candidate.counts) ||
+      candidate.counts.length !== rows.length ||
+      !Array.isArray(candidate.active) ||
+      candidate.active.length > rows.length
+    )
+      return;
+    const visitors: number[] = [],
+      sessions: number[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      const row = candidate.counts[i];
+      if (
+        !Array.isArray(row) ||
+        row.length !== 2 ||
+        !row.every((n) => Number.isSafeInteger(n) && n >= 0 && n <= rows[i][2])
+      )
+        return;
+      visitors.push(row[0]);
+      sessions.push(row[1]);
+    }
+    if (sessions.reduce((sum, count) => sum + count, 0) !== expectedSessions)
+      return;
+    const cold = new Map<
+      number,
+      NonNullable<ReturnType<typeof openRealtimeBloomDistinct>>
+    >();
+    let encodedBytes = 0;
+    for (const entry of candidate.active) {
+      if (!Array.isArray(entry) || entry.length !== 2) return;
+      const [i, membership] = entry;
+      if (
+        !Number.isSafeInteger(i) ||
+        i < 0 ||
+        i >= rows.length ||
+        rows[i][1] <= source.tailFromMs ||
+        cold.has(i) ||
+        !membership ||
+        (membership.totals
+          ? membership.totals.visitors !== visitors[i] ||
+            membership.totals.sessions !== 0 ||
+            membership.totals.bounces !== 0 ||
+            membership.totals.visitorFromMs <
+              Math.max(rows[i][0], source.tailFromMs) ||
+            membership.totals.visitorFromMs >= rows[i][1]
+          : membership.visitors?.count !== visitors[i]) ||
+        membership.singletonSessions?.count !== 0 ||
+        membership.multiPageSessions?.count !== 0 ||
+        typeof membership.visitors?.bits !== "string"
+      )
+        return;
+      encodedBytes += membership.visitors.bits.length + 256;
+      if (encodedBytes > REALTIME_ACTIVE_TREND_MAX_BYTES) return;
+      const filter = openRealtimeBloomDistinct(membership, rows[i][2]);
+      if (!filter) return;
+      cold.set(i, filter);
+    }
+    for (let i = 0; i < rows.length; i++)
+      if (rows[i][1] > source.tailFromMs && !cold.has(i)) return;
+    while (visitors.length < bounds.length) {
+      visitors.push(0);
+      sessions.push(0);
+    }
+    activeIdentity = {
+      visitors,
+      sessions,
+      cold,
+      hot: new Map(),
+      firstBucket: new Map(),
+      references: 0,
+    };
+    identityChanged = true;
+  };
+  let durationCounts: number[] | null = null;
+  let bounceCounts: number[] | null = null;
+  let coldSingletonBuckets: Map<
+    number,
+    NonNullable<ReturnType<typeof openRealtimeBloomDistinct>>
+  > | null = null;
+  const installDuration = (source: RealtimeViewsBaseline) => {
+    const durations = source.durationBaseline?.bucketDurations;
+    if (
+      !durations ||
+      durations.length !== rows.length ||
+      !durations.every((n) => Number.isSafeInteger(n) && n >= 0) ||
+      durations.reduce((sum, n) => sum + n, 0) !==
+        source.durationBaseline?.totalDurationMs
+    )
+      return;
+    durationCounts = [...durations];
+    while (durationCounts.length < bounds.length) durationCounts.push(0);
+    identityChanged = true;
+  };
+  const dropDuration = () => {
+    durationCounts = null;
+    identityChanged = true;
+  };
+  const addDuration = (at: number, delta: number) => {
+    if (!durationCounts || !delta) return;
+    const i = find(at);
+    if (
+      i < 0 ||
+      !Number.isSafeInteger(durationCounts[i] + delta) ||
+      durationCounts[i] + delta < 0
+    ) {
+      dropDuration();
+      return;
+    }
+    durationCounts[i] += delta;
+    identityChanged = true;
+  };
+  const dropBounce = () => {
+    bounceCounts = null;
+    coldSingletonBuckets = null;
+    identityChanged = true;
+  };
+  const installBounce = (
+    source: RealtimeViewsBaseline,
+    expectedBounces: number | null,
+  ) => {
+    const candidate = source.bounceTrend,
+      state = identity ?? activeIdentity;
+    if (
+      !state ||
+      expectedBounces === null ||
+      !candidate ||
+      !Array.isArray(candidate.counts) ||
+      candidate.counts.length !== rows.length
+    )
+      return;
+    if (
+      !candidate.counts.every(
+        (count, i) =>
+          Number.isSafeInteger(count) &&
+          count >= 0 &&
+          count <= state.sessions[i],
+      ) ||
+      candidate.counts.reduce((sum, count) => sum + count, 0) !==
+        expectedBounces
+    )
+      return;
+    if (identity) {
+      const indices = source.distinct?.singlePageSessionIndices;
+      if (!indices || !source.identityTrend) return;
+      const actual = new Array(rows.length).fill(0);
+      for (const index of indices)
+        actual[source.identityTrend.firstBucketBySession[index]]++;
+      if (!actual.every((count, i) => count === candidate.counts[i])) return;
+    } else {
+      const filters = candidate.recentSingletons;
+      if (!Array.isArray(filters) || filters.length > rows.length) return;
+      const cold = new Map<
+        number,
+        NonNullable<ReturnType<typeof openRealtimeBloomDistinct>>
+      >();
+      let bytes = 0;
+      for (const entry of filters) {
+        if (!Array.isArray(entry) || entry.length !== 2) return;
+        const [i, membership] = entry;
+        if (
+          !Number.isSafeInteger(i) ||
+          i < 0 ||
+          i >= rows.length ||
+          cold.has(i) ||
+          !membership ||
+          membership.totals ||
+          membership.singletonSessions?.count !== 0 ||
+          membership.multiPageSessions?.count !== 0 ||
+          !membership.visitors ||
+          membership.visitors.count <= 0 ||
+          membership.visitors.count > candidate.counts[i] ||
+          typeof membership.visitors.bits !== "string"
+        )
+          return;
+        bytes += membership.visitors.bits.length + 256;
+        if (bytes > REALTIME_BOUNCE_TREND_MAX_BYTES) return;
+        const filter = openRealtimeBloomDistinct(membership, rows[i][2]);
+        if (!filter) return;
+        cold.set(i, filter);
+      }
+      coldSingletonBuckets = cold;
+    }
+    bounceCounts = [...candidate.counts];
+    while (bounceCounts.length < bounds.length) bounceCounts.push(0);
+    identityChanged = true;
+  };
+  const applyBounce = (
+    at: number,
+    sessionId: string,
+    newSession: boolean,
+    delta: number | null,
+  ) => {
+    if (!bounceCounts) return;
+    if (delta === null || Math.abs(delta) > 1) {
+      dropBounce();
+      return;
+    }
+    if (delta === 0) return;
+    const state = identity ?? activeIdentity;
+    let index = state?.firstBucket.get(sessionId);
+    if (delta === 1) {
+      if (!newSession || !sessionId || index !== undefined) {
+        dropBounce();
+        return;
+      }
+      index = find(at);
+    } else if (index === undefined && coldSingletonBuckets) {
+      // Only a proven global singleton-to-multi transition reaches here.
+      // If the bucket cannot be identified uniquely, abandon this projection.
+      for (const [bucket, filter] of coldSingletonBuckets) {
+        if (!filter.hasVisitor(sessionId)) continue;
+        if (index !== undefined) {
+          dropBounce();
+          return;
+        }
+        index = bucket;
+      }
+    }
+    if (
+      index === undefined ||
+      index < 0 ||
+      index >= bounceCounts.length ||
+      bounceCounts[index] + delta < 0
+    ) {
+      dropBounce();
+      return;
+    }
+    bounceCounts[index] += delta;
+    identityChanged = true;
+  };
   let identityPublished: readonly RealtimeIdentityTrendBucket[] | undefined;
   let identityChanged = true;
   const dropIdentity = () => {
     identity = null;
+    activeIdentity = null;
+    dropBounce();
     identityPublished = undefined;
   };
   const installIdentity = (source: RealtimeViewsBaseline) => {
@@ -316,9 +606,22 @@ function createObservedTrend(baseline: RealtimeViewsBaseline) {
           if (!Number.isSafeInteger(next) || next <= limit) return false;
           bounds.push([limit, next]);
           counts.push(0);
+          if (durationCounts) {
+            durationCounts.push(0);
+            identityChanged = true;
+          }
+          if (bounceCounts) {
+            bounceCounts.push(0);
+            identityChanged = true;
+          }
           if (identity) {
             identity.visitors.push(new Set());
             identity.sessions.push(0);
+            identityChanged = true;
+          }
+          if (activeIdentity) {
+            activeIdentity.visitors.push(0);
+            activeIdentity.sessions.push(0);
             identityChanged = true;
           }
           limit = next;
@@ -338,8 +641,64 @@ function createObservedTrend(baseline: RealtimeViewsBaseline) {
       return true;
     },
     installIdentity,
+    installActiveIdentity,
+    installBounce,
+    installDuration,
+    dropDuration,
+    addDuration,
     dropIdentity,
-    addIdentity(at: number, pair: readonly [string, string]) {
+    addIdentity(
+      at: number,
+      pair: readonly [string, string],
+      newSession = false,
+      bounceDelta: number | null = null,
+    ) {
+      applyBounce(at, pair[1], newSession, bounceDelta);
+      if (activeIdentity) {
+        const current = activeIdentity,
+          index = find(at);
+        if (index < 0 || (index < rows.length && !current.cold.has(index))) {
+          dropIdentity();
+          return;
+        }
+        const [visitorId, sessionId] = pair;
+        if (visitorId && !current.cold.get(index)?.hasVisitor(visitorId)) {
+          let hot = current.hot.get(index);
+          if (!hot) {
+            hot = new Set();
+            current.hot.set(index, hot);
+          }
+          if (!hot.has(visitorId)) {
+            if (current.references >= REALTIME_IDENTITY_TREND_MAX_REFERENCES) {
+              dropIdentity();
+              return;
+            }
+            hot.add(visitorId);
+            current.references++;
+            current.visitors[index]++;
+            identityChanged = true;
+          }
+        }
+        if (sessionId) {
+          const prior = current.firstBucket.get(sessionId);
+          if (prior !== undefined && index < prior) {
+            current.firstBucket.set(sessionId, index);
+            current.sessions[prior]--;
+            current.sessions[index]++;
+            identityChanged = true;
+          } else if (prior === undefined && newSession) {
+            if (current.references >= REALTIME_IDENTITY_TREND_MAX_REFERENCES) {
+              dropIdentity();
+              return;
+            }
+            current.firstBucket.set(sessionId, index);
+            current.references++;
+            current.sessions[index]++;
+            identityChanged = true;
+          }
+        }
+        return;
+      }
       if (!identity) return;
       const index = find(at);
       if (index < 0) {
@@ -376,17 +735,42 @@ function createObservedTrend(baseline: RealtimeViewsBaseline) {
       }
     },
     readIdentities() {
-      if (!identity) return null;
+      if (!identity && !activeIdentity) return null;
       if (!identityPublished || identityChanged) {
         const current = identity,
+          active = activeIdentity,
           previous = identityPublished;
+        if (
+          bounceCounts &&
+          bounceCounts.some(
+            (count, i) => count > (current ?? active)!.sessions[i],
+          )
+        )
+          dropBounce();
         identityPublished = bounds.map(([start, end], i) => {
-          const visitors = current.visitors[i].size,
-            sessions = current.sessions[i],
+          const visitors = current
+              ? current.visitors[i].size
+              : active!.visitors[i],
+            sessions = current ? current.sessions[i] : active!.sessions[i],
             old = previous?.[i];
-          return old && old[2] === visitors && old[3] === sessions
+          return old &&
+            old[2] === visitors &&
+            old[3] === sessions &&
+            old[4] === bounceCounts?.[i] &&
+            old[5] === durationCounts?.[i]
             ? old
-            : ([start, end, visitors, sessions] as const);
+            : durationCounts
+              ? ([
+                  start,
+                  end,
+                  visitors,
+                  sessions,
+                  bounceCounts?.[i],
+                  durationCounts[i],
+                ] as const)
+              : bounceCounts
+                ? ([start, end, visitors, sessions, bounceCounts[i]] as const)
+                : ([start, end, visitors, sessions] as const);
         });
         identityChanged = false;
       }
@@ -469,6 +853,9 @@ export type ObservedDimensionRow = readonly [value: string, views: number];
 export type ObservedDimensionDistribution = Readonly<
   Record<ObservedDimensionField, readonly ObservedDimensionRow[]> & {
     totals?: RealtimeLowCardinalityBaseline;
+    /** Complete, bounded rows for product tables; never a truncated Top-N. */
+    completeTotals?: RealtimeLowCardinalityBaseline;
+    afterCut?: FixedDimensionDeltas;
   }
 >;
 const MAX_DIMENSION_FACTS = 5000;
@@ -613,7 +1000,7 @@ function createObservedDimensions() {
           const result = new Map(map);
           for (const [value, count] of counts[i + 2])
             result.set(value, (result.get(value) ?? 0) + count);
-          return top(result);
+          return Array.from(result.entries());
         });
         cached = {
           pathname: top(counts[0]),
@@ -621,7 +1008,23 @@ function createObservedDimensions() {
           country: top(counts[2]),
           deviceType: top(counts[3]),
           ...(merged
-            ? { totals: { country: merged[0], deviceType: merged[1] } }
+            ? {
+                completeTotals: { country: merged[0], deviceType: merged[1] },
+                totals: {
+                  country: [...merged[0]]
+                    .sort(
+                      (a, b) =>
+                        b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0),
+                    )
+                    .slice(0, 8),
+                  deviceType: [...merged[1]]
+                    .sort(
+                      (a, b) =>
+                        b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0),
+                    )
+                    .slice(0, 8),
+                },
+              }
             : {}),
         };
       }
@@ -728,7 +1131,33 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
   const dimensions = fixed.observeDimensions
     ? createObservedDimensions()
     : null;
-  // Retain only optional observed identity metadata under a separate budget.
+  const afterCut = fixed.observeDimensions
+    ? createFixedDimensionDeltas(fixed.endExclusiveMs)
+    : null;
+  let lastDimensions: ObservedDimensionDistribution | null = null;
+  let lastAfterCut: FixedDimensionDeltas | undefined;
+  let dimensionPublication: ObservedDimensionDistribution | null = null;
+  const readDimensions = () => {
+    if (result.phase !== "observed") return null;
+    const base = dimensions?.read() ?? null;
+    const delta = afterCut?.read();
+    if (base === lastDimensions && delta === lastAfterCut)
+      return dimensionPublication;
+    lastDimensions = base;
+    lastAfterCut = delta;
+    dimensionPublication = delta
+      ? {
+          ...(base ?? {
+            pathname: [],
+            referrerHost: [],
+            country: [],
+            deviceType: [],
+          }),
+          afterCut: delta,
+        }
+      : base;
+    return dimensionPublication;
+  }; // Retain only optional observed identity metadata under a separate budget.
   // Keep bounded metadata to detect conflicting identity claims on duplicate visits.
   let pendingDistinct: ReturnType<
     typeof createDistinctIdentityDictionary
@@ -737,9 +1166,16 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     visitors: Set<string>;
     sessions: Map<string, boolean>;
     bounces: number | null;
+    cold?: NonNullable<ReturnType<typeof openPackedRealtimeDistinct>>;
+    bloom?: NonNullable<ReturnType<typeof openRealtimeBloomDistinct>>;
+    transitioned?: Set<string>;
   } | null = null;
+  let legacyNovelVisitors: Set<string> | undefined;
+  const postCutNovelSessions = afterCut ? new Set<string>() : undefined;
   const disableDistinct = () => {
     pendingDistinct = null;
+    legacyNovelVisitors = undefined;
+    postCutNovelSessions?.clear();
     distinct = null;
     trend?.dropIdentity();
   };
@@ -748,6 +1184,34 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     id: string,
     single = false,
   ) => {
+    if (distinct?.cold && id) {
+      if (kind === "visitors" && distinct.cold.hasVisitor(id)) return;
+      if (kind === "sessions") {
+        const single = distinct.cold.observeSession(id);
+        if (single !== null) {
+          if (single && distinct.bounces !== null) distinct.bounces--;
+          return;
+        }
+      }
+    }
+    if (distinct?.bloom && id) {
+      if (kind === "visitors" && distinct.bloom.hasVisitor(id)) return;
+      if (kind === "sessions") {
+        const classification = distinct.bloom.classifySession(id);
+        if (classification !== null) {
+          const transitioned = distinct.transitioned!;
+          if (
+            classification === "single" &&
+            !transitioned.has(id) &&
+            transitioned.size < distinct.bloom.transitionLimit
+          ) {
+            transitioned.add(id);
+            if (distinct.bounces !== null) distinct.bounces--;
+          }
+          return;
+        }
+      }
+    }
     const set = distinct?.[kind];
     if (!distinct || !set || !id) return;
     if (set.has(id)) {
@@ -780,15 +1244,212 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
       disableDistinct();
       return;
     }
+    const priorVisitors = distinct.visitors.size;
     addDistinctId("visitors", pair[0]);
+    if (distinct && distinct.visitors.size !== priorVisitors)
+      legacyNovelVisitors?.add(pair[0]);
+    const priorSessions = distinct?.sessions.size;
+    const priorBounces = distinct?.bounces;
     if (distinct) addDistinctId("sessions", pair[1], true);
-    if (distinct) trend?.addIdentity(at, pair);
+    if (distinct && pair[1] && postCutNovelSessions) {
+      if (
+        at >= fixed.endExclusiveMs &&
+        distinct.sessions.size !== priorSessions
+      )
+        postCutNovelSessions.add(pair[1]);
+      else if (
+        at < fixed.endExclusiveMs &&
+        postCutNovelSessions.delete(pair[1]) &&
+        result.phase === "observed"
+      )
+        afterCut?.invalidateSessionPaths();
+    }
+    if (distinct)
+      trend?.addIdentity(
+        at,
+        pair,
+        distinct.sessions.size !== priorSessions,
+        priorBounces == null || distinct.bounces === null
+          ? null
+          : distinct.bounces - priorBounces,
+      );
+  };
+  const activateAfterCut = (id: string, at: number) => {
+    if (!afterCut || at < fixed.endExclusiveMs) return;
+    const pair = pendingDistinct?.read(id);
+    const visitor = pair?.[0];
+    const novel =
+      distinct && visitor
+        ? distinct.cold || distinct.bloom
+          ? distinct.visitors.has(visitor)
+          : legacyNovelVisitors?.has(visitor)
+        : undefined;
+    afterCut.activate(
+      id,
+      at,
+      novel,
+      distinct && pair?.[1] ? postCutNovelSessions?.has(pair[1]) : undefined,
+    );
+  };
+  // V1 finalizations are immutable. Buffer before the SQL capture and
+  // until their pageview is activated, without retaining another event log.
+  let duration: ReturnType<typeof createDurationProjection> | null = null;
+  let pendingDuration: Map<string, DurationFinalization> | null =
+    fixed.observeDuration ? new Map() : null;
+  const disableDuration = () => {
+    duration = null;
+    pendingDuration = null;
+    trend?.dropDuration();
+  };
+  const applyDuration = (fact: DurationFinalization) => {
+    if (!duration || !pendingDuration) return;
+    const [id, at, value] = fact;
+    if (!duration.hasVisit(id)) return;
+    const before = duration.read();
+    if (
+      before === null ||
+      !duration.revise({
+        visitId: id,
+        startedAt: at,
+        revision: 1,
+        previousDurationMs: null,
+        durationMs: value,
+      })
+    ) {
+      disableDuration();
+      return;
+    }
+    const after = duration.read();
+    if (after === null) {
+      disableDuration();
+      return;
+    }
+    pendingDuration.delete(id);
+    trend?.addDuration(at, after - before);
+  };
+  const captureDuration = (input: unknown) => {
+    if (!pendingDuration) return;
+    const fact = decodeDurationFinalization(input);
+    if (!fact) {
+      disableDuration();
+      return;
+    }
+    const [id, at, value] = fact;
+    if (at < fixed.fromMs) return;
+    if (
+      at < fixed.tailFromMs &&
+      result.phase === "observed" &&
+      !duration?.hasVisit(id)
+    ) {
+      disableDuration();
+      return;
+    }
+    const old = pendingDuration.get(id);
+    if (old && (old[1] !== at || old[2] !== value)) {
+      disableDuration();
+      return;
+    }
+    if (!old && pendingDuration.size >= MAX_DURATION_TRACKED_VISITS) {
+      disableDuration();
+      return;
+    }
+    pendingDuration.set(id, fact);
+    applyDuration(fact);
+  };
+  const activateDuration = (id: string, at: number) => {
+    if (!duration) return;
+    if (
+      !duration.hasVisit(id) &&
+      !duration.addVisit({
+        visitId: id,
+        startedAt: at,
+        revision: 0,
+        durationMs: null,
+      })
+    ) {
+      disableDuration();
+      return;
+    }
+    const fact = pendingDuration?.get(id);
+    if (fact) applyDuration(fact);
+  };
+  const installDuration = (baseline: RealtimeViewsBaseline) => {
+    if (!pendingDuration) return;
+    const seed = baseline.durationBaseline;
+    if (
+      !seed ||
+      !Array.isArray(seed.mutable) ||
+      seed.mutable.length > MAX_DURATION_TRACKED_VISITS
+    ) {
+      disableDuration();
+      return;
+    }
+    const mutable = [];
+    let estimated = 0;
+    for (const row of seed.mutable) {
+      if (
+        !Array.isArray(row) ||
+        row.length !== 4 ||
+        (row[2] !== 0 && row[2] !== 1) ||
+        (row[2] === 0 && row[3] !== null) ||
+        typeof row[0] !== "string"
+      ) {
+        disableDuration();
+        return;
+      }
+      estimated += row[0].length * 2 + 96;
+      if (estimated > 512 * 1024 || row[1] >= baseline.endExclusiveMs) {
+        disableDuration();
+        return;
+      }
+      mutable.push({
+        visitId: row[0],
+        startedAt: row[1],
+        revision: row[2],
+        durationMs: row[3],
+      });
+    }
+    duration = createDurationProjection({
+      fromMs: baseline.fromMs,
+      endExclusiveMs,
+      totalDurationMs: seed.totalDurationMs,
+      mutable,
+    });
+    if (duration.read() === null) {
+      disableDuration();
+      return;
+    }
+    const persistedIds = new Set(baseline.persistedTail.map(([id]) => id));
+    for (const id of persistedIds)
+      if (!duration.hasVisit(id)) {
+        disableDuration();
+        return;
+      }
+    trend?.installDuration(baseline);
+    for (const [id, at] of identities) {
+      if (!duration) break;
+      if (at < endExclusiveMs && !persistedIds.has(id))
+        activateDuration(id, at);
+    }
+    if (pendingDuration)
+      for (const fact of pendingDuration.values()) {
+        if (!duration) break;
+        if (fact[1] < baseline.tailFromMs && !duration.hasVisit(fact[0])) {
+          disableDuration();
+          break;
+        }
+        applyDuration(fact);
+      }
   };
   const countActive = (at: number, id: string) => {
     count++;
     if (trend && !trend.add(at)) trend = null;
+    if (result.phase === "observed") activateDuration(id, at);
     if (distinct) countDistinct(id, at);
-    if (result.phase === "observed") dimensions?.activate(id);
+    if (result.phase === "observed") {
+      activateAfterCut(id, at);
+      dimensions?.activate(id);
+    }
   };
 
   const invalidate = (
@@ -799,6 +1460,8 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     future.clear();
     trend = null;
     dimensions?.dispose();
+    afterCut?.dispose();
+    disableDuration();
     disableDistinct();
     idBytes = count = historicalViews = persistedCount = 0;
     result = { phase: "invalid", reason };
@@ -835,24 +1498,27 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     if (at < endExclusiveMs) countActive(at, id);
     else future.add(at, id);
   };
-  const distinctCounts = (views: number) =>
-    distinct
-      ? {
-          visitors: distinct.visitors.size,
-          sessions: distinct.sessions.size,
-          viewsPerSession: distinct.sessions.size
-            ? views / distinct.sessions.size
-            : null,
-          ...(distinct.bounces !== null
-            ? {
-                bounces: distinct.bounces,
-                bounceRate: distinct.sessions.size
-                  ? distinct.bounces / distinct.sessions.size
-                  : null,
-              }
-            : {}),
-        }
-      : undefined;
+  const distinctCounts = (views: number) => {
+    if (!distinct) return undefined;
+    const visitors =
+      distinct.visitors.size +
+      (distinct.cold?.visitorCount ?? distinct.bloom?.visitorCount ?? 0);
+    const sessions =
+      distinct.sessions.size +
+      (distinct.cold?.sessionCount ?? distinct.bloom?.sessionCount ?? 0);
+    return {
+      visitors,
+      sessions,
+      viewsPerSession: sessions ? views / sessions : null,
+      ...(distinct.bloom ? { approximate: true as const } : {}),
+      ...(distinct.bounces !== null
+        ? {
+            bounces: distinct.bounces,
+            bounceRate: sessions ? distinct.bounces / sessions : null,
+          }
+        : {}),
+    };
+  };
   const publish = () => {
     if (result.phase !== "observed") return;
     const views = historicalViews + count;
@@ -861,17 +1527,22 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
       return;
     }
     const counts = distinctCounts(views);
+    const totalDurationMs = duration?.read() ?? undefined;
     if (
       result.views !== views ||
       result.endExclusiveMs !== endExclusiveMs ||
       result.distinct?.visitors !== counts?.visitors ||
       result.distinct?.sessions !== counts?.sessions ||
-      result.distinct?.bounces !== counts?.bounces
+      result.distinct?.bounces !== counts?.bounces ||
+      result.totalDurationMs !== totalDurationMs
     ) {
       result = {
         phase: "observed",
         views,
         additionalViews: count - persistedCount,
+        ...(duration?.read() != null
+          ? { totalDurationMs: duration.read()! }
+          : {}),
         ...(counts ? { distinct: counts } : {}),
         endExclusiveMs,
       };
@@ -885,6 +1556,7 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     }
     if (next === endExclusiveMs) return;
     endExclusiveMs = next;
+    if (duration && !duration.advanceEnd(next)) disableDuration();
     if (trend && !trend.extendTo(next)) trend = null;
     future.drainBefore(next, countActive);
   };
@@ -906,7 +1578,14 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
       invalidate("fact");
       return;
     }
+    if (
+      fact.status === "complete" &&
+      typeof fact.durationMs === "number" &&
+      fact.durationMs > 0
+    )
+      captureDuration([fact.visitId, fact.startedAt, fact.durationMs]);
     dimensions?.capture(fact, identities.has(fact.visitId));
+    if (!identities.has(fact.visitId)) afterCut?.capture(fact, fact.startedAt);
     // A persisted-tail visit may already be known without observed metadata.
     // Ignore those duplicates as before, but retain exact conflict detection
     // for every visit we actually captured.
@@ -930,8 +1609,13 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
 
   return {
     read: () => result,
-    readDimensions: () =>
-      result.phase === "observed" ? (dimensions?.read() ?? null) : null,
+    readDimensions,
+    observeDuration(fact: unknown) {
+      if (!isInvalid()) {
+        captureDuration(fact);
+        publish();
+      }
+    },
     readTrend: () =>
       result.phase === "observed" ? (trend?.read() ?? null) : null,
     readIdentityTrend: () =>
@@ -977,6 +1661,8 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
         invalidate("baseline");
         return false;
       }
+      if (baseline.endExclusiveMs !== fixed.endExclusiveMs) afterCut?.dispose();
+      else afterCut?.installSessionPaths(baseline.sessionPathSeed);
       advanceEnd(Math.max(endExclusiveMs, baseline.endExclusiveMs));
       for (const [id, at] of baseline.persistedTail) {
         if (result.phase !== "collecting") return false;
@@ -1078,7 +1764,10 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
           }
         }
         if (distinct && pendingDistinct) {
+          if (afterCut) legacyNovelVisitors = new Set();
           trend?.installIdentity(baseline);
+          trend?.installActiveIdentity(baseline, distinct.sessions.size);
+          trend?.installBounce(baseline, distinct.bounces);
           const persistedIds = new Set(
             baseline.persistedTail.map(([id]) => id),
           );
@@ -1088,13 +1777,73 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
               countDistinct(id, at);
           }
         }
+      } else if (pendingDistinct && !membership && baseline.packedDistinct) {
+        const cold = openPackedRealtimeDistinct(
+          baseline.packedDistinct,
+          historicalViews + persistedCount,
+        );
+        if (cold) {
+          distinct = {
+            visitors: new Set(),
+            sessions: new Map(),
+            bounces: cold.bounces,
+            cold,
+          };
+          trend?.installActiveIdentity(baseline, cold.sessionCount);
+          trend?.installBounce(baseline, distinct.bounces);
+          const persistedIds = new Set(
+            baseline.persistedTail.map(([id]) => id),
+          );
+          for (const [id, at] of identities) {
+            if (!distinct) break;
+            if (at < endExclusiveMs && !persistedIds.has(id))
+              countDistinct(id, at);
+          }
+        } else disableDistinct();
+      } else if (
+        pendingDistinct &&
+        !membership &&
+        !baseline.packedDistinct &&
+        baseline.bloomDistinct
+      ) {
+        const bloom = openRealtimeBloomDistinct(
+          baseline.bloomDistinct,
+          historicalViews + persistedCount,
+        );
+        if (bloom) {
+          distinct = {
+            visitors: new Set(),
+            sessions: new Map(),
+            bounces: bloom.bounces,
+            bloom,
+            transitioned: new Set(),
+          };
+          trend?.installActiveIdentity(baseline, bloom.sessionCount);
+          trend?.installBounce(baseline, distinct.bounces);
+          const persistedIds = new Set(
+            baseline.persistedTail.map(([id]) => id),
+          );
+          for (const [id, at] of identities) {
+            if (!distinct) break;
+            if (at < endExclusiveMs && !persistedIds.has(id))
+              countDistinct(id, at);
+          }
+        } else disableDistinct();
       } else disableDistinct();
+      if (afterCut)
+        for (const [id, at] of identities)
+          if (at >= fixed.endExclusiveMs && at < endExclusiveMs)
+            activateAfterCut(id, at);
+      installDuration(baseline);
       const counts = distinctCounts(historicalViews + count);
       result = {
         phase: "observed",
         views: historicalViews + count,
         ...(counts ? { distinct: counts } : {}),
         additionalViews: count - persistedCount,
+        ...(duration?.read() != null
+          ? { totalDurationMs: duration.read()! }
+          : {}),
         endExclusiveMs,
       };
       return true;

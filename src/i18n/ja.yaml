@@ -503,8 +503,8 @@ filterBuilder:
     unknown_operator: "この演算子はサポートされていません。"
     invalid_operator: "この演算子はサポートされていません。"
     missing_selector_brace: "集合セレクターの閉じ波括弧「}」がありません。"
-    expected_payload_path: "有効な JSON ポインター（例：\"/metadata/value\"）を指定してください。"
-    invalid_json_path: "有効な JSON ポインター（例：\"/metadata/value\"）を指定してください。"
+    expected_payload_path: '有効な JSON ポインター（例："/metadata/value"）を指定してください。'
+    invalid_json_path: '有効な JSON ポインター（例："/metadata/value"）を指定してください。'
     explicit_projection_required: "集合のメンバーは「->」で投影してください。"
     collection_member_requires_projection: "集合のメンバーは「->」で投影してください。"
     expected_target: "ここにはフィールドや集合などの有効な対象が必要です。"
@@ -1175,6 +1175,7 @@ realtime:
   retentionLimited: "ローカルのリアルタイム活動記録が上限に達しました。最近のログは閲覧でき、影響を受けた統計は対象期間のデータがそろうと再開します。"
   snapshotLimited: "初期アクティビティのスナップショットがリソース上限を超えました。最近のログは閲覧できますが、完全なリアルタイム統計は一時的に利用できません。"
   panelModeNative: "リアルタイム活動を自動更新しています。"
+  panelModeIncremental: "対応する概要指標はリアルタイム更新され、その他は統計スナップショットを使用します。"
   panelModeFiltered: "フィルターが適用されているため通常のクエリを使用します。"
   panelModeSnapshot: "このページは通常のクエリを使用します。"
   panelViewsTrend: "分ごとの閲覧数 · 直近30分"
@@ -3833,7 +3834,7 @@ customDashboards:
     filterInherit: "ダッシュボードのフィルターを継承"
     filterIndependent: "独立したフィルター"
     filterDsl: "追加のフィルター条件"
-    filterDslPlaceholder: "例: geo.country eq \"cn\""
+    filterDslPlaceholder: '例: geo.country eq "cn"'
     filterInvalid: "フィルター式が無効です"
     sectionBasics: "基本情報"
     sectionSources: "データソース"

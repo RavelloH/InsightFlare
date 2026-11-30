@@ -1,3 +1,16 @@
 @reference "@insightflare/ui/styles.css";
 @import "tailwindcss/utilities.css" layer(utilities);
 @source "./src";
+
+/* The activity notice is a regular data-row-height action, not a banner.
+   Use the same minimum for real and skeleton rows even if the avatar is hidden. */
+@layer components {
+  [data-analytics-list-activity] {
+    --analytics-list-row-content-height: calc(var(--spacing, 0.25rem) * 10);
+  }
+
+  [data-analytics-list-activity]
+    :is(tr[data-analytics-row-enter], tr[data-skeleton-motion]) {
+    height: calc(var(--analytics-list-row-content-height) + 1px);
+  }
+}

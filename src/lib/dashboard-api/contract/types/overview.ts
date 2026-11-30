@@ -90,6 +90,8 @@ export interface OverviewGeoDimensionTabsData {
 }
 
 export interface OverviewGeoPointsData {
+  /** Exclusive SQL cutoff, present only for an opted-in private live report. */
+  liveCutMs?: number;
   ok: boolean;
   data: Array<{
     latitude: number;

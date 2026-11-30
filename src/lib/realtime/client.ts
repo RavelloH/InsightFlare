@@ -1,3 +1,5 @@
+import type { OverviewData } from "@/lib/dashboard-api/contract/types/overview";
+import { buildDemoOverviewProjections } from "@/lib/demo/realtime/overview-baseline";
 import type { RealtimeSocketLike } from "@/lib/demo/realtime/socket";
 import {
   broadcastRealtimeMessage,
@@ -23,6 +25,7 @@ import type {
   RealtimeSnapshot,
   RealtimeSnapshotCoverage,
   RealtimeViewsBaseline,
+  RealtimeViewsTrendBucket,
   RealtimeVisit,
   RealtimeVisitorPoint,
 } from "@/lib/realtime/types";
@@ -36,6 +39,17 @@ import {
   REALTIME_REFRESH_SNAPSHOT_INTERVAL_MS,
   resolveRealtimeEventKind,
 } from "@/lib/realtime/types";
+
+import {
+  decodeDurationFinalization,
+  type DurationFinalization,
+  REALTIME_DURATION_FINALIZED,
+} from "./duration-projection";
+import {
+  createPostCutProjection,
+  hasPostCutCoverage,
+  type PostCutProjector,
+} from "./post-cut-projection";
 const RECORD_WINDOW_MS = 30 * 60 * 1000;
 // A per-channel retained-record guard, not an estimate of total JS heap.
 export const MAX_RETAINED_REALTIME_EVENTS = 30_000;
@@ -55,10 +69,12 @@ const SOCKET_STATE = {
   OPEN: 1,
 } as const;
 const USE_REALTIME_MOCK = import.meta.env.VITE_DEMO_MODE === "1";
+const USE_MOCK_OBSERVATION = USE_REALTIME_MOCK && import.meta.env.DEV;
 export type RealtimeActivityUpdate =
   { type: "events"; events: readonly RealtimeEvent[] } | { type: "gap" };
 
 type ActivityListener = (update: RealtimeActivityUpdate) => void;
+const durationListeners = new Map<string, Set<(fact: unknown) => void>>();
 
 interface ChannelContext {
   siteId: string;
@@ -73,6 +89,7 @@ interface ChannelContext {
   snapshot: RealtimeChannelState;
   subscribers: Set<() => void>;
   pendingEvents: RealtimeEvent[];
+  durationHandoff: DurationFinalization[] | null;
   activeEventTimes: number[];
   records: RecentEventStore;
   visitProjection: VisitProjectionLease;
@@ -89,6 +106,30 @@ interface ChannelContext {
 }
 const channels = new Map<string, ChannelContext>();
 const activityListeners = new Map<string, Map<ActivityListener, number>>();
+/** UI-only report health, independent of the site's native WS connection. */
+const liveReports = new Map<string, Set<object>>();
+const reportListeners = new Set<() => void>();
+export function retainLiveOverview(siteId: string): () => void {
+  const owner = {};
+  const owners = liveReports.get(siteId) ?? new Set<object>();
+  owners.add(owner);
+  liveReports.set(siteId, owners);
+  if (owners.size === 1) reportListeners.forEach((listener) => listener());
+  return () => {
+    if (!owners.delete(owner) || owners.size) return;
+    liveReports.delete(siteId);
+    reportListeners.forEach((listener) => listener());
+  };
+}
+export function subscribeLiveOverview(listener: () => void): () => void {
+  reportListeners.add(listener);
+  return () => {
+    reportListeners.delete(listener);
+  };
+}
+export function isLiveOverview(siteId?: string): boolean {
+  return Boolean(siteId && liveReports.has(siteId));
+}
 export function isRealtimeMockEnabled(): boolean {
   return USE_REALTIME_MOCK;
 }
@@ -171,6 +212,74 @@ export function subscribeRealtimeActivity(
   };
 }
 
+/** Share the existing site socket; synchronously subscribe before replaying
+ * the retained snapshot so no event can fall into a handoff gap. */
+export function beginObservedPostCut<T>(
+  siteId: string,
+  cut: number,
+  projector: PostCutProjector<T>,
+  onInvalid: () => void,
+) {
+  const projection = createPostCutProjection(siteId, cut, projector);
+  const snapshot = getRealtimeChannelSnapshot(siteId);
+  const channel = channels.get(siteId);
+  let unsubscribe = () => {};
+  let closed = false;
+  const invalidate = () => {
+    if (closed) return;
+    closed = true;
+    projection.invalidate();
+    unsubscribe();
+    onInvalid();
+  };
+  const observe = (event: RealtimeEvent, now: number) => {
+    projection.observe(event, now);
+    if (!projection.isValid()) invalidate();
+  };
+  if (
+    (USE_REALTIME_MOCK && !USE_MOCK_OBSERVATION) ||
+    !channel ||
+    !hasPostCutCoverage(snapshot, cut) ||
+    cut <= channel.records.latestExpiredAt
+  ) {
+    invalidate();
+  } else {
+    unsubscribe = subscribeRealtimeActivity(
+      siteId,
+      (update) => {
+        if (update.type === "gap") {
+          invalidate();
+          return;
+        }
+        const now = Date.now();
+        for (const event of update.events) {
+          if (closed) break;
+          observe(event, now);
+        }
+      },
+      { includePending: true },
+    );
+    const now = Date.now();
+    const seed = (event: RealtimeEvent) => {
+      if (!closed) observe(event, now);
+    };
+    if (snapshot.eventCollection) snapshot.eventCollection.forEach(seed);
+    else snapshot.events.forEach(seed);
+    if (closed) unsubscribe();
+  }
+  return {
+    read: projection.read,
+    advance(now: number) {
+      projection.advance(now);
+      if (!projection.isValid()) invalidate();
+    },
+    dispose() {
+      closed = true;
+      unsubscribe();
+      projection.invalidate();
+    },
+  };
+}
 /**
  * Internal P2 handoff. Starts observing before the caller requests its
  * baseline. Reuses the existing socket and consumes only the retained
@@ -181,16 +290,27 @@ export function beginObservedOverviewViews(
   scope: ObservedViewsScope,
   onChange?: (result: ObservedViewsResult) => void,
 ) {
-  const reducer = createObservedOverviewViews(scope);
+  const observeDuration =
+    getRealtimeChannelSnapshot(scope.siteId).snapshotCoverage
+      ?.durationFinalizationsV1 === true &&
+    channels.get(scope.siteId)?.durationHandoff != null;
+  const reducer = createObservedOverviewViews({ ...scope, observeDuration });
   let unsubscribe = () => {};
+  let unsubscribeDuration = () => {};
   let previousResult = reducer.read();
+  const mockTail = new Map<string, number>();
+  const mockFacts = new Map<string, RealtimeEvent>();
+  const capturedAtMs = Date.now();
   const notify = () => {
     const next = reducer.read();
     if (next !== previousResult) {
       previousResult = next;
       onChange?.(next);
     }
-    if (next.phase === "invalid") unsubscribe();
+    if (next.phase === "invalid") {
+      unsubscribe();
+      unsubscribeDuration();
+    }
   };
 
   if (reducer.read().phase !== "invalid") {
@@ -200,7 +320,7 @@ export function beginObservedOverviewViews(
     const retention = snapshot.retentionCoverage;
     const now = Date.now();
     if (
-      USE_REALTIME_MOCK ||
+      (USE_REALTIME_MOCK && !USE_MOCK_OBSERVATION) ||
       snapshot.status !== "connected" ||
       snapshot.snapshotActiveNow === null ||
       !coverage ||
@@ -237,12 +357,37 @@ export function beginObservedOverviewViews(
         },
         { includePending: true },
       );
+      if (observeDuration) {
+        const listeners =
+          durationListeners.get(scope.siteId) ??
+          new Set<(fact: unknown) => void>();
+        durationListeners.set(scope.siteId, listeners);
+        const listener = (fact: unknown) => {
+          reducer.observeDuration(fact);
+          notify();
+        };
+        listeners.add(listener);
+        for (const fact of channel.durationHandoff ?? []) listener(fact);
+        unsubscribeDuration = () => {
+          listeners.delete(listener);
+          if (!listeners.size) durationListeners.delete(scope.siteId);
+        };
+      }
       const observeSnapshotPageview = (event: RealtimeEvent) => {
         if (
           event.eventKind === "pageview" &&
           typeof event.startedAt === "number" &&
           event.startedAt >= scope.tailFromMs
         ) {
+          if (
+            USE_MOCK_OBSERVATION &&
+            event.startedAt < scope.endExclusiveMs &&
+            event.visitId &&
+            event.startedAt === event.eventAt
+          ) {
+            mockTail.set(event.visitId, event.startedAt);
+            mockFacts.set(event.visitId, event);
+          }
           reducer.observeBatch([event]);
         }
       };
@@ -260,8 +405,81 @@ export function beginObservedOverviewViews(
     readTrend: reducer.readTrend,
     readIdentityTrend: reducer.readIdentityTrend,
     readDimensions: reducer.readDimensions,
+    /** Demo history is weighted, not a real persisted identity set. Construct
+     * a synthetic tail from the same socket snapshot, with weighted historical
+     * scalar totals and only observed recent member identities. */
+    createMockBaseline(
+      views: number,
+      template?: Pick<
+        RealtimeViewsBaseline,
+        "trend" | "trendCalendar" | "dimensions"
+      >,
+      summary?: Pick<OverviewData, "data" | "detail">,
+    ): RealtimeViewsBaseline | null {
+      if (
+        !USE_MOCK_OBSERVATION ||
+        !Number.isSafeInteger(views) ||
+        views < mockTail.size ||
+        mockTail.size > 5000
+      )
+        return null;
+      const trend = template?.trend;
+      const calendar = template?.trendCalendar;
+      // The weighted historical mock and socket are independently sampled.
+      // Reconcile rounded bucket totals and include the exact mock tail
+      // minimum in each bucket, without inventing historical identity sets.
+      let mockTrend: RealtimeViewsTrendBucket[] | undefined;
+      if (trend?.length && trend.length <= 2000 && calendar) {
+        const minimum = trend.map(
+          ([start, end]) =>
+            [...mockTail.values()].filter((at) => at >= start && at < end)
+              .length,
+        );
+        const weights = trend.map((row, i) => Math.max(0, row[2] - minimum[i]));
+        const totalWeight = weights.reduce((a, b) => a + b, 0);
+        const remaining = views - mockTail.size;
+        let allocated = 0,
+          weightSoFar = 0;
+        mockTrend = trend.map(([start, end], i) => {
+          weightSoFar += weights[i];
+          const next =
+            i === trend.length - 1
+              ? remaining
+              : totalWeight
+                ? Math.round((remaining * weightSoFar) / totalWeight)
+                : 0;
+          const count = minimum[i] + next - allocated;
+          allocated = next;
+          return [start, end, count] as const;
+        });
+      }
+      const base: RealtimeViewsBaseline = {
+        version: 1,
+        siteId: scope.siteId,
+        fromMs: scope.fromMs,
+        tailFromMs: scope.tailFromMs,
+        endExclusiveMs: scope.endExclusiveMs,
+        capturedAtMs,
+        historicalViews: views - mockTail.size,
+        persistedTail: [...mockTail],
+        ...(mockTrend && calendar
+          ? { trend: mockTrend, trendCalendar: calendar }
+          : {}),
+        ...(template?.dimensions ? { dimensions: template.dimensions } : {}),
+      };
+      const projections = summary
+        ? buildDemoOverviewProjections(base, summary, mockFacts)
+        : {};
+      const result = { ...base, ...projections };
+      return new TextEncoder().encode(JSON.stringify(result)).byteLength <=
+        512 * 1024
+        ? result
+        : base;
+    },
     installBaseline(baseline: RealtimeViewsBaseline) {
       const installed = reducer.installBaseline(baseline);
+      mockTail.clear();
+      mockFacts.clear();
       notify();
       return installed;
     },
@@ -277,6 +495,9 @@ export function beginObservedOverviewViews(
     },
     dispose() {
       unsubscribe();
+      unsubscribeDuration();
+      mockTail.clear();
+      mockFacts.clear();
       reducer.dispose();
       notify();
     },
@@ -344,6 +565,7 @@ function getOrCreateChannel(siteId: string): ChannelContext {
     snapshot: EMPTY_REALTIME_CHANNEL_STATE,
     subscribers: new Set(),
     pendingEvents: [],
+    durationHandoff: null,
     activeEventTimes: [],
     records: new RecentEventStore(),
     visitProjection: { consumers: 0 },
@@ -403,7 +625,7 @@ export function requestRealtimeSnapshotRefresh(
   const channel = channels.get(siteId);
   const socket = channel?.socket;
   if (
-    USE_REALTIME_MOCK ||
+    (USE_REALTIME_MOCK && !USE_MOCK_OBSERVATION) ||
     !channel ||
     channel.refCount <= 0 ||
     !channel.running ||
@@ -481,6 +703,8 @@ function stopChannel(channel: ChannelContext): void {
     channel.eventFlushTimer = null;
   }
   channel.pendingEvents = [];
+  channel.durationHandoff = null;
+  channel.activeEventTimes = [];
   if (
     channel.socket &&
     (channel.socket.readyState === SOCKET_STATE.OPEN ||
@@ -531,6 +755,7 @@ function connect(channel: ChannelContext): void {
         channel.socket = createMockRealtimeSocket({
           siteId: channel.siteId,
           activeWindowMs: ACTIVE_WINDOW_MS,
+          ...(USE_MOCK_OBSERVATION ? { observation: true } : {}),
         });
         attachSocketHandlers(channel);
       },
@@ -594,6 +819,32 @@ function attachSocketHandlers(channel: ChannelContext): void {
       return;
     }
 
+    if (payload.type === REALTIME_DURATION_FINALIZED) {
+      // A finalization can arrive after snapshot delivery but before the
+      // report subscribes. Bound that handoff; overflow disables only duration.
+      const fact = decodeDurationFinalization(payload.data);
+      if (channel.durationHandoff) {
+        if (
+          !fact ||
+          channel.durationHandoff.length >= 5000 ||
+          Date.now() - (channel.state.snapshotCoverage?.toMs ?? 0) >=
+            REALTIME_BASELINE_SNAPSHOT_MAX_AGE_MS
+        )
+          channel.durationHandoff = null;
+        else channel.durationHandoff.push(fact);
+      }
+      if (
+        channel.state.status === "connected" &&
+        channel.state.snapshotActiveNow !== null
+      )
+        for (const listener of durationListeners.get(channel.siteId) ?? [])
+          try {
+            listener(payload.data);
+          } catch {
+            /* isolated consumer */
+          }
+      return;
+    }
     if (payload.type === "event") {
       applyEvent(channel, payload.data);
     }
@@ -668,6 +919,8 @@ function applySnapshot(channel: ChannelContext, payload: unknown): void {
     channel.eventFlushTimer = null;
   }
   channel.pendingEvents = [];
+  channel.durationHandoff = null;
+  channel.activeEventTimes = [];
   if (
     (hadPending || channel.state.snapshotActiveNow !== null) &&
     activityListeners.has(channel.siteId)
@@ -675,6 +928,8 @@ function applySnapshot(channel: ChannelContext, payload: unknown): void {
     notifyActivity(channel, { type: "gap" });
   }
   const snapshot = normalizeRealtimeSnapshot(payload);
+  channel.durationHandoff =
+    snapshot.coverage?.durationFinalizationsV1 === true ? [] : null;
   const now = Date.now();
   const snapshotEvents = resolveSnapshotEvents(snapshot);
 
@@ -2064,6 +2319,9 @@ function normalizeRealtimeSnapshot(payload: unknown): RealtimeSnapshot {
         raw?.visitsComplete === true &&
         Array.isArray(rawVisits) &&
         visits.length === visitsRaw.length,
+      ...(raw?.durationFinalizationsV1 === true
+        ? { durationFinalizationsV1: true }
+        : {}),
       ...(typeof raw?.pendingOlderVisitsComplete === "boolean"
         ? { pendingOlderVisitsComplete: raw.pendingOlderVisitsComplete }
         : {}),
@@ -2222,7 +2480,11 @@ function normalizeRealtimeVisit(payload: unknown): RealtimeVisit | null {
   };
 }
 function decodeRealtimeEnvelope(data: unknown): {
-  type: "snapshot" | "event" | typeof REALTIME_AUTHORIZATION_REVOKED;
+  type:
+    | "snapshot"
+    | "event"
+    | typeof REALTIME_AUTHORIZATION_REVOKED
+    | typeof REALTIME_DURATION_FINALIZED;
   data?: unknown;
 } | null {
   try {
@@ -2234,6 +2496,7 @@ function decodeRealtimeEnvelope(data: unknown): {
     if (
       payload.type === "snapshot" ||
       payload.type === "event" ||
+      payload.type === REALTIME_DURATION_FINALIZED ||
       payload.type === REALTIME_AUTHORIZATION_REVOKED
     ) {
       return {

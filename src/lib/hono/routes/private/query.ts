@@ -295,6 +295,10 @@ privateQueryRoutes.all(
     return privateQuery(GOAL_PATH)(c);
   },
 );
+const allowsOverviewBaselineRequest = () =>
+  isRealtimeObservationEnabled() ||
+  (import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE === "1");
+
 for (const path of DASHBOARD_QUERY_PATHS) {
   if (path === FUNNEL_PATH || path === TEAM_DASHBOARD_PATH) continue;
   privateQueryRoutes.use(`/${path}`, requireMethodMiddleware("GET"));
@@ -304,7 +308,7 @@ for (const path of DASHBOARD_QUERY_PATHS) {
     async (c, next) => {
       // A disabled experiment must not create an alternate cache identity
       // or let stale clients bypass the normal overview cache.
-      if (path === "overview" && !isRealtimeObservationEnabled()) {
+      if (path === "overview" && !allowsOverviewBaselineRequest()) {
         const url = requestUrl(c);
         if (
           url.searchParams.has("includeViewsBaseline") ||
@@ -316,16 +320,30 @@ for (const path of DASHBOARD_QUERY_PATHS) {
           c.set("requestUrl", normalized);
         }
       }
+      if (path === "overview-geo-points" && !allowsOverviewBaselineRequest()) {
+        const url = requestUrl(c);
+        if (url.searchParams.has("liveGeoCut")) {
+          const normalized = new URL(url);
+          normalized.searchParams.delete("liveGeoCut");
+          c.set("requestUrl", normalized);
+        }
+      }
       await next();
     },
     dashboardCacheMiddleware(
       path === "overview"
         ? {
             bypass: (request) =>
-              isRealtimeObservationEnabled() &&
+              allowsOverviewBaselineRequest() &&
               parseBooleanFlag(new URL(request.url), "includeViewsBaseline"),
           }
-        : undefined,
+        : path === "overview-geo-points"
+          ? {
+              bypass: (request) =>
+                allowsOverviewBaselineRequest() &&
+                parseBooleanFlag(new URL(request.url), "liveGeoCut"),
+            }
+          : undefined,
     ),
     privateQuery(path),
   );
