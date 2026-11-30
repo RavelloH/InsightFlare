@@ -1,3 +1,5 @@
+import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
+import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import type { ComponentProps } from "react";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { DetailModal } from "@insightflare/product-ui/detail-drawer";
@@ -311,6 +313,14 @@ export function EventsClientPage({
   const trendQuery = useQuery(options.trend);
   const summary = summaryQuery.data?.summary ?? EMPTY_SUMMARY;
   const trend = trendQuery.data?.trend ?? emptyTrend(timeWindow.interval);
+  const { annotations, annotationStatus } = useSiteChartAnnotations(
+    siteId,
+    timeWindow,
+    {
+      enabled: queryReady,
+      transport,
+    },
+  );
   const comparisonLabel = comparisonLabelForEvents(
     messages,
     comparisonQuery?.mode,
@@ -398,20 +408,24 @@ export function EventsClientPage({
         })}
       />
 
-      <EventTrendStackedBarCard
-        locale={locale}
-        labels={labels}
-        trend={trend}
-        comparisonTrend={trendQuery.data?.comparisonTrend}
-        comparisonWindow={comparisonQuery?.window}
-        window={timeWindow}
-        title={labels.trendTitle}
-        loading={trendQuery.isPending || trendQuery.isFetching}
-        cumulativeLabel={messages.common.cumulativeEvents}
-        currentPeriodLabel={messages.dashboardHeader.compareCurrentPeriod}
-        comparisonLabel={comparisonLabel}
-        onSelectEvent={openEventType}
-      />
+      <div>
+        <AnnotationCoverageNotice locale={locale} status={annotationStatus} />
+        <EventTrendStackedBarCard
+          locale={locale}
+          labels={labels}
+          trend={trend}
+          comparisonTrend={trendQuery.data?.comparisonTrend}
+          comparisonWindow={comparisonQuery?.window}
+          window={timeWindow}
+          title={labels.trendTitle}
+          loading={trendQuery.isPending || trendQuery.isFetching}
+          cumulativeLabel={messages.common.cumulativeEvents}
+          currentPeriodLabel={messages.dashboardHeader.compareCurrentPeriod}
+          comparisonLabel={comparisonLabel}
+          onSelectEvent={openEventType}
+          annotations={annotations}
+        />
+      </div>
 
       <div className="grid gap-4 xl:grid-cols-2">
         <OverviewPagesSection

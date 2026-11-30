@@ -110,6 +110,12 @@ import {
   TypedBatchRequestSchema,
 } from "@/lib/api-v1/contract/dto/batch";
 import {
+  AnnotationResourceSchema,
+  AnnotationResourcePageSchema,
+  CreateAnnotationInputSchema,
+  UpdateAnnotationInputSchema,
+  GetAnnotationInputSchema,
+  ListAnnotationsInputSchema,
   CreateFunnelBodySchema,
   CreateGoalBodySchema,
   CreateSiteInputSchema,
@@ -531,6 +537,57 @@ export interface ApiV1GeneratedClient {
   deleteFunnel(
     siteId: string,
     funnelId: string,
+    options?: ApiV1GeneratedRequestOptions,
+  ): Promise<ApiV1GeneratedResult<undefined>>;
+  listAnnotations(
+    siteId: string,
+    input?: {
+      readonly from?: number;
+      readonly to?: number;
+      readonly page?: {
+        readonly limit?: number;
+        readonly cursor?: string | null;
+      };
+    },
+    options?: ApiV1GeneratedRequestOptions,
+  ): Promise<
+    ApiV1GeneratedResult<
+      import("zod").infer<typeof AnnotationResourcePageSchema>
+    >
+  >;
+  createAnnotation(
+    siteId: string,
+    input: {
+      readonly occurredAt: number;
+      readonly title: string;
+      readonly description?: string;
+    },
+    options?: ApiV1GeneratedRequestOptions,
+  ): Promise<
+    ApiV1GeneratedResult<import("zod").infer<typeof AnnotationResourceSchema>>
+  >;
+  getAnnotation(
+    siteId: string,
+    annotationId: string,
+    options?: ApiV1GeneratedRequestOptions,
+  ): Promise<
+    ApiV1GeneratedResult<import("zod").infer<typeof AnnotationResourceSchema>>
+  >;
+  updateAnnotation(
+    siteId: string,
+    annotationId: string,
+    input: {
+      readonly occurredAt?: number;
+      readonly title?: string;
+      readonly description?: string;
+    },
+    options?: ApiV1GeneratedRequestOptions,
+  ): Promise<
+    ApiV1GeneratedResult<import("zod").infer<typeof AnnotationResourceSchema>>
+  >;
+  deleteAnnotation(
+    siteId: string,
+    annotationId: string,
     options?: ApiV1GeneratedRequestOptions,
   ): Promise<ApiV1GeneratedResult<undefined>>;
   listGoals(
@@ -1039,6 +1096,71 @@ export function createApiV1GeneratedClient(
           funnelId: funnelId,
         }),
         method: apiV1GeneratedRouteMethod("funnels.delete"),
+        signal: options?.signal,
+      });
+    },
+    listAnnotations(siteId, input, options) {
+      const parsed = ListAnnotationsInputSchema.parse({ ...input, siteId });
+      const query = new URLSearchParams();
+      if (parsed.from !== undefined) query.set("from", String(parsed.from));
+      if (parsed.to !== undefined) query.set("to", String(parsed.to));
+      if (parsed.page.limit !== 100)
+        query.set("limit", String(parsed.page.limit));
+      if (parsed.page.cursor) query.set("cursor", parsed.page.cursor);
+      const suffix = query.size ? "?" + query.toString() : "";
+      return request(transport, {
+        path: apiV1GeneratedRoutePath("annotations.list", { siteId }) + suffix,
+        method: apiV1GeneratedRouteMethod("annotations.list"),
+        responseSchema: apiV1SuccessEnvelopeSchema(
+          AnnotationResourcePageSchema,
+        ),
+        signal: options?.signal,
+      });
+    },
+    createAnnotation(siteId, input, options) {
+      const { siteId: id, ...body } = CreateAnnotationInputSchema.parse({
+        ...input,
+        siteId,
+      });
+      return request(transport, {
+        path: apiV1GeneratedRoutePath("annotations.create", { siteId: id }),
+        method: apiV1GeneratedRouteMethod("annotations.create"),
+        body,
+        responseSchema: apiV1SuccessEnvelopeSchema(AnnotationResourceSchema),
+        signal: options?.signal,
+      });
+    },
+    getAnnotation(siteId, annotationId, options) {
+      const path = GetAnnotationInputSchema.parse({ siteId, annotationId });
+      return request(transport, {
+        path: apiV1GeneratedRoutePath("annotations.get", path),
+        method: apiV1GeneratedRouteMethod("annotations.get"),
+        responseSchema: apiV1SuccessEnvelopeSchema(AnnotationResourceSchema),
+        signal: options?.signal,
+      });
+    },
+    updateAnnotation(siteId, annotationId, input, options) {
+      const {
+        siteId: id,
+        annotationId: annotation,
+        ...body
+      } = UpdateAnnotationInputSchema.parse({ ...input, siteId, annotationId });
+      return request(transport, {
+        path: apiV1GeneratedRoutePath("annotations.update", {
+          siteId: id,
+          annotationId: annotation,
+        }),
+        method: apiV1GeneratedRouteMethod("annotations.update"),
+        body,
+        responseSchema: apiV1SuccessEnvelopeSchema(AnnotationResourceSchema),
+        signal: options?.signal,
+      });
+    },
+    deleteAnnotation(siteId, annotationId, options) {
+      const path = GetAnnotationInputSchema.parse({ siteId, annotationId });
+      return requestNoContent(transport, {
+        path: apiV1GeneratedRoutePath("annotations.delete", path),
+        method: apiV1GeneratedRouteMethod("annotations.delete"),
         signal: options?.signal,
       });
     },

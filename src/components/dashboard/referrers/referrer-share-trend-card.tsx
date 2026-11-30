@@ -1,3 +1,4 @@
+import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import { memo, useMemo } from "react";
 import {
   keepPreviousData,
@@ -204,6 +205,15 @@ function ReferrerTrendPanel({
   const loading = isPending || isFetching;
   const trendData = trendQueryData?.trendData ?? fallbackTrendData;
   const dataWindow = trendQueryData?.dataWindow ?? currentDataWindow;
+  const { annotations, annotationStatus } = useSiteChartAnnotations(
+    siteId,
+    currentDataWindow,
+    {
+      enabled: queryReady,
+      transport,
+      displayRange: dataWindow,
+    },
+  );
   const comparisonTrendData = comparisonQuery
     ? trendQueryData?.comparisonTrendData
     : undefined;
@@ -262,6 +272,8 @@ function ReferrerTrendPanel({
         title={messages.overview.sourceTab}
         trendData={sourceTrendData}
         dataWindow={dataWindow}
+        annotations={annotations}
+        annotationStatus={annotationStatus}
         comparisonTrendData={comparisonSourceTrendData}
         comparisonDataWindow={resolvedComparisonDataWindow}
         comparisonLabel={dashboardComparisonLabel(messages, comparisonQuery)}
@@ -277,6 +289,7 @@ function ReferrerTrendPanel({
         title={messages.overview.channelTab}
         trendData={channelTrendData}
         dataWindow={dataWindow}
+        annotations={annotations}
         comparisonTrendData={comparisonChannelTrendData}
         comparisonDataWindow={resolvedComparisonDataWindow}
         comparisonLabel={dashboardComparisonLabel(messages, comparisonQuery)}

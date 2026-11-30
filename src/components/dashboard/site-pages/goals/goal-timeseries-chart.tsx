@@ -1,3 +1,4 @@
+import type { Annotation } from "@/lib/site-annotations/client/api";
 import { useMemo } from "react";
 import {
   type GoalTimeseriesChartPoint,
@@ -156,6 +157,7 @@ export function GoalTimeseriesChart({
   comparisonFrom,
   comparisonTo,
   comparisonLabel,
+  annotations,
 }: {
   readonly points: readonly GoalTimeseriesPoint[];
   readonly locale: Locale;
@@ -169,6 +171,7 @@ export function GoalTimeseriesChart({
   readonly comparisonFrom?: number;
   readonly comparisonTo?: number;
   readonly comparisonLabel?: string;
+  readonly annotations?: readonly Annotation[];
 }) {
   const hasComparison =
     comparisonPoints !== undefined &&
@@ -215,6 +218,8 @@ export function GoalTimeseriesChart({
       loading={loading}
       hasComparison={hasComparison}
       comparisonLabel={comparisonLabel}
+      annotations={annotations}
+      annotationRange={{ from, to }}
     />
   );
 }

@@ -1,6 +1,7 @@
 import "@tanstack/react-start/server-only";
 
 import { readBoundedBody } from "@/lib/api-v1";
+import { startAnnotationInitialRead } from "@/lib/site-annotations/server/initial-read";
 import { startTechnologyInitialReads } from "@/lib/dashboard/client/data/browser";
 import { startEventsInitialReads } from "@/lib/dashboard/client/data/events";
 import { startGeoInitialReads } from "@/lib/dashboard/client/data/geo";
@@ -276,6 +277,26 @@ export async function startSiteAnalyticsStream(input: {
   // A fixed page identifier separates complete SSR invocations from CSR APIs.
   if (!new URL(request.url).pathname.startsWith("/_serverFn/")) {
     logger?.setRouteKey(`page.dashboard.analytics.${page}`);
+  }
+  if (
+    [
+      "overview",
+      "pages",
+      "referrers",
+      "campaigns",
+      "browsers",
+      "devices",
+      "performance",
+      "events",
+    ].includes(page)
+  ) {
+    startAnnotationInitialRead({
+      request,
+      env,
+      siteId: site.id,
+      window,
+      reads,
+    });
   }
   const allowedPaths = new Set(
     page === "events"

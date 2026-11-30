@@ -11,7 +11,19 @@ import {
 import { Skeleton } from "@insightflare/ui/skeleton";
 import { Spinner } from "@insightflare/ui/spinner";
 import { RiSearchLine } from "@remixicon/react";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Customized,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { ChartAnnotationLayer } from "../annotations/chart-annotation-layer";
+import {
+  type ChartAnnotationOptions,
+  useCategoricalAnnotationProps,
+} from "../annotations/use-annotation-layer";
 
 import { cn } from "../utils/cn";
 import { buildDisplayCategoryPalette } from "./chart-colors";
@@ -59,7 +71,7 @@ export interface EventTrendLegendProps {
   comparisonLabel?: string;
   onSelectEvent?: (eventName: string) => void;
 }
-export interface EventTrendBarChartProps {
+export interface EventTrendBarChartProps extends ChartAnnotationOptions {
   data: ReadonlyArray<EventTrendChartDataPoint>;
   series: ReadonlyArray<EventTrendChartSeries>;
   locale: Locale;
@@ -616,6 +628,8 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
   comparisonLabel,
   onSelectEvent,
   className,
+  annotations,
+  annotationRange,
 }: EventTrendBarChartProps) {
   const axisFormatter = useMemo(
     () => createChartAxisDateFormatter(locale, interval, timeZone, "regular"),
@@ -662,6 +676,13 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
       timeZone,
       to,
     ],
+  );
+  const annotationLayer = useCategoricalAnnotationProps(
+    data,
+    { annotations, annotationRange },
+    locale,
+    timeZone,
+    interval,
   );
   const yAxisNumberFormatter = useMemo(
     () => createChartNumberFormatter(intlLocale(locale)),
@@ -903,6 +924,11 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
                       )}
                     />
                   ))}
+              {annotationLayer ? (
+                <Customized
+                  component={<ChartAnnotationLayer {...annotationLayer} />}
+                />
+              ) : null}
             </BarChart>
           </ChartContainer>
         ) : (

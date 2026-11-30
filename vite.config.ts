@@ -22,7 +22,15 @@ import packageJson from "./package.json" with { type: "json" };
 function workspaceUiAliases() {
   return [uiPackage, productUiPackage].flatMap((pkg) =>
     Object.entries(pkg.exports).flatMap(([subpath, entry]) => {
-      if (typeof entry !== "object" || !("development" in entry)) return [];
+      // Styles must follow the same workspace as component source, including
+      // worktrees that reuse another checkout's dependency directory.
+      const source =
+        typeof entry === "string" && subpath.endsWith(".css")
+          ? entry
+          : typeof entry === "object" && "development" in entry
+            ? entry.development
+            : undefined;
+      if (!source) return [];
       const specifier = pkg.name + subpath.slice(1);
       return [
         {
@@ -33,7 +41,7 @@ function workspaceUiAliases() {
             import.meta.dirname,
             "packages",
             pkg.name.split("/")[1]!,
-            entry.development,
+            source,
           ),
         },
       ];

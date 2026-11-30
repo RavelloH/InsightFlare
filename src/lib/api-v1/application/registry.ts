@@ -113,6 +113,31 @@ export interface ApiV1ApplicationOperationMap {
     result: undefined;
     error: "not_found" | "internal_error";
   };
+  "annotations.list": {
+    input: z.infer<typeof ResourceContract.ListAnnotationsInputSchema>;
+    result: z.infer<typeof ResourceContract.AnnotationResourcePageSchema>;
+    error: "not_found" | "internal_error" | "invalid_cursor" | "invalid_input";
+  };
+  "annotations.create": {
+    input: z.infer<typeof ResourceContract.CreateAnnotationInputSchema>;
+    result: z.infer<typeof ResourceContract.AnnotationResourceSchema>;
+    error: "not_found" | "internal_error" | "invalid_input";
+  };
+  "annotations.get": {
+    input: z.infer<typeof ResourceContract.GetAnnotationInputSchema>;
+    result: z.infer<typeof ResourceContract.AnnotationResourceSchema>;
+    error: "not_found" | "internal_error";
+  };
+  "annotations.update": {
+    input: z.infer<typeof ResourceContract.UpdateAnnotationInputSchema>;
+    result: z.infer<typeof ResourceContract.AnnotationResourceSchema>;
+    error: "not_found" | "internal_error" | "invalid_input";
+  };
+  "annotations.delete": {
+    input: z.infer<typeof ResourceContract.GetAnnotationInputSchema>;
+    result: undefined;
+    error: "not_found" | "internal_error";
+  };
   "goals.list": {
     input: z.infer<typeof ResourceContract.ListGoalsInputSchema>;
     result: z.infer<typeof ResourceContract.GoalResourcePageSchema>;
@@ -141,6 +166,7 @@ export interface ApiV1ApplicationOperationMap {
 }
 export type ApiV1ApplicationOperationId = keyof ApiV1ApplicationOperationMap;
 export interface ApiV1ApplicationContext {
+  readonly actorId?: string;
   readonly teamId: string;
   readonly siteIds: readonly string[];
 }

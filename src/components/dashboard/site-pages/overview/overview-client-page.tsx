@@ -37,6 +37,7 @@ export function OverviewClientPage({
   pathname,
   showSourceLinkTab,
   deferredReads,
+  annotationsAccess,
 }: OverviewClientPageProps) {
   const queryEnabled = useDashboardQueryReady();
   const transport = useDashboardDeferredReadTransport(deferredReads);
@@ -113,6 +114,7 @@ export function OverviewClientPage({
         queryEnabled={queryEnabled}
       />
       <OverviewTrendSection
+        annotationsAccess={annotationsAccess}
         locale={locale}
         messages={messages}
         siteId={siteId}

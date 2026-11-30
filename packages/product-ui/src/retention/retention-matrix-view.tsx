@@ -1,4 +1,12 @@
-import { memo, type ReactNode } from "react";
+import { memo, useMemo, type ReactNode } from "react";
+import { type ChartAnnotation } from "../annotations/annotation-layout";
+import {
+  AnnotationTooltip,
+  annotationAccessibleLabel,
+} from "../annotations/annotation-tooltip";
+import { startOfZonedInterval } from "../charts/time-zone";
+import type { ChartTimeWindow } from "../charts/types";
+import { useAnnotationTimeFormatter } from "../annotations/use-annotation-layer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import {
   Card,
@@ -381,6 +389,11 @@ const RetentionComparisonCell = memo(function RetentionComparisonCell({
   );
 });
 export interface RetentionMatrixProps {
+  readonly annotations?: readonly ChartAnnotation[];
+  readonly annotationWindow?: Pick<
+    ChartTimeWindow,
+    "from" | "to" | "interval" | "timeZone"
+  >;
   readonly locale: string;
   readonly labels: RetentionLabels;
   readonly viewModel: RetentionViewModel;
@@ -403,9 +416,37 @@ export const RetentionMatrix = memo(function RetentionMatrix({
   loading = false,
   loadingShape,
   embedded = false,
+  annotations,
+  annotationWindow,
 }: RetentionMatrixProps) {
   const columns = comparisonViewModel?.columns ?? viewModel.columns;
   const hasComparison = Boolean(comparisonViewModel);
+  const annotationGroups = useMemo(() => {
+    const groups = new Map<number, ChartAnnotation[]>();
+    if (!hasComparison && !loading && annotationWindow && annotations?.length) {
+      for (const row of annotations) {
+        if (
+          row.occurredAt < annotationWindow.from ||
+          row.occurredAt >= annotationWindow.to
+        )
+          continue;
+        const bucket = startOfZonedInterval(
+          row.occurredAt,
+          annotationWindow.interval,
+          annotationWindow.timeZone,
+        );
+        const items = groups.get(bucket);
+        if (items) items.push(row);
+        else groups.set(bucket, [row]);
+      }
+    }
+    return groups;
+  }, [annotations, annotationWindow, hasComparison, loading]);
+  const formatAnnotationTime = useAnnotationTimeFormatter(
+    annotationGroups.size > 0,
+    locale,
+    annotationWindow?.timeZone ?? "UTC",
+  );
   const resolvedComparisonLabel = comparisonLabel ?? "Comparison";
   const renderPairValue = (
     currentValue: number | null,
@@ -688,35 +729,76 @@ export const RetentionMatrix = memo(function RetentionMatrix({
                         );
                       })}
                     </tr>
-                    {viewModel.cohorts.map((cohort) => (
-                      <tr key={cohort.bucket} className="group">
-                        <th
+                    {viewModel.cohorts.map((cohort) => {
+                      const marks = annotationGroups.get(cohort.bucket);
+                      return (
+                        <tr
+                          key={cohort.bucket}
+                          data-retention-annotations={
+                            marks?.length || undefined
+                          }
                           className={cn(
-                            RETENTION_COHORT_COLUMN,
-                            "sticky left-0 z-30 truncate border-b bg-card py-2 pr-2 pl-3 font-mono font-medium group-hover:bg-muted",
+                            "group",
+                            marks?.length &&
+                              "[&>td:not(.sticky)]:relative [&>*]:before:pointer-events-none [&>*]:before:absolute [&>*]:before:inset-x-0 [&>*]:before:top-0 [&>*]:before:z-10 [&>*]:before:border-t [&>*]:before:border-dashed [&>*]:before:border-muted-foreground/60",
                           )}
                         >
-                          {cohort.label}
-                        </th>
-                        <td
-                          className={cn(
-                            RETENTION_SIZE_COLUMN,
-                            "sticky left-[var(--retention-cohort-width)] z-30 border-r border-b bg-card px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap text-muted-foreground group-hover:bg-muted",
-                          )}
-                        >
-                          {numberFormat(locale, cohort.size)}
-                        </td>
-                        {cohort.cells.map((cell) => (
-                          <RetentionCell
-                            key={`${cohort.bucket}-${cell.index}`}
-                            locale={locale}
-                            labels={labels}
-                            cohort={cohort}
-                            cell={cell}
-                          />
-                        ))}
-                      </tr>
-                    ))}
+                          <th
+                            className={cn(
+                              RETENTION_COHORT_COLUMN,
+                              "sticky left-0 z-30 truncate border-b bg-card py-2 pr-2 pl-3 font-mono font-medium group-hover:bg-muted",
+                            )}
+                          >
+                            {marks?.length ? (
+                              <AnnotationTooltip
+                                items={marks}
+                                formatTime={formatAnnotationTime}
+                                side="right"
+                              >
+                                <span
+                                  tabIndex={0}
+                                  aria-label={annotationAccessibleLabel(
+                                    marks,
+                                    formatAnnotationTime,
+                                  )}
+                                  data-annotation-trigger=""
+                                  className="flex min-w-0 items-center gap-1 cursor-default outline-none focus-visible:underline"
+                                >
+                                  <span className="truncate">
+                                    {cohort.label}
+                                  </span>
+                                  <span
+                                    data-retention-annotation-count=""
+                                    className="shrink-0 text-[10px] text-muted-foreground"
+                                  >
+                                    +{marks.length}
+                                  </span>
+                                </span>
+                              </AnnotationTooltip>
+                            ) : (
+                              cohort.label
+                            )}
+                          </th>
+                          <td
+                            className={cn(
+                              RETENTION_SIZE_COLUMN,
+                              "sticky left-[var(--retention-cohort-width)] z-30 border-r border-b bg-card px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap text-muted-foreground group-hover:bg-muted",
+                            )}
+                          >
+                            {numberFormat(locale, cohort.size)}
+                          </td>
+                          {cohort.cells.map((cell) => (
+                            <RetentionCell
+                              key={`${cohort.bucket}-${cell.index}`}
+                              locale={locale}
+                              labels={labels}
+                              cohort={cohort}
+                              cell={cell}
+                            />
+                          ))}
+                        </tr>
+                      );
+                    })}
                   </>
                 )}
               </tbody>

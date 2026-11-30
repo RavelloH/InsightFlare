@@ -19,6 +19,8 @@ export interface TrafficPairDataPoint {
 }
 
 export interface TrafficPairChartPoint extends TrafficPairDataPoint {
+  /** First original bucket in a downsampled group; the x-axis retains the last bucket. */
+  bucketStartMs?: number;
   nonVisitorViews: number;
 }
 
@@ -78,11 +80,18 @@ export function createTrafficPairChartData(
     maxPoints ?? completed.length,
   );
 
-  return normalized.map((point) => {
+  const chunkSize =
+    normalized.length < completed.length && maxPoints !== undefined
+      ? Math.ceil(completed.length / maxPoints)
+      : 1;
+  return normalized.map((point, index) => {
     const views = safeChartCount(point.views);
     const visitors = Math.min(safeChartCount(point.visitors), views);
     return {
       timestampMs: point.timestampMs,
+      ...(chunkSize > 1
+        ? { bucketStartMs: completed[index * chunkSize]?.timestampMs }
+        : {}),
       views,
       visitors,
       nonVisitorViews: Math.max(0, views - visitors),

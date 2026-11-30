@@ -1,3 +1,9 @@
+import {
+  AnnotationCoverageNotice,
+  type AnnotationCoverageStatus,
+} from "@/components/dashboard/annotations/annotation-coverage-notice";
+import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
+import type { Annotation } from "@/lib/site-annotations/client/api";
 import { type ComponentType, memo, type ReactNode, useMemo } from "react";
 import {
   ShareTrendAreaChart,
@@ -310,6 +316,8 @@ function ShareTrendPeriodLabel({ label }: { label: string }) {
   );
 }
 export interface ShareTrendChartCardProps {
+  annotations?: readonly Annotation[];
+  annotationStatus?: AnnotationCoverageStatus;
   locale: Locale;
   messages: AppMessages;
   title: string;
@@ -335,6 +343,8 @@ export const ShareTrendChartCard = memo(function ShareTrendChartCard({
   title,
   trendData,
   dataWindow,
+  annotations,
+  annotationStatus,
   comparisonTrendData,
   comparisonDataWindow,
   comparisonLabel,
@@ -420,6 +430,9 @@ export const ShareTrendChartCard = memo(function ShareTrendChartCard({
         {headerBelow ? <div>{headerBelow}</div> : null}
       </CardHeader>
       <CardContent>
+        {annotationStatus ? (
+          <AnnotationCoverageNotice locale={locale} status={annotationStatus} />
+        ) : null}
         <ContentSwitch
           loading={false}
           hasContent={shouldRenderChart || hasComparison}
@@ -445,6 +458,8 @@ export const ShareTrendChartCard = memo(function ShareTrendChartCard({
                         ) : null}
                         <ShareTrendAreaChart
                           data={chartData}
+                          annotations={annotations}
+                          annotationRange={dataWindow}
                           series={chartSeries}
                           locale={locale}
                           timeZone={dataWindow.timeZone}
@@ -704,6 +719,15 @@ export const ShareTrendCard = memo(function ShareTrendCard({
   );
   const trendData = trendQueryData?.trendData ?? fallbackTrendData;
   const dataWindow = trendQueryData?.dataWindow ?? currentDataWindow;
+  const { annotations, annotationStatus } = useSiteChartAnnotations(
+    siteId,
+    currentDataWindow,
+    {
+      enabled: queryReady,
+      transport,
+      displayRange: dataWindow,
+    },
+  );
   const comparisonTrendData = comparisonQuery
     ? trendQueryData?.comparisonTrendData
     : undefined;
@@ -725,6 +749,8 @@ export const ShareTrendCard = memo(function ShareTrendCard({
       messages={messages}
       title={title}
       trendData={trendData}
+      annotations={annotations}
+      annotationStatus={annotationStatus}
       dataWindow={dataWindow}
       comparisonTrendData={comparisonTrendData}
       comparisonDataWindow={resolvedComparisonDataWindow}

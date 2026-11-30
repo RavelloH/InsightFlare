@@ -18,6 +18,7 @@ export interface OverviewClientPageProps {
   siteDomain: string;
   pathname: string;
   showSourceLinkTab?: boolean;
+  annotationsAccess?: { userId: string; canManage: boolean };
   deferredReads?: DeferredPrivateReads | null;
   transport?: PrivateReadTransport;
   queryEnabled?: boolean;

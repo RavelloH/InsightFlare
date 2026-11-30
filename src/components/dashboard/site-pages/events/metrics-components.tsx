@@ -1,3 +1,4 @@
+import type { Annotation } from "@/lib/site-annotations/client/api";
 import { memo, useMemo } from "react";
 import {
   createEventMetricItems as createSharedEventMetricItems,
@@ -55,6 +56,7 @@ export const EventTrendStackedBarCard = memo(function EventTrendStackedBarCard({
   currentPeriodLabel,
   comparisonLabel,
   onSelectEvent,
+  annotations,
 }: {
   locale: Locale;
   labels: EventPageCopy;
@@ -72,6 +74,7 @@ export const EventTrendStackedBarCard = memo(function EventTrendStackedBarCard({
   currentPeriodLabel?: string;
   comparisonLabel?: string;
   onSelectEvent?: (eventName: string) => void;
+  annotations?: readonly Annotation[];
 }) {
   const cardLabels = useMemo(
     () => ({
@@ -103,6 +106,8 @@ export const EventTrendStackedBarCard = memo(function EventTrendStackedBarCard({
       loading={loading}
       comparisonLabel={comparisonLabel}
       onSelectEvent={onSelectEvent}
+      annotations={annotations}
+      annotationRange={timeWindow}
     />
   );
 });

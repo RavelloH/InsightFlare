@@ -31,7 +31,8 @@ export interface EventTrendCardTrend {
   readonly data: EventsTrendData["data"];
 }
 
-export interface EventTrendCardProps {
+import type { ChartAnnotationOptions } from "../annotations/use-annotation-layer";
+export interface EventTrendCardProps extends ChartAnnotationOptions {
   readonly locale: string;
   readonly labels: EventTrendCardLabels;
   readonly trend: EventTrendCardTrend;
@@ -56,6 +57,8 @@ export const EventTrendCard = memo(function EventTrendCard({
   comparisonLabel,
   palette,
   onSelectEvent,
+  annotations,
+  annotationRange,
 }: EventTrendCardProps) {
   const comparisonSeries = useMemo(
     () =>
@@ -119,6 +122,8 @@ export const EventTrendCard = memo(function EventTrendCard({
           comparisonTo={comparisonWindow?.to}
           comparisonLabel={comparisonLabel}
           onSelectEvent={onSelectEvent}
+          annotations={annotations}
+          annotationRange={annotationRange}
         />
       </CardContent>
     </Card>

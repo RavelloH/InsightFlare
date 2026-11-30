@@ -9,6 +9,10 @@ import {
   fromZodIssues,
 } from "@/lib/api-v1/contract/errors";
 import {
+  CreateAnnotationInputSchema,
+  GetAnnotationInputSchema,
+  ListAnnotationsInputSchema,
+  UpdateAnnotationInputSchema,
   CreateFunnelInputSchema,
   CreateGoalInputSchema,
   CreateSiteInputSchema,
@@ -56,6 +60,11 @@ type ResourceRouteId =
   | "funnels.get"
   | "funnels.update"
   | "funnels.delete"
+  | "annotations.list"
+  | "annotations.create"
+  | "annotations.get"
+  | "annotations.update"
+  | "annotations.delete"
   | "goals.list"
   | "goals.create"
   | "goals.get"
@@ -181,6 +190,38 @@ const routeConfigs: Record<ResourceRouteId, ResourceRouteConfig> = {
     schema: GetFunnelInputSchema,
     successStatus: 204,
   },
+  "annotations.list": {
+    operation: "annotations.list",
+    method: "GET",
+    scope: "analysis:read",
+    schema: ListAnnotationsInputSchema,
+  },
+  "annotations.create": {
+    operation: "annotations.create",
+    method: "POST",
+    scope: "analysis:write",
+    schema: CreateAnnotationInputSchema,
+    successStatus: 201,
+  },
+  "annotations.get": {
+    operation: "annotations.get",
+    method: "GET",
+    scope: "analysis:read",
+    schema: GetAnnotationInputSchema,
+  },
+  "annotations.update": {
+    operation: "annotations.update",
+    method: "PATCH",
+    scope: "analysis:write",
+    schema: UpdateAnnotationInputSchema,
+  },
+  "annotations.delete": {
+    operation: "annotations.delete",
+    method: "DELETE",
+    scope: "analysis:write",
+    schema: GetAnnotationInputSchema,
+    successStatus: 204,
+  },
   "goals.list": {
     operation: "goals.list",
     method: "GET",
@@ -270,6 +311,7 @@ export async function handlePlannedResourceRoute(input: {
   readonly siteId?: string;
   readonly funnelId?: string;
   readonly goalId?: string;
+  readonly annotationId?: string;
   readonly allow?: string;
 }): Promise<Response> {
   const config = routeConfigs[input.routeId];
@@ -313,11 +355,33 @@ export async function handlePlannedResourceRoute(input: {
   const isPaginatedCollection =
     config.operation === "sites.list" ||
     config.operation === "funnels.list" ||
-    config.operation === "goals.list";
+    config.operation === "goals.list" ||
+    config.operation === "annotations.list";
   const query = new URL(request.url).searchParams;
+  const isAnnotationsList = config.operation === "annotations.list";
+  const allowedQueryKeys = isAnnotationsList
+    ? ["limit", "cursor", "from", "to"]
+    : ["limit", "cursor"];
+  if (
+    isAnnotationsList &&
+    [...query.keys()].some(
+      (key) =>
+        !allowedQueryKeys.includes(key) ||
+        query.getAll(key).length !== 1 ||
+        query.get(key)?.trim() === "",
+    )
+  ) {
+    return error(request, "validation_failed");
+  }
   const queryInput = isPaginatedCollection
-    ? [...query.keys()].every((key) => key === "limit" || key === "cursor")
+    ? [...query.keys()].every((key) => allowedQueryKeys.includes(key))
       ? {
+          ...(isAnnotationsList && query.has("from")
+            ? { from: Number(query.get("from")) }
+            : {}),
+          ...(isAnnotationsList && query.has("to")
+            ? { to: Number(query.get("to")) }
+            : {}),
           page: {
             ...(query.has("limit")
               ? { limit: Number(query.get("limit")) }
@@ -333,6 +397,7 @@ export async function handlePlannedResourceRoute(input: {
     ...(input.siteId ? { siteId: input.siteId } : {}),
     ...(input.funnelId ? { funnelId: input.funnelId } : {}),
     ...(input.goalId ? { goalId: input.goalId } : {}),
+    ...(input.annotationId ? { annotationId: input.annotationId } : {}),
     ...(config.operation === "settings.trackingScript.get"
       ? { origin: new URL(request.url).origin }
       : {}),
@@ -381,5 +446,9 @@ export async function handlePlannedResourceRoute(input: {
     );
   }
   if (config.successStatus === 204) return new Response(null, { status: 204 });
-  return jsonSuccess(result.value, { request, status: config.successStatus });
+  return jsonSuccess(result.value, {
+    request,
+    status: config.successStatus,
+    includeGeneratedAt: !config.operation.startsWith("annotations."),
+  });
 }

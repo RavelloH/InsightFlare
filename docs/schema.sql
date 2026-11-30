@@ -49,6 +49,28 @@ CREATE INDEX idx_analysis_definitions_site_archived
 CREATE INDEX idx_analysis_definitions_site_kind
   ON analysis_definitions(site_id, kind);
 
+CREATE TABLE annotations (
+  id TEXT PRIMARY KEY NOT NULL,
+  site_id TEXT NOT NULL,
+  occurred_at INTEGER NOT NULL CHECK (occurred_at >= 0),
+  title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 120),
+  description TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 2000),
+  source TEXT NOT NULL DEFAULT 'manual',
+  external_id TEXT,
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  created_by_user_id TEXT,
+  created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  FOREIGN KEY (site_id) REFERENCES sites(id) ON DELETE CASCADE,
+  FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE UNIQUE INDEX idx_annotations_external
+  ON annotations(site_id, source, external_id)
+  WHERE external_id IS NOT NULL;
+CREATE INDEX idx_annotations_site_time
+  ON annotations(site_id, occurred_at, id);
+
 CREATE TABLE api_keys (
   id TEXT PRIMARY KEY,
   team_id TEXT NOT NULL,
@@ -666,4 +688,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0044_migrate_legacy_bot_analytics_config.sql'),
   ('0045_team_owner_lookup_index.sql'),
   ('0046_create_dashboards.sql'),
-  ('0047_user_account_preferences.sql');
+  ('0047_user_account_preferences.sql'),
+  ('0048_create_annotations.sql');

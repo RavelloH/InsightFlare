@@ -1,3 +1,5 @@
+import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
+import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import { useMemo } from "react";
 import {
   createRetentionMetricItems,
@@ -58,6 +60,13 @@ export function RetentionClientPage({
     [comparisonQuery],
   );
   const granularity = timeWindow.interval;
+  const { annotations, annotationStatus } = useSiteChartAnnotations(
+    siteId,
+    timeWindow,
+    {
+      enabled: !comparisonQuery,
+    },
+  );
   const loadingShape = useMemo(
     () => retentionLoadingShape(timeWindow, granularity, filters),
     [filters, granularity, timeWindow],
@@ -184,15 +193,23 @@ export function RetentionClientPage({
 
       {resolvedLoading || (!error && !isEmpty) ? (
         <div className="space-y-4">
-          <RetentionMatrix
-            locale={locale}
-            labels={viewLabels}
-            viewModel={viewModel}
-            comparisonViewModel={comparisonViewModel}
-            comparisonLabel={comparisonLabel}
-            loading={resolvedLoading}
-            loadingShape={loadingShape}
-          />
+          <div>
+            <AnnotationCoverageNotice
+              locale={locale}
+              status={annotationStatus}
+            />
+            <RetentionMatrix
+              locale={locale}
+              labels={viewLabels}
+              viewModel={viewModel}
+              annotations={annotations}
+              annotationWindow={timeWindow}
+              comparisonViewModel={comparisonViewModel}
+              comparisonLabel={comparisonLabel}
+              loading={resolvedLoading}
+              loadingShape={loadingShape}
+            />
+          </div>
         </div>
       ) : (
         <AutoTransition

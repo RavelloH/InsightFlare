@@ -1,3 +1,5 @@
+import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
+import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import { memo, useMemo } from "react";
 import { TrafficPairBarChart } from "@insightflare/product-ui/charts";
 import { useDetailModalClose } from "@insightflare/product-ui/detail-drawer";
@@ -278,6 +280,10 @@ export const EventTypeDetailClientPage = memo(
       }),
       [window.from, window.interval, window.preset, window.timeZone, window.to],
     );
+    const { annotations, annotationStatus } = useSiteChartAnnotations(
+      siteId,
+      requestWindow,
+    );
     const requestKey = useMemo(
       () =>
         [
@@ -555,8 +561,14 @@ export const EventTypeDetailClientPage = memo(
               </CardTitle>
             </CardHeader>
             <CardContent>
+              <AnnotationCoverageNotice
+                locale={locale}
+                status={annotationStatus}
+              />
               <TrafficPairBarChart
                 data={trendData}
+                annotations={annotations}
+                annotationRange={requestWindow}
                 locale={locale}
                 timeZone={requestWindow.timeZone}
                 interval={requestWindow.interval}

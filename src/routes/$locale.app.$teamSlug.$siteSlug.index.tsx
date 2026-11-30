@@ -4,6 +4,7 @@ import { overviewSummaryQueryOptions } from "@/components/dashboard/site-pages/o
 import { OverviewClientPage } from "@/components/dashboard/site-pages/overview/overview-client-page";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
 import { resolveDashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
+import { canManageTeam } from "@/lib/dashboard/permissions";
 import { buildSitePath } from "@/lib/dashboard/paths";
 import { analyticsNavigationInput } from "@/lib/dashboard/query-preferences";
 import { loadSiteAnalyticsStream } from "@/lib/dashboard/route-data";
@@ -78,6 +79,13 @@ function SiteOverviewPage() {
   return (
     <OverviewClientPage
       deferredReads={reads}
+      annotationsAccess={{
+        userId: siteContext.user.id,
+        canManage: canManageTeam(
+          siteContext.activeTeam.membershipRole,
+          siteContext.user.systemRole,
+        ),
+      }}
       locale={locale}
       messages={messages}
       siteId={siteContext.activeSite.id}

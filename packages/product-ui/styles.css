@@ -1,3 +1,28 @@
 @reference "@insightflare/ui/styles.css";
 @import "tailwindcss/utilities.css" layer(utilities);
 @source "./src";
+
+/* A marker can mount before the chart's initial reveal finishes. Allow the
+   chart to settle briefly, then reveal the marker as a single keyed group. */
+@keyframes annotation-appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-chart-annotations][data-annotation-reveal-ready="false"]
+    [data-annotation-trigger] {
+    opacity: 0;
+  }
+
+  [data-chart-annotations][data-annotation-reveal-ready="true"]
+    [data-annotation-trigger],
+  [data-retention-annotations] > *::before,
+  [data-retention-annotations] [data-retention-annotation-count] {
+    animation: annotation-appear 420ms ease-out 100ms both;
+  }
+}

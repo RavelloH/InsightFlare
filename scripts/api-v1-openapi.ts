@@ -280,7 +280,11 @@ function operationDoc(operationId: string): ApiV1OperationDoc {
 }
 function successStatus(method: string, operationId: string): string {
   if (method === "DELETE") return "204";
-  if (operationId === "sites.create" || operationId === "funnels.create") {
+  if (
+    operationId === "sites.create" ||
+    operationId === "funnels.create" ||
+    operationId === "annotations.create"
+  ) {
     return "201";
   }
   return "200";
