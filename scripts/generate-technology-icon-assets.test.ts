@@ -13,15 +13,35 @@ import {
 } from "@insightflare/product-ui/icons";
 import { describe, expect, it } from "vitest";
 
+import {
+  ALL_BROWSERS,
+  ALL_OS,
+  BROWSER_MARKET_WEIGHTS,
+} from "../src/lib/demo/realtime/dimension-pools";
 import { generateTechnologyIconAssets } from "./generate-technology-icon-assets";
 
 describe("technology icons", () => {
+  it("covers every browser and operating system in the Demo dimension pools", () => {
+    for (const browser of new Set([
+      ...ALL_BROWSERS,
+      ...BROWSER_MARKET_WEIGHTS.map(({ label }) => label),
+    ])) {
+      expect(resolveBrowserIconKey(browser), browser).not.toBe("unknown");
+    }
+    for (const os of ALL_OS) {
+      expect(resolveOsIconKey(os), os).not.toBe("unknown");
+    }
+  });
   it.each([
     ["115", "115"],
     ["115 Browser", "115"],
     ["Catsxp", "catsxp"],
     ["AVG Secure Browser", "avg-secure-browser"],
     ["XiaoMiBrowser", "miui"],
+    ["Mi Browser", "miui"],
+    ["Mi Browser 19.0", "miui"],
+    ["MiBrowser", "miui"],
+    ["  MI BROWSER  ", "miui"],
     ["Quark", "quark"],
     ["WebKit", "webkit"],
     ["Vivo Browser", "vivo"],

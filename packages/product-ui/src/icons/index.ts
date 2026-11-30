@@ -239,6 +239,7 @@ export function resolveBrowserIconKey(value: string): string {
   if (normalized.includes("avg secure browser")) return "avg-secure-browser";
   if (normalized.includes("quark")) return "quark";
   if (
+    /^mi[\s-]*browser(?:\b|\d)/.test(normalized) ||
     normalized.includes("xiaomibrowser") ||
     normalized.includes("xiaomi browser") ||
     normalized.includes("miui")
