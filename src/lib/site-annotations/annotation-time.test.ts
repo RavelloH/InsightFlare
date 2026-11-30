@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
+
+import { resolveTimeWindow } from "@/lib/dashboard/query-state";
+
 import {
   annotationLocalInput,
   annotationTimeCandidates,
   annotationUtcOffset,
   parseAnnotationDateTime,
 } from "./annotation-time";
-import { resolveTimeWindow } from "@/lib/dashboard/query-state";
 import { annotationCoverageRange } from "./coverage";
 
 describe("annotation reporting time zone", () => {

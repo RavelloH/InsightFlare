@@ -17,10 +17,9 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { ChartAnnotationLayer } from "../annotations/chart-annotation-layer";
-import type { ChartAnnotation } from "../annotations/annotation-layout";
-import { addZonedInterval } from "./time-zone";
 
+import type { ChartAnnotation } from "../annotations/annotation-layout";
+import { ChartAnnotationLayer } from "../annotations/chart-annotation-layer";
 import { cn } from "../utils/cn";
 import { intlLocale } from "./chart-format";
 import {
@@ -28,6 +27,7 @@ import {
   createChartAxisDateFormatter,
   createChartTooltipDateFormatter,
 } from "./chart-time";
+import { addZonedInterval } from "./time-zone";
 import {
   createTrafficPairChartConfig,
   createTrafficPairChartData,

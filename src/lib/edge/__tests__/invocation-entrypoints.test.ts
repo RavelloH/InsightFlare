@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type * as SsrRuntimeModule from "@/lib/edge/analytics/composition/ssr-query-runtime";
 import type * as PrivateDashboardModule from "@/lib/edge/analytics/interfaces/dashboard/private";
 import type { InvocationMetricsPoint } from "@/lib/edge/analytics-engine/invocation-schema";
 import type * as SiteAccessModule from "@/lib/edge/auth/site-access";
@@ -50,6 +51,22 @@ vi.mock(
     executePrivateTeamDashboard: vi.fn(),
   }),
 );
+vi.mock(
+  "@/lib/edge/analytics/composition/ssr-query-runtime",
+  async (importOriginal) => ({
+    ...(await importOriginal<typeof SsrRuntimeModule>()),
+    resolveDashboardSession: vi.fn(async () => ({ userId: "user-a" })),
+  }),
+);
+vi.mock("@/lib/api-v1/resources/annotations-service", () => ({
+  executePrivateAnnotationOperation: vi.fn(async () => ({
+    ok: true,
+    value: {
+      items: [],
+      pagination: { limit: 200, returned: 0, hasMore: false, nextCursor: null },
+    },
+  })),
+}));
 const { readCachedSidebarTeamDashboard, startSiteAnalyticsStream } =
   await import("@/lib/dashboard/server/query");
 const { resolvePrivateSite } = await import("@/lib/edge/auth/site-access");
@@ -282,7 +299,24 @@ describe("actual Worker top-level invocation entrypoints", () => {
       f.ctx,
     );
     expect(await response.text()).toBe("shell");
-    expect(Object.keys(reads!)).toHaveLength(6);
+    expect(Object.keys(reads!)).toHaveLength(7);
+    const annotationRead = Object.keys(reads!).find((key) =>
+      key.includes("/api/private/annotations"),
+    );
+    expect(annotationRead).toBeDefined();
+    await expect(reads![annotationRead!]).resolves.toEqual({
+      value: {
+        data: {
+          items: [],
+          pagination: {
+            limit: 200,
+            returned: 0,
+            hasMore: false,
+            nextCursor: null,
+          },
+        },
+      },
+    });
     const source = Object.keys(reads!).find((key) =>
       key.includes("overview-source-domain"),
     )!;
@@ -479,7 +513,24 @@ describe("actual Worker top-level invocation entrypoints", () => {
       f.ctx,
     );
     expect(await response.text()).toBe("shell");
-    expect(Object.keys(reads!)).toHaveLength(5);
+    expect(Object.keys(reads!)).toHaveLength(6);
+    const annotationRead = Object.keys(reads!).find((key) =>
+      key.includes("/api/private/annotations"),
+    );
+    expect(annotationRead).toBeDefined();
+    await expect(reads![annotationRead!]).resolves.toEqual({
+      value: {
+        data: {
+          items: [],
+          pagination: {
+            limit: 200,
+            returned: 0,
+            hasMore: false,
+            nextCursor: null,
+          },
+        },
+      },
+    });
     const radar = Object.keys(reads!).find((key) =>
       key.includes("referrer-radar"),
     )!;
@@ -621,7 +672,24 @@ describe("actual Worker top-level invocation entrypoints", () => {
       f.ctx,
     );
     expect(await response.text()).toBe("shell");
-    expect(Object.keys(reads!)).toHaveLength(3);
+    expect(Object.keys(reads!)).toHaveLength(4);
+    const annotationRead = Object.keys(reads!).find((key) =>
+      key.includes("/api/private/annotations"),
+    );
+    expect(annotationRead).toBeDefined();
+    await expect(reads![annotationRead!]).resolves.toEqual({
+      value: {
+        data: {
+          items: [],
+          pagination: {
+            limit: 200,
+            returned: 0,
+            hasMore: false,
+            nextCursor: null,
+          },
+        },
+      },
+    });
     const trend = Object.keys(reads!).find((key) =>
       key.includes("events-trend"),
     )!;

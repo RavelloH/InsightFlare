@@ -1,4 +1,3 @@
-import type { Annotation } from "@/lib/site-annotations/client/api";
 import { memo, useMemo } from "react";
 import {
   createEventMetricItems as createSharedEventMetricItems,
@@ -13,6 +12,7 @@ import type {
   EventTrendSeries,
 } from "@/lib/dashboard-api/client/edge";
 import type { Locale } from "@/lib/i18n/config";
+import type { Annotation } from "@/lib/site-annotations/client/api";
 
 import { type EventMetricSummary, type EventPageCopy } from "./types";
 export function createEventMetricItems({

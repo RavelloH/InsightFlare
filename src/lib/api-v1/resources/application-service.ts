@@ -17,6 +17,10 @@ import {
   type TrackingSettingsSchema,
 } from "@/lib/api-v1/contract/resources";
 import {
+  type AnnotationOperation,
+  executeAuthorizedAnnotationOperation,
+} from "@/lib/api-v1/resources/annotations-service";
+import {
   and,
   compileD1Mutation,
   compileD1Query,
@@ -61,10 +65,6 @@ import {
   readSiteScriptSettings,
   upsertSiteScriptSettings,
 } from "@/lib/edge/sites/settings-store";
-import {
-  executeAuthorizedAnnotationOperation,
-  type AnnotationOperation,
-} from "@/lib/api-v1/resources/annotations-service";
 import type { Env } from "@/lib/edge/types";
 import {
   decodePageCursor,

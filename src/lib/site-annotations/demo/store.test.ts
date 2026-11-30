@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+
 import { DEMO_SITE_PROFILES } from "@/lib/demo/data/site-profiles";
+
 import { DEMO_ANNOTATION_SEEDS } from "./seeds";
 import { createDemoAnnotationsStore } from "./store";
 

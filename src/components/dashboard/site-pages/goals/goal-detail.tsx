@@ -1,5 +1,3 @@
-import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
-import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import { useState } from "react";
 import { Button } from "@insightflare/ui/button";
 import {
@@ -20,6 +18,8 @@ import {
 } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
+import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
+import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import { AnalysisJourneyTable } from "@/components/dashboard/site-pages/journeys/analysis-journey-table";
 import {
   fetchGoalSummary,

@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
+
 import { Clickable } from "../src/components/ui/clickable";
 
 it("activates via real click events on Enter and Space, but not when disabled", async () => {

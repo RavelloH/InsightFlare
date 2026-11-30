@@ -1,12 +1,4 @@
-import { memo, useMemo, type ReactNode } from "react";
-import { type ChartAnnotation } from "../annotations/annotation-layout";
-import {
-  AnnotationTooltip,
-  annotationAccessibleLabel,
-} from "../annotations/annotation-tooltip";
-import { startOfZonedInterval } from "../charts/time-zone";
-import type { ChartTimeWindow } from "../charts/types";
-import { useAnnotationTimeFormatter } from "../annotations/use-annotation-layer";
+import { memo, type ReactNode, useMemo } from "react";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import {
   Card,
@@ -23,7 +15,15 @@ import {
   AnalyticsTooltipProvider,
   AnalyticsTooltipTarget,
 } from "../analytics-tooltip";
+import { type ChartAnnotation } from "../annotations/annotation-layout";
+import {
+  annotationAccessibleLabel,
+  AnnotationTooltip,
+} from "../annotations/annotation-tooltip";
+import { useAnnotationTimeFormatter } from "../annotations/use-annotation-layer";
 import { numberFormat, percentFormat } from "../charts/chart-format";
+import { startOfZonedInterval } from "../charts/time-zone";
+import type { ChartTimeWindow } from "../charts/types";
 import { cn } from "../utils/cn";
 import {
   retentionAverageAt,

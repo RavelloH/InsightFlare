@@ -3,9 +3,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
 import { TooltipProvider } from "@insightflare/ui/tooltip";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ChartAnnotationLayer } from "./chart-annotation-layer";
-import { AnnotationTooltip } from "./annotation-tooltip";
+
 import { createTrafficPairChartData } from "../charts/traffic-pair-chart";
+import { AnnotationTooltip } from "./annotation-tooltip";
+import { ChartAnnotationLayer } from "./chart-annotation-layer";
 
 const items = [
   {

@@ -4,8 +4,8 @@ import { overviewSummaryQueryOptions } from "@/components/dashboard/site-pages/o
 import { OverviewClientPage } from "@/components/dashboard/site-pages/overview/overview-client-page";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
 import { resolveDashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
-import { canManageTeam } from "@/lib/dashboard/permissions";
 import { buildSitePath } from "@/lib/dashboard/paths";
+import { canManageTeam } from "@/lib/dashboard/permissions";
 import { analyticsNavigationInput } from "@/lib/dashboard/query-preferences";
 import { loadSiteAnalyticsStream } from "@/lib/dashboard/route-data";
 import { resolveFilterScope } from "@/lib/edge/analytics/contract/scoped-filter";

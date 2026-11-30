@@ -13,8 +13,8 @@ import {
   methodNotAllowed,
 } from "@/lib/api-v1/contract/wire-helpers";
 import {
-  executePrivateAnnotationOperation,
   type AnnotationOperation,
+  executePrivateAnnotationOperation,
 } from "@/lib/api-v1/resources/annotations-service";
 import { resolvePrivateSiteMiddleware } from "@/lib/hono/middleware/site";
 import type { AppEnv } from "@/lib/hono/types";

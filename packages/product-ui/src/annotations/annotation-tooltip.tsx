@@ -4,6 +4,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@insightflare/ui/tooltip";
+
 import type { ChartAnnotation } from "./annotation-layout";
 
 const MAX_DETAILS = 12;

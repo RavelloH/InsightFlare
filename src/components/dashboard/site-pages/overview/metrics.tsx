@@ -1,11 +1,4 @@
-import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
 import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
-import {
-  annotationCoverageQueryOptions,
-  annotationsInRange,
-} from "@/lib/site-annotations/client/query";
-import { SiteAnnotationManager } from "@/components/dashboard/annotations/annotation-manager";
 import { TrafficPairBarChart } from "@insightflare/product-ui/charts";
 import {
   type OverviewMetricKey,
@@ -19,15 +12,21 @@ import {
   CardTitle,
 } from "@insightflare/ui/card";
 import { RiLineChartLine } from "@remixicon/react";
+import { useQuery } from "@tanstack/react-query";
 
+import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
+import { SiteAnnotationManager } from "@/components/dashboard/annotations/annotation-manager";
 import {
   durationFormat,
   intlLocale,
   numberFormat,
   percentFormat,
-  shortDateTime,
 } from "@/lib/dashboard/format";
 import { buildOverviewMetricsLabels } from "@/lib/product-ui-labels/overview";
+import {
+  annotationCoverageQueryOptions,
+  annotationsInRange,
+} from "@/lib/site-annotations/client/query";
 
 import {
   buildOverviewMetricSeries,
@@ -243,7 +242,6 @@ export function OverviewTrendSection({
   );
   const {
     data: trendQueryData,
-    dataUpdatedAt,
     isFetching,
     isPending,
   } = useOverviewSummaryQuery({
@@ -306,27 +304,17 @@ export function OverviewTrendSection({
           <RiLineChartLine className="size-4" />
           {messages.overview.trendTitle}
         </CardTitle>
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="text-xs text-muted-foreground">
-            {messages.common.lastUpdated}:{" "}
-            {shortDateTime(
-              locale,
-              dataUpdatedAt || dataWindow.to,
-              dataWindow.timeZone,
-            )}
-          </span>
-          {annotationsAccess && !siteId.startsWith("public:") ? (
-            <SiteAnnotationManager
-              key={annotationsAccess.userId + ":" + siteId}
-              {...annotationsAccess}
-              siteId={siteId}
-              range={{ from: window.from, to: window.to }}
-              timeZone={window.timeZone}
-              locale={locale}
-              messages={messages}
-            />
-          ) : null}
-        </div>
+        {annotationsAccess && !siteId.startsWith("public:") ? (
+          <SiteAnnotationManager
+            key={annotationsAccess.userId + ":" + siteId}
+            {...annotationsAccess}
+            siteId={siteId}
+            range={{ from: window.from, to: window.to }}
+            timeZone={window.timeZone}
+            locale={locale}
+            messages={messages}
+          />
+        ) : null}
       </CardHeader>
       <CardContent>
         {annotationsAccess ? (

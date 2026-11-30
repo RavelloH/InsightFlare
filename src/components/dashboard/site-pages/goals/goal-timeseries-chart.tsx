@@ -1,4 +1,3 @@
-import type { Annotation } from "@/lib/site-annotations/client/api";
 import { useMemo } from "react";
 import {
   type GoalTimeseriesChartPoint,
@@ -15,6 +14,7 @@ import type { GoalTimeseriesPoint } from "@/lib/dashboard-api/client/edge";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { buildGoalTimeseriesLabels } from "@/lib/product-ui-labels/goals";
+import type { Annotation } from "@/lib/site-annotations/client/api";
 type GoalChartMetric = GoalTimeseriesMetric;
 type GoalChartPoint = GoalTimeseriesChartPoint;
 interface GoalComparisonChartPoint extends GoalChartPoint {

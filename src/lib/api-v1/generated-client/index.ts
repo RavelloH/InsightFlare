@@ -1,5 +1,5 @@
 /* Generated from ApiV1RouteRegistry. Keep transport behavior stable. */
-import type { ZodType } from "zod";
+import type { infer as ZodInfer, ZodType } from "zod";
 
 import {
   type CapabilitiesData,
@@ -110,12 +110,9 @@ import {
   TypedBatchRequestSchema,
 } from "@/lib/api-v1/contract/dto/batch";
 import {
-  AnnotationResourceSchema,
   AnnotationResourcePageSchema,
+  AnnotationResourceSchema,
   CreateAnnotationInputSchema,
-  UpdateAnnotationInputSchema,
-  GetAnnotationInputSchema,
-  ListAnnotationsInputSchema,
   CreateFunnelBodySchema,
   CreateGoalBodySchema,
   CreateSiteInputSchema,
@@ -123,11 +120,13 @@ import {
   type FunnelResourcePage,
   FunnelResourcePageSchema,
   FunnelResourceSchema,
+  GetAnnotationInputSchema,
   GetTeamVisibleSavedFilterInputSchema,
   type GoalResource,
   type GoalResourcePage,
   GoalResourcePageSchema,
   GoalResourceSchema,
+  ListAnnotationsInputSchema,
   type ListFunnelsInput,
   ListFunnelsInputSchema,
   type ListGoalsInput,
@@ -150,6 +149,7 @@ import {
   TrackingScriptSchema,
   type TrackingSettings,
   TrackingSettingsSchema,
+  UpdateAnnotationInputSchema,
   UpdateFunnelBodySchema,
   UpdateGoalBodySchema,
   UpdatePrivacySettingsBodySchema,
@@ -551,9 +551,7 @@ export interface ApiV1GeneratedClient {
     },
     options?: ApiV1GeneratedRequestOptions,
   ): Promise<
-    ApiV1GeneratedResult<
-      import("zod").infer<typeof AnnotationResourcePageSchema>
-    >
+    ApiV1GeneratedResult<ZodInfer<typeof AnnotationResourcePageSchema>>
   >;
   createAnnotation(
     siteId: string,
@@ -563,16 +561,12 @@ export interface ApiV1GeneratedClient {
       readonly description?: string;
     },
     options?: ApiV1GeneratedRequestOptions,
-  ): Promise<
-    ApiV1GeneratedResult<import("zod").infer<typeof AnnotationResourceSchema>>
-  >;
+  ): Promise<ApiV1GeneratedResult<ZodInfer<typeof AnnotationResourceSchema>>>;
   getAnnotation(
     siteId: string,
     annotationId: string,
     options?: ApiV1GeneratedRequestOptions,
-  ): Promise<
-    ApiV1GeneratedResult<import("zod").infer<typeof AnnotationResourceSchema>>
-  >;
+  ): Promise<ApiV1GeneratedResult<ZodInfer<typeof AnnotationResourceSchema>>>;
   updateAnnotation(
     siteId: string,
     annotationId: string,
@@ -582,9 +576,7 @@ export interface ApiV1GeneratedClient {
       readonly description?: string;
     },
     options?: ApiV1GeneratedRequestOptions,
-  ): Promise<
-    ApiV1GeneratedResult<import("zod").infer<typeof AnnotationResourceSchema>>
-  >;
+  ): Promise<ApiV1GeneratedResult<ZodInfer<typeof AnnotationResourceSchema>>>;
   deleteAnnotation(
     siteId: string,
     annotationId: string,

@@ -1,5 +1,3 @@
-import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
-import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import { useMemo } from "react";
 import {
   createRetentionMetricItems,
@@ -12,6 +10,8 @@ import { PageHeading } from "@insightflare/ui/page-heading";
 import { RiPulseLine, RiRepeat2Line } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
+import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
+import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import {
   dashboardComparisonLabel,
   useDashboardComparisonQuery,

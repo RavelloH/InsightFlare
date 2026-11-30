@@ -1,7 +1,6 @@
 import "@tanstack/react-start/server-only";
 
 import { readBoundedBody } from "@/lib/api-v1";
-import { startAnnotationInitialRead } from "@/lib/site-annotations/server/initial-read";
 import { startTechnologyInitialReads } from "@/lib/dashboard/client/data/browser";
 import { startEventsInitialReads } from "@/lib/dashboard/client/data/events";
 import { startGeoInitialReads } from "@/lib/dashboard/client/data/geo";
@@ -45,6 +44,7 @@ import {
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { Env } from "@/lib/edge/types";
+import { startAnnotationInitialRead } from "@/lib/site-annotations/server/initial-read";
 
 export interface ResolvedTeamDashboardRequest {
   readonly env: Env;

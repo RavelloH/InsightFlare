@@ -1,5 +1,6 @@
-import { queryOptions, type QueryClient } from "@tanstack/react-query";
+import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
+import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 import { consumeManagementSnapshot } from "@/lib/dashboard/management-data";
 import {
   type Annotation,
@@ -7,8 +8,6 @@ import {
   AnnotationRequestError,
   listAnnotations,
 } from "@/lib/site-annotations/client/api";
-
-import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 import {
   ANNOTATION_PAGE_LIMIT,
   annotationCoverageRange,

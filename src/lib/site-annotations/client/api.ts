@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
+
 import {
   AnnotationResourcePageSchema,
   AnnotationResourceSchema,
@@ -8,6 +8,7 @@ import {
   ListAnnotationsInputSchema,
   UpdateAnnotationInputSchema,
 } from "@/lib/api-v1/contract/resources";
+import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 
 export type Annotation = z.infer<typeof AnnotationResourceSchema>;
 export type AnnotationPage = z.infer<typeof AnnotationResourcePageSchema>;

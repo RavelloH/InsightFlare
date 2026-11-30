@@ -1,4 +1,3 @@
-import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import { memo, useMemo } from "react";
 import {
   keepPreviousData,
@@ -6,6 +5,7 @@ import {
   useQuery,
 } from "@tanstack/react-query";
 
+import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import {
   dashboardComparisonLabel,
   useDashboardComparisonQuery,

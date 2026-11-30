@@ -1,14 +1,8 @@
 import { useId, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import { Clickable } from "@insightflare/ui/clickable";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@insightflare/ui/tooltip";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 import {
@@ -23,29 +17,35 @@ import {
 } from "@insightflare/ui/responsive-dialog";
 import { Spinner } from "@insightflare/ui/spinner";
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@insightflare/ui/tooltip";
+import {
   RiAddLine,
   RiArrowLeftLine,
-  RiCalendarLine,
-  RiCloseLine,
-  RiHistoryLine,
-  RiRefreshLine,
-  RiTimeLine,
   RiArrowLeftSLine,
   RiArrowRightSLine,
+  RiCalendarLine,
   RiCheckLine,
+  RiCloseLine,
   RiDeleteBinLine,
   RiEditLine,
+  RiHistoryLine,
   RiPriceTag3Line,
+  RiRefreshLine,
+  RiTimeLine,
 } from "@remixicon/react";
+import { useQuery } from "@tanstack/react-query";
 
+import { shortDateTimeWithSeconds } from "@/lib/dashboard/format";
+import type { Locale } from "@/lib/i18n/config";
+import type { AppMessages } from "@/lib/i18n/messages";
 import {
   annotationLocalInput,
   annotationTimeCandidates,
   annotationUtcOffset,
 } from "@/lib/site-annotations/annotation-time";
-import { shortDateTimeWithSeconds } from "@/lib/dashboard/format";
-import type { Locale } from "@/lib/i18n/config";
-import type { AppMessages } from "@/lib/i18n/messages";
 import type { Annotation } from "@/lib/site-annotations/client/api";
 import { useSiteAnnotationMutations } from "@/lib/site-annotations/client/mutations";
 import {

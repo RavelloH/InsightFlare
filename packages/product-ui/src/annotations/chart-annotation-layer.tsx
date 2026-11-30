@@ -1,16 +1,16 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { TooltipProvider } from "@insightflare/ui/tooltip";
-import {
-  AnnotationTooltip,
-  annotationAccessibleLabel,
-} from "./annotation-tooltip";
 
 import {
-  type ChartAnnotation,
-  type AnnotationPlotRect,
   annotationBucketIndex,
+  type AnnotationPlotRect,
+  type ChartAnnotation,
   layoutAnnotationMarks,
 } from "./annotation-layout";
+import {
+  annotationAccessibleLabel,
+  AnnotationTooltip,
+} from "./annotation-tooltip";
 
 interface CategoryScale {
   (value: number): number | undefined;

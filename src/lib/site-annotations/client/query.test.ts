@@ -1,6 +1,8 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createDemoAnnotationsStore } from "@/lib/site-annotations/demo/store";
+
 import {
   annotationCoverageQueryOptions,
   annotationCoverageRange,
@@ -10,7 +12,6 @@ import {
   fetchAnnotationCoverage,
   invalidateSiteAnnotations,
 } from "./query";
-import { createDemoAnnotationsStore } from "../demo/store";
 
 const day = 86400000;
 const row = {

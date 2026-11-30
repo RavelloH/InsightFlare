@@ -59,11 +59,12 @@ vi.mock("@insightflare/ui/responsive-dialog", async () => {
   };
 });
 
-import {
-  SiteAnnotationManager,
-  parseAnnotationDateTime,
-} from "./annotation-manager";
 import { getMessages } from "@/lib/i18n/messages";
+
+import {
+  parseAnnotationDateTime,
+  SiteAnnotationManager,
+} from "./annotation-manager";
 
 const copy = getMessages("en");
 const row = {
@@ -233,10 +234,10 @@ describe("annotation manager", () => {
       (button) => button.textContent?.trim() === copy.siteAnnotations.back,
     );
     expect(save?.parentElement).toBe(back?.parentElement);
-    expect(save?.disabled).toBe(true);
+    expect(save?.hasAttribute("disabled")).toBe(true);
     expect(save?.querySelector("svg")).not.toBeNull();
     expect(back?.querySelector("svg")).not.toBeNull();
-    expect(back?.type).toBe("button");
+    expect(back?.getAttribute("type")).toBe("button");
     await click(copy.siteAnnotations.back);
     expect(host.textContent).toContain(copy.siteAnnotations.currentRange);
     for (const button of Array.from(host.querySelectorAll("button")))

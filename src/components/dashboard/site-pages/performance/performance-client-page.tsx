@@ -1,5 +1,3 @@
-import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
-import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import { useCallback, useMemo, useState } from "react";
 import {
   PerformanceTrendChart,
@@ -21,6 +19,8 @@ import {
   useQuery,
 } from "@tanstack/react-query";
 
+import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
+import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import {
   dashboardComparisonLabel,
   useDashboardComparisonQuery,

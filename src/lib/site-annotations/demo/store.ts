@@ -2,8 +2,8 @@ import type {
   AnnotationInput,
   AnnotationListOptions,
   AnnotationPatch,
-  SiteAnnotation,
   createSiteAnnotationsStore,
+  SiteAnnotation,
 } from "@/lib/edge/sites/annotations-store";
 
 import { DEMO_ANNOTATION_SEEDS } from "./seeds";

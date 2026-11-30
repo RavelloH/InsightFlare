@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+
 import { createApiV1GeneratedClient } from "@/lib/api-v1/generated-client";
 
 describe("generated annotation client", () => {

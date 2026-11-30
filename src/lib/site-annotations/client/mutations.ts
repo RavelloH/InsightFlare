@@ -2,9 +2,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import {
   type CreateAnnotation,
-  type UpdateAnnotation,
   createAnnotation,
   deleteAnnotation,
+  type UpdateAnnotation,
   updateAnnotation,
 } from "@/lib/site-annotations/client/api";
 import { invalidateSiteAnnotations } from "@/lib/site-annotations/client/query";

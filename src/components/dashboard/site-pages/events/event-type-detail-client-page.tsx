@@ -1,5 +1,3 @@
-import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
-import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import { memo, useMemo } from "react";
 import { TrafficPairBarChart } from "@insightflare/product-ui/charts";
 import { useDetailModalClose } from "@insightflare/product-ui/detail-drawer";
@@ -13,6 +11,8 @@ import { MetricSummaryGrid } from "@insightflare/ui/metric-summary-grid";
 import { RiPulseLine } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
+import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
+import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import { JourneyDetailStateSwitch } from "@/components/dashboard/journeys/journey-detail-state";
 import { useDashboardTimeWindow } from "@/components/dashboard/site-pages/common/use-dashboard-query";
 import { EventFieldsCard } from "@/components/dashboard/site-pages/events/fields-card";

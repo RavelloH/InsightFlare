@@ -1,13 +1,15 @@
-import type { AnnotationCoverageStatus } from "./annotation-coverage-notice";
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
+
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
+import type { Annotation } from "@/lib/site-annotations/client/api";
 import {
   annotationCoverageQueryOptions,
-  annotationsInRange,
   type AnnotationRange,
+  annotationsInRange,
 } from "@/lib/site-annotations/client/query";
-import type { Annotation } from "@/lib/site-annotations/client/api";
+
+import type { AnnotationCoverageStatus } from "./annotation-coverage-notice";
 
 const SiteAnnotationsContext = createContext<{
   userId: string;

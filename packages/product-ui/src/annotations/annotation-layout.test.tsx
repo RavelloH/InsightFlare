@@ -1,6 +1,7 @@
-import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
 import { renderToStaticMarkup } from "react-dom/server";
+import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
 import { describe, expect, it } from "vitest";
+
 import {
   annotationBucketIndex,
   layoutAnnotationMarks,

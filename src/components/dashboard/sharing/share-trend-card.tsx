@@ -1,9 +1,3 @@
-import {
-  AnnotationCoverageNotice,
-  type AnnotationCoverageStatus,
-} from "@/components/dashboard/annotations/annotation-coverage-notice";
-import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
-import type { Annotation } from "@/lib/site-annotations/client/api";
 import { type ComponentType, memo, type ReactNode, useMemo } from "react";
 import {
   ShareTrendAreaChart,
@@ -27,6 +21,11 @@ import {
 } from "@tanstack/react-query";
 
 import {
+  AnnotationCoverageNotice,
+  type AnnotationCoverageStatus,
+} from "@/components/dashboard/annotations/annotation-coverage-notice";
+import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
+import {
   dashboardComparisonLabel,
   useDashboardComparisonQuery,
 } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
@@ -49,6 +48,7 @@ import type {
 import type { FilterDocument } from "@/lib/filter-contract/index";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+import type { Annotation } from "@/lib/site-annotations/client/api";
 const CHART_COLORS = [
   "var(--color-chart-1)",
   "var(--color-chart-2)",

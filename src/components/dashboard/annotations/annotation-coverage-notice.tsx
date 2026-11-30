@@ -1,8 +1,9 @@
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { RiInformationLine } from "@remixicon/react";
-import { getMessages } from "@/lib/i18n/messages";
+
 import type { Locale } from "@/lib/i18n/config";
+import { getMessages } from "@/lib/i18n/messages";
 
 export type AnnotationCoverageStatus = "ok" | "error" | "truncated";
 

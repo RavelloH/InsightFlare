@@ -25,12 +25,12 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+
 import { ChartAnnotationLayer } from "../annotations/chart-annotation-layer";
 import {
   type ChartAnnotationOptions,
   useCategoricalAnnotationProps,
 } from "../annotations/use-annotation-layer";
-
 import { cn } from "../utils/cn";
 import { intlLocale, numberFormat } from "./chart-format";
 import {

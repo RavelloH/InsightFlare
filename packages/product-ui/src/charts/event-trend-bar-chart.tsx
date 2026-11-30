@@ -19,12 +19,12 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+
 import { ChartAnnotationLayer } from "../annotations/chart-annotation-layer";
 import {
   type ChartAnnotationOptions,
   useCategoricalAnnotationProps,
 } from "../annotations/use-annotation-layer";
-
 import { cn } from "../utils/cn";
 import { buildDisplayCategoryPalette } from "./chart-colors";
 import { intlLocale, numberFormat } from "./chart-format";
