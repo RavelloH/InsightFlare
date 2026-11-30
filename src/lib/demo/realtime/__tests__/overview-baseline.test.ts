@@ -160,4 +160,61 @@ describe("weighted demo overview projection", () => {
   it("does not invent a historical identity population if the snapshot is missing", () => {
     expect(buildDemoOverviewProjections(base, summary, new Map())).toEqual({});
   });
+  it("does not use an inconsistent historical total or impossible bucket counts", () => {
+    expect(
+      buildDemoOverviewProjections(
+        base,
+        { ...summary, data: { ...summary.data, views: 99 } },
+        facts,
+      ),
+    ).toEqual({});
+    const detail = {
+      ...summary.detail!,
+      data: summary.detail!.data.map((row) => ({ ...row, sessions: -1 })),
+    };
+    const result = buildDemoOverviewProjections(
+      base,
+      { ...summary, detail },
+      facts,
+    );
+    expect(result.bloomDistinct).toBeDefined();
+    expect(result.activeIdentityTrend).toBeUndefined();
+    expect(result.durationBaseline?.totalDurationMs).toBe(10000);
+  });
+  it("keeps identity counts when a duration is missing or a visit has no visitor", () => {
+    const incomplete = new Map(facts);
+    incomplete.set("a", {
+      ...facts.get("a")!,
+      durationMs: null,
+      visitorId: "",
+    });
+    const result = buildDemoOverviewProjections(base, summary, incomplete);
+    expect(result.bloomDistinct?.visitors.count).toBe(1);
+    expect(result.durationBaseline).toBeUndefined();
+    expect(result.activeIdentityTrend).toBeDefined();
+  });
+  it("does not represent a multi-page session as a singleton", () => {
+    const repeated = new Map(facts);
+    repeated.set("b", { ...facts.get("b")!, sessionId: "old-s" });
+    const result = buildDemoOverviewProjections(base, summary, repeated);
+    expect(result.bounceTrend?.recentSingletons).toEqual([]);
+    expect(result.activeIdentityTrend).toBeDefined();
+  });
+  it("drops only the bounce trend if a bucket cannot contain the known singleton sessions", () => {
+    const detail = {
+      ...summary.detail!,
+      data: summary.detail!.data.map((row, i) => ({
+        ...row,
+        bounces: i === 0 ? 40 : 0,
+      })),
+    };
+    const result = buildDemoOverviewProjections(
+      base,
+      { ...summary, detail },
+      facts,
+    );
+    expect(result.activeIdentityTrend).toBeDefined();
+    expect(result.bounceTrend).toBeUndefined();
+    expect(result.durationBaseline).toBeDefined();
+  });
 });

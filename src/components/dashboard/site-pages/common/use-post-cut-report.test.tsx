@@ -370,4 +370,11 @@ describe("overview live report capture and recovery", () => {
     expect(mocks.beginOverview).not.toHaveBeenCalled();
     expect(session.installBaseline).not.toHaveBeenCalled();
   });
+  it("requests a new report window rather than capturing a stale cached cut", async () => {
+    vi.setSystemTime(now + 120000);
+    await render();
+    expect(refreshWindow).toHaveBeenCalledTimes(1);
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    expect(session.installBaseline).not.toHaveBeenCalled();
+  });
 });

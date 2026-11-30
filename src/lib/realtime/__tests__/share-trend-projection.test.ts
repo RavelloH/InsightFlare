@@ -158,4 +158,55 @@ describe("bounded latest-visitor share trend projection", () => {
     outside.observe(event("outside", "v", 400, "Chrome"), 410);
     expect(outside.read()).toBeNull();
   });
+  it("rejects inconsistent calendars and duplicate series rather than silently allocating visitors", () => {
+    for (const input of [
+      { buckets: [buckets[0], { ...buckets[1], startMs: 201 }], series },
+      { buckets, series: [...series, { ...series[0], key: "duplicate" }] },
+      {
+        buckets,
+        series: [
+          ...series,
+          { ...series[0], key: "wrong-other", isOther: true },
+        ],
+      },
+    ]) {
+      const p = createShareTrendPostCutProjector({
+        cut: 150,
+        ...input,
+        resolveLabel: (e) => e.browser ?? "",
+      });
+      expect(p.accept(event("a", "v", 210, "Chrome"), 210)).toBe(false);
+    }
+  });
+  it("validates historical membership identities and actual byte cost", () => {
+    for (const partialSeed of [
+      { ...seed, identities: [seed.identities[0], seed.identities[0]] },
+      {
+        ...seed,
+        identities: [["", 110, "old-a", "Chrome"] as const, seed.identities[1]],
+      },
+      { ...seed, point: { ...seed.point, visitorsBySeries: { chrome: 1 } } },
+    ]) {
+      expect(create(partialSeed).read()?.value.unavailableBucket).toBe(0);
+    }
+    expect(create(seed, 200).read()?.value.unavailableBucket).toBe(0);
+  });
+  it("ignores pre-cut events, rejects oversized identities and preserves an unchanged attribution", () => {
+    const p = createShareTrendPostCutProjector({
+      cut: 150,
+      buckets,
+      series,
+      partialSeed: seed,
+      resolveLabel: (e) => e.browser ?? "",
+    });
+    expect(p.accept(event("before", "v", 140, "Chrome"), 140)).toBe(true);
+    expect(p.read().points).toEqual([]);
+    expect(p.accept(event("a", "old", 160, "Chrome"), 160)).toBe(true);
+    expect(p.read().points).toEqual([]);
+    expect(p.accept(event("b", "x".repeat(129), 210, "Chrome"), 210)).toBe(
+      false,
+    );
+    p.dispose();
+    expect(p.accept(event("c", "v", 210, "Chrome"), 210)).toBe(false);
+  });
 });

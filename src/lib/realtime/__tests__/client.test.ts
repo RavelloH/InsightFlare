@@ -3042,4 +3042,47 @@ describe("realtime client", () => {
     expect(listener).toHaveBeenCalledTimes(3);
     expect(sockets).toHaveLength(0);
   });
+  it("normalizes legacy screen dimensions and EU flags without inventing invalid values", async () => {
+    const client = await importClientWithEnv();
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const siteId = "legacy-metadata";
+    const now = Date.now();
+    releases.push(client.acquireRealtimeChannel(siteId));
+    const socket = sockets[0]!;
+    socket.open();
+    const variants = [
+      { is_eu: "true", screen_width: "1920.4", screen_height: 1079.6 },
+      { is_eu: "0", screen_width: 400, screen_height: "800" },
+      { is_eu: "unknown", screen_width: "invalid", screen_height: 800 },
+    ];
+    socket.message(
+      realtimeMessage("snapshot", {
+        activeNow: 3,
+        events: variants.map((fields, i) => ({
+          id: `event-${i}`,
+          visit_id: `visit-${i}`,
+          visitor_id: `visitor-${i}`,
+          site_id: siteId,
+          event_type: "visit",
+          event_at: now,
+          started_at: now,
+          ...fields,
+        })),
+      }),
+    );
+    const events = client.getRealtimeChannelSnapshot(siteId).events;
+    expect(events.find((e) => e.id === "event-0")).toMatchObject({
+      isEU: true,
+      screenSize: "1920x1080",
+    });
+    expect(events.find((e) => e.id === "event-1")).toMatchObject({
+      isEU: false,
+      screenSize: "400x800",
+    });
+    expect(events.find((e) => e.id === "event-2")).toMatchObject({
+      isEU: undefined,
+      screenSize: "",
+      screenWidth: null,
+    });
+  });
 });

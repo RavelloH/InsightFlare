@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   createDurationProjection,
+  decodeDurationFinalization,
   MAX_DURATION_TRACKED_VISITS,
 } from "@/lib/realtime/duration-projection";
 
@@ -98,5 +99,44 @@ describe("duration contribution projection", () => {
       false,
     );
     expect(p.read()).toBeNull();
+  });
+  it("rejects malformed finalization payloads and invalid contribution transitions", () => {
+    for (const payload of [
+      null,
+      [],
+      ["v", 1],
+      ["", 1, null],
+      ["v", -1, 0],
+      ["v", 1, -1],
+    ]) {
+      expect(decodeDurationFinalization(payload)).toBeNull();
+    }
+    expect(decodeDurationFinalization(["v", 1, null])).toEqual(["v", 1, null]);
+    expect(createDurationProjection(base).advanceEnd(99)).toBe(false);
+    for (const contribution of [
+      { ...old, durationMs: 1 },
+      { ...old, durationMs: null, revision: 4 },
+      { ...old, durationMs: null, startedAt: 100 },
+    ]) {
+      const p = createDurationProjection(base);
+      expect(p.addVisit(contribution)).toBe(false);
+      expect(p.read()).toBeNull();
+    }
+    const p = createDurationProjection({
+      ...base,
+      totalDurationMs: Number.MAX_SAFE_INTEGER,
+    });
+    expect(
+      p.revise({
+        ...old,
+        revision: 4,
+        previousDurationMs: 300,
+        durationMs: 301,
+      }),
+    ).toBe(false);
+    expect(p.read()).toBeNull();
+    expect(
+      createDurationProjection(base).revise({ ...old, previousDurationMs: -1 }),
+    ).toBe(false);
   });
 });
