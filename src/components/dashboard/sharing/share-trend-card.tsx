@@ -325,6 +325,7 @@ function ShareTrendPeriodLabel({ label }: { label: string }) {
   );
 }
 export interface ShareTrendChartCardProps {
+  realtime?: boolean;
   annotations?: readonly Annotation[];
   annotationStatus?: AnnotationCoverageStatus;
   locale: Locale;
@@ -347,6 +348,7 @@ export interface ShareTrendChartCardProps {
   ) => ComponentType<{ className?: string }> | undefined;
 }
 export const ShareTrendChartCard = memo(function ShareTrendChartCard({
+  realtime,
   locale,
   messages,
   title,
@@ -430,7 +432,11 @@ export const ShareTrendChartCard = memo(function ShareTrendChartCard({
     : "hidden";
 
   return (
-    <Card className="h-full overflow-visible">
+    <Card
+      className="h-full overflow-visible"
+      data-share-trend-live={realtime ? "true" : "false"}
+      data-share-trend-last-visitors={trendData.data.at(-1)?.totalVisitors}
+    >
       <CardHeader>
         <CardTitle className="inline-flex items-center gap-2">
           <RiLineChartLine className="size-4" />
@@ -745,7 +751,6 @@ export const ShareTrendCard = memo(function ShareTrendCard({
       !loading &&
       !isPlaceholderData &&
       trendQueryData?.trendData.ok &&
-      import.meta.env.VITE_DEMO_MODE !== "1" &&
       (import.meta.env.DEV ||
         import.meta.env.VITE_REALTIME_OBSERVATION_MODE === "1") &&
       isReportObservationEligible(
@@ -788,6 +793,7 @@ export const ShareTrendCard = memo(function ShareTrendCard({
 
   return (
     <ShareTrendChartCard
+      realtime={Boolean(liveTrendData)}
       locale={locale}
       messages={messages}
       title={title}

@@ -116,25 +116,34 @@ export async function fetchBrowserTrend(
   );
 }
 /** A direct, abortable capture, intentionally outside deferred reads and Query Cache. */
-export function captureBrowserShareTrend(
+export async function captureBrowserShareTrend(
   siteId: string,
   window: TimeWindow,
   limit: number,
   signal: AbortSignal,
 ): Promise<ShareTrendCapture> {
-  return fetchPrivateJson<ShareTrendCapture>(
+  const demo = import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE === "1";
+  const cut = demo ? Math.min(window.to, Date.now()) : window.to;
+  const response = await fetchPrivateJson<ShareTrendCapture>(
     "/api/private/browser-trend",
     {
       siteId,
       from: window.from,
-      to: window.to,
+      to: cut,
       timeZone: window.timeZone,
       interval: window.interval,
       limit,
-      liveShareCut: 1,
+      ...(demo ? {} : { liveShareCut: 1 }),
     },
     { signal, cache: "no-store", dedupe: false },
   );
+  if (!demo) return response;
+  // Demo includes an empty endpoint bucket on aligned cuts.
+  return {
+    ...response,
+    liveCutMs: cut,
+    data: response.data.filter((point) => point.timestampMs < cut),
+  };
 }
 
 export async function fetchBrowserEngineTrend(

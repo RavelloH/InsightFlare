@@ -41,6 +41,7 @@ vi.mock("@/hooks/use-realtime-channel", () => ({
 }));
 vi.mock("@/lib/realtime/client", () => ({
   beginObservedPostCut: mocks.begin,
+  getRealtimeChannelSnapshot: () => mocks.state,
   retainLiveOverview: mocks.retain,
   beginObservedOverviewViews: mocks.beginOverview,
   requestRealtimeSnapshotRefresh: mocks.refresh,
@@ -511,6 +512,69 @@ describe("captured share trend report", () => {
     await render({ ...props, enabled: false });
     expect(container.textContent).toBe("static");
     expect(release).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses only local mock facts to reconcile weighted history in development Demo", async () => {
+    vi.stubEnv("DEV", true);
+    vi.stubEnv("VITE_DEMO_MODE", "1");
+    try {
+      const weightedPoint = {
+        ...point,
+        totalVisitors: 100,
+        visitorsBySeries: { chrome: 100 },
+      };
+      fetchCapture.mockResolvedValue({
+        ...capture,
+        partialSeed: undefined,
+        data: [...capture.data.slice(0, 12), weightedPoint],
+      });
+      mocks.state = {
+        ...mocks.state,
+        events: [
+          {
+            siteId: "site",
+            eventKind: "pageview",
+            visitorId: "v",
+            visitId: "visit",
+            startedAt: now + 1,
+            eventAt: now + 1,
+            browser: "Chrome",
+          } as RealtimeChannelState["events"][number],
+        ],
+      };
+      await render();
+      expect(container.textContent).toBe("100");
+      const projector = mocks.begin.mock
+        .calls[0][2] as PostCutProjector<ShareTrendProjectionDelta>;
+      expect(projector.read().unavailableBucket).toBeUndefined();
+      expect(
+        projector.accept(
+          {
+            ...mocks.state.events[0],
+            visitId: "next",
+            startedAt: time,
+            eventAt: time,
+          },
+          time,
+        ),
+      ).toBe(true);
+      expect(projector.read().points).toEqual([]);
+      expect(
+        projector.accept(
+          {
+            ...mocks.state.events[0],
+            visitorId: "new",
+            visitId: "next2",
+            startedAt: time + 1,
+            eventAt: time + 1,
+          },
+          time + 1,
+        ),
+      ).toBe(true);
+      expect(projector.read().points[0].totalVisitors).toBe(101);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
   it("cancels stale capture on scope change and ignores a late result", async () => {
     let resolveOld!: (value: ShareTrendCapture) => void;

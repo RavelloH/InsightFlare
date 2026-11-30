@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { BrowserTrendSeries } from "@/lib/dashboard-api/contract/types/technology";
 import { createPostCutProjection } from "@/lib/realtime/post-cut-projection";
 import {
+  buildDemoShareTrendSeed,
   createShareTrendPostCutProjector,
   mergeShareTrendProjection,
   prepareShareTrendCapture,
@@ -361,5 +362,130 @@ describe("share trend capture and chart data", () => {
     );
     expect(aligned?.partialSeed).toBeUndefined();
     expect(aligned?.buckets[1].startMs).toBe(start + 3600000);
+  });
+});
+
+describe("local demo weighted share trend seed", () => {
+  const start = Date.UTC(2026, 10, 30, 12);
+  const cut = start + 30_000;
+  const point = {
+    bucket: 0,
+    timestampMs: start,
+    totalVisitors: 101,
+    visitorsBySeries: { chrome: 100, firefox: 1 },
+  };
+  const baseline = prepareShareTrendCapture(
+    {
+      ok: true,
+      interval: "hour",
+      liveCutMs: cut,
+      series,
+      data: [point],
+    },
+    {
+      preset: "today",
+      from: start,
+      to: cut,
+      interval: "hour",
+      timeZone: "UTC",
+    },
+  )!;
+  const label = (e: RealtimeEvent) => e.browser ?? "";
+  it("preserves weighted counts, deduplicates observed members and never invents identities", () => {
+    vi.stubEnv("DEV", true);
+    vi.stubEnv("VITE_DEMO_MODE", "1");
+    try {
+      const demoSeed = buildDemoShareTrendSeed(
+        baseline,
+        [
+          event("a", "known", start + 1, "Firefox"),
+          event("z", "known", start + 2, "Chrome"),
+          event("b", "limited", start + 3, "Firefox"),
+          event("c", "latest", start + 4, "Firefox"),
+          event("d", "unknown-label", start + 5, "Edge"),
+          event("e", "future", cut, "Chrome"),
+        ],
+        label,
+      );
+      expect(demoSeed?.point).toBe(point);
+      expect(demoSeed?.identities).toEqual([
+        ["latest", start + 4, "c", "Firefox"],
+        ["known", start + 2, "z", "Chrome"],
+      ]);
+      const projector = createShareTrendPostCutProjector({
+        ...baseline,
+        series,
+        demoPartialSeed: demoSeed,
+        resolveLabel: label,
+      });
+      expect(projector.read().unavailableBucket).toBeUndefined();
+      expect(
+        projector.accept(event("next", "known", cut, "Firefox"), cut),
+      ).toBe(true);
+      expect(projector.read().points[0]).toEqual({
+        ...point,
+        visitorsBySeries: { chrome: 99, firefox: 2, other: 0 },
+      });
+      expect(
+        projector.accept(event("fresh", "new", cut + 1, "Edge"), cut + 1),
+      ).toBe(true);
+      expect(projector.read().points[0]).toEqual({
+        ...point,
+        totalVisitors: 102,
+        visitorsBySeries: { chrome: 99, firefox: 2, other: 1 },
+      });
+      expect(point.visitorsBySeries).toEqual({ chrome: 100, firefox: 1 });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+  it.each([
+    { DEV: false, VITE_DEMO_MODE: "1" },
+    { DEV: true, VITE_DEMO_MODE: "0" },
+  ])("does not permit weighted seeds outside local Demo %j", (flags) => {
+    vi.stubEnv("DEV", flags.DEV);
+    vi.stubEnv("VITE_DEMO_MODE", flags.VITE_DEMO_MODE);
+    try {
+      expect(buildDemoShareTrendSeed(baseline, [], label)).toBeUndefined();
+      const seed = { point, identities: [] };
+      expect(
+        createShareTrendPostCutProjector({
+          ...baseline,
+          series,
+          demoPartialSeed: seed,
+          resolveLabel: label,
+        }).read().unavailableBucket,
+      ).toBe(0);
+      expect(
+        createShareTrendPostCutProjector({
+          ...baseline,
+          series,
+          partialSeed: seed,
+          resolveLabel: label,
+        }).read().unavailableBucket,
+      ).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+  it("rejects inconsistent counts even in local Demo", () => {
+    vi.stubEnv("DEV", true);
+    vi.stubEnv("VITE_DEMO_MODE", "1");
+    try {
+      const demoPartialSeed = {
+        point: { ...point, totalVisitors: 1 },
+        identities: [],
+      };
+      expect(
+        createShareTrendPostCutProjector({
+          ...baseline,
+          series,
+          demoPartialSeed,
+          resolveLabel: label,
+        }).read().unavailableBucket,
+      ).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

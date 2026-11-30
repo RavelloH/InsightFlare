@@ -5,11 +5,13 @@ import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { BrowserTrendData } from "@/lib/dashboard-api/contract/types/technology";
 import {
   beginObservedPostCut,
+  getRealtimeChannelSnapshot,
   retainLiveOverview,
 } from "@/lib/realtime/client";
 import type { PostCutProjector } from "@/lib/realtime/post-cut-projection";
 import { resolveObservedOverviewEnd } from "@/lib/realtime/report-window";
 import {
+  buildDemoShareTrendSeed,
   createShareTrendPostCutProjector,
   mergeShareTrendProjection,
   type PreparedShareTrendCapture,
@@ -251,7 +253,9 @@ export function useCapturedShareTrend({
   );
   const [captured, setCaptured] = useState<{
     token: typeof token;
-    value: PreparedShareTrendCapture;
+    value: PreparedShareTrendCapture & {
+      demoSeed?: ReturnType<typeof buildDemoShareTrendSeed>;
+    };
   } | null>(null);
   useEffect(() => {
     if (
@@ -279,7 +283,19 @@ export function useCapturedShareTrend({
       .then((response) => {
         if (controller.signal.aborted) return;
         const prepared = prepareShareTrendCapture(response, requested);
-        if (prepared) setCaptured({ token, value: prepared });
+        if (!prepared) return;
+        if (import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE === "1") {
+          const state = getRealtimeChannelSnapshot(siteId);
+          const events =
+            state.eventCollection?.slice(0, state.eventCollection.length) ??
+            state.events;
+          const demoSeed = buildDemoShareTrendSeed(
+            prepared,
+            events,
+            resolveLabel,
+          );
+          setCaptured({ token, value: { ...prepared, demoSeed } });
+        } else setCaptured({ token, value: prepared });
       })
       .catch(() => {});
     globalThis.window.addEventListener("pagehide", clear);
@@ -311,6 +327,7 @@ export function useCapturedShareTrend({
         buckets: baseline?.buckets ?? [],
         series: baseline?.trend.series ?? [],
         partialSeed: baseline?.partialSeed,
+        demoPartialSeed: baseline?.demoSeed,
         resolveLabel: resolveLabel ?? (() => ""),
       }),
     [baseline, resolveLabel],

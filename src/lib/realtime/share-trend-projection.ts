@@ -56,6 +56,7 @@ interface ShareTrendProjectionInput {
   buckets: readonly ShareProjectionBucket[];
   series: readonly BrowserTrendSeries[];
   partialSeed?: ShareBucketSeed;
+  demoPartialSeed?: ShareBucketSeed;
   resolveLabel: (event: RealtimeEvent) => string;
   maxBytes?: number;
 }
@@ -81,6 +82,10 @@ export function createShareTrendPostCutProjector(
   input: ShareTrendProjectionInput,
 ): PostCutProjector<ShareTrendProjectionDelta> {
   const { cut, buckets, series, partialSeed, resolveLabel } = input;
+  const demoSeed =
+    import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE === "1"
+      ? input.demoPartialSeed
+      : undefined;
   const limit = Math.min(MAX_BYTES, Math.max(0, input.maxBytes ?? MAX_BYTES));
   const labelKeys = new Map<string, string>();
   const seriesKeys = new Set<string>([OTHER_KEY]);
@@ -139,13 +144,14 @@ export function createShareTrendPostCutProjector(
   };
   function seedPartial(): boolean {
     const b = buckets[partialIndex];
-    const seed = partialSeed;
+    const seed = partialSeed ?? demoSeed;
+    const weightedDemo = !partialSeed && Boolean(demoSeed);
     if (
       !b ||
       !seed ||
       seed.point.bucket !== b.index ||
       seed.point.timestampMs !== b.startMs ||
-      seed.point.totalVisitors !== seed.identities.length ||
+      (!weightedDemo && seed.point.totalVisitors !== seed.identities.length) ||
       seed.identities.length > Math.floor(limit / 96)
     )
       return false;
@@ -168,17 +174,26 @@ export function createShareTrendPostCutProjector(
       state.members.set(id, member);
       shift(state, member.key, 1);
     }
+    let total = 0;
     for (const [key, count] of Object.entries(seed.point.visitorsBySeries)) {
       if (
         !seriesKeys.has(key) ||
         !Number.isSafeInteger(count) ||
         count < 0 ||
-        count !== (state.counts.get(key) ?? 0)
+        (weightedDemo
+          ? count < (state.counts.get(key) ?? 0)
+          : count !== (state.counts.get(key) ?? 0))
       )
         return false;
+      total += count;
     }
     for (const [key, count] of state.counts)
-      if (seed.point.visitorsBySeries[key] !== count) return false;
+      if ((seed.point.visitorsBySeries[key] ?? -1) < count) return false;
+    if (total !== seed.point.totalVisitors) return false;
+    if (weightedDemo) {
+      for (const [key, count] of Object.entries(seed.point.visitorsBySeries))
+        state.counts.set(key, count);
+    }
     states.set(partialIndex, state);
     bytes += cost;
     return true;
@@ -249,7 +264,10 @@ export function createShareTrendPostCutProjector(
               {
                 bucket: state.bucket.index,
                 timestampMs: state.bucket.startMs,
-                totalVisitors: state.members.size,
+                totalVisitors: [...state.counts.values()].reduce(
+                  (sum, count) => sum + count,
+                  0,
+                ),
                 visitorsBySeries: Object.fromEntries(
                   [...seriesKeys].map((key) => [
                     key,
@@ -449,4 +467,72 @@ export function mergeShareTrendProjection(
     series,
     data: [...points.values()].sort((a, b) => a.bucket - b.bucket),
   };
+}
+
+/** Demo history is an independently weighted sample. Retain the scalar
+ * bucket counts and only identify real recent mock members that fit them.
+ * This is a local preview approximation, never an identity wire protocol. */
+export function buildDemoShareTrendSeed(
+  baseline: PreparedShareTrendCapture,
+  events: Iterable<RealtimeEvent>,
+  resolveLabel: (event: RealtimeEvent) => string,
+): ShareBucketSeed | undefined {
+  if (!import.meta.env.DEV || import.meta.env.VITE_DEMO_MODE !== "1")
+    return undefined;
+  const bucket = baseline.buckets.find(
+    (row) => row.startMs < baseline.cut && baseline.cut < row.endExclusiveMs,
+  );
+  if (!bucket) return undefined;
+  const point = baseline.trend.data.find(
+    (row) => row.bucket === bucket.index,
+  ) ?? {
+    bucket: bucket.index,
+    timestampMs: bucket.startMs,
+    totalVisitors: 0,
+    visitorsBySeries: {},
+  };
+  const latest = new Map<string, ShareBucketIdentity>();
+  for (const event of events) {
+    const at = event.startedAt;
+    if (
+      event.eventKind !== "pageview" ||
+      typeof at !== "number" ||
+      !Number.isSafeInteger(at) ||
+      at < bucket.startMs ||
+      at >= baseline.cut ||
+      !safeId(event.visitorId) ||
+      !safeId(event.visitId)
+    )
+      continue;
+    const prior = latest.get(event.visitorId);
+    if (
+      prior &&
+      (prior[1] > at || (prior[1] === at && prior[2] >= event.visitId))
+    )
+      continue;
+    latest.set(event.visitorId, [
+      event.visitorId,
+      at,
+      event.visitId,
+      resolveLabel(event),
+    ]);
+  }
+  const remaining = new Map(Object.entries(point.visitorsBySeries));
+  const keys = new Map(
+    baseline.trend.series
+      .filter((row) => !row.isOther)
+      .map((row) => [row.label.trim(), row.key]),
+  );
+  const identities: ShareBucketIdentity[] = [];
+  for (const row of [...latest.values()].sort(
+    (a, b) => b[1] - a[1] || (a[2] < b[2] ? 1 : -1),
+  )) {
+    const key = keys.get(row[3].trim()) ?? OTHER_KEY;
+    const count = remaining.get(key) ?? 0;
+    if (count <= 0) continue;
+    if (identities.length >= 512) break;
+    identities.push(row);
+    remaining.set(key, count - 1);
+  }
+  return { point, identities };
 }

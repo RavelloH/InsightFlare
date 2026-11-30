@@ -2099,6 +2099,44 @@ describe("Dashboard Client Data Processing Utilities", () => {
       expect(String(fetchMock.mock.calls[2][0])).not.toContain("liveShareCut");
     });
 
+    it("captures local weighted Demo data without requesting an identity wire payload", async () => {
+      vi.stubEnv("DEV", true);
+      vi.stubEnv("VITE_DEMO_MODE", "1");
+      try {
+        const point = {
+          bucket: 0,
+          timestampMs: mockWindow.from,
+          totalVisitors: 0,
+          visitorsBySeries: {},
+        };
+        const body = {
+          ok: true,
+          interval: mockWindow.interval,
+          series: [],
+          data: [point, { ...point, timestampMs: mockWindow.to }],
+        };
+        const fetchMock = vi
+          .fn()
+          .mockImplementation(() => Promise.resolve(freshJsonResponse(body)));
+        globalThis.fetch = fetchMock as any;
+        const result = await captureBrowserShareTrend(
+          "demo-capture",
+          mockWindow,
+          5,
+          new AbortController().signal,
+        );
+        expect(result.liveCutMs).toBe(Math.min(mockWindow.to, Date.now()));
+        expect(
+          result.data.every((p) => p.timestampMs < result.liveCutMs!),
+        ).toBe(true);
+        expect(String(fetchMock.mock.calls[0][0])).not.toContain(
+          "liveShareCut",
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it("should propagate non-OK HTTP responses as thrown errors", async () => {
       globalThis.fetch = vi
         .fn()
