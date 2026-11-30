@@ -223,12 +223,3 @@ export function parseFilterOptionKey(url: URL): FilterOptionKey | null {
 export function parseBooleanFlag(url: URL, key: string): boolean {
   return parseBooleanSearchParam(url, key);
 }
-
-/** Keep the server opt-in and cache policy on the same compiled gate. */
-export function isRealtimeObservationEnabled(): boolean {
-  return (
-    import.meta.env.VITE_DEMO_MODE !== "1" &&
-    (import.meta.env.DEV ||
-      import.meta.env.VITE_REALTIME_OBSERVATION_MODE === "1")
-  );
-}

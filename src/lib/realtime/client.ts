@@ -69,7 +69,6 @@ const SOCKET_STATE = {
   OPEN: 1,
 } as const;
 const USE_REALTIME_MOCK = import.meta.env.VITE_DEMO_MODE === "1";
-const USE_MOCK_OBSERVATION = USE_REALTIME_MOCK && import.meta.env.DEV;
 export type RealtimeActivityUpdate =
   { type: "events"; events: readonly RealtimeEvent[] } | { type: "gap" };
 
@@ -237,7 +236,6 @@ export function beginObservedPostCut<T>(
     if (!projection.isValid()) invalidate();
   };
   if (
-    (USE_REALTIME_MOCK && !USE_MOCK_OBSERVATION) ||
     !channel ||
     !hasPostCutCoverage(snapshot, cut) ||
     cut <= channel.records.latestExpiredAt
@@ -320,7 +318,6 @@ export function beginObservedOverviewViews(
     const retention = snapshot.retentionCoverage;
     const now = Date.now();
     if (
-      (USE_REALTIME_MOCK && !USE_MOCK_OBSERVATION) ||
       snapshot.status !== "connected" ||
       snapshot.snapshotActiveNow === null ||
       !coverage ||
@@ -380,7 +377,7 @@ export function beginObservedOverviewViews(
           event.startedAt >= scope.tailFromMs
         ) {
           if (
-            USE_MOCK_OBSERVATION &&
+            USE_REALTIME_MOCK &&
             event.startedAt < scope.endExclusiveMs &&
             event.visitId &&
             event.startedAt === event.eventAt
@@ -417,7 +414,7 @@ export function beginObservedOverviewViews(
       summary?: Pick<OverviewData, "data" | "detail">,
     ): RealtimeViewsBaseline | null {
       if (
-        !USE_MOCK_OBSERVATION ||
+        !USE_REALTIME_MOCK ||
         !Number.isSafeInteger(views) ||
         views < mockTail.size ||
         mockTail.size > 5000
@@ -625,7 +622,6 @@ export function requestRealtimeSnapshotRefresh(
   const channel = channels.get(siteId);
   const socket = channel?.socket;
   if (
-    (USE_REALTIME_MOCK && !USE_MOCK_OBSERVATION) ||
     !channel ||
     channel.refCount <= 0 ||
     !channel.running ||
@@ -755,7 +751,7 @@ function connect(channel: ChannelContext): void {
         channel.socket = createMockRealtimeSocket({
           siteId: channel.siteId,
           activeWindowMs: ACTIVE_WINDOW_MS,
-          ...(USE_MOCK_OBSERVATION ? { observation: true } : {}),
+          observation: true,
         });
         attachSocketHandlers(channel);
       },

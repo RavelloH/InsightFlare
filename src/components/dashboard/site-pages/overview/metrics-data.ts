@@ -30,9 +30,7 @@ import { type FilterDocument } from "@/lib/filter-contract/index";
 import type { AppMessages } from "@/lib/i18n/messages";
 import {
   beginObservedOverviewViews,
-  type RealtimeActivityUpdate,
   requestRealtimeSnapshotRefresh,
-  subscribeRealtimeActivity,
 } from "@/lib/realtime/client";
 import {
   type ObservedDimensionDistribution,
@@ -191,33 +189,8 @@ export function useOverviewComparisonQuery(
  * The owner must be scoped to the current authorized generation and attach its
  * event buffer before returning the intent. No refetch is triggered here.
  */
-// The preview lifetime is intentionally bounded; no background repair or
-// automatic fresh historical query is allowed after a generation expires.
-const OVERVIEW_PREVIEW_MAX_AGE_MS = 5 * 60_000;
-const OVERVIEW_PREVIEW_TICK_MS = 1000;
+const OVERVIEW_LIVE_TICK_MS = 1000;
 
-/** A notice is evidence of received activity, not a count of missing SQL rows. */
-export function hasOverviewPageviewActivity(
-  update: RealtimeActivityUpdate,
-  siteId: string,
-  timeWindow: TimeWindow,
-  now: number,
-): boolean {
-  if (update.type !== "events" || !GROWING_PRESETS.includes(timeWindow.preset))
-    return false;
-  const received = update.events.some(
-    (event) =>
-      event.siteId === siteId &&
-      event.eventKind === "pageview" &&
-      Number.isSafeInteger(event.eventAt) &&
-      event.eventAt >= timeWindow.from &&
-      event.eventAt <= now,
-  );
-  return (
-    received &&
-    resolveObservedOverviewEnd(timeWindow, timeWindow.to, now) !== null
-  );
-}
 // Preserve generation identity across equivalent window objects while
 // keeping every semantic window field explicit in the hook dependencies.
 function useStableObservationWindow({
@@ -232,87 +205,6 @@ function useStableObservationWindow({
     [preset, from, to, interval, timeZone],
   );
 }
-export function useOverviewActivityNotice({
-  siteId,
-  window: inputWindow,
-  filters,
-  comparisonQuery,
-  authorizationScope,
-  snapshotUpdatedAt,
-  enabled,
-}: {
-  siteId: string;
-  window: TimeWindow;
-  filters: FilterDocument;
-  comparisonQuery: DashboardComparisonQuery | null;
-  authorizationScope?: string;
-  snapshotUpdatedAt: number;
-  enabled: boolean;
-}) {
-  const timeWindow = useStableObservationWindow(inputWindow);
-  const eligible =
-    enabled &&
-    Boolean(authorizationScope) &&
-    Boolean(siteId) &&
-    !siteId.startsWith("public:") &&
-    (import.meta.env.VITE_DEMO_MODE !== "1" || import.meta.env.DEV) &&
-    !comparisonQuery &&
-    filters.root === null &&
-    GROWING_PRESETS.includes(timeWindow.preset) &&
-    snapshotUpdatedAt > 0;
-  const scope = JSON.stringify([
-    authorizationScope,
-    siteId,
-    filterQueryKey(filters),
-    timeWindow.preset,
-    timeWindow.from,
-    timeWindow.to,
-    timeWindow.interval,
-    timeWindow.timeZone,
-    snapshotUpdatedAt,
-    eligible,
-  ]);
-  const token = useMemo(() => ({ scope }), [scope]);
-  const [notice, setNotice] = useState<{
-    token: typeof token;
-    phase: "observed" | "dismissed" | "gap";
-  } | null>(null);
-  useEffect(() => {
-    if (!eligible) return;
-    let active = true,
-      observed = false;
-    const unsubscribe = subscribeRealtimeActivity(siteId, (update) => {
-      if (!active) return;
-      if (update.type === "gap") {
-        observed = false;
-        setNotice((previous) =>
-          previous?.token === token && previous.phase === "observed"
-            ? { token, phase: "gap" }
-            : previous,
-        );
-        return;
-      }
-      if (observed) return;
-      if (hasOverviewPageviewActivity(update, siteId, timeWindow, Date.now())) {
-        observed = true;
-        setNotice((previous) =>
-          previous?.token === token && previous.phase === "dismissed"
-            ? previous
-            : { token, phase: "observed" },
-        );
-      }
-    });
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, [token, eligible, siteId, timeWindow]);
-  return {
-    visible: eligible && notice?.token === token && notice.phase === "observed",
-    dismiss: () => setNotice({ token, phase: "dismissed" }),
-  };
-}
-
 export type OverviewBaselineIntent = {
   tailFromMs: number;
   isCurrent: () => boolean;
@@ -625,7 +517,6 @@ export function useOverviewRealtimeViews(
   comparisonQuery: DashboardComparisonQuery | null,
   authorizationGeneration?: string,
   enabled = false,
-  continuous = false,
 ) {
   const timeWindow = useStableObservationWindow(inputWindow);
   const filtersKey = filterQueryKey(filters);
@@ -778,7 +669,6 @@ export function useOverviewRealtimeViews(
           if (
             next === null ||
             at < now ||
-            (!continuous && at - now >= OVERVIEW_PREVIEW_MAX_AGE_MS) ||
             document.visibilityState === "hidden"
           ) {
             session.invalidate("scope");
@@ -789,13 +679,13 @@ export function useOverviewRealtimeViews(
           session.advanceEnd(end);
           publish(session.read());
         };
-        timer = setInterval(tick, OVERVIEW_PREVIEW_TICK_MS);
+        timer = setInterval(tick, OVERVIEW_LIVE_TICK_MS);
         document.addEventListener("visibilitychange", stopForVisibility);
         window.addEventListener("pagehide", stopForPageHide);
         return {
           tailFromMs,
           isCurrent,
-          ...(import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE === "1"
+          ...(import.meta.env.VITE_DEMO_MODE === "1"
             ? {
                 createMockBaseline: (
                   views: number,
@@ -836,7 +726,6 @@ export function useOverviewRealtimeViews(
     readiness.pendingOlderVisitsComplete,
     siteId,
     timeWindow,
-    continuous,
   ]);
 
   const takeBaselineIntent = useCallback(
@@ -998,7 +887,6 @@ export function useOverviewLiveReport(
     input.comparisonQuery,
     input.authorizationScope,
     enabled,
-    true,
   );
   const {
     generationToken,

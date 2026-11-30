@@ -41,16 +41,17 @@ export function generateDemoGeoPoints(
   );
   const now = Date.now();
   const requestedTo = parseDemoNumber(params.to, now);
+  const rawFilters = parseDemoFilters(params);
   const liveCut =
     allowLiveCut &&
-    import.meta.env.DEV &&
+    !rawFilters.filterDocument?.root &&
+    !siteId.startsWith("public:") &&
     parseDemoBoolean(params.liveGeoCut) &&
     !parseDemoBoolean(params.applyGeoFilter);
   const to =
     liveCut && Math.min(requestedTo, now) > from
       ? Math.min(requestedTo, now)
       : requestedTo;
-  const rawFilters = parseDemoFilters(params);
   const filters = parseDemoBoolean(params.applyGeoFilter)
     ? rawFilters
     : withoutDemoGeoFilter(rawFilters);

@@ -17,6 +17,7 @@ import {
 export function generateDemoOverview(
   siteId: string,
   params: Record<string, string | number>,
+  allowBaseline = false,
 ): Record<string, unknown> {
   const from = parseDemoNumber(params.from, 0);
   const to = parseDemoNumber(params.to, Date.now());
@@ -65,7 +66,7 @@ export function generateDemoOverview(
   }
 
   if (
-    import.meta.env.DEV &&
+    allowBaseline &&
     parseDemoBoolean(params.includeViewsBaseline) &&
     !filters.filterDocument?.root &&
     !siteId.startsWith("public:")

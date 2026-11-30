@@ -271,8 +271,6 @@ export function GeoClientPage({
       queryReady &&
       !locationValue &&
       !activeLocation &&
-      (import.meta.env.DEV ||
-        import.meta.env.VITE_REALTIME_OBSERVATION_MODE === "1") &&
       isReportObservationEligible(
         siteId,
         window,

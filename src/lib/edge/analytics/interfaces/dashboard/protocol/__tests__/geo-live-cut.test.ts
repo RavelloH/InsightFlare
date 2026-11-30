@@ -25,7 +25,6 @@ beforeEach(() => {
   vi.setSystemTime(now);
   vi.stubEnv("DEV", false);
   vi.stubEnv("VITE_DEMO_MODE", "0");
-  vi.stubEnv("VITE_REALTIME_OBSERVATION_MODE", "1");
   mocks.execute.mockReset().mockResolvedValue({
     ok: true,
     data: { points: [], countryCounts: [], regionCounts: [], cityCounts: [] },
@@ -73,7 +72,7 @@ describe("private geo exact cutoff", () => {
       );
     },
   );
-  it("does not expose a precise private cut on public shares or when disabled", async () => {
+  it("does not expose a precise private cut on public shares", async () => {
     const res = await handleOverviewGeoPointsContract(
       {} as Env,
       "site",
@@ -82,12 +81,5 @@ describe("private geo exact cutoff", () => {
       siteQueryContext("site", "public-share"),
     );
     expect(await res.json()).not.toHaveProperty("liveCutMs");
-    vi.stubEnv("VITE_REALTIME_OBSERVATION_MODE", "0");
-    const disabled = await handleOverviewGeoPointsContract(
-      {} as Env,
-      "site",
-      url(),
-    );
-    expect(await disabled.json()).not.toHaveProperty("liveCutMs");
   });
 });

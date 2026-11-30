@@ -305,8 +305,6 @@ export function shouldUseGeoLiveBaseline(
   return (
     authorized &&
     !locationValue &&
-    (import.meta.env.DEV ||
-      import.meta.env.VITE_REALTIME_OBSERVATION_MODE === "1") &&
     isReportObservationEligible(siteId, window, filters, comparison, "private")
   );
 }

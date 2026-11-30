@@ -44,7 +44,6 @@ export function isReportObservationEligible(
   authorizationGeneration?: string,
 ): boolean {
   return (
-    (import.meta.env.VITE_DEMO_MODE !== "1" || import.meta.env.DEV) &&
     Boolean(authorizationGeneration) &&
     Boolean(siteId) &&
     !siteId.startsWith("public:") &&

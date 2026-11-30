@@ -110,6 +110,59 @@ describe("mock/analytics-overview coverage", () => {
     });
   });
 
+  it("returns a bounded private mock baseline in a production Demo, but never for public or filtered reads", () => {
+    const now = Date.UTC(2026, 10, 30, 12, 0, 30);
+    const params = {
+      from: now - 86_400_000,
+      to: now,
+      interval: "hour",
+      timeZone: "UTC",
+      includeViewsBaseline: 1,
+      viewsBaselineTailFromMs: now - 29 * 60_000,
+    };
+    mockBuildDemoTrendBuckets.mockReturnValue([
+      { timestampMs: now - 30_000, views: 30, sessions: 10 },
+    ]);
+    mockAggregateOverviewMetrics
+      .mockReset()
+      .mockReturnValue(makeMetrics({ views: 30, sessions: 10 }));
+    vi.stubEnv("DEV", false);
+    try {
+      expect(generateDemoOverview("site", params, true)).toMatchObject({
+        viewsBaseline: {
+          siteId: "site",
+          historicalViews: 30,
+          persistedTail: [],
+          tailFromMs: params.viewsBaselineTailFromMs,
+          trendCalendar: { interval: "hour", timeZone: "UTC" },
+          dimensions: { country: [], deviceType: [] },
+        },
+      });
+      expect(generateDemoOverview("site", params)).not.toHaveProperty(
+        "viewsBaseline",
+      );
+      expect(
+        generateDemoOverview("public:site", params, true),
+      ).not.toHaveProperty("viewsBaseline");
+      expect(
+        generateDemoOverview(
+          "site",
+          { ...params, "filter[geo.country]": "US" },
+          true,
+        ),
+      ).not.toHaveProperty("viewsBaseline");
+      expect(
+        generateDemoOverview(
+          "site",
+          { ...params, viewsBaselineTailFromMs: now - 33 * 60_000 },
+          true,
+        ),
+      ).not.toHaveProperty("viewsBaseline");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("returns trend buckets with parsed interval, filters, and timezone", () => {
     const result = generateDemoTrend("site", {
       from: 1000,

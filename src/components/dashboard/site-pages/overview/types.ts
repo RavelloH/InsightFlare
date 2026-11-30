@@ -241,7 +241,6 @@ export interface OverviewPagesSectionProps extends OverviewClientPageProps {
 
 export interface OverviewDataSectionProps {
   liveReport?: OverviewLiveReport;
-  realtimeAuthorizationScope?: string;
   transport?: PrivateReadTransport;
   queryEnabled?: boolean;
   locale: Locale;
