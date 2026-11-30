@@ -22,7 +22,11 @@ vi.mock(
     }: {
       children: ReactNode;
       reduceMotion?: boolean;
-    } & Record<string, unknown>) => <tr {...props}>{children}</tr>,
+    } & Record<string, unknown>) => (
+      <tr data-testid="table-data-row" {...props}>
+        {children}
+      </tr>
+    ),
   }),
 );
 vi.mock(
@@ -189,8 +193,9 @@ async function waitForTable(assertion: () => void) {
   }
 }
 function renderedLabels(container: HTMLDivElement) {
-  return Array.from(container.querySelectorAll("tbody tr"), (row) =>
-    row.querySelector("td")?.textContent?.trim(),
+  return Array.from(
+    container.querySelectorAll('tbody [data-testid="table-data-row"]'),
+    (row) => row.querySelector("td")?.textContent?.trim(),
   ).filter((label): label is string => Boolean(label));
 }
 describe("TabbedDataTableCard loader contract", () => {
@@ -302,6 +307,10 @@ describe("TabbedDataTableCard loader contract", () => {
     expect(merge.mock.calls.some((call) => call[2] === false)).toBe(true);
     await waitForTable(() => {
       expect(loader).toHaveBeenCalledTimes(2);
+      expect(renderedLabels(container!)).toEqual(["b", "a"]);
+      expect(container!.querySelector('[role="status"]')?.textContent).toBe(
+        "Loading",
+      );
     });
     await act(async () => {
       resolveNext(page([{ key: "c", value: 2 }]));
