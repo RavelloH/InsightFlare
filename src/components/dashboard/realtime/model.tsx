@@ -15,17 +15,21 @@ import {
 } from "@/lib/i18n/code-labels";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
-import type { RealtimeEvent, RealtimeVisit } from "@/lib/realtime/types";
+import type {
+  RealtimeEvent,
+  RealtimeEventCollection,
+  RealtimeVisit,
+} from "@/lib/realtime/types";
+import { resolveRealtimeEventKind } from "@/lib/realtime/types";
 export interface RealtimeLogStreamCardProps {
   locale: Locale;
   messages: AppMessages;
   hasConnected: boolean;
-  events: RealtimeEvent[];
+  events: RealtimeEventCollection;
   visits: RealtimeVisit[];
   siteId?: string;
   pathname?: string;
 }
-const PRESENCE_LEAVE_EVENT = "__presence_leave";
 const EVENT_INTEGRATION_WINDOW_MS = 60_000;
 export const INITIAL_VISIBLE_EVENTS = 24;
 export const LOAD_MORE_STEP = 24;
@@ -66,16 +70,11 @@ export function hasValidCoordinate(
 export function classifyRealtimeLogEvent(
   event: Pick<RealtimeEvent, "eventType" | "eventKind">,
 ): RealtimeLogEventKind {
-  if (
-    event.eventKind === "visibility" ||
-    event.eventType.trim() === "visibility"
-  ) {
-    return "visibility";
-  }
   const eventType = event.eventType.trim();
-  if (eventType === "visit") return "enter";
-  if (eventType === PRESENCE_LEAVE_EVENT) return "exit";
-  if (eventType === "pageview") return "view";
+  const kind = resolveRealtimeEventKind({ ...event, eventType });
+  if (kind === "visibility") return "visibility";
+  if (kind === "leave") return "exit";
+  if (kind === "pageview") return eventType === "visit" ? "enter" : "view";
   return "custom";
 }
 function eventTitlePrefix(

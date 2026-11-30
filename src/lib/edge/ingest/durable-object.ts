@@ -29,6 +29,12 @@ import type {
   TrackerPerformancePayload,
 } from "@/lib/edge/types";
 import { resolveSessionWindowMinutes } from "@/lib/edge/utils";
+import {
+  COMPACT_SNAPSHOT_PROTOCOL,
+  type RealtimeSnapshotProtocol,
+  resolveSnapshotProtocol,
+} from "@/lib/realtime/snapshot-codec";
+import { REALTIME_REFRESH_SNAPSHOT } from "@/lib/realtime/types";
 
 import {
   attachPerformanceToVisit as attachPerformanceToVisitInBufferStore,
@@ -57,6 +63,7 @@ import {
 import { jsonResponse, type RealtimeSnapshotRecord } from "./normalize";
 import { pageviewTrafficSnapshot } from "./pageview-snapshot";
 import {
+  pushDurationFinalizationToSockets,
   pushInitialRealtimeSnapshot,
   pushRealtimeRecordToSockets,
   readActiveRealtimeVisits,
@@ -87,6 +94,13 @@ import {
 import { readTrafficVisitSnapshot as readTrafficVisitSnapshotFromDatabase } from "./visit-snapshot-reader";
 import {
   getDurableObjectWebSockets,
+  isRealtimeUserId,
+  REALTIME_LEASE_HEADER,
+  REALTIME_LEASE_MAX_MS,
+  REALTIME_USER_HEADER,
+  rememberWebSocketLease,
+  reserveRealtimeSnapshotRefresh,
+  revokeRealtimeUserSockets,
   WEBSOCKET_ATTACHMENT_VERSION,
   type WebSocketAttachment,
   websocketCloseCode,
@@ -147,6 +161,7 @@ export class IngestDurableObject extends DurableObject {
       (
         {
           "/ws": "do.ws",
+          "/realtime-revoke": "do.realtime_revoke",
           "/ingest": "do.ingest",
           "/snapshot": "do.snapshot",
           "/active": "do.active",
@@ -195,6 +210,14 @@ export class IngestDurableObject extends DurableObject {
   ): Promise<Response> {
     if (url.pathname === "/ws") {
       return this.handleWebSocket(request, url, logger);
+    }
+
+    if (url.pathname === "/realtime-revoke" && request.method === "POST") {
+      const userId = request.headers.get(REALTIME_USER_HEADER);
+      if (!isRealtimeUserId(userId))
+        return new Response("Invalid user", { status: 400 });
+      const result = revokeRealtimeUserSockets(this.doState, userId);
+      return jsonResponse({ ok: result.failed === 0, ...result });
     }
 
     if (url.pathname === "/ingest" && request.method === "POST") {
@@ -357,7 +380,7 @@ export class IngestDurableObject extends DurableObject {
 
   private async handleWebSocket(
     request: Request,
-    _url: URL,
+    url: URL,
     logger: InvocationLogger,
   ): Promise<Response> {
     const upgradeHeader = request.headers.get("Upgrade");
@@ -365,22 +388,39 @@ export class IngestDurableObject extends DurableObject {
       return new Response("Expected websocket upgrade", { status: 426 });
     }
 
-    // Worker 层已验证 Session，此处不再需要额外的 token 验证
-    // 如果需要额外的安全层，可以在这里添加站点权限检查
+    // Only the private Worker handshake mints this internal lease.
+    const now = Date.now();
+    const leaseUntilMs = Number(request.headers.get(REALTIME_LEASE_HEADER));
+    const userId = request.headers.get(REALTIME_USER_HEADER);
+    if (
+      !isRealtimeUserId(userId) ||
+      !Number.isSafeInteger(leaseUntilMs) ||
+      leaseUntilMs <= now ||
+      leaseUntilMs > now + REALTIME_LEASE_MAX_MS + 5_000
+    ) {
+      return new Response("Unauthorized", { status: 401 });
+    }
 
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
 
+    const protocol = resolveSnapshotProtocol(url.searchParams.get("snapshot"));
     this.doState.acceptWebSocket(server);
     server.serializeAttachment({
       version: WEBSOCKET_ATTACHMENT_VERSION,
-      connectedAtMs: Date.now(),
+      connectedAtMs: now,
+      leaseUntilMs,
+      userId,
+      ...(protocol === COMPACT_SNAPSHOT_PROTOCOL
+        ? { lastSnapshotAtMs: now }
+        : {}),
     } satisfies WebSocketAttachment);
+    rememberWebSocketLease(server, leaseUntilMs);
     logger.info("do.websocket.connected");
     if (
       await logger.measure("do.websocket.initial_snapshot", () =>
-        this.pushInitialSnapshotToSocket(server, logger),
+        this.pushInitialSnapshotToSocket(server, logger, protocol),
       )
     ) {
       logger.info("do.websocket.snapshot_sent");
@@ -416,9 +456,45 @@ export class IngestDurableObject extends DurableObject {
     );
   }
 
-  webSocketMessage(_socket: WebSocket, _message: string | ArrayBuffer): void {
-    // The realtime channel is server-to-client only. Handling the event is
-    // intentionally a no-op so client messages cannot keep the object awake.
+  async webSocketMessage(
+    socket: WebSocket,
+    message: string | ArrayBuffer,
+  ): Promise<void> {
+    if (
+      message !== REALTIME_REFRESH_SNAPSHOT ||
+      !reserveRealtimeSnapshotRefresh(socket, Date.now())
+    )
+      return;
+    const logger = createInvocationLogger({
+      source: "do",
+      trigger: "websocket",
+      waitUntil: (work) => this.doState.waitUntil(work),
+    });
+    registerInvocationMetrics(this.doEnv, logger);
+    logger.setRouteKey("do.websocket.snapshot_refresh");
+    let ok = false;
+    try {
+      await runWithInvocationLogger(logger, async () => {
+        await this.schemaReady;
+        ok = await logger.measure("do.websocket.refresh_snapshot", () =>
+          this.pushInitialSnapshotToSocket(
+            socket,
+            logger,
+            COMPACT_SNAPSHOT_PROTOCOL,
+          ),
+        );
+      });
+    } catch (error) {
+      logger.error("do.websocket.snapshot_refresh_failed", errorLogData(error));
+    } finally {
+      logger.setRequest({
+        route: "/ws",
+        method: "WEBSOCKET",
+        status: ok ? 200 : 500,
+        outcome: ok ? "ok" : "error",
+      });
+      logger.emit();
+    }
   }
 
   webSocketClose(
@@ -732,6 +808,11 @@ export class IngestDurableObject extends DurableObject {
             exitReason: "route_change",
           },
           logger,
+        );
+        this.pushDurationFinalization(
+          record.previousVisitId,
+          record.previousVisitStartedAt,
+          durationMs,
         );
         logger.info("do.ingest.previous_visit_closed");
       }
@@ -1197,6 +1278,11 @@ export class IngestDurableObject extends DurableObject {
       logger,
     );
 
+    this.pushDurationFinalization(
+      visit.visitId,
+      visit.startedAt,
+      closedDurationMs,
+    );
     if (!hasOpenVisitsForVisitor(this.sql, visit.siteId, visit.visitorId)) {
       await this.pushRealtimeRecord({
         id: `leave:${visit.visitId}`,
@@ -1774,6 +1860,19 @@ export class IngestDurableObject extends DurableObject {
     );
   }
 
+  private pushDurationFinalization(
+    visitId: string,
+    startedAt: number,
+    durationMs: number | null,
+  ): void {
+    // A timeout contributes zero. It needs no analytics broadcast.
+    if (durationMs === null || durationMs === 0) return;
+    pushDurationFinalizationToSockets(
+      getDurableObjectWebSockets(this.doState),
+      [visitId, startedAt, durationMs],
+    );
+  }
+
   private async pushRealtimeRecord(
     record: RealtimeSnapshotRecord,
   ): Promise<void> {
@@ -1902,6 +2001,7 @@ export class IngestDurableObject extends DurableObject {
   private async pushInitialSnapshotToSocket(
     socket: WebSocket,
     logger: InvocationLogger,
+    protocol: RealtimeSnapshotProtocol,
   ): Promise<boolean> {
     return pushInitialRealtimeSnapshot(
       {
@@ -1909,6 +2009,7 @@ export class IngestDurableObject extends DurableObject {
           this.sql.measuredSqlAll<T>(logger, query, ...bindings),
       },
       socket,
+      protocol,
     );
   }
 
@@ -1933,6 +2034,7 @@ export class IngestDurableObject extends DurableObject {
       hasOpenVisitsForVisitor: (siteId: string, visitorId: string) =>
         hasOpenVisitsForVisitor(this.sql, siteId, visitorId),
       pushRealtimeRecord: this.pushRealtimeRecord.bind(this),
+      pushDurationFinalization: this.pushDurationFinalization.bind(this),
       writeTrafficVisitFinalizedFact: (
         input: Parameters<typeof writeTrafficVisitFinalizedFact>[1],
       ) => writeTrafficVisitFinalizedFact(this.doEnv, input, logger),

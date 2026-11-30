@@ -165,6 +165,7 @@ export async function fetchEventsRecords(
     eventName?: string;
     signal?: AbortSignal;
     transport?: PrivateReadTransport;
+    strict?: boolean;
   },
 ): Promise<EventsRecordsData> {
   const limit = options?.limit ?? 80;
@@ -197,6 +198,23 @@ export async function fetchEventsRecords(
           "/api/private/events-records",
           requestParams,
         );
+  if (options?.strict) {
+    const payload = await request;
+    if (!payload?.ok) throw new Error("List refresh failed");
+    const data = normalizePaginatedCollection<EventRecord>(payload.data);
+    if (
+      data.items.some(
+        (row) =>
+          !row ||
+          typeof row.eventId !== "string" ||
+          !row.eventId ||
+          !Number.isSafeInteger(row.occurredAt),
+      )
+    ) {
+      throw new Error("List refresh failed");
+    }
+    return { ok: true, data };
+  }
   return request
     .then((value) => {
       const payload = value as EventsRecordsData;

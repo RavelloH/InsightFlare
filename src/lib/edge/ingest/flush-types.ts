@@ -23,6 +23,11 @@ export interface IngestFlushContext extends SqlWriter {
   insertBufferedVisitRow(row: BufferedVisitRow): void;
   hasOpenVisitsForVisitor(siteId: string, visitorId: string): boolean;
   pushRealtimeRecord(record: RealtimeSnapshotRecord): Promise<void>;
+  pushDurationFinalization?(
+    visitId: string,
+    startedAt: number,
+    durationMs: number | null,
+  ): void;
   writeTrafficVisitFinalizedFact?: (input: TrafficVisitFinalizedInput) => void;
   writeTrafficSessionEndedFact?: (input: TrafficSessionEndedInput) => void;
   getVisitCleanupDueAt?: () => number | null | undefined;

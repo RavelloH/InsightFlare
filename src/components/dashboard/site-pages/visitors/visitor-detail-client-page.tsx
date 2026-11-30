@@ -17,10 +17,12 @@ export const VisitorDetailClientPage = memo(function VisitorDetailClientPage({
   siteId,
   pathname,
   visitorId,
+  timeWindow,
   onOpenSession,
 }: VisitorDetailClientPageProps) {
   const labels = messages.visitorDetail;
-  const { window, queryReady } = useDashboardTimeQuery();
+  const { window: selectedWindow, queryReady } = useDashboardTimeQuery();
+  const window = timeWindow ?? selectedWindow;
   const timeZone = window.timeZone;
   const options = visitorDetailQueryOptions({
     siteId,

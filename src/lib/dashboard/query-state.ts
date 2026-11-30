@@ -229,13 +229,16 @@ export function resolveTimeWindow(
     customRange?: CustomTimeRange;
     interval?: DashboardInterval | null;
     timeZone?: string | null;
+    /** Only explicit user refreshes bypass the normal minute cache alignment. */
+    alignPresetNow?: boolean;
   },
 ): TimeWindow {
   const preset = resolveRangePreset(range);
   const timeZone = resolveReportingTimeZone(options?.timeZone);
   const bounds = rangeBounds(
     preset,
-    preset === "custom" && isValidCustomRange(options?.customRange)
+    options?.alignPresetNow === false ||
+      (preset === "custom" && isValidCustomRange(options?.customRange))
       ? now
       : cacheAlignedPresetNow(now),
     timeZone,

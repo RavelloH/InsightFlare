@@ -34,6 +34,8 @@ export async function fetchOverview(
     transport?: PrivateReadTransport;
     includeChange?: boolean;
     includeDetail?: boolean;
+    includeViewsBaseline?: boolean;
+    viewsBaselineTailFromMs?: number;
     signal?: AbortSignal;
   },
 ): Promise<OverviewData> {
@@ -49,10 +51,20 @@ export async function fetchOverview(
         ...(options?.includeDetail
           ? { includeDetail: 1, interval: window.interval }
           : {}),
+        ...(options?.includeViewsBaseline && !siteId.startsWith("public:")
+          ? {
+              includeViewsBaseline: 1,
+              ...(options.viewsBaselineTailFromMs !== undefined
+                ? { viewsBaselineTailFromMs: options.viewsBaselineTailFromMs }
+                : {}),
+            }
+          : {}),
       },
       filters,
     ),
-    { signal: options?.signal, transport: options?.transport },
+    options?.includeViewsBaseline && !siteId.startsWith("public:")
+      ? { signal: options.signal, dedupe: false, cache: "no-store" }
+      : { signal: options?.signal, transport: options?.transport },
   );
 }
 export async function fetchTrend(

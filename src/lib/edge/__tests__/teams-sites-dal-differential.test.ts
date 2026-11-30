@@ -17,6 +17,7 @@ import {
   handleMembersAdmin,
   handleTeamsAdmin,
 } from "@/lib/edge/admin/teams/handlers";
+import { REALTIME_USER_HEADER } from "@/lib/edge/ingest/websocket-support";
 import { siteDeletionMutations } from "@/lib/edge/sites/site-deletion";
 import type { Env } from "@/lib/edge/types";
 
@@ -904,6 +905,62 @@ describe("Teams and Sites admin Typed DAL differential checks", () => {
     databases.delete(legacy.database);
   });
 
+  it("notifies only newly denied sites after a committed member restriction, then handles removal and notification failure", async () => {
+    const { database, env } = createFixture();
+    const notifications: Array<{ siteId: string; userId: string | null }> = [];
+    let fail = false;
+    env.INGEST_DO = {
+      idFromName: (name: string) => name,
+      get: (siteId: string) => ({
+        fetch: async (url: string, init: RequestInit) => {
+          expect(url).toBe("https://ingest.internal/realtime-revoke");
+          const userId = new Headers(init.headers).get(REALTIME_USER_HEADER);
+          const member = database
+            .prepare(
+              "SELECT role,site_ids_json FROM team_members WHERE team_id=? AND user_id=?",
+            )
+            .get("team-1", userId) as { site_ids_json: string } | undefined;
+          // Notification must occur after the actual write.
+          expect(
+            !member || !JSON.parse(member.site_ids_json).includes(siteId),
+          ).toBe(true);
+          notifications.push({ siteId, userId });
+          if (fail) throw Error("simulated DO failure");
+          return Response.json({ ok: true });
+        },
+      }),
+    } as unknown as DurableObjectNamespace;
+    const mutate = (body: Record<string, unknown>) =>
+      handleMembersAdmin(
+        request("/admin/members", "PATCH", {
+          teamId: "team-1",
+          userId: "member-1",
+          ...body,
+        }),
+        env,
+        new URL("https://app.test/admin/members"),
+      );
+    expect(
+      (await mutate({ intent: "update_site_access", siteIds: [] })).status,
+    ).toBe(200);
+    expect(notifications).toEqual([]);
+    expect(
+      (await mutate({ intent: "update_site_access", siteIds: ["site-1"] }))
+        .status,
+    ).toBe(200);
+    expect(notifications).toEqual([{ siteId: "site-2", userId: "member-1" }]);
+    fail = true;
+    expect((await mutate({ intent: "remove" })).status).toBe(200);
+    expect(notifications).toEqual([
+      { siteId: "site-2", userId: "member-1" },
+      { siteId: "site-1", userId: "member-1" },
+    ]);
+    expect(
+      database
+        .prepare("SELECT 1 FROM team_members WHERE team_id=? AND user_id=?")
+        .get("team-1", "member-1"),
+    ).toBeUndefined();
+  });
   it("matches simple team create/update and member upsert, update, removal state", async () => {
     const { database, env } = createFixture();
     const legacy = createFixture();

@@ -2,7 +2,7 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type * as Motion from "motion/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type {
   TabbedDataTableLoader,
@@ -10,18 +10,8 @@ import type {
   TabbedDataTablePage,
   TabbedDataTableRowBase,
 } from "@/components/dashboard/common/tabbed-data-table-card";
-const sentinelState = vi.hoisted(() => ({
-  onReachEnd: undefined as (() => void) | undefined,
-}));
-vi.mock(
-  "../../../../packages/product-ui/src/tabbed-table/use-infinite-table-sentinel",
-  () => ({
-    useInfiniteTableSentinel: ({ onReachEnd }: { onReachEnd: () => void }) => {
-      sentinelState.onReachEnd = onReachEnd;
-      return () => undefined;
-    },
-  }),
-);
+
+import type * as DataTableSwitchModule from "../../../../packages/ui/src/components/ui/data-table-switch";
 vi.mock(
   "../../../../packages/ui/src/components/ui/tabbed-table/animated-data-table-row",
   () => ({
@@ -32,7 +22,11 @@ vi.mock(
     }: {
       children: ReactNode;
       reduceMotion?: boolean;
-    } & Record<string, unknown>) => <tr {...props}>{children}</tr>,
+    } & Record<string, unknown>) => (
+      <tr data-testid="table-data-row" {...props}>
+        {children}
+      </tr>
+    ),
   }),
 );
 vi.mock(
@@ -52,49 +46,53 @@ vi.mock(
     ),
   }),
 );
-vi.mock("../../../../packages/ui/src/components/ui/data-table-switch", () => ({
-  DataTableSwitch: ({
-    loading,
-    hasContent,
-    header,
-    loadingLabel,
-    loadingRows,
-    rows,
-    footer,
-  }: {
-    loading: boolean;
-    hasContent: boolean;
-    header: ReactNode;
-    loadingLabel: string;
-    loadingRows?: ReactNode;
-    rows: ReactNode;
-    footer?: ReactNode;
-  }) =>
-    loading ? (
-      <table data-testid="loading">
-        <thead>{header}</thead>
-        <tbody>
-          {loadingRows ?? (
-            <tr>
-              <td>
-                <span data-testid="loading-indicator">{loadingLabel}</span>
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
-    ) : hasContent ? (
-      <table>
-        <thead>{header}</thead>
-        <tbody>
-          {rows}
-          {footer}
-        </tbody>
-      </table>
-    ) : (
-      <div data-testid="empty">Empty</div>
-    ),
-}));
+vi.mock(
+  "../../../../packages/ui/src/components/ui/data-table-switch",
+  async (importOriginal) => ({
+    ...(await importOriginal<typeof DataTableSwitchModule>()),
+    DataTableSwitch: ({
+      loading,
+      hasContent,
+      header,
+      loadingLabel,
+      loadingRows,
+      rows,
+      footer,
+    }: {
+      loading: boolean;
+      hasContent: boolean;
+      header: ReactNode;
+      loadingLabel: string;
+      loadingRows?: ReactNode;
+      rows: ReactNode;
+      footer?: ReactNode;
+    }) =>
+      loading ? (
+        <table data-testid="loading">
+          <thead>{header}</thead>
+          <tbody>
+            {loadingRows ?? (
+              <tr>
+                <td>
+                  <span data-testid="loading-indicator">{loadingLabel}</span>
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      ) : hasContent ? (
+        <table>
+          <thead>{header}</thead>
+          <tbody>
+            {rows}
+            {footer}
+          </tbody>
+        </table>
+      ) : (
+        <div data-testid="empty">Empty</div>
+      ),
+  }),
+);
 vi.mock("@insightflare/ui/use-mobile", () => ({ useIsMobile: () => false }));
 vi.mock("@insightflare/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>,
@@ -141,6 +139,14 @@ function page(
 }
 function renderTable(
   loader: TabbedDataTableLoader<TestTab, TestRow, TestSortKey>,
+  delta?: {
+    rows: readonly TestRow[];
+    merge: (
+      snapshot: readonly TestRow[],
+      delta: readonly TestRow[],
+      complete: boolean,
+    ) => readonly TestRow[];
+  },
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { gcTime: 0, retry: false } },
@@ -155,6 +161,9 @@ function renderTable(
           tabs={tabs}
           columns={columns}
           loader={loader}
+          liveDeltaRows={delta ? { all: delta.rows } : undefined}
+          mergeLiveDeltaRows={delta?.merge}
+          liveSortKey="value"
           limit={2}
           sortActionLabel={(label) => `Sort by ${label}`}
           loadingLabel="Loading"
@@ -172,19 +181,27 @@ async function settle() {
     await new Promise((resolve) => setTimeout(resolve, 10));
   });
 }
+async function waitForTable(assertion: () => void) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    await settle();
+    try {
+      assertion();
+      return;
+    } catch (error) {
+      if (attempt === 99) throw error;
+    }
+  }
+}
 function renderedLabels(container: HTMLDivElement) {
-  return Array.from(container.querySelectorAll("tbody tr"), (row) =>
-    row.querySelector("td")?.textContent?.trim(),
+  return Array.from(
+    container.querySelectorAll('tbody [data-testid="table-data-row"]'),
+    (row) => row.querySelector("td")?.textContent?.trim(),
   ).filter((label): label is string => Boolean(label));
 }
 describe("TabbedDataTableCard loader contract", () => {
   let container: HTMLDivElement | undefined;
   let root: Root | undefined;
   let client: QueryClient | undefined;
-
-  beforeEach(() => {
-    sentinelState.onReachEnd = undefined;
-  });
 
   afterEach(() => {
     act(() => root?.unmount());
@@ -245,6 +262,67 @@ describe("TabbedDataTableCard loader contract", () => {
     expect(renderedLabels(container!)).toEqual(["low", "high"]);
   });
 
+  it("overlays only known candidates while paginated and keeps the original cursor", async () => {
+    let resolveNext!: (value: TabbedDataTablePage<TestRow>) => void;
+    const nextPage = new Promise<TabbedDataTablePage<TestRow>>((resolve) => {
+      resolveNext = resolve;
+    });
+    const loader = vi.fn(
+      async ({ cursor }: TabbedDataTableLoaderOptions<TestTab, TestSortKey>) =>
+        cursor === null
+          ? page(
+              [
+                { key: "a", value: 10 },
+                { key: "b", value: 5 },
+              ],
+              "next",
+            )
+          : nextPage,
+    );
+    const delta = [
+      { key: "b", value: 10 },
+      { key: "new", value: 100 },
+    ];
+    const merge = vi.fn(
+      (
+        snapshot: readonly TestRow[],
+        rows: readonly TestRow[],
+        complete: boolean,
+      ) => {
+        const byKey = new Map(rows.map((row) => [row.key, row]));
+        const result = snapshot.map((row) => ({
+          ...row,
+          value: row.value + (byKey.get(row.key)?.value ?? 0),
+        }));
+        if (complete)
+          for (const row of rows)
+            if (!snapshot.some((x) => x.key === row.key)) result.push(row);
+        return result;
+      },
+    );
+    ({ client, container, root } = renderTable(loader, { rows: delta, merge }));
+    await waitForTable(() => {
+      expect(renderedLabels(container!)).toEqual(["b", "a"]);
+    });
+    expect(merge.mock.calls.some((call) => call[2] === false)).toBe(true);
+    await waitForTable(() => {
+      expect(loader).toHaveBeenCalledTimes(2);
+      expect(renderedLabels(container!)).toEqual(["b", "a"]);
+      expect(container!.querySelector('[role="status"]')?.textContent).toBe(
+        "Loading",
+      );
+    });
+    await act(async () => {
+      resolveNext(page([{ key: "c", value: 2 }]));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    await waitForTable(() => {
+      expect(renderedLabels(container!)).toContain("new");
+    });
+    expect(loader).toHaveBeenCalledTimes(2);
+    expect(loader.mock.calls[1][0].cursor).toBe("next");
+    expect(merge.mock.calls.some((call) => call[2] === true)).toBe(true);
+  });
   it("appends pages without changing their loader order", async () => {
     const loader = vi.fn(
       async ({ cursor }: TabbedDataTableLoaderOptions<TestTab, TestSortKey>) =>
@@ -262,11 +340,9 @@ describe("TabbedDataTableCard loader contract", () => {
             ]),
     );
     ({ client, container, root } = renderTable(loader));
-    await settle();
-
-    act(() => sentinelState.onReachEnd?.());
-    await settle();
-
+    await waitForTable(() => {
+      expect(renderedLabels(container!)).toHaveLength(4);
+    });
     expect(loader).toHaveBeenCalledTimes(2);
     expect(loader.mock.calls[1]?.[0]).toMatchObject({ cursor: "next" });
     expect(renderedLabels(container!)).toEqual([

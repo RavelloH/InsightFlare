@@ -399,17 +399,19 @@ ORDER BY rowType ASC, rowOrder ASC, bucket ASC, label ASC
 }
 
 /**
- * Reads the visit window once and produces the source-domain and traffic-
- * channel share trends independently. The two dimensions intentionally use
+ * Reads the visit window once and produces two share trends independently.
+ * The two dimensions intentionally use
  * separate top/series/bucket CTEs instead of joining their bucket rows.
  */
-export async function queryReferrerAndChannelTrendFromD1(
+export async function queryPairedShareTrendsFromD1(
   env: Env,
   siteId: string,
   window: QueryWindow,
   interval: Interval,
   filters: FilterDocument,
   limit: number,
+  first: { labelExpr: string; fallbackKeyBase: string },
+  second: { labelExpr: string; fallbackKeyBase: string },
 ): Promise<ReferrerAndChannelTrendResult> {
   const source = technologyVisitSource(siteId, window, filters);
   const buckets = buildTimeBuckets(window, interval);
@@ -417,8 +419,6 @@ export async function queryReferrerAndChannelTrendFromD1(
     compactUniform: true,
   });
   const normalizedLimit = Math.min(Math.max(1, limit), 12);
-  const sourceDefinition = referrerDomainDimensionDefinition();
-  const channelExpression = buildTrafficChannelSqlExpression();
   // Preserve the latest labels before compressing repeated observations. Each
   // identity group carries its original visit count; DISTINCT identity counts
   // and the independent source/channel Other semantics remain unchanged.
@@ -521,8 +521,8 @@ filtered_visits AS NOT MATERIALIZED (
     ${bucket.sql} AS bucket,
     visit_id AS visitId,
     started_at AS startedAt,
-    ${sourceDefinition.labelExpr} AS sourceLabelValue,
-    ${channelExpression} AS channelLabelValue,
+    ${first.labelExpr} AS sourceLabelValue,
+    ${second.labelExpr} AS channelLabelValue,
     visitor_id AS visitorId,
     session_id AS sessionId
   FROM ${source.relation}
@@ -714,14 +714,37 @@ SELECT
     source: mapShareTrendRows(
       combinedShareTrendRows(row?.source),
       buckets,
-      sourceDefinition.fallbackKeyBase,
+      first.fallbackKeyBase,
     ),
     channel: mapShareTrendRows(
       combinedShareTrendRows(row?.channel),
       buckets,
-      "channel",
+      second.fallbackKeyBase,
     ),
   };
+}
+
+export function queryReferrerAndChannelTrendFromD1(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  interval: Interval,
+  filters: FilterDocument,
+  limit: number,
+): Promise<ReferrerAndChannelTrendResult> {
+  return queryPairedShareTrendsFromD1(
+    env,
+    siteId,
+    window,
+    interval,
+    filters,
+    limit,
+    referrerDomainDimensionDefinition(),
+    {
+      labelExpr: buildTrafficChannelSqlExpression(),
+      fallbackKeyBase: "channel",
+    },
+  );
 }
 
 export async function queryClientDimensionTrendFromD1(

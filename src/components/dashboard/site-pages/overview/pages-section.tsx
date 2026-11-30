@@ -55,6 +55,7 @@ import {
   capturePerceptionGuard,
   observeLoadedDimension,
 } from "@/lib/perception-search/runtime";
+import type { LiveAdditiveDimension } from "@/lib/realtime/dimension-deltas";
 import { usePathname, useRouter } from "@/lib/router";
 import { cn } from "@/lib/utils";
 
@@ -70,6 +71,7 @@ import {
   ComparisonMetricToggle,
   createOverviewComparisonColumns,
   loadLocalOverviewTablePage,
+  mergeOverviewDimensionDeltaRows,
   overviewTabData,
 } from "./overview-card-data";
 import {
@@ -125,6 +127,8 @@ export function OverviewPagesSection({
   transport,
   queryEnabled,
   cardDataOverride,
+  liveDimensions,
+  liveDimensionDeltas,
   comparisonEnabled = true,
   tableContentTransitionKey,
   pageCardRequestNamespace,
@@ -638,16 +642,217 @@ export function OverviewPagesSection({
         key: "views",
         label: resolvedPrimaryMetricLabel,
         getValue: (row) => row.views,
-        format: (value) => numberFormat(locale, value),
+        format: (value: number) =>
+          Number.isFinite(value) ? numberFormat(locale, value) : "—",
       },
       {
         key: "visitors",
         label: messages.common.visitors,
         getValue: (row) => row.visitors,
-        format: (value) => numberFormat(locale, value),
+        format: (value: number) =>
+          Number.isFinite(value) ? numberFormat(locale, value) : "—",
       },
     ],
     [locale, messages.common.visitors, resolvedPrimaryMetricLabel],
+  );
+  // The ordinary query is [from,to); only the disjoint >=to stream may
+  // overlay it. Overrides, custom fetchers, comparisons and filters keep
+  // their original snapshot semantics.
+  const deltaRows = useMemo(() => {
+    const source = liveDimensionDeltas;
+    if (
+      !source ||
+      source.fromMs !== window.to ||
+      comparisonQuery ||
+      filters.root ||
+      cardDataOverride ||
+      pageCardFetchers ||
+      sourceCardFetchers ||
+      clientCardFetchers ||
+      geoCardFetchers
+    )
+      return undefined;
+    const items = (field: LiveAdditiveDimension) => {
+      const visitors = new Map(
+        source.visitorRows?.[field]?.map(([key, all, novel]) => [
+          key,
+          { all, novel },
+        ]),
+      );
+      return source.rows[field]?.map(([label, views]) => ({
+        key: field + ":" + label,
+        label,
+        views,
+        visitors: visitors.get(label)?.all ?? Number.NaN,
+        sessions: 0,
+        liveVisitorDelta: visitors.get(label)?.novel ?? undefined,
+      }));
+    };
+    const attach = <T extends PageCardRow | SourceCardRow>(
+      rows: T[],
+      raw: NonNullable<ReturnType<typeof items>>,
+    ) =>
+      rows.map((row, i) => ({
+        ...row,
+        liveVisitorDelta: raw[i].liveVisitorDelta,
+      }));
+    return {
+      pages: (tab: PageCardTab) => {
+        if (tab === "entry" || tab === "exit") {
+          const edges = source.sessionPaths?.[tab];
+          if (!edges?.length) return undefined;
+          const rows = buildPageCardExportRows(
+            tab,
+            edges.map(([label, delta]) => ({
+              key: tab + ":" + label,
+              label,
+              views: Math.max(0, delta),
+              visitors: Number.NaN,
+              sessions: 0,
+            })),
+            messages,
+          );
+          return rows.map((row, i) => ({
+            ...row,
+            liveSessionDelta: edges[i][1],
+          }));
+        }
+        const rows = items(tab);
+        return rows
+          ? attach(buildPageCardExportRows(tab, rows, messages), rows)
+          : undefined;
+      },
+      sources: (tab: SourceCardTab) => {
+        const rows = items(tab);
+        return rows
+          ? attach(
+              buildSourceCardExportRows(
+                tab,
+                rows,
+                messages.overview.direct,
+                messages.overview.channelLabels,
+              ),
+              rows,
+            )
+          : undefined;
+      },
+      client: (tab: ClientDimensionCardTab) => {
+        const rows = items(tab);
+        return rows
+          ? attach(buildClientDimensionRows(tab, rows, locale, messages), rows)
+          : undefined;
+      },
+      geo: (tab: GeoDimensionCardTab) => {
+        const rows = items(tab);
+        return rows
+          ? attach(
+              buildGeoDimensionRows(
+                tab,
+                rows,
+                locale,
+                messages,
+                timezoneReferenceTimestampMs,
+              ),
+              rows,
+            )
+          : undefined;
+      },
+    };
+  }, [
+    liveDimensionDeltas,
+    window.to,
+    comparisonQuery,
+    filters.root,
+    cardDataOverride,
+    pageCardFetchers,
+    sourceCardFetchers,
+    clientCardFetchers,
+    geoCardFetchers,
+    messages,
+    locale,
+    timezoneReferenceTimestampMs,
+  ]);
+  const liveClientRows = useMemo(
+    () =>
+      liveDimensions
+        ? {
+            deviceType: buildClientDimensionRows(
+              "deviceType",
+              liveDimensions.deviceType.map(([label, views]) => ({
+                key: label,
+                label,
+                views,
+                sessions: 0,
+                visitors: Number.NaN,
+              })),
+              locale,
+              messages,
+            ),
+          }
+        : undefined,
+    [liveDimensions, locale, messages],
+  );
+  const liveGeoRows = useMemo(
+    () =>
+      liveDimensions
+        ? {
+            country: buildGeoDimensionRows(
+              "country",
+              liveDimensions.country.map(([label, views]) => ({
+                key: label,
+                label,
+                views,
+                sessions: 0,
+                visitors: Number.NaN,
+              })),
+              locale,
+              messages,
+              timezoneReferenceTimestampMs,
+            ),
+          }
+        : undefined,
+    [liveDimensions, locale, messages, timezoneReferenceTimestampMs],
+  );
+  // Views have a complete historical distribution. Keep snapshot visitors
+  // where a matching row is available; a new identity is not a fake zero.
+  const mergeCompleteRows = useCallback(
+    (
+      live: readonly PageCardRow[],
+      snapshot: readonly PageCardRow[],
+      tab: "country" | "deviceType",
+    ) => {
+      const key = (row: PageCardRow) =>
+        row.rawLabel ?? row.filterValue ?? row.label;
+      const byValue = new Map(snapshot.map((row) => [key(row), row]));
+      const delta =
+        tab === "country" ? deltaRows?.geo(tab) : deltaRows?.client(tab);
+      const visitorAdds = new Map(
+        delta?.map((row) => [key(row), row.liveVisitorDelta]),
+      );
+      return live.map((row) => {
+        const k = key(row),
+          historical = byValue.get(k)?.visitors,
+          add = visitorAdds.get(k);
+        return {
+          ...row,
+          visitors:
+            historical === undefined
+              ? Number.NaN
+              : Math.min(row.views, historical + (add ?? 0)),
+        };
+      });
+    },
+    [deltaRows],
+  );
+  const mergeLiveClientRows = useCallback(
+    (live: readonly PageCardRow[], snapshot: readonly PageCardRow[]) =>
+      mergeCompleteRows(live, snapshot, "deviceType"),
+    [mergeCompleteRows],
+  );
+  const mergeLiveGeoRows = useCallback(
+    (live: readonly PageCardRow[], snapshot: readonly PageCardRow[]) =>
+      mergeCompleteRows(live, snapshot, "country"),
+    [mergeCompleteRows],
   );
   const pageCardMetricColumns = useMemo<
     (
@@ -665,7 +870,8 @@ export function OverviewPagesSection({
         label:
           pageCardTabMeta[tab].primaryMetricLabel ?? resolvedPrimaryMetricLabel,
         getValue: (row: PageCardRow) => row.views,
-        format: (value: number) => numberFormat(locale, value),
+        format: (value: number) =>
+          Number.isFinite(value) ? numberFormat(locale, value) : "—",
       };
       if (!pageCardShowVisitors) return [viewsColumn];
       return [
@@ -674,7 +880,8 @@ export function OverviewPagesSection({
           key: "visitors",
           label: messages.common.visitors,
           getValue: (row) => row.visitors,
-          format: (value) => numberFormat(locale, value),
+          format: (value: number) =>
+            Number.isFinite(value) ? numberFormat(locale, value) : "—",
         },
       ];
     },
@@ -1684,6 +1891,10 @@ export function OverviewPagesSection({
             <TabbedDataTableCard<PageCardTab, PageCardRow, PageCardSortKey>
               tabs={pageCardTableTabs}
               loader={pageCardLoader}
+              liveDeltaRows={deltaRows?.pages}
+              mergeLiveDeltaRows={mergeOverviewDimensionDeltaRows}
+              liveSortKey="views"
+              liveDeltaSortKeys={["views", "visitors"]}
               queryEnabled={queryEnabled}
               contentTransitionKey={tableContentTransitionKey}
               defaultSort={
@@ -1721,6 +1932,10 @@ export function OverviewPagesSection({
             <TabbedDataTableCard<SourceCardTab, SourceCardRow, PageCardSortKey>
               tabs={sourceCardTableTabs}
               loader={sourceCardLoader}
+              liveDeltaRows={deltaRows?.sources}
+              mergeLiveDeltaRows={mergeOverviewDimensionDeltaRows}
+              liveSortKey="views"
+              liveDeltaSortKeys={["views", "visitors"]}
               queryEnabled={queryEnabled}
               contentTransitionKey={tableContentTransitionKey}
               defaultSort={
@@ -1766,6 +1981,12 @@ export function OverviewPagesSection({
             >
               tabs={clientDimensionCardTableTabs}
               loader={clientDimensionCardLoader}
+              liveDeltaRows={deltaRows?.client}
+              mergeLiveDeltaRows={mergeOverviewDimensionDeltaRows}
+              liveRows={comparisonQuery ? undefined : liveClientRows}
+              liveSortKey="views"
+              liveDeltaSortKeys={["views", "visitors"]}
+              mergeLiveRows={mergeLiveClientRows}
               queryEnabled={queryEnabled}
               contentTransitionKey={tableContentTransitionKey}
               defaultSort={
@@ -1811,6 +2032,12 @@ export function OverviewPagesSection({
             >
               tabs={geoDimensionCardTableTabs}
               loader={geoDimensionCardLoader}
+              liveDeltaRows={deltaRows?.geo}
+              mergeLiveDeltaRows={mergeOverviewDimensionDeltaRows}
+              liveRows={comparisonQuery ? undefined : liveGeoRows}
+              liveSortKey="views"
+              liveDeltaSortKeys={["views", "visitors"]}
+              mergeLiveRows={mergeLiveGeoRows}
               queryEnabled={queryEnabled}
               contentTransitionKey={tableContentTransitionKey}
               defaultSort={

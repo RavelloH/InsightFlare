@@ -8,6 +8,10 @@ export function overviewProvider(reader: OverviewReader) {
     const current = await reader.readOverview({
       time: query.time,
       filters,
+      viewsBaselineTailFromMs: query.viewsBaselineTailFromMs,
+      ...(query.viewsBaselineTailFromMs !== undefined && query.detailInterval
+        ? { detailInterval: query.detailInterval }
+        : {}),
     });
     const previous = query.previousTime
       ? await reader.readOverview({
@@ -16,21 +20,30 @@ export function overviewProvider(reader: OverviewReader) {
         })
       : undefined;
     const detailInterval = query.detailInterval;
-    const detail = detailInterval
-      ? await reader.readTrend({
-          time: query.time,
-          filters,
-          interval: detailInterval,
-        })
-      : undefined;
-    const detailResult =
-      detail && detailInterval
-        ? { interval: detailInterval, points: detail.value }
+    const jointDetail =
+      detailInterval && current.detail?.interval === detailInterval
+        ? current.detail
         : undefined;
+    const detail =
+      detailInterval && !jointDetail
+        ? await reader.readTrend({
+            time: query.time,
+            filters,
+            interval: detailInterval,
+          })
+        : undefined;
+    const detailResult =
+      jointDetail ??
+      (detail && detailInterval
+        ? { interval: detailInterval, points: detail.value }
+        : undefined);
 
     return {
       value: {
         current: current.value,
+        ...(current.viewsBaseline
+          ? { viewsBaseline: current.viewsBaseline }
+          : {}),
         ...(previous ? { previous: previous.value } : {}),
         ...(detailResult ? { detail: detailResult } : {}),
       },

@@ -24,9 +24,10 @@ export const Route = createFileRoute("/$locale/app/$teamSlug/$siteSlug/geo")({
         const options = geoAnalyticsQueryOptions({
           ...input,
           locationValue: input.search.get("location"),
+          realtime: true,
         });
         void client.prefetchQuery(options.points);
-        void client.prefetchQuery(options.stats);
+        if (!options.liveBaseline) void client.prefetchQuery(options.stats);
       }
       return { reads: null };
     }
@@ -61,6 +62,16 @@ function Page() {
       locale={locale}
       messages={messages}
       siteId={c.activeSite.id}
+      realtimeAuthorizationScope={JSON.stringify([
+        c.user.id,
+        c.user.systemRole,
+        c.user.updatedAt,
+        c.activeTeam.id,
+        c.activeTeam.membershipRole,
+        c.activeTeam.updatedAt,
+        c.activeSite.id,
+        c.activeSite.updatedAt,
+      ])}
     />
   );
 }

@@ -34,7 +34,19 @@ import {
   emptyVisitorDetail,
   emptyVisitors,
 } from "@/lib/dashboard/client/data/empty";
-import { dashboardFilterDocumentFromPresentation } from "@/lib/dashboard/filter-state";
+import {
+  sessionsListQueryOptions,
+  startSessionsInitialReads,
+} from "@/lib/dashboard/client/data/sessions";
+import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
+import {
+  startVisitorsInitialReads,
+  visitorsListQueryOptions,
+} from "@/lib/dashboard/client/data/visitors";
+import {
+  dashboardFilterDocumentFromPresentation,
+  EMPTY_DASHBOARD_FILTER_DOCUMENT,
+} from "@/lib/dashboard/filter-state";
 vi.mock("@/lib/dashboard/client/request", () => ({
   fetchPrivateJson: vi.fn(),
   fetchPrivateJsonMutate: vi.fn(),
@@ -120,6 +132,79 @@ beforeEach(() => {
       },
     },
   } as any);
+});
+describe("strict realtime list refresh and pagination", () => {
+  it("returns successful strict list responses and rejects invalid ones", async () => {
+    const visitors = emptyVisitors(),
+      sessions = emptySessions();
+    fetchPrivateJsonMock
+      .mockResolvedValueOnce(visitors)
+      .mockResolvedValueOnce(sessions)
+      .mockResolvedValueOnce({ ok: false } as any)
+      .mockResolvedValueOnce({ ok: false } as any);
+    expect(
+      await fetchVisitors("site-1", window, undefined, { strict: true }),
+    ).toEqual(visitors);
+    expect(
+      await fetchSessions("site-1", window, undefined, { strict: true }),
+    ).toEqual(sessions);
+    await expect(
+      fetchVisitors("site-1", window, undefined, { strict: true }),
+    ).rejects.toThrow("List refresh failed");
+    await expect(
+      fetchSessions("site-1", window, undefined, { strict: true }),
+    ).rejects.toThrow("List refresh failed");
+  });
+  it("advances list cursors only when the page has more rows", () => {
+    const input = {
+      siteId: "site-1",
+      window,
+      filters: EMPTY_DASHBOARD_FILTER_DOCUMENT,
+    };
+    const vo = visitorsListQueryOptions(input),
+      so = sessionsListQueryOptions(input);
+    const v = emptyVisitors(),
+      s = emptySessions();
+    expect(vo.getNextPageParam(v, [v], null, [null])).toBeUndefined();
+    expect(so.getNextPageParam(s, [s], null, [null])).toBeUndefined();
+    const next = { hasMore: true, nextCursor: "cursor", limit: 1, returned: 1 };
+    expect(
+      vo.getNextPageParam(
+        { ...v, data: { ...v.data, pagination: next } },
+        [v],
+        null,
+        [null],
+      ),
+    ).toBe("cursor");
+    expect(
+      so.getNextPageParam(
+        { ...s, data: { ...s.data, pagination: next } },
+        [s],
+        null,
+        [null],
+      ),
+    ).toBe("cursor");
+  });
+  it("handles aborted initial reads without an unhandled rejection", async () => {
+    const abort = new Error("aborted");
+    abort.name = "AbortError";
+    fetchPrivateJsonMock.mockRejectedValue(abort);
+    const transport = vi.fn() as unknown as PrivateReadTransport;
+    startVisitorsInitialReads(
+      "site-1",
+      window,
+      new URLSearchParams(),
+      transport,
+    );
+    startSessionsInitialReads(
+      "site-1",
+      window,
+      new URLSearchParams(),
+      transport,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fetchPrivateJsonMock).toHaveBeenCalledTimes(2);
+  });
 });
 describe("fetchVisitors", () => {
   it("assembles pagination options correctly", async () => {
@@ -638,6 +723,26 @@ describe("fetchEventRecordDetail", () => {
   });
 });
 describe("fetchJourneyEventDetail", () => {
+  it("returns empty detail on ordinary failure but preserves abort and explicit errors", async () => {
+    const error = new Error("offline"),
+      abort = new Error("aborted");
+    abort.name = "AbortError";
+    fetchPrivateJsonMock
+      .mockRejectedValueOnce(error)
+      .mockRejectedValueOnce(abort)
+      .mockRejectedValueOnce(error);
+    expect(
+      await fetchJourneyEventDetail("site-1", "visit", "pageview"),
+    ).toEqual(emptyJourneyEventDetail());
+    await expect(
+      fetchJourneyEventDetail("site-1", "visit", "pageview"),
+    ).rejects.toBe(abort);
+    await expect(
+      fetchJourneyEventDetail("site-1", "visit", "pageview", window, {
+        preserveErrors: true,
+      }),
+    ).rejects.toBe(error);
+  });
   it("returns an empty detail without requesting an empty event id", async () => {
     const result = await fetchJourneyEventDetail("site-1", "  ", "pageview");
 
@@ -755,6 +860,49 @@ describe("fetchEventsTrend", () => {
   });
 });
 describe("fetchEventsRecords", () => {
+  it("propagates strict refresh failures instead of silently returning an empty page", async () => {
+    const options = { strict: true, limit: 20 };
+    fetchPrivateJsonMock.mockRejectedValueOnce(new Error("network failure"));
+    await expect(
+      fetchEventsRecords("site-1", window, undefined, options),
+    ).rejects.toThrow("network failure");
+    const pagination = {
+      limit: 20,
+      returned: 1,
+      hasMore: false,
+      nextCursor: null,
+    };
+    fetchPrivateJsonMock.mockResolvedValueOnce({
+      ok: false,
+      data: { items: [], pagination },
+    } as any);
+    await expect(
+      fetchEventsRecords("site-1", window, undefined, options),
+    ).rejects.toThrow("List refresh failed");
+    fetchPrivateJsonMock.mockResolvedValueOnce({
+      ok: true,
+      data: { items: [{ eventId: "x" }], pagination },
+    } as any);
+    await expect(
+      fetchEventsRecords("site-1", window, undefined, options),
+    ).rejects.toThrow("List refresh failed");
+    fetchPrivateJsonMock.mockResolvedValueOnce({
+      ok: true,
+      data: { items: [{ eventId: "", occurredAt: 123 }], pagination },
+    } as any);
+    await expect(
+      fetchEventsRecords("site-1", window, undefined, options),
+    ).rejects.toThrow("List refresh failed");
+    const valid = {
+      ok: true,
+      data: { items: [{ eventId: "a", occurredAt: 123 }], pagination },
+    };
+    fetchPrivateJsonMock.mockResolvedValueOnce(valid as any);
+    await expect(
+      fetchEventsRecords("site-1", window, undefined, options),
+    ).resolves.toEqual(valid);
+  });
+
   it("assembles search and eventName parameters", async () => {
     fetchPrivateJsonMock.mockResolvedValueOnce({
       ok: true,
@@ -825,4 +973,24 @@ describe("fetchPerformance", () => {
     const result = await fetchPerformance("site-1", window);
     expect(result).toEqual(emptyPerformance(window.interval));
   });
+});
+
+describe("strict list refresh", () => {
+  it.each([fetchVisitors, fetchSessions])(
+    "propagates failed reads instead of returning an empty successful list",
+    async (fetchList) => {
+      fetchPrivateJsonMock.mockRejectedValueOnce(new Error("offline"));
+      await expect(
+        fetchList("site-1", window, undefined, { strict: true }),
+      ).rejects.toThrow("offline");
+      fetchPrivateJsonMock.mockResolvedValueOnce({ ok: false } as any);
+      await expect(
+        fetchList("site-1", window, undefined, { strict: true }),
+      ).rejects.toThrow("List refresh failed");
+      fetchPrivateJsonMock.mockResolvedValueOnce({ ok: true } as any);
+      await expect(
+        fetchList("site-1", window, undefined, { strict: true }),
+      ).rejects.toThrow("List refresh failed");
+    },
+  );
 });

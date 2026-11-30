@@ -1217,6 +1217,9 @@ export function DashboardShell({
                     showRealtimeBadge={
                       !isAdminObservabilityRoute && !isCustomDashboardRoute
                     }
+                    realtimeHref={
+                      activeSiteBase ? `${activeSiteBase}/realtime` : undefined
+                    }
                   />
                 </div>
               </div>

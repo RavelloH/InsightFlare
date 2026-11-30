@@ -1,5 +1,13 @@
 import type { CSSProperties } from "react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { type DateRange } from "react-day-picker";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
@@ -103,7 +111,11 @@ import {
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
-import { isRealtimeMockEnabled } from "@/lib/realtime/client";
+import {
+  isLiveOverview,
+  isRealtimeMockEnabled,
+  subscribeLiveOverview,
+} from "@/lib/realtime/client";
 import { usePathname } from "@/lib/router";
 import { cn } from "@/lib/utils";
 
@@ -122,6 +134,8 @@ import {
 import {
   areRealtimeHeaderStatesEqual,
   RealtimeActiveBadge,
+  RealtimeStatusPanel,
+  resolveHeaderAnalysisMode,
   selectRealtimeHeaderState,
 } from "./dashboard-header-controls/realtime-badge";
 interface DashboardHeaderControlsProps {
@@ -136,6 +150,7 @@ interface DashboardHeaderControlsProps {
   /** Concrete scope selected by the active dashboard page for Auto filters. */
   resolvedScope?: FilterScope;
   showRealtimeBadge?: boolean;
+  realtimeHref?: string;
 }
 const USE_REALTIME_MOCK = isRealtimeMockEnabled();
 function FilterTrigger({
@@ -298,6 +313,7 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
   filterAudience = "private-dashboard",
   resolvedScope,
   showRealtimeBadge: shouldShowRealtimeBadge = true,
+  realtimeHref,
 }: DashboardHeaderControlsProps) {
   const searchParams = useLiveSearchParams();
   const livePathname = usePathname() || "/";
@@ -347,16 +363,8 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
   const comparisonTriggerClassName = cn(
     headerTriggerClassName,
     hasActiveComparison &&
-      "!border-chart-secondary/60 !bg-chart-secondary/10 !text-chart-secondary hover:!bg-chart-secondary/15 hover:!text-chart-secondary aria-expanded:!bg-chart-secondary/15 dark:!border-chart-secondary/60 dark:!bg-chart-secondary/20 dark:hover:!bg-chart-secondary/25",
+      "!border-data-comparison/60 !bg-data-comparison/10 !text-data-comparison hover:!bg-data-comparison/15 hover:!text-data-comparison aria-expanded:!bg-data-comparison/15 dark:!border-data-comparison/60 dark:!bg-data-comparison/20 dark:hover:!bg-data-comparison/25",
   );
-  const filterTriggerStyle = hasActiveFilters
-    ? {
-        borderColor: "hsl(var(--primary) / 0.6)",
-        backgroundColor: "hsl(var(--primary) / 0.12)",
-        color: "hsl(var(--primary))",
-      }
-    : undefined;
-
   const selectedDateRange = useMemo(
     () => toDateRange(customRange?.from, customRange?.to, timeZone),
     [customRange?.from, customRange?.to, timeZone],
@@ -367,6 +375,8 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
   const [mobileFilterDrawerOpen, setMobileFilterDrawerOpen] = useState(false);
   const [desktopFilterSheetOpen, setDesktopFilterSheetOpen] = useState(false);
   const [mobileTimeDrawerOpen, setMobileTimeDrawerOpen] = useState(false);
+  const [mobileRealtimeOpen, setMobileRealtimeOpen] = useState(false);
+  const [desktopRealtimeOpen, setDesktopRealtimeOpen] = useState(false);
   const customDialogAfterCloseRef = useRef<"desktop" | "mobile" | null>(null);
   const [periodForwardStack, setPeriodForwardStack] = useState<
     CustomTimeRange[]
@@ -388,6 +398,16 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
     showFilterSheet &&
     (Boolean(siteId) || USE_REALTIME_MOCK);
   const realtimeEnabled = showControls && showRealtimeBadge;
+  const liveOverview = useSyncExternalStore(
+    subscribeLiveOverview,
+    () => isLiveOverview(realtimeSiteId),
+    () => false,
+  );
+  const realtimeMode = resolveHeaderAnalysisMode(
+    filterDisabled,
+    hasActiveFilters,
+    liveOverview,
+  );
   const realtimeHeaderState = useRealtimeChannelSelector(
     realtimeSiteId,
     selectRealtimeHeaderState,
@@ -397,7 +417,8 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
   const {
     activeNow,
     status: realtimeStatus,
-    hasConnected: hasRealtimeConnected,
+    snapshotReady: realtimeSnapshotReady,
+    presenceReady: realtimePresenceReady,
   } = realtimeHeaderState;
 
   const orderedAllowedIntervals = INTERVAL_ORDER.filter((value) =>
@@ -645,13 +666,48 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
       <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
         <div className="flex items-center justify-end gap-2 lg:hidden">
           {showRealtimeBadge ? (
-            <RealtimeActiveBadge
-              activeNow={activeNow}
-              status={realtimeStatus}
-              showValue={hasRealtimeConnected}
-              label={messages.realtime.activeNow}
-              messages={messages}
-            />
+            <Drawer
+              open={mobileRealtimeOpen}
+              onOpenChange={setMobileRealtimeOpen}
+            >
+              <RealtimeActiveBadge
+                activeNow={activeNow}
+                status={realtimeStatus}
+                showValue={
+                  realtimePresenceReady && realtimeStatus === "connected"
+                }
+                label={messages.realtime.activeNow}
+                messages={messages}
+                pulse={
+                  (realtimeMode === "native" ||
+                    realtimeMode === "incremental") &&
+                  realtimeSnapshotReady &&
+                  realtimePresenceReady
+                }
+                open={mobileRealtimeOpen}
+                onClick={() => setMobileRealtimeOpen(true)}
+              />
+              <DrawerContent className="h-[80dvh] max-h-[80dvh] flex flex-col overflow-hidden">
+                <DrawerHeader>
+                  <DrawerTitle>{messages.realtime.panelTitle}</DrawerTitle>
+                  <DrawerDescription>
+                    {messages.realtime.panelDescription}
+                  </DrawerDescription>
+                </DrawerHeader>
+                <DrawerScrollArea contentClassName="space-y-4 px-4 pb-6">
+                  {mobileRealtimeOpen ? (
+                    <RealtimeStatusPanel
+                      siteId={realtimeSiteId}
+                      messages={messages}
+                      mode={realtimeMode}
+                      locale={locale}
+                      realtimeHref={realtimeHref}
+                      onNavigate={() => setMobileRealtimeOpen(false)}
+                    />
+                  ) : null}
+                </DrawerScrollArea>
+              </DrawerContent>
+            </Drawer>
           ) : null}
           {showFilterSheet ? (
             <Drawer
@@ -701,7 +757,6 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
                 messages={messages}
                 onClick={() => setMobileFilterDrawerOpen(true)}
                 scopePreference={scopePreference}
-                style={filterTriggerStyle}
               />
               <DrawerContent className="h-[80dvh] max-h-[80dvh] flex flex-col overflow-hidden">
                 <DrawerHeader>
@@ -872,13 +927,52 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
 
         <div className="hidden min-w-0 max-w-full flex-wrap items-center justify-end gap-2 lg:flex">
           {showRealtimeBadge ? (
-            <RealtimeActiveBadge
-              activeNow={activeNow}
-              status={realtimeStatus}
-              showValue={hasRealtimeConnected}
-              label={messages.realtime.activeNow}
-              messages={messages}
-            />
+            <Sheet
+              modal={false}
+              open={desktopRealtimeOpen}
+              onOpenChange={setDesktopRealtimeOpen}
+            >
+              <RealtimeActiveBadge
+                activeNow={activeNow}
+                status={realtimeStatus}
+                showValue={
+                  realtimePresenceReady && realtimeStatus === "connected"
+                }
+                label={messages.realtime.activeNow}
+                messages={messages}
+                pulse={
+                  (realtimeMode === "native" ||
+                    realtimeMode === "incremental") &&
+                  realtimeSnapshotReady &&
+                  realtimePresenceReady
+                }
+                open={desktopRealtimeOpen}
+                onClick={() => setDesktopRealtimeOpen(true)}
+              />
+              <SheetContent
+                side="right"
+                className="flex h-full max-h-screen w-full flex-col data-[side=right]:sm:max-w-md"
+              >
+                <SheetHeader>
+                  <SheetTitle>{messages.realtime.panelTitle}</SheetTitle>
+                  <SheetDescription>
+                    {messages.realtime.panelDescription}
+                  </SheetDescription>
+                </SheetHeader>
+                <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
+                  {desktopRealtimeOpen ? (
+                    <RealtimeStatusPanel
+                      siteId={realtimeSiteId}
+                      messages={messages}
+                      mode={realtimeMode}
+                      locale={locale}
+                      realtimeHref={realtimeHref}
+                      onNavigate={() => setDesktopRealtimeOpen(false)}
+                    />
+                  ) : null}
+                </div>
+              </SheetContent>
+            </Sheet>
           ) : null}
           {showFilterSheet ? (
             <Sheet
@@ -931,7 +1025,6 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
                 messages={messages}
                 onClick={() => setDesktopFilterSheetOpen(true)}
                 scopePreference={scopePreference}
-                style={filterTriggerStyle}
               />
               <SheetContent
                 side="right"

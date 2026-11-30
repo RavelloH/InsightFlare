@@ -150,8 +150,12 @@ export const GeoCountryStatsPanel = memo(function GeoCountryStatsPanel({
         }
         return Number(entry[comparisonMetric] ?? 0);
       };
-      const delta = (valueFor(left) - valueFor(right)) * direction;
-      if (delta !== 0) return delta;
+      const leftValue = valueFor(left),
+        rightValue = valueFor(right);
+      if (Number.isNaN(leftValue) !== Number.isNaN(rightValue))
+        return Number.isNaN(leftValue) ? 1 : -1;
+      const delta = (leftValue - rightValue) * direction;
+      if (!Number.isNaN(delta) && delta !== 0) return delta;
       return String(left.label).localeCompare(String(right.label), locale);
     });
   }, [
@@ -165,21 +169,16 @@ export const GeoCountryStatsPanel = memo(function GeoCountryStatsPanel({
 
   const progressTotal = useMemo(
     () =>
-      sortedEntries.reduce(
-        (sum, entry) =>
-          sum +
-          Math.max(
-            0,
-            Number(
-              entry[
-                comparisonMode
-                  ? comparisonMetric
-                  : (effectiveSortKey as "visitors" | "views")
-              ] ?? 0,
-            ),
-          ),
-        0,
-      ),
+      sortedEntries.reduce((sum, entry) => {
+        const value = Number(
+          entry[
+            comparisonMode
+              ? comparisonMetric
+              : (effectiveSortKey as "visitors" | "views")
+          ] ?? 0,
+        );
+        return sum + (Number.isFinite(value) ? Math.max(0, value) : 0);
+      }, 0),
     [comparisonMetric, comparisonMode, effectiveSortKey, sortedEntries],
   );
   const hasVisibleContent = sortedEntries.length > 0;
@@ -385,7 +384,9 @@ export const GeoCountryStatsPanel = memo(function GeoCountryStatsPanel({
       ),
     );
     const progressPercent =
-      progressTotal > 0 ? Math.min(100, (rowValue / progressTotal) * 100) : 0;
+      progressTotal > 0 && Number.isFinite(rowValue)
+        ? Math.min(100, (rowValue / progressTotal) * 100)
+        : 0;
     const progressWidth = `${progressPercent.toFixed(2)}%`;
     const isSelected = entry.key === String(selectedEntryKey ?? "").trim();
     const comparisonChange = comparisonMode
@@ -455,7 +456,9 @@ export const GeoCountryStatsPanel = memo(function GeoCountryStatsPanel({
           <>
             <TableCell className="p-0">
               <div className="px-2 py-2 text-right font-mono tabular-nums">
-                {numberFormat(locale, entry.visitors)}
+                {Number.isFinite(entry.visitors)
+                  ? numberFormat(locale, entry.visitors)
+                  : "—"}
               </div>
             </TableCell>
             <TableCell className="p-0">

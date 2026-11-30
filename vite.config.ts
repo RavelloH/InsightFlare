@@ -171,6 +171,13 @@ export default defineConfig(async ({ mode }) => {
       "import.meta.env.VITE_APP_VERSION": JSON.stringify(packageJson.version),
       "import.meta.env.VITE_COMMIT_SHA": JSON.stringify(resolveCommitSha()),
       "import.meta.env.VITE_DEMO_MODE": JSON.stringify(demoMode),
+      "import.meta.env.VITE_REALTIME_OBSERVATION_MODE": JSON.stringify(
+        demoMode !== "1" &&
+          (process.env.VITE_REALTIME_OBSERVATION_MODE ??
+            env.VITE_REALTIME_OBSERVATION_MODE) === "1"
+          ? "1"
+          : "0",
+      ),
       "import.meta.env.VITE_GITHUB_API_BASE": JSON.stringify(
         e2eGithubApiBase || "https://api.github.com",
       ),

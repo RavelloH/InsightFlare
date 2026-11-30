@@ -24,6 +24,7 @@ import { type SessionSortState } from "@/components/dashboard/sessions/sessions-
 import type { VisitorLocationPoint } from "@/components/dashboard/site-pages/visitors/visitor-detail-map-stage";
 import { EMPTY_DASHBOARD_FILTER_DOCUMENT } from "@/lib/dashboard/filter-state";
 import { intlLocale, numberFormat } from "@/lib/dashboard/format";
+import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type {
   JourneyEvent,
   JourneyPerformanceMetricSummary,
@@ -43,6 +44,7 @@ export interface VisitorDetailClientPageProps {
   siteId: string;
   pathname: string;
   visitorId: string;
+  timeWindow?: TimeWindow;
   onOpenSession?: (sessionId: string) => void;
 }
 export type VisitorDetail = NonNullable<VisitorDetailData["data"]>;

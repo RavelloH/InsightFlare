@@ -17,7 +17,9 @@ import {
   timeBucketCase,
 } from "@/lib/edge/analytics/providers/d1/internal/core";
 import {
+  queryBrowserAndEngineTrendFromD1,
   queryBrowserCrossDimensionFromD1,
+  queryBrowserEngineTrendFromD1,
   queryBrowserTrendFromD1,
   queryBrowserVersionBreakdownFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/technology/browser";
@@ -260,6 +262,50 @@ describe("edge query technology dimension parsers", () => {
 });
 
 describe("edge query technology D1 mapping", () => {
+  it("shares one indexed historical scan for independent browser and engine trends", async () => {
+    const { env, d1 } = createSqliteTrendEnv();
+    const window = queryWindow();
+    const at = (minute: number) => Date.UTC(2026, 0, 1, 0, minute);
+    const insert = d1.database.prepare(
+      "INSERT INTO visits(visit_id,site_id,visitor_id,session_id,started_at,browser,os,country) VALUES(?,'site-1',?,?,?,?,?,?)",
+    );
+    try {
+      insert.run("a0", "a", "s1", at(15), "Firefox", "Windows", "US");
+      insert.run("a1", "a", "s1", at(65), "Safari", "iOS", "US");
+      insert.run("a2", "a", "s2", at(65), "Chrome", "iOS", "US");
+      insert.run("b1", "b", "s2", at(66), "Firefox", "Linux", "US");
+      insert.run("c1", "c", "s3", at(67), "Chrome", "Windows", "CA");
+      insert.run("d1", "d", "s3", at(68), "Unknown", "Windows", "CA");
+      insert.run("anon", "", "s4", at(68), "Chrome", "Windows", "US");
+      insert.run("future", "a", "s5", at(70), "Firefox", "Linux", "US");
+      for (const filters of [
+        EMPTY_FILTER_DOCUMENT,
+        filterFixture({ country: "US" }),
+      ]) {
+        const args = [env, "site-1", window, "hour", filters, 2] as const;
+        const paired = await queryBrowserAndEngineTrendFromD1(...args);
+        const call = d1.calls.at(-1)!;
+        const plan = d1.database
+          .prepare("EXPLAIN QUERY PLAN " + call.sql)
+          .all(...call.bindings) as Array<{ detail: string }>;
+        expect(
+          plan.filter((row) =>
+            row.detail.includes("SEARCH visits USING INDEX"),
+          ),
+        ).toHaveLength(1);
+        expect(call.sql).not.toContain("seedOrder");
+        expect(paired).toEqual({
+          browser: await queryBrowserTrendFromD1(...args),
+          engine: await queryBrowserEngineTrendFromD1(...args),
+        });
+        expect(paired.browser).not.toHaveProperty("partialSeed");
+        expect(paired.engine).not.toHaveProperty("partialSeed");
+      }
+    } finally {
+      d1.close();
+    }
+  });
+
   it("executes the consolidated share trend SQL against a SQLite fixture", async () => {
     const { env, d1 } = createSqliteTrendEnv();
     const window = queryWindow();

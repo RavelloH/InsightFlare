@@ -813,6 +813,11 @@ async function flushHiddenFallbacks(
       durationSource: "hidden",
       exitReason: "hidden_timeout",
     });
+    context.pushDurationFinalization?.(
+      visit.visitId,
+      visit.startedAt,
+      durationMs,
+    );
     if (!context.hasOpenVisitsForVisitor(visit.siteId, visit.visitorId)) {
       await pushFinalizedVisitRealtimeEvent(
         context,

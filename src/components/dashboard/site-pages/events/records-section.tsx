@@ -46,7 +46,13 @@ import {
   VisitorAvatar,
 } from "@/components/dashboard/journeys/journey-display";
 import { useDashboardQueryReady } from "@/components/dashboard/shell/dashboard-query-provider";
+import { ListActivityNotice } from "@/components/dashboard/site-pages/common/list-activity-notice";
+import {
+  isLiveListWindow,
+  useListActivityRefresh,
+} from "@/components/dashboard/site-pages/common/use-dashboard-query";
 import { EventDetailDrawer } from "@/components/dashboard/site-pages/events/event-detail-drawer";
+import { useRealtimeListActivity } from "@/hooks/use-realtime-channel";
 import {
   fetchEventRecordDetail,
   fetchEventsRecords,
@@ -61,7 +67,10 @@ import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
 import { numberFormat } from "@/lib/dashboard/format";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
-import type { EventRecord } from "@/lib/dashboard-api/client/edge";
+import type {
+  EventRecord,
+  EventsRecordsData,
+} from "@/lib/dashboard-api/client/edge";
 import type { FilterDocument } from "@/lib/filter-contract/index";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -537,6 +546,7 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
   return <>{cells}</>;
 });
 const EventRecordsTable = memo(function EventRecordsTable({
+  notice,
   locale,
   messages,
   labels,
@@ -552,6 +562,7 @@ const EventRecordsTable = memo(function EventRecordsTable({
   onLoadMore,
   visibleColumnIds,
 }: {
+  notice?: ReactNode;
   locale: Locale;
   messages: AppMessages;
   labels: EventPageCopy;
@@ -666,6 +677,7 @@ const EventRecordsTable = memo(function EventRecordsTable({
 
   return (
     <AnalyticsDataTable
+      notice={notice}
       minTableWidth="92rem"
       tableClassName="min-w-[92rem]"
       header={header}
@@ -812,6 +824,70 @@ export const EventRecordsSection = memo(function EventRecordsSection({
     return () => window.clearTimeout(timeoutId);
   }, [query]);
 
+  const listGeneration = JSON.stringify([
+    siteId,
+    timeWindow.preset,
+    timeWindow.from,
+    timeWindow.to,
+    timeWindow.interval,
+    timeWindow.timeZone,
+    filterQueryKey(filters),
+    eventName ?? "",
+    debouncedQuery,
+    sort.key,
+    sort.direction,
+    queryReady,
+  ]);
+  // Named event details, custom bounds and arbitrary filters keep SQL semantics.
+  const activityEnabled =
+    queryReady &&
+    Boolean(siteId) &&
+    !siteId.startsWith("public:") &&
+    filters.root === null &&
+    !eventName?.trim() &&
+    !query.trim() &&
+    !debouncedQuery &&
+    timeWindow.preset !== "custom" &&
+    isLiveListWindow(timeWindow);
+  const activity = useRealtimeListActivity(
+    siteId,
+    "event",
+    listGeneration,
+    timeWindow.from,
+    activityEnabled,
+  );
+  const listRefresh = useListActivityRefresh<EventsRecordsData>({
+    generation: listGeneration,
+    enabled: activityEnabled,
+    baseWindow: timeWindow,
+    queryKey: (window) =>
+      eventRecordsQueryOptions({
+        siteId,
+        window,
+        filters,
+        eventName,
+        search: debouncedQuery,
+        sort,
+      }).queryKey,
+    fetchFirstPage: (window, signal) =>
+      fetchEventsRecords(siteId, window, filters, {
+        limit: EVENT_PAGE_SIZE,
+        sortBy: sort.key,
+        sortDir: sort.direction,
+        search: debouncedQuery,
+        eventName,
+        signal,
+        strict: true,
+      }),
+    onRefreshStarted: activity.beginRefresh,
+    onSuccess: (page, window) =>
+      activity.acknowledge(
+        new Map(page.data.items.map((row) => [row.eventId, row.occurredAt])),
+        window.from,
+        window.to,
+      ),
+  });
+
   const {
     data,
     error: queryError,
@@ -824,7 +900,7 @@ export const EventRecordsSection = memo(function EventRecordsSection({
   } = useInfiniteQuery(
     eventRecordsQueryOptions({
       siteId,
-      window: timeWindow,
+      window: listRefresh.window,
       filters,
       eventName,
       search: debouncedQuery,
@@ -848,9 +924,23 @@ export const EventRecordsSection = memo(function EventRecordsSection({
   const replacingRows = isPending || (isFetching && !isFetchingNextPage);
   const hasMore = hasNextPage ?? false;
   const loadNextPage = useCallback(() => {
-    if (loadingInitial || loadingMore || appendError || !hasMore) return;
+    if (
+      loadingInitial ||
+      loadingMore ||
+      appendError ||
+      !hasMore ||
+      listRefresh.refreshing
+    )
+      return;
     void fetchNextPage();
-  }, [appendError, fetchNextPage, hasMore, loadingInitial, loadingMore]);
+  }, [
+    appendError,
+    fetchNextPage,
+    hasMore,
+    loadingInitial,
+    loadingMore,
+    listRefresh.refreshing,
+  ]);
 
   const detailQuery = useQuery({
     queryKey: [
@@ -858,11 +948,11 @@ export const EventRecordsSection = memo(function EventRecordsSection({
       "event-record-detail",
       siteId,
       selectedEventId,
-      timeWindow.from,
-      timeWindow.to,
+      listRefresh.window.from,
+      listRefresh.window.to,
     ],
     queryFn: ({ signal }) =>
-      fetchEventRecordDetail(siteId, selectedEventId, timeWindow, {
+      fetchEventRecordDetail(siteId, selectedEventId, listRefresh.window, {
         signal,
         preserveErrors: true,
       }),
@@ -942,22 +1032,37 @@ export const EventRecordsSection = memo(function EventRecordsSection({
         </div>
       </div>
 
-      <EventRecordsTable
-        locale={locale}
-        messages={messages}
-        labels={labels}
-        rows={rows}
-        sort={sort}
-        onSort={toggleSort}
-        onOpenRecord={openRecord}
-        loadingRows={replacingRows}
-        loadingMore={loadingMore}
-        error={error}
-        appendError={appendError}
-        hasMore={hasMore}
-        onLoadMore={loadNextPage}
-        visibleColumnIds={eventColumns.visibleIds}
-      />
+      <div>
+        <EventRecordsTable
+          notice={
+            <ListActivityNotice
+              messages={messages.realtime}
+              kind="event"
+              enabled={activityEnabled}
+              count={activity.count}
+              unknown={activity.unknown}
+              refreshing={listRefresh.refreshing}
+              fetching={isFetching}
+              refreshError={listRefresh.refreshError}
+              onRefresh={() => void listRefresh.refresh()}
+            />
+          }
+          locale={locale}
+          messages={messages}
+          labels={labels}
+          rows={rows}
+          sort={sort}
+          onSort={toggleSort}
+          onOpenRecord={openRecord}
+          loadingRows={replacingRows}
+          loadingMore={loadingMore}
+          error={error}
+          appendError={appendError}
+          hasMore={hasMore}
+          onLoadMore={loadNextPage}
+          visibleColumnIds={eventColumns.visibleIds}
+        />
+      </div>
 
       <EventDetailDrawer
         locale={locale}

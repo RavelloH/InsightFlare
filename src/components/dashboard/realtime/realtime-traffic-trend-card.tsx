@@ -9,18 +9,14 @@ import {
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { buildRealtimeTrafficTrendLabels } from "@/lib/product-ui-labels/realtime";
-import type { RealtimeEvent } from "@/lib/realtime/types";
+import type { RealtimeEventCollection } from "@/lib/realtime/types";
 
-import {
-  buildRealtimeTrendData,
-  floorToMinute,
-  MINUTE_MS,
-} from "./realtime-trend-data";
+import { buildRealtimeTrendData, MINUTE_MS } from "./realtime-trend-data";
 interface RealtimeTrafficTrendCardProps {
   locale: Locale;
   messages: AppMessages;
   hasConnected: boolean;
-  events: RealtimeEvent[];
+  events: RealtimeEventCollection;
 }
 export const RealtimeTrafficTrendCard = memo(function RealtimeTrafficTrendCard({
   locale,
@@ -29,14 +25,14 @@ export const RealtimeTrafficTrendCard = memo(function RealtimeTrafficTrendCard({
   events,
 }: RealtimeTrafficTrendCardProps) {
   const timeZone = useDashboardTimeZone();
-  const [now, setNow] = useState(() => floorToMinute(Date.now()));
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     let timeoutId: number | null = null;
     const scheduleNextMinute = () => {
       const delay = Math.max(1, MINUTE_MS - (Date.now() % MINUTE_MS) + 1);
       timeoutId = window.setTimeout(() => {
-        setNow(floorToMinute(Date.now()));
+        setNow(Date.now());
         scheduleNextMinute();
       }, delay);
     };
@@ -51,7 +47,7 @@ export const RealtimeTrafficTrendCard = memo(function RealtimeTrafficTrendCard({
   }, []);
 
   const trendData = useMemo(
-    () => buildRealtimeTrendData(events, now),
+    () => buildRealtimeTrendData(events, Math.max(now, Date.now())),
     [events, now],
   );
   const isInitialLoading = !hasConnected && events.length === 0;

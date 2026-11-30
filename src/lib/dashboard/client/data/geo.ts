@@ -34,6 +34,7 @@ import {
   type FilterScope,
   filterScopePreferenceFromDocument,
 } from "@/lib/filter-contract";
+import { isReportObservationEligible } from "@/lib/realtime/report-window";
 function emptyGeoPointsUnlessAborted(error: unknown): OverviewGeoPointsData {
   if (error instanceof Error && error.name === "AbortError") throw error;
   return emptyOverviewGeoPoints();
@@ -75,6 +76,7 @@ export function overviewGeoPointsFilters(
 }
 type OverviewGeoPointsOptions = DashboardListRequestOptions & {
   applyGeoFilter?: boolean;
+  liveGeoCut?: boolean;
   resolvedScope?: FilterScope;
 };
 
@@ -96,6 +98,7 @@ export function requestOverviewGeoPoints<T>(
           timeZone: window.timeZone,
           limit: options?.limit ?? 5000,
           ...(options?.applyGeoFilter ? { applyGeoFilter: 1 } : {}),
+          ...(options?.liveGeoCut ? { liveGeoCut: 1 } : {}),
         },
         filters,
         options?.resolvedScope,
@@ -123,6 +126,12 @@ export async function fetchOverviewGeoPoints(
   )
     .then((payload) => ({
       ok: payload.ok,
+      ...(options?.liveGeoCut &&
+      Number.isSafeInteger(payload.liveCutMs) &&
+      Number(payload.liveCutMs) > window.from &&
+      Number(payload.liveCutMs) <= window.to
+        ? { liveCutMs: payload.liveCutMs }
+        : {}),
       data: Array.isArray(payload.data)
         ? payload.data.map((row) => ({
             latitude: Number((row as { latitude?: unknown }).latitude ?? 0),
@@ -283,6 +292,24 @@ export const GEO_PAGE_POINT_LIMIT = 5000;
 export function geoPageStatsLimit(tab: OverviewGeoDimensionTab) {
   return tab === "city" ? 600 : 400;
 }
+/** Both the private route preloader and SSR planner must choose the same
+ * query. The points endpoint already returns the complete country counts. */
+export function shouldUseGeoLiveBaseline(
+  siteId: string,
+  window: TimeWindow,
+  filters: FilterDocument,
+  comparison: DashboardComparisonQuery | null,
+  locationValue: string | null,
+  authorized: boolean,
+) {
+  return (
+    authorized &&
+    !locationValue &&
+    (import.meta.env.DEV ||
+      import.meta.env.VITE_REALTIME_OBSERVATION_MODE === "1") &&
+    isReportObservationEligible(siteId, window, filters, comparison, "private")
+  );
+}
 export function startGeoInitialReads(
   siteId: string,
   window: TimeWindow,
@@ -298,11 +325,21 @@ export function startGeoInitialReads(
     resolveDashboardComparisonQuery(search, window, filters),
     search.get("location"),
   );
+  const liveGeoCut = shouldUseGeoLiveBaseline(
+    siteId,
+    window,
+    filters,
+    request.comparison,
+    search.get("location"),
+    true,
+  );
   void requestOverviewGeoPoints<unknown>(siteId, window, request.filters, {
     limit: GEO_PAGE_POINT_LIMIT,
     applyGeoFilter: Boolean(request.location),
+    liveGeoCut,
     transport,
   }).catch(() => undefined);
+  if (liveGeoCut) return;
   void fetchOverviewGeoDimensionTab(
     siteId,
     window,

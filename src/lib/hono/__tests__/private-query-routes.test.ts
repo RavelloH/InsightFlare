@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { withDashboardCache } from "@/lib/edge/analytics/composition/dashboard-cache";
 import type * as PrivateQueryAdapter from "@/lib/edge/analytics/interfaces/dashboard/private";
@@ -88,6 +88,9 @@ function createApp() {
 describe("Hono private query routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubEnv("DEV", false);
+    vi.stubEnv("VITE_DEMO_MODE", "0");
+    vi.stubEnv("VITE_REALTIME_OBSERVATION_MODE", "1");
     vi.mocked(resolvePrivateSiteForSession).mockResolvedValue({
       id: "site-1",
       name: "Site",
@@ -104,6 +107,8 @@ describe("Hono private query routes", () => {
       new Response("team"),
     );
   });
+
+  afterEach(() => vi.unstubAllEnvs());
 
   it("routes read-only dashboard queries through site resolution and cache", async () => {
     const app = createApp();
@@ -143,6 +148,60 @@ describe("Hono private query routes", () => {
     );
     expect(dispatchQueryRoute).not.toHaveBeenCalled();
   });
+
+  it("bypasses response caching for the explicit time-sensitive views baseline opt-in", async () => {
+    const app = createApp();
+    vi.mocked(executePrivateQuery).mockResolvedValueOnce(
+      Response.json(
+        { ok: true, viewsBaseline: { version: 1 } },
+        { headers: { "cache-control": "private, no-store" } },
+      ),
+    );
+    const response = await app.fetch(
+      request("/api/private/overview?siteId=site-1&includeViewsBaseline=1"),
+      env as never,
+      ctx,
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(withDashboardCache).not.toHaveBeenCalled();
+    expect(executePrivateQuery).toHaveBeenCalledWith(
+      expect.objectContaining({ pathname: "overview", siteId: "site-1" }),
+    );
+  });
+
+  it.each([
+    { flag: "0", demo: "0" },
+    { flag: "1", demo: "1" },
+  ])(
+    "normalizes disabled baseline requests to the ordinary cache identity: %j",
+    async ({ flag, demo }) => {
+      vi.stubEnv("VITE_REALTIME_OBSERVATION_MODE", flag);
+      vi.stubEnv("VITE_DEMO_MODE", demo);
+      const app = createApp();
+      const response = await app.fetch(
+        request(
+          "/api/private/overview?siteId=site-1&includeViewsBaseline=1&viewsBaselineTailFromMs=123",
+        ),
+        env as never,
+        ctx,
+      );
+      expect(response.status).toBe(200);
+      expect(withDashboardCache).toHaveBeenCalledWith(
+        ctx,
+        new URL("https://app.test/api/private/overview?siteId=site-1"),
+        expect.any(Function),
+        expect.any(Object),
+      );
+      expect(handleOverviewContract).toHaveBeenCalledWith(
+        env,
+        "site-1",
+        new URL("https://app.test/api/private/overview?siteId=site-1"),
+        expect.any(Object),
+        expect.any(Object),
+      );
+    },
+  );
 
   it("does not enter the cache generator when private site resolution fails", async () => {
     vi.mocked(resolvePrivateSiteForSession).mockResolvedValueOnce(

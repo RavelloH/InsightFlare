@@ -1,9 +1,42 @@
+import { normalizeTimeZone } from "@/lib/analytics/time-zone";
 import { createDatabaseRuntime, D1_MAX_BOUND_PARAMETERS } from "@/lib/db";
 import { type StoredRollupRow } from "@/lib/edge/analytics/contract/hourly-rollup";
 import { runWithStaticSqlTemplate } from "@/lib/edge/analytics-engine/query-registry";
 import { sitePksFromSiteIdsSql } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
-import { ONE_HOUR_MS } from "@/lib/edge/utils";
+import { ONE_HOUR_MS, resolveSessionWindowMinutes } from "@/lib/edge/utils";
+import {
+  type DurationSeed,
+  MAX_DURATION_BASELINE_BYTES,
+  MAX_DURATION_TRACKED_VISITS,
+} from "@/lib/realtime/duration-projection";
+import {
+  createSessionPathSeedCollector,
+  SESSION_PATH_SEED_MAX_BYTES,
+} from "@/lib/realtime/session-path-projection";
+import type {
+  RealtimeActiveIdentityTrendBaseline,
+  RealtimeBounceTrendBaseline,
+  RealtimeLowCardinalityBaseline,
+  RealtimeViewsBaseline,
+  RealtimeViewsTrendBucket,
+} from "@/lib/realtime/types";
+import {
+  buildRealtimeBloomDistinct,
+  buildRealtimeRecentBloomDistinct,
+  packRealtimeDistinct,
+  REALTIME_ACTIVE_TREND_MAX_BYTES,
+  REALTIME_BASELINE_TAIL_MAX_MS,
+  REALTIME_BLOOM_BITS_PER_ID,
+  REALTIME_BLOOM_MAX_BYTES,
+  REALTIME_BOUNCE_TREND_MAX_BYTES,
+  REALTIME_DISTINCT_MAX_ID_BYTES,
+  REALTIME_DISTINCT_MAX_IDS,
+  REALTIME_IDENTITY_TREND_MAX_REFERENCES,
+  REALTIME_LOW_CARDINALITY_FIELDS,
+  REALTIME_LOW_CARDINALITY_MAX_BYTES,
+  REALTIME_LOW_CARDINALITY_MAX_KEYS,
+} from "@/lib/realtime/types";
 
 import { buildTimeBuckets, timeBucketTimestamp } from "./core-time";
 import type {
@@ -52,6 +85,14 @@ interface OverviewDetailVisitRow {
 }
 interface DetailVisitRow extends OverviewDetailVisitRow {
   startedAt: number;
+  lastActivityAt?: number | null;
+  edgeVisitId?: string | null;
+  durationVisitId?: string | null;
+  durationStatus?: string | null;
+  edgePathname?: string | null;
+  visitId?: string | null;
+  country?: string;
+  deviceType?: string;
 }
 interface ObservationAccumulator {
   views: number;
@@ -532,11 +573,111 @@ function addRollupToTrend(
     );
   }
 }
+const REALTIME_DAY_MS = 24 * ONE_HOUR_MS;
+const MAX_RECENT_MEMBERS = Math.floor(
+  (REALTIME_BLOOM_MAX_BYTES * 8) / REALTIME_BLOOM_BITS_PER_ID,
+);
+/** Reuse parsed strings. Downgrade once at a budget boundary; no sorting,
+ * repeated JSON parsing, or D1 reads. */
+function createRecentIdentityCollector(
+  window: QueryWindow,
+  sessionWindowMinutes: number,
+) {
+  const sessionFromMs = Math.max(
+    window.startMs,
+    window.endExclusiveMs -
+      Math.max(2 * ONE_HOUR_MS, sessionWindowMinutes * 2 * 60_000),
+  );
+  let visitorFromMs = Math.max(
+    window.startMs,
+    window.endExclusiveMs - 7 * REALTIME_DAY_MS,
+  );
+  const oneDayFromMs = Math.max(
+    window.startMs,
+    window.endExclusiveMs - REALTIME_DAY_MS,
+  );
+  let visitors: Map<string, number> | null = new Map();
+  let sessions: Set<string> | null = new Set();
+  const narrowVisitors = () => {
+    if (!visitors || visitorFromMs >= oneDayFromMs) return;
+    visitorFromMs = oneDayFromMs;
+    for (const [id, at] of visitors)
+      if (at < visitorFromMs) visitors.delete(id);
+  };
+  const enforceCapacity = () => {
+    if (
+      !visitors ||
+      !sessions ||
+      visitors.size + sessions.size <= MAX_RECENT_MEMBERS
+    )
+      return;
+    narrowVisitors();
+    if (visitors.size + sessions.size > MAX_RECENT_MEMBERS) {
+      visitors = null;
+      sessions = null;
+    }
+  };
+  return {
+    sessionFromMs,
+    recentSessionIds() {
+      return sessions;
+    },
+    wantsVisitors(at: number) {
+      return visitors !== null && at >= visitorFromMs;
+    },
+    wantsSessions(at: number) {
+      return sessions !== null && at >= sessionFromMs;
+    },
+    visitor(id: string, at: number) {
+      if (!visitors || !id || at < visitorFromMs) return;
+      const previous = visitors.get(id);
+      if (previous === undefined || at > previous) visitors.set(id, at);
+      enforceCapacity();
+    },
+    session(id: string, at: number) {
+      if (!sessions || !id || at < sessionFromMs) return;
+      sessions.add(id);
+      enforceCapacity();
+    },
+    build(
+      overview: MetricAccumulator,
+      aggregate: OverviewAggregateRow,
+      maxBytes: number,
+    ) {
+      if (!visitors || !sessions) return null;
+      const maxMembers = Math.floor(
+        (maxBytes * 8) / REALTIME_BLOOM_BITS_PER_ID,
+      );
+      if (visitors.size + sessions.size > maxMembers) narrowVisitors();
+      if (visitors.size + sessions.size > maxMembers) return null;
+      const recentSessions = new Map<string, number>();
+      for (const id of sessions) {
+        const count = overview.sessionCounts.get(id);
+        if (!count) return null;
+        recentSessions.set(id, count);
+      }
+      return buildRealtimeRecentBloomDistinct(
+        visitors,
+        recentSessions,
+        aggregate.views,
+        {
+          visitors: aggregate.visitors,
+          sessions: aggregate.sessions,
+          bounces: aggregate.bounces,
+          visitorFromMs,
+          sessionFromMs,
+        },
+        maxBytes,
+      );
+    },
+  };
+}
 function addStoredRollupToOverviewAndTrend(
   overview: MetricAccumulator,
   trend: SiteTrendAccumulator | null,
   row: RollupReadRow,
   buckets: ReturnType<typeof buildTimeBuckets>,
+  recent?: ReturnType<typeof createRecentIdentityCollector>,
 ): void {
   const hourStartMs = row.hourBucket * ONE_HOUR_MS;
   const visitors = parseJsonStringArray(row.visitorSetJson);
@@ -561,12 +702,18 @@ function addStoredRollupToOverviewAndTrend(
     }
   }
 
+  // The rollup only knows the start hour; retain the entire boundary hour.
+  const hourEndMs = hourStartMs + ONE_HOUR_MS - 1;
+  const captureVisitors = recent?.wantsVisitors(hourEndMs);
+  const captureSessions = recent?.wantsSessions(hourEndMs);
   for (const visitorId of visitors) {
     overview.visitors.add(visitorId);
     bucketAccumulator?.visitors.add(visitorId);
+    if (captureVisitors) recent?.visitor(visitorId, hourEndMs);
   }
   for (const [sessionId, count] of sessions) {
     addOverviewSessionCount(overview.sessionCounts, sessionId, count);
+    if (captureSessions) recent?.session(sessionId, hourEndMs);
     if (trend) {
       addSessionCount(
         trend.sessionCounts,
@@ -605,17 +752,26 @@ function addDetailToTrend(
     row.startedAt,
   );
 }
-async function queryDetailVisitsForSites(
+async function* queryDetailVisitBatchesForSites(
   env: Env,
   siteIds: string[],
   window: QueryWindow,
   diagnostics?: D1ReadDiagnostics,
-): Promise<DetailVisitRow[]> {
-  if (siteIds.length === 0 || window.endExclusiveMs <= window.startMs) {
-    return [];
-  }
-  const visits: DetailVisitRow[] = [];
-  for (const chunk of siteIdChunks(siteIds, 2)) {
+  tailFromMs?: number,
+  captureDimensions = false,
+  captureActivity = false,
+  edgeFromMs?: number,
+  durationFromMs?: number,
+): AsyncGenerator<DetailVisitRow[]> {
+  if (siteIds.length === 0 || window.endExclusiveMs <= window.startMs) return;
+  // All consumers use commutative counters and minimum timestamps. Avoid
+  // copying or sorting every raw visit across site chunks.
+  for (const chunk of siteIdChunks(
+    siteIds,
+    (tailFromMs === undefined ? 2 : 3) +
+      (edgeFromMs === undefined ? 0 : 2) +
+      (durationFromMs === undefined ? 0 : 2),
+  )) {
     const result = await runWithStaticSqlTemplate(
       { id: "analytics.rollup.trend_visit_details", variant: "raw.unfiltered" },
       () =>
@@ -624,26 +780,35 @@ async function queryDetailVisitsForSites(
       SELECT
         site_id AS siteId,
         started_at AS startedAt,
+        ${captureActivity ? "last_activity_at AS lastActivityAt," : ""}
+        ${durationFromMs === undefined ? "" : "CASE WHEN status IN ('open','hidden_pending') OR started_at >= ? OR finalized_at >= ? THEN visit_id END AS durationVisitId, status AS durationStatus,"}
+        ${edgeFromMs === undefined ? "" : "CASE WHEN MAX(started_at, COALESCE(last_activity_at,started_at)) >= ? THEN visit_id END AS edgeVisitId, CASE WHEN MAX(started_at, COALESCE(last_activity_at,started_at)) >= ? THEN COALESCE(pathname,'') END AS edgePathname,"}
+        ${tailFromMs === undefined ? "" : "CASE WHEN started_at >= ? THEN visit_id ELSE NULL END AS visitId,"}
+        ${captureDimensions ? "COALESCE(country, '') AS country, COALESCE(device_type, '') AS deviceType," : ""}
         COALESCE(visitor_id, '') AS visitorId,
         COALESCE(session_id, '') AS sessionId,
         duration_ms AS durationMs
       FROM visits
       WHERE site_pk IN ${sitePksFromSiteIdsSql(chunk.length)}
         AND started_at >= ? AND started_at < ?
-      ORDER BY started_at ASC
+
     `,
-          bindings: [...chunk, window.startMs, window.endExclusiveMs],
+          bindings: [
+            ...(durationFromMs === undefined
+              ? []
+              : [durationFromMs, Math.max(0, durationFromMs - 30 * 60_000)]),
+            ...(edgeFromMs === undefined ? [] : [edgeFromMs, edgeFromMs]),
+            ...(tailFromMs === undefined ? [] : [tailFromMs]),
+            ...chunk,
+            window.startMs,
+            window.endExclusiveMs,
+          ],
           tag: "analytics.visits.all",
         }),
     );
     recordD1RowsRead(diagnostics, result);
-    visits.push(...result.results);
+    yield result.results;
   }
-  return visits.sort(
-    (left, right) =>
-      left.startedAt - right.startedAt ||
-      left.siteId.localeCompare(right.siteId),
-  );
 }
 export interface SiteTrendRow extends TrendAggregateRow {
   siteId: string;
@@ -651,6 +816,8 @@ export interface SiteTrendRow extends TrendAggregateRow {
 export interface HourlyRollupOverviewAndTrend {
   overview: Map<string, OverviewAggregateRow>;
   trend: Map<string, SiteTrendRow[]> | null;
+  /** Only present for explicitly requested, eligible single-site candidates. */
+  viewsBaseline?: RealtimeViewsBaseline;
 }
 function trendRowsFromAccumulator(
   siteId: string,
@@ -691,23 +858,69 @@ function trendRowsFromAccumulator(
  * trend data for the same window. The regular overview/trend helpers remain
  * available for callers that only need one representation.
  */
+const MAX_VIEWS_BASELINE_TAIL = 5000;
+const MAX_VIEWS_BASELINE_BYTES = 512 * 1024;
+
 export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
   env: Env,
   siteIds: string[],
   window: QueryWindow,
-  interval: Interval,
+  interval: Interval | null,
   diagnostics?: D1ReadDiagnostics,
+  options?: { viewsBaselineTailFromMs: number; includeViewsTrend?: boolean },
 ): Promise<HourlyRollupOverviewAndTrend> {
   const overview = new Map<string, OverviewAggregateRow>();
   if (siteIds.length === 0) return { overview, trend: new Map() };
 
-  const buckets = buildTimeBuckets(window, interval);
-  const trend = canUseHourlyRollupsForTrend(buckets)
-    ? new Map<string, SiteTrendRow[]>()
-    : null;
+  const buckets = interval ? buildTimeBuckets(window, interval) : [];
+  const trend =
+    interval && canUseHourlyRollupsForTrend(buckets)
+      ? new Map<string, SiteTrendRow[]>()
+      : null;
   const states = await queryAggregationStates(env, siteIds, diagnostics);
+  let viewsBaseline: RealtimeViewsBaseline | undefined;
+  const requestedTail = options?.viewsBaselineTailFromMs;
 
   for (const group of groupSitesByRollupWindow(siteIds, states, window)) {
+    // The tail must be wholly inside the already-read raw suffix. Never
+    // synthesize identity membership from a rollup or trigger another query.
+    const tailFromMs =
+      siteIds.length === 1 &&
+      group.siteIds.length === 1 &&
+      requestedTail !== undefined &&
+      Number.isSafeInteger(requestedTail) &&
+      Number.isSafeInteger(window.startMs) &&
+      Number.isSafeInteger(window.endExclusiveMs) &&
+      Number.isSafeInteger(window.nowMs) &&
+      group.split.suffix &&
+      requestedTail >= group.split.suffix.startMs &&
+      requestedTail >= window.startMs &&
+      requestedTail < window.endExclusiveMs &&
+      window.endExclusiveMs - requestedTail <= REALTIME_BASELINE_TAIL_MAX_MS
+        ? requestedTail
+        : undefined;
+    const recent =
+      tailFromMs === undefined
+        ? undefined
+        : createRecentIdentityCollector(
+            window,
+            resolveSessionWindowMinutes(env),
+          );
+    const pathSeeds = recent ? createSessionPathSeedCollector() : undefined;
+    const persistedTail: Array<[string, number]> = [];
+    let durationSeeds: DurationSeed[] | null =
+      tailFromMs === undefined ? null : [];
+    let durationSeedBytes = 0;
+    let durationProjectionPresent = false;
+    const tailIds = tailFromMs === undefined ? null : new Set<string>();
+    let invalidTail = false;
+    let dimensionCounts =
+      tailFromMs !== undefined
+        ? REALTIME_LOW_CARDINALITY_FIELDS.map(() => new Map<string, number>())
+        : null;
+    let dimensionKeys = 0,
+      dimensionBytes = 0,
+      dimensionRows = 0;
     const overviewBySite = new Map<string, MetricAccumulator>();
     const trendBySite = trend ? new Map<string, SiteTrendAccumulator>() : null;
     const ensureOverview = (siteId: string) => {
@@ -733,50 +946,610 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
       group.split.rollupEndExclusiveHour,
       diagnostics,
     )) {
+      // Nonempty aggregated hours do not contain the original dimension distribution.
+      if (rollup.views !== 0) dimensionCounts = null;
       const trendAccumulator = ensureTrend(rollup.siteId);
       addStoredRollupToOverviewAndTrend(
         ensureOverview(rollup.siteId),
         trendAccumulator,
         rollup,
         buckets,
+        recent,
       );
     }
 
     for (const detailWindow of [group.split.prefix, group.split.suffix]) {
       if (!detailWindow) continue;
-      for (const row of await queryDetailVisitsForSites(
+      const captureTail =
+        detailWindow === group.split.suffix ? tailFromMs : undefined;
+      for await (const rows of queryDetailVisitBatchesForSites(
         env,
         group.siteIds,
         detailWindow,
         diagnostics,
-      )) {
-        addDetailVisit(ensureOverview(row.siteId), row);
-        const trendAccumulator = ensureTrend(row.siteId);
-        if (trendAccumulator) addDetailToTrend(trendAccumulator, row, buckets);
-      }
+        captureTail,
+        dimensionCounts !== null,
+        recent !== undefined,
+        recent?.sessionFromMs,
+        tailFromMs,
+      ))
+        for (const row of rows) {
+          if (dimensionCounts) {
+            dimensionRows++;
+            if (dimensionRows > 5000 || row.siteId !== siteIds[0])
+              dimensionCounts = null;
+            else
+              for (let i = 0; i < REALTIME_LOW_CARDINALITY_FIELDS.length; i++) {
+                const raw = row[REALTIME_LOW_CARDINALITY_FIELDS[i]];
+                if (typeof raw !== "string" || raw.length > 512) {
+                  dimensionCounts = null;
+                  break;
+                }
+                const value = raw.trim(),
+                  map = dimensionCounts[i],
+                  previous = map.get(value);
+                if (previous === undefined) {
+                  dimensionKeys++;
+                  dimensionBytes += value.length * 2;
+                  if (
+                    dimensionKeys > REALTIME_LOW_CARDINALITY_MAX_KEYS ||
+                    dimensionBytes > REALTIME_LOW_CARDINALITY_MAX_BYTES
+                  ) {
+                    dimensionCounts = null;
+                    break;
+                  }
+                }
+                map.set(value, (previous ?? 0) + 1);
+              }
+          }
+          if (captureTail !== undefined && tailIds && !invalidTail) {
+            if (
+              !Number.isSafeInteger(row.startedAt) ||
+              row.siteId !== siteIds[0] ||
+              row.startedAt < detailWindow.startMs ||
+              row.startedAt >= detailWindow.endExclusiveMs
+            ) {
+              invalidTail = true;
+            } else if (row.startedAt >= captureTail) {
+              if (
+                typeof row.visitId !== "string" ||
+                !row.visitId ||
+                tailIds.has(row.visitId) ||
+                persistedTail.length >= MAX_VIEWS_BASELINE_TAIL
+              ) {
+                invalidTail = true;
+              } else {
+                tailIds.add(row.visitId);
+                persistedTail.push([row.visitId, row.startedAt]);
+              }
+            }
+          }
+          pathSeeds?.add(
+            row.sessionId.trim(),
+            row.edgeVisitId,
+            row.startedAt,
+            row.edgePathname,
+          );
+          if (typeof row.durationStatus === "string")
+            durationProjectionPresent = true;
+          if (durationSeeds && row.durationVisitId) {
+            const id = row.durationVisitId,
+              status = row.durationStatus;
+            const terminal = status === "complete" || status === "timeout";
+            const open = status === "open" || status === "hidden_pending";
+            const value = row.durationMs;
+            durationSeedBytes += id.length * 2 + 96;
+            if (
+              typeof id !== "string" ||
+              !id ||
+              id.length > 128 ||
+              !Number.isSafeInteger(row.startedAt) ||
+              !(open || terminal) ||
+              (value !== null && (!Number.isSafeInteger(value) || value < 0)) ||
+              (open && value !== null) ||
+              durationSeedBytes > MAX_DURATION_BASELINE_BYTES ||
+              durationSeeds.length >= MAX_DURATION_TRACKED_VISITS
+            )
+              durationSeeds = null;
+            else
+              durationSeeds.push([id, row.startedAt, terminal ? 1 : 0, value]);
+          }
+          addDetailVisit(ensureOverview(row.siteId), row);
+          if (recent) {
+            recent.visitor(row.visitorId.trim(), row.startedAt);
+            recent.session(
+              row.sessionId.trim(),
+              Math.max(
+                row.startedAt,
+                typeof row.lastActivityAt === "number" &&
+                  Number.isFinite(row.lastActivityAt)
+                  ? row.lastActivityAt
+                  : row.startedAt,
+              ),
+            );
+          }
+          const trendAccumulator = ensureTrend(row.siteId);
+          if (trendAccumulator)
+            addDetailToTrend(trendAccumulator, row, buckets);
+        }
     }
 
     for (const siteId of group.siteIds) {
-      overview.set(
-        siteId,
-        overviewFromAccumulator(
-          overviewBySite.get(siteId) ?? createMetricAccumulator(),
-        ),
-      );
-      if (trend) {
-        trend.set(
-          siteId,
-          trendRowsFromAccumulator(
+      const accumulator =
+        overviewBySite.get(siteId) ?? createMetricAccumulator();
+      const aggregate = overviewFromAccumulator(accumulator);
+      overview.set(siteId, aggregate);
+      const trendRows = trend
+        ? trendRowsFromAccumulator(
             siteId,
             trendBySite?.get(siteId) ?? createSiteTrendAccumulator(),
             buckets,
-          ),
-        );
+          )
+        : undefined;
+      if (trendRows) trend?.set(siteId, trendRows);
+      if (
+        tailFromMs !== undefined &&
+        !invalidTail &&
+        Number.isSafeInteger(aggregate.views) &&
+        aggregate.views >= persistedTail.length
+      ) {
+        const candidate: RealtimeViewsBaseline = {
+          version: 1,
+          siteId,
+          fromMs: window.startMs,
+          tailFromMs,
+          endExclusiveMs: window.endExclusiveMs,
+          capturedAtMs: window.nowMs,
+          historicalViews: aggregate.views - persistedTail.length,
+          persistedTail: persistedTail.sort((a, b) => a[1] - b[1]),
+        };
+        const encoder = new TextEncoder();
+        let baselineBytes = encoder.encode(
+          JSON.stringify(candidate),
+        ).byteLength;
+        if (baselineBytes <= MAX_VIEWS_BASELINE_BYTES) {
+          viewsBaseline = candidate;
+          // Every optional fragment adds disjoint, defined JSON properties to
+          // a nonempty object. Replacing its outer braces with a comma costs
+          // exactly one byte less than its standalone UTF-8 representation.
+          // Do not stringify the already accepted historical payload again.
+          const reserveFragment = (fragment: object) => {
+            const extra =
+              encoder.encode(JSON.stringify(fragment)).byteLength - 1;
+            if (baselineBytes + extra > MAX_VIEWS_BASELINE_BYTES) return false;
+            baselineBytes += extra;
+            return true;
+          };
+          if (
+            options?.includeViewsTrend &&
+            interval !== null &&
+            trendRows &&
+            buckets.length > 0 &&
+            buckets.length <= 2000 &&
+            buckets[0].startMs <= window.startMs &&
+            buckets[buckets.length - 1].endExclusiveMs >= window.endExclusiveMs
+          ) {
+            const byBucket = new Map(
+              trendRows.map((row) => [row.bucket, row.views]),
+            );
+            const captured: RealtimeViewsTrendBucket[] = buckets.map(
+              (bucket) => [
+                bucket.startMs,
+                bucket.endExclusiveMs,
+                byBucket.get(bucket.index) ?? 0,
+              ],
+            );
+            if (
+              captured.reduce((sum, row) => sum + row[2], 0) === aggregate.views
+            ) {
+              const trendFragment = {
+                trend: captured,
+                trendCalendar: {
+                  interval,
+                  timeZone: normalizeTimeZone(window.timeZone),
+                },
+              };
+              if (reserveFragment(trendFragment))
+                viewsBaseline = { ...viewsBaseline, ...trendFragment };
+            }
+          }
+          // Reuse the exact whole-window sets already needed by overview.
+          // Limit allocations before materializing membership arrays, and never
+          // sacrifice an eligible views/trend candidate to include them.
+          if (
+            accumulator.visitors.size + accumulator.sessionCounts.size <=
+            REALTIME_DISTINCT_MAX_IDS
+          ) {
+            let idBytes = 0;
+            for (const id of accumulator.visitors) idBytes += id.length * 2;
+            for (const id of accumulator.sessionCounts.keys())
+              idBytes += id.length * 2;
+            if (idBytes <= REALTIME_DISTINCT_MAX_ID_BYTES) {
+              const distinctFragment = {
+                distinct: {
+                  visitorIds: [...accumulator.visitors],
+                  sessionIds: [...accumulator.sessionCounts.keys()],
+                },
+              };
+              if (reserveFragment(distinctFragment)) {
+                viewsBaseline = { ...viewsBaseline, ...distinctFragment };
+                const singlePageSessionIndices: number[] = [];
+                let index = 0,
+                  total = 0,
+                  valid = true;
+                for (const count of accumulator.sessionCounts.values()) {
+                  if (!Number.isSafeInteger(count) || count < 1) {
+                    valid = false;
+                    break;
+                  }
+                  total += count;
+                  if (count === 1) singlePageSessionIndices.push(index);
+                  index++;
+                }
+                if (
+                  valid &&
+                  Number.isSafeInteger(total) &&
+                  total <= aggregate.views &&
+                  singlePageSessionIndices.length === aggregate.bounces
+                ) {
+                  // Append inside the existing nonempty distinct object.
+                  if (reserveFragment({ singlePageSessionIndices }))
+                    viewsBaseline = {
+                      ...viewsBaseline,
+                      distinct: {
+                        ...distinctFragment.distinct,
+                        singlePageSessionIndices,
+                      },
+                    };
+                }
+              }
+            }
+          }
+          // Only use the packed cold dictionary when the compatible legacy
+          // membership does not fit. It shares the same response byte cap.
+          if (!viewsBaseline.distinct) {
+            const packedDistinct = packRealtimeDistinct(
+              accumulator.visitors,
+              accumulator.sessionCounts,
+              aggregate.views,
+              aggregate.bounces,
+            );
+            if (packedDistinct && reserveFragment({ packedDistinct }))
+              viewsBaseline = { ...viewsBaseline, packedDistinct };
+          }
+          // Bounded fallback: exact SQL cardinalities with probabilistic
+          // historical membership. Never enlarge the response envelope.
+          if (!viewsBaseline.distinct && !viewsBaseline.packedDistinct) {
+            const remaining = Math.max(
+              0,
+              MAX_VIEWS_BASELINE_BYTES - baselineBytes - 512,
+            );
+            const bloomDistinct = recent?.build(
+              accumulator,
+              aggregate,
+              Math.floor((remaining * 3) / 4),
+            );
+            if (bloomDistinct && reserveFragment({ bloomDistinct }))
+              viewsBaseline = { ...viewsBaseline, bloomDistinct };
+          }
+          // Reuse existing per-bucket sets and earliest session positions.
+          // Only the private candidate serializes dictionary indices, never another SQL read.
+          const membership = viewsBaseline.distinct;
+          const trendAccumulator = trendBySite?.get(siteId);
+          if (
+            viewsBaseline.trend &&
+            membership &&
+            trendAccumulator &&
+            trendRows
+          ) {
+            const visitorIndex = new Map(
+              membership.visitorIds.map((id, i) => [id, i]),
+            );
+            const visitorIndicesByBucket: number[][] = [];
+            const firstBucketBySession: number[] = [];
+            const rowByBucket = new Map(
+              trendRows.map((row) => [row.bucket, row]),
+            );
+            const positions = new Map(
+              buckets.map((bucket, i) => [bucket.index, i]),
+            );
+            let references = membership.sessionIds.length,
+              valid = true;
+            const seenVisitors = new Set<number>();
+            const sessionCounts = new Array(buckets.length).fill(0);
+            for (const bucket of buckets) {
+              const visitors = trendAccumulator.bucketAccumulators.get(
+                bucket.index,
+              )?.visitors;
+              const indices: number[] = [];
+              if (visitors)
+                for (const id of visitors) {
+                  const i = visitorIndex.get(id);
+                  if (
+                    i === undefined ||
+                    ++references > REALTIME_IDENTITY_TREND_MAX_REFERENCES
+                  ) {
+                    valid = false;
+                    break;
+                  }
+                  indices.push(i);
+                  seenVisitors.add(i);
+                }
+              if (
+                !valid ||
+                indices.length !==
+                  (rowByBucket.get(bucket.index)?.visitors ?? 0)
+              ) {
+                valid = false;
+                break;
+              }
+              visitorIndicesByBucket.push(indices);
+            }
+            if (valid && seenVisitors.size === membership.visitorIds.length) {
+              for (const id of membership.sessionIds) {
+                const at = trendAccumulator.sessionFirstAt.get(id);
+                const bucket =
+                  at === undefined
+                    ? null
+                    : bucketIndexForTimestamp(buckets, at);
+                const position =
+                  bucket === null ? undefined : positions.get(bucket);
+                if (position === undefined) {
+                  valid = false;
+                  break;
+                }
+                firstBucketBySession.push(position);
+                sessionCounts[position]++;
+              }
+              if (
+                valid &&
+                buckets.every(
+                  (bucket, i) =>
+                    sessionCounts[i] ===
+                    (rowByBucket.get(bucket.index)?.sessions ?? 0),
+                )
+              ) {
+                const identityTrendFragment = {
+                  identityTrend: {
+                    visitorIndicesByBucket,
+                    firstBucketBySession,
+                  },
+                };
+                if (reserveFragment(identityTrendFragment))
+                  viewsBaseline = {
+                    ...viewsBaseline,
+                    ...identityTrendFragment,
+                  };
+              }
+            }
+          }
+          // Large reports need not serialize every historical bucket's members.
+          // Keep the old exact path for small reports; the bounded fallback
+          // shares the report's session classification and only hashes active
+          // visitor buckets. No extra database reads.
+          if (
+            viewsBaseline.trend &&
+            !viewsBaseline.identityTrend &&
+            (viewsBaseline.distinct ||
+              viewsBaseline.packedDistinct ||
+              viewsBaseline.bloomDistinct) &&
+            trendAccumulator &&
+            trendRows
+          ) {
+            const rowByBucket = new Map(
+              trendRows.map((row) => [row.bucket, row]),
+            );
+            const counts: RealtimeActiveIdentityTrendBaseline["counts"] =
+              buckets.map((bucket) => {
+                const row = rowByBucket.get(bucket.index);
+                return [row?.visitors ?? 0, row?.sessions ?? 0] as const;
+              });
+            const active: Array<
+              RealtimeActiveIdentityTrendBaseline["active"][number]
+            > = [];
+            let remaining = Math.min(
+              REALTIME_ACTIVE_TREND_MAX_BYTES,
+              REALTIME_BOUNCE_TREND_MAX_BYTES,
+              Math.max(0, MAX_VIEWS_BASELINE_BYTES - baselineBytes),
+            );
+            remaining -=
+              encoder.encode(JSON.stringify({ counts })).byteLength + 64;
+            let valid = remaining >= 0;
+            const empty = new Map<string, number>();
+            for (let i = 0; valid && i < buckets.length; i++) {
+              const bucket = buckets[i];
+              if (bucket.endExclusiveMs <= tailFromMs) continue;
+              const members =
+                trendAccumulator.bucketAccumulators.get(bucket.index)
+                  ?.visitors ?? new Set<string>();
+              const packed = buildRealtimeBloomDistinct(
+                members,
+                empty,
+                viewsBaseline.trend[i][2],
+                0,
+                Math.max(0, Math.floor(((remaining - 256) * 3) / 4)),
+              );
+              if (!packed || members.size !== counts[i][0]) {
+                valid = false;
+                break;
+              }
+              const entry = [i, packed] as const;
+              remaining -= encoder.encode(JSON.stringify(entry)).byteLength + 1;
+              if (remaining < 0) {
+                valid = false;
+                break;
+              }
+              active.push(entry);
+            }
+            if (valid && active.length) {
+              const fragment = { activeIdentityTrend: { counts, active } };
+              if (reserveFragment(fragment))
+                viewsBaseline = { ...viewsBaseline, ...fragment };
+            }
+          }
+          // Session bounces belong to the first visit's bucket. The exact
+          // path reuses the existing dictionary. The approximate path
+          // transmits only recent singleton attribution, never all sessions.
+          if (
+            trendRows &&
+            trendAccumulator &&
+            (viewsBaseline.identityTrend || viewsBaseline.activeIdentityTrend)
+          ) {
+            const rowByBucket = new Map(
+              trendRows.map((row) => [row.bucket, row]),
+            );
+            const counts = buckets.map(
+              (bucket) => rowByBucket.get(bucket.index)?.bounces ?? 0,
+            );
+            if (
+              viewsBaseline.identityTrend &&
+              viewsBaseline.distinct?.singlePageSessionIndices
+            ) {
+              const bounceTrend = { counts };
+              if (reserveFragment({ bounceTrend }))
+                viewsBaseline = { ...viewsBaseline, bounceTrend };
+            } else if (viewsBaseline.activeIdentityTrend) {
+              const recentSessions = recent?.recentSessionIds();
+              let remaining = Math.min(
+                REALTIME_BOUNCE_TREND_MAX_BYTES,
+                MAX_VIEWS_BASELINE_BYTES - baselineBytes,
+              );
+              remaining -=
+                encoder.encode(JSON.stringify({ counts })).byteLength + 64;
+              const byBucket = new Map<number, Set<string>>();
+              const positions = new Map(
+                buckets.map((bucket, i) => [bucket.index, i]),
+              );
+              let valid = Boolean(recentSessions) && remaining >= 0,
+                members = 0;
+              // Bound CPU and allocations before hashing or encoding.
+              const maxMembers = Math.max(0, Math.floor((remaining * 3) / 8));
+              if (recentSessions)
+                for (const id of recentSessions) {
+                  if (!valid) break;
+                  if (accumulator.sessionCounts.get(id) !== 1) continue;
+                  const at = trendAccumulator.sessionFirstAt.get(id);
+                  const bucket =
+                    at === undefined
+                      ? null
+                      : bucketIndexForTimestamp(buckets, at);
+                  const position =
+                    bucket === null ? undefined : positions.get(bucket);
+                  if (position === undefined || ++members > maxMembers) {
+                    valid = false;
+                    break;
+                  }
+                  let set = byBucket.get(position);
+                  if (!set) {
+                    set = new Set();
+                    byBucket.set(position, set);
+                  }
+                  set.add(id);
+                }
+              const recentSingletons: Array<
+                NonNullable<
+                  RealtimeBounceTrendBaseline["recentSingletons"]
+                >[number]
+              > = [];
+              const empty = new Map<string, number>();
+              for (const [position, set] of byBucket) {
+                if (!valid || set.size > counts[position]) {
+                  valid = false;
+                  break;
+                }
+                const membership = buildRealtimeBloomDistinct(
+                  set,
+                  empty,
+                  viewsBaseline.trend![position][2],
+                  0,
+                  Math.max(0, Math.floor(((remaining - 256) * 3) / 4)),
+                );
+                if (!membership) {
+                  valid = false;
+                  break;
+                }
+                const entry = [position, membership] as const;
+                remaining -=
+                  encoder.encode(JSON.stringify(entry)).byteLength + 1;
+                if (remaining < 0) {
+                  valid = false;
+                  break;
+                }
+                recentSingletons.push(entry);
+              }
+              if (valid) {
+                const bounceTrend = { counts, recentSingletons };
+                if (reserveFragment({ bounceTrend }))
+                  viewsBaseline = { ...viewsBaseline, bounceTrend };
+              }
+            }
+          }
+          // The original SQL aggregate remains exact. The optional seed
+          // carries only bounded rows whose duration could race the capture.
+          // Old mocks / legacy rows without status must not enable this path.
+          const durationIds = new Set(durationSeeds?.map((seed) => seed[0]));
+          if (
+            durationProjectionPresent &&
+            durationSeeds &&
+            durationSeeds.length >= persistedTail.length &&
+            persistedTail.every(([id]) => durationIds.has(id))
+          ) {
+            const totalDurationMs = aggregate.totalDuration;
+            const rowByBucket = trendRows
+              ? new Map(trendRows.map((row) => [row.bucket, row]))
+              : null;
+            const bucketDurations =
+              viewsBaseline.trend && rowByBucket
+                ? buckets.map(
+                    (bucket) =>
+                      rowByBucket.get(bucket.index)?.totalDuration ?? 0,
+                  )
+                : undefined;
+            const durationBaseline = {
+              totalDurationMs,
+              mutable: durationSeeds,
+              ...(bucketDurations ? { bucketDurations } : {}),
+            };
+            const fragment = { durationBaseline };
+            const bytes =
+              encoder.encode(JSON.stringify(fragment)).byteLength - 1;
+            if (
+              Number.isSafeInteger(totalDurationMs) &&
+              totalDurationMs >= 0 &&
+              bytes <= MAX_DURATION_BASELINE_BYTES &&
+              baselineBytes + bytes <= MAX_VIEWS_BASELINE_BYTES
+            ) {
+              baselineBytes += bytes;
+              viewsBaseline = { ...viewsBaseline, ...fragment };
+            }
+          }
+          const sessionPathSeed = pathSeeds?.read(accumulator.sessionCounts);
+          if (sessionPathSeed) {
+            const fragment = { sessionPathSeed };
+            const bytes =
+              encoder.encode(JSON.stringify(fragment)).byteLength - 1;
+            if (
+              bytes <= SESSION_PATH_SEED_MAX_BYTES &&
+              baselineBytes + bytes <= MAX_VIEWS_BASELINE_BYTES
+            ) {
+              baselineBytes += bytes;
+              viewsBaseline = { ...viewsBaseline, ...fragment };
+            }
+          }
+          if (dimensionCounts && dimensionRows === aggregate.views) {
+            const dimensions: RealtimeLowCardinalityBaseline = {
+              country: [...dimensionCounts[0]],
+              deviceType: [...dimensionCounts[1]],
+            };
+            if (reserveFragment({ dimensions }))
+              viewsBaseline = { ...viewsBaseline, dimensions };
+          }
+        }
       }
     }
   }
 
-  return { overview, trend };
+  return { overview, trend, ...(viewsBaseline ? { viewsBaseline } : {}) };
 }
 export async function queryTrendForSitesFromHourlyRollupsPartial(
   env: Env,
@@ -812,14 +1585,15 @@ export async function queryTrendForSitesFromHourlyRollupsPartial(
 
     for (const detailWindow of [group.split.prefix, group.split.suffix]) {
       if (!detailWindow) continue;
-      for (const row of await queryDetailVisitsForSites(
+      for await (const rows of queryDetailVisitBatchesForSites(
         env,
         group.siteIds,
         detailWindow,
         diagnostics,
-      )) {
-        addDetailToTrend(ensure(row.siteId), row, buckets);
-      }
+      ))
+        for (const row of rows) {
+          addDetailToTrend(ensure(row.siteId), row, buckets);
+        }
     }
 
     for (const siteId of group.siteIds) {

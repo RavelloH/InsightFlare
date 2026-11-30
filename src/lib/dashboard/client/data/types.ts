@@ -83,6 +83,7 @@ export type FetchPrivateJsonOptions = {
   batchOverview?: boolean;
   signal?: AbortSignal;
   dedupe?: boolean;
+  cache?: RequestCache;
 };
 export type OverviewPageCardTab =
   "path" | "query" | "title" | "hostname" | "entry" | "exit";

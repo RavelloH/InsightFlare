@@ -688,14 +688,14 @@ export const GeoClientMapStage = memo(function GeoClientMapStage({
     locale,
     hoveredCountryCounts?.views ?? 0,
   );
-  const hoveredVisitorsText = numberFormat(
-    locale,
-    hoveredCountryCounts?.visitors ?? 0,
-  );
-  const hoveredSessionsText = numberFormat(
-    locale,
-    hoveredCountryCounts?.sessions ?? 0,
-  );
+  const hoveredVisitors = hoveredCountryCounts?.visitors ?? 0;
+  const hoveredSessions = hoveredCountryCounts?.sessions ?? 0;
+  const hoveredVisitorsText = Number.isFinite(hoveredVisitors)
+    ? numberFormat(locale, hoveredVisitors)
+    : "—";
+  const hoveredSessionsText = Number.isFinite(hoveredSessions)
+    ? numberFormat(locale, hoveredSessions)
+    : "—";
   const showCountryToolbar = Boolean(hoveredCountryKey) && !activeLocation;
 
   return (

@@ -400,7 +400,8 @@ filterBuilder:
   expressionHelpFieldOperators: 運算子
   expressionHelpOtherFields: 其他
   expressionHelpContextTitle: 活動時間與上下文內建值
-  expressionHelpContextDescription: 小寫點分名稱表示已註冊欄位；大寫 PAGE、EVENT、SESSION 和 VISITOR
+  expressionHelpContextDescription:
+    小寫點分名稱表示已註冊欄位；大寫 PAGE、EVENT、SESSION 和 VISITOR
     表示實體集合。在實體篩選器內，$.member 表示目前實體，-> 明確投影集合成員。@ 表示時間錨點；序列和週期篩選器還提供 $span、$gap 和
     $items。
   expressionHelpContextExamples: |-
@@ -504,8 +505,8 @@ filterBuilder:
     unknown_operator: "不支援此運算子。"
     invalid_operator: "不支援此運算子。"
     missing_selector_brace: "集合篩選缺少右大括號「}」。"
-    expected_payload_path: "請提供有效的 JSON 指標路徑，例如 \"/metadata/value\"。"
-    invalid_json_path: "請提供有效的 JSON 指標路徑，例如 \"/metadata/value\"。"
+    expected_payload_path: '請提供有效的 JSON 指標路徑，例如 "/metadata/value"。'
+    invalid_json_path: '請提供有效的 JSON 指標路徑，例如 "/metadata/value"。'
     explicit_projection_required: "集合成員必須透過投影符號「->」存取。"
     collection_member_requires_projection: "集合成員必須透過投影符號「->」存取。"
     expected_target: "此處需要有效的篩選對象，例如欄位或集合。"
@@ -1118,6 +1119,70 @@ filterBuilder:
   addGroup: 新增分組
   invalid: 請先完成每一條篩選條件。
 realtime:
+  overviewIdentityTrendVisitors: "觀測訪客趨勢"
+  overviewIdentityTrendSessions: "觀測工作階段趨勢"
+  overviewIdentityTrendDescription: "最近30個時間區間。訪客在各區間內去重，工作階段歸入首次瀏覽所在的區間。"
+  overviewIdentityTrendUnavailable: "訪客與工作階段趨勢無法使用（身分涵蓋或預算限制）。"
+  overviewObservationDimensionTitle: "報表觀測分布 · 前8項"
+  overviewObservationDimensionDescription: "基準 SQL 瀏覽量與新增觀測瀏覽的合計，僅在基準維度候選完整時提供。"
+  overviewObservationDimensionUnavailable: "完整報表分布無法使用，僅顯示新增觀測分布。"
+  overviewIncrementDimensionsTitle: "新增瀏覽觀測分布 · 各維度前8項"
+  overviewIncrementDimensionsDescription: "僅統計本次基準之外的觀測瀏覽，不代表歷史報表排名。"
+  overviewIncrementDimensionsEmpty: "尚未觀測到新增瀏覽。"
+  overviewIncrementDimensionsUnavailable: "增量分布無法使用（涵蓋範圍或預算限制）。"
+  overviewIncrementDimensionsPath: "頁面路徑"
+  overviewIncrementDimensionsSource: "來源網域"
+  overviewIncrementDimensionsCountry: "國家"
+  overviewIncrementDimensionsDevice: "裝置"
+  overviewObservationEnable: "開啟即時觀測（實驗性）"
+  overviewObservationTitle: "即時觀測 · 實驗性"
+  overviewObservationDescription: "觀測資料可能不完整，上方統計快照為正式統計。觀測在五分鐘後或頁面隱藏時結束。"
+  overviewObservationPaused: "觀測已暫停。恢復後可準備重新擷取，不會自動查詢歷史資料。"
+  overviewObservationViews: "觀測瀏覽量"
+  overviewObservationIncrement: "觀測增量"
+  overviewObservationVisitors: "觀測訪客數"
+  overviewObservationSessions: "觀測工作階段數"
+  overviewObservationBounceRate: "觀測跳出率"
+  overviewObservationViewsPerSession: "觀測每次工作階段瀏覽量"
+  overviewObservationDistinctUnavailable: "訪客及工作階段觀測不可用（涵蓋範圍或預算限制）。"
+  overviewObservationTrend: "最近30個時間區間的瀏覽量觀測趨勢"
+  overviewObservationUnavailable: "觀測不可用。請暫停後恢復以準備重新擷取，必要時重新整理報表或共享快照。"
+  overviewObservationCollecting: "正在擷取…"
+  overviewObservationRetry: "暫停後恢復以重試"
+  overviewObservationCapture: "重新整理總覽並開始觀測"
+  overviewObservationSnapshotRefreshing: "正在重新整理共享快照…"
+  overviewObservationSnapshotFresh: "共享快照已更新。"
+  overviewObservationSnapshotUnavailable: "共享快照重新整理不可用，不會自動重試。"
+  overviewObservationRefreshSnapshot: "重新整理共享快照"
+  overviewObservationRefreshWindow: "重新整理報表時間範圍"
+  overviewObservationResume: "恢復觀測"
+  overviewObservationPause: "暫停觀測"
+  overviewObservationStop: "結束觀測"
+  overviewActivityObserved: "已收到新的瀏覽活動，下方指標仍為統計快照。"
+  overviewActivityDismiss: "關閉"
+  listVisitorsActivity: "{count} 位訪客有新活動"
+  listSessionsActivity: "{count} 個工作階段有新活動"
+  listEventsActivity: "收到 {count} 個新事件"
+  listActivityUnknown: "可能有新活動"
+  listRefresh: "重新整理"
+  listRefreshing: "重新整理中…"
+  listRefreshError: "重新整理失敗，已保留目前清單。"
+  panelTitle: "即時狀態"
+  panelDescription: "查看全站即時活動及目前分析模式。"
+  panelSiteScope: "全站活動 · 不受篩選影響"
+  panelVisitors30m: "近 30 分鐘訪客"
+  panelViews30m: "近 30 分鐘瀏覽量"
+  panelAnalysisMode: "分析模式"
+  presenceUnavailable: "目前在線人數無法由已收到的活動記錄確認。"
+  retentionLimited: "已達本機即時活動記錄上限。仍可查看近期記錄，受影響的統計將在資料視窗完整後恢復。"
+  snapshotLimited: "初始活動快照超出資源預算。仍可查看近期記錄，但暫時無法提供完整即時統計。"
+  panelModeNative: "即時活動正在自動更新。"
+  panelModeIncremental: "已支援的總覽指標正在即時更新，其餘指標使用統計快照。"
+  panelModeFiltered: "已套用篩選，分析資料使用一般查詢。"
+  panelModeSnapshot: "目前頁面使用一般查詢。"
+  panelViewsTrend: "每分鐘瀏覽量 · 最近 30 分鐘"
+  panelOpenRealtime: "開啟即時分析"
+  panelConnection: "連線狀態"
   title: 即時
   subtitle: 檢視最近 30 分鐘的造訪情況
   logTitleSeparator: "："
@@ -3111,7 +3176,8 @@ requestObservation:
   notConfiguredTitle: 尚未設定 Analytics Engine 讀取憑據
   notConfiguredDescription: 請先在系統設定中填寫 Cloudflare Account ID 和 API Token，用於讀取請求觀測 Analytics Engine 資料集。
   analyticsEngineDisabledTitle: Analytics Engine 尚未啟用
-  analyticsEngineDisabledDescription: 目前部署未繫結 Analytics Engine，因為 Cloudflare
+  analyticsEngineDisabledDescription:
+    目前部署未繫結 Analytics Engine，因為 Cloudflare
     帳戶尚未啟用 Analytics Engine。請先在 Cloudflare 中啟用，然後重新部署以採集請求觀測資料。
   openAnalyticsEngine: 開啟 Analytics Engine
   openSettings: 開啟設定
@@ -3219,7 +3285,8 @@ systemSettings:
   analyticsEngineDeleteFailed: 刪除分析引擎設定失敗。
   analyticsEngineDeleteConfirm: 確認刪除分析引擎讀取憑據嗎？刪除後，依賴 Analytics Engine 的功能將顯示為未設定。
   analyticsEngineDisabledTitle: Analytics Engine 尚未啟用
-  analyticsEngineDisabledDescription: 目前部署已自動停用 Analytics Engine 繫結，因為 Cloudflare
+  analyticsEngineDisabledDescription:
+    目前部署已自動停用 Analytics Engine 繫結，因為 Cloudflare
     帳戶尚未啟用 Analytics Engine。請先在 Cloudflare 中啟用 Analytics Engine，然後重新部署
     InsightFlare 以啟用相關分析功能。
   analyticsEngineDisabledHint: 在啟用 Analytics Engine 並重新部署 Worker 前，分析引擎設定不可修改。
@@ -3754,7 +3821,7 @@ customDashboards:
     filterInherit: "繼承儀表板篩選"
     filterIndependent: "獨立篩選"
     filterDsl: "附加篩選條件"
-    filterDslPlaceholder: "例如 geo.country eq \"cn\""
+    filterDslPlaceholder: '例如 geo.country eq "cn"'
     filterInvalid: "篩選運算式無效"
     sectionBasics: "基本資訊"
     sectionSources: "資料來源"

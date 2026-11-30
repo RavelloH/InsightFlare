@@ -1,3 +1,4 @@
+import { addZonedInterval } from "@/lib/analytics/time-zone";
 import {
   aggregateOverviewMetrics,
   applyDemoFilters,
@@ -63,6 +64,71 @@ export function generateDemoOverview(
     };
   }
 
+  if (
+    import.meta.env.DEV &&
+    parseDemoBoolean(params.includeViewsBaseline) &&
+    !filters.filterDocument?.root &&
+    !siteId.startsWith("public:")
+  ) {
+    const tailFromMs = Number(params.viewsBaselineTailFromMs);
+    if (
+      Number.isSafeInteger(tailFromMs) &&
+      tailFromMs >= from &&
+      tailFromMs < to &&
+      to - tailFromMs <= 32 * 60_000
+    ) {
+      const interval = parseDemoInterval(params.interval);
+      const timeZone = parseDemoTimeZone(params);
+      const detail = buildDemoTrendBuckets(
+        siteId,
+        from,
+        to,
+        interval,
+        filters,
+        timeZone,
+        dataset,
+        filtered,
+      );
+      const distribution = (field: "country" | "deviceType") => {
+        const counts = new Map<string, number>();
+        for (const visit of filtered.visits) {
+          const label = visit[field].trim();
+          counts.set(label, (counts.get(label) ?? 0) + 1);
+        }
+        let cumulative = 0,
+          allocated = 0;
+        return [...counts]
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .flatMap(([label, count]) => {
+            cumulative += count;
+            const next = Math.round(cumulative * dataset.viewWeight);
+            const views = next - allocated;
+            allocated = next;
+            return views > 0 ? [[label, views] as const] : [];
+          });
+      };
+      result.viewsBaseline = {
+        version: 1,
+        siteId,
+        fromMs: from,
+        tailFromMs,
+        endExclusiveMs: to,
+        capturedAtMs: Date.now(),
+        historicalViews: data.views,
+        persistedTail: [],
+        trend: detail.map((row) => [
+          row.timestampMs,
+          addZonedInterval(row.timestampMs, interval, timeZone),
+          row.views,
+        ]),
+        trendCalendar: { interval, timeZone },
+        dimensions: {
+          country: distribution("country"),
+          deviceType: distribution("deviceType"),
+        },
+      };
+    }
+  }
   return result;
 }
 export function generateDemoTrend(

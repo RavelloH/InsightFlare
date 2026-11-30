@@ -4,11 +4,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AnalyticsEnginePoint } from "@/lib/edge/analytics-engine/schema";
 import { IngestDurableObject } from "@/lib/edge/ingest/durable-object";
+import {
+  readActiveRealtimeVisits,
+  readActiveRealtimeVisitsWithCoverage,
+  readRecentRealtimeEvents,
+} from "@/lib/edge/ingest/realtime";
+import {
+  readWebSocketLease,
+  REALTIME_LEASE_HEADER,
+  REALTIME_LEASE_MAX_MS,
+  REALTIME_USER_HEADER,
+  WEBSOCKET_ATTACHMENT_VERSION,
+} from "@/lib/edge/ingest/websocket-support";
 import type {
   Env,
   IngestEnvelopePayload,
   TrackerClientPayload,
 } from "@/lib/edge/types";
+import { decodeSnapshotBlocks } from "@/lib/realtime/snapshot-codec";
+import { REALTIME_REFRESH_SNAPSHOT } from "@/lib/realtime/types";
 const NOW = Date.UTC(2026, 4, 25, 12, 0, 0);
 const VISIT_TIMEOUT_MS = 12 * 60 * 60 * 1000;
 const RECENT_EVENT_RETENTION_MS = 30 * 60 * 1000;
@@ -837,6 +851,22 @@ describe("IngestDurableObject", () => {
       new Request("https://ingest.internal/ws"),
     );
     expect(badWsUpgrade.status).toBe(426);
+    for (const until of [
+      undefined,
+      String(NOW),
+      String(NOW + REALTIME_LEASE_MAX_MS + 6000),
+      "not-a-number",
+    ]) {
+      const headers = new Headers({
+        Upgrade: "websocket",
+        [REALTIME_USER_HEADER]: "user-1",
+      });
+      if (until !== undefined) headers.set(REALTIME_LEASE_HEADER, until);
+      const denied = await ctx.object.fetch(
+        new Request("https://ingest.internal/ws", { headers }),
+      );
+      expect(denied.status).toBe(401);
+    }
 
     // WebSocket upgrade requires WebSocketPair to be defined
     const client = new FakeWebSocket();
@@ -856,16 +886,186 @@ describe("IngestDurableObject", () => {
         method: "GET",
         headers: {
           get: (name: string) =>
-            name.toLowerCase() === "upgrade" ? "websocket" : null,
+            name.toLowerCase() === "upgrade"
+              ? "websocket"
+              : name.toLowerCase() === REALTIME_LEASE_HEADER
+                ? String(Date.now() + REALTIME_LEASE_MAX_MS)
+                : name.toLowerCase() === REALTIME_USER_HEADER
+                  ? "user-1"
+                  : null,
         },
       } as unknown as Request);
-      // Token is no longer validated, so this should succeed with 101
+      // The untrusted query token is irrelevant; the Worker-issued lease authorizes the upgrade.
       expect(wsUpgrade.status).toBe(101);
     } finally {
       vi.stubGlobal("Response", RealResponse);
     }
   });
 
+  it("invalidates only the target user's attachments even when socket close fails", async () => {
+    const ctx = createTestDo();
+    const attach = (userId: string) => {
+      const socket = new FakeWebSocket();
+      socket.serializeAttachment({
+        version: WEBSOCKET_ATTACHMENT_VERSION,
+        connectedAtMs: NOW,
+        leaseUntilMs: NOW + 60000,
+        userId,
+      });
+      ctx.state.acceptWebSocket(socket as unknown as WebSocket);
+      return socket;
+    };
+    const target = attach("member-1"),
+      failed = attach("member-1"),
+      other = attach("member-2");
+    failed.failClose = true;
+    const targetClose = vi.spyOn(target, "close");
+    const failedClose = vi.spyOn(failed, "close");
+    expect(readWebSocketLease(failed as unknown as WebSocket)).toBe(
+      NOW + 60000,
+    );
+    const request = new Request("https://ingest.internal/realtime-revoke", {
+      method: "POST",
+      headers: { [REALTIME_USER_HEADER]: "member-1" },
+    });
+    const response = await ctx.object.fetch(request);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: false, revoked: 1, failed: 1 });
+    expect(target.closed).toBe(true);
+    expect(targetClose).toHaveBeenCalledWith(4003, "Authorization changed");
+    expect(failedClose).toHaveBeenCalledWith(4003, "Authorization changed");
+    expect(other.closed).toBe(false);
+    expect(failed.deserializeAttachment()).toMatchObject({ leaseUntilMs: 0 });
+    expect(readWebSocketLease(failed as unknown as WebSocket)).toBe(0);
+    const recovered = new FakeWebSocket();
+    recovered.serializeAttachment(failed.deserializeAttachment());
+    expect(readWebSocketLease(recovered as unknown as WebSocket)).toBe(0);
+    await postIngest(ctx.object, envelope({ visitId: "revocation-traffic" }));
+    expect(target.sent).toEqual([
+      JSON.stringify({ type: "authorization-revoked" }),
+    ]);
+    expect(failed.sent).toEqual(target.sent);
+    expect(other.sent).toHaveLength(1);
+    const missing = await ctx.object.fetch(
+      new Request("https://ingest.internal/realtime-revoke", {
+        method: "POST",
+      }),
+    );
+    expect(missing.status).toBe(400);
+  });
+  it("refreshes only the requesting compact socket, with persisted cooldown and no SQL on denied requests", async () => {
+    const ctx = createTestDo();
+    await ctx.object.fetch(new Request("https://ingest.internal/active"));
+    const attach = (fields: Record<string, unknown> = {}) => {
+      const socket = new FakeWebSocket();
+      socket.serializeAttachment({
+        version: WEBSOCKET_ATTACHMENT_VERSION,
+        connectedAtMs: NOW - 60_000,
+        leaseUntilMs: NOW + 120_000,
+        userId: "user-1",
+        lastSnapshotAtMs: NOW - 30_000,
+        ...fields,
+      });
+      ctx.state.acceptWebSocket(socket as unknown as WebSocket);
+      return socket;
+    };
+    const requester = attach(),
+      other = attach(),
+      legacy = attach({ lastSnapshotAtMs: undefined }),
+      expired = attach({ leaseUntilMs: NOW });
+    const sql = vi.spyOn(ctx.sql, "exec");
+    const request = (
+      socket: FakeWebSocket,
+      message = REALTIME_REFRESH_SNAPSHOT,
+    ) => ctx.object.webSocketMessage(socket as unknown as WebSocket, message);
+    await request(legacy);
+    await request(expired);
+    await request(other, "ignored");
+    expect(sql).not.toHaveBeenCalled();
+    await request(requester);
+    expect(sql).toHaveBeenCalledTimes(2);
+    expect(requester.sent).toHaveLength(1);
+    expect(JSON.parse(requester.sent[0]!).data.encoding).toBe("compact-v1");
+    expect(other.sent).toHaveLength(0);
+    expect(requester.deserializeAttachment()).toMatchObject({
+      lastSnapshotAtMs: NOW,
+    });
+    const recovered = attach(
+      requester.deserializeAttachment() as Record<string, unknown>,
+    );
+    await request(requester);
+    await request(recovered);
+    expect(sql).toHaveBeenCalledTimes(2);
+    vi.setSystemTime(NOW + 30_000);
+    await request(recovered);
+    expect(sql).toHaveBeenCalledTimes(4);
+    expect(recovered.sent).toHaveLength(1);
+    const revoked = await ctx.object.fetch(
+      new Request("https://ingest.internal/realtime-revoke", {
+        method: "POST",
+        headers: { [REALTIME_USER_HEADER]: "user-1" },
+      }),
+    );
+    expect(revoked.status).toBe(200);
+    vi.setSystemTime(NOW + 60_000);
+    await request(recovered);
+    expect(sql).toHaveBeenCalledTimes(4);
+    expect(ctx.getAlarmAt()).toBeNull();
+  });
+  it("records a failed explicit snapshot refresh without retrying SQL or notifying other sockets", async () => {
+    const points: Array<{
+      indexes: string[];
+      blobs: string[];
+      doubles: number[];
+    }> = [];
+    const ctx = createTestDo({
+      INVOCATION_METRICS: {
+        writeDataPoint: vi.fn((point: (typeof points)[number]) =>
+          points.push(point),
+        ),
+      } as unknown as AnalyticsEngineDataset,
+    });
+    const waitUntil = vi.fn();
+    Object.assign(ctx.state, { waitUntil });
+    await ctx.object.fetch(new Request("https://ingest.internal/active"));
+    await vi.waitFor(() => expect(points).toHaveLength(1));
+    waitUntil.mockClear();
+    const attach = () => {
+      const socket = new FakeWebSocket();
+      socket.serializeAttachment({
+        version: WEBSOCKET_ATTACHMENT_VERSION,
+        connectedAtMs: NOW - 60_000,
+        leaseUntilMs: NOW + 120_000,
+        userId: "user-1",
+        lastSnapshotAtMs: NOW - 30_000,
+      });
+      ctx.state.acceptWebSocket(socket as unknown as WebSocket);
+      return socket;
+    };
+    const requester = attach();
+    const other = attach();
+    const sql = vi.spyOn(ctx.sql, "exec");
+    sql.mockImplementationOnce(() => {
+      throw new Error("snapshot read failed");
+    });
+    const refresh = () =>
+      ctx.object.webSocketMessage(
+        requester as unknown as WebSocket,
+        REALTIME_REFRESH_SNAPSHOT,
+      );
+    await expect(refresh()).resolves.toBeUndefined();
+    await vi.waitFor(() => expect(points).toHaveLength(2));
+    expect(points[1]!.doubles[17]).toBe(500);
+    expect(waitUntil).toHaveBeenCalled();
+    expect(requester.sent).toHaveLength(0);
+    expect(other.sent).toHaveLength(0);
+    const callsAfterFailure = sql.mock.calls.length;
+    expect(callsAfterFailure).toBeGreaterThan(0);
+    await refresh();
+    expect(sql).toHaveBeenCalledTimes(callsAfterFailure);
+    expect(points).toHaveLength(2);
+    expect(ctx.getAlarmAt()).toBeNull();
+  });
   it("uses snapshot defaults and accepts authenticated websocket upgrades", async () => {
     const ctx = createTestDo({ ADMIN_WS_TOKEN: "secret-token" });
 
@@ -896,7 +1096,13 @@ describe("IngestDurableObject", () => {
         method: "GET",
         headers: {
           get: (name: string) =>
-            name.toLowerCase() === "upgrade" ? "websocket" : null,
+            name.toLowerCase() === "upgrade"
+              ? "websocket"
+              : name.toLowerCase() === REALTIME_LEASE_HEADER
+                ? String(Date.now() + REALTIME_LEASE_MAX_MS)
+                : name.toLowerCase() === REALTIME_USER_HEADER
+                  ? "user-1"
+                  : null,
         },
       } as unknown as Request);
 
@@ -951,6 +1157,42 @@ describe("IngestDurableObject", () => {
     ).not.toThrow();
   });
 
+  it("caches aggregate-only realtime widget responses for fifteen seconds", async () => {
+    const ctx = createTestDo();
+    await postIngest(
+      ctx.object,
+      envelope({
+        visitId: "widget-v1",
+        visitorId: "private-widget-visitor",
+        timestamp: NOW,
+        startedAt: NOW,
+      }),
+    );
+    const sql = vi.spyOn(ctx.sql, "exec");
+    const read = () =>
+      ctx.object.fetch(new Request("https://ingest.internal/widget-realtime"));
+    const first = await read();
+    expect(first.status).toBe(200);
+    const data = await first.json();
+    expect(data).toMatchObject({
+      ok: true,
+      sampledAt: NOW,
+      activeNow: 1,
+      countries: [],
+      pages: [],
+    });
+    expect(JSON.stringify(data)).not.toContain("private-widget-visitor");
+    expect(sql).toHaveBeenCalledTimes(2);
+    vi.setSystemTime(NOW + 14999);
+    expect(await (await read()).json()).toEqual(data);
+    expect(sql).toHaveBeenCalledTimes(2);
+    vi.setSystemTime(NOW + 15000);
+    expect(await (await read()).json()).toMatchObject({
+      sampledAt: NOW + 15000,
+      activeNow: 1,
+    });
+    expect(sql).toHaveBeenCalledTimes(4);
+  });
   it("reports active visitors from the active endpoint", async () => {
     const ctx = createTestDo();
     await postIngest(ctx.object, envelope({ timestamp: NOW, startedAt: NOW }));
@@ -1005,7 +1247,13 @@ describe("IngestDurableObject", () => {
         method: "GET",
         headers: {
           get: (name: string) =>
-            name.toLowerCase() === "upgrade" ? "websocket" : null,
+            name.toLowerCase() === "upgrade"
+              ? "websocket"
+              : name.toLowerCase() === REALTIME_LEASE_HEADER
+                ? String(Date.now() + REALTIME_LEASE_MAX_MS)
+                : name.toLowerCase() === REALTIME_USER_HEADER
+                  ? "user-1"
+                  : null,
         },
       } as unknown as Request);
       expect(response.status).toBe(101);
@@ -1206,6 +1454,13 @@ describe("IngestDurableObject", () => {
 
   it("closes previous pageviews, handles leave events, and attaches performance metrics", async () => {
     const ctx = createTestDo();
+    const durationSocket = new FakeWebSocket();
+    ctx.state.acceptWebSocket(durationSocket as unknown as WebSocket);
+    const { rememberWebSocketLease } = await import("../websocket-support");
+    rememberWebSocketLease(
+      durationSocket as unknown as WebSocket,
+      NOW + 60_000,
+    );
 
     await postIngest(
       ctx.object,
@@ -1294,6 +1549,17 @@ describe("IngestDurableObject", () => {
       },
     ]);
 
+    const finalized = () =>
+      durationSocket.sent
+        .map((payload) => JSON.parse(payload))
+        .filter((message) => message.type === "duration-finalized-v1");
+    expect(finalized()).toEqual([
+      {
+        type: "duration-finalized-v1",
+        data: ["visit-1", NOW - 20_000, 10_000],
+      },
+      { type: "duration-finalized-v1", data: ["visit-2", NOW - 10_000, 5_000] },
+    ]);
     const beforeDuplicateLeave = localRows<{ buffer_revision: number }>(
       ctx.sql,
       "SELECT buffer_revision FROM buffered_visits WHERE visit_id = ?",
@@ -1316,6 +1582,7 @@ describe("IngestDurableObject", () => {
         },
       }),
     );
+    expect(finalized()).toHaveLength(2);
     expect(
       localRows<{ buffer_revision: number }>(
         ctx.sql,
@@ -1697,6 +1964,13 @@ describe("IngestDurableObject", () => {
 
   it("finalizes stale hidden visits at hidden_at during flush", async () => {
     const ctx = createTestDo();
+    const durationSocket = new FakeWebSocket();
+    ctx.state.acceptWebSocket(durationSocket as unknown as WebSocket);
+    const { rememberWebSocketLease } = await import("../websocket-support");
+    rememberWebSocketLease(
+      durationSocket as unknown as WebSocket,
+      NOW + 60_000,
+    );
     const startedAt = NOW - 40 * 60 * 1000;
     const hiddenAt = NOW - RECENT_EVENT_RETENTION_MS - 60_000;
 
@@ -1728,6 +2002,16 @@ describe("IngestDurableObject", () => {
       new Request("https://ingest.internal/flush", { method: "POST" }),
     );
 
+    expect(
+      durationSocket.sent
+        .map((payload) => JSON.parse(payload))
+        .filter((message) => message.type === "duration-finalized-v1"),
+    ).toEqual([
+      {
+        type: "duration-finalized-v1",
+        data: ["hidden-timeout-visit", startedAt, hiddenAt - startedAt],
+      },
+    ]);
     expect(flush.status).toBe(200);
     expect(
       ctx.d1.all<{
@@ -2611,6 +2895,229 @@ describe("IngestDurableObject", () => {
     });
   });
 
+  it("projects the same bounded realtime payloads from narrow candidate rows in SQLite", () => {
+    const ctx = createTestDo();
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "previous",
+      session_id: "journey",
+      started_at: NOW - 1900000,
+      last_activity_at: NOW - 1900000,
+      dirty: 0,
+    });
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "old",
+      session_id: "journey",
+      started_at: NOW - 16000,
+      last_activity_at: NOW - 16000,
+      dirty: 0,
+      status: "complete",
+      ended_at: NOW - 9000,
+      finalized_at: NOW - 9000,
+    });
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "new",
+      session_id: "journey",
+      started_at: NOW - 6000,
+      last_activity_at: NOW - 6000,
+      dirty: 0,
+      title: "new page",
+      pathname: "/new",
+    });
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "hidden",
+      session_id: "other",
+      started_at: NOW - 12000,
+      last_activity_at: NOW - 12000,
+      status: "hidden_pending",
+      hidden_at: NOW - 10000,
+      dirty: 0,
+    });
+    insertBufferedCustomEvent(ctx.sql, {
+      event_id: "custom",
+      visit_id: "new",
+      occurred_at: NOW - 3000,
+      event_data_json: '{"value":42}',
+      user_id: "custom-user",
+    });
+    insertBufferedCustomEvent(ctx.sql, {
+      event_id: "orphan",
+      visit_id: "missing",
+      occurred_at: NOW - 1000,
+      event_data_json: '{"x":"中文"}',
+    });
+    const queries: string[] = [];
+    const context = {
+      sqlAll: <T>(query: string, ...bindings: SqlBinding[]) => {
+        queries.push(query);
+        return localRows(ctx.sql, query, ...bindings) as T[];
+      },
+    };
+    const from = NOW - 1800000;
+    const legacy = readRecentRealtimeEvents(context, from, NOW);
+    expect(legacy.map((row) => row.id)).toEqual([
+      "orphan",
+      "custom",
+      "new",
+      "leave:old",
+      "hidden",
+      "old",
+    ]);
+    expect(legacy.find((row) => row.id === "new")).toMatchObject({
+      previousVisitId: "old",
+      previousVisitStartedAt: NOW - 16000,
+    });
+    expect(legacy.find((row) => row.id === "old")).toMatchObject({
+      previousVisitId: "previous",
+      previousVisitStartedAt: NOW - 1900000,
+    });
+    for (const limit of [1, 2, 3, 5, 6, 7, 5001]) {
+      const narrow = readRecentRealtimeEvents(context, from, NOW, limit, true);
+      expect(narrow).toEqual(legacy.slice(0, limit));
+      expect(queries.at(-1)).toContain("WITH candidates AS MATERIALIZED");
+    }
+  });
+
+  it("probes older dirty visits even with no active rows and preserves active projection", () => {
+    const ctx = createTestDo();
+    const queries: string[] = [];
+    const context = {
+      sqlAll: <T>(query: string, ...bindings: SqlBinding[]) => {
+        queries.push(query);
+        return localRows(ctx.sql, query, ...bindings) as T[];
+      },
+    };
+    const from = NOW - 1800000,
+      active = NOW - 300000;
+    const capture = () =>
+      readActiveRealtimeVisitsWithCoverage(context, active, from, 1001);
+    expect(capture()).toEqual({ visits: [], pendingOlderVisitsComplete: true });
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "old-dirty",
+      started_at: from - 1,
+      last_activity_at: from - 1,
+      dirty: 1,
+      status: "complete",
+      ended_at: from - 1,
+      finalized_at: from - 1,
+    });
+    expect(capture()).toEqual({
+      visits: [],
+      pendingOlderVisitsComplete: false,
+    });
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "old-clean",
+      started_at: from - 2,
+      last_activity_at: from - 2,
+      dirty: 0,
+      status: "complete",
+      ended_at: from - 2,
+      finalized_at: from - 2,
+    });
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "active",
+      started_at: NOW - 1000,
+      last_activity_at: NOW - 1000,
+      dirty: 1,
+      status: "open",
+    });
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "boundary",
+      started_at: from,
+      last_activity_at: from,
+      dirty: 1,
+      status: "complete",
+      ended_at: from,
+      finalized_at: from,
+    });
+    expect(capture()).toEqual({
+      visits: readActiveRealtimeVisits(context, active, 1001),
+      pendingOlderVisitsComplete: false,
+    });
+    ctx.sql.exec(
+      "UPDATE buffered_visits SET dirty=0 WHERE visit_id=?",
+      "old-dirty",
+    );
+    expect(capture()).toEqual({
+      visits: readActiveRealtimeVisits(context, active, 1001),
+      pendingOlderVisitsComplete: true,
+    });
+    expect(queries.filter((q) => q.includes("pending_older"))).toHaveLength(4);
+    for (let i = 0; i < 1001; i++)
+      insertBufferedVisit(ctx.sql, {
+        visit_id: "busy-" + i,
+        started_at: from + 1,
+        last_activity_at: from + 1,
+        dirty: 1,
+        status: "complete",
+        ended_at: from + 1,
+        finalized_at: from + 1,
+      });
+    expect(capture().pendingOlderVisitsComplete).toBe(false);
+  });
+
+  it("uses a deterministic compact prefix for timestamp ties and leave priority", () => {
+    const ctx = createTestDo();
+    const at = NOW - 1000;
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "first",
+      started_at: at,
+      last_activity_at: at,
+      status: "open",
+      dirty: 0,
+    });
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "second",
+      started_at: at,
+      last_activity_at: at,
+      status: "open",
+      dirty: 0,
+    });
+    insertBufferedVisit(ctx.sql, {
+      visit_id: "ended",
+      started_at: at - 2000,
+      last_activity_at: at - 2000,
+      status: "complete",
+      ended_at: at,
+      finalized_at: at,
+      dirty: 0,
+    });
+    insertBufferedCustomEvent(ctx.sql, {
+      event_id: "event",
+      visit_id: "first",
+      occurred_at: at,
+    });
+    insertBufferedCustomEvent(ctx.sql, {
+      event_id: "reserved",
+      visit_id: "first",
+      occurred_at: at,
+      event_name: "__presence_leave",
+    });
+    const context = {
+      sqlAll: <T>(query: string, ...bindings: SqlBinding[]) =>
+        localRows(ctx.sql, query, ...bindings) as T[],
+    };
+    const full = readRecentRealtimeEvents(
+      context,
+      NOW - 1800000,
+      NOW,
+      10,
+      true,
+    );
+    expect(full.map((row) => row.id)).toEqual([
+      "first",
+      "second",
+      "event",
+      "reserved",
+      "leave:ended",
+      "ended",
+    ]);
+    for (let limit = 1; limit <= full.length; limit++) {
+      expect(
+        readRecentRealtimeEvents(context, NOW - 1800000, NOW, limit, true),
+      ).toEqual(full.slice(0, limit));
+    }
+  });
+
   it("pushes snapshots and realtime events to websocket clients and prunes stale sockets", async () => {
     const ctx = createTestDo();
     insertBufferedVisit(ctx.sql, {
@@ -2643,7 +3150,13 @@ describe("IngestDurableObject", () => {
         method: "GET",
         headers: {
           get: (name: string) =>
-            name.toLowerCase() === "upgrade" ? "websocket" : null,
+            name.toLowerCase() === "upgrade"
+              ? "websocket"
+              : name.toLowerCase() === REALTIME_LEASE_HEADER
+                ? String(Date.now() + REALTIME_LEASE_MAX_MS)
+                : name.toLowerCase() === REALTIME_USER_HEADER
+                  ? "user-1"
+                  : null,
         },
       }) as unknown as Request;
     const RealResponse = globalThis.Response;
@@ -2651,13 +3164,13 @@ describe("IngestDurableObject", () => {
     vi.stubGlobal("Response", FakeUpgradeResponse);
 
     const firstUpgrade = await ctx.object.fetch(
-      wsRequest("https://ingest.internal/ws?siteId=site-1"),
+      wsRequest("https://ingest.internal/ws?siteId=site-1&snapshot=bounded-v1"),
     );
     const secondUpgrade = await ctx.object.fetch(
       wsRequest("https://ingest.internal/ws?siteId=site-1"),
     );
     const thirdUpgrade = await ctx.object.fetch(
-      wsRequest("https://ingest.internal/ws?siteId=site-1"),
+      wsRequest("https://ingest.internal/ws?siteId=site-1&snapshot=compact-v1"),
     );
     vi.stubGlobal("Response", RealResponse);
 
@@ -2670,11 +3183,28 @@ describe("IngestDurableObject", () => {
     const [, errorServer] = issuedPairs[2]!;
 
     expect(healthyServer.accepted).toBe(true);
+    const compact = JSON.parse(errorServer.sent[0] ?? "{}").data;
+    expect(compact.encoding).toBe("compact-v1");
+    expect(decodeSnapshotBlocks(compact.eventBlocks, 5000)).toEqual(
+      JSON.parse(healthyServer.sent[0] ?? "{}").data.events,
+    );
+    expect(decodeSnapshotBlocks(compact.visitBlocks, 1000)).toEqual(
+      JSON.parse(healthyServer.sent[0] ?? "{}").data.visits,
+    );
+    expect(JSON.parse(staleServer.sent[0] ?? "{}").data).not.toHaveProperty(
+      "coverage",
+    );
     const initialSnapshot = JSON.parse(healthyServer.sent[0] ?? "{}");
     expect(initialSnapshot).toMatchObject({
       type: "snapshot",
       data: {
         activeNow: 1,
+        coverage: {
+          fromMs: NOW - RECENT_EVENT_RETENTION_MS,
+          toMs: NOW,
+          eventsComplete: true,
+          visitsComplete: true,
+        },
         visits: [
           {
             visitId: "socket-active",
@@ -2750,9 +3280,20 @@ describe("IngestDurableObject", () => {
       }),
     );
 
-    const eventMessages = healthyServer.sent
+    const messages = healthyServer.sent
       .slice(1)
       .map((payload) => JSON.parse(payload));
+    expect(
+      messages.filter((message) => message.type === "duration-finalized-v1"),
+    ).toEqual([
+      {
+        type: "duration-finalized-v1",
+        data: ["socket-visit", NOW - 2000, 2000],
+      },
+    ]);
+    const eventMessages = messages.filter(
+      (message) => message.type === "event",
+    );
     expect(eventMessages.map((message) => message.data.eventType)).toEqual([
       "visit",
       "Socket Event",
@@ -2791,6 +3332,17 @@ describe("IngestDurableObject", () => {
     });
     expect(staleServer.closed).toBe(true);
 
+    vi.setSystemTime(NOW + REALTIME_LEASE_MAX_MS);
+    await postIngest(
+      ctx.object,
+      envelope({
+        visitId: "after-lease-expiry",
+        timestamp: Date.now(),
+        startedAt: Date.now(),
+      }),
+    );
+    expect(healthyServer.closed).toBe(true);
+    expect(healthyServer.sent).toHaveLength(8);
     ctx.object.webSocketClose(
       healthyServer as unknown as WebSocket,
       1000,
@@ -2803,7 +3355,7 @@ describe("IngestDurableObject", () => {
         visitId: "after-close",
       }),
     );
-    expect(healthyServer.sent).toHaveLength(7);
+    expect(healthyServer.sent).toHaveLength(8);
 
     const snapshot = await ctx.object.fetch(
       new Request("https://ingest.internal/snapshot?from=NaN&to=NaN&limit=NaN"),
@@ -3417,7 +3969,13 @@ describe("IngestDurableObject", () => {
       method: "GET",
       headers: {
         get: (name: string) =>
-          name.toLowerCase() === "upgrade" ? "websocket" : null,
+          name.toLowerCase() === "upgrade"
+            ? "websocket"
+            : name.toLowerCase() === REALTIME_LEASE_HEADER
+              ? String(Date.now() + REALTIME_LEASE_MAX_MS)
+              : name.toLowerCase() === REALTIME_USER_HEADER
+                ? "user-1"
+                : null,
       },
     } as unknown as Request);
     vi.stubGlobal("Response", RealResponse);

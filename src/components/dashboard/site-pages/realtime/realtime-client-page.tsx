@@ -17,6 +17,7 @@ import { useLiveSearchParams } from "@/lib/dashboard/client/history";
 import dynamic from "@/lib/dynamic";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+import { selectRealtimeCoverage } from "@/lib/realtime/coverage";
 import type { RealtimeChannelState } from "@/lib/realtime/types";
 interface RealtimeClientPageProps {
   locale: Locale;
@@ -31,15 +32,19 @@ const NUMBER_FLOW_BASELINE_STYLE = {
   "--number-flow-mask-height": "0px",
   "--number-flow-mask-width": "0px",
 } as const;
+const EMPTY_VISITS: RealtimeChannelState["visits"] = [];
 const selectRealtimePageState = (state: RealtimeChannelState) => ({
   status: state.status,
   hasConnected: state.hasConnected,
+  ...selectRealtimeCoverage(state),
   activeNow: state.activeNow,
   visitorsLast30m: state.visitorsLast30m,
   viewsLast30m: state.viewsLast30m,
-  events: state.events,
+  events: state.eventCollection ?? state.events,
   points: state.points,
-  visits: state.visits,
+  visits: selectRealtimeCoverage(state).coverageLimited
+    ? EMPTY_VISITS
+    : state.visits,
 });
 type RealtimePageState = ReturnType<typeof selectRealtimePageState>;
 const areRealtimePageStatesEqual = (
@@ -48,6 +53,11 @@ const areRealtimePageStatesEqual = (
 ) =>
   left.status === right.status &&
   left.hasConnected === right.hasConnected &&
+  left.presenceReady === right.presenceReady &&
+  left.snapshotReady === right.snapshotReady &&
+  left.coverageLimited === right.coverageLimited &&
+  left.retentionLimited === right.retentionLimited &&
+  left.presenceLimited === right.presenceLimited &&
   left.activeNow === right.activeNow &&
   left.visitorsLast30m === right.visitorsLast30m &&
   left.viewsLast30m === right.viewsLast30m &&
@@ -76,7 +86,7 @@ export function RealtimeClientPage({
     siteId,
     selectRealtimePageState,
     areRealtimePageStatesEqual,
-    { enabled: Boolean(siteId) },
+    { enabled: Boolean(siteId), visitProjection: true, publishIntervalMs: 500 },
   );
   const { resolvedTheme } = useTheme();
   const searchParamsKey = searchParams.toString();
@@ -104,11 +114,26 @@ export function RealtimeClientPage({
     };
   }, [realtime.hasConnected]);
 
-  const showRealtimeMetrics = realtime.hasConnected;
+  const showRealtimeMetrics =
+    realtime.snapshotReady && realtime.status === "connected";
+  const showPresence =
+    realtime.presenceReady && realtime.status === "connected";
   const statusLabel = realtimeStatusText(messages, realtime.status);
 
   return (
     <div className="space-y-6 pb-6">
+      {realtime.coverageLimited || realtime.presenceLimited ? (
+        <p
+          role="status"
+          className="rounded-none border mx-4 px-3 py-2 text-sm text-muted-foreground"
+        >
+          {realtime.retentionLimited
+            ? messages.realtime.retentionLimited
+            : realtime.coverageLimited
+              ? messages.realtime.snapshotLimited
+              : messages.realtime.presenceUnavailable}
+        </p>
+      ) : null}
       <div className="relative h-[min(72svh,calc(100svh-10.5rem))] min-h-[18rem] sm:min-h-[22rem] overflow-hidden">
         <RealtimeMapStage
           locale={locale}
@@ -145,35 +170,53 @@ export function RealtimeClientPage({
                   presenceMode="wait"
                   className="inline-flex max-w-full items-end"
                 >
-                  {showRealtimeMetrics ? (
+                  {showPresence || showRealtimeMetrics ? (
                     <div
                       key="realtime-metrics-value"
                       className="inline-flex max-w-full items-end gap-2 font-semibold text-foreground"
                     >
-                      <AnimatedNumber
-                        value={realtime.activeNow}
-                        continuous={enableRollingNumber}
-                        className="font-mono text-3xl leading-none tabular-nums md:text-4xl"
-                        style={NUMBER_FLOW_BASELINE_STYLE}
-                      />
+                      {showPresence ? (
+                        <AnimatedNumber
+                          value={realtime.activeNow}
+                          continuous={enableRollingNumber}
+                          className="font-mono text-3xl leading-none tabular-nums md:text-4xl"
+                          style={NUMBER_FLOW_BASELINE_STYLE}
+                        />
+                      ) : (
+                        <span className="font-mono text-3xl leading-none tabular-nums md:text-4xl">
+                          --
+                        </span>
+                      )}
                       <span className="pb-0.5 font-mono text-xl leading-none text-muted-foreground/70 md:text-2xl">
                         /
                       </span>
-                      <AnimatedNumber
-                        value={realtime.visitorsLast30m}
-                        continuous={enableRollingNumber}
-                        className="font-mono text-3xl leading-none tabular-nums md:text-4xl"
-                        style={NUMBER_FLOW_BASELINE_STYLE}
-                      />
+                      {showRealtimeMetrics ? (
+                        <AnimatedNumber
+                          value={realtime.visitorsLast30m}
+                          continuous={enableRollingNumber}
+                          className="font-mono text-3xl leading-none tabular-nums md:text-4xl"
+                          style={NUMBER_FLOW_BASELINE_STYLE}
+                        />
+                      ) : (
+                        <span className="font-mono text-3xl leading-none tabular-nums md:text-4xl">
+                          --
+                        </span>
+                      )}
                       <span className="pb-0.5 font-mono text-xl leading-none text-muted-foreground/70 md:text-2xl">
                         /
                       </span>
-                      <AnimatedNumber
-                        value={realtime.viewsLast30m}
-                        continuous={enableRollingNumber}
-                        className="font-mono text-3xl leading-none tabular-nums md:text-4xl"
-                        style={NUMBER_FLOW_BASELINE_STYLE}
-                      />
+                      {showRealtimeMetrics ? (
+                        <AnimatedNumber
+                          value={realtime.viewsLast30m}
+                          continuous={enableRollingNumber}
+                          className="font-mono text-3xl leading-none tabular-nums md:text-4xl"
+                          style={NUMBER_FLOW_BASELINE_STYLE}
+                        />
+                      ) : (
+                        <span className="font-mono text-3xl leading-none tabular-nums md:text-4xl">
+                          --
+                        </span>
+                      )}
                     </div>
                   ) : (
                     <span
@@ -209,12 +252,14 @@ export function RealtimeClientPage({
 
       <div className="mx-auto w-full max-w-[1400px] px-4 md:px-6">
         <div className="space-y-6">
-          <RealtimeTrafficTrendCard
-            locale={locale}
-            messages={messages}
-            hasConnected={realtime.hasConnected}
-            events={realtime.events}
-          />
+          {!realtime.coverageLimited ? (
+            <RealtimeTrafficTrendCard
+              locale={locale}
+              messages={messages}
+              hasConnected={realtime.hasConnected}
+              events={realtime.events}
+            />
+          ) : null}
           <RealtimeLogStreamCard
             locale={locale}
             messages={messages}
@@ -224,14 +269,16 @@ export function RealtimeClientPage({
             siteId={siteId}
             pathname={pathname}
           />
-          <RealtimeSummaryCardsSection
-            locale={locale}
-            messages={messages}
-            siteId={siteId}
-            siteDomain={siteDomain}
-            visits={realtime.visits}
-            filters={filters}
-          />
+          {!realtime.coverageLimited ? (
+            <RealtimeSummaryCardsSection
+              locale={locale}
+              messages={messages}
+              siteId={siteId}
+              siteDomain={siteDomain}
+              visits={realtime.visits}
+              filters={filters}
+            />
+          ) : null}
         </div>
       </div>
     </div>

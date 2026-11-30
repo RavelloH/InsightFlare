@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { buildRealtimeOnlineSeries } from "@/lib/realtime/client";
-import type { RealtimeEvent } from "@/lib/realtime/types";
+import type {
+  RealtimeEvent,
+  RealtimeEventCollection,
+} from "@/lib/realtime/types";
 
 const MINUTE = 60_000;
 const T0 = 1_800_000_000_000 - (1_800_000_000_000 % MINUTE);
@@ -65,6 +68,44 @@ describe("buildRealtimeOnlineSeries", () => {
       [3, 0],
       [4, 0],
     ]);
+  });
+
+  it("reads block-backed events once and distinguishes explicit custom names from presence", () => {
+    const now = T0 + 4 * MINUTE + 500;
+    const events = newestFirst([
+      event(0, "a"),
+      event(2, "a", {
+        eventType: "__presence_leave",
+        eventKind: "custom_event",
+      }),
+      event(1, "b"),
+      event(3, "b", {
+        eventType: "visibility",
+        eventKind: "visibility",
+        visibilityState: "hidden",
+      }),
+      event(3, "c", { eventType: "identify", eventKind: "identify" }),
+      event(4, "d", { eventAt: now + 1 }),
+      event(4, "e", { eventAt: now - 1 }),
+    ]);
+    let traversals = 0;
+    const collection: RealtimeEventCollection = {
+      length: events.length,
+      slice() {
+        throw new Error("must not materialize");
+      },
+      find() {
+        throw new Error("must not search independently");
+      },
+      forEach(callback) {
+        traversals++;
+        for (const record of events) callback(record);
+      },
+    };
+    const points = buildRealtimeOnlineSeries(collection, now, 5);
+    expect(traversals).toBe(1);
+    expect(points.map((point) => point.online)).toEqual([1, 2, 2, 1, 2]);
+    expect(points).toEqual(buildRealtimeOnlineSeries(events, now, 5));
   });
 
   it("counts each visitor once however many events they send", () => {

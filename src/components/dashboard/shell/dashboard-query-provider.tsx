@@ -59,6 +59,7 @@ interface DashboardQueryContextValue {
   scopePreference: FilterScopePreference;
   customRange: CustomTimeRange | null;
   setRange: (range: RangePreset) => void;
+  refreshWindow: () => void;
   setCustomRange: (range: CustomTimeRange | null) => void;
   setInterval: (interval: DashboardInterval) => void;
   setUiFilters: (filters: FilterDocument, rawDsl?: string) => void;
@@ -361,7 +362,7 @@ export function DashboardQueryProvider({
       ),
     [range, maxRangeDays, customRange, interval, timeZone],
   );
-  const windowState = useMemo(() => {
+  const canonicalWindow = useMemo(() => {
     // Navigation can supply a newer canonical server window. Reuse it
     // only when the current selection still matches.
     const snapshot = initialWindow;
@@ -378,6 +379,48 @@ export function DashboardQueryProvider({
     return isInitialSelection ? snapshot : resolvedWindow;
   }, [customRange, initialWindow, interval, range, resolvedWindow, timeZone]);
 
+  // A refresh is a user action, scoped to this canonical selection.
+  // Never resurrect a previous refresh after switching selections or routes.
+  const refreshToken = useMemo(
+    () => ({ canonicalWindow, scopeKey }),
+    [canonicalWindow, scopeKey],
+  );
+  const [refreshed, setRefreshed] = useState<{
+    token: typeof refreshToken;
+    window: TimeWindow;
+  } | null>(null);
+  const activeRefresh =
+    refreshed?.token === refreshToken ? refreshed.window : null;
+  const windowState = activeRefresh ?? canonicalWindow;
+  const refreshWindow = useCallback(() => {
+    if (
+      !queryReady ||
+      canonicalWindow.preset === "custom" ||
+      canonicalWindow.preset === "yesterday"
+    )
+      return;
+    const now = Date.now();
+    if (
+      !Number.isSafeInteger(now) ||
+      now < windowState.to - 60_000 ||
+      (activeRefresh && now <= activeRefresh.to)
+    )
+      return;
+    const next = resolveTimeWindow(canonicalWindow.preset, now, {
+      interval: canonicalWindow.interval,
+      timeZone: canonicalWindow.timeZone,
+      alignPresetNow: false,
+    });
+    if (next.to === windowState.to && next.from === windowState.from) return;
+    setRefreshed({ token: refreshToken, window: next });
+  }, [
+    queryReady,
+    canonicalWindow,
+    windowState.to,
+    windowState.from,
+    activeRefresh,
+    refreshToken,
+  ]);
   useEffect(() => {
     const clamped = clampIntervalForRange(
       interval,
@@ -516,6 +559,7 @@ export function DashboardQueryProvider({
       scopePreference,
       customRange,
       setRange,
+      refreshWindow,
       setCustomRange,
       setInterval,
       setUiFilters,
@@ -535,6 +579,7 @@ export function DashboardQueryProvider({
       scopePreference,
       customRange,
       setRange,
+      refreshWindow,
       setCustomRange,
       setInterval,
       setUiFilters,
@@ -578,6 +623,7 @@ function useDashboardQueryContext(): DashboardQueryContextValue {
       scopePreference: "auto",
       customRange: null,
       setRange: () => {},
+      refreshWindow: () => {},
       setCustomRange: () => {},
       setInterval: () => {},
       setUiFilters: () => {},

@@ -18,11 +18,18 @@ import {
 } from "@/components/dashboard/sessions/sessions-table-card";
 import { useDashboardDeferredReadTransport } from "@/components/dashboard/shell/dashboard-query-provider";
 import { DETAIL_QUERY_PARAM } from "@/components/dashboard/site-pages/common/detail-query-param";
-import { useDashboardQuery } from "@/components/dashboard/site-pages/common/use-dashboard-query";
+import { ListActivityNotice } from "@/components/dashboard/site-pages/common/list-activity-notice";
+import {
+  isLiveListWindow,
+  useDashboardQuery,
+  useListActivityRefresh,
+} from "@/components/dashboard/site-pages/common/use-dashboard-query";
 import { SessionDetailClientPage } from "@/components/dashboard/site-pages/sessions/session-detail-client-page";
 import { VisitorDetailClientPage } from "@/components/dashboard/site-pages/visitors/visitor-detail-client-page";
+import { useRealtimeListActivity } from "@/hooks/use-realtime-channel";
 import {
   DEFAULT_SESSION_SORT,
+  fetchSessions,
   SESSION_PAGE_SIZE,
   sessionsListQueryOptions,
 } from "@/lib/dashboard/client/data/sessions";
@@ -32,9 +39,13 @@ import {
   useLiveSearchParams,
 } from "@/lib/dashboard/client/history";
 import { type DeferredPrivateReads } from "@/lib/dashboard/client/request";
+import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
-import type { JourneySession } from "@/lib/dashboard-api/client/edge";
+import type {
+  JourneySession,
+  SessionsData,
+} from "@/lib/dashboard-api/client/edge";
 import type { FilterDocument } from "@/lib/filter-contract/index";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -122,6 +133,61 @@ export function SessionsClientPage({
     }
   }, [detailSessionId]);
 
+  const listGeneration = JSON.stringify([
+    siteId,
+    timeWindow.preset,
+    timeWindow.from,
+    timeWindow.to,
+    timeWindow.timeZone,
+    filterQueryKey(filters),
+    debouncedQuery,
+    sort.key,
+    sort.direction,
+    queryReady,
+  ]);
+  const activityEnabled =
+    queryReady &&
+    !siteId.startsWith("public:") &&
+    filters.root === null &&
+    !query.trim() &&
+    !debouncedQuery &&
+    isLiveListWindow(timeWindow);
+  const activity = useRealtimeListActivity(
+    siteId,
+    "session",
+    listGeneration,
+    timeWindow.from,
+    activityEnabled,
+  );
+  const listRefresh = useListActivityRefresh<SessionsData>({
+    generation: listGeneration,
+    enabled: activityEnabled,
+    baseWindow: timeWindow,
+    queryKey: (window) =>
+      sessionsListQueryOptions({
+        siteId,
+        window,
+        filters,
+        search: debouncedQuery,
+        sort,
+      }).queryKey,
+    fetchFirstPage: (window, signal) =>
+      fetchSessions(siteId, window, filters, {
+        limit: SESSION_PAGE_SIZE,
+        sortBy: sort.key,
+        sortDir: sort.direction,
+        search: debouncedQuery,
+        signal,
+        strict: true,
+      }),
+    onRefreshStarted: activity.beginRefresh,
+    onSuccess: (page, window) =>
+      activity.acknowledge(
+        new Map(page.data.items.map((row) => [row.sessionId, row.startedAt])),
+        window.from,
+        window.to,
+      ),
+  });
   const {
     data,
     error: queryError,
@@ -134,7 +200,7 @@ export function SessionsClientPage({
   } = useInfiniteQuery(
     sessionsListQueryOptions({
       siteId,
-      window: timeWindow,
+      window: listRefresh.window,
       filters,
       search: debouncedQuery,
       sort,
@@ -157,9 +223,23 @@ export function SessionsClientPage({
   const replacingRows = isPending || (isFetching && !isFetchingNextPage);
   const hasMore = hasNextPage ?? false;
   const loadNextPage = useCallback(() => {
-    if (loadingInitial || loadingMore || appendError || !hasMore) return;
+    if (
+      loadingInitial ||
+      loadingMore ||
+      appendError ||
+      !hasMore ||
+      listRefresh.refreshing
+    )
+      return;
     void fetchNextPage();
-  }, [appendError, fetchNextPage, hasMore, loadingInitial, loadingMore]);
+  }, [
+    appendError,
+    fetchNextPage,
+    hasMore,
+    loadingInitial,
+    loadingMore,
+    listRefresh.refreshing,
+  ]);
 
   const toggleSort = useCallback((key: SessionSortKey) => {
     setSort((current) =>
@@ -268,24 +348,39 @@ export function SessionsClientPage({
         }
       />
 
-      <SessionsTableCard
-        locale={locale}
-        messages={messages}
-        labels={labels}
-        rows={rows}
-        onOpenSession={stableOpenSessionDetail}
-        onOpenVisitor={openVisitorDetail}
-        sort={sort}
-        onSort={toggleSort}
-        loadingRows={replacingRows}
-        loadingMore={loadingMore}
-        error={error}
-        appendError={appendError}
-        hasMore={hasMore}
-        skeletonRows={SESSION_SKELETON_ROWS}
-        onLoadMore={loadNextPage}
-        visibleColumnIds={sessionColumns.visibleIds}
-      />
+      <div>
+        <SessionsTableCard
+          notice={
+            <ListActivityNotice
+              messages={messages.realtime}
+              kind="session"
+              enabled={activityEnabled}
+              count={activity.count}
+              unknown={activity.unknown}
+              refreshing={listRefresh.refreshing}
+              fetching={isFetching}
+              refreshError={listRefresh.refreshError}
+              onRefresh={() => void listRefresh.refresh()}
+            />
+          }
+          locale={locale}
+          messages={messages}
+          labels={labels}
+          rows={rows}
+          onOpenSession={stableOpenSessionDetail}
+          onOpenVisitor={openVisitorDetail}
+          sort={sort}
+          onSort={toggleSort}
+          loadingRows={replacingRows}
+          loadingMore={loadingMore}
+          error={error}
+          appendError={appendError}
+          hasMore={hasMore}
+          skeletonRows={SESSION_SKELETON_ROWS}
+          onLoadMore={loadNextPage}
+          visibleColumnIds={sessionColumns.visibleIds}
+        />
+      </div>
 
       {detailSessionId ? (
         <DetailDrawer
@@ -301,6 +396,7 @@ export function SessionsClientPage({
         >
           <SessionDetailClientPage
             locale={locale}
+            timeWindow={listRefresh.window}
             messages={messages}
             siteId={siteId}
             pathname={pathname}
@@ -329,6 +425,7 @@ export function SessionsClientPage({
           {nestedDetail.kind === "visitor" ? (
             <VisitorDetailClientPage
               locale={locale}
+              timeWindow={listRefresh.window}
               messages={messages}
               siteId={siteId}
               pathname={visitorsPathname}
@@ -340,6 +437,7 @@ export function SessionsClientPage({
           ) : (
             <SessionDetailClientPage
               locale={locale}
+              timeWindow={listRefresh.window}
               messages={messages}
               siteId={siteId}
               pathname={pathname}

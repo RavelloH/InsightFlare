@@ -1,9 +1,10 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { PageHeading } from "@insightflare/ui/page-heading";
 
 import { OverviewGeoPointsMapCard } from "@/components/dashboard/geo/overview-geo-points-map-card";
 import { useDashboardDeferredReadTransport } from "@/components/dashboard/shell/dashboard-query-provider";
 import {
+  useDashboardQueryControls,
   useDashboardQueryReady,
   useDashboardScopePreference,
   useDashboardTimeWindow,
@@ -20,9 +21,14 @@ import {
 } from "@/lib/dashboard/filter-state";
 import { resolveFilterScope } from "@/lib/edge/analytics/contract/scoped-filter";
 import { attachFilterScopePreference } from "@/lib/filter-contract";
+import { retainLiveOverview } from "@/lib/realtime/client";
 import { usePathname } from "@/lib/router";
 
 import { OverviewMetricsSection, OverviewTrendSection } from "./metrics";
+import {
+  useOverviewComparisonQuery,
+  useOverviewLiveReport,
+} from "./metrics-data";
 import {
   extractGeoCountryCodeFromFilterValue,
   parseOverviewCardFilters,
@@ -37,6 +43,7 @@ export function OverviewClientPage({
   pathname,
   showSourceLinkTab,
   deferredReads,
+  realtimeAuthorizationScope,
   annotationsAccess,
 }: OverviewClientPageProps) {
   const queryEnabled = useDashboardQueryReady();
@@ -63,6 +70,46 @@ export function OverviewClientPage({
         : requestFilters,
     [requestFilters, resolvedScope],
   );
+  const comparisonQuery = useOverviewComparisonQuery(
+    window,
+    resolvedRequestFilters,
+  );
+  const { refreshWindow } = useDashboardQueryControls();
+  const debug =
+    searchParams.get("realtimePreview") === "1" && import.meta.env.DEV;
+  const liveInput = useMemo(
+    () => ({
+      siteId,
+      window,
+      filters: resolvedRequestFilters,
+      comparisonQuery,
+      transport,
+      queryEnabled,
+      authorizationScope: realtimeAuthorizationScope,
+      enabled:
+        !debug &&
+        Boolean(realtimeAuthorizationScope) &&
+        (import.meta.env.DEV ||
+          import.meta.env.VITE_REALTIME_OBSERVATION_MODE === "1"),
+      refreshWindow,
+    }),
+    [
+      siteId,
+      window,
+      resolvedRequestFilters,
+      comparisonQuery,
+      transport,
+      queryEnabled,
+      realtimeAuthorizationScope,
+      debug,
+      refreshWindow,
+    ],
+  );
+  const liveReport = useOverviewLiveReport(liveInput);
+  const liveActive = liveReport.result?.phase === "observed";
+  useEffect(() => {
+    if (liveActive) return retainLiveOverview(siteId);
+  }, [liveActive, siteId]);
   const selectedGeoValue = dashboardFilterValue(requestFilters, "geo") ?? null;
   const selectedGeoCountry = useMemo(() => {
     return extractGeoCountryCodeFromFilterValue(selectedGeoValue);
@@ -105,6 +152,10 @@ export function OverviewClientPage({
         subtitle={messages.overview.subtitle}
       />
       <OverviewMetricsSection
+        realtimeAuthorizationScope={
+          debug ? realtimeAuthorizationScope : undefined
+        }
+        liveReport={liveReport}
         locale={locale}
         messages={messages}
         siteId={siteId}
@@ -114,6 +165,7 @@ export function OverviewClientPage({
         queryEnabled={queryEnabled}
       />
       <OverviewTrendSection
+        liveReport={liveReport}
         annotationsAccess={annotationsAccess}
         locale={locale}
         messages={messages}
@@ -124,6 +176,8 @@ export function OverviewClientPage({
         queryEnabled={queryEnabled}
       />
       <OverviewPagesSection
+        liveDimensions={liveReport.dimensions?.completeTotals}
+        liveDimensionDeltas={liveReport.dimensions?.afterCut}
         locale={locale}
         messages={messages}
         siteId={siteId}
@@ -136,6 +190,8 @@ export function OverviewClientPage({
         showSourceLinkTab={showSourceLinkTab}
       />
       <OverviewGeoPointsMapCard
+        liveCountryViews={liveReport.dimensions?.completeTotals?.country}
+        liveDimensionDeltas={liveReport.dimensions?.afterCut}
         locale={locale}
         messages={messages}
         siteId={siteId}

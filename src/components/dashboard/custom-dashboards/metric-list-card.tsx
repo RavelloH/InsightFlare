@@ -110,7 +110,14 @@ function MetricRow({
         initial={false}
         className="flex shrink-0 items-baseline gap-1.5"
       >
-        {status === "error" || status === "unsupported" ? (
+        {status === "realtime-limited" ? (
+          <span
+            className="text-xs text-muted-foreground"
+            title={messages.realtime.presenceUnavailable}
+          >
+            —
+          </span>
+        ) : status === "error" || status === "unsupported" ? (
           <span className="text-xs text-muted-foreground">—</span>
         ) : status === "loading" ? (
           <Spinner className="size-3.5" />

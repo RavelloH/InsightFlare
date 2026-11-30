@@ -54,7 +54,10 @@ import {
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
-import type { RealtimeEvent } from "@/lib/realtime/types";
+import type {
+  RealtimeEvent,
+  RealtimeEventCollection,
+} from "@/lib/realtime/types";
 import { cn } from "@/lib/utils";
 
 import {
@@ -129,7 +132,7 @@ function RealtimeVisitorHistorySection({
   now: number;
   timeZone: string;
   event: RealtimeEvent;
-  events: RealtimeEvent[];
+  events: RealtimeEventCollection;
   onSelect: (event: RealtimeEvent) => void;
 }) {
   const timelineEvents = useMemo(() => {
@@ -137,12 +140,10 @@ function RealtimeVisitorHistorySection({
     if (!visitorId) return [];
 
     const dedupedEvents = new Map<string, RealtimeEvent>();
-    for (const candidate of events) {
-      if (candidate.visitorId.trim() !== visitorId || !candidate.id) {
-        continue;
-      }
+    events.forEach((candidate) => {
+      if (candidate.visitorId.trim() !== visitorId || !candidate.id) return;
       dedupedEvents.set(candidate.id, candidate);
-    }
+    });
 
     return Array.from(dedupedEvents.values()).sort(
       (left, right) => left.eventAt - right.eventAt,
@@ -330,7 +331,7 @@ export function RealtimeLogEventDetailsDrawer({
   event: RealtimeEvent | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  events: RealtimeEvent[];
+  events: RealtimeEventCollection;
   onSelect: (event: RealtimeEvent) => void;
   onOpenVisitor?: (visitorId: string) => void;
   onOpenSession?: (sessionId: string) => void;

@@ -1,4 +1,5 @@
 import { useDashboardDeferredReadTransport } from "@/components/dashboard/shell/dashboard-query-provider";
+import { ListActivityNotice } from "@/components/dashboard/site-pages/common/list-activity-notice";
 export {
   DEFAULT_VISITOR_SORT,
   VISITOR_PAGE_SIZE,
@@ -49,11 +50,17 @@ import {
   visitorDisplayName,
 } from "@/components/dashboard/journeys/journey-display";
 import { DETAIL_QUERY_PARAM } from "@/components/dashboard/site-pages/common/detail-query-param";
-import { useDashboardQuery } from "@/components/dashboard/site-pages/common/use-dashboard-query";
+import {
+  isLiveListWindow,
+  useDashboardQuery,
+  useListActivityRefresh,
+} from "@/components/dashboard/site-pages/common/use-dashboard-query";
 import { SessionDetailClientPage } from "@/components/dashboard/site-pages/sessions/session-detail-client-page";
 import { VisitorDetailClientPage } from "@/components/dashboard/site-pages/visitors/visitor-detail-client-page";
+import { useRealtimeListActivity } from "@/hooks/use-realtime-channel";
 import {
   DEFAULT_VISITOR_SORT,
+  fetchVisitors,
   VISITOR_PAGE_SIZE,
   visitorsListQueryOptions,
 } from "@/lib/dashboard/client/data/visitors";
@@ -63,6 +70,7 @@ import {
   useLiveSearchParams,
 } from "@/lib/dashboard/client/history";
 import { type DeferredPrivateReads } from "@/lib/dashboard/client/request";
+import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
 import { numberFormat } from "@/lib/dashboard/format";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
@@ -689,6 +697,7 @@ function detailQueryTarget(
   return query ? `${pathname}?${query}` : pathname;
 }
 export const VisitorAnalyticsTable = memo(function VisitorAnalyticsTable({
+  notice,
   locale,
   messages,
   labels,
@@ -707,6 +716,7 @@ export const VisitorAnalyticsTable = memo(function VisitorAnalyticsTable({
   hasMore,
   onLoadMore,
 }: {
+  notice?: ReactNode;
   locale: Locale;
   messages: AppMessages;
   labels: AppMessages["visitors"];
@@ -837,6 +847,7 @@ export const VisitorAnalyticsTable = memo(function VisitorAnalyticsTable({
 
   return (
     <AnalyticsDataTable
+      notice={notice}
       header={header}
       rows={rows}
       renderRow={renderRow}
@@ -911,6 +922,61 @@ export function VisitorsClientPage({
     return () => window.clearTimeout(timeoutId);
   }, [query]);
 
+  const listGeneration = JSON.stringify([
+    siteId,
+    timeWindow.preset,
+    timeWindow.from,
+    timeWindow.to,
+    timeWindow.timeZone,
+    filterQueryKey(filters),
+    debouncedQuery,
+    sort.key,
+    sort.direction,
+    queryReady,
+  ]);
+  const activityEnabled =
+    queryReady &&
+    !siteId.startsWith("public:") &&
+    filters.root === null &&
+    !query.trim() &&
+    !debouncedQuery &&
+    isLiveListWindow(timeWindow);
+  const activity = useRealtimeListActivity(
+    siteId,
+    "visitor",
+    listGeneration,
+    timeWindow.from,
+    activityEnabled,
+  );
+  const listRefresh = useListActivityRefresh<VisitorsData>({
+    generation: listGeneration,
+    enabled: activityEnabled,
+    baseWindow: timeWindow,
+    queryKey: (window) =>
+      visitorsListQueryOptions({
+        siteId,
+        window,
+        filters,
+        search: debouncedQuery,
+        sort,
+      }).queryKey,
+    fetchFirstPage: (window, signal) =>
+      fetchVisitors(siteId, window, filters, {
+        limit: VISITOR_PAGE_SIZE,
+        sortBy: sort.key,
+        sortDir: sort.direction,
+        search: debouncedQuery,
+        signal,
+        strict: true,
+      }),
+    onRefreshStarted: activity.beginRefresh,
+    onSuccess: (page, window) =>
+      activity.acknowledge(
+        new Map(page.data.items.map((row) => [row.visitorId, row.lastSeenAt])),
+        window.from,
+        window.to,
+      ),
+  });
   const {
     data,
     error: queryError,
@@ -923,7 +989,7 @@ export function VisitorsClientPage({
   } = useInfiniteQuery(
     visitorsListQueryOptions({
       siteId,
-      window: timeWindow,
+      window: listRefresh.window,
       filters,
       search: debouncedQuery,
       sort,
@@ -946,9 +1012,23 @@ export function VisitorsClientPage({
   const replacingRows = isPending || (isFetching && !isFetchingNextPage);
   const hasMore = hasNextPage ?? false;
   const loadNextPage = useCallback(() => {
-    if (loadingInitial || loadingMore || appendError || !hasMore) return;
+    if (
+      loadingInitial ||
+      loadingMore ||
+      appendError ||
+      !hasMore ||
+      listRefresh.refreshing
+    )
+      return;
     void fetchNextPage();
-  }, [appendError, fetchNextPage, hasMore, loadingInitial, loadingMore]);
+  }, [
+    appendError,
+    fetchNextPage,
+    hasMore,
+    loadingInitial,
+    loadingMore,
+    listRefresh.refreshing,
+  ]);
 
   const toggleSort = useCallback((key: VisitorSortKey) => {
     setSort((current) =>
@@ -1061,25 +1141,40 @@ export function VisitorsClientPage({
         }
       />
 
-      <VisitorAnalyticsTable
-        locale={locale}
-        messages={messages}
-        labels={labels}
-        rows={rows}
-        columns={visitorColumns.visibleIds}
-        sort={sort}
-        onToggleSort={toggleSort}
-        onOpenDetail={stableOpenVisitorDetail}
-        loading={replacingRows}
-        loadingMore={loadingMore}
-        error={error}
-        errorContent={labels.loadError}
-        emptyContent={labels.empty}
-        appendError={appendError}
-        appendErrorContent={labels.loadError}
-        hasMore={hasMore}
-        onLoadMore={loadNextPage}
-      />
+      <div>
+        <VisitorAnalyticsTable
+          notice={
+            <ListActivityNotice
+              messages={messages.realtime}
+              kind="visitor"
+              enabled={activityEnabled}
+              count={activity.count}
+              unknown={activity.unknown}
+              refreshing={listRefresh.refreshing}
+              fetching={isFetching}
+              refreshError={listRefresh.refreshError}
+              onRefresh={() => void listRefresh.refresh()}
+            />
+          }
+          locale={locale}
+          messages={messages}
+          labels={labels}
+          rows={rows}
+          columns={visitorColumns.visibleIds}
+          sort={sort}
+          onToggleSort={toggleSort}
+          onOpenDetail={stableOpenVisitorDetail}
+          loading={replacingRows}
+          loadingMore={loadingMore}
+          error={error}
+          errorContent={labels.loadError}
+          emptyContent={labels.empty}
+          appendError={appendError}
+          appendErrorContent={labels.loadError}
+          hasMore={hasMore}
+          onLoadMore={loadNextPage}
+        />
+      </div>
 
       {detailVisitorId ? (
         <DetailDrawer
@@ -1092,6 +1187,7 @@ export function VisitorsClientPage({
         >
           <VisitorDetailClientPage
             locale={locale}
+            timeWindow={listRefresh.window}
             messages={messages}
             siteId={siteId}
             pathname={pathname}
@@ -1118,6 +1214,7 @@ export function VisitorsClientPage({
           {nestedDetail.kind === "visitor" ? (
             <VisitorDetailClientPage
               locale={locale}
+              timeWindow={listRefresh.window}
               messages={messages}
               siteId={siteId}
               pathname={pathname}
@@ -1127,6 +1224,7 @@ export function VisitorsClientPage({
           ) : (
             <SessionDetailClientPage
               locale={locale}
+              timeWindow={listRefresh.window}
               messages={messages}
               siteId={siteId}
               pathname={sessionsPathname}

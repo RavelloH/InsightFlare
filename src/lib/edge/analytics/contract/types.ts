@@ -7,6 +7,7 @@ import type {
 } from "@/lib/filter-contract/scope-preference";
 import type { FilterAudience } from "@/lib/filter-contract/types";
 import type { PageRequest, PageResult, PaginationMeta } from "@/lib/pagination";
+import type { RealtimeViewsBaseline } from "@/lib/realtime/types";
 import type { RealtimeEvent, RealtimeVisit } from "@/schemas/realtime";
 
 import type { FunnelProgressionScope, FunnelStepV2 } from "./funnel-config";
@@ -427,6 +428,8 @@ export interface PagesDashboardQuery extends BaseQuery {
   readonly audience?: QueryAudience;
 }
 export interface OverviewQuery extends BaseQuery {
+  /** Internal private-dashboard opt-in; captures identities from the existing raw suffix. */
+  readonly viewsBaselineTailFromMs?: number;
   readonly previousTime?: QueryTime;
   readonly detailInterval?: CalendarGranularity;
 }
@@ -475,6 +478,7 @@ export interface OverviewMetrics {
 }
 export interface OverviewResult {
   readonly current: OverviewMetrics;
+  readonly viewsBaseline?: RealtimeViewsBaseline;
   readonly previous?: OverviewMetrics;
   readonly detail?: TrendResult;
 }

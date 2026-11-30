@@ -12,6 +12,7 @@ export interface RealtimeStatusLabels {
 
 export interface RealtimeStatusDotProps {
   readonly status: RealtimeConnectionState;
+  readonly pulse?: boolean;
 }
 
 export function realtimeStatusLabel(
@@ -24,7 +25,10 @@ export function realtimeStatusLabel(
   return labels.failed;
 }
 
-export function RealtimeStatusDot({ status }: RealtimeStatusDotProps) {
+export function RealtimeStatusDot({
+  status,
+  pulse = true,
+}: RealtimeStatusDotProps) {
   return (
     <AutoTransition
       type="scale"
@@ -37,7 +41,9 @@ export function RealtimeStatusDot({ status }: RealtimeStatusDotProps) {
           key="connected"
           className="relative inline-flex size-4 items-center justify-center"
         >
-          <span className="absolute inline-flex size-3 rounded-full bg-success-indicator/70 animate-ping" />
+          {pulse ? (
+            <span className="absolute inline-flex size-3 rounded-full bg-success-indicator/70 motion-safe:animate-ping" />
+          ) : null}
           <span className="inline-flex size-2 rounded-full bg-success-indicator" />
         </span>
       ) : status === "connecting" ? (
@@ -45,14 +51,16 @@ export function RealtimeStatusDot({ status }: RealtimeStatusDotProps) {
           key="connecting"
           className="relative inline-flex size-4 items-center justify-center"
         >
-          <span className="inline-flex size-2 rounded-full bg-neutral-indicator animate-pulse" />
+          <span className="inline-flex size-2 rounded-full bg-neutral-indicator motion-safe:animate-pulse" />
         </span>
       ) : status === "disconnected" ? (
         <span
           key="disconnected"
           className="relative inline-flex size-4 items-center justify-center"
         >
-          <span className="absolute inline-flex size-3 rounded-full bg-warning-indicator/70 animate-ping" />
+          {pulse ? (
+            <span className="absolute inline-flex size-3 rounded-full bg-warning-indicator/70 motion-safe:animate-ping" />
+          ) : null}
           <span className="inline-flex size-2 rounded-full bg-warning-indicator" />
         </span>
       ) : (
@@ -60,7 +68,9 @@ export function RealtimeStatusDot({ status }: RealtimeStatusDotProps) {
           key="failed"
           className="relative inline-flex size-4 items-center justify-center"
         >
-          <span className="absolute inline-flex size-3 rounded-full bg-danger-indicator/70 animate-ping" />
+          {pulse ? (
+            <span className="absolute inline-flex size-3 rounded-full bg-danger-indicator/70 motion-safe:animate-ping" />
+          ) : null}
           <span className="inline-flex size-2 rounded-full bg-danger-indicator" />
         </span>
       )}

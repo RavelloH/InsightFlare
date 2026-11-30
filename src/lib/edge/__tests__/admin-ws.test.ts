@@ -6,6 +6,11 @@ import {
   type SqliteD1Trace,
 } from "@/lib/db/__tests__/sqlite-d1";
 import { handleAdminWs } from "@/lib/edge/admin/ws";
+import {
+  REALTIME_LEASE_HEADER,
+  REALTIME_LEASE_MAX_MS,
+  REALTIME_USER_HEADER,
+} from "@/lib/edge/ingest/websocket-support";
 import { setE2eClock } from "@/lib/edge/runtime/e2e-clock";
 import { deriveSecret, SECRET_PURPOSES } from "@/lib/secrets";
 
@@ -72,7 +77,10 @@ function dbWithRows(rows: Record<string, unknown>[]) {
   return {
     prepare: vi.fn(() => ({
       bind: vi.fn(() => ({
-        first: vi.fn(async () => rows.shift() ?? null),
+        first: vi.fn(async () => {
+          const row = rows.shift();
+          return row ? { systemRole: "user", ...row } : null;
+        }),
       })),
     })),
   };
@@ -136,7 +144,7 @@ describe("handleAdminWs", () => {
     );
     const env = {
       MAIN_SECRET: root,
-      DB: dbWithRows([{ id: "site-1" }]),
+      DB: dbWithRows([{ id: "site-1", systemRole: "admin" }]),
       INGEST_DO: {
         idFromName: vi.fn(() => "do-id"),
         get: vi.fn(() => ({ fetch: fetchMock })),
@@ -145,7 +153,11 @@ describe("handleAdminWs", () => {
 
     const response = await handleAdminWs(
       new Request("https://app.test/api/private/realtime/ws?siteId=site-1", {
-        headers: { authorization: `Bearer ${token}` },
+        headers: {
+          authorization: `Bearer ${token}`,
+          [REALTIME_LEASE_HEADER]: "999999999999999",
+          [REALTIME_USER_HEADER]: "other-user",
+        },
       }),
       env as any,
     );
@@ -156,6 +168,13 @@ describe("handleAdminWs", () => {
     expect(fetchMock).toHaveBeenCalledWith(expect.any(Request));
     const forwarded = fetchMock.mock.calls[0]?.[0] as Request;
     expect(forwarded.url).toBe("https://ingest.internal/ws?siteId=site-1");
+    expect(forwarded.headers.get(REALTIME_USER_HEADER)).toBe("user-1");
+    expect(
+      Number(forwarded.headers.get(REALTIME_LEASE_HEADER)),
+    ).toBeGreaterThan(Date.now());
+    expect(
+      Number(forwarded.headers.get(REALTIME_LEASE_HEADER)),
+    ).toBeLessThanOrEqual(Date.now() + 60_000);
   });
 
   it("returns forbidden for a system admin when the site does not exist", async () => {
@@ -369,6 +388,64 @@ describe("handleAdminWs", () => {
     expect(fetchMock).toHaveBeenCalledTimes(allowed ? 1 : 0);
   });
 
+  it("caps a long session and rejects stale administrator privileges or a deleted account", async () => {
+    const root = "root-secret";
+    const token = await sessionToken(
+      {
+        userId: "user-1",
+        username: "admin",
+        systemRole: "admin",
+        exp: Math.floor(Date.now() / 1000) + 86400,
+      },
+      await dashboardSecret(root),
+    );
+    const fetchMock = vi.fn(async (_request: Request) => new Response("ok"));
+    const request = () =>
+      new Request("https://app.test/api/private/realtime/ws?siteId=site-1", {
+        headers: { authorization: "Bearer " + token },
+      });
+    const envFor = (row: Record<string, unknown>[]) =>
+      ({
+        MAIN_SECRET: root,
+        DB: dbWithRows(row),
+        INGEST_DO: {
+          idFromName: vi.fn(() => "do-id"),
+          get: vi.fn(() => ({ fetch: fetchMock })),
+        },
+      }) as any;
+    const before = Date.now();
+    expect(
+      (
+        await handleAdminWs(
+          request(),
+          envFor([{ id: "site-1", systemRole: "admin" }]),
+        )
+      ).status,
+    ).toBe(200);
+    const expiry = Number(
+      fetchMock.mock.calls[0][0].headers.get(REALTIME_LEASE_HEADER),
+    );
+    expect(expiry).toBeGreaterThanOrEqual(before + REALTIME_LEASE_MAX_MS);
+    expect(expiry).toBeLessThanOrEqual(Date.now() + REALTIME_LEASE_MAX_MS);
+    expect(
+      (
+        await handleAdminWs(
+          request(),
+          envFor([
+            {
+              id: "site-1",
+              systemRole: "user",
+              ownerUserId: "other",
+              role: null,
+            },
+          ]),
+        )
+      ).status,
+    ).toBe(403);
+    expect((await handleAdminWs(request(), envFor([]))).status).toBe(403);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("matches legacy SQL authorization results against migrated D1 queries", async () => {
     const database = createMigratedDatabase();
     try {
@@ -493,12 +570,50 @@ describe("handleAdminWs", () => {
 
         expect(response.status === 200).toBe(legacyAllowed);
         expect(trace.preparedSql).toHaveLength(1);
-        expect(trace.bindings[0]).toEqual(
-          scenario.systemRole === "admin"
-            ? [scenario.siteId, 1]
-            : [scenario.userId, scenario.siteId, 1],
-        );
+        expect(trace.bindings[0]).toEqual([
+          scenario.userId,
+          scenario.userId,
+          scenario.siteId,
+          1,
+        ]);
       }
+      // An already issued token cannot keep privileges on a new handshake
+      // once the current user or membership row has changed.
+      const secret = await dashboardSecret(root);
+      const tokenFor = async (userId: string, systemRole: string) =>
+        sessionToken(
+          {
+            userId,
+            username: userId,
+            systemRole,
+            exp: Math.floor(Date.now() / 1000) + 60,
+          },
+          secret,
+        );
+      const handshake = async (token: string) =>
+        handleAdminWs(
+          new Request(
+            "https://app.test/api/private/realtime/ws?siteId=site-1",
+            { headers: { authorization: "Bearer " + token } },
+          ),
+          env as any,
+        );
+      const adminToken = await tokenFor("system-admin", "admin");
+      const memberToken = await tokenFor("unrestricted", "user");
+      expect((await handshake(adminToken)).status).toBe(200);
+      expect((await handshake(memberToken)).status).toBe(200);
+      database
+        .prepare("UPDATE users SET system_role='user' WHERE id=?")
+        .run("system-admin");
+      database
+        .prepare(
+          "UPDATE team_members SET site_ids_json=? WHERE team_id=? AND user_id=?",
+        )
+        .run('["site-2"]', "team-1", "unrestricted");
+      expect((await handshake(adminToken)).status).toBe(403);
+      expect((await handshake(memberToken)).status).toBe(403);
+      database.prepare("DELETE FROM users WHERE id=?").run("system-admin");
+      expect((await handshake(adminToken)).status).toBe(403);
     } finally {
       database.close();
     }

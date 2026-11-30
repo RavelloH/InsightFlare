@@ -9,6 +9,11 @@ import { expect, it, vi } from "vitest";
 
 import { GeoPointsMapIsland } from "@/components/dashboard/geo/geo-points-map-island";
 import { useInViewOnce } from "@/components/dashboard/geo/lazy-geo-location-label";
+import {
+  mergeOverviewGeoCountryDeltas,
+  mergeOverviewGeoCountryViews,
+  mergeOverviewGeoPointDeltas,
+} from "@/components/dashboard/geo/overview-geo-points-map-card";
 import { createFlagAssetResolver } from "@/lib/flag-assets";
 import { getMessages } from "@/lib/i18n/messages";
 
@@ -217,4 +222,84 @@ it("shares visibility observers without releasing other targets", () => {
   expect(
     observers.every((item) => item.disconnect.mock.calls.length === 1),
   ).toBe(true);
+});
+
+it("shares exact country views with the map without inventing distinct counts", () => {
+  const snapshot = [{ country: "US", views: 10, visitors: 4, sessions: 5 }];
+  expect(mergeOverviewGeoCountryViews(snapshot, undefined)).toBe(snapshot);
+  expect(
+    mergeOverviewGeoCountryViews(snapshot, [
+      ["US", 12],
+      ["JP", 1],
+    ]),
+  ).toEqual([
+    { country: "US", views: 12, visitors: 4, sessions: 5 },
+    { country: "JP", views: 1, visitors: NaN, sessions: NaN },
+  ]);
+});
+
+it("merges fixed-cut map points without repeating historical weights or exceeding the display budget", () => {
+  const history = [
+    { latitude: 35.1, longitude: 139.1, country: "JP", pointCount: 5 },
+    { latitude: 35.1, longitude: 139.1, country: "jp", pointCount: 2 },
+    { latitude: 1, longitude: 1, country: "US", pointCount: 4 },
+  ];
+  const live = [
+    {
+      latitude: 35.1,
+      longitude: 139.1,
+      country: "JP",
+      pointCount: 3,
+      timestampMs: 100,
+    },
+    {
+      latitude: 2,
+      longitude: 2,
+      country: "GB",
+      pointCount: 1,
+      timestampMs: 101,
+    },
+  ];
+  const result = mergeOverviewGeoPointDeltas(history, live, 2);
+  expect(result).toEqual([
+    { latitude: 2, longitude: 2, country: "GB", pointCount: 1 },
+    { latitude: 35.1, longitude: 139.1, country: "JP", pointCount: 10 },
+  ]);
+  expect(mergeOverviewGeoPointDeltas(history, undefined)).toBe(history);
+  expect(mergeOverviewGeoPointDeltas(history, live, 2)).toEqual(result);
+});
+it("updates map countries with a disjoint delta but never adds it twice to complete live views", () => {
+  const history = [{ country: "JP", views: 10, visitors: 6, sessions: 7 }];
+  const delta = {
+    fromMs: 100,
+    rows: {
+      country: [
+        ["JP", 3],
+        ["US", 2],
+      ] as const,
+    },
+    visitorRows: {
+      country: [
+        ["JP", 2, 1],
+        ["US", 1, 0],
+      ] as const,
+    },
+  };
+  expect(mergeOverviewGeoCountryDeltas(history, undefined, delta)).toEqual([
+    { country: "JP", views: 13, visitors: 7, sessions: 7 },
+    { country: "US", views: 2, visitors: 1, sessions: Number.NaN },
+  ]);
+  expect(
+    mergeOverviewGeoCountryDeltas(
+      history,
+      [
+        ["JP", 14],
+        ["US", 2],
+      ],
+      delta,
+    ),
+  ).toEqual([
+    { country: "JP", views: 14, visitors: 7, sessions: 7 },
+    { country: "US", views: 2, visitors: Number.NaN, sessions: Number.NaN },
+  ]);
 });

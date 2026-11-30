@@ -11,7 +11,11 @@ import { registerPerceptionScenarios } from "./perception-search";
 import { registerPlatformIntegrationScenarios } from "./platform-integrations";
 import { registerSystemLifecycleScenarios } from "./system-lifecycle";
 import { registerTeamSiteManagementScenarios } from "./team-site-management";
-import { registerTrackingRealtimeScenarios } from "./tracking-realtime";
+import {
+  registerOverviewPreviewScenario,
+  registerRealtimeRevocationScenario,
+  registerTrackingRealtimeScenarios,
+} from "./tracking-realtime";
 import { registerUiGalleryScenarios } from "./ui-gallery";
 import { registerWidgetScenarios } from "./widgets";
 
@@ -33,4 +37,6 @@ test.describe.serial("InsightFlare E2E", () => {
   registerSystemLifecycleScenarios(context);
   registerLayerSystemScenarios(context);
   registerUiGalleryScenarios();
+  registerOverviewPreviewScenario(context);
+  registerRealtimeRevocationScenario(context);
 });

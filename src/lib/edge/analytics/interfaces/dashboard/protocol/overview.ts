@@ -15,6 +15,7 @@ import {
   type TrendQuery,
 } from "@/lib/edge/analytics/contract";
 import {
+  isRealtimeObservationEnabled,
   parseBooleanFlag,
   parseInterval,
   parseWindow,
@@ -26,6 +27,7 @@ import {
   type ResponseContext,
 } from "@/lib/edge/analytics/interfaces/dashboard/protocol/responses";
 import type { Env } from "@/lib/edge/types";
+import { REALTIME_BASELINE_TAIL_MAX_MS } from "@/lib/realtime/types";
 function aggregateMetrics(row: OverviewMetrics) {
   return {
     views: row.views,
@@ -71,12 +73,36 @@ export async function handleOverviewContract(
     ? queryWindowToTime(previousComparableWindow(window))
     : undefined;
   const includeDetail = parseBooleanFlag(url, "includeDetail");
+  const includeViewsBaseline =
+    isRealtimeObservationEnabled() &&
+    queryContext.policy.audience === "private-dashboard" &&
+    parseBooleanFlag(url, "includeViewsBaseline");
+  const rawTail = url.searchParams.get("viewsBaselineTailFromMs");
+  const requestedViewsBaselineTailFromMs =
+    rawTail && /^\d+$/.test(rawTail) ? Number(rawTail) : NaN;
+  // The product switch also gates server-side identity export and extra
+  // baseline work. Development builds retain the local preview protocol.
+  const viewsBaselineTailFromMs =
+    includeViewsBaseline &&
+    filters.root === null &&
+    Number.isSafeInteger(requestedViewsBaselineTailFromMs) &&
+    requestedViewsBaselineTailFromMs >= window.startMs &&
+    requestedViewsBaselineTailFromMs < window.endExclusiveMs &&
+    requestedViewsBaselineTailFromMs >=
+      window.nowMs - REALTIME_BASELINE_TAIL_MAX_MS &&
+    window.endExclusiveMs - requestedViewsBaselineTailFromMs <=
+      REALTIME_BASELINE_TAIL_MAX_MS &&
+    window.endExclusiveMs >= window.nowMs - 60_000 &&
+    window.endExclusiveMs <= window.nowMs + 60_000
+      ? requestedViewsBaselineTailFromMs
+      : undefined;
   const query = {
     context: queryContext,
     time: currentTime,
     filters,
     previousTime,
     detailInterval: includeDetail ? parseInterval(url) : undefined,
+    viewsBaselineTailFromMs,
   } satisfies OverviewQuery;
   const result = await createEdgeSiteAnalyticsRuntime({
     env,
@@ -102,18 +128,38 @@ export async function handleOverviewContract(
       ),
     };
   }
+  if (viewsBaselineTailFromMs !== undefined && result.data.viewsBaseline) {
+    payload.viewsBaseline = result.data.viewsBaseline;
+  }
   if (result.data.detail) {
     payload.detail = {
       interval: result.data.detail.interval,
       data: trendRows(result.data.detail.points),
     };
   }
-  return jsonResponseWith(
+  const response = jsonResponseWith(
     ctx!,
     payload,
     200,
     analyticsDiagnosticHeaders(result.meta.source, diagnostics),
   );
+  if (!includeViewsBaseline) return response;
+  const headers = new Headers(response.headers);
+  headers.set("cache-control", "private, no-store");
+  const vary = new Set(
+    (headers.get("vary") ?? "")
+      .split(",")
+      .map((value) => value.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  vary.add("authorization");
+  vary.add("cookie");
+  headers.set("vary", [...vary].join(", "));
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 export async function handleTrendContract(
   env: Env,
