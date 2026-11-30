@@ -21,7 +21,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
-  document.getElementById(filterId)?.ownerSVGElement?.remove();
+  document.getElementById(filterId)?.closest("svg")?.remove();
 });
 describe("adaptive site icon", () => {
   it("shares one rendering filter per document", () => {

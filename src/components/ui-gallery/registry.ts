@@ -29,6 +29,7 @@ import {
   eventMetricsContract,
   eventTrendCardContract,
 } from "@insightflare/product-ui/events";
+import { siteIconContract } from "@insightflare/product-ui/site-icon";
 import { flagIconContract } from "@insightflare/product-ui/flag-icon";
 import { funnelVisualizationContract } from "@insightflare/product-ui/funnel";
 import {
@@ -2307,6 +2308,9 @@ const galleryContracts = {
         onChange: () => {},
       }),
   ),
+  siteIcon: registerPropCards(siteIconContract, [
+    propCard("size", [propValue(16), propValue(20), propValue(28)]),
+  ]),
   flagIcon: registerPropCards(flagIconContract, [
     propCard("icon", [
       propValue("flagpack:us"),
@@ -2929,6 +2933,13 @@ export const uiGalleryRegistry: readonly UiGalleryEntry[] = [
     apiEntry: "@insightflare/product-ui/site-scope-selector",
     previewAlignment: "start",
     contract: galleryContracts.siteScopeSelector,
+  },
+  {
+    slug: "site-icon",
+    packageType: "product-ui",
+    apiEntry: "@insightflare/product-ui/site-icon",
+    maxValuesPerRow: 3,
+    contract: galleryContracts.siteIcon,
   },
   {
     slug: "flag-icon",

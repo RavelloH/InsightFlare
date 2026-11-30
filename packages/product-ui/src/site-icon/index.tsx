@@ -223,3 +223,5 @@ export function DomainOrUrlIcon({
     />
   );
 }
+
+export { siteIconContract } from "./site-icon.contract";

@@ -122,18 +122,8 @@ it("uses the same identity resolution in real-time logs, never event or session 
   expect(display("", "", "e4").avatarSeed).toBe("anonymous");
 });
 
-describe("referrer icon concurrent loading", () => {
-  it("shares pending loads, retries failures and releases unmounted subscribers", () => {
-    const images: MockImage[] = [];
-    class MockImage {
-      src = "";
-      onload: (() => void) | null = null;
-      onerror: (() => void) | null = null;
-      constructor() {
-        images.push(this);
-      }
-    }
-    vi.stubGlobal("Image", MockImage);
+describe("referrer icon native loading", () => {
+  it("keeps lazy image elements stable and retries on remount", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     const root = createRoot(host);
@@ -153,47 +143,28 @@ describe("referrer icon concurrent loading", () => {
           ),
         ),
       );
-    const renderedImages = () => Array.from(host.querySelectorAll("img"));
+    const images = () => Array.from(host.querySelectorAll("img"));
     try {
       render(["example.com", "https://example.com/page", ""]);
-      expect(images.map((image) => image.src)).toEqual([
+      expect(images().map((img) => img.getAttribute("src"))).toEqual([
+        "https://example.com/favicon.ico",
         "https://example.com/favicon.ico",
       ]);
-      expect(renderedImages()).toHaveLength(0);
+      expect(images().every((img) => img.loading === "lazy")).toBe(true);
       expect(host.textContent).toContain("/");
-      act(() => images[0]!.onload?.());
-      expect(renderedImages()).toHaveLength(2);
-      expect(images[0]!.onload).toBeNull();
-      expect(images[0]!.onerror).toBeNull();
-      render(["other.example", "other.example", ""]);
-      expect(images).toHaveLength(2);
-      expect(renderedImages()).toHaveLength(0);
-      act(() => images[1]!.onerror?.());
-      expect(renderedImages()).toHaveLength(0);
-      expect(images[1]!.onerror).toBeNull();
+      const first = images()[0]!;
+      act(() => first.dispatchEvent(new Event("load")));
+      expect(images()[0]).toBe(first);
+      expect(first.className).toContain("opacity-100");
+      act(() => first.dispatchEvent(new Event("error")));
+      expect(images()).toHaveLength(1);
       render([]);
-      render(["other.example", "other.example"]);
-      expect(images).toHaveLength(3);
-      render(["other.example"]);
-      expect(images[2]!.onload).not.toBeNull();
-      act(() => images[2]!.onload?.());
-      expect(renderedImages()).toHaveLength(1);
-      render(["abandoned.example"]);
-      const abandoned = images[3]!;
-      const lateLoad = abandoned.onload;
-      render([]);
-      expect(abandoned.onload).toBeNull();
-      expect(abandoned.onerror).toBeNull();
-      render(["abandoned.example"]);
-      expect(images).toHaveLength(5);
-      act(() => lateLoad?.());
-      expect(renderedImages()).toHaveLength(0);
-      act(() => images[4]!.onload?.());
-      expect(renderedImages()).toHaveLength(1);
+      render(["example.com"]);
+      expect(images()).toHaveLength(1);
+      expect(images()[0]!.className).toContain("opacity-0");
     } finally {
       act(() => root.unmount());
       host.remove();
-      vi.unstubAllGlobals();
     }
   });
 });
