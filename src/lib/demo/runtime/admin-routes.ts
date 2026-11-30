@@ -1,4 +1,7 @@
-import { normalizeTimeZone } from "@/lib/analytics/time-zone";
+import {
+  parseAccountPreferencesPatch,
+  readAccountPreferences,
+} from "@/lib/account-preferences";
 import {
   defaultAnalyticsEngineConfig,
   redactAnalyticsEngineConfig,
@@ -128,13 +131,27 @@ export function handleDemoAdminRoutes(
         email?: unknown;
         name?: unknown;
         timeZone?: unknown;
+        preferredLocale?: unknown;
+        preferences?: unknown;
         username?: unknown;
       };
-      const hasTimeZone = Object.prototype.hasOwnProperty.call(
-        body,
-        "timeZone",
-      );
       const user = getDemoUser();
+      const patch = parseAccountPreferencesPatch({
+        ...(typeof profileBody.timeZone === "string"
+          ? { timeZone: profileBody.timeZone }
+          : {}),
+        ...(typeof profileBody.preferredLocale === "string"
+          ? { preferredLocale: profileBody.preferredLocale }
+          : {}),
+        ...(profileBody.preferences &&
+        typeof profileBody.preferences === "object"
+          ? profileBody.preferences
+          : {}),
+      });
+      const preferences = readAccountPreferences({
+        ...user.preferences,
+        ...(patch.ok ? patch.patch : {}),
+      });
       return {
         ok: true,
         data: {
@@ -142,9 +159,9 @@ export function handleDemoAdminRoutes(
           username: String(profileBody.username ?? user.username),
           email: String(profileBody.email ?? user.email),
           name: String(profileBody.name ?? user.name),
-          timeZone: hasTimeZone
-            ? normalizeTimeZone(String(profileBody.timeZone ?? ""))
-            : user.timeZone,
+          timeZone: preferences.timeZone,
+          preferredLocale: preferences.preferredLocale,
+          preferences,
         },
       };
     }

@@ -1,5 +1,6 @@
 import { replaceUrlWithoutNavigation } from "@/lib/dashboard/client/history";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
+import { isInvocationRouteKey } from "@/lib/edge/analytics-engine/invocation-schema";
 
 export type PerformanceTab =
   "overview" | "hotspots" | "errors" | "samples" | "do";
@@ -38,9 +39,6 @@ const SOURCES = ["all", "worker", "do"] as const;
 const RESULTS = ["ok", "client_error", "failure", "canceled"] as const;
 const TRIGGERS = ["request", "alarm", "scheduled", "websocket"] as const;
 
-/** Mirrors the server-side route key allowlist so stale URLs never reach the API. */
-const ROUTE_KEY =
-  /^(?:api:\/[A-Za-z0-9_./:{}*-]+|api\.other|page\.other|server_function\.handler|do\.(?:ingest|snapshot|active|diagnostic|reconcile|flush|ws|other|alarm|websocket)|scheduled\.tasks)$/;
 export const VERSION_PATTERN =
   /^(?:unknown|\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?)(?:\+[a-f0-9]{7,12})?$/;
 const QUERY_ID = /^[a-z0-9_.-]{1,96}$/;
@@ -55,7 +53,7 @@ function pick<T extends string>(
 }
 
 export function isValidRouteKey(value: string): boolean {
-  return value.length <= 72 && ROUTE_KEY.test(value);
+  return isInvocationRouteKey(value);
 }
 
 export function isValidAppVersion(value: string): boolean {

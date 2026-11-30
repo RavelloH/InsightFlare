@@ -126,6 +126,7 @@ function SessionRowSkeletonContent({
     <>
       {columns.map((columnId) => (
         <TableCell
+          adjustCheckboxPadding={false}
           key={`${index}-${columnId}`}
           className={columnId === "visitor" ? "pl-4" : undefined}
         >
@@ -278,6 +279,7 @@ const SessionTimeCell = memo(function SessionTimeCell({
   );
   return (
     <ClickableTableCell
+      adjustCheckboxPadding={false}
       onClick={onClick}
       className={cn(
         "text-center font-mono",
@@ -317,310 +319,443 @@ const SessionTableRowContent = memo(function SessionTableRowContent({
   const userId = row.userId.trim();
   const userName = row.userName.trim();
   const displayName = visitorDisplayName(userName, userId, labels.anonymous);
-  const entryPath = formatPath(row.entryPath);
-  const exitPath = formatPath(row.exitPath);
-  const referrerHost = row.referrerHost.trim();
-  const referrerUrl = row.referrerUrl.trim();
-  const referrerDetails = {
-    key: `session-referrer:${sessionId}:${referrerHost}:${referrerUrl}`,
-    items:
-      referrerHost || referrerUrl
-        ? [
-            ...(referrerHost
-              ? [
-                  {
-                    label: messages.common.referrerHost,
-                    value: referrerHost,
-                    copyValue: referrerHost,
-                  },
-                ]
-              : []),
-            ...(referrerUrl
-              ? [
-                  {
-                    label: messages.sessionDetail.referrerUrl,
-                    value: referrerUrl,
-                    copyValue: referrerUrl,
-                  },
-                ]
-              : []),
-          ]
-        : [
-            {
-              label: messages.common.referrer,
-              value: messages.overview.direct,
-            },
-          ],
-  };
 
-  const cells: Record<SessionTableColumnId, ReactNode> = {
-    visitor: (
-      <ClickableTableCell
-        onClick={
-          visitorId && onOpenVisitor
-            ? () => onOpenVisitor(visitorId)
-            : openSession
-        }
-        className="w-32"
-        buttonClassName="pl-4"
-        focusable
-        ariaLabel={`${labels.sessionId}: ${row.sessionId}`}
-      >
-        <div className="flex w-28 min-w-0 items-center gap-2">
-          <VisitorAvatar
-            seed={resolveVisitorAvatarSeed(row.userId, row.visitorId)}
-            className="size-6"
-          />
-          <AnalyticsDetailsTooltipTarget
-            className="min-w-0 flex-1 truncate"
-            locale={locale}
-            request={{
-              key: `session-visitor:${sessionId}:${visitorId}`,
-              items: [
-                ...(userName
-                  ? [
+  const cells: ReactNode[] = [];
+  for (const columnId of columns) {
+    switch (columnId) {
+      case "visitor":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <ClickableTableCell
+                adjustCheckboxPadding={false}
+                onClick={
+                  visitorId && onOpenVisitor
+                    ? () => onOpenVisitor(visitorId)
+                    : openSession
+                }
+                className="w-32"
+                buttonClassName="pl-4"
+                focusable
+                ariaLabel={`${labels.sessionId}: ${row.sessionId}`}
+              >
+                <div className="flex w-28 min-w-0 items-center gap-2">
+                  <VisitorAvatar
+                    seed={resolveVisitorAvatarSeed(row.userId, row.visitorId)}
+                    className="size-6"
+                  />
+                  <AnalyticsDetailsTooltipTarget
+                    className="min-w-0 flex-1 truncate"
+                    locale={locale}
+                    request={{
+                      key: `session-visitor:${sessionId}:${visitorId}`,
+                      items: [
+                        ...(userName
+                          ? [
+                              {
+                                label: messages.sessionDetail.userName,
+                                value: userName,
+                                copyValue: userName,
+                              },
+                            ]
+                          : []),
+                        ...(userId
+                          ? [
+                              {
+                                label: messages.sessionDetail.userId,
+                                value: userId,
+                                copyValue: userId,
+                              },
+                            ]
+                          : []),
+                        {
+                          label: messages.sessionDetail.visitorId,
+                          value: visitorId || messages.common.unknown,
+                          copyValue: visitorId || undefined,
+                          action:
+                            visitorId && onOpenVisitor
+                              ? {
+                                  label: messages.common.search,
+                                  onClick: () => onOpenVisitor(visitorId),
+                                }
+                              : undefined,
+                        },
+                      ],
+                    }}
+                  >
+                    <span className="truncate">{displayName}</span>
+                  </AnalyticsDetailsTooltipTarget>
+                </div>
+              </ClickableTableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      case "sessionId":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <ClickableTableCell
+                adjustCheckboxPadding={false}
+                onClick={openSession}
+                className="max-w-32"
+              >
+                <div className="flex min-w-0 items-center gap-1">
+                  <AnalyticsDetailsTooltipTarget
+                    className="min-w-0 flex-1 truncate"
+                    locale={locale}
+                    request={{
+                      key: `session-id:${sessionId}`,
+                      items: [
+                        {
+                          label: labels.sessionId,
+                          value: sessionId || messages.common.unknown,
+                          copyValue: sessionId || undefined,
+                          action: sessionId
+                            ? {
+                                label: messages.common.search,
+                                onClick: openSession,
+                              }
+                            : undefined,
+                        },
+                      ],
+                    }}
+                  >
+                    <span className="block truncate font-mono font-medium">
+                      {row.sessionId}
+                    </span>
+                  </AnalyticsDetailsTooltipTarget>
+                </div>
+              </ClickableTableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      case "started":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <SessionTimeCell
+                locale={locale}
+                timestamp={row.startedAt}
+                row={row}
+                onClick={openSession}
+              />
+            }
+          </Fragment>,
+        );
+        break;
+      case "duration":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <ClickableTableCell
+                adjustCheckboxPadding={false}
+                onClick={openSession}
+                className="text-right font-mono tabular-nums"
+              >
+                <SessionDurationValue
+                  locale={locale}
+                  durationMs={row.durationMs}
+                />
+              </ClickableTableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      case "pageViews":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <ClickableTableCell
+                adjustCheckboxPadding={false}
+                onClick={openSession}
+                className="text-right"
+              >
+                <PageViewsValue locale={locale} views={row.views} />
+              </ClickableTableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      case "customEvents":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <ClickableTableCell
+                adjustCheckboxPadding={false}
+                onClick={openSession}
+                className="text-right"
+              >
+                <CustomEventsValue locale={locale} events={row.events} />
+              </ClickableTableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      case "referrer": {
+        const referrerHost = row.referrerHost.trim();
+        const referrerUrl = row.referrerUrl.trim();
+        const referrerDetails = {
+          key: `session-referrer:${sessionId}:${referrerHost}:${referrerUrl}`,
+          items:
+            referrerHost || referrerUrl
+              ? [
+                  ...(referrerHost
+                    ? [
+                        {
+                          label: messages.common.referrerHost,
+                          value: referrerHost,
+                          copyValue: referrerHost,
+                        },
+                      ]
+                    : []),
+                  ...(referrerUrl
+                    ? [
+                        {
+                          label: messages.sessionDetail.referrerUrl,
+                          value: referrerUrl,
+                          copyValue: referrerUrl,
+                        },
+                      ]
+                    : []),
+                ]
+              : [
+                  {
+                    label: messages.common.referrer,
+                    value: messages.overview.direct,
+                  },
+                ],
+        };
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <ClickableTableCell
+                adjustCheckboxPadding={false}
+                onClick={openSession}
+                className="max-w-48"
+              >
+                <AnalyticsDetailsTooltipTarget
+                  className="block"
+                  locale={locale}
+                  request={referrerDetails}
+                >
+                  <ReferrerMeta
+                    referrerHost={row.referrerHost}
+                    referrerUrl={row.referrerUrl}
+                    directLabel={messages.overview.direct}
+                  />
+                </AnalyticsDetailsTooltipTarget>
+              </ClickableTableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      }
+      case "location":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <ClickableTableCell
+                adjustCheckboxPadding={false}
+                onClick={openSession}
+                className="max-w-52"
+              >
+                <AnalyticsDetailsTooltipTarget
+                  className="block"
+                  locale={locale}
+                  request={{
+                    key: `session-location:${sessionId}:${row.country}:${row.region}:${row.regionCode}:${row.city}`,
+                    items: [
                       {
-                        label: messages.sessionDetail.userName,
-                        value: userName,
-                        copyValue: userName,
+                        label: messages.common.location,
+                        value: (
+                          <CountryRegionMeta
+                            locale={locale}
+                            messages={messages}
+                            country={row.country}
+                            region={row.region}
+                            regionCode={row.regionCode}
+                            city={row.city}
+                            className="max-w-none text-background [&_.text-foreground]:text-background"
+                          />
+                        ),
                       },
-                    ]
-                  : []),
-                ...(userId
-                  ? [
-                      {
-                        label: messages.sessionDetail.userId,
-                        value: userId,
-                        copyValue: userId,
-                      },
-                    ]
-                  : []),
-                {
-                  label: messages.sessionDetail.visitorId,
-                  value: visitorId || messages.common.unknown,
-                  copyValue: visitorId || undefined,
-                  action:
-                    visitorId && onOpenVisitor
-                      ? {
-                          label: messages.common.search,
-                          onClick: () => onOpenVisitor(visitorId),
-                        }
-                      : undefined,
-                },
-              ],
-            }}
-          >
-            <span className="truncate">{displayName}</span>
-          </AnalyticsDetailsTooltipTarget>
-        </div>
-      </ClickableTableCell>
-    ),
-    sessionId: (
-      <ClickableTableCell onClick={openSession} className="max-w-32">
-        <div className="flex min-w-0 items-center gap-1">
-          <AnalyticsDetailsTooltipTarget
-            className="min-w-0 flex-1 truncate"
-            locale={locale}
-            request={{
-              key: `session-id:${sessionId}`,
-              items: [
-                {
-                  label: labels.sessionId,
-                  value: sessionId || messages.common.unknown,
-                  copyValue: sessionId || undefined,
-                  action: sessionId
-                    ? {
-                        label: messages.common.search,
-                        onClick: openSession,
-                      }
-                    : undefined,
-                },
-              ],
-            }}
-          >
-            <span className="block truncate font-mono font-medium">
-              {row.sessionId}
-            </span>
-          </AnalyticsDetailsTooltipTarget>
-        </div>
-      </ClickableTableCell>
-    ),
-    started: (
-      <SessionTimeCell
-        locale={locale}
-        timestamp={row.startedAt}
-        row={row}
-        onClick={openSession}
-      />
-    ),
-    duration: (
-      <ClickableTableCell
-        onClick={openSession}
-        className="text-right font-mono tabular-nums"
-      >
-        <SessionDurationValue locale={locale} durationMs={row.durationMs} />
-      </ClickableTableCell>
-    ),
-    pageViews: (
-      <ClickableTableCell onClick={openSession} className="text-right">
-        <PageViewsValue locale={locale} views={row.views} />
-      </ClickableTableCell>
-    ),
-    customEvents: (
-      <ClickableTableCell onClick={openSession} className="text-right">
-        <CustomEventsValue locale={locale} events={row.events} />
-      </ClickableTableCell>
-    ),
-    referrer: (
-      <ClickableTableCell onClick={openSession} className="max-w-48">
-        <AnalyticsDetailsTooltipTarget
-          className="block"
-          locale={locale}
-          request={referrerDetails}
-        >
-          <ReferrerMeta
-            referrerHost={row.referrerHost}
-            referrerUrl={row.referrerUrl}
-            directLabel={messages.overview.direct}
-          />
-        </AnalyticsDetailsTooltipTarget>
-      </ClickableTableCell>
-    ),
-    location: (
-      <ClickableTableCell onClick={openSession} className="max-w-52">
-        <AnalyticsDetailsTooltipTarget
-          className="block"
-          locale={locale}
-          request={{
-            key: `session-location:${sessionId}:${row.country}:${row.region}:${row.regionCode}:${row.city}`,
-            items: [
-              {
-                label: messages.common.location,
-                value: (
+                    ],
+                  }}
+                >
                   <CountryRegionMeta
                     locale={locale}
                     messages={messages}
                     country={row.country}
                     region={row.region}
                     regionCode={row.regionCode}
-                    city={row.city}
-                    className="max-w-none text-background [&_.text-foreground]:text-background"
                   />
-                ),
-              },
-            ],
-          }}
-        >
-          <CountryRegionMeta
-            locale={locale}
-            messages={messages}
-            country={row.country}
-            region={row.region}
-            regionCode={row.regionCode}
-          />
-        </AnalyticsDetailsTooltipTarget>
-      </ClickableTableCell>
-    ),
-    os: (
-      <ClickableTableCell onClick={openSession} className="max-w-40">
-        <OsMeta
-          os={row.os}
-          version={row.osVersion}
-          unknownLabel={messages.common.unknown}
-        />
-      </ClickableTableCell>
-    ),
-    browser: (
-      <ClickableTableCell onClick={openSession} className="max-w-40">
-        <BrowserMeta
-          browser={row.browser}
-          version={row.browserVersion}
-          unknownLabel={messages.common.unknown}
-        />
-      </ClickableTableCell>
-    ),
-    device: (
-      <ClickableTableCell onClick={openSession} className="max-w-36">
-        <DeviceMeta
-          deviceType={row.deviceType}
-          deviceLabels={messages.common.deviceLabels}
-          unknownLabel={messages.common.unknown}
-        />
-      </ClickableTableCell>
-    ),
-    entryPage: (
-      <ClickableTableCell
-        onClick={openSession}
-        className="max-w-56 font-mono"
-        buttonClassName="truncate"
-      >
-        <AnalyticsDetailsTooltipTarget
-          className="block truncate"
-          locale={locale}
-          request={{
-            key: `session-entry-page:${sessionId}:${row.entryPath}`,
-            items: [
-              {
-                label: labels.entryPage,
-                value: entryPath,
-                copyValue: entryPath,
-              },
-            ],
-          }}
-        >
-          {entryPath}
-        </AnalyticsDetailsTooltipTarget>
-      </ClickableTableCell>
-    ),
-    exitPage: (
-      <ClickableTableCell
-        onClick={openSession}
-        className="max-w-56 font-mono"
-        buttonClassName="truncate pr-4"
-      >
-        <AnalyticsDetailsTooltipTarget
-          className="block truncate"
-          locale={locale}
-          request={{
-            key: `session-exit-page:${sessionId}:${row.exitPath}`,
-            items: [
-              {
-                label: labels.exitPage,
-                value: exitPath,
-                copyValue: exitPath,
-              },
-            ],
-          }}
-        >
-          {exitPath}
-        </AnalyticsDetailsTooltipTarget>
-      </ClickableTableCell>
-    ),
-    screenSize: (
-      <ClickableTableCell
-        onClick={openSession}
-        className="text-center font-mono"
-      >
-        {formatScreen(row.screenWidth, row.screenHeight)}
-      </ClickableTableCell>
-    ),
-    exitTime: (
-      <SessionTimeCell
-        locale={locale}
-        timestamp={row.endedAt}
-        row={row}
-        onClick={openSession}
-      />
-    ),
-  };
-
-  return (
-    <>
-      {columns.map((columnId) => (
-        <Fragment key={columnId}>{cells[columnId]}</Fragment>
-      ))}
-    </>
-  );
+                </AnalyticsDetailsTooltipTarget>
+              </ClickableTableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      case "os":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <ClickableTableCell
+                adjustCheckboxPadding={false}
+                onClick={openSession}
+                className="max-w-40"
+              >
+                <OsMeta
+                  os={row.os}
+                  version={row.osVersion}
+                  unknownLabel={messages.common.unknown}
+                />
+              </ClickableTableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      case "browser":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <ClickableTableCell
+                adjustCheckboxPadding={false}
+                onClick={openSession}
+                className="max-w-40"
+              >
+                <BrowserMeta
+                  browser={row.browser}
+                  version={row.browserVersion}
+                  unknownLabel={messages.common.unknown}
+                />
+              </ClickableTableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      case "device":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <ClickableTableCell
+                adjustCheckboxPadding={false}
+                onClick={openSession}
+                className="max-w-36"
+              >
+                <DeviceMeta
+                  deviceType={row.deviceType}
+                  deviceLabels={messages.common.deviceLabels}
+                  unknownLabel={messages.common.unknown}
+                />
+              </ClickableTableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      case "entryPage": {
+        const entryPath = formatPath(row.entryPath);
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <ClickableTableCell
+                adjustCheckboxPadding={false}
+                onClick={openSession}
+                className="max-w-56 font-mono"
+                buttonClassName="truncate"
+              >
+                <AnalyticsDetailsTooltipTarget
+                  className="block truncate"
+                  locale={locale}
+                  request={{
+                    key: `session-entry-page:${sessionId}:${row.entryPath}`,
+                    items: [
+                      {
+                        label: labels.entryPage,
+                        value: entryPath,
+                        copyValue: entryPath,
+                      },
+                    ],
+                  }}
+                >
+                  {entryPath}
+                </AnalyticsDetailsTooltipTarget>
+              </ClickableTableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      }
+      case "exitPage": {
+        const exitPath = formatPath(row.exitPath);
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <ClickableTableCell
+                adjustCheckboxPadding={false}
+                onClick={openSession}
+                className="max-w-56 font-mono"
+                buttonClassName="truncate pr-4"
+              >
+                <AnalyticsDetailsTooltipTarget
+                  className="block truncate"
+                  locale={locale}
+                  request={{
+                    key: `session-exit-page:${sessionId}:${row.exitPath}`,
+                    items: [
+                      {
+                        label: labels.exitPage,
+                        value: exitPath,
+                        copyValue: exitPath,
+                      },
+                    ],
+                  }}
+                >
+                  {exitPath}
+                </AnalyticsDetailsTooltipTarget>
+              </ClickableTableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      }
+      case "screenSize":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <ClickableTableCell
+                adjustCheckboxPadding={false}
+                onClick={openSession}
+                className="text-center font-mono"
+              >
+                {formatScreen(row.screenWidth, row.screenHeight)}
+              </ClickableTableCell>
+            }
+          </Fragment>,
+        );
+        break;
+      case "exitTime":
+        cells.push(
+          <Fragment key={columnId}>
+            {
+              <SessionTimeCell
+                locale={locale}
+                timestamp={row.endedAt}
+                row={row}
+                onClick={openSession}
+              />
+            }
+          </Fragment>,
+        );
+        break;
+      default: {
+        const unexpectedColumn: never = columnId;
+        cells.push(<Fragment key={unexpectedColumn} />);
+      }
+    }
+  }
+  return <>{cells}</>;
 });
 export const SessionsTableCard = memo(function SessionsTableCard({
   locale,

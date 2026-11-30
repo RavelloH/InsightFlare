@@ -2,7 +2,9 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AnalyticsDataTable } from "@insightflare/product-ui/tables";
+import { ClickableTableCell } from "@insightflare/ui/clickable-table-cell";
 import { Skeleton } from "@insightflare/ui/skeleton";
+import { TableCell } from "@insightflare/ui/table";
 import { describe, expect, it, vi } from "vitest";
 
 function renderTable(loading: boolean, hasMore: boolean) {
@@ -125,4 +127,33 @@ describe("analytics table loading motion budget", () => {
       /<tr[^>]*data-analytics-row-enter[^>]*style="[^"]*opacity/,
     );
   });
+});
+
+it("preserves automatic checkbox padding by default and allows known plain cells to opt out", () => {
+  const selector = "[&:has([role=checkbox])]:pr-0";
+  const host = document.createElement("table");
+  host.innerHTML = renderToStaticMarkup(
+    <tbody>
+      <tr>
+        <TableCell>
+          <span role="checkbox" aria-checked="false" />
+        </TableCell>
+        <TableCell adjustCheckboxPadding={false}>Plain</TableCell>
+        <ClickableTableCell onClick={() => {}}>Default</ClickableTableCell>
+        <ClickableTableCell adjustCheckboxPadding={false} onClick={() => {}}>
+          Plain clickable
+        </ClickableTableCell>
+      </tr>
+    </tbody>,
+  );
+  const cells = Array.from(host.querySelectorAll("td"));
+  expect(cells.map((cell) => cell.classList.contains(selector))).toEqual([
+    true,
+    false,
+    true,
+    false,
+  ]);
+  expect(
+    cells.every((cell) => !cell.hasAttribute("adjustCheckboxPadding")),
+  ).toBe(true);
 });

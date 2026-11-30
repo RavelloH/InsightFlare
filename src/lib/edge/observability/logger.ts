@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
+import { isInvocationRouteKey } from "@/lib/edge/analytics-engine/invocation-schema";
+
 import {
   appendErrorDiagnostic,
   captureErrorDiagnostic,
@@ -838,14 +840,8 @@ export function createInvocationLogger(
     },
     setRouteKey(nextRouteKey) {
       if (emitted) return;
-      // Keys are supplied only by Hono's matched route template or fixed
-      // entrypoint mappings. Reject dynamic paths, query strings, and IDs.
-      if (
-        /^(?:api:\/[A-Za-z0-9_./:{}*-]{1,80}|api\.other|page\.(?:other|dashboard\.(?:workspace|team|other|analytics\.(?:overview|pages|referrers|campaigns|browsers|devices|geo|performance|events|visitors|sessions)))|server_function\.(?:handler|dashboard\.bootstrap)|do\.(?:ingest|snapshot|active|diagnostic|reconcile|flush|ws|other|alarm|websocket)|scheduled\.tasks)$/.test(
-          nextRouteKey,
-        )
-      )
-        routeKey = nextRouteKey;
+      // Callers supply only matched templates or fixed entrypoint keys.
+      if (isInvocationRouteKey(nextRouteKey)) routeKey = nextRouteKey;
     },
     setPerformance(nextPerformance) {
       if (emitted) return;

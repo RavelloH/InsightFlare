@@ -56,7 +56,7 @@ import { DashboardQueryProvider } from "@/components/dashboard/shell/dashboard-q
 import { SidebarFooterMenus } from "@/components/dashboard/shell/sidebar-footer-menus";
 import { SidebarMenuStage } from "@/components/dashboard/shell/sidebar-menu-stage";
 import { SidebarSiteDetails } from "@/components/dashboard/shell/sidebar-site-details";
-import { useAccountTimeZonePreference } from "@/components/time-zone-provider";
+import { useAccountPreferencesFromUser } from "@/components/time-zone-provider";
 import { APP_WEBSITE_URL } from "@/lib/constants";
 import { canManageTeam } from "@/lib/dashboard/permissions";
 import {
@@ -157,7 +157,7 @@ export function DashboardShell({
   navigationPending,
   children,
 }: DashboardShellProps) {
-  useAccountTimeZonePreference(user.timeZone);
+  useAccountPreferencesFromUser(user);
   const livePathname = usePathname() || pathname;
   const routeSearchParams = useSearchParams();
   const initialFilters = parseFilterDocumentFromSearchParams(routeSearchParams);

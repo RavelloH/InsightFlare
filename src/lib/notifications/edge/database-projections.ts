@@ -1,4 +1,11 @@
-import { project, scan, schema } from "@/lib/db";
+import {
+  coalesce,
+  jsonExtractText,
+  param,
+  project,
+  scan,
+  schema,
+} from "@/lib/db";
 
 export function notificationRuleRows() {
   const rules = scan(schema.notification_rules);
@@ -64,7 +71,16 @@ export function notificationRecipientRows() {
     id: users.columns.id,
     email: users.columns.email,
     preferencesJson: users.columns.notification_preferences_json,
-    preferredLocale: users.columns.preferred_locale,
-    timeZone: users.columns.timezone,
+    preferredLocale: coalesce(
+      jsonExtractText(
+        users.columns.preferences_json,
+        param("$.preferredLocale"),
+      ),
+      param(""),
+    ),
+    timeZone: coalesce(
+      jsonExtractText(users.columns.preferences_json, param("$.timeZone")),
+      param(""),
+    ),
   });
 }

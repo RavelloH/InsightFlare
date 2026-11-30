@@ -1,5 +1,9 @@
 import { normalizeTimeZone } from "@/lib/analytics/time-zone";
 import {
+  INVOCATION_ROUTE_KEY_MAX_LENGTH,
+  INVOCATION_ROUTE_KEY_PATTERN,
+} from "@/lib/edge/analytics-engine/invocation-schema";
+import {
   QUERY_REGISTRY,
   UNKNOWN_QUERY_ID,
 } from "@/lib/edge/analytics-engine/query-registry";
@@ -36,8 +40,6 @@ const ALLOWED_PARAMS = new Set([
 export type InvocationView = (typeof VIEWS)[number];
 export type HotspotKind = (typeof HOTSPOT_KINDS)[number];
 
-const ROUTE_KEY =
-  /^(?:api:\/[A-Za-z0-9_./:{}*-]+|api\.other|page\.other|server_function\.handler|do\.(?:ingest|snapshot|active|diagnostic|reconcile|flush|ws|other|alarm|websocket)|scheduled\.tasks)$/;
 const APP_VERSION =
   /^(?:unknown|\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?)(?:\+[a-f0-9]{7,12})?$/;
 
@@ -69,7 +71,11 @@ export function parseInvocationQuery(params: URLSearchParams, now: number) {
       choice("interval", INTERVALS) ?? (to - from <= 2 * DAY ? "hour" : "day");
     const zone = read("timeZone", /^[A-Za-z0-9_+/-]+$/);
     const timeZone = zone === null ? "UTC" : normalizeTimeZone(zone);
-    const routeKey = read("routeKey", ROUTE_KEY, 72);
+    const routeKey = read(
+      "routeKey",
+      INVOCATION_ROUTE_KEY_PATTERN,
+      INVOCATION_ROUTE_KEY_MAX_LENGTH,
+    );
     const appVersion = read("appVersion", APP_VERSION, 61);
     const source = choice("source", SOURCES) ?? "all";
     const trigger = choice("trigger", TRIGGERS);
