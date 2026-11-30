@@ -19,6 +19,8 @@ import {
   useQuery,
 } from "@tanstack/react-query";
 
+import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
+import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import {
   dashboardComparisonLabel,
   useDashboardComparisonQuery,
@@ -192,6 +194,15 @@ export function PerformanceClientPage({
   const dataWindow = useMemo(
     () => data?.dataWindow ?? { from, to, interval, timeZone },
     [data?.dataWindow, from, to, interval, timeZone],
+  );
+  const { annotations, annotationStatus } = useSiteChartAnnotations(
+    siteId,
+    timeWindow,
+    {
+      enabled: queryReady,
+      transport,
+      displayRange: dataWindow,
+    },
   );
   const comparisonDataWindow = data?.comparisonDataWindow ?? null;
   const comparisonLabel = comparisonQuery
@@ -458,6 +469,10 @@ export function PerformanceClientPage({
                   </div>
                 </CardHeader>
                 <CardContent>
+                  <AnnotationCoverageNotice
+                    locale={locale}
+                    status={annotationStatus}
+                  />
                   <AutoResizer className="w-full" duration={0.24}>
                     <AutoTransition
                       initial={false}
@@ -477,6 +492,8 @@ export function PerformanceClientPage({
                             locale={locale}
                             activePanel={activePanel}
                             dataWindow={dataWindow}
+                            annotations={annotations}
+                            annotationRange={dataWindow}
                             points={chartPoints}
                             comparisonPoints={comparisonChartPoints}
                             comparisonLabel={comparisonLabel ?? undefined}

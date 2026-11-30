@@ -388,4 +388,35 @@ v1Routes.all("/sites/:siteId/goals/:goalId", (c) =>
     }),
   ),
 );
+v1Routes.all("/sites/:siteId/annotations", (c) =>
+  withSiteId(c, (siteId) =>
+    handlePlannedResourceRoute({
+      request: c.req.raw,
+      env: c.env,
+      principal: principal(c),
+      siteId,
+      routeId:
+        c.req.method === "POST" ? "annotations.create" : "annotations.list",
+      allow: "GET, POST",
+    }),
+  ),
+);
+v1Routes.all("/sites/:siteId/annotations/:annotationId", (c) =>
+  withSiteId(c, (siteId) =>
+    handlePlannedResourceRoute({
+      request: c.req.raw,
+      env: c.env,
+      principal: principal(c),
+      siteId,
+      annotationId: c.req.param("annotationId"),
+      routeId:
+        c.req.method === "PATCH"
+          ? "annotations.update"
+          : c.req.method === "DELETE"
+            ? "annotations.delete"
+            : "annotations.get",
+      allow: "GET, PATCH, DELETE",
+    }),
+  ),
+);
 v1Routes.all("/*", resourceNotFound);

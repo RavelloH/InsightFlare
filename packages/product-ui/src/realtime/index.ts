@@ -1,12 +1,14 @@
 export {
   BROWSER_APPLE_ICON_KEYS,
   BROWSER_ICON_DIR,
+  BROWSER_MONOCHROME_ICON_KEYS,
   DomainOrUrlIcon,
   LogoIcon,
   LogStreamScrollbar,
   MetaItem,
   OS_APPLE_ICON_KEYS,
   OS_ICON_DIR,
+  OS_MONOCHROME_ICON_KEYS,
   UNKNOWN_ICON_KEY,
   VISITOR_AVATAR_COLORS,
 } from "./log-stream-primitives";

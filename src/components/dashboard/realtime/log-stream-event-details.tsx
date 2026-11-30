@@ -1,13 +1,15 @@
 import { type ReactNode, useMemo } from "react";
 import { FlagIcon } from "@insightflare/product-ui/flag-icon";
 import {
-  BROWSER_APPLE_ICON_KEYS,
-  BROWSER_ICON_DIR,
+  resolveBrowserIconUrl,
+  resolveOsIconUrl,
+} from "@insightflare/product-ui/icons";
+import {
+  BROWSER_MONOCHROME_ICON_KEYS,
   DomainOrUrlIcon,
   formatRelativeTime,
   LogoIcon,
-  OS_APPLE_ICON_KEYS,
-  OS_ICON_DIR,
+  OS_MONOCHROME_ICON_KEYS,
   UNKNOWN_ICON_KEY,
   useRealtimeClock,
 } from "@insightflare/product-ui/realtime";
@@ -634,9 +636,9 @@ export function RealtimeLogEventDetailsDrawer({
         <RealtimeEventDetailValue
           icon={
             <LogoIcon
-              src={`${BROWSER_ICON_DIR}/${browserIconKey}.svg`}
-              fallbackSrc={`${BROWSER_ICON_DIR}/${UNKNOWN_ICON_KEY}.svg`}
-              invertInDark={BROWSER_APPLE_ICON_KEYS.has(browserIconKey)}
+              src={resolveBrowserIconUrl(browserIconKey)}
+              fallbackSrc={resolveBrowserIconUrl(UNKNOWN_ICON_KEY)}
+              invertInDark={BROWSER_MONOCHROME_ICON_KEYS.has(browserIconKey)}
             />
           }
           value={browserLabel}
@@ -662,9 +664,9 @@ export function RealtimeLogEventDetailsDrawer({
         <RealtimeEventDetailValue
           icon={
             <LogoIcon
-              src={`${OS_ICON_DIR}/${osIconKey}.svg`}
-              fallbackSrc={`${OS_ICON_DIR}/${UNKNOWN_ICON_KEY}.svg`}
-              invertInDark={OS_APPLE_ICON_KEYS.has(osIconKey)}
+              src={resolveOsIconUrl(osIconKey)}
+              fallbackSrc={resolveOsIconUrl(UNKNOWN_ICON_KEY)}
+              invertInDark={OS_MONOCHROME_ICON_KEYS.has(osIconKey)}
             />
           }
           value={osLabel}

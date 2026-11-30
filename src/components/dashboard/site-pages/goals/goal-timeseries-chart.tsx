@@ -14,6 +14,7 @@ import type { GoalTimeseriesPoint } from "@/lib/dashboard-api/client/edge";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { buildGoalTimeseriesLabels } from "@/lib/product-ui-labels/goals";
+import type { Annotation } from "@/lib/site-annotations/client/api";
 type GoalChartMetric = GoalTimeseriesMetric;
 type GoalChartPoint = GoalTimeseriesChartPoint;
 interface GoalComparisonChartPoint extends GoalChartPoint {
@@ -156,6 +157,7 @@ export function GoalTimeseriesChart({
   comparisonFrom,
   comparisonTo,
   comparisonLabel,
+  annotations,
 }: {
   readonly points: readonly GoalTimeseriesPoint[];
   readonly locale: Locale;
@@ -169,6 +171,7 @@ export function GoalTimeseriesChart({
   readonly comparisonFrom?: number;
   readonly comparisonTo?: number;
   readonly comparisonLabel?: string;
+  readonly annotations?: readonly Annotation[];
 }) {
   const hasComparison =
     comparisonPoints !== undefined &&
@@ -215,6 +218,8 @@ export function GoalTimeseriesChart({
       loading={loading}
       hasComparison={hasComparison}
       comparisonLabel={comparisonLabel}
+      annotations={annotations}
+      annotationRange={{ from, to }}
     />
   );
 }

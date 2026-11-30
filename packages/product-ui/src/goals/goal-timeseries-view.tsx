@@ -12,11 +12,17 @@ import {
   Area,
   AreaChart,
   CartesianGrid,
+  Customized,
   type TooltipProps,
   XAxis,
   YAxis,
 } from "recharts";
 
+import { ChartAnnotationLayer } from "../annotations/chart-annotation-layer";
+import {
+  type ChartAnnotationOptions,
+  useCategoricalAnnotationProps,
+} from "../annotations/use-annotation-layer";
 import { numberFormat, percentFormat } from "../charts/chart-format";
 import {
   createChartAxisDateFormatter,
@@ -49,7 +55,7 @@ export interface GoalTimeseriesLabels {
 }
 
 /** Props-only goal conversion-rate timeseries; points are already bucketed. */
-export interface GoalTimeseriesViewProps {
+export interface GoalTimeseriesViewProps extends ChartAnnotationOptions {
   readonly data: ReadonlyArray<GoalTimeseriesChartPoint>;
   readonly labels: GoalTimeseriesLabels;
   readonly locale: ChartLocale;
@@ -147,7 +153,16 @@ export function GoalTimeseriesView({
   loading = false,
   hasComparison = false,
   comparisonLabel,
+  annotations,
+  annotationRange,
 }: GoalTimeseriesViewProps) {
+  const annotationLayer = useCategoricalAnnotationProps(
+    data,
+    { annotations, annotationRange },
+    locale,
+    timeZone,
+    interval,
+  );
   const gradientId = useId().replace(/:/g, "");
   const axisFormatter = useMemo(
     () => createChartAxisDateFormatter(locale, interval, timeZone, "regular"),
@@ -328,6 +343,11 @@ export function GoalTimeseriesView({
                 <ChartLegendContent className="pt-2 flex-wrap justify-center gap-x-4 gap-y-2 [&>div>div]:h-2.5 [&>div>div]:w-2.5 [&>div>div]:shrink-0 [&>div>div]:rounded-none" />
               }
             />
+            {annotationLayer ? (
+              <Customized
+                component={<ChartAnnotationLayer {...annotationLayer} />}
+              />
+            ) : null}
           </AreaChart>
         </ChartContainer>
         <div

@@ -7,7 +7,7 @@ import {
   DomainOrUrlIcon,
   resolveBrowserLogoIconName,
   resolveOsLogoIconName,
-  resolveUmamiIconSource,
+  resolveTechnologyIconSource,
 } from "@/components/dashboard/site-pages/overview/overview-labels";
 import { sanitizeHostname } from "@/components/dashboard/site-pages/overview/overview-url";
 import {
@@ -34,18 +34,19 @@ export interface CategoryPresentation {
 
 const DIRECT_VALUES = new Set(["", "__direct__"]);
 
-function UmamiIcon({ name }: { name: string | null }) {
-  const source = name ? resolveUmamiIconSource(name) : null;
+function TechnologyIcon({ name }: { name: string | null }) {
+  const source = name ? resolveTechnologyIconSource(name) : null;
   if (!source) return null;
   return (
     <img
+      key={source.src}
       src={source.src}
       alt=""
       width={16}
       height={16}
       className={cn(
-        "block size-4 shrink-0",
-        source.isAppleGlyph && "dark:invert",
+        "block size-4 shrink-0 object-contain",
+        source.invertInDark && "dark:invert",
       )}
       loading="lazy"
       decoding="async"
@@ -125,7 +126,7 @@ export function useCategoryPresentation(
           return {
             label: value || unknown,
             icon: value ? (
-              <UmamiIcon name={resolveBrowserLogoIconName(value)} />
+              <TechnologyIcon name={resolveBrowserLogoIconName(value)} />
             ) : null,
             mono: false,
           };
@@ -133,7 +134,7 @@ export function useCategoryPresentation(
           return {
             label: value || unknown,
             icon: value ? (
-              <UmamiIcon name={resolveOsLogoIconName(value)} />
+              <TechnologyIcon name={resolveOsLogoIconName(value)} />
             ) : null,
             mono: false,
           };

@@ -42,3 +42,7 @@ output/
 
 # Generated static asset cache configuration.
 /public/_headers
+
+# Generated technology SVGs from product-ui canonical assets.
+/public/images/browser/
+/public/images/os/

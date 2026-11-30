@@ -63,7 +63,34 @@ await build({
   target: "es2022",
   packages: "external",
   jsx: "automatic",
-  loader: { ".svg": "dataurl" },
+  plugins: [
+    {
+      name: "external-technology-svg",
+      setup(builder) {
+        builder.onResolve({ filter: /[.]svg[?]url&no-inline$/ }, (args) => ({
+          path: path.resolve(args.resolveDir, args.path.split("?")[0]),
+          namespace: "technology-svg",
+        }));
+        builder.onLoad(
+          { filter: /.*/, namespace: "technology-svg" },
+          (args) => {
+            const relative = path
+              .relative(path.join(packageRoot, "src"), args.path)
+              .split(path.sep)
+              .join("/");
+            // The icons/realtime entries and shared chunks are one directory below dist.
+            return {
+              contents:
+                "export default new URL(" +
+                JSON.stringify("../" + relative) +
+                ", import.meta.url).href;",
+              loader: "js",
+            };
+          },
+        );
+      },
+    },
+  ],
   entryNames: "[dir]/[name]",
   chunkNames: "chunks/[name]-[hash]",
 });

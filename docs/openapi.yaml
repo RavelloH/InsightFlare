@@ -39047,6 +39047,957 @@ paths:
         - analysis:write
       x-required-scopes: *a68
       x-api-v1-batch-eligible: false
+  /api/v1/sites/{siteId}/annotations:
+    get:
+      operationId: annotations.list
+      summary: List site annotations
+      description: Lists site annotations in descending occurrence time and ID order.
+      tags:
+        - Sites
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+          description: ID of the site (see List sites).
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 8640000000000000
+          description: Inclusive Unix timestamp in milliseconds.
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 8640000000000000
+          description: Exclusive Unix timestamp in milliseconds.
+        - name: limit
+          in: query
+          required: false
+          schema:
+            default: 100
+            type: integer
+            minimum: 1
+            maximum: 200
+          description: Maximum number of results per page.
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: string
+                minLength: 1
+                maxLength: 12288
+              - type: "null"
+          description: Opaque pagination cursor from the previous response.
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              minLength: 1
+                              maxLength: 256
+                            siteId:
+                              type: string
+                              minLength: 1
+                              maxLength: 256
+                            occurredAt:
+                              type: integer
+                              minimum: 0
+                              maximum: 8640000000000000
+                            title:
+                              type: string
+                              minLength: 1
+                              maxLength: 120
+                            description:
+                              type: string
+                              maxLength: 2000
+                            createdAt:
+                              type: string
+                              format: date-time
+                              pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$
+                            updatedAt:
+                              type: string
+                              format: date-time
+                              pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$
+                          required:
+                            - id
+                            - siteId
+                            - occurredAt
+                            - title
+                            - description
+                            - createdAt
+                            - updatedAt
+                          additionalProperties: false
+                      pagination:
+                        $ref: "#/components/schemas/SharedPagination"
+                    required:
+                      - items
+                      - pagination
+                    additionalProperties: false
+                  meta:
+                    type: object
+                    properties:
+                      requestId:
+                        type: string
+                        minLength: 1
+                    required:
+                      - requestId
+                    additionalProperties: false
+                required:
+                  - data
+                  - meta
+                additionalProperties: false
+              example:
+                data:
+                  items:
+                    - id: id_af881990
+                      siteId: site_8f2c41a9
+                      occurredAt: 1795334667000
+                      title: Pricing - Acme
+                      description: Tracks completed signups
+                      createdAt: 2026-03-14T09:21:05Z
+                      updatedAt: 2026-11-18T14:02:37Z
+                    - id: id_a7666b7f
+                      siteId: site_8f2c41a9
+                      occurredAt: 1795331987000
+                      title: Acme - Privacy-friendly analytics
+                      description: Tracks completed signups
+                      createdAt: 2026-03-11T09:21:05Z
+                      updatedAt: 2026-11-16T14:02:37Z
+                    - id: id_6a8a78ae
+                      siteId: site_8f2c41a9
+                      occurredAt: 1795327987000
+                      title: Getting started - Acme Docs
+                      description: Tracks completed signups
+                      createdAt: 2026-03-08T09:21:05Z
+                      updatedAt: 2026-11-14T14:02:37Z
+                  pagination:
+                    limit: 3
+                    returned: 3
+                    hasMore: true
+                    nextCursor: eyJvZmZzZXQiOjN9
+                meta:
+                  requestId: req_5c5b023ec87b
+        "400":
+          description: "API v1 error: invalid_cursor, validation_failed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: invalid_cursor
+                  message: The cursor is invalid for this query.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "403":
+          description: "API v1 error: missing_scope."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: missing_scope
+                  message: The API key lacks the required scope.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "404":
+          description: "API v1 error: resource_not_found."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: resource_not_found
+                  message: Resource not found.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "405":
+          description: "API v1 error: method_not_allowed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: method_not_allowed
+                  message: The HTTP method is not allowed for this route.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "500":
+          description: "API v1 error: internal_error."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: internal_error
+                  message: An internal error occurred.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+      x-api-v1-lifecycle: exposed
+      x-api-v1-scopes: &a69
+        - analysis:read
+      x-required-scopes: *a69
+      x-api-v1-batch-eligible: false
+    post:
+      operationId: annotations.create
+      summary: Create site annotation
+      description: Records historical context without changing collected analytics.
+      tags:
+        - Sites
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+          description: ID of the site (see List sites).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                occurredAt:
+                  type: integer
+                  minimum: 0
+                  maximum: 8640000000000000
+                title:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                description:
+                  type: string
+                  maxLength: 2000
+              required:
+                - occurredAt
+                - title
+              additionalProperties: false
+            example:
+              title: Release
+              occurredAt: 1700000000000
+      responses:
+        "201":
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnnotationsResponse"
+              example:
+                data:
+                  id: id_af881990
+                  siteId: site_8f2c41a9
+                  occurredAt: 1795334667000
+                  title: Pricing - Acme
+                  description: Tracks completed signups
+                  createdAt: 2026-03-14T09:21:05Z
+                  updatedAt: 2026-11-18T14:02:37Z
+                meta:
+                  requestId: req_fb530612816f
+        "400":
+          description: "API v1 error: validation_failed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: validation_failed
+                  message: Request validation failed.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "403":
+          description: "API v1 error: missing_scope."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: missing_scope
+                  message: The API key lacks the required scope.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "404":
+          description: "API v1 error: resource_not_found."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: resource_not_found
+                  message: Resource not found.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "405":
+          description: "API v1 error: method_not_allowed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: method_not_allowed
+                  message: The HTTP method is not allowed for this route.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "406":
+          description: "API v1 error: not_acceptable."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: not_acceptable
+                  message: The requested response media type is not acceptable.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "413":
+          description: "API v1 error: payload_too_large."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: payload_too_large
+                  message: The request payload exceeds the configured size limit.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "415":
+          description: "API v1 error: unsupported_media_type."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: unsupported_media_type
+                  message: The request media type is unsupported.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "500":
+          description: "API v1 error: internal_error."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: internal_error
+                  message: An internal error occurred.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+      x-api-v1-lifecycle: exposed
+      x-api-v1-scopes: &a70
+        - analysis:write
+      x-required-scopes: *a70
+      x-api-v1-batch-eligible: false
+  /api/v1/sites/{siteId}/annotations/{annotationId}:
+    get:
+      operationId: annotations.get
+      summary: Get site annotation
+      description: Returns one annotation for the authorized site.
+      tags:
+        - Sites
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+          description: ID of the site (see List sites).
+        - name: annotationId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+          description: ID of the site annotation.
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnnotationsResponse"
+              example:
+                data:
+                  id: id_af881990
+                  siteId: site_8f2c41a9
+                  occurredAt: 1795334667000
+                  title: Pricing - Acme
+                  description: Tracks completed signups
+                  createdAt: 2026-03-14T09:21:05Z
+                  updatedAt: 2026-11-18T14:02:37Z
+                meta:
+                  requestId: req_09d0b3b2317a
+        "403":
+          description: "API v1 error: missing_scope."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: missing_scope
+                  message: The API key lacks the required scope.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "404":
+          description: "API v1 error: resource_not_found."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: resource_not_found
+                  message: Resource not found.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "405":
+          description: "API v1 error: method_not_allowed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: method_not_allowed
+                  message: The HTTP method is not allowed for this route.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "500":
+          description: "API v1 error: internal_error."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: internal_error
+                  message: An internal error occurred.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+      x-api-v1-lifecycle: exposed
+      x-api-v1-scopes: &a71
+        - analysis:read
+      x-required-scopes: *a71
+      x-api-v1-batch-eligible: false
+    patch:
+      operationId: annotations.update
+      summary: Update site annotation
+      description: Updates only supplied annotation fields.
+      tags:
+        - Sites
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+          description: ID of the site (see List sites).
+        - name: annotationId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+          description: ID of the site annotation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                occurredAt:
+                  type: integer
+                  minimum: 0
+                  maximum: 8640000000000000
+                title:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                description:
+                  type: string
+                  maxLength: 2000
+              additionalProperties: false
+            example:
+              title: Release v2
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnnotationsResponse"
+              example:
+                data:
+                  id: id_af881990
+                  siteId: site_8f2c41a9
+                  occurredAt: 1795334667000
+                  title: Pricing - Acme
+                  description: Tracks completed signups
+                  createdAt: 2026-03-14T09:21:05Z
+                  updatedAt: 2026-11-18T14:02:37Z
+                meta:
+                  requestId: req_b99a7befee2b
+        "400":
+          description: "API v1 error: validation_failed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: validation_failed
+                  message: Request validation failed.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "403":
+          description: "API v1 error: missing_scope."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: missing_scope
+                  message: The API key lacks the required scope.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "404":
+          description: "API v1 error: resource_not_found."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: resource_not_found
+                  message: Resource not found.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "405":
+          description: "API v1 error: method_not_allowed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: method_not_allowed
+                  message: The HTTP method is not allowed for this route.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "406":
+          description: "API v1 error: not_acceptable."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: not_acceptable
+                  message: The requested response media type is not acceptable.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "413":
+          description: "API v1 error: payload_too_large."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: payload_too_large
+                  message: The request payload exceeds the configured size limit.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "415":
+          description: "API v1 error: unsupported_media_type."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: unsupported_media_type
+                  message: The request media type is unsupported.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "500":
+          description: "API v1 error: internal_error."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: internal_error
+                  message: An internal error occurred.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+      x-api-v1-lifecycle: exposed
+      x-api-v1-scopes: &a72
+        - analysis:write
+      x-required-scopes: *a72
+      x-api-v1-batch-eligible: false
+    delete:
+      operationId: annotations.delete
+      summary: Delete site annotation
+      description: Deletes an annotation without changing collected data.
+      tags:
+        - Sites
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+          description: ID of the site (see List sites).
+        - name: annotationId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+          description: ID of the site annotation.
+      responses:
+        "204":
+          description: Successful response with no content.
+        "403":
+          description: "API v1 error: missing_scope."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: missing_scope
+                  message: The API key lacks the required scope.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "404":
+          description: "API v1 error: resource_not_found."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: resource_not_found
+                  message: Resource not found.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "405":
+          description: "API v1 error: method_not_allowed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: method_not_allowed
+                  message: The HTTP method is not allowed for this route.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "500":
+          description: "API v1 error: internal_error."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: internal_error
+                  message: An internal error occurred.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+      x-api-v1-lifecycle: exposed
+      x-api-v1-scopes: &a73
+        - analysis:write
+      x-required-scopes: *a73
+      x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/goals:
     get:
       operationId: goals.list
@@ -39314,9 +40265,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a69
+      x-api-v1-scopes: &a74
         - analysis:read
-      x-required-scopes: *a69
+      x-required-scopes: *a74
       x-api-v1-batch-eligible: false
     post:
       operationId: goals.create
@@ -39549,9 +40500,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a70
+      x-api-v1-scopes: &a75
         - analysis:write
-      x-required-scopes: *a70
+      x-required-scopes: *a75
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/goals/{goalId}:
     get:
@@ -39685,9 +40636,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a71
+      x-api-v1-scopes: &a76
         - analysis:read
-      x-required-scopes: *a71
+      x-required-scopes: *a76
       x-api-v1-batch-eligible: false
     patch:
       operationId: goals.update
@@ -39918,9 +40869,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a72
+      x-api-v1-scopes: &a77
         - analysis:write
-      x-required-scopes: *a72
+      x-required-scopes: *a77
       x-api-v1-batch-eligible: false
     delete:
       operationId: goals.delete
@@ -40027,9 +40978,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a73
+      x-api-v1-scopes: &a78
         - analysis:write
-      x-required-scopes: *a73
+      x-required-scopes: *a78
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/saved-filters:
     get:
@@ -40375,9 +41326,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a74
+      x-api-v1-scopes: &a79
         - analysis:read
-      x-required-scopes: *a74
+      x-required-scopes: *a79
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/saved-filters/{savedFilterId}:
     get:
@@ -40636,9 +41587,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a75
+      x-api-v1-scopes: &a80
         - analysis:read
-      x-required-scopes: *a75
+      x-required-scopes: *a80
       x-api-v1-batch-eligible: true
   /api/v1/batch:
     post:
@@ -40936,9 +41887,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a76
+      x-api-v1-scopes: &a81
         - analytics:read
-      x-required-scopes: *a76
+      x-required-scopes: *a81
       x-api-v1-batch-eligible: false
   /collect:
     post:
@@ -40948,7 +41899,7 @@ paths:
       tags:
         - Ingestion
       x-required-scopes: []
-      security: &a77 []
+      security: &a82 []
       requestBody:
         description: Tracker event payload. The tracker SDK is the authoritative
           producer for this ingestion protocol.
@@ -40959,7 +41910,7 @@ paths:
               additionalProperties: true
             example: {}
       responses:
-        "200": &a78
+        "200": &a83
           description: JSON response. The response shape is owned by the dashboard
             protocol and is not part of the public API v1 contract.
           content:
@@ -40967,7 +41918,7 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
-        "400": &a79
+        "400": &a84
           description: Error response.
           content:
             application/json:
@@ -40981,7 +41932,7 @@ paths:
       tags:
         - Ingestion
       x-required-scopes: []
-      security: *a77
+      security: *a82
       parameters:
         - name: siteId
           in: query
@@ -41029,10 +41980,10 @@ paths:
       tags:
         - Discovery
       x-required-scopes: []
-      security: *a77
+      security: *a82
       responses:
-        "200": *a78
-        "400": *a79
+        "200": *a83
+        "400": *a84
   /.well-known/skills.json:
     get:
       operationId: wellKnown.skills
@@ -41041,10 +41992,10 @@ paths:
       tags:
         - Discovery
       x-required-scopes: []
-      security: *a77
+      security: *a82
       responses:
-        "200": *a78
-        "400": *a79
+        "200": *a83
+        "400": *a84
   /.well-known/health:
     get:
       operationId: wellKnown.health
@@ -41053,10 +42004,10 @@ paths:
       tags:
         - Health
       x-required-scopes: []
-      security: *a77
+      security: *a82
       responses:
-        "200": *a78
-        "400": *a79
+        "200": *a83
+        "400": *a84
 components:
   schemas:
     Meta:
@@ -42145,6 +43096,41 @@ components:
         - items
         - coverage
       additionalProperties: false
+    AnnotationsData:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 256
+        siteId:
+          type: string
+          minLength: 1
+          maxLength: 256
+        occurredAt:
+          type: integer
+          minimum: 0
+          maximum: 8640000000000000
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+        description:
+          type: string
+          maxLength: 2000
+        createdAt:
+          $ref: "#/components/schemas/IsoDateTime2"
+        updatedAt:
+          $ref: "#/components/schemas/IsoDateTime2"
+      required:
+        - id
+        - siteId
+        - occurredAt
+        - title
+        - description
+        - createdAt
+        - updatedAt
+      additionalProperties: false
     SitesData:
       type: object
       properties:
@@ -42379,6 +43365,24 @@ components:
           $ref: "#/components/schemas/AnalyticsComparisonBreakdownData"
         meta:
           $ref: "#/components/schemas/AnalyticsMeta2"
+      required:
+        - data
+        - meta
+      additionalProperties: false
+    AnnotationsResponse:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/AnnotationsData"
+        meta:
+          type: object
+          properties:
+            requestId:
+              type: string
+              minLength: 1
+          required:
+            - requestId
+          additionalProperties: false
       required:
         - data
         - meta

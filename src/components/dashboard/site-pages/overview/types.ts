@@ -22,6 +22,7 @@ export interface OverviewClientPageProps {
   siteDomain: string;
   pathname: string;
   showSourceLinkTab?: boolean;
+  annotationsAccess?: { userId: string; canManage: boolean };
   deferredReads?: DeferredPrivateReads | null;
   /** Authorized route identity for local observation scope (not a server ACL epoch). */
   realtimeAuthorizationScope?: string;

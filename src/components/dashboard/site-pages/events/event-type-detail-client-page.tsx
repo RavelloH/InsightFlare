@@ -11,6 +11,8 @@ import { MetricSummaryGrid } from "@insightflare/ui/metric-summary-grid";
 import { RiPulseLine } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
+import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
+import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import { JourneyDetailStateSwitch } from "@/components/dashboard/journeys/journey-detail-state";
 import { useDashboardTimeWindow } from "@/components/dashboard/site-pages/common/use-dashboard-query";
 import { EventFieldsCard } from "@/components/dashboard/site-pages/events/fields-card";
@@ -277,6 +279,10 @@ export const EventTypeDetailClientPage = memo(
         timeZone: window.timeZone,
       }),
       [window.from, window.interval, window.preset, window.timeZone, window.to],
+    );
+    const { annotations, annotationStatus } = useSiteChartAnnotations(
+      siteId,
+      requestWindow,
     );
     const requestKey = useMemo(
       () =>
@@ -555,8 +561,14 @@ export const EventTypeDetailClientPage = memo(
               </CardTitle>
             </CardHeader>
             <CardContent>
+              <AnnotationCoverageNotice
+                locale={locale}
+                status={annotationStatus}
+              />
               <TrafficPairBarChart
                 data={trendData}
+                annotations={annotations}
+                annotationRange={requestWindow}
                 locale={locale}
                 timeZone={requestWindow.timeZone}
                 interval={requestWindow.interval}

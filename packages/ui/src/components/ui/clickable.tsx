@@ -44,7 +44,9 @@ export const Clickable = forwardRef<HTMLDivElement, ClickableProps>(
       if (disabled) return;
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
-        onClick?.(event as unknown as MouseEvent<HTMLDivElement>);
+        // Dispatch a real click so composed Radix handlers do not see the
+        // prevented keyboard event and skip their activation.
+        event.currentTarget.click();
       }
     };
 
