@@ -29,7 +29,6 @@ import {
   eventMetricsContract,
   eventTrendCardContract,
 } from "@insightflare/product-ui/events";
-import { siteIconContract } from "@insightflare/product-ui/site-icon";
 import { flagIconContract } from "@insightflare/product-ui/flag-icon";
 import { funnelVisualizationContract } from "@insightflare/product-ui/funnel";
 import {
@@ -44,6 +43,7 @@ import {
 } from "@insightflare/product-ui/realtime";
 import { retentionMatrixContract } from "@insightflare/product-ui/retention";
 import { shareBreakdownContract } from "@insightflare/product-ui/sharing";
+import { siteIconContract } from "@insightflare/product-ui/site-icon";
 import {
   SiteScopeSelector,
   siteScopeSelectorContract,

@@ -3,6 +3,7 @@ import {
   type ComponentFixture,
   defineComponentContract,
 } from "@insightflare/ui/contracts";
+
 import { AdaptiveSiteIcon, type AdaptiveSiteIconProps } from "./index";
 
 export const siteIconFixtures = [
