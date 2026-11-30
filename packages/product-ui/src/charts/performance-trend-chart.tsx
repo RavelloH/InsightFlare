@@ -18,6 +18,11 @@ import {
   YAxis,
 } from "recharts";
 
+import { ChartAnnotationLayer } from "../annotations/chart-annotation-layer";
+import {
+  type ChartAnnotationOptions,
+  useAnnotationTimeFormatter,
+} from "../annotations/use-annotation-layer";
 import { cn } from "../utils/cn";
 import { intlLocale } from "./chart-format";
 import type { ChartTimeWindow as TimeWindow } from "./types";
@@ -39,7 +44,7 @@ export interface PerformanceTrendChartLabels {
 export type PerformanceTrendMetricThresholds = Readonly<
   Record<PerformanceMetricKey, { good: number; poor: number }>
 >;
-export interface PerformanceTrendChartProps {
+export interface PerformanceTrendChartProps extends ChartAnnotationOptions {
   locale: Locale;
   activePanel: PerformanceMetricKey | "score";
   dataWindow: Pick<TimeWindow, "from" | "to" | "interval" | "timeZone">;
@@ -398,7 +403,14 @@ export const PerformanceTrendChart = memo(function PerformanceTrendChart({
   metricThresholds,
   formatValue,
   className,
+  annotations,
+  annotationRange,
 }: PerformanceTrendChartProps) {
+  const formatAnnotationTime = useAnnotationTimeFormatter(
+    Boolean(annotations?.length && annotationRange),
+    locale,
+    dataWindow.timeZone,
+  );
   const chartPoints = useMemo(() => Array.from(points), [points]);
   const comparisonChartPoints = useMemo(
     () => (comparisonPoints ? Array.from(comparisonPoints) : []),
@@ -715,6 +727,18 @@ export const PerformanceTrendChart = memo(function PerformanceTrendChart({
               />
             }
           />
+          {annotations?.length && annotationRange ? (
+            <Customized
+              component={
+                <ChartAnnotationLayer
+                  annotations={annotations}
+                  range={annotationRange}
+                  numeric
+                  formatTime={formatAnnotationTime}
+                />
+              }
+            />
+          ) : null}
         </LineChart>
       </ChartContainer>
     </div>

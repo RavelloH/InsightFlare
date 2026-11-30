@@ -42,12 +42,12 @@
               {
                 "id": "analysis:read",
                 "label": "Analysis definitions read",
-                "useWhen": "The agent needs shared saved filters, goal or funnel definitions, or a query that explicitly requires this scope."
+                "useWhen": "The agent needs shared saved filters, site annotations, goal or funnel definitions, or a query that explicitly requires this scope."
               },
               {
                 "id": "analysis:write",
                 "label": "Analysis definitions write",
-                "useWhen": "The user explicitly asks the agent to create, update, or delete a goal, funnel, or other analysis definition."
+                "useWhen": "The user explicitly asks the agent to create, update, or delete a site annotation, goal, funnel, or other analysis definition."
               },
               {
                 "id": "site:read",
@@ -81,7 +81,7 @@
                 "select": ["site:read", "analytics:read"]
               },
               {
-                "task": "Manage goals, funnels, or other analysis definitions",
+                "task": "Manage site annotations, goals, funnels, or other analysis definitions",
                 "select": ["analysis:read", "analysis:write"],
                 "note": "Include analysis:read for inspection and add analysis:write only for requested mutations."
               }
@@ -453,6 +453,27 @@
       ],
       "requiresConfirmation": true,
       "result": "Report goal conversion results or the confirmed goal-management outcome."
+    },
+    {
+      "id": "site_annotation_management",
+      "intent": "List, inspect, create, update, or delete site annotations that describe historical context.",
+      "scope": "site",
+      "requiredContext": ["site identifier", "annotation identifier for an existing annotation"],
+      "preparation": ["annotations.list"],
+      "operations": [
+        "annotations.list",
+        "annotations.get",
+        "annotations.create",
+        "annotations.update",
+        "annotations.delete"
+      ],
+      "decisionBranches": [
+        "Use an occurrence-time range when the task concerns a specific period.",
+        "Preview the exact title, occurrence time, description, or change set before confirming a mutation.",
+        "Annotations provide context and do not establish causation."
+      ],
+      "requiresConfirmation": true,
+      "result": "Report the annotations or the confirmed annotation-management outcome."
     },
     {
       "id": "retention_analysis",

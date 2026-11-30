@@ -17,8 +17,20 @@ import {
 } from "@insightflare/ui/chart";
 import { Skeleton } from "@insightflare/ui/skeleton";
 import { Spinner } from "@insightflare/ui/spinner";
-import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  Customized,
+  XAxis,
+  YAxis,
+} from "recharts";
 
+import { ChartAnnotationLayer } from "../annotations/chart-annotation-layer";
+import {
+  type ChartAnnotationOptions,
+  useCategoricalAnnotationProps,
+} from "../annotations/use-annotation-layer";
 import { cn } from "../utils/cn";
 import { intlLocale, numberFormat } from "./chart-format";
 import {
@@ -46,7 +58,7 @@ export interface ShareTrendAreaPoint {
   values: Readonly<Record<string, number>>;
 }
 
-export interface ShareTrendAreaChartProps {
+export interface ShareTrendAreaChartProps extends ChartAnnotationOptions {
   data: ReadonlyArray<ShareTrendAreaPoint>;
   series: ReadonlyArray<ShareTrendAreaSeries>;
   locale: Locale;
@@ -134,6 +146,8 @@ export const ShareTrendAreaChart = memo(function ShareTrendAreaChart({
   showLegend = true,
   loading = false,
   className,
+  annotations,
+  annotationRange,
 }: ShareTrendAreaChartProps) {
   const { containerRef, isVisible, hasMeasuredVisibility } =
     useChartVisibility("80px 0px");
@@ -142,6 +156,13 @@ export const ShareTrendAreaChart = memo(function ShareTrendAreaChart({
     if (width <= 0 || height <= 0) return;
     setHasChartSize(true);
   }, []);
+  const annotationLayer = useCategoricalAnnotationProps(
+    data,
+    { annotations, annotationRange },
+    locale,
+    timeZone,
+    interval,
+  );
   const renderSeries = useMemo(
     () => (series.length > 0 ? series : loading ? [LOADING_SERIES] : []),
     [loading, series],
@@ -378,6 +399,11 @@ export const ShareTrendAreaChart = memo(function ShareTrendAreaChart({
               }
             />
           ))}
+          {hasChartSize && annotationLayer ? (
+            <Customized
+              component={<ChartAnnotationLayer {...annotationLayer} />}
+            />
+          ) : null}
         </AreaChart>
       </ChartContainer>
       {showLegend && loading && series.length === 0 && !hasChartSize ? (

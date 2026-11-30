@@ -1,5 +1,6 @@
 import { createFileRoute, notFound, Outlet } from "@tanstack/react-router";
 
+import { SiteAnnotationsProvider } from "@/components/dashboard/annotations/site-annotations-context";
 import { loadTeamDashboardSnapshot } from "@/lib/dashboard/route-data";
 import { dashboardSiteContext } from "@/lib/dashboard/site-context";
 
@@ -28,5 +29,16 @@ export const Route = createFileRoute("/$locale/app/$teamSlug/$siteSlug")({
   head: ({ match }) => ({
     meta: [{ title: match.context.siteContext.activeSite.name }],
   }),
-  component: Outlet,
+  component: PrivateSiteScope,
 });
+function PrivateSiteScope() {
+  const { siteContext } = Route.useRouteContext();
+  return (
+    <SiteAnnotationsProvider
+      userId={siteContext.user.id}
+      siteId={siteContext.activeSite.id}
+    >
+      <Outlet />
+    </SiteAnnotationsProvider>
+  );
+}

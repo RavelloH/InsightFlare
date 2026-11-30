@@ -9,8 +9,17 @@ import {
   createChartNumberFormatter,
 } from "@insightflare/ui/chart";
 import { Spinner } from "@insightflare/ui/spinner";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Customized,
+  XAxis,
+  YAxis,
+} from "recharts";
 
+import type { ChartAnnotation } from "../annotations/annotation-layout";
+import { ChartAnnotationLayer } from "../annotations/chart-annotation-layer";
 import { cn } from "../utils/cn";
 import { intlLocale } from "./chart-format";
 import {
@@ -18,6 +27,7 @@ import {
   createChartAxisDateFormatter,
   createChartTooltipDateFormatter,
 } from "./chart-time";
+import { addZonedInterval } from "./time-zone";
 import {
   createTrafficPairChartConfig,
   createTrafficPairChartData,
@@ -54,6 +64,8 @@ export interface TrafficPairBarChartProps {
   comparisonRange?: TrafficPairRange;
   currentPeriodLabel?: string;
   comparisonLabel?: string;
+  annotations?: readonly ChartAnnotation[];
+  annotationRange?: TrafficPairRange;
 }
 
 const TrafficPairRegularBarChart = memo(function TrafficPairRegularBarChart({
@@ -75,6 +87,8 @@ const TrafficPairRegularBarChart = memo(function TrafficPairRegularBarChart({
   comparisonRange,
   currentPeriodLabel = "Current period",
   comparisonLabel = "Comparison",
+  annotations,
+  annotationRange,
 }: TrafficPairBarChartProps) {
   const { containerRef, isVisible, hasMeasuredVisibility } =
     useChartVisibility("0px");
@@ -119,6 +133,46 @@ const TrafficPairRegularBarChart = memo(function TrafficPairRegularBarChart({
     ],
   );
   const chartDataForDisplay = comparisonChartData ?? chartData;
+  const hasAnnotations = Boolean(annotations?.length && annotationRange);
+  const annotationTimeFormatter = useMemo(
+    () =>
+      hasAnnotations
+        ? new Intl.DateTimeFormat(intlLocale(locale), {
+            timeZone,
+            year: "numeric",
+            month: "short",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            timeZoneName: "shortOffset",
+          }).format
+        : undefined,
+    [hasAnnotations, locale, timeZone],
+  );
+  const annotationCategories = useMemo(
+    () =>
+      hasAnnotations
+        ? chartDataForDisplay.map((point) => point.timestampMs)
+        : [],
+    [chartDataForDisplay, hasAnnotations],
+  );
+  const annotationBucketStarts = useMemo(
+    () =>
+      hasAnnotations
+        ? chartDataForDisplay.map(
+            (point) => point.bucketStartMs ?? point.timestampMs,
+          )
+        : [],
+    [hasAnnotations, chartDataForDisplay],
+  );
+  const annotationBucketEnds = useMemo(
+    () =>
+      annotationCategories.map((time) =>
+        addZonedInterval(time, interval, timeZone),
+      ),
+    [annotationCategories, interval, timeZone],
+  );
   const config = useMemo(
     () =>
       comparisonData
@@ -322,6 +376,23 @@ const TrafficPairRegularBarChart = memo(function TrafficPairRegularBarChart({
                   animationDuration={isAnimationActive ? 220 : 0}
                 />,
               ]}
+          {!compact &&
+          hasChartSize &&
+          annotations?.length &&
+          annotationRange ? (
+            <Customized
+              component={
+                <ChartAnnotationLayer
+                  annotations={annotations}
+                  range={annotationRange}
+                  categories={annotationCategories}
+                  bucketStarts={annotationBucketStarts}
+                  bucketEnds={annotationBucketEnds}
+                  formatTime={annotationTimeFormatter}
+                />
+              }
+            />
+          ) : null}
           {showLegend && !compact ? (
             <ChartLegend content={<ChartLegendContent className="pt-4" />} />
           ) : null}

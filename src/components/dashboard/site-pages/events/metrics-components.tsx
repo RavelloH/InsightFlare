@@ -12,6 +12,7 @@ import type {
   EventTrendSeries,
 } from "@/lib/dashboard-api/client/edge";
 import type { Locale } from "@/lib/i18n/config";
+import type { Annotation } from "@/lib/site-annotations/client/api";
 
 import { type EventMetricSummary, type EventPageCopy } from "./types";
 export function createEventMetricItems({
@@ -55,6 +56,7 @@ export const EventTrendStackedBarCard = memo(function EventTrendStackedBarCard({
   currentPeriodLabel,
   comparisonLabel,
   onSelectEvent,
+  annotations,
 }: {
   locale: Locale;
   labels: EventPageCopy;
@@ -72,6 +74,7 @@ export const EventTrendStackedBarCard = memo(function EventTrendStackedBarCard({
   currentPeriodLabel?: string;
   comparisonLabel?: string;
   onSelectEvent?: (eventName: string) => void;
+  annotations?: readonly Annotation[];
 }) {
   const cardLabels = useMemo(
     () => ({
@@ -103,6 +106,8 @@ export const EventTrendStackedBarCard = memo(function EventTrendStackedBarCard({
       loading={loading}
       comparisonLabel={comparisonLabel}
       onSelectEvent={onSelectEvent}
+      annotations={annotations}
+      annotationRange={timeWindow}
     />
   );
 });

@@ -475,8 +475,8 @@ describe("target API v1 route registry", () => {
   });
 
   it("includes planned saved-filter collection and item contracts", () => {
-    expect(apiV1ApplicationRouteRegistry).toHaveLength(24);
-    expect(apiV1RouteRegistry).toHaveLength(76);
+    expect(apiV1ApplicationRouteRegistry).toHaveLength(29);
+    expect(apiV1RouteRegistry).toHaveLength(81);
     expect(
       apiV1ApplicationRouteRegistry
         .filter((route) => route.id.startsWith("site.saved-filters."))

@@ -67,6 +67,66 @@ describe("RetentionMatrix", () => {
     expect(text).toContain("High");
   });
 
+  it("marks only the actual local cohort bucket without changing cell layout", async () => {
+    const first = ready.viewModel.cohorts[0];
+    const zone = "Asia/Tokyo";
+    const bucket = Date.parse("2026-05-03T15:00:00Z");
+    const viewModel = {
+      ...ready.viewModel,
+      cohorts: [
+        { ...first, bucket },
+        { ...first, bucket: bucket + 86400000, label: "May 5" },
+      ],
+    };
+    const props = {
+      ...ready,
+      viewModel,
+      annotationWindow: {
+        from: bucket,
+        to: bucket + 2 * 86400000,
+        interval: "day" as const,
+        timeZone: zone,
+      },
+      annotations: [
+        { id: "release", title: "Release", occurredAt: bucket + 3600000 },
+        { id: "incident", title: "Incident", occurredAt: bucket + 7200000 },
+        { id: "outside", title: "Outside", occurredAt: bucket - 1 },
+      ],
+    };
+    await render(<RetentionMatrix {...props} />);
+    const rows = container.querySelectorAll("[data-retention-annotations]");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].getAttribute("data-retention-annotations")).toBe("2");
+    expect(
+      rows[0]
+        .querySelector("[data-annotation-trigger]")
+        ?.getAttribute("aria-label"),
+    ).toContain("Release");
+    expect(
+      rows[0]
+        .querySelector("[data-annotation-trigger]")
+        ?.getAttribute("aria-label"),
+    ).not.toContain("Outside");
+    expect(rows[0].querySelectorAll("td")).toHaveLength(first.cells.length + 1);
+  });
+
+  it("does not render annotations in comparison matrices", async () => {
+    const bucket = comparison.viewModel.cohorts[0].bucket;
+    await render(
+      <RetentionMatrix
+        {...comparison}
+        annotations={[{ id: "a", title: "Release", occurredAt: bucket }]}
+        annotationWindow={{
+          from: bucket,
+          to: bucket + 86400000,
+          interval: "day",
+          timeZone: "UTC",
+        }}
+      />,
+    );
+    expect(container.querySelector("[data-retention-annotations]")).toBeNull();
+  });
+
   it("marks cohorts that have not reached a period as unavailable", async () => {
     await render(<RetentionMatrix {...ready} />);
     const unavailable = container.querySelectorAll(

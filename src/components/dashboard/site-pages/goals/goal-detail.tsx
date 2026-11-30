@@ -18,6 +18,8 @@ import {
 } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
+import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
+import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import { AnalysisJourneyTable } from "@/components/dashboard/site-pages/journeys/analysis-journey-table";
 import {
   fetchGoalSummary,
@@ -212,6 +214,13 @@ export function GoalDetail({
   readonly loadError?: boolean;
 }) {
   const goalId = goal?.id ?? "";
+  const { annotations, annotationStatus } = useSiteChartAnnotations(
+    siteId,
+    window,
+    {
+      enabled: Boolean(goal),
+    },
+  );
   const [journeyEntity, setJourneyEntity] = useState<"visitors" | "sessions">(
     "visitors",
   );
@@ -456,6 +465,7 @@ export function GoalDetail({
           <CardDescription>{labels.listSubtitle}</CardDescription>
         </CardHeader>
         <CardContent>
+          <AnnotationCoverageNotice locale={locale} status={annotationStatus} />
           {timeseries.isError ? (
             <p className="text-sm text-muted-foreground">
               {labels.detailLoadError}
@@ -463,6 +473,7 @@ export function GoalDetail({
           ) : (
             <GoalTimeseriesChart
               points={timeseries.data?.data.timeseries ?? []}
+              annotations={annotations}
               comparisonPoints={comparisonTimeseries.data?.data.timeseries}
               locale={locale}
               labels={labels}

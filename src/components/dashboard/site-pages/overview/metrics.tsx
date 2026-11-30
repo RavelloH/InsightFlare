@@ -12,15 +12,21 @@ import {
   CardTitle,
 } from "@insightflare/ui/card";
 import { RiLineChartLine } from "@remixicon/react";
+import { useQuery } from "@tanstack/react-query";
 
+import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
+import { SiteAnnotationManager } from "@/components/dashboard/annotations/annotation-manager";
 import {
   durationFormat,
   intlLocale,
   numberFormat,
   percentFormat,
-  shortDateTime,
 } from "@/lib/dashboard/format";
 import { buildOverviewMetricsLabels } from "@/lib/product-ui-labels/overview";
+import {
+  annotationCoverageQueryOptions,
+  annotationsInRange,
+} from "@/lib/site-annotations/client/query";
 
 import {
   buildOverviewMetricSeries,
@@ -220,7 +226,10 @@ export function OverviewTrendSection({
   filters,
   transport,
   queryEnabled,
-}: OverviewDataSectionProps) {
+  annotationsAccess,
+}: OverviewDataSectionProps & {
+  annotationsAccess?: { userId: string; canManage: boolean };
+}) {
   const comparisonQuery = useOverviewComparisonQuery(window, filters);
   const currentDataWindow = useMemo(
     () => ({
@@ -233,7 +242,6 @@ export function OverviewTrendSection({
   );
   const {
     data: trendQueryData,
-    dataUpdatedAt,
     isFetching,
     isPending,
   } = useOverviewSummaryQuery({
@@ -249,6 +257,29 @@ export function OverviewTrendSection({
     trendQueryData?.trendData ?? emptyTrendData(window.interval);
   const dataWindow = trendQueryData?.dataWindow ?? currentDataWindow;
   const hasTrendData = Boolean(trendQueryData);
+  const annotationQuery = useQuery({
+    ...annotationCoverageQueryOptions(
+      annotationsAccess?.userId ?? "",
+      siteId,
+      currentDataWindow,
+      undefined,
+      transport,
+    ),
+    enabled: Boolean(
+      annotationsAccess?.userId &&
+      !siteId.startsWith("public:") &&
+      queryEnabled !== false,
+    ),
+  });
+  const visibleAnnotations = useMemo(
+    () =>
+      annotationsAccess
+        ? annotationsInRange(annotationQuery.data, dataWindow).filter(
+            (row) => row.occurredAt <= Date.now(),
+          )
+        : [],
+    [annotationsAccess, annotationQuery.data, dataWindow],
+  );
 
   const trendDisplayData = useMemo(() => {
     if (!hasTrendData && isPending) {
@@ -273,16 +304,31 @@ export function OverviewTrendSection({
           <RiLineChartLine className="size-4" />
           {messages.overview.trendTitle}
         </CardTitle>
-        <span className="text-xs text-muted-foreground">
-          {messages.common.lastUpdated}:{" "}
-          {shortDateTime(
-            locale,
-            dataUpdatedAt || dataWindow.to,
-            dataWindow.timeZone,
-          )}
-        </span>
+        {annotationsAccess && !siteId.startsWith("public:") ? (
+          <SiteAnnotationManager
+            key={annotationsAccess.userId + ":" + siteId}
+            {...annotationsAccess}
+            siteId={siteId}
+            range={{ from: window.from, to: window.to }}
+            timeZone={window.timeZone}
+            locale={locale}
+            messages={messages}
+          />
+        ) : null}
       </CardHeader>
       <CardContent>
+        {annotationsAccess ? (
+          <AnnotationCoverageNotice
+            locale={locale}
+            status={
+              annotationQuery.isError
+                ? "error"
+                : annotationQuery.data?.truncated
+                  ? "truncated"
+                  : "ok"
+            }
+          />
+        ) : null}
         <div>
           <TrafficPairBarChart
             data={trendDisplayData}
@@ -300,6 +346,8 @@ export function OverviewTrendSection({
             comparisonRange={comparisonQuery?.window}
             currentPeriodLabel={messages.dashboardHeader.compareCurrentPeriod}
             comparisonLabel={comparisonLabel}
+            annotations={visibleAnnotations}
+            annotationRange={dataWindow}
           />
         </div>
       </CardContent>

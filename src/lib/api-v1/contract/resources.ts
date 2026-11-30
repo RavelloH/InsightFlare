@@ -197,6 +197,69 @@ export const FunnelResourcePageSchema = z
     pagination: ResourcePaginationMetaSchema,
   })
   .strict();
+const AnnotationTimestampSchema = z.number().int().min(0).max(8.64e15);
+const AnnotationFieldsSchema = z
+  .object({
+    occurredAt: AnnotationTimestampSchema,
+    title: z.string().trim().min(1).max(120),
+    description: z.string().max(2000).optional(),
+  })
+  .strict();
+export const AnnotationResourceSchema = z
+  .object({
+    id: SiteIdSchema,
+    siteId: SiteIdSchema,
+    occurredAt: AnnotationTimestampSchema,
+    title: z.string().min(1).max(120),
+    description: z.string().max(2000),
+    createdAt: z.string().datetime({ offset: true }),
+    updatedAt: z.string().datetime({ offset: true }),
+  })
+  .strict();
+export const AnnotationResourcePageSchema = z
+  .object({
+    items: z.array(AnnotationResourceSchema),
+    pagination: ResourcePaginationMetaSchema,
+  })
+  .strict();
+export const ListAnnotationsInputSchema = z
+  .object({
+    siteId: SiteIdSchema,
+    from: AnnotationTimestampSchema.optional(),
+    to: AnnotationTimestampSchema.optional(),
+    page: ResourcePageRequestSchema,
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.from === undefined ||
+      value.to === undefined ||
+      value.from < value.to,
+    "from must precede to",
+  );
+export const GetAnnotationInputSchema = z
+  .object({
+    siteId: SiteIdSchema,
+    annotationId: SiteIdSchema,
+  })
+  .strict();
+export const CreateAnnotationInputSchema = AnnotationFieldsSchema.extend({
+  siteId: SiteIdSchema,
+}).strict();
+export const UpdateAnnotationInputSchema = AnnotationFieldsSchema.partial()
+  .extend({
+    siteId: SiteIdSchema,
+    annotationId: SiteIdSchema,
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.occurredAt !== undefined ||
+      value.title !== undefined ||
+      value.description !== undefined,
+    "An annotation patch must change at least one field",
+  );
+
 export const ListSitesInputSchema = z
   .object({ page: ResourcePageRequestSchema })
   .strict();

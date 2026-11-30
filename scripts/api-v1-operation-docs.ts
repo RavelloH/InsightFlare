@@ -157,6 +157,7 @@ export const apiV1PathParameterDocs: Record<string, ApiV1PathParameterDoc> = {
   siteId: { description: "ID of the site (see List sites)." },
   funnelId: { description: "ID of the funnel." },
   goalId: { description: "ID of the goal." },
+  annotationId: { description: "ID of the site annotation." },
   savedFilterId: { description: "ID of the saved filter." },
   dimension: {
     description:
@@ -728,6 +729,36 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
     description:
       "Returns the number of sessions or visitors that reached each step of a saved funnel, and the conversion and drop-off between steps.",
     requestExample: { timeRange: last7Days, funnelId: "fnl_123" },
+  },
+
+  /* Annotations */
+  "annotations.list": {
+    summary: "List site annotations",
+    description:
+      "Lists site annotations in descending occurrence time and ID order.",
+    fields: {
+      from: "Inclusive Unix timestamp in milliseconds.",
+      to: "Exclusive Unix timestamp in milliseconds.",
+    },
+  },
+  "annotations.create": {
+    summary: "Create site annotation",
+    description:
+      "Records historical context without changing collected analytics.",
+    requestExample: { title: "Release", occurredAt: 1700000000000 },
+  },
+  "annotations.get": {
+    summary: "Get site annotation",
+    description: "Returns one annotation for the authorized site.",
+  },
+  "annotations.update": {
+    summary: "Update site annotation",
+    description: "Updates only supplied annotation fields.",
+    requestExample: { title: "Release v2" },
+  },
+  "annotations.delete": {
+    summary: "Delete site annotation",
+    description: "Deletes an annotation without changing collected data.",
   },
 
   /* Goals */

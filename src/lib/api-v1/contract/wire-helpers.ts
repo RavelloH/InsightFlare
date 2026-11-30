@@ -53,6 +53,7 @@ export function jsonSuccess(
     status?: number;
     meta?: Record<string, unknown>;
     links?: Record<string, string>;
+    includeGeneratedAt?: boolean;
     headers?: Record<string, string>;
   } = {},
 ): Response {
@@ -63,7 +64,9 @@ export function jsonSuccess(
       ...(options.links ? { links: options.links } : {}),
       meta: {
         ...(options.meta ?? {}),
-        generatedAt: generatedAt(),
+        ...(options.includeGeneratedAt === false
+          ? {}
+          : { generatedAt: generatedAt() }),
         requestId,
       },
     },
@@ -79,6 +82,7 @@ export function jsonList(
     status?: number;
     meta?: Record<string, unknown>;
     links?: Record<string, string>;
+    includeGeneratedAt?: boolean;
     headers?: Record<string, string>;
   } = {},
 ): Response {

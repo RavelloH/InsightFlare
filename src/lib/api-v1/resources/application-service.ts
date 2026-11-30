@@ -17,6 +17,10 @@ import {
   type TrackingSettingsSchema,
 } from "@/lib/api-v1/contract/resources";
 import {
+  type AnnotationOperation,
+  executeAuthorizedAnnotationOperation,
+} from "@/lib/api-v1/resources/annotations-service";
+import {
   and,
   compileD1Mutation,
   compileD1Query,
@@ -155,6 +159,7 @@ function siteLinks(siteId: string): Record<string, string> {
     settingsSharing: `${base}/settings/sharing`,
     funnels: `${base}/funnels`,
     goals: `${base}/goals`,
+    annotations: `${base}/annotations`,
     analyticsOverview: `${base}/analytics/overview`,
   };
 }
@@ -526,6 +531,22 @@ export function createResourceApplicationService(
       }
       const site = await siteById(env, context, request.siteId);
       if (!site) return failed("not_found") as never;
+      if (operation.startsWith("annotations.")) {
+        return (await executeAuthorizedAnnotationOperation(
+          env,
+          {
+            siteId: site.id,
+            audience: [
+              "api-v1",
+              context.teamId,
+              [...new Set(context.siteIds)].sort(),
+            ],
+            actorId: context.actorId,
+          },
+          operation as AnnotationOperation,
+          input as ApiV1ApplicationOperationMap[AnnotationOperation]["input"],
+        )) as never;
+      }
       if (operation === "sites.get") return ok(siteResource(site)) as never;
       if (operation === "sites.delete") {
         await deleteSiteData(env, site.id);

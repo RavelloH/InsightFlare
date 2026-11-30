@@ -44,6 +44,7 @@ import {
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { Env } from "@/lib/edge/types";
+import { startAnnotationInitialRead } from "@/lib/site-annotations/server/initial-read";
 
 export interface ResolvedTeamDashboardRequest {
   readonly env: Env;
@@ -276,6 +277,26 @@ export async function startSiteAnalyticsStream(input: {
   // A fixed page identifier separates complete SSR invocations from CSR APIs.
   if (!new URL(request.url).pathname.startsWith("/_serverFn/")) {
     logger?.setRouteKey(`page.dashboard.analytics.${page}`);
+  }
+  if (
+    [
+      "overview",
+      "pages",
+      "referrers",
+      "campaigns",
+      "browsers",
+      "devices",
+      "performance",
+      "events",
+    ].includes(page)
+  ) {
+    startAnnotationInitialRead({
+      request,
+      env,
+      siteId: site.id,
+      window,
+      reads,
+    });
   }
   const allowedPaths = new Set(
     page === "events"
