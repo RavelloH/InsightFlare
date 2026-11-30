@@ -8,6 +8,21 @@
 export const INVOCATION_METRICS_DATASET =
   "insightflare_invocation_metrics" as const;
 export const INVOCATION_METRICS_SCHEMA_VERSION = 1 as const;
+// Shared by trusted entrypoint recording, AE writer/reader and URL filters.
+// Only code-owned route templates and fixed route keys belong in AE.
+// ASCII keys capped at 72 leave room for the result-class index suffix.
+export const INVOCATION_ROUTE_KEY_MAX_LENGTH = 72;
+export const INVOCATION_ROUTE_KEY_PATTERN =
+  /^(?:api:\/[A-Za-z0-9_./:{}*-]+|api\.other|page\.(?:other|dashboard\.(?:workspace|team|other|analytics\.(?:overview|pages|referrers|campaigns|browsers|devices|geo|performance|events|visitors|sessions)))|server_function\.(?:handler|dashboard\.bootstrap)|do\.(?:ingest|snapshot|active|diagnostic|reconcile|flush|ws|other|alarm|websocket)|scheduled\.tasks)$/;
+export function isInvocationRouteKey(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= INVOCATION_ROUTE_KEY_MAX_LENGTH &&
+    value === value.trim() &&
+    INVOCATION_ROUTE_KEY_PATTERN.test(value)
+  );
+}
+
 export const INVOCATION_METRICS_BLOBS = [
   "source",
   "trigger",

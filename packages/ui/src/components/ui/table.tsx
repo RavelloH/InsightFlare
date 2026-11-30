@@ -79,12 +79,20 @@ function TableHead({ className, ...props }: React.ComponentProps<"th">) {
   );
 }
 
-function TableCell({ className, ...props }: React.ComponentProps<"td">) {
+function TableCell({
+  className,
+  adjustCheckboxPadding = true,
+  ...props
+}: React.ComponentProps<"td"> & {
+  /** Disable the descendant checkbox selector when the cell cannot contain one. */
+  adjustCheckboxPadding?: boolean;
+}) {
   return (
     <td
       data-slot="table-cell"
       className={cn(
-        "p-2 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0",
+        "p-2 align-middle whitespace-nowrap",
+        adjustCheckboxPadding && "[&:has([role=checkbox])]:pr-0",
         className,
       )}
       {...props}

@@ -54,7 +54,7 @@ vi.mock("@/lib/edge/admin/auth", () => ({
     email: string;
     name: string | null;
     system_role: string;
-    timezone: string;
+    preferences_json: string;
     created_at: number;
     updated_at: number;
   }) => ({
@@ -63,7 +63,7 @@ vi.mock("@/lib/edge/admin/auth", () => ({
     email: u.email,
     name: u.name || "",
     systemRole: u.system_role === "admin" ? "admin" : "user",
-    timeZone: u.timezone || "",
+    timeZone: JSON.parse(u.preferences_json).timeZone || "",
     createdAt: u.created_at,
     updatedAt: u.updated_at,
   }),
@@ -100,7 +100,7 @@ type Actor = {
     name: string | null;
     password_hash: string | null;
     system_role: string;
-    timezone: string;
+    preferences_json: string;
     created_at: number;
     updated_at: number;
   };
@@ -121,7 +121,7 @@ const actor: Actor = {
     name: "Actor",
     password_hash: "hash",
     system_role: "admin",
-    timezone: "UTC",
+    preferences_json: JSON.stringify({ timeZone: "UTC" }),
     created_at: 100,
     updated_at: 200,
   },
@@ -309,7 +309,7 @@ describe("admin handler low branches", () => {
     const updateStatement = statement();
     const updatedUser = {
       ...actor.user,
-      timezone: "UTC",
+      preferences_json: JSON.stringify({ timeZone: "UTC" }),
       updated_at: 300,
     };
     byIdMock.mockResolvedValueOnce(updatedUser);
@@ -333,12 +333,8 @@ describe("admin handler low branches", () => {
     expect(verifyPasswordMock).not.toHaveBeenCalled();
     expect(hashPasswordMock).not.toHaveBeenCalled();
     expect(updateStatement.bind).toHaveBeenCalledWith(
-      "actor",
-      "actor@example.test",
       "Updated Actor",
-      "hash",
-      "UTC",
-      "",
+      JSON.stringify({ timeZone: "UTC" }),
       "actor-1",
     );
   });

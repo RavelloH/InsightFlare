@@ -1,5 +1,6 @@
 import { argon2id } from "@noble/hashes/argon2.js";
 
+import { readAccountPreferences } from "@/lib/account-preferences";
 import { toTeamRole } from "@/lib/dashboard/permissions";
 import {
   aggregate,
@@ -35,7 +36,6 @@ import { requireSession } from "@/lib/edge/auth/session-auth";
 import { memoizeRequestRead } from "@/lib/edge/runtime/request-read-cache";
 import type { Env } from "@/lib/edge/types";
 import { clampString } from "@/lib/edge/utils";
-import { isValidLocale } from "@/lib/i18n/config";
 import { una } from "@/lib/response";
 
 export type UserRow = {
@@ -45,8 +45,7 @@ export type UserRow = {
   name: string | null;
   password_hash: string | null;
   system_role: string;
-  timezone: string;
-  preferred_locale?: string | null;
+  preferences_json: string;
   created_at: number;
   updated_at: number;
 };
@@ -92,8 +91,7 @@ function userQuery() {
     name: users.columns.name,
     password_hash: users.columns.password_hash,
     system_role: users.columns.system_role,
-    timezone: users.columns.timezone,
-    preferred_locale: users.columns.preferred_locale,
+    preferences_json: users.columns.preferences_json,
     created_at: users.columns.created_at,
     updated_at: users.columns.updated_at,
   });
@@ -278,17 +276,21 @@ export async function verifyPassword(
   return false;
 }
 
-export const toPublicUser = (u: UserRow) => ({
-  id: u.id,
-  username: u.username,
-  email: u.email,
-  name: u.name || "",
-  systemRole: u.system_role === "admin" ? "admin" : "user",
-  timeZone: u.timezone || "",
-  preferredLocale: isValidLocale(u.preferred_locale) ? u.preferred_locale : "",
-  createdAt: u.created_at,
-  updatedAt: u.updated_at,
-});
+export const toPublicUser = (u: UserRow) => {
+  const preferences = readAccountPreferences(u.preferences_json);
+  return {
+    id: u.id,
+    username: u.username,
+    email: u.email,
+    name: u.name || "",
+    systemRole: u.system_role === "admin" ? "admin" : "user",
+    timeZone: preferences.timeZone,
+    preferredLocale: preferences.preferredLocale,
+    preferences,
+    createdAt: u.created_at,
+    updatedAt: u.updated_at,
+  };
+};
 
 export async function byId(env: Env, id: string): Promise<UserRow | null> {
   const users = userQuery();

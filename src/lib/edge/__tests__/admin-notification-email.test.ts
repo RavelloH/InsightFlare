@@ -27,7 +27,7 @@ const actor = {
     name: "Admin",
     password_hash: null,
     system_role: "admin",
-    timezone: "UTC",
+    preferences_json: JSON.stringify({ timeZone: "UTC" }),
     created_at: 1,
     updated_at: 1,
   },

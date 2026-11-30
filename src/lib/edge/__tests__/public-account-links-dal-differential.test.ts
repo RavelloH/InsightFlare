@@ -45,7 +45,7 @@ function createFixture(options: { includeUser?: boolean } = {}): Fixture {
   database.function("unixepoch", () => FIXED_TIME);
   databases.add(database);
   const insertUser = database.prepare(
-    "INSERT INTO users (id,email,name,username,system_role,timezone,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+    "INSERT INTO users (id,email,name,username,system_role,preferences_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
   );
   insertUser.run(
     ADMIN_ID,
@@ -53,7 +53,7 @@ function createFixture(options: { includeUser?: boolean } = {}): Fixture {
     "Administrator",
     "admin",
     "admin",
-    "UTC",
+    JSON.stringify({ timeZone: "UTC" }),
     10,
     10,
   );
@@ -64,7 +64,7 @@ function createFixture(options: { includeUser?: boolean } = {}): Fixture {
       "Invitee",
       "invitee",
       "user",
-      "UTC",
+      JSON.stringify({ timeZone: "UTC" }),
       20,
       20,
     );
@@ -162,7 +162,7 @@ function memberships(database: DatabaseSync) {
 function users(database: DatabaseSync) {
   return database
     .prepare(
-      "SELECT id,username,email,name,system_role,timezone,preferred_locale,created_at,updated_at FROM users ORDER BY id",
+      "SELECT id,username,email,name,system_role,preferences_json,created_at,updated_at FROM users ORDER BY id",
     )
     .all();
 }

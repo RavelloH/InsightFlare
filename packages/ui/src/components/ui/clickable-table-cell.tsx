@@ -10,6 +10,7 @@ export interface ClickableTableCellProps {
   buttonClassName?: string;
   focusable?: boolean;
   ariaLabel?: string;
+  adjustCheckboxPadding?: boolean;
 }
 
 export function ClickableTableCell({
@@ -19,9 +20,13 @@ export function ClickableTableCell({
   buttonClassName,
   focusable = false,
   ariaLabel,
+  adjustCheckboxPadding,
 }: ClickableTableCellProps) {
   return (
-    <TableCell className={cn("p-0", className)}>
+    <TableCell
+      className={cn("p-0", className)}
+      adjustCheckboxPadding={adjustCheckboxPadding}
+    >
       <button
         type="button"
         tabIndex={focusable ? undefined : -1}

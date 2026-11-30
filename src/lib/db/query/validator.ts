@@ -230,6 +230,24 @@ function validateExpression(
     }
     case "function":
       if (
+        expression.name === "json_patch" ||
+        expression.name === "json_extract"
+      ) {
+        if (expression.arguments.length !== 2)
+          invalid(`${expression.name}() requires exactly two arguments`);
+        for (const child of expression.arguments) {
+          validateExpression(child, scopes, activeSources, allowExcluded);
+          if (child.resultType.affinity !== "text" || child.resultType.nullable)
+            invalid(`${expression.name}() requires non-null text arguments`);
+        }
+        validateResultType(
+          expression,
+          "text",
+          expression.name === "json_extract",
+        );
+        return;
+      }
+      if (
         !["lower", "upper", "trim", "length", "abs", "round"].includes(
           expression.name,
         )

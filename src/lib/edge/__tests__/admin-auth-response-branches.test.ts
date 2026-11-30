@@ -59,7 +59,7 @@ type UserRow = {
   name: string | null;
   password_hash: string | null;
   system_role: string;
-  timezone: string;
+  preferences_json: string;
   created_at: number;
   updated_at: number;
 };
@@ -99,7 +99,7 @@ function userRow(overrides: Partial<UserRow> = {}): UserRow {
     name: "Admin User",
     password_hash: argonHash("secret-password"),
     system_role: "admin",
-    timezone: "UTC",
+    preferences_json: JSON.stringify({ timeZone: "UTC" }),
     created_at: 100,
     updated_at: 200,
     ...overrides,
@@ -227,7 +227,7 @@ describe("admin auth low branches", () => {
         userRow({
           name: null,
           system_role: "owner",
-          timezone: "",
+          preferences_json: JSON.stringify({ timeZone: "" }),
         }),
       ),
     ).toMatchObject({
