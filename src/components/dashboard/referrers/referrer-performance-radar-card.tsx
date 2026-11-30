@@ -3,6 +3,7 @@ import {
   buildPerformanceRadarMaxByMetric,
   PerformanceRadarChart,
 } from "@insightflare/product-ui/charts";
+import { AdaptiveSiteIcon } from "@insightflare/product-ui/site-icon";
 import { AsyncContent as ContentSwitch } from "@insightflare/ui/async-content";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Card, CardContent, CardTitle } from "@insightflare/ui/card";
@@ -235,19 +236,13 @@ function ReferrerMetadataPanel({
       >
         <div className="min-w-0 space-y-2 sm:space-y-4">
           <div className="flex h-10 min-w-0 items-center gap-3">
-            {metadata?.icon ? (
-              <img
-                src={metadata.icon}
-                alt=""
-                width={28}
-                height={28}
-                className="size-7 shrink-0 rounded-[4px] border border-border/60 object-contain"
-              />
-            ) : (
-              <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-[4px] border border-border/60 bg-muted/20 text-[11px] font-semibold text-muted-foreground">
-                {domainMonogram(label)}
-              </span>
-            )}
+            <AdaptiveSiteIcon
+              src={metadata?.icon}
+              fallback={domainMonogram(label)}
+              size={28}
+              className="rounded-[4px] border border-border/60 overflow-hidden"
+              fallbackClassName="bg-muted/20 text-[11px] font-semibold"
+            />
 
             <div className="min-w-0">
               {urlTarget ? (

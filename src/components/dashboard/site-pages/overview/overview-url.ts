@@ -23,28 +23,7 @@ export function toAbsoluteHttpsUrl(value: string): string | null {
   }
 }
 
-export function resolveFaviconUrlForLabel(value: string): string | null {
-  const raw = value.trim();
-  if (raw.length === 0 || (raw.startsWith("/") && !raw.startsWith("//"))) {
-    return null;
-  }
-  try {
-    if (ABSOLUTE_URL_PATTERN.test(raw)) {
-      const parsed = new URL(raw);
-      return `${parsed.origin}/favicon.ico`;
-    }
-    if (raw.startsWith("//")) {
-      const parsed = new URL(`https:${raw}`);
-      return `${parsed.origin}/favicon.ico`;
-    }
-    const hostname = sanitizeHostname(raw);
-    if (!hostname) return null;
-    const parsed = new URL(`https://${hostname}`);
-    return `${parsed.origin}/favicon.ico`;
-  } catch {
-    return null;
-  }
-}
+export { resolveFaviconUrlForLabel } from "@insightflare/product-ui/site-icon";
 
 export function leadingLabelLetter(value: string): string {
   const normalized = value.trim();

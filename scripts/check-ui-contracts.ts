@@ -189,6 +189,8 @@ const productComponentSubpaths = Object.keys(productPackage.exports)
       entry !== "labels" &&
       // Pure palette calculation is a public utility, not a visual component.
       entry !== "chart-colors" &&
+      // Technology URL and key resolution is a non-visual utility.
+      entry !== "icons" &&
       entry !== "showcase",
   );
 

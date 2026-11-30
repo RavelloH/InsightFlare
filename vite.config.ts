@@ -12,6 +12,7 @@ import productUiPackage from "./packages/product-ui/package.json" with { type: "
 import uiPackage from "./packages/ui/package.json" with { type: "json" };
 import { generateFlagAssets } from "./scripts/generate-flag-assets";
 import { generateStaticHeaders } from "./scripts/generate-static-headers";
+import { generateTechnologyIconAssets } from "./scripts/generate-technology-icon-assets";
 import { regenerateAppMessages } from "./scripts/i18n-check/prune";
 import packageJson from "./package.json" with { type: "json" };
 
@@ -126,6 +127,7 @@ export default defineConfig(async ({ mode }) => {
   await regenerateAppMessages();
   const publicDir = path.resolve(import.meta.dirname, "public");
   const flagAssets = await generateFlagAssets(publicDir);
+  await generateTechnologyIconAssets(publicDir);
   await generateStaticHeaders(publicDir);
   const env = loadEnv(mode, process.cwd(), "");
   const isE2E = process.env.INSIGHTFLARE_E2E === "1";
@@ -179,6 +181,25 @@ export default defineConfig(async ({ mode }) => {
       ],
     },
     plugins: [
+      {
+        name: "insightflare:technology-icon-assets",
+        enforce: "pre" as const,
+        resolveId(source: string) {
+          const match =
+            /^([.][.]\/assets\/)(browser|os)\/([a-z0-9-]+)[.]svg[?]url&no-inline$/.exec(
+              source,
+            );
+          if (match)
+            return "\0technology-icon:" + match[2] + "/" + match[3] + ".svg";
+        },
+        load(id: string) {
+          if (id.startsWith("\0technology-icon:"))
+            return (
+              "export default " +
+              JSON.stringify("/images/" + id.slice("\0technology-icon:".length))
+            );
+        },
+      },
       {
         name: "yaml-as-json",
         transform(code: string, id: string) {

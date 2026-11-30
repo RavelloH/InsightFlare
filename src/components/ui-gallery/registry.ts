@@ -43,6 +43,7 @@ import {
 } from "@insightflare/product-ui/realtime";
 import { retentionMatrixContract } from "@insightflare/product-ui/retention";
 import { shareBreakdownContract } from "@insightflare/product-ui/sharing";
+import { siteIconContract } from "@insightflare/product-ui/site-icon";
 import {
   SiteScopeSelector,
   siteScopeSelectorContract,
@@ -2307,6 +2308,9 @@ const galleryContracts = {
         onChange: () => {},
       }),
   ),
+  siteIcon: registerPropCards(siteIconContract, [
+    propCard("size", [propValue(16), propValue(20), propValue(28)]),
+  ]),
   flagIcon: registerPropCards(flagIconContract, [
     propCard("icon", [
       propValue("flagpack:us"),
@@ -2929,6 +2933,13 @@ export const uiGalleryRegistry: readonly UiGalleryEntry[] = [
     apiEntry: "@insightflare/product-ui/site-scope-selector",
     previewAlignment: "start",
     contract: galleryContracts.siteScopeSelector,
+  },
+  {
+    slug: "site-icon",
+    packageType: "product-ui",
+    apiEntry: "@insightflare/product-ui/site-icon",
+    maxValuesPerRow: 3,
+    contract: galleryContracts.siteIcon,
   },
   {
     slug: "flag-icon",

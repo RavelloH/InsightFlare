@@ -1741,6 +1741,9 @@ describe("typed D1 query compiler", () => {
         '{"updated":true}',
         '{"updated":true}',
       ]);
+      const beforeUpsert = db.prepare("SELECT unixepoch() AS now").get() as {
+        now: number;
+      };
       executeRun(db, compiledUpsert);
       expect(
         db
@@ -1751,11 +1754,11 @@ describe("typed D1 query compiler", () => {
       const currentTime = db.prepare("SELECT unixepoch() AS now").get() as {
         now: number;
       };
-      expect(
-        db
-          .prepare("SELECT updated_at FROM configs WHERE config_key = ?")
-          .get("clock"),
-      ).toEqual({ updated_at: currentTime.now });
+      const updated = db
+        .prepare("SELECT updated_at FROM configs WHERE config_key = ?")
+        .get("clock") as { updated_at: number };
+      expect(updated.updated_at).toBeGreaterThanOrEqual(beforeUpsert.now);
+      expect(updated.updated_at).toBeLessThanOrEqual(currentTime.now);
     } finally {
       db.close();
     }
