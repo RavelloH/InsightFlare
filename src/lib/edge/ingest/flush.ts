@@ -1,4 +1,4 @@
-import { createDatabaseRuntime, type DatabaseStatement } from "@/lib/db";
+import { createDatabaseRuntime } from "@/lib/db";
 import { runWithQueryIdentity } from "@/lib/edge/analytics-engine/query-registry";
 import type { TrafficVisitSnapshot } from "@/lib/edge/analytics-engine/traffic-writer";
 import { clampString } from "@/lib/edge/utils";
@@ -24,14 +24,9 @@ import {
   deleteAnalyticsSession,
   readDueAnalyticsSessions,
 } from "./session-state";
-import {
-  visitBindings,
-  visitDetailBindings,
-  visitDetailsUpdateSql,
-  visitStateUpsertSql,
-} from "./sql";
 import { toUnixSeconds } from "./time";
 import type { BufferedCustomEventRow, BufferedVisitRow } from "./types";
+import { prepareVisitStatements } from "./visit-statement-builder";
 interface FlushBufferFields {
   bufferRevision: number;
   flushDueAt: number | null;
@@ -995,23 +990,6 @@ function nextDueAtAfterRetry(
     return retryAt;
   }
   return Math.min(row.nextDueAt, retryAt);
-}
-function prepareVisitStatements(
-  row: BufferedVisitRow,
-  sitePk: number,
-): DatabaseStatement[] {
-  return [
-    {
-      sql: visitStateUpsertSql(row.status),
-      bindings: visitBindings(row, sitePk),
-      tag: "ingest.visits.upsert_state",
-    },
-    {
-      sql: visitDetailsUpdateSql(row.status),
-      bindings: visitDetailBindings(row),
-      tag: "ingest.visits.update_details",
-    },
-  ];
 }
 async function flushRowsIndividually(
   context: IngestFlushContext,
