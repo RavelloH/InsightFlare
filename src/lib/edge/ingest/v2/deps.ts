@@ -1,5 +1,12 @@
 import type { DependencyState, ReducerState } from "@/lib/edge/ingest/v2/state";
 
+import type { ControlLine } from "./lines";
+import {
+  appendWalLineInTransaction,
+  readWalMeta,
+  type WalStorage,
+} from "./wal";
+
 const INITIAL_RETRY_MS = 60_000;
 const MAX_RETRY_MS = 60 * 60_000;
 
@@ -66,11 +73,91 @@ export function dueDependencies(
   state: ReducerState,
   now: number,
   limit: number,
+  maxSeq = Infinity,
 ): Array<[string, DependencyState]> {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 400)
     throw new Error("Invalid LogDO dependency budget");
   return [...state.dependencies]
-    .filter(([, dependency]) => dependency.nextDueAt <= now)
+    .filter(
+      ([, dependency]) =>
+        dependency.nextDueAt <= now && dependency.seq <= maxSeq,
+    )
     .sort((a, b) => a[1].nextDueAt - b[1].nextDueAt || a[1].seq - b[1].seq)
     .slice(0, limit);
+}
+
+export type DependencyOutcome = Extract<
+  ControlLine,
+  { k: "dep" }
+>["outcomes"][number];
+
+/** Apply only the exact revision captured before the asynchronous D1 work. */
+export function applyDependencyLine(
+  state: ReducerState,
+  line: Extract<ControlLine, { k: "dep" }>,
+): void {
+  if (line.s !== state.seq + 1)
+    throw new Error("Noncontiguous LogDO dependency outcome");
+  for (const outcome of line.outcomes) {
+    const current = state.dependencies.get(outcome.key);
+    if (!current || current.seq !== outcome.seq) continue;
+    if (outcome.action === "retry") {
+      markDependencyFailure(state, outcome.key, line.t);
+      continue;
+    }
+    if (outcome.action === "orphan" && current.kind !== "event")
+      throw new Error("Cannot discard a LogDO Visit patch as an orphan");
+    state.dependencies.delete(outcome.key);
+    if (current.kind === "event") {
+      const eventId = outcome.key.slice("event\u0000".length);
+      const event = state.events.get(eventId);
+      if (event?.seq === current.seq) {
+        if (outcome.action === "orphan") state.events.delete(eventId);
+        else event.waitingForVisit = false;
+      }
+      const pending = state.pendingEventsByVisit.get(current.visitId);
+      if (pending) {
+        const remaining = pending.filter((id) => id !== eventId);
+        if (remaining.length)
+          state.pendingEventsByVisit.set(current.visitId, remaining);
+        else state.pendingEventsByVisit.delete(current.visitId);
+      }
+    } else if (current.kind === "identify") {
+      if (
+        state.pendingIdentitiesByVisit.get(current.visitId)?.seq === current.seq
+      )
+        state.pendingIdentitiesByVisit.delete(current.visitId);
+    } else if (
+      state.pendingPerformanceByVisit.get(current.visitId)?.seq === current.seq
+    ) {
+      state.pendingPerformanceByVisit.delete(current.visitId);
+    }
+  }
+  state.seq = line.s;
+}
+
+/** Outcome and retry schedule survive hibernation without extra tables. */
+export function persistDependencyOutcomes(
+  storage: WalStorage,
+  state: ReducerState,
+  outcomes: readonly DependencyOutcome[],
+  now: number,
+): void {
+  const current = outcomes.filter(
+    (outcome) => state.dependencies.get(outcome.key)?.seq === outcome.seq,
+  );
+  if (!current.length) return;
+  const line: Extract<ControlLine, { k: "dep" }> = {
+    s: state.seq + 1,
+    t: now,
+    k: "dep",
+    outcomes: current.map((outcome) => ({ ...outcome })),
+  };
+  storage.transactionSync(() => {
+    const meta = readWalMeta(storage);
+    if (!meta || meta.seq !== state.seq || meta.epoch !== state.epoch)
+      throw new Error("LogDO dependency outcome has stale WAL head");
+    appendWalLineInTransaction(storage, line);
+  });
+  applyDependencyLine(state, line);
 }

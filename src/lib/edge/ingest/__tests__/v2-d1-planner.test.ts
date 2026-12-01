@@ -345,3 +345,261 @@ describe("LogDO D1 flush coordinator", () => {
     }
   });
 });
+
+describe("LogDO dependency flush integration", () => {
+  function database() {
+    const d1 = new D1Harness();
+    d1.db.exec(readFileSync("docs/schema.sql", "utf8"));
+    d1.db.exec(
+      "INSERT INTO site_identities (site_pk, site_id) VALUES (1, 'site')",
+    );
+    const seed = (id: string) =>
+      d1.db
+        .prepare(
+          "INSERT INTO visits (visit_id, site_id, site_pk, visitor_id, session_id, status, started_at, last_activity_at, pathname, hostname) VALUES (?, 'site', 1, 'visitor', 'session', 'open', 1000, 1000, '/', 'example.com')",
+        )
+        .run(id);
+    return { d1, db: createDatabaseRuntime(d1 as unknown as D1Database), seed };
+  }
+  it("flushes a waiting event when its local parent arrives, then recovers the durable outcome", async () => {
+    const { storage, engine, pv, ev } = setup();
+    const { d1, db } = database();
+    try {
+      ev(event("waiting", "late"));
+      const coordinator = new D1FlushCoordinator();
+      const input = { db, storage, engine, sitePk: 1, now: () => 3_000 };
+      await coordinator.flush(input);
+      expect(engine.state.dependencies.size).toBe(1);
+      pv("late");
+      const outcome = await coordinator.flush(input);
+      expect(outcome.dependencies?.resolved).toBe(1);
+      expect(outcome.dependencies?.events.map((e) => e.record.eventId)).toEqual(
+        ["waiting"],
+      );
+      expect(d1.db.prepare("SELECT event_id FROM custom_events").all()).toEqual(
+        [{ event_id: "waiting" }],
+      );
+      expect(engine.state.dependencies.size).toBe(0);
+      const recovered = new LogDoStorageEngine(storage.restart(), () => {});
+      expect(recovered.state.dependencies.size).toBe(0);
+      expect(recovered.state.events.get("waiting")?.waitingForVisit).toBe(
+        false,
+      );
+      expect(recovered.state.pendingEventsByVisit.size).toBe(0);
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+  it("retries persistently, drops only an expired missing event, and retains unknown Visit patches", async () => {
+    const { storage, engine, ev } = setup();
+    const { d1, db } = database();
+    try {
+      ev(event("missing", "absent"));
+      engine.append({
+        k: "id",
+        t: 2_500,
+        r: {
+          kind: "identify",
+          siteId: "site",
+          visitId: "absent",
+          userId: "u",
+          userName: "",
+          receivedAt: 2_500,
+        },
+      });
+      let now = 70_000;
+      const coordinator = new D1FlushCoordinator();
+      const input = { db, storage, engine, sitePk: 1, now: () => now };
+      const first = await coordinator.flush(input);
+      expect(first.dependencies?.retried).toBe(2);
+      expect(first.dependencies?.statements).toBe(1);
+      expect(d1.batchCalls).toBe(2);
+      const recovered = new LogDoStorageEngine(storage.restart(), () => {});
+      expect(
+        [...recovered.state.dependencies.values()].map((d) => d.attempts),
+      ).toEqual([1, 1]);
+      now = 13 * 60 * 60_000;
+      const second = await coordinator.flush(input);
+      expect(second.dependencies?.orphaned).toBe(1);
+      expect(second.dependencies?.retried).toBe(1);
+      expect(engine.state.events.has("missing")).toBe(false);
+      expect(engine.state.dependencies.size).toBe(1);
+      expect(engine.state.pendingIdentitiesByVisit.get("absent")?.userId).toBe(
+        "u",
+      );
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+  it("recovers a lost dependency write response without repeating dictionary writes", async () => {
+    const { storage, engine, ev } = setup();
+    const { d1, db, seed } = database();
+    try {
+      seed("persisted");
+      ev(event("event", "persisted"));
+      let now = 3_000;
+      const coordinator = new D1FlushCoordinator();
+      const input = { db, storage, engine, sitePk: 1, now: () => now };
+      await coordinator.flush(input);
+      now = 70_000;
+      d1.loseResponseAfterCommit = true;
+      await expect(coordinator.flush(input)).rejects.toThrow(
+        "lost D1 response",
+      );
+      expect(engine.state.dependencies.size).toBe(1);
+      expect(d1.db.prepare("SELECT event_id FROM custom_events").all()).toEqual(
+        [{ event_id: "event" }],
+      );
+      d1.db.exec("UPDATE custom_event_names SET last_seen_at = 500");
+      const recovered = new LogDoStorageEngine(storage.restart(), () => {});
+      const outcome = await new D1FlushCoordinator().flush({
+        ...input,
+        storage: storage.restart(),
+        engine: recovered,
+      });
+      expect(outcome.dependencies?.resolved).toBe(1);
+      expect(
+        d1.db.prepare("SELECT last_seen_at FROM custom_event_names").get(),
+      ).toEqual({ last_seen_at: 500 });
+      expect(recovered.state.dependencies.size).toBe(0);
+      expect(
+        d1.db.prepare("SELECT last_activity_at FROM visits").get(),
+      ).toEqual({ last_activity_at: 2000 });
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+  it("fences dependency writes after a newer owner acquires the stream", async () => {
+    const { storage, engine, ev } = setup();
+    const { d1, db, seed } = database();
+    try {
+      seed("persisted");
+      ev(event("fenced", "persisted"));
+      let now = 3_000;
+      const coordinator = new D1FlushCoordinator();
+      const input = { db, storage, engine, sitePk: 1, now: () => now };
+      await coordinator.flush(input);
+      now = 70_000;
+      d1.beforeBatch = () => {
+        d1.beforeBatch = null;
+        d1.db.exec(
+          "UPDATE ingest_streams SET epoch = epoch + 1 WHERE site_pk = 1",
+        );
+      };
+      await expect(coordinator.flush(input)).rejects.toThrow();
+      expect(engine.state.dependencies.size).toBe(1);
+      expect(d1.db.prepare("SELECT event_id FROM custom_events").all()).toEqual(
+        [],
+      );
+      expect(
+        new LogDoStorageEngine(storage.restart(), () => {}).state.dependencies
+          .size,
+      ).toBe(1);
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+
+  it("does not reapply a superseded identity when its parent absorbed a newer revision", async () => {
+    const { storage, engine, pv } = setup();
+    const { d1, db } = database();
+    try {
+      const identify = (userId: string, at: number) =>
+        engine.append({
+          k: "id",
+          t: at,
+          r: {
+            kind: "identify",
+            siteId: "site",
+            visitId: "late",
+            userId,
+            userName: "",
+            receivedAt: at,
+          },
+        });
+      identify("old", 1_000);
+      pv("late");
+      identify("new", 2_000);
+      const outcome = await new D1FlushCoordinator().flush({
+        db,
+        storage,
+        engine,
+        sitePk: 1,
+        now: () => 3_000,
+      });
+      expect(outcome.dependencies?.resolved).toBe(1);
+      expect(d1.db.prepare("SELECT user_id FROM visits").get()).toEqual({
+        user_id: "new",
+      });
+      expect(engine.state.dependencies.size).toBe(0);
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+  it("writes D1-only identity and performance and persists the latest dependency revision across an await", async () => {
+    const { storage, engine } = setup();
+    const { d1, db, seed } = database();
+    try {
+      seed("persisted");
+      const identify = (userId: string, at: number) =>
+        engine.append({
+          k: "id",
+          t: at,
+          r: {
+            kind: "identify",
+            siteId: "site",
+            visitId: "persisted",
+            userId,
+            userName: "",
+            receivedAt: at,
+          },
+        });
+      identify("first", 1_000);
+      engine.append({
+        k: "leave",
+        t: 2_000,
+        r: {
+          kind: "leave",
+          siteId: "site",
+          visitId: "missing",
+          performanceVisitId: "persisted",
+          receivedAt: 2_000,
+          leaveAt: 2_000,
+          durationMs: null,
+          exitReason: "",
+          performance: { lcp: 123 },
+        },
+      });
+      let now = 3_000;
+      const coordinator = new D1FlushCoordinator();
+      const input = { db, storage, engine, sitePk: 1, now: () => now };
+      await coordinator.flush(input);
+      now = 70_000;
+      d1.beforeBatch = () => {
+        d1.beforeBatch = null;
+        identify("newest", now);
+      };
+      await coordinator.flush(input);
+      expect(
+        engine.state.pendingIdentitiesByVisit.get("persisted")?.userId,
+      ).toBe("newest");
+      expect(d1.db.prepare("SELECT perf_lcp_ms FROM visits").get()).toEqual({
+        perf_lcp_ms: 123,
+      });
+      now = 140_000;
+      await coordinator.flush(input);
+      expect(
+        d1.db.prepare("SELECT user_id, user_name FROM visits").get(),
+      ).toEqual({ user_id: "newest", user_name: null });
+      expect(engine.state.dependencies.size).toBe(0);
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+});

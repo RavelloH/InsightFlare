@@ -65,6 +65,16 @@ export type ControlLine =
       dd: string[];
       ew: { name: string; version: number };
     }
+  | {
+      s: number;
+      t: number;
+      k: "dep";
+      outcomes: Array<{
+        key: string;
+        seq: number;
+        action: "resolved" | "retry" | "orphan";
+      }>;
+    }
   | { s: number; t: number; k: "epoch"; e: number }
   | {
       s: number;

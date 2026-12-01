@@ -5,6 +5,7 @@ import {
   promoteColdVisit,
 } from "./cold-tier";
 import { applyAckLine, applyEpochLine } from "./control";
+import { applyDependencyLine } from "./deps";
 import { MemoryIndexes } from "./indexes";
 import type { CoreLine, LogLine } from "./lines";
 import type { ReducerState } from "./state";
@@ -78,6 +79,9 @@ function replayLine(
       return;
     case "ack":
       applyAckLine(state, line);
+      return;
+    case "dep":
+      applyDependencyLine(state, line);
       return;
     case "epoch":
       applyEpochLine(state, line);

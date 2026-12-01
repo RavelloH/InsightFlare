@@ -3,6 +3,7 @@ import type { DatabaseRuntime } from "@/lib/db";
 import { applyAckLine, writeReceiptAck } from "./control";
 import { D1CursorConsumer } from "./d1-consumer";
 import { hasPendingD1Work, planD1Flush } from "./d1-planner";
+import { consumeDependencies, nextDependencyAt } from "./dependency-consumer";
 import type { LogDoStorageEngine } from "./engine-storage";
 import { readStreamReceipt, registerStreamEpoch } from "./stream-receipt";
 import type { WalStorage } from "./wal";
@@ -31,7 +32,11 @@ export class D1FlushCoordinator {
     const state = engine.state;
     if (this.sitePk !== null && this.sitePk !== sitePk)
       throw new Error("LogDO D1 coordinator cannot change stream");
-    if (!hasPendingD1Work(state)) {
+    const dependencyAt = nextDependencyAt(state);
+    if (
+      !hasPendingD1Work(state) &&
+      (dependencyAt === null || dependencyAt > now())
+    ) {
       return {
         batches: 0,
         statements: 0,
@@ -93,11 +98,25 @@ export class D1FlushCoordinator {
         batches += 1;
         statements += batch.statements.length;
       }
+      const remaining = (input.flushStatements ?? 400) - statements;
+      const dependencies =
+        remaining > 0
+          ? await consumeDependencies({
+              db,
+              storage,
+              state,
+              sitePk,
+              now: now(),
+              statementBudget: remaining,
+              allowOversized: statements === 0,
+            })
+          : undefined;
       return {
         batches,
-        statements,
+        statements: statements + (dependencies?.statements ?? 0),
         cursor: state.cursor,
         pending: hasPendingD1Work(state),
+        dependencies,
       };
     } finally {
       this.inFlight = false;
