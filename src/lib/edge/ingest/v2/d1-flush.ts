@@ -29,6 +29,7 @@ export class D1FlushCoordinator {
     main?: boolean;
     dependencies?: boolean;
     forceKeys?: Set<string>;
+    retireControlTail?: boolean;
   }) {
     if (this.inFlight) throw new Error("LogDO D1 flush is already in flight");
     const { db, storage, engine, sitePk, now } = input;
@@ -37,7 +38,8 @@ export class D1FlushCoordinator {
       throw new Error("LogDO D1 coordinator cannot change stream");
     const dependencyAt = nextDependencyAt(state);
     if (
-      (input.main === false || !hasPendingD1Work(state)) &&
+      (input.main === false ||
+        (!hasPendingD1Work(state) && !input.retireControlTail)) &&
       (input.dependencies === false ||
         dependencyAt === null ||
         (!input.forceKeys && dependencyAt > now()))
@@ -96,6 +98,7 @@ export class D1FlushCoordinator {
               batchStatements: input.batchStatements,
               flushStatements: input.flushStatements,
               lineBudget: input.lineBudget,
+              retireControlTail: input.retireControlTail,
             });
       let batches = 0;
       let statements = 0;

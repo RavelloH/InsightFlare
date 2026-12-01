@@ -180,6 +180,16 @@ export class LogDoStorageEngine {
     return this.mutate(() => this.persistCheckpoint());
   }
 
+  /** Seal a short tail when a coalesced GC sweep is about to begin. */
+  checkpointForCollection() {
+    return this.mutate(() => {
+      const meta = readWalMeta(this.storage);
+      if (!meta || meta.seq !== this.state.seq)
+        throw new Error("LogDO GC has stale checkpoint metadata");
+      return meta.checkpointSeq === meta.seq ? null : this.persistCheckpoint();
+    });
+  }
+
   /** Run GC only with the caller's complete realtime/in-flight reference set. */
   collect(input: {
     realtimeSeqs: Iterable<number>;
@@ -188,6 +198,8 @@ export class LogDoStorageEngine {
     walAfter: number;
     coldAfter: number;
     limit: number;
+    skipWal?: boolean;
+    skipCold?: boolean;
   }) {
     return this.mutate(() => {
       const meta = readWalMeta(this.storage);
@@ -204,13 +216,17 @@ export class LogDoStorageEngine {
         recoveryTailColdSegmentIds: this.recovered.recoveryTailColdSegmentIds,
       });
       return {
-        wal: collectWalBlocks(this.storage, refs, input.walAfter, input.limit),
-        cold: collectColdSegments(
-          this.storage,
-          refs,
-          input.coldAfter,
-          input.limit,
-        ),
+        wal: input.skipWal
+          ? { scanned: 0, deleted: 0, nextAfterFirst: null }
+          : collectWalBlocks(this.storage, refs, input.walAfter, input.limit),
+        cold: input.skipCold
+          ? { scanned: 0, deleted: 0, nextAfterFirst: null }
+          : collectColdSegments(
+              this.storage,
+              refs,
+              input.coldAfter,
+              input.limit,
+            ),
       };
     });
   }

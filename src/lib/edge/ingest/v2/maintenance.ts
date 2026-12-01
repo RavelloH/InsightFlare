@@ -18,6 +18,26 @@ import type { WalStorage } from "./wal";
 const LIFECYCLE_BUDGET = 128;
 const SOFT_DELAY_MS = 15 * 60_000;
 const CONTINUE_MS = 1_000;
+// Keep a tiny unconsumed control suffix instead of chasing the ack that
+// each receipt itself appends. Only retire larger suffixes at maintenance.
+const CONTROL_RETIRE_MIN_LINES = 32;
+const LIFECYCLE_COALESCE_MS = 60_000;
+
+// Round only future local deadlines up. An already due task stays due,
+// including a bounded batch with more work left. Never execute early.
+function coalesceLocalDeadline(at: number | null, now: number): number | null {
+  return at === null || at <= now
+    ? at
+    : Math.ceil(at / LIFECYCLE_COALESCE_MS) * LIFECYCLE_COALESCE_MS;
+}
+
+interface GcProgress {
+  targetSeq: number;
+  walAfter: number;
+  coldAfter: number;
+  walDone: boolean;
+  coldDone: boolean;
+}
 
 interface MaintenanceHost {
   storage: WalStorage & AlarmStorage;
@@ -63,6 +83,7 @@ export class LogDoMaintenance {
   private coldAfter = 0;
   private walDone = false;
   private coldDone = false;
+  private gcTargetSeq = 0;
   private gcRescan = false;
   private gcInProgress = false;
   private running = false;
@@ -96,7 +117,35 @@ export class LogDoMaintenance {
     if (hasPendingD1Work(host.engine.state)) this.d1At = now;
     this.refreshRetention();
     this.dependencyAt = nextDependencyAt(host.engine.state);
-    this.softAt = host.engine.state.seq > 0 ? now + SOFT_DELAY_MS : null;
+    this.softAt =
+      host.engine.recoveryMetrics.walLinesRead > 0 ? now + SOFT_DELAY_MS : null;
+    if (host.gcReferences) {
+      const row = host.storage.sql
+        .exec("SELECT v FROM meta WHERE k = 3")
+        .toArray()[0];
+      if (row) {
+        const progress = JSON.parse(String(row.v)) as GcProgress;
+        if (
+          ![progress.targetSeq, progress.walAfter, progress.coldAfter].every(
+            (n) => Number.isSafeInteger(n) && n >= 0,
+          ) ||
+          progress.targetSeq > host.engine.state.seq ||
+          typeof progress.walDone !== "boolean" ||
+          typeof progress.coldDone !== "boolean"
+        )
+          throw new Error("Invalid LogDO GC progress");
+        if (!progress.walDone || !progress.coldDone) {
+          this.gcTargetSeq = progress.targetSeq;
+          this.walAfter = progress.walAfter;
+          this.coldAfter = progress.coldAfter;
+          this.walDone = progress.walDone;
+          this.coldDone = progress.coldDone;
+          this.gcInProgress = true;
+          this.gcAt = now;
+        } else if (progress.targetSeq < host.engine.state.seq)
+          this.requestGC(now);
+      } else if (host.engine.state.seq > 0) this.requestGC(now);
+    }
   }
 
   private recordFailure(now: number) {
@@ -150,6 +199,35 @@ export class LogDoMaintenance {
     if (this.softAt === null) this.softAt = now() + SOFT_DELAY_MS;
   }
 
+  private persistGC() {
+    const progress: GcProgress = {
+      targetSeq: this.gcTargetSeq,
+      walAfter: this.walAfter,
+      coldAfter: this.coldAfter,
+      walDone: this.walDone,
+      coldDone: this.coldDone,
+    };
+    try {
+      this.host.storage.sql
+        .exec(
+          "INSERT INTO meta(k,v) VALUES (3,?) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+          JSON.stringify(progress),
+        )
+        .toArray();
+    } catch (error) {
+      this.host.report("fatal", error);
+      throw error;
+    }
+  }
+
+  private needsControlRetirement() {
+    const state = this.host.engine.state;
+    return (
+      !hasPendingD1Work(state) &&
+      state.seq - state.cursor >= CONTROL_RETIRE_MIN_LINES
+    );
+  }
+
   private requestGC(now: number) {
     if (!this.host.gcReferences) return;
     // Coalesce soft GC; do not restart a paginated sweep for every ack.
@@ -187,12 +265,12 @@ export class LogDoMaintenance {
         ? null
         : Math.max(at, this.retryAt ?? 0, this.running ? now + CONTINUE_MS : 0);
     const maintenanceAt = Math.min(
-      this.retentionAt ?? Infinity,
+      coalesceLocalDeadline(this.retentionAt, now) ?? Infinity,
       this.gcAt ?? Infinity,
-      index.nextIdleDeadline() ?? Infinity,
+      coalesceLocalDeadline(index.nextIdleDeadline(), now) ?? Infinity,
     );
     return nextLogAlarmAt({
-      lifecycleAt: index.nextDeadline(),
+      lifecycleAt: coalesceLocalDeadline(index.nextDeadline(), now),
       d1At: deferD1(this.d1At),
       dependencyAt: deferD1(this.dependencyAt),
       checkpointAt: this.softAt,
@@ -421,6 +499,10 @@ export class LogDoMaintenance {
       // Snapshot deadlines after local work: lifecycle can make new Visits dirty.
       const at = now();
       this.refreshDependency();
+      const retire = !!this.host.gcReferences && this.needsControlRetirement();
+      // The control-only path is coalesced with maintenance. If it fails,
+      // keep an actual retry deadline, not an unbounded immediate loop.
+      if (retire && this.d1At === null) this.d1At = at;
       const mainDue = this.d1At !== null && this.d1At <= at;
       const dependencyDue =
         this.dependencyAt !== null && this.dependencyAt <= at;
@@ -439,9 +521,14 @@ export class LogDoMaintenance {
             now,
             main: mainDue,
             dependencies: true,
+            retireControlTail: retire,
           });
           this.clearFailure();
-          if (mainDue) this.d1At = outcome.pending ? now() + CONTINUE_MS : null;
+          if (mainDue)
+            this.d1At =
+              outcome.pending || this.needsControlRetirement()
+                ? now() + CONTINUE_MS
+                : null;
           delayedEffects = outcome.dependencies?.events ?? [];
           this.requestGC(now());
         } catch (error) {
@@ -476,21 +563,30 @@ export class LogDoMaintenance {
         this.gcAt <= maintenanceAt &&
         this.host.gcReferences
       ) {
-        this.gcInProgress = true;
+        if (!this.gcInProgress) {
+          // Reclaim small, already-confirmed tails too; this is not on the
+          // ingest hot path and at most once per coalesced sweep.
+          engine.checkpointForCollection();
+          this.gcTargetSeq = engine.state.seq;
+          this.gcInProgress = true;
+        }
         const gc = engine.collect({
           ...this.host.gcReferences(),
           walAfter: this.walAfter,
           coldAfter: this.coldAfter,
           limit: 32,
+          skipWal: this.walDone,
+          skipCold: this.coldDone,
         });
         this.walDone ||= gc.wal.nextAfterFirst === null;
         this.coldDone ||= gc.cold.nextAfterFirst === null;
         this.walAfter = gc.wal.nextAfterFirst ?? this.walAfter;
         this.coldAfter = gc.cold.nextAfterFirst ?? this.coldAfter;
+        this.persistGC();
         if (this.walDone && this.coldDone) {
           this.gcAt = null;
           this.gcInProgress = false;
-          if (this.gcRescan) {
+          if (this.gcRescan || engine.state.seq > this.gcTargetSeq) {
             this.gcRescan = false;
             this.requestGC(now());
           }

@@ -690,3 +690,196 @@ describe("LogDO E2E exclusive force boundary", () => {
     }
   });
 });
+
+describe("LogDO production collection", () => {
+  it("retires a large no-op suffix, resumes GC pages on reconstruction, and preserves live references", async () => {
+    const f = fixture();
+    try {
+      await f.engine.ingest(request(pv("live")));
+      await f.engine.forceFlush();
+      const core = f.engine.storageEngine;
+      const live = core.state.visits.get("live")!;
+      const record = core.realtime.pageview(live);
+      core.checkpoint();
+      for (let i = 0; i < 40; i++) {
+        core.append({ k: "pv", r: record, t: now, w: 30 * 60_000 });
+        core.checkpoint();
+      }
+      const count = () =>
+        Number(
+          (
+            f.storage.db.prepare("SELECT count(*) AS n FROM wal").get() as {
+              n: number;
+            }
+          ).n,
+        );
+      const initial = count();
+      expect(initial).toBeGreaterThan(40);
+      f.setTime(now + 15 * 60_000);
+      await f.engine.alarm();
+      expect(core.state.seq - core.state.cursor).toBeLessThan(32);
+      expect(f.d1.db.prepare("SELECT visit_id FROM visits").all()).toEqual([
+        { visit_id: "live" },
+      ]);
+      f.setTime(now + 30 * 60_000);
+      await f.engine.alarm();
+      expect(count()).toBeLessThan(initial);
+      const progress = JSON.parse(
+        (
+          f.storage.db.prepare("SELECT v FROM meta WHERE k=3").get() as {
+            v: string;
+          }
+        ).v,
+      );
+      expect(progress.walDone).toBe(false);
+      expect(progress.walAfter).toBeGreaterThan(0);
+      const recovered = new LogDoEngine({
+        ...f.host,
+        storage: f.storage.restart(),
+      });
+      await recovered.alarm();
+      expect(count()).toBeLessThan(6);
+      expect(
+        recovered.storageEngine.realtime
+          .events(0, now + 30 * 60_000)
+          .map((e) => e.id),
+      ).toContain("live");
+      expect(recovered.storageEngine.state.coldDirectory.has("live")).toBe(
+        true,
+      );
+      expect(
+        recovered.storageEngine.realtime.visitContext("live")?.pageview.visitId,
+      ).toBe("live");
+      const done = JSON.parse(
+        (
+          f.storage.db.prepare("SELECT v FROM meta WHERE k=3").get() as {
+            v: string;
+          }
+        ).v,
+      );
+      expect(done).toMatchObject({ walDone: true, coldDone: true });
+      const calls = f.resolveDatabase.mock.calls.length;
+      await recovered.alarm();
+      expect(f.resolveDatabase).toHaveBeenCalledTimes(calls);
+      expect(f.abort).not.toHaveBeenCalled();
+    } finally {
+      f.close();
+    }
+  });
+
+  it("never collects uncommitted history during D1 outage and reclaims expired history after recovery", async () => {
+    const f = fixture();
+    try {
+      await f.engine.ingest(request(pv("old")));
+      await f.engine.ingest(
+        request(
+          {
+            kind: "leave",
+            visitId: "old",
+            performanceVisitId: "old",
+            performance: { lcp: 123 },
+          },
+          now + 1000,
+        ),
+      );
+      f.engine.storageEngine.checkpoint();
+      f.resolveDatabase.mockRejectedValue(new Error("offline"));
+      f.setTime(now + 60_000);
+      await f.engine.alarm();
+      f.setTime(now + 31 * 60_000);
+      await f.engine.alarm();
+      const before = new LogDoEngine({
+        ...f.host,
+        storage: f.storage.restart(),
+      });
+      await before.alarm();
+      expect(before.storageEngine.state.dirtyWatermark.has("old")).toBe(true);
+      expect(
+        before.storageEngine.realtime.visitContext("old")?.visit.perfLcpMs,
+      ).toBe(123);
+      f.resolveDatabase.mockResolvedValue({ db: f.db, sitePk: 1 });
+      await before.forceFlush();
+      f.setTime(now + 62 * 60_000);
+      await before.alarm();
+      f.setTime(now + 78 * 60_000);
+      await before.alarm();
+      const after = new LogDoEngine({
+        ...f.host,
+        storage: f.storage.restart(),
+      });
+      expect(after.storageEngine.state.visits.size).toBe(0);
+      expect(after.storageEngine.state.coldDirectory.size).toBe(0);
+      expect(
+        f.d1.db.prepare("SELECT visit_id,perf_lcp_ms FROM visits").all(),
+      ).toEqual([{ visit_id: "old", perf_lcp_ms: 123 }]);
+      expect(f.abort).not.toHaveBeenCalled();
+    } finally {
+      f.close();
+    }
+  });
+});
+
+describe("LogDO bounded traffic cost regression", () => {
+  it("measures logical DO row operations including maintenance and GC for 300 pageview/leave pairs", async () => {
+    const f = fixture();
+    try {
+      const count = 300;
+      const startWrites = f.storage.counters.rowsWritten;
+      const startReads = f.storage.counters.rowsRead;
+      const startAlarms = f.storage.alarmWrites;
+      const advance = async (at: number) => {
+        for (
+          let i = 0;
+          i < 2000 && f.storage.alarmAt !== null && f.storage.alarmAt <= at;
+          i++
+        ) {
+          const due = f.storage.alarmAt;
+          f.setTime(due);
+          f.storage.alarmAt = null;
+          await f.engine.alarm();
+        }
+        expect(f.storage.alarmAt === null || f.storage.alarmAt > at).toBe(true);
+        f.setTime(at);
+      };
+      for (let i = 0; i < count; i++) {
+        const at = now + i * 1000;
+        const id = "v" + i;
+        await advance(at);
+        await f.engine.ingest(
+          request({ ...pv(id), visitorId: "visitor-" + i }, at),
+        );
+        await f.engine.ingest(
+          request(
+            { kind: "leave", visitId: id, performanceVisitId: id },
+            at + 100,
+          ),
+        );
+      }
+      await advance(now + 65 * 60_000);
+      const rowsWritten = f.storage.counters.rowsWritten - startWrites;
+      const rowsRead = f.storage.counters.rowsRead - startReads;
+      const alarmWrites = f.storage.alarmWrites - startAlarms;
+      const metrics = {
+        pageviews: count,
+        rowsWritten,
+        rowsRead,
+        alarmWrites,
+        writesPerPV: (rowsWritten + alarmWrites) / count,
+        readsPerPV: rowsRead / count,
+      };
+      console.info("LOGDO_LOGICAL_COST", JSON.stringify(metrics));
+      expect(f.d1.db.prepare("SELECT count(*) AS n FROM visits").get()).toEqual(
+        { n: count },
+      );
+      expect(f.engine.storageEngine.state.dirtyWatermark.size).toBe(0);
+      expect(f.engine.storageEngine.state.visits.size).toBe(0);
+      expect(f.abort).not.toHaveBeenCalled();
+      // Harness reports affected/returned rows, not Cloudflare billed
+      // index traversal. These bounds guard regressions, not quota claims.
+      expect(metrics.writesPerPV).toBeLessThanOrEqual(5);
+      expect(metrics.readsPerPV).toBeLessThan(8);
+    } finally {
+      f.close();
+    }
+  });
+});

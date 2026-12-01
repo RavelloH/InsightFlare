@@ -82,7 +82,15 @@ export class LogDoEngine {
         host.report(kind, error);
         if (kind === "fatal") host.abort(error);
       },
-      // GC remains disabled until migration and runtime pin audit are done.
+      // Snapshot reads are synchronous. Effects hold frozen payloads, not
+      // WAL references. The single maintenance owner never collects while
+      // a D1 plan/dependency operation is in flight. All retained context
+      // and recovery pins are already derived by ReferenceGraph.
+      gcReferences: () => ({
+        realtimeSeqs: [],
+        inFlightRanges: [],
+        coldSegmentIds: [],
+      }),
     });
   }
 

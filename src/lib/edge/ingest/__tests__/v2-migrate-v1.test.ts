@@ -557,3 +557,75 @@ describe("LogDO rollback dependency reconciliation", () => {
     }
   });
 });
+
+describe("LogDO rollback after collection", () => {
+  it("preserves cold Visit export timestamps and retires only unreferenced confirmed blocks", async () => {
+    const f = fixture();
+    try {
+      f.seedVisit("live", 1);
+      importV1(f.storage, await f.prepare(), NOW);
+      const engine = new LogDoStorageEngine(f.storage, () => {});
+      const consumer = new D1FlushCoordinator();
+      await consumer.flush({
+        db: f.db,
+        storage: f.storage,
+        engine,
+        sitePk: 1,
+        now: () => NOW,
+      });
+      engine.checkpoint();
+      const pv = engine.realtime.pageview(engine.state.visits.get("live")!);
+      for (let i = 0; i < 5; i++) {
+        engine.append({ k: "pv", r: pv, t: NOW, w: 30 * 60_000 });
+        engine.checkpoint();
+      }
+      await consumer.flush({
+        db: f.db,
+        storage: f.storage,
+        engine,
+        sitePk: 1,
+        now: () => NOW,
+        retireControlTail: true,
+      });
+      const at = NOW + 31 * 60_000;
+      engine.demote(["live"], at);
+      engine.checkpoint();
+      const collected = engine.collect({
+        realtimeSeqs: [],
+        inFlightRanges: [],
+        coldSegmentIds: [],
+        walAfter: 0,
+        coldAfter: 0,
+        limit: 32,
+      });
+      expect(collected.wal.deleted).toBeGreaterThan(0);
+      const recovered = new LogDoStorageEngine(f.storage.restart(), () => {});
+      expect(recovered.state.coldDirectory.has("live")).toBe(true);
+      const back = await rollbackToV1({
+        storage: f.storage,
+        engine: recovered,
+        db: f.db,
+        siteId: "site",
+        sitePk: 1,
+        now: at,
+      });
+      expect(back.phase).toBe("v1");
+      expect(
+        f.storage.db
+          .prepare(
+            "SELECT visit_id,dirty,created_at,updated_at FROM buffered_visits",
+          )
+          .all(),
+      ).toEqual([
+        {
+          visit_id: "live",
+          dirty: 0,
+          created_at: NOW / 1000 - 2,
+          updated_at: NOW / 1000 - 1,
+        },
+      ]);
+    } finally {
+      f.close();
+    }
+  });
+});

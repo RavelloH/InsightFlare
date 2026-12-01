@@ -78,6 +78,7 @@ export function planD1Flush(input: {
   batchStatements?: number;
   flushStatements?: number;
   lineBudget?: number;
+  retireControlTail?: boolean;
 }): D1FlushPlan {
   const { storage, state, sitePk } = input;
   const batchLimit = input.batchStatements ?? DEFAULT_BATCH_STATEMENTS;
@@ -104,7 +105,9 @@ export function planD1Flush(input: {
       nextSeq,
       statements,
     });
-  if (!hasPendingD1Work(state)) return result(start, 0);
+  if (!hasPendingD1Work(state) && !input.retireControlTail)
+    return result(start, 0);
+  if (start > horizon && input.retireControlTail) return result(start, 0);
   if (state.epoch < 1 || start > horizon)
     throw new Error("LogDO pending work lacks a valid stream interval");
 
