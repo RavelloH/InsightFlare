@@ -47,7 +47,7 @@ export interface IngestFlushContext extends SqlWriter {
  * the query's LIMIT 1 semantics.
  */
 async function findSitePk(
-  context: IngestFlushContext,
+  context: Pick<IngestFlushContext, "env" | "sitePks">,
   siteId: string,
 ): Promise<number | null> {
   const result = await runWithStaticSqlTemplate(
@@ -69,7 +69,7 @@ async function findSitePk(
  * lookup obtains the winner if concurrent writers raced to create it.
  */
 export async function resolveSitePk(
-  context: IngestFlushContext,
+  context: Pick<IngestFlushContext, "env" | "sitePks">,
   siteId: string,
 ): Promise<number> {
   const cached = context.sitePks.get(siteId);

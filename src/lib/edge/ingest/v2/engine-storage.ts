@@ -47,6 +47,23 @@ export class LogDoStorageEngine {
     );
   }
 
+  get recoveryMetrics() {
+    const {
+      walLinesRead,
+      walBlocksRead,
+      walBytesRead,
+      coldSegmentsRead,
+      coldBytesRead,
+    } = this.recovered;
+    return {
+      walLinesRead,
+      walBlocksRead,
+      walBytesRead,
+      coldSegmentsRead,
+      coldBytesRead,
+    };
+  }
+
   get state() {
     return this.recovered.state;
   }

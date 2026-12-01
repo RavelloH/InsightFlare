@@ -119,6 +119,20 @@ export class LogDoMaintenance {
     this.coldDone = false;
   }
 
+  diagnostics() {
+    return {
+      failures: this.failures,
+      retryAt: this.retryAt,
+      d1At: this.d1At,
+      dependencyAt: this.dependencyAt,
+      retentionAt: this.retentionAt,
+      checkpointAt: this.softAt,
+      gcAt: this.gcAt,
+      nextAlarmAt: this.nextAlarm(),
+      running: this.running,
+    };
+  }
+
   private nextAlarm(): number | null {
     const now = this.host.now();
     const index = this.host.engine.indexes;

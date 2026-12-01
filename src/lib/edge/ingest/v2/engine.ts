@@ -1,0 +1,300 @@
+import type { DatabaseRuntime } from "@/lib/db";
+import { ACTIVE_NOW_WINDOW_MS } from "@/lib/edge/ingest/constants";
+import { jsonResponse } from "@/lib/edge/ingest/normalize";
+import {
+  pushInitialRealtimeSnapshotFromSource,
+  snapshotQueryParams,
+} from "@/lib/edge/ingest/realtime";
+import type { RealtimeWidgetAggregate } from "@/lib/edge/ingest/realtime-widget";
+import { normalizeIngestRecord } from "@/lib/edge/ingest/record-normalize";
+import type { BufferedCustomEventInput } from "@/lib/edge/ingest/types";
+import { currentInvocationLogger } from "@/lib/edge/observability/logger";
+import type { Env, IngestEnvelopePayload } from "@/lib/edge/types";
+import {
+  clampString,
+  coerceString,
+  resolveSessionWindowMinutes,
+} from "@/lib/edge/utils";
+import type { RealtimeSnapshotProtocol } from "@/lib/realtime/snapshot-codec";
+
+import { handleLogDoDiagnostic } from "./diagnostic";
+import { LogDoEffects } from "./effects";
+import { type CoreInput, LogDoStorageEngine } from "./engine-storage";
+import { LogDoMaintenance } from "./maintenance";
+import type { AlarmStorage } from "./scheduler";
+import type { WalStorage } from "./wal";
+
+export interface LogDoHost {
+  siteId: string;
+  storage: WalStorage & AlarmStorage;
+  env: Env;
+  now: () => number;
+  jitterMs: () => number;
+  durable: () => Promise<void>;
+  abort: (error: unknown) => void;
+  resolveDatabase: () => Promise<{ db: DatabaseRuntime; sitePk: number }>;
+  sockets: () => Iterable<WebSocket>;
+  report: (kind: "d1" | "effect" | "fatal", error: unknown) => void;
+}
+
+/**
+ * Host adapter for an ALREADY activated V2 namespace. The migration owner
+ * must establish the durable site/engine marker before constructing this.
+ * Never initialize an empty WAL or silently fall back to V1 here.
+ */
+export class LogDoEngine {
+  readonly storageEngine: LogDoStorageEngine;
+  readonly maintenance: LogDoMaintenance;
+  private widgetCache: {
+    expiresAt: number;
+    value: RealtimeWidgetAggregate;
+  } | null = null;
+  private activeCache: {
+    seq: number;
+    bucket: number;
+    expiresAt: number;
+    value: number;
+  } | null = null;
+  private ingress: Promise<void> = Promise.resolve();
+  constructor(private readonly host: LogDoHost) {
+    this.storageEngine = new LogDoStorageEngine(host.storage, host.abort);
+    const effects = new LogDoEffects(this.storageEngine.realtime, {
+      env: host.env,
+      sockets: host.sockets,
+      report: (error) => host.report("effect", error),
+      get logger() {
+        return currentInvocationLogger();
+      },
+    });
+    this.maintenance = new LogDoMaintenance({
+      storage: host.storage,
+      engine: this.storageEngine,
+      now: host.now,
+      jitterMs: host.jitterMs,
+      resolveDatabase: host.resolveDatabase,
+      durable: host.durable,
+      prepareEffects: (line, descriptions) =>
+        effects.prepare(line, descriptions),
+      prepareDependencyEffects: (events) => effects.prepareDependencies(events),
+      report: (kind, error) => {
+        host.report(kind, error);
+        if (kind === "fatal") host.abort(error);
+      },
+      // GC remains disabled until migration and runtime pin audit are done.
+    });
+  }
+
+  async ingest(request: Request): Promise<Response> {
+    let envelope: IngestEnvelopePayload;
+    try {
+      envelope = (await request.json()) as IngestEnvelopePayload;
+    } catch {
+      return new Response("Bad Request", { status: 400 });
+    }
+    if (!envelope || typeof envelope !== "object" || !envelope.request)
+      return new Response("Bad Request", { status: 400 });
+    const siteId = clampString(coerceString(envelope.client?.siteId), 120);
+    if (siteId && siteId !== this.host.siteId)
+      return new Response("Bad Request", { status: 400 });
+
+    // Normalization performs asynchronous identity derivation. Serialize
+    // normalization and the synchronous append boundary, not network
+    // durability or effect delivery, to avoid stale session candidates.
+    const operation = this.ingress.then(async () => {
+      let waiting: BufferedCustomEventInput | undefined;
+      const engine = this.storageEngine;
+      const result = await normalizeIngestRecord(envelope, {
+        env: this.host.env,
+        getVisitContext: async (site, id) => {
+          if (site !== this.host.siteId) return null;
+          const context = engine.realtime.visitContext(id);
+          return context
+            ? {
+                ...context.pageview,
+                userId: context.visit.userId,
+                userName: context.visit.userName,
+                lastActivityAt: context.visit.lastActivityAt,
+              }
+            : null;
+        },
+        findRecentVisitorSession: async (query) => {
+          const match = engine.indexes.findVisitor(query);
+          return match
+            ? { ...match.candidate, routeMatch: match.routeMatch }
+            : null;
+        },
+        insertBufferedCustomEvent: (record) => {
+          waiting = record;
+          return !engine.state.events.has(record.eventId);
+        },
+      });
+      const record = result.record;
+      let input: CoreInput | undefined;
+      const t = this.host.now();
+      if (record) {
+        switch (record.kind) {
+          case "pageview":
+            input = {
+              k: "pv",
+              t,
+              r: record,
+              w: resolveSessionWindowMinutes(this.host.env) * 60_000,
+            };
+            break;
+          case "visibility":
+            input = { k: "vis", t, r: record };
+            break;
+          case "leave":
+            input = { k: "leave", t, r: record };
+            break;
+          case "identify":
+            input = { k: "id", t, r: record };
+            break;
+          case "custom_event":
+            input = {
+              k: "ev",
+              t,
+              r: {
+                siteId: record.siteId,
+                visitId: record.visitId,
+                eventId: record.eventId,
+                eventName: record.eventName,
+                eventDataJson: record.eventDataJson,
+                traceId: record.traceId,
+                occurredAt: record.eventAt,
+                receivedAt: record.receivedAt,
+                sequence: record.sequence,
+                userId: record.userId ?? "",
+                source: "browser",
+                sessionId: null,
+                visitorId: null,
+              },
+            };
+            break;
+        }
+      } else if (waiting && result.detail?.buffered === true) {
+        input = {
+          k: "ev",
+          t,
+          r: {
+            ...waiting,
+            traceId: envelope.trace?.id,
+            source: "browser",
+            sessionId: null,
+            visitorId: null,
+          },
+        };
+      }
+      const response = () =>
+        new Response(record ? "ok" : `ignored:${result.reason || "unknown"}`, {
+          status: 202,
+        });
+      if (!input) return { completion: Promise.resolve(response()) };
+      // The synchronous prefix of maintenance.ingest appends before yielding.
+      const completion = this.maintenance
+        .ingest(input)
+        .then((applied) =>
+          record?.kind === "custom_event" && applied.waitingForVisit
+            ? new Response("ignored:waiting_for_visit", { status: 202 })
+            : response(),
+        );
+      return { completion };
+    });
+    this.ingress = operation.then(
+      () => {},
+      () => {},
+    );
+    const { completion } = await operation;
+    return completion;
+  }
+
+  snapshot(url: URL): Response {
+    const { fromMs, toMs, limit } = snapshotQueryParams(url);
+    const view = this.storageEngine.realtime;
+    const visits = view.activeVisits(this.host.now() - ACTIVE_NOW_WINDOW_MS);
+    const activeNow = new Set(
+      visits
+        .map((v) => v.visitorId)
+        .filter((v) => v !== null && v !== undefined),
+    ).size;
+    return jsonResponse({
+      ok: true,
+      buffered: 0,
+      activeNow,
+      events: view.events(fromMs, toMs, limit),
+      visits,
+    });
+  }
+
+  active(): Response {
+    const now = this.host.now(),
+      bucket = Math.floor((now - ACTIVE_NOW_WINDOW_MS) / 1000);
+    const seq = this.storageEngine.state.seq,
+      cached = this.activeCache;
+    const activeNow =
+      cached &&
+      cached.seq === seq &&
+      cached.bucket === bucket &&
+      now < cached.expiresAt
+        ? cached.value
+        : this.storageEngine.realtime.activeNow(now);
+    if (
+      !cached ||
+      cached.seq !== seq ||
+      cached.bucket !== bucket ||
+      now >= cached.expiresAt
+    )
+      this.activeCache = {
+        seq,
+        bucket,
+        expiresAt: now + 1000,
+        value: activeNow,
+      };
+    return jsonResponse({ ok: true, activeNow });
+  }
+
+  widget(): Response {
+    const now = this.host.now(),
+      cached = this.widgetCache;
+    if (cached && now < cached.expiresAt)
+      return jsonResponse({ ok: true, ...cached.value });
+    const value = this.storageEngine.realtime.widget(now);
+    this.widgetCache = { expiresAt: now + 15_000, value };
+    return jsonResponse({ ok: true, ...value });
+  }
+
+  diagnostic(): Promise<Response> {
+    return handleLogDoDiagnostic(
+      this.host.storage,
+      this.storageEngine,
+      this.maintenance,
+      this.host.now(),
+    );
+  }
+
+  initialSnapshot(
+    socket: WebSocket,
+    protocol: RealtimeSnapshotProtocol,
+  ): Promise<boolean> {
+    return pushInitialRealtimeSnapshotFromSource(
+      this.storageEngine.realtime,
+      socket,
+      protocol,
+    );
+  }
+
+  async reconcile(): Promise<Response> {
+    try {
+      await this.maintenance.reconcile();
+      await this.host.durable();
+    } catch (error) {
+      this.host.abort(error);
+      throw error;
+    }
+    return jsonResponse({ ok: true });
+  }
+
+  alarm(): Promise<void> {
+    return this.maintenance.run();
+  }
+}
