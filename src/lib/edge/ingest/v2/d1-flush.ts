@@ -28,6 +28,7 @@ export class D1FlushCoordinator {
     lineBudget?: number;
     main?: boolean;
     dependencies?: boolean;
+    forceKeys?: Set<string>;
   }) {
     if (this.inFlight) throw new Error("LogDO D1 flush is already in flight");
     const { db, storage, engine, sitePk, now } = input;
@@ -39,7 +40,7 @@ export class D1FlushCoordinator {
       (input.main === false || !hasPendingD1Work(state)) &&
       (input.dependencies === false ||
         dependencyAt === null ||
-        dependencyAt > now())
+        (!input.forceKeys && dependencyAt > now()))
     ) {
       return {
         batches: 0,
@@ -116,6 +117,7 @@ export class D1FlushCoordinator {
               now: now(),
               statementBudget: remaining,
               allowOversized: statements === 0,
+              forceKeys: input.forceKeys,
               onEventChange: (id) => engine.indexes.realtime.syncEvent(id),
             })
           : undefined;

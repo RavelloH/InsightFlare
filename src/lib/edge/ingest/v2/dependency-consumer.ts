@@ -69,6 +69,7 @@ export async function consumeDependencies(input: {
   statementBudget?: number;
   allowOversized?: boolean;
   onEventChange?: (id: string) => void;
+  forceKeys?: Set<string>;
 }): Promise<DependencyFlushResult> {
   const { db, storage, state, sitePk, now } = input;
   const limit = input.limit ?? MAX_DUE;
@@ -88,9 +89,13 @@ export async function consumeDependencies(input: {
     statements: 0,
     events: [],
   };
-  const due = dueDependencies(state, now, limit, state.cursor).map(
-    ([key, dep]) => [key, { ...dep }] as const,
-  );
+  const due = dueDependencies(
+    state,
+    input.forceKeys ? Infinity : now,
+    limit,
+    state.cursor,
+    input.forceKeys,
+  ).map(([key, dep]) => [key, { ...dep }] as const);
   if (!due.length) return result;
   const epoch = state.epoch;
   const cursor = state.cursor;
@@ -155,6 +160,7 @@ export async function consumeDependencies(input: {
         : outcome,
     );
     persistDependencyOutcomes(storage, state, outcomes, now);
+    for (const outcome of outcomes) input.forceKeys?.add(outcome.key);
     for (const outcome of outcomes)
       if (outcome.key.startsWith("event\u0000"))
         input.onEventChange?.(outcome.key.slice(6));

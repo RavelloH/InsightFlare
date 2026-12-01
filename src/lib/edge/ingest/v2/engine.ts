@@ -56,6 +56,8 @@ export class LogDoEngine {
     value: number;
   } | null = null;
   private ingress: Promise<void> = Promise.resolve();
+  private readonly activeWork = new Set<Promise<unknown>>();
+  private forceBarrier: Promise<void> | null = null;
   constructor(private readonly host: LogDoHost) {
     this.storageEngine = new LogDoStorageEngine(host.storage, host.abort);
     const effects = new LogDoEffects(this.storageEngine.realtime, {
@@ -84,7 +86,25 @@ export class LogDoEngine {
     });
   }
 
-  async ingest(request: Request): Promise<Response> {
+  private async admitted<T>(work: () => Promise<T>): Promise<T> {
+    if (this.forceBarrier) {
+      await this.forceBarrier;
+      return this.admitted(work);
+    }
+    const operation = Promise.resolve().then(work);
+    this.activeWork.add(operation);
+    try {
+      return await operation;
+    } finally {
+      this.activeWork.delete(operation);
+    }
+  }
+
+  ingest(request: Request): Promise<Response> {
+    return this.admitted(() => this.ingestRequest(request));
+  }
+
+  private async ingestRequest(request: Request): Promise<Response> {
     let envelope: IngestEnvelopePayload;
     try {
       envelope = (await request.json()) as IngestEnvelopePayload;
@@ -295,6 +315,25 @@ export class LogDoEngine {
   }
 
   alarm(): Promise<void> {
-    return this.maintenance.run();
+    return this.admitted(() => this.maintenance.run());
+  }
+
+  async forceFlush(): Promise<Response> {
+    if (this.forceBarrier) {
+      await this.forceBarrier;
+      return this.forceFlush();
+    }
+    let release!: () => void;
+    this.forceBarrier = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      await Promise.allSettled([...this.activeWork]);
+      await this.maintenance.forceFlush();
+      return jsonResponse({ ok: true });
+    } finally {
+      this.forceBarrier = null;
+      release();
+    }
   }
 }

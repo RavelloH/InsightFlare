@@ -36,6 +36,15 @@ import {
 } from "@/lib/realtime/snapshot-codec";
 import { REALTIME_REFRESH_SNAPSHOT } from "@/lib/realtime/types";
 
+import type { LogDoEngine } from "./v2/engine";
+import {
+  importV1,
+  prepareV1Migration,
+  readMigrationMarker,
+} from "./v2/migrate-v1";
+import { rollbackToV1 } from "./v2/rollback-v1";
+import { createLogDoRuntime, instrumentLogDoStorage } from "./v2/runtime-host";
+import { wantsLogDo } from "./v2/selection";
 import {
   attachPerformanceToVisit as attachPerformanceToVisitInBufferStore,
   findRecentVisitorSession as findRecentVisitorSessionInBufferStore,
@@ -60,6 +69,7 @@ import {
   flushPendingToD1 as flushPendingToD1InFlushStore,
   flushTimeouts as flushTimeoutsInFlushStore,
 } from "./flush";
+import { resolveSitePk } from "./flush-types";
 import { jsonResponse, type RealtimeSnapshotRecord } from "./normalize";
 import { pageviewTrafficSnapshot } from "./pageview-snapshot";
 import {
@@ -110,6 +120,7 @@ export class IngestDurableObject extends DurableObject {
   private readonly doEnv: Env;
   private readonly schemaReady: Promise<void>;
   private readonly sql: IngestSqlAccess;
+  private logdo: LogDoEngine | null = null;
   private readonly dictionaryIds = new Map<string, number>();
   private readonly sitePks = new Map<string, number>();
   private realtimeWidgetCache: {
@@ -134,8 +145,101 @@ export class IngestDurableObject extends DurableObject {
     // and after the constructor runs again.
     this.configureWebSocketAutoResponse();
     this.schemaReady = this.doState.blockConcurrencyWhile(async () => {
-      this.sql.initializeSchema();
+      await this.initializeEngine();
     });
+  }
+
+  /** Engine selection is immutable for this instance. Constructor input gate
+   * excludes requests, alarms and hibernated socket refresh during migration. */
+  private async initializeEngine(): Promise<void> {
+    const storage = instrumentLogDoStorage(this.doState.storage);
+    const marker = readMigrationMarker(storage);
+    const name = this.doState.id?.name;
+    if (name && marker && name !== marker.siteId)
+      throw new Error("LogDO namespace site mismatch");
+    const siteId = marker?.siteId ?? name;
+    const desired = !!siteId && wantsLogDo(this.doEnv, siteId);
+
+    if (marker?.phase === "v2") {
+      this.logdo = createLogDoRuntime(this.doState, this.doEnv, marker.siteId);
+      if (!desired) {
+        try {
+          const db = createDatabaseRuntime(this.doEnv.DB);
+          const sitePk = await resolveSitePk(
+            { env: this.doEnv, sitePks: this.sitePks },
+            marker.siteId,
+          );
+          await rollbackToV1({
+            storage,
+            engine: this.logdo.storageEngine,
+            db,
+            siteId: marker.siteId,
+            sitePk,
+            now: Date.now(),
+          });
+        } catch (error) {
+          // Rollback may already have fenced the prior coordinator. Restore
+          // a fresh V2 owner only if the authoritative marker still says V2.
+          if (readMigrationMarker(storage)?.phase !== "v2") throw error;
+          console.warn("LogDO rollback deferred", errorLogData(error));
+          this.logdo = createLogDoRuntime(
+            this.doState,
+            this.doEnv,
+            marker.siteId,
+          );
+          await this.logdo.reconcile();
+          return;
+        }
+        // Never fall back to V2 after the export transaction committed.
+        await this.doState.storage.sync();
+        this.logdo = null;
+        this.sql.initializeSchema();
+        await this.reconcileAlarm(
+          createInvocationLogger({ source: "do", trigger: "alarm" }),
+          true,
+        );
+        return;
+      }
+      await this.logdo.reconcile();
+      return;
+    }
+
+    this.sql.initializeSchema();
+    if (!desired || !siteId) {
+      // A crash after committing the V1 marker but before scheduling the
+      // exported pending work must not leave that work without an alarm.
+      if (marker?.phase === "v1") {
+        await this.reconcileAlarm(
+          createInvocationLogger({ source: "do", trigger: "alarm" }),
+          true,
+        );
+        await this.doState.storage.sync();
+      }
+      return;
+    }
+    try {
+      const db = createDatabaseRuntime(this.doEnv.DB);
+      const sitePk = await resolveSitePk(
+        { env: this.doEnv, sitePks: this.sitePks },
+        siteId,
+      );
+      const prepared = await prepareV1Migration({
+        db,
+        siteId,
+        sitePk,
+        now: Date.now(),
+        base: marker?.phase === "v1" ? marker : undefined,
+      });
+      importV1(storage, prepared, Date.now());
+    } catch (error) {
+      // A failed preparation/transaction leaves V1 authoritative.
+      if (readMigrationMarker(storage)?.phase === "v2") throw error;
+      console.warn("LogDO activation deferred", errorLogData(error));
+      return;
+    }
+    await this.doState.storage.sync();
+    this.logdo = createLogDoRuntime(this.doState, this.doEnv, siteId);
+    await this.logdo.reconcile();
   }
 
   private sqlRun(query: string, ...bindings: SqlBinding[]): number {
@@ -221,25 +325,34 @@ export class IngestDurableObject extends DurableObject {
     }
 
     if (url.pathname === "/ingest" && request.method === "POST") {
-      return this.handleIngest(request, logger);
+      return this.logdo
+        ? this.logdo.ingest(request)
+        : this.handleIngest(request, logger);
     }
 
     if (url.pathname === "/snapshot" && request.method === "GET") {
-      return this.handleSnapshot(url, logger);
+      return this.logdo
+        ? this.logdo.snapshot(url)
+        : this.handleSnapshot(url, logger);
     }
 
     if (url.pathname === "/active" && request.method === "GET") {
-      return this.handleActive(logger);
+      return this.logdo ? this.logdo.active() : this.handleActive(logger);
     }
     if (url.pathname === "/widget-realtime" && request.method === "GET") {
-      return this.handleWidgetRealtime(logger);
+      return this.logdo
+        ? this.logdo.widget()
+        : this.handleWidgetRealtime(logger);
     }
 
     if (url.pathname === "/diagnostic" && request.method === "GET") {
-      return this.handleDiagnostic(logger);
+      return this.logdo
+        ? this.logdo.diagnostic()
+        : this.handleDiagnostic(logger);
     }
 
     if (url.pathname === "/reconcile" && request.method === "POST") {
+      if (this.logdo) return this.logdo.reconcile();
       logger.info("do.alarm.reconcile_internal_started");
       await this.reconcileAlarm(logger);
       logger.info("do.alarm.reconcile_internal_completed");
@@ -250,6 +363,11 @@ export class IngestDurableObject extends DurableObject {
       const force =
         this.doEnv.INSIGHTFLARE_E2E === "1" &&
         url.searchParams.get("force") === "1";
+      if (this.logdo) {
+        if (force) return this.logdo.forceFlush();
+        await this.logdo.alarm();
+        return jsonResponse({ ok: true });
+      }
       logger.info("do.flush.manual_started");
       await this.runMaintenance(logger, force);
       await this.reconcileAlarm(logger, true);
@@ -279,6 +397,10 @@ export class IngestDurableObject extends DurableObject {
           retryCount: alarmInfo?.retryCount ?? 0,
           isRetry: Boolean(alarmInfo?.isRetry),
         });
+        if (this.logdo) {
+          await logger.measure("do.maintenance", () => this.logdo!.alarm());
+          return;
+        }
         await logger.measure("do.maintenance", () =>
           this.runMaintenance(logger),
         );
@@ -291,7 +413,9 @@ export class IngestDurableObject extends DurableObject {
         // backlog as a bounded, one-shot retry before preserving the original
         // maintenance failure for the platform.
         await runWithInvocationLogger(logger, () =>
-          this.reconcileAlarm(logger, true, alarmInfo, true),
+          this.logdo
+            ? this.logdo.reconcile()
+            : this.reconcileAlarm(logger, true, alarmInfo, true),
         );
       } catch (reconcileError) {
         // A storage failure while scheduling recovery must not hide the
@@ -2003,6 +2127,7 @@ export class IngestDurableObject extends DurableObject {
     logger: InvocationLogger,
     protocol: RealtimeSnapshotProtocol,
   ): Promise<boolean> {
+    if (this.logdo) return this.logdo.initialSnapshot(socket, protocol);
     return pushInitialRealtimeSnapshot(
       {
         sqlAll: <T>(query: string, ...bindings: SqlBinding[]) =>

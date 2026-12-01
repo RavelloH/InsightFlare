@@ -68,6 +68,13 @@ function rows<T>(
 export function readMigrationMarker(
   storage: WalStorage,
 ): MigrationMarker | null {
+  if (
+    !rows(
+      storage,
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'meta'",
+    ).length
+  )
+    return null;
   const row = rows<{ v: string }>(storage, "SELECT v FROM meta WHERE k = 1")[0];
   if (!row) return null;
   const marker = JSON.parse(row.v) as MigrationMarker;

@@ -282,6 +282,80 @@ export class LogDoMaintenance {
     }
   }
 
+  /** E2E only: host excludes ingress and waits for existing maintenance.
+   * Drain the fixed input set, visiting each waiting dependency once even
+   * if it was in backoff. A missing parent is not a failure or a spin loop. */
+  async forceFlush(): Promise<void> {
+    if (this.running)
+      throw new Error("LogDO force flush requires exclusive maintenance");
+    this.running = true;
+    const { engine, now, storage } = this.host;
+    try {
+      await this.lifecycle(now());
+      const horizon = engine.state.seq;
+      if (hasPendingD1Work(engine.state) || engine.state.dependencies.size) {
+        const { db, sitePk } = await this.host.resolveDatabase();
+        while (hasPendingD1Work(engine.state)) {
+          const before = engine.state.cursor;
+          await this.consumer.flush({
+            db,
+            sitePk,
+            storage,
+            engine,
+            now,
+            dependencies: false,
+          });
+          if (engine.state.cursor <= before && hasPendingD1Work(engine.state))
+            throw new Error("LogDO force flush made no progress");
+        }
+        const forceKeys = new Set<string>();
+        while (
+          [...engine.state.dependencies].some(
+            ([key, dep]) => dep.seq <= horizon && !forceKeys.has(key),
+          )
+        ) {
+          const before = forceKeys.size;
+          const result = await this.consumer.flush({
+            db,
+            sitePk,
+            storage,
+            engine,
+            now,
+            main: false,
+            forceKeys,
+          });
+          const events = result.dependencies?.events ?? [];
+          if (events.length) {
+            const prepared =
+              this.host.prepareDependencyEffects?.(events) ??
+              (async () => {
+                await this.host.dependencyEffects?.(events);
+              });
+            await this.deliverConfirmed([prepared]);
+          }
+          if (forceKeys.size <= before)
+            throw new Error("LogDO force dependency flush made no progress");
+        }
+      }
+      this.d1At = null;
+      this.failures = 0;
+      this.retryAt = null;
+      this.refreshDependency();
+      this.refreshRetention();
+      if (engine.checkpointIfDue()) this.requestGC(now());
+    } catch (error) {
+      this.failures++;
+      this.retryAt = d1RetryAt(now(), this.failures, this.host.jitterMs());
+      if (hasPendingD1Work(engine.state)) this.d1At = now();
+      this.refreshDependency();
+      this.host.report("d1", error);
+      throw error;
+    } finally {
+      this.running = false;
+      await this.confirm();
+    }
+  }
+
   /** One bounded maintenance invocation; D1 failures only defer D1 work. */
   async run(): Promise<void> {
     if (this.running) return;

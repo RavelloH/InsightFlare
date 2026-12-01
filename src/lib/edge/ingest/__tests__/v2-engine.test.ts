@@ -3,11 +3,14 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDatabaseRuntime } from "@/lib/db";
+import { IngestDurableObject } from "@/lib/edge/ingest/durable-object";
 import { LogDoEngine, type LogDoHost } from "@/lib/edge/ingest/v2/engine";
+import { readMigrationMarker } from "@/lib/edge/ingest/v2/migrate-v1";
 import {
   createLogDoRuntime,
   instrumentLogDoStorage,
 } from "@/lib/edge/ingest/v2/runtime-host";
+import { wantsLogDo } from "@/lib/edge/ingest/v2/selection";
 import {
   initializeWalMeta,
   initializeWalSchema,
@@ -340,6 +343,280 @@ describe("LogDO host metrics", () => {
       });
     } finally {
       storage.close();
+    }
+  });
+});
+
+describe("LogDO formal Durable Object routing", () => {
+  function fixture() {
+    const storage = new DurableSqlHarness();
+    const d1 = new D1Harness();
+    d1.db.exec(readFileSync("docs/schema.sql", "utf8"));
+    d1.db.exec(
+      "INSERT INTO site_identities(site_pk,site_id) VALUES (1,'site')",
+    );
+    const writeDataPoint = vi.fn();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const base = {
+      DB: d1 as unknown as D1Database,
+      INGEST_DO: {} as DurableObjectNamespace,
+      DAILY_SALT_SECRET: "test-secret",
+      SESSION_WINDOW_MINUTES: "30",
+      TRAFFIC_ANALYTICS: { writeDataPoint },
+      EVENT_ANALYTICS: { writeDataPoint },
+      INSIGHTFLARE_E2E: "1",
+    } as Env;
+    const open = (
+      overrides: Partial<Env> = {},
+      name: string | undefined = "site",
+    ) => {
+      const state = {
+        id: { name },
+        storage: {
+          sql: storage.sql,
+          transactionSync: storage.transactionSync.bind(storage),
+          getAlarm: storage.getAlarm.bind(storage),
+          setAlarm: storage.setAlarm.bind(storage),
+          deleteAlarm: storage.deleteAlarm.bind(storage),
+          sync: async () => {},
+        },
+        blockConcurrencyWhile: (work: () => Promise<unknown>) => work(),
+        waitUntil: () => {},
+        getWebSockets: () => [],
+        abort: (reason: string) => {
+          throw new Error(reason);
+        },
+      } as unknown as DurableObjectState;
+      return new IngestDurableObject(state, { ...base, ...overrides });
+    };
+    const get = (object: IngestDurableObject, path: string) =>
+      object.fetch(new Request("https://internal" + path));
+    const post = (object: IngestDurableObject, path: string) =>
+      object.fetch(new Request("https://internal" + path, { method: "POST" }));
+    return {
+      storage,
+      d1,
+      open,
+      get,
+      post,
+      writeDataPoint,
+      clock,
+      close: () => {
+        clock.mockRestore();
+        storage.close();
+        d1.close();
+      },
+    };
+  }
+
+  it("keeps V1 default and honors the deployment allowlist", async () => {
+    const f = fixture();
+    try {
+      expect(wantsLogDo({}, "site")).toBe(false);
+      expect(wantsLogDo({ INGEST_ENGINE: "v2" }, "site")).toBe(true);
+      expect(
+        wantsLogDo(
+          { INGEST_ENGINE: "v2", INGEST_ENGINE_V2_SITES: " other, site " },
+          "site",
+        ),
+      ).toBe(true);
+      expect(
+        wantsLogDo({ INGEST_ENGINE: "v2", INGEST_ENGINE_V2_SITES: "" }, "site"),
+      ).toBe(false);
+      expect(
+        wantsLogDo(
+          { INGEST_ENGINE: "v1", INGEST_ENGINE_V2_SITES: "*" },
+          "site",
+        ),
+      ).toBe(false);
+      const v1 = f.open({
+        INGEST_ENGINE: "v2",
+        INGEST_ENGINE_V2_SITES: "other",
+      });
+      expect((await v1.fetch(request(pv("old")))).status).toBe(202);
+      expect(readMigrationMarker(f.storage)).toBeNull();
+      expect(await (await f.get(v1, "/active")).json()).toEqual({
+        ok: true,
+        activeNow: 1,
+      });
+      expect(await (await f.get(v1, "/diagnostic")).json()).not.toHaveProperty(
+        "logdo",
+      );
+    } finally {
+      f.close();
+    }
+  });
+
+  it("routes actual V1 -> V2 -> V1 -> V2 requests, forces D1, and reconstructs from the durable marker", async () => {
+    const f = fixture();
+    try {
+      const v1 = f.open();
+      await v1.fetch(request(pv("old")));
+      const v2 = f.open({
+        INGEST_ENGINE: "v2",
+        INGEST_ENGINE_V2_SITES: "site",
+      });
+      const responses = await Promise.all([
+        v2.fetch(request(pv("new"))),
+        v2.fetch(request(ev("absent", "waiting"))),
+        f.get(v2, "/diagnostic"),
+      ]);
+      expect(responses[0].status).toBe(202);
+      expect(await responses[1].text()).toBe("ignored:waiting_for_visit");
+      expect(await responses[2].json()).toHaveProperty("logdo");
+      expect(readMigrationMarker(f.storage)?.phase).toBe("v2");
+      expect(await (await f.get(v2, "/active")).json()).toEqual({
+        ok: true,
+        activeNow: 1,
+      });
+      expect(await (await f.get(v2, "/snapshot")).json()).toMatchObject({
+        ok: true,
+        events: expect.any(Array),
+      });
+      expect(await (await f.get(v2, "/widget-realtime")).json()).toHaveProperty(
+        "activeNow",
+      );
+      expect((await f.post(v2, "/reconcile")).status).toBe(200);
+      expect(await (await f.post(v2, "/flush?force=1")).json()).toEqual({
+        ok: true,
+      });
+      expect(
+        f.d1.db.prepare("SELECT visit_id FROM visits ORDER BY visit_id").all(),
+      ).toEqual([{ visit_id: "new" }, { visit_id: "old" }]);
+      const reconstructed = f.open({ INGEST_ENGINE: "v2" });
+      expect(
+        await (await f.get(reconstructed, "/diagnostic")).json(),
+      ).toMatchObject({ logdo: { dependencies: 1 } });
+      f.clock.mockReturnValue(now + 60_000);
+      f.storage.alarmAt = null;
+      await reconstructed.alarm();
+      const rollback = f.open();
+      expect(
+        await (await f.get(rollback, "/diagnostic")).json(),
+      ).not.toHaveProperty("logdo");
+      expect(readMigrationMarker(f.storage)?.phase).toBe("v1");
+      await rollback.fetch(request(pv("after"), now + 60_000));
+      const second = f.open({ INGEST_ENGINE: "v2" });
+      expect(await (await f.post(second, "/flush?force=1")).json()).toEqual({
+        ok: true,
+      });
+      expect(
+        f.d1.db.prepare("SELECT visit_id FROM visits ORDER BY visit_id").all(),
+      ).toEqual([
+        { visit_id: "after" },
+        { visit_id: "new" },
+        { visit_id: "old" },
+      ]);
+      expect(readMigrationMarker(f.storage)?.phase).toBe("v2");
+    } finally {
+      f.close();
+    }
+  });
+
+  it("keeps the authoritative engine when D1 migration preparation or rollback is unavailable", async () => {
+    const f = fixture();
+    try {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const prepare = vi.spyOn(f.d1, "prepare").mockImplementation(() => {
+          throw new Error("D1 unavailable");
+        });
+        const deferred = f.open({ INGEST_ENGINE: "v2" });
+        expect(
+          await (await f.get(deferred, "/diagnostic")).json(),
+        ).not.toHaveProperty("logdo");
+        expect(readMigrationMarker(f.storage)).toBeNull();
+        // V1 itself needs D1 for first-time session lookup. Restore D1
+        // before asserting that the selected V1 engine accepts a pageview.
+        prepare.mockRestore();
+        expect((await deferred.fetch(request(pv("old")))).status).toBe(202);
+        const v2 = f.open({ INGEST_ENGINE: "v2" });
+        expect(await (await f.get(v2, "/diagnostic")).json()).toHaveProperty(
+          "logdo",
+        );
+        const offline = vi.spyOn(f.d1, "prepare").mockImplementation(() => {
+          throw new Error("D1 unavailable");
+        });
+        const rollback = f.open();
+        expect(
+          await (await f.get(rollback, "/diagnostic")).json(),
+        ).toHaveProperty("logdo");
+        expect((await rollback.fetch(request(pv("new")))).status).toBe(202);
+        expect(readMigrationMarker(f.storage)?.phase).toBe("v2");
+        offline.mockRestore();
+        const retry = f.open();
+        expect(
+          await (await f.get(retry, "/diagnostic")).json(),
+        ).not.toHaveProperty("logdo");
+        expect(
+          f.storage.db
+            .prepare("SELECT visit_id FROM buffered_visits ORDER BY visit_id")
+            .all(),
+        ).toEqual([{ visit_id: "new" }, { visit_id: "old" }]);
+      } finally {
+        warn.mockRestore();
+      }
+    } finally {
+      f.close();
+    }
+  });
+
+  it("reports forced D1 errors instead of returning false success and preserves new ingress", async () => {
+    const f = fixture();
+    try {
+      const v2 = f.open({ INGEST_ENGINE: "v2" });
+      await v2.fetch(request(pv("old")));
+      f.d1.failBeforeBatch = true;
+      await expect(f.post(v2, "/flush?force=1")).rejects.toThrow();
+      f.d1.failBeforeBatch = false;
+      await v2.fetch(request(pv("new")));
+      expect(await (await f.post(v2, "/flush?force=1")).json()).toEqual({
+        ok: true,
+      });
+      expect(
+        f.d1.db.prepare("SELECT visit_id FROM visits ORDER BY visit_id").all(),
+      ).toEqual([{ visit_id: "new" }, { visit_id: "old" }]);
+    } finally {
+      f.close();
+    }
+  });
+});
+
+describe("LogDO E2E exclusive force boundary", () => {
+  it("defers later ingest while force flush resolves its original input set", async () => {
+    const f = fixture();
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      await f.engine.ingest(request(pv("first")));
+      f.resolveDatabase.mockImplementationOnce(async () => {
+        await blocked;
+        return { db: f.db, sitePk: 1 };
+      });
+      const flushing = f.engine.forceFlush();
+      await vi.waitFor(() =>
+        expect(f.resolveDatabase).toHaveBeenCalledTimes(1),
+      );
+      const next = f.engine.ingest(request(pv("second")));
+      expect(f.engine.storageEngine.state.visits.has("second")).toBe(false);
+      release();
+      expect(await (await flushing).json()).toEqual({ ok: true });
+      await next;
+      expect(f.d1.db.prepare("SELECT visit_id FROM visits").all()).toEqual([
+        { visit_id: "first" },
+      ]);
+      expect(f.engine.storageEngine.state.dirtyWatermark.has("second")).toBe(
+        true,
+      );
+      await f.engine.forceFlush();
+      expect(
+        f.d1.db.prepare("SELECT visit_id FROM visits ORDER BY visit_id").all(),
+      ).toEqual([{ visit_id: "first" }, { visit_id: "second" }]);
+    } finally {
+      release();
+      f.close();
     }
   });
 });

@@ -74,13 +74,16 @@ export function dueDependencies(
   now: number,
   limit: number,
   maxSeq = Infinity,
+  skip?: ReadonlySet<string>,
 ): Array<[string, DependencyState]> {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 400)
     throw new Error("Invalid LogDO dependency budget");
   return [...state.dependencies]
     .filter(
-      ([, dependency]) =>
-        dependency.nextDueAt <= now && dependency.seq <= maxSeq,
+      ([key, dependency]) =>
+        !skip?.has(key) &&
+        dependency.nextDueAt <= now &&
+        dependency.seq <= maxSeq,
     )
     .sort((a, b) => a[1].nextDueAt - b[1].nextDueAt || a[1].seq - b[1].seq)
     .slice(0, limit);
