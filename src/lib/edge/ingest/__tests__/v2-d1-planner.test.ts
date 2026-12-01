@@ -1611,3 +1611,110 @@ describe("LogDO durable effect adapter", () => {
     }
   });
 });
+
+describe("LogDO retention and context reference boundaries", () => {
+  it("retains unconfirmed business records and removes an expired detached candidate only", async () => {
+    const f = setup();
+    try {
+      const { applyRetentionLine } =
+        await import("@/lib/edge/ingest/v2/retention");
+      const { VISITOR_CANDIDATE_RETENTION_MS } =
+        await import("@/lib/edge/ingest/v2/visitor-index");
+      f.pv("live");
+      f.ev(event("event", "live"));
+      const state = f.engine.state;
+      const at = 1_000 + VISITOR_CANDIDATE_RETENTION_MS + 1;
+      const candidate = {
+        siteId: "site",
+        visitId: "detached",
+        visitorId: "visitor",
+        sessionId: "older",
+        status: "complete",
+        lastActivityAt: 1000,
+        startedAt: 900,
+        hostname: "example.com",
+        pathname: "/",
+        queryString: "",
+        hashFragment: "",
+        source: "persisted" as const,
+      };
+      state.detachedVisitorCandidates.set(candidate.visitId, candidate);
+      f.engine.indexes.syncDetachedCandidate(candidate.visitId);
+      const base = {
+        k: "prune" as const,
+        s: state.seq + 1,
+        t: at,
+        visits: [],
+        events: [],
+        candidates: [],
+      };
+      expect(() => planRetention(state, at, 0)).toThrow(
+        "Invalid LogDO retention budget",
+      );
+      expect(() =>
+        applyRetentionLine(state, f.engine.indexes, { ...base, s: base.s + 1 }),
+      ).toThrow("Noncontiguous");
+      expect(() =>
+        applyRetentionLine(state, f.engine.indexes, {
+          ...base,
+          visits: ["live"],
+        }),
+      ).toThrow("Unsafe LogDO Visit");
+      expect(() =>
+        applyRetentionLine(state, f.engine.indexes, {
+          ...base,
+          events: ["event"],
+        }),
+      ).toThrow("Unsafe LogDO Event");
+      expect(() =>
+        applyRetentionLine(state, f.engine.indexes, {
+          ...base,
+          t: at - 1,
+          candidates: ["detached"],
+        }),
+      ).toThrow("Unsafe LogDO candidate");
+      expect(planRetention(state, at)).toMatchObject({
+        visits: [],
+        events: [],
+        candidates: ["detached"],
+      });
+      applyRetentionLine(state, f.engine.indexes, {
+        ...base,
+        candidates: ["detached"],
+      });
+      expect(state.detachedVisitorCandidates.has("detached")).toBe(false);
+      expect(state.visits.has("live")).toBe(true);
+      expect(state.events.has("event")).toBe(true);
+    } finally {
+      f.storage.close();
+    }
+  });
+
+  it("bounds immutable context cache entries and reloads a previously evicted WAL record", async () => {
+    const f = setup();
+    try {
+      const { RealtimeContextCache } =
+        await import("@/lib/edge/ingest/v2/realtime-view");
+      const first = f.pv("original").line;
+      const cache = new RealtimeContextCache(f.storage);
+      cache.remember(first);
+      for (let i = 0; i < 2050; i++) {
+        cache.remember({
+          k: "pv",
+          s: 100 + i,
+          t: 1050,
+          r: pageview("synthetic-" + i),
+          w: 30 * 60_000,
+        });
+      }
+      const reads = f.storage.counters.rowsRead;
+      expect(cache.get(first.s)).toEqual(first);
+      expect(f.storage.counters.rowsRead).toBeGreaterThan(reads);
+      expect(() => cache.get(1)).toThrow(
+        "Invalid LogDO realtime WAL reference",
+      );
+    } finally {
+      f.storage.close();
+    }
+  });
+});

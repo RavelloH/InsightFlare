@@ -249,3 +249,59 @@ describe("LogDO cold tier", () => {
     }
   });
 });
+
+describe("LogDO cold directory corruption guards", () => {
+  it("rejects premature demotion, stale heads and damaged segment references", () => {
+    const { storage, state } = ready();
+    try {
+      expect(writeColdDemotion(storage, state, [], T)).toBeNull();
+      expect(() =>
+        writeColdDemotion(storage, state, ["missing"], T + IDLE),
+      ).toThrow("Unknown LogDO demote Visit");
+      expect(() => writeColdDemotion(storage, state, ["visit"], T)).toThrow(
+        "not cold eligible",
+      );
+      expect(() =>
+        applyDemoteLine(state, { k: "demote", s: 3, t: T, b: {} }),
+      ).toThrow("Noncontiguous");
+      state.seq++;
+      expect(() =>
+        writeColdDemotion(storage, state, ["visit"], T + IDLE),
+      ).toThrow("stale WAL head");
+      state.seq--;
+      const line = writeColdDemotion(storage, state, ["visit"], T + IDLE)!;
+      const original = state.visits.get("visit")!;
+      applyDemoteLine(state, line);
+      const ref = state.coldDirectory.get("visit")!;
+      expect(() =>
+        promoteColdVisit(state, "visit", { ...original, lastSeq: 999 }),
+      ).toThrow("Invalid LogDO cold promotion");
+      expect(() =>
+        readColdVisit(storage, "visit", { ...ref, dseq: 999 }),
+      ).toThrow("Stale LogDO cold Visit");
+      const payload = (
+        storage.db
+          .prepare("SELECT p FROM coldv WHERE segment_id=?")
+          .get(ref.segmentId) as { p: string }
+      ).p;
+      storage.db
+        .prepare("UPDATE coldv SET p=? WHERE segment_id=?")
+        .run('{"items":[]}', ref.segmentId);
+      expect(() => readColdVisit(storage, "visit", ref)).toThrow(
+        "Invalid LogDO cold segment",
+      );
+      storage.db
+        .prepare("DELETE FROM coldv WHERE segment_id=?")
+        .run(ref.segmentId);
+      expect(() => readColdVisit(storage, "visit", ref)).toThrow(
+        "Missing LogDO cold segment",
+      );
+      storage.db
+        .prepare("INSERT INTO coldv VALUES(?,?)")
+        .run(ref.segmentId, payload);
+      expect(readColdVisit(storage, "visit", ref)).toEqual(original);
+    } finally {
+      storage.close();
+    }
+  });
+});

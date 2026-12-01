@@ -256,3 +256,33 @@ describe("LogDO D1 cursor consumer", () => {
     }
   });
 });
+
+describe("LogDO D1 plan ownership validation", () => {
+  it("refuses plans beyond the local head and refuses to acknowledge a batch after owner changes", async () => {
+    const { storage, state, d1, db } = ready();
+    try {
+      appendTick(storage, state);
+      const consumer = new D1CursorConsumer();
+      await expect(
+        consumer.commit({ db, storage, state, plan: plan(1, 3), now: () => 3 }),
+      ).rejects.toThrow("no longer matches local cursor");
+      expect(d1.batchCalls).toBe(0);
+      await registerStreamEpoch(db, 1, 1);
+      d1.beforeBatch = () => {
+        applyEpochLine(state, writeEpochLine(storage, state, 3));
+      };
+      await expect(
+        consumer.commit({ db, storage, state, plan: plan(1, 2), now: () => 4 }),
+      ).rejects.toThrow("local cursor changed");
+      expect(state.cursor).toBe(0);
+      expect(state.epoch).toBe(2);
+      expect(recoverCoreState(storage.restart()).state.epoch).toBe(2);
+      expect(d1.db.prepare("SELECT id FROM business").all()).toEqual([
+        { id: 2 },
+      ]);
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+});

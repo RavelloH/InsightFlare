@@ -971,3 +971,301 @@ describe("LogDO development closeout", () => {
     }
   });
 });
+
+describe("LogDO runtime failure and lifecycle boundaries", () => {
+  it("normalizes identity and visibility through the host, and serves a leased initial snapshot", async () => {
+    const f = fixture();
+    try {
+      const bad = await f.engine.ingest(
+        new Request("https://internal/ingest", { method: "POST", body: "{}" }),
+      );
+      expect(bad.status).toBe(400);
+      await f.engine.ingest(request(pv("visit")));
+      expect(
+        await (
+          await f.engine.ingest(
+            request({
+              kind: "identify",
+              visitId: "visit",
+              userId: "account",
+              userName: "Display",
+            }),
+          )
+        ).text(),
+      ).toBe("ok");
+      f.setTime(now + 1000);
+      expect(
+        await (
+          await f.engine.ingest(
+            request(
+              {
+                kind: "visibility",
+                visitId: "visit",
+                visibilityState: "hidden",
+              },
+              now + 1000,
+            ),
+          )
+        ).text(),
+      ).toBe("ok");
+      expect(f.engine.storageEngine.state.visits.get("visit")).toMatchObject({
+        status: "hidden_pending",
+        userId: "account",
+        userName: "Display",
+      });
+      expect(await (await f.engine.diagnostic()).json()).toMatchObject({
+        visits: { byStatus: { hidden_pending: 1 }, open: { total: 0 } },
+      });
+      const send = vi.fn(),
+        close = vi.fn();
+      const socket = {
+        send,
+        close,
+        deserializeAttachment: () => ({
+          version: 2,
+          userId: "user",
+          leaseUntilMs: now + 10000,
+          connectedAtMs: now,
+        }),
+      } as unknown as WebSocket;
+      expect(await f.engine.initialSnapshot(socket, "legacy")).toBe(true);
+      expect(JSON.parse(send.mock.calls[0]![0]).data.events[0]).toMatchObject({
+        id: "visit",
+      });
+      f.setTime(now + 10001);
+      expect(await f.engine.initialSnapshot(socket, "compact-v1")).toBe(false);
+      expect(close).toHaveBeenCalled();
+      await f.engine.forceFlush();
+      expect(
+        f.d1.db.prepare("SELECT status,user_id,user_name FROM visits").all(),
+      ).toEqual([
+        { status: "hidden_pending", user_id: "account", user_name: "Display" },
+      ]);
+    } finally {
+      f.close();
+    }
+  });
+
+  it("aborts on durability failure before emitting effects and recovers the written WAL", async () => {
+    const f = fixture();
+    try {
+      const error = new Error("output gate unavailable");
+      f.durable.mockRejectedValueOnce(error);
+      await expect(f.engine.ingest(request(pv("visit")))).rejects.toThrow(
+        "output gate unavailable",
+      );
+      expect(f.abort).toHaveBeenCalledWith(error);
+      expect(f.report).toHaveBeenCalledWith("fatal", error);
+      expect(f.writeDataPoint).not.toHaveBeenCalled();
+      const recovered = new LogDoEngine({
+        ...f.host,
+        storage: f.storage.restart(),
+      });
+      expect(recovered.storageEngine.state.visits.has("visit")).toBe(true);
+      expect(f.writeDataPoint).not.toHaveBeenCalled();
+      f.durable.mockRejectedValueOnce(error);
+      await expect(recovered.reconcile()).rejects.toThrow(
+        "output gate unavailable",
+      );
+      expect(f.abort).toHaveBeenCalledTimes(2);
+      await recovered.forceFlush();
+      expect(f.d1.db.prepare("SELECT visit_id FROM visits").all()).toEqual([
+        { visit_id: "visit" },
+      ]);
+    } finally {
+      f.close();
+    }
+  });
+
+  it("retains pending work if persisting D1 backoff fails", async () => {
+    const f = fixture();
+    try {
+      await f.engine.ingest(request(pv("visit")));
+      f.storage.db.exec(
+        "CREATE TRIGGER fail_retry BEFORE INSERT ON meta WHEN new.k=2 BEGIN SELECT RAISE(ABORT,'retry write failed'); END",
+      );
+      f.resolveDatabase.mockRejectedValueOnce(new Error("D1 offline"));
+      f.setTime(now + 60_000);
+      await expect(f.engine.alarm()).rejects.toThrow("retry write failed");
+      expect(f.report).toHaveBeenCalledWith("fatal", expect.any(Error));
+      expect(f.abort).toHaveBeenCalled();
+      f.storage.db.exec("DROP TRIGGER fail_retry");
+      const recovered = new LogDoEngine({
+        ...f.host,
+        storage: f.storage.restart(),
+      });
+      expect(recovered.storageEngine.state.dirtyWatermark.has("visit")).toBe(
+        true,
+      );
+      await recovered.forceFlush();
+      expect(f.d1.db.prepare("SELECT visit_id FROM visits").all()).toEqual([
+        { visit_id: "visit" },
+      ]);
+    } finally {
+      f.close();
+    }
+  });
+
+  it("rejects corrupt GC metadata rather than allowing unverified collection", async () => {
+    const f = fixture();
+    try {
+      await f.engine.ingest(request(pv("visit")));
+      f.storage.db.prepare("INSERT INTO meta(k,v) VALUES(3,?)").run(
+        JSON.stringify({
+          targetSeq: 9999,
+          walAfter: 0,
+          coldAfter: 0,
+          walDone: false,
+          coldDone: false,
+        }),
+      );
+      expect(
+        () => new LogDoEngine({ ...f.host, storage: f.storage.restart() }),
+      ).toThrow("Invalid LogDO GC progress");
+      f.storage.db.exec("DELETE FROM meta WHERE k=3");
+      const recovered = new LogDoEngine({
+        ...f.host,
+        storage: f.storage.restart(),
+      });
+      expect(recovered.storageEngine.state.visits.has("visit")).toBe(true);
+    } finally {
+      f.close();
+    }
+  });
+
+  it("serializes two forced flush callers without duplicating D1 business writes", async () => {
+    const f = fixture();
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      await f.engine.ingest(request(pv("visit")));
+      f.resolveDatabase.mockImplementationOnce(async () => {
+        await blocked;
+        return { db: f.db, sitePk: 1 };
+      });
+      const first = f.engine.forceFlush();
+      await vi.waitFor(() =>
+        expect(f.resolveDatabase).toHaveBeenCalledTimes(1),
+      );
+      const second = f.engine.forceFlush();
+      release();
+      expect(await (await first).json()).toEqual({ ok: true });
+      expect(await (await second).json()).toEqual({ ok: true });
+      expect(f.resolveDatabase).toHaveBeenCalledTimes(1);
+      expect(f.d1.db.prepare("SELECT visit_id FROM visits").all()).toEqual([
+        { visit_id: "visit" },
+      ]);
+    } finally {
+      release();
+      f.close();
+    }
+  });
+});
+
+describe("LogDO sustained outage recovery", () => {
+  it.each([90, 300])(
+    "preserves accepted visits and events through %i minutes of D1 outage with repeated restarts",
+    async (minutes) => {
+      const f = fixture();
+      try {
+        let engine = f.engine;
+        const expected: string[] = [];
+        const expectedEvents: string[] = [];
+        f.resolveDatabase.mockRejectedValue(new Error("D1 offline"));
+        const advance = async (at: number) => {
+          for (
+            let i = 0;
+            i < 2000 && f.storage.alarmAt !== null && f.storage.alarmAt <= at;
+            i++
+          ) {
+            const due = f.storage.alarmAt;
+            f.setTime(due);
+            f.storage.alarmAt = null;
+            await engine.alarm();
+          }
+          expect(f.storage.alarmAt === null || f.storage.alarmAt > at).toBe(
+            true,
+          );
+          f.setTime(at);
+        };
+        for (let minute = 0; minute < minutes; minute += 5) {
+          const at = now + minute * 60_000;
+          await advance(at);
+          const id = "visit-" + minute;
+          const eventId = "event-" + minute;
+          expect(
+            (await engine.ingest(request({ ...pv(id), visitorId: id }, at)))
+              .status,
+          ).toBe(202);
+          expect(
+            await (
+              await engine.ingest(request(ev(id, eventId), at + 1))
+            ).text(),
+          ).toBe("ok");
+          expect(
+            (
+              await engine.ingest(
+                request(
+                  {
+                    kind: "leave",
+                    visitId: id,
+                    performanceVisitId: id,
+                    performance: { lcp: 321 },
+                  },
+                  at + 1000,
+                ),
+              )
+            ).status,
+          ).toBe(202);
+          expected.push(id);
+          expectedEvents.push(eventId);
+          if (minute % 15 === 10) {
+            engine = new LogDoEngine({
+              ...f.host,
+              storage: f.storage.restart(),
+            });
+            await engine.reconcile();
+          }
+        }
+        await advance(now + minutes * 60_000);
+        expect(
+          f.d1.db.prepare("SELECT count(*) AS n FROM visits").get(),
+        ).toEqual({ n: 0 });
+        expect(engine.storageEngine.state.dirtyWatermark.size).toBe(
+          expected.length,
+        );
+        const recovered = new LogDoEngine({
+          ...f.host,
+          storage: f.storage.restart(),
+        });
+        engine = recovered;
+        f.resolveDatabase.mockResolvedValue({ db: f.db, sitePk: 1 });
+        await engine.forceFlush();
+        expect(
+          f.d1.db
+            .prepare("SELECT visit_id FROM visits ORDER BY visit_id")
+            .all(),
+        ).toEqual(expected.sort().map((visit_id) => ({ visit_id })));
+        expect(
+          f.d1.db
+            .prepare("SELECT event_id FROM custom_events ORDER BY event_id")
+            .all(),
+        ).toEqual(expectedEvents.sort().map((event_id) => ({ event_id })));
+        expect(
+          f.d1.db
+            .prepare(
+              "SELECT count(*) AS n FROM visits WHERE status='complete' AND perf_lcp_ms=321",
+            )
+            .get(),
+        ).toEqual({ n: expected.length });
+        expect(engine.storageEngine.state.dirtyWatermark.size).toBe(0);
+        expect(engine.storageEngine.state.dependencies.size).toBe(0);
+        expect(f.abort).not.toHaveBeenCalled();
+      } finally {
+        f.close();
+      }
+    },
+  );
+});

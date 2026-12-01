@@ -161,3 +161,48 @@ describe("LogDO durable control lines", () => {
     }
   });
 });
+
+describe("LogDO rejects invalid control transitions", () => {
+  it("does not advance local epoch or receipt cursor without matching durable state", () => {
+    const { storage, state } = ready();
+    try {
+      expect(() =>
+        applyEpochLine(state, { k: "epoch", s: 1, t: 1, e: 2 }),
+      ).toThrow("Nonmonotonic");
+      expect(state.epoch).toBe(0);
+      const epoch = writeEpochLine(storage, state, 1);
+      expect(() => writeEpochLine(storage, state, 2)).toThrow("stale WAL");
+      applyEpochLine(state, epoch);
+      expect(() =>
+        applyAckLine(state, {
+          k: "ack",
+          s: 2,
+          t: 2,
+          from: 2,
+          upto: 1,
+          deps: [],
+          dd: [],
+          ew: { name: "legacy", version: 1 },
+        }),
+      ).toThrow("Invalid LogDO receipt ack");
+      expect(state.cursor).toBe(0);
+      expect(() =>
+        writeReceiptAck(storage, state, { epoch: 0, to_seq: 1 }, 1, 2),
+      ).toThrow("matching D1 receipt");
+      const ack = writeReceiptAck(
+        storage,
+        state,
+        { epoch: 1, to_seq: 1 },
+        1,
+        2,
+      );
+      expect(() =>
+        writeReceiptAck(storage, state, { epoch: 1, to_seq: 1 }, 1, 3),
+      ).toThrow("stale WAL");
+      applyAckLine(state, ack);
+      expect(recoverCoreState(storage.restart()).state.cursor).toBe(1);
+    } finally {
+      storage.close();
+    }
+  });
+});

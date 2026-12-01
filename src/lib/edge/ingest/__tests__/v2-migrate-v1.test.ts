@@ -765,3 +765,142 @@ describe("LogDO deterministic historical payload isolation", () => {
     }
   });
 });
+
+describe("LogDO migration rejection boundaries", () => {
+  it("rejects invalid input, preexisting receipts and stale activation time without consuming V1 rows", async () => {
+    const f = fixture();
+    try {
+      f.seedVisit("visit", 1);
+      await expect(
+        prepareV1Migration({ db: f.db, siteId: "site", sitePk: 0, now: NOW }),
+      ).rejects.toThrow("Invalid LogDO migration input");
+      const prepared = await f.prepare();
+      expect(() => importV1(f.storage, prepared, NOW - 1)).toThrow(
+        "activation time",
+      );
+      expect(readMigrationMarker(f.storage)).toBeNull();
+      f.d1.db.exec(
+        "INSERT INTO ingest_streams(site_pk,epoch,to_seq) VALUES(1,1,0)",
+      );
+      await expect(f.prepare()).rejects.toThrow("previous stream");
+      f.d1.db.exec("DELETE FROM ingest_streams");
+      expect(
+        f.storage.db
+          .prepare("SELECT visit_id,dirty FROM buffered_visits")
+          .all(),
+      ).toEqual([{ visit_id: "visit", dirty: 1 }]);
+      const marker = importV1(f.storage, await f.prepare(), NOW);
+      expect(() =>
+        importV1(f.storage, { ...prepared, siteId: "other" }, NOW),
+      ).toThrow("site mismatch");
+      expect(importV1(f.storage, prepared, NOW)).toEqual(marker);
+    } finally {
+      f.close();
+    }
+  });
+  it.each([
+    [
+      "empty identifier",
+      "UPDATE buffered_visits SET visit_id=''",
+      "Invalid empty V1 primary identifier",
+    ],
+    [
+      "foreign visit",
+      "UPDATE buffered_visits SET site_id='other'",
+      "Cross-site V1 migration record",
+    ],
+    [
+      "unknown state",
+      "UPDATE buffered_visits SET status='unknown'",
+      "Unknown V1 visit status",
+    ],
+  ])(
+    "preserves the old buffer after rejecting %s",
+    async (_name, sql, error) => {
+      const f = fixture();
+      try {
+        f.seedVisit("visit", 1);
+        f.storage.db.exec(sql);
+        const before = f.storage.db
+          .prepare("SELECT * FROM buffered_visits")
+          .all();
+        const awaited = await f.prepare();
+        expect(() => importV1(f.storage, awaited, NOW)).toThrow(error);
+        expect(readMigrationMarker(f.storage)).toBeNull();
+        expect(
+          f.storage.db.prepare("SELECT * FROM buffered_visits").all(),
+        ).toEqual(before);
+      } finally {
+        f.close();
+      }
+    },
+  );
+});
+
+describe("LogDO rollback receipt and admission boundaries", () => {
+  it("defers export on a remote receipt beyond the local durable head", async () => {
+    const f = fixture();
+    try {
+      f.seedVisit("visit", 1);
+      importV1(f.storage, await f.prepare(), NOW);
+      const engine = new LogDoStorageEngine(f.storage, () => {});
+      const args = {
+        storage: f.storage,
+        engine,
+        db: f.db,
+        siteId: "site",
+        sitePk: 1,
+        now: NOW,
+      };
+      await expect(rollbackToV1({ ...args, siteId: "other" })).rejects.toThrow(
+        "marker mismatch",
+      );
+      f.d1.db.exec(
+        "INSERT INTO ingest_streams(site_pk,epoch,to_seq) VALUES(1,1,999)",
+      );
+      await expect(rollbackToV1(args)).rejects.toThrow("receipt mismatch");
+      expect(readMigrationMarker(f.storage)?.phase).toBe("v2");
+      expect(
+        f.storage.db
+          .prepare("SELECT visit_id,dirty FROM buffered_visits")
+          .all(),
+      ).toEqual([{ visit_id: "visit", dirty: 1 }]);
+    } finally {
+      f.close();
+    }
+  });
+  it("rejects cross-site sessions and candidates atomically", async () => {
+    const f = fixture();
+    try {
+      f.seedVisit("visit", 1);
+      const prepared = await f.prepare();
+      f.storage.db
+        .prepare(
+          "INSERT INTO analytics_sessions(site_id,session_id,visitor_id,started_at,last_activity_at,page_count,entry_path,last_path,last_visit_id,next_due_at) VALUES('other','s','v',?,?,1,'/','/','visit',?)",
+        )
+        .run(NOW, NOW, NOW + 1000);
+      expect(() => importV1(f.storage, prepared, NOW)).toThrow(
+        "Cross-site V1 migration session",
+      );
+      expect(readMigrationMarker(f.storage)).toBeNull();
+      f.storage.db.exec("DELETE FROM analytics_sessions");
+      f.seedD1("candidate");
+      const second = await f.prepare();
+      expect(second.candidates).toHaveLength(1);
+      expect(() =>
+        importV1(
+          f.storage,
+          {
+            ...second,
+            candidates: [{ ...second.candidates[0]!, siteId: "other" }],
+          },
+          NOW,
+        ),
+      ).toThrow("Invalid LogDO migrated candidate");
+      expect(readMigrationMarker(f.storage)).toBeNull();
+      expect(importV1(f.storage, second, NOW).phase).toBe("v2");
+    } finally {
+      f.close();
+    }
+  });
+});

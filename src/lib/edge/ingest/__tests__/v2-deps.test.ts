@@ -50,3 +50,58 @@ describe("LogDO dependency queue", () => {
     ]);
   });
 });
+
+describe("LogDO dependency revision rejection", () => {
+  it("does not discard a newer revision or an unconfirmed identity patch", async () => {
+    const { applyDependencyLine, persistDependencyOutcomes } =
+      await import("@/lib/edge/ingest/v2/deps");
+    const { DurableSqlHarness } = await import("./v2-harness");
+    const { initializeWalSchema, initializeWalMeta } =
+      await import("@/lib/edge/ingest/v2/wal");
+    const storage = new DurableSqlHarness();
+    try {
+      initializeWalSchema(storage);
+      initializeWalMeta(storage);
+      const state = createReducerState();
+      const key = dependencyKey("identify", "visit");
+      enqueueDependency(state, "identify", "visit", "visit", 1, 100);
+      expect(() => markDependencyFailure(state, "absent", 100)).toThrow(
+        "Unknown LogDO dependency",
+      );
+      expect(() => dueDependencies(state, 100, 0)).toThrow(
+        "Invalid LogDO dependency budget",
+      );
+      expect(() =>
+        applyDependencyLine(state, { k: "dep", s: 2, t: 100, outcomes: [] }),
+      ).toThrow("Noncontiguous");
+      persistDependencyOutcomes(
+        storage,
+        state,
+        [{ key, seq: 0, action: "resolved" }],
+        100,
+      );
+      expect(state.seq).toBe(0);
+      expect(() =>
+        applyDependencyLine(state, {
+          k: "dep",
+          s: 1,
+          t: 100,
+          outcomes: [{ key, seq: 1, action: "orphan" }],
+        }),
+      ).toThrow("Cannot discard");
+      expect(state.dependencies.has(key)).toBe(true);
+      state.seq = 2;
+      expect(() =>
+        persistDependencyOutcomes(
+          storage,
+          state,
+          [{ key, seq: 1, action: "resolved" }],
+          100,
+        ),
+      ).toThrow("stale WAL head");
+      expect(state.dependencies.has(key)).toBe(true);
+    } finally {
+      storage.close();
+    }
+  });
+});

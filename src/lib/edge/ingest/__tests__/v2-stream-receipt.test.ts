@@ -184,3 +184,41 @@ describe("LogDO D1 stream credential", () => {
     }
   });
 });
+
+describe("LogDO receipt validation failures", () => {
+  it("rejects invalid credentials and stale registration", async () => {
+    const d1 = ready();
+    try {
+      expect(() => streamRegistrationStatement(0, 1)).toThrow(
+        "Invalid LogDO stream registration",
+      );
+      expect(() => plan(1, 2, 1, 1)).toThrow(
+        "Invalid LogDO stream batch interval",
+      );
+      await register(d1, 2);
+      const db = createDatabaseRuntime(d1 as unknown as D1Database);
+      const { registerStreamEpoch } =
+        await import("@/lib/edge/ingest/v2/stream-receipt");
+      await expect(registerStreamEpoch(db, 1, 1)).rejects.toThrow("fenced");
+      expect(receipt(d1)).toEqual({ epoch: 2, to_seq: 0 });
+      // The caller must not acknowledge a response without the exact receipt.
+      const invalid = makeStreamBatchPlan({
+        sitePk: 1,
+        epoch: 2,
+        from: 1,
+        to: 1,
+        business: [],
+      });
+      const truncated = {
+        ...invalid,
+        statements: invalid.statements.slice(0, -1),
+      };
+      await expect(commitStreamBatch(db, truncated)).rejects.toThrow(
+        "committed receipt",
+      );
+      expect(receipt(d1)).toEqual({ epoch: 2, to_seq: 1 });
+    } finally {
+      d1.close();
+    }
+  });
+});

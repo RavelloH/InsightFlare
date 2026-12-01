@@ -208,3 +208,55 @@ describe("LogDO checkpoint and core recovery", () => {
     }
   });
 });
+
+describe("LogDO checkpoint corruption rejection", () => {
+  it("refuses a stale checkpoint and verifies the active bank and sequence", () => {
+    const storage = ready();
+    try {
+      const state = createReducerState();
+      applyCoreLine(state, tick(1));
+      appendWalLine(storage, tick(1));
+      const first = writeCheckpoint(storage, state);
+      expect(writeCheckpoint(storage, state)).toEqual(first);
+      const meta = readWalMeta(storage)!;
+      expect(() => readCheckpoint(storage, { ...meta, parts: 0 })).toThrow(
+        "incomplete",
+      );
+      expect(() =>
+        readCheckpoint(storage, { ...meta, parts: meta.parts + 1 }),
+      ).toThrow("missing or out of order");
+      expect(() =>
+        readCheckpoint(storage, { ...meta, checkpointSeq: 2 }),
+      ).toThrow("sequence mismatch");
+      applyCoreLine(state, tick(2));
+      expect(() => writeCheckpoint(storage, state)).toThrow("durable WAL head");
+      expect(recoverCoreState(storage.restart()).state.seq).toBe(1);
+    } finally {
+      storage.close();
+    }
+  });
+});
+
+describe("LogDO control tail recovery guards", () => {
+  it("retains quarantine entries from the WAL and refuses an uncheckpointed migration marker", () => {
+    const storage = ready();
+    try {
+      appendWalLine(storage, {
+        k: "q",
+        s: 1,
+        t: 1,
+        qs: 1,
+        err: "invalid historical payload",
+      });
+      expect(recoverCoreState(storage.restart()).state.quarantined.get(1)).toBe(
+        "invalid historical payload",
+      );
+      appendWalLine(storage, { k: "mig", s: 2, t: 2, data: {} });
+      expect(() => recoverCoreState(storage.restart())).toThrow(
+        "outside its atomic checkpoint",
+      );
+    } finally {
+      storage.close();
+    }
+  });
+});
