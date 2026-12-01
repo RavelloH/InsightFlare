@@ -276,7 +276,15 @@ const LiveSessionCard = memo(
                       messages.sessions.anonymous,
                     )}
                   </p>
-                  <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+                  <p className="ml-auto shrink-0 pl-1 font-mono text-[11px] text-foreground">
+                    <RealtimeRelativeTime
+                      locale={intlLocale(locale)}
+                      timestamp={latest.eventAt}
+                    />
+                  </p>
+                </div>
+                <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <span className="flex shrink-0 items-center gap-1.5">
                     <IconMeta>
                       <BrowserMeta
                         browser={latest.browser}
@@ -298,20 +306,17 @@ const LiveSessionCard = memo(
                         unknownLabel={messages.common.unknown}
                       />
                     </IconMeta>
-                    <IconMeta>
-                      <ReferrerMeta
-                        referrerHost={source.referrerHost}
-                        referrerUrl={source.referrerUrl}
-                        directLabel={messages.overview.direct}
-                      />
-                    </IconMeta>
                   </span>
-                  <p className="ml-auto shrink-0 pl-1 font-mono text-[11px] text-foreground">
-                    <RealtimeRelativeTime
-                      locale={intlLocale(locale)}
-                      timestamp={latest.eventAt}
-                    />
-                  </p>
+                  <span
+                    aria-hidden="true"
+                    className="h-3 w-px shrink-0 bg-border"
+                  />
+                  <ReferrerMeta
+                    referrerHost={source.referrerHost}
+                    referrerUrl={source.referrerUrl}
+                    directLabel={messages.overview.direct}
+                    className="min-w-0"
+                  />
                 </div>
                 {/* The location owns its line: translated place names change
                     width, so nothing sits beside it. */}
