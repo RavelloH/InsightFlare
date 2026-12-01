@@ -194,7 +194,7 @@ export function appendWalLine(storage: WalStorage, line: LogLine): WalMeta {
   });
 }
 
-function decodeBlock(row: BlockRow): LogLine[] {
+export function decodeBlock(row: BlockRow): LogLine[] {
   if (!row.p.endsWith("\n"))
     throw new Error(`Unterminated LogDO WAL block ${row.first}`);
   const lines = row.p

@@ -1,0 +1,120 @@
+import type { ReducerState } from "./state";
+import { decodeBlock, type WalStorage } from "./wal";
+
+export interface SequenceRange {
+  from: number;
+  to: number;
+}
+
+export interface ReferenceOptions {
+  checkpointSeq: number;
+  cursor: number;
+  headFirst: number | null;
+  realtimeSeqs?: Iterable<number>;
+  coldVisitPvSeqs?: Iterable<number>;
+  inFlightRanges?: Iterable<SequenceRange>;
+  coldSegmentIds?: Iterable<number>;
+}
+
+/** In-memory pins are rebuilt from durable state and active immutable plans. */
+export class ReferenceGraph {
+  readonly exactSeqs: number[];
+  readonly inFlightRanges: SequenceRange[];
+  readonly coldSegmentIds: Set<number>;
+
+  constructor(
+    state: ReducerState,
+    readonly options: ReferenceOptions,
+  ) {
+    const seqs = new Set<number>(options.realtimeSeqs ?? []);
+    for (const seq of options.coldVisitPvSeqs ?? []) seqs.add(seq);
+    for (const visit of state.visits.values()) seqs.add(visit.pvSeq);
+    for (const event of state.events.values()) seqs.add(event.seq);
+    for (const pending of state.pendingIdentitiesByVisit.values())
+      seqs.add(pending.seq);
+    for (const pending of state.pendingPerformanceByVisit.values())
+      seqs.add(pending.seq);
+    for (const seq of state.quarantined.keys()) seqs.add(seq);
+    this.exactSeqs = [...seqs].sort((a, b) => a - b);
+    this.inFlightRanges = [...(options.inFlightRanges ?? [])];
+    this.coldSegmentIds = new Set(options.coldSegmentIds ?? []);
+  }
+
+  private hasExactSeq(first: number, last: number): boolean {
+    let low = 0;
+    let high = this.exactSeqs.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (this.exactSeqs[mid]! < first) low = mid + 1;
+      else high = mid;
+    }
+    return (this.exactSeqs[low] ?? Infinity) <= last;
+  }
+
+  blockPins(first: number, last: number): string[] {
+    const pins: string[] = [];
+    if (first === this.options.headFirst) pins.push("active_head");
+    if (last > this.options.checkpointSeq) pins.push("recovery_tail");
+    if (last > this.options.cursor) pins.push("d1_cursor");
+    if (this.hasExactSeq(first, last)) pins.push("exact_reference");
+    if (
+      this.inFlightRanges.some(
+        (range) => range.from <= last && range.to >= first,
+      )
+    ) {
+      pins.push("in_flight_plan");
+    }
+    return pins;
+  }
+
+  canCollectBlock(first: number, last: number): boolean {
+    return this.blockPins(first, last).length === 0;
+  }
+
+  canCollectColdSegment(segmentId: number): boolean {
+    return !this.coldSegmentIds.has(segmentId);
+  }
+}
+
+export interface GarbageCollectResult {
+  scanned: number;
+  deleted: number;
+  nextAfterFirst: number | null;
+}
+
+/** One bounded pass; callers restart at zero after the final page. */
+export function collectWalBlocks(
+  storage: WalStorage,
+  refs: ReferenceGraph,
+  afterFirst: number,
+  limit: number,
+): GarbageCollectResult {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 128) {
+    throw new Error("Invalid LogDO GC budget");
+  }
+  const rows = storage.sql
+    .exec(
+      "SELECT first, p FROM wal WHERE first > ? ORDER BY first LIMIT ?",
+      afterFirst,
+      limit,
+    )
+    .toArray() as unknown as Array<{ first: number; p: string }>;
+  const deletable: number[] = [];
+  for (const row of rows) {
+    const lines = decodeBlock(row);
+    const last = lines[lines.length - 1]!.s;
+    if (refs.canCollectBlock(row.first, last)) deletable.push(row.first);
+  }
+  if (deletable.length > 0) {
+    storage.transactionSync(() => {
+      for (const first of deletable) {
+        storage.sql.exec("DELETE FROM wal WHERE first = ?", first).toArray();
+      }
+    });
+  }
+  return {
+    scanned: rows.length,
+    deleted: deletable.length,
+    nextAfterFirst: rows.length === limit ? rows[rows.length - 1]!.first : null,
+  };
+}
