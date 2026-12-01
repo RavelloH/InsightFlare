@@ -67,6 +67,7 @@ export interface ReducerState {
   seq: number;
   visits: Map<string, VisitState>;
   coldDirectory: Map<string, ColdVisitReference>;
+  openByVisitor: Map<string, number>;
   sessions: Map<string, AnalyticsSessionState>;
   events: Map<string, EventState>;
   dependencies: Map<string, DependencyState>;
@@ -99,6 +100,7 @@ export function createReducerState(): ReducerState {
     seq: 0,
     visits: new Map(),
     coldDirectory: new Map(),
+    openByVisitor: new Map(),
     sessions: new Map(),
     events: new Map(),
     dependencies: new Map(),
@@ -167,10 +169,24 @@ export function serializeReducerState(
 export function restoreReducerState(
   data: SerializedReducerState,
 ): ReducerState {
+  const openByVisitor = new Map<string, number>();
+  const countOpen = (siteId: string, visitorId: string) => {
+    const key = `${siteId}\u0000${visitorId}`;
+    openByVisitor.set(key, (openByVisitor.get(key) ?? 0) + 1);
+  };
+  for (const [, visit] of data.visits) {
+    if (visit.status === "open")
+      countOpen(visit.pageview.siteId, visit.pageview.visitorId);
+  }
+  for (const [, reference] of data.coldDirectory ?? []) {
+    if (reference.candidate.status === "open")
+      countOpen(reference.candidate.siteId, reference.candidate.visitorId);
+  }
   return {
     seq: data.seq,
     visits: new Map(data.visits),
     coldDirectory: new Map(data.coldDirectory ?? []),
+    openByVisitor,
     sessions: new Map(data.sessions),
     events: new Map(data.events),
     dependencies: new Map(data.dependencies ?? []),

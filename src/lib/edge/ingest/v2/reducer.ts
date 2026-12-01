@@ -98,28 +98,20 @@ function addPerformance(
   return changed;
 }
 
-function hasOtherOpenVisit(state: ReducerState, visit: VisitState): boolean {
-  for (const candidate of state.visits.values()) {
-    if (
-      candidate !== visit &&
-      candidate.status === "open" &&
-      candidate.pageview.siteId === visit.pageview.siteId &&
-      candidate.pageview.visitorId === visit.pageview.visitorId
-    ) {
-      return true;
-    }
-  }
-  for (const reference of state.coldDirectory.values()) {
-    const candidate = reference.candidate;
-    if (
-      candidate.status === "open" &&
-      candidate.siteId === visit.pageview.siteId &&
-      candidate.visitorId === visit.pageview.visitorId
-    ) {
-      return true;
-    }
-  }
-  return false;
+function openKey(visit: VisitState): string {
+  return `${visit.pageview.siteId}\u0000${visit.pageview.visitorId}`;
+}
+
+function adjustOpenCount(
+  state: ReducerState,
+  visit: VisitState,
+  delta: -1 | 1,
+): void {
+  const key = openKey(visit);
+  const next = (state.openByVisitor.get(key) ?? 0) + delta;
+  if (next < 0) throw new Error(`Invalid LogDO open Visit count ${key}`);
+  if (next === 0) state.openByVisitor.delete(key);
+  else state.openByVisitor.set(key, next);
 }
 
 function finalize(
@@ -137,6 +129,7 @@ function finalize(
   },
   result: ReducerResult,
 ): void {
+  if (visit.status === "open") adjustOpenCount(state, visit, -1);
   visit.status = input.status;
   visit.lastActivityAt = input.at;
   visit.hiddenAt = null;
@@ -162,7 +155,7 @@ function finalize(
       durationMs: input.durationMs,
     });
   }
-  if (input.presence && !hasOtherOpenVisit(state, visit)) {
+  if (input.presence && !state.openByVisitor.has(openKey(visit))) {
     result.effects.push({
       kind: "presence_leave",
       visitId: frozen.visitId,
@@ -282,6 +275,7 @@ export function applyCoreLine(
       }
       state.visits.set(r.visitId, createVisit(line));
       const createdVisit = state.visits.get(r.visitId)!;
+      adjustOpenCount(state, createdVisit, 1);
       const pendingIdentity = state.pendingIdentitiesByVisit.get(r.visitId);
       if (pendingIdentity) {
         createdVisit.userId = pendingIdentity.userId;
@@ -332,6 +326,7 @@ export function applyCoreLine(
       if (visit.visibilityAt !== null && r.eventAt < visit.visibilityAt) break;
       if (r.visibilityState === "hidden") {
         if (visit.status === "open") {
+          adjustOpenCount(state, visit, -1);
           visit.status = "hidden_pending";
           visit.hiddenAt = r.eventAt;
         } else if (
@@ -352,6 +347,7 @@ export function applyCoreLine(
           break;
         }
         visit.status = "open";
+        adjustOpenCount(state, visit, 1);
         visit.hiddenAt = null;
       }
       visit.lastActivityAt = Math.max(visit.lastActivityAt, r.eventAt);

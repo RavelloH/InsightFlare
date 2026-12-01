@@ -288,6 +288,45 @@ describe("LogDO deterministic reducer", () => {
     );
   });
 
+  it("keeps multi-tab presence counts through checkpoint restore", () => {
+    const state = createReducerState();
+    applyCoreLine(state, pvLine(1, pageview("one")));
+    applyCoreLine(
+      state,
+      pvLine(2, pageview("two", { sessionId: "session-2" })),
+    );
+    const recovered = restoreReducerState(serializeReducerState(state));
+    expect(recovered.openByVisitor.get("site-1\u0000visitor-1")).toBe(2);
+    const leave = (s: number, visitId: string): CoreLine => ({
+      s,
+      t: T + s,
+      k: "leave",
+      r: {
+        kind: "leave",
+        siteId: "site-1",
+        visitId,
+        performanceVisitId: visitId,
+        receivedAt: T + s,
+        leaveAt: T + s,
+        durationMs: null,
+        exitReason: "pagehide",
+        performance: null,
+      },
+    });
+    expect(
+      applyCoreLine(recovered, leave(3, "one")).effects.map(
+        (effect) => effect.kind,
+      ),
+    ).not.toContain("presence_leave");
+    expect(recovered.openByVisitor.get("site-1\u0000visitor-1")).toBe(1);
+    expect(
+      applyCoreLine(recovered, leave(4, "two")).effects.map(
+        (effect) => effect.kind,
+      ),
+    ).toContain("presence_leave");
+    expect(recovered.openByVisitor.size).toBe(0);
+  });
+
   it("times out at detection time with a null duration and ends sessions", () => {
     const state = createReducerState();
     applyCoreLine(state, pvLine(1, pageview("one")));
