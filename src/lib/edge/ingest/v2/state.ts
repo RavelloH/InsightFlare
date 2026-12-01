@@ -1,0 +1,143 @@
+import type { AnalyticsSessionState } from "@/lib/edge/ingest/session-state";
+import type { NormalizedPageview } from "@/lib/edge/types";
+
+import type { FrozenVisit, LegacyEventRecord } from "./lines";
+
+export interface VisitState {
+  pageview: NormalizedPageview;
+  pvSeq: number;
+  lastSeq: number;
+  status: "open" | "hidden_pending" | "complete" | "timeout";
+  lastActivityAt: number;
+  visibilityAt: number | null;
+  hiddenAt: number | null;
+  endedAt: number | null;
+  finalizedAt: number | null;
+  durationMs: number | null;
+  durationSource: string;
+  exitReason: string;
+  userId: string;
+  userName: string;
+  perfTtfbMs: number | null;
+  perfFcpMs: number | null;
+  perfLcpMs: number | null;
+  perfCls: number | null;
+  perfInpMs: number | null;
+}
+
+export interface EventState {
+  record: LegacyEventRecord;
+  seq: number;
+  waitingForVisit: boolean;
+}
+
+export interface ReducerState {
+  seq: number;
+  visits: Map<string, VisitState>;
+  sessions: Map<string, AnalyticsSessionState>;
+  events: Map<string, EventState>;
+  pendingEventsByVisit: Map<string, string[]>;
+  pendingIdentitiesByVisit: Map<
+    string,
+    { userId: string; userName: string; seq: number }
+  >;
+  pendingPerformanceByVisit: Map<
+    string,
+    {
+      performance: {
+        ttfb?: number;
+        fcp?: number;
+        lcp?: number;
+        cls?: number;
+        inp?: number;
+      };
+      seq: number;
+    }
+  >;
+  cursor: number;
+  epoch: number;
+  quarantined: Map<number, string>;
+  frozen: Map<string, FrozenVisit>;
+}
+
+export function createReducerState(): ReducerState {
+  return {
+    seq: 0,
+    visits: new Map(),
+    sessions: new Map(),
+    events: new Map(),
+    pendingEventsByVisit: new Map(),
+    pendingIdentitiesByVisit: new Map(),
+    pendingPerformanceByVisit: new Map(),
+    cursor: 0,
+    epoch: 0,
+    quarantined: new Map(),
+    frozen: new Map(),
+  };
+}
+
+export interface SerializedReducerState {
+  seq: number;
+  visits: Array<[string, VisitState]>;
+  sessions: Array<[string, AnalyticsSessionState]>;
+  events: Array<[string, EventState]>;
+  pendingEventsByVisit: Array<[string, string[]]>;
+  pendingIdentitiesByVisit: Array<
+    [string, { userId: string; userName: string; seq: number }]
+  >;
+  pendingPerformanceByVisit: Array<
+    [
+      string,
+      {
+        performance: {
+          ttfb?: number;
+          fcp?: number;
+          lcp?: number;
+          cls?: number;
+          inp?: number;
+        };
+        seq: number;
+      },
+    ]
+  >;
+  cursor: number;
+  epoch: number;
+  quarantined: Array<[number, string]>;
+  frozen: Array<[string, FrozenVisit]>;
+}
+
+export function serializeReducerState(
+  state: ReducerState,
+): SerializedReducerState {
+  return {
+    seq: state.seq,
+    visits: [...state.visits],
+    sessions: [...state.sessions],
+    events: [...state.events],
+    pendingEventsByVisit: [...state.pendingEventsByVisit],
+    pendingIdentitiesByVisit: [...state.pendingIdentitiesByVisit],
+    pendingPerformanceByVisit: [...state.pendingPerformanceByVisit],
+    cursor: state.cursor,
+    epoch: state.epoch,
+    quarantined: [...state.quarantined],
+    frozen: [...state.frozen],
+  };
+}
+
+export function restoreReducerState(
+  data: SerializedReducerState,
+): ReducerState {
+  return {
+    seq: data.seq,
+    visits: new Map(data.visits),
+    sessions: new Map(data.sessions),
+    events: new Map(data.events),
+    pendingEventsByVisit: new Map(data.pendingEventsByVisit),
+    pendingIdentitiesByVisit: new Map(data.pendingIdentitiesByVisit),
+    pendingPerformanceByVisit: new Map(data.pendingPerformanceByVisit),
+    cursor: data.cursor,
+    epoch: data.epoch,
+    quarantined: new Map(data.quarantined),
+    frozen: new Map(data.frozen),
+  };
+}

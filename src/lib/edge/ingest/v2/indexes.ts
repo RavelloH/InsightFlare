@@ -1,0 +1,292 @@
+import {
+  ACTIVE_NOW_WINDOW_MS,
+  HIDDEN_LEAVE_GRACE_MS,
+  VISIT_TIMEOUT_MS,
+} from "@/lib/edge/ingest/constants";
+
+import type { CoreLine } from "./lines";
+import { applyCoreLine, type ReducerResult } from "./reducer";
+import type { ReducerState, VisitState } from "./state";
+import {
+  findVisitorCandidate,
+  type VisitorCandidate,
+  type VisitorMatch,
+  type VisitorQuery,
+} from "./visitor-index";
+
+interface Deadline {
+  at: number;
+  id: string;
+  version: number;
+}
+
+class DeadlineHeap {
+  private readonly items: Deadline[] = [];
+
+  get size(): number {
+    return this.items.length;
+  }
+
+  peek(): Deadline | null {
+    return this.items[0] ?? null;
+  }
+
+  push(item: Deadline): void {
+    const items = this.items;
+    let i = items.length;
+    items.push(item);
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (items[parent]!.at <= item.at) break;
+      items[i] = items[parent]!;
+      i = parent;
+    }
+    items[i] = item;
+  }
+
+  pop(): Deadline | null {
+    const items = this.items;
+    const first = items[0];
+    if (!first) return null;
+    const tail = items.pop()!;
+    if (items.length > 0) {
+      let i = 0;
+      while (i * 2 + 1 < items.length) {
+        let child = i * 2 + 1;
+        if (
+          child + 1 < items.length &&
+          items[child + 1]!.at < items[child]!.at
+        ) {
+          child += 1;
+        }
+        if (items[child]!.at >= tail.at) break;
+        items[i] = items[child]!;
+        i = child;
+      }
+      items[i] = tail;
+    }
+    return first;
+  }
+}
+
+function visitDeadline(visit: VisitState): number | null {
+  if (visit.status === "hidden_pending" && visit.hiddenAt !== null) {
+    return visit.hiddenAt + HIDDEN_LEAVE_GRACE_MS;
+  }
+  if (visit.status === "open" || visit.status === "hidden_pending") {
+    return visit.lastActivityAt + VISIT_TIMEOUT_MS;
+  }
+  return null;
+}
+
+/** Rebuildable views; only the reducer state and migrated candidates need checkpoints. */
+export class MemoryIndexes {
+  private readonly visitHeap = new DeadlineHeap();
+  private readonly sessionHeap = new DeadlineHeap();
+  private readonly visitVersions = new Map<string, number>();
+  private readonly sessionVersions = new Map<string, number>();
+  private readonly activeMinuteByVisit = new Map<string, number>();
+  private readonly activeBuckets = new Map<number, Set<string>>();
+  private readonly visitors = new Map<string, Map<string, VisitorCandidate>>();
+  private readonly visitorKeyByVisit = new Map<string, string>();
+
+  constructor(
+    private readonly state: ReducerState,
+    migratedCandidates: Iterable<VisitorCandidate> = [],
+  ) {
+    for (const candidate of migratedCandidates) this.setCandidate(candidate);
+    for (const visitId of state.visits.keys()) this.syncVisit(visitId);
+    for (const sessionId of state.sessions.keys()) this.syncSession(sessionId);
+  }
+
+  private setCandidate(candidate: VisitorCandidate): void {
+    const key = `${candidate.siteId}\u0000${candidate.visitorId}`;
+    const group = this.visitors.get(key) ?? new Map<string, VisitorCandidate>();
+    group.set(candidate.visitId, candidate);
+    this.visitors.set(key, group);
+    this.visitorKeyByVisit.set(candidate.visitId, key);
+  }
+
+  syncVisit(visitId: string): void {
+    const priorMinute = this.activeMinuteByVisit.get(visitId);
+    if (priorMinute !== undefined) {
+      const bucket = this.activeBuckets.get(priorMinute);
+      bucket?.delete(visitId);
+      if (bucket?.size === 0) this.activeBuckets.delete(priorMinute);
+      this.activeMinuteByVisit.delete(visitId);
+    }
+    const visit = this.state.visits.get(visitId);
+    const version = (this.visitVersions.get(visitId) ?? 0) + 1;
+    this.visitVersions.set(visitId, version);
+    if (!visit) {
+      const key = this.visitorKeyByVisit.get(visitId);
+      if (key) {
+        const group = this.visitors.get(key);
+        group?.delete(visitId);
+        if (group?.size === 0) this.visitors.delete(key);
+        this.visitorKeyByVisit.delete(visitId);
+      }
+      return;
+    }
+    const deadline = visitDeadline(visit);
+    if (deadline !== null)
+      this.visitHeap.push({ at: deadline, id: visitId, version });
+    if (visit.status === "open") {
+      const minute = Math.floor(visit.lastActivityAt / 60_000);
+      const bucket = this.activeBuckets.get(minute) ?? new Set<string>();
+      bucket.add(visitId);
+      this.activeBuckets.set(minute, bucket);
+      this.activeMinuteByVisit.set(visitId, minute);
+    }
+    const r = visit.pageview;
+    this.setCandidate({
+      siteId: r.siteId,
+      visitorId: r.visitorId,
+      visitId,
+      sessionId: r.sessionId,
+      status: visit.status,
+      lastActivityAt: visit.lastActivityAt,
+      startedAt: r.startedAt,
+      hostname: r.hostname,
+      pathname: r.pathname,
+      queryString: r.queryString,
+      hashFragment: r.hashFragment,
+      source: "local",
+    });
+  }
+
+  syncSession(sessionId: string): void {
+    const version = (this.sessionVersions.get(sessionId) ?? 0) + 1;
+    this.sessionVersions.set(sessionId, version);
+    const session = this.state.sessions.get(sessionId);
+    if (session)
+      this.sessionHeap.push({ at: session.nextDueAt, id: sessionId, version });
+  }
+
+  apply(line: CoreLine): ReducerResult {
+    const result = applyCoreLine(this.state, line);
+    switch (line.k) {
+      case "pv":
+        this.syncVisit(line.r.visitId);
+        if (line.r.previousVisitId) this.syncVisit(line.r.previousVisitId);
+        this.syncSession(line.r.sessionId);
+        break;
+      case "vis":
+      case "id":
+      case "ev":
+        this.syncVisit(line.r.visitId);
+        break;
+      case "leave":
+        this.syncVisit(line.r.visitId);
+        if (line.r.performanceVisitId !== line.r.visitId) {
+          this.syncVisit(line.r.performanceVisitId);
+        }
+        break;
+      case "fin":
+        for (const visitId of [...line.ids, ...line.cold])
+          this.syncVisit(visitId);
+        for (const sessionId of line.sess) this.syncSession(sessionId);
+        break;
+    }
+    // Rebuild lazily when stale heap entries dominate; no storage reads.
+    if (this.visitHeap.size > this.state.visits.size * 3 + 32) {
+      this.rebuildVisitHeap();
+    }
+    if (this.sessionHeap.size > this.state.sessions.size * 3 + 32) {
+      this.rebuildSessionHeap();
+    }
+    return result;
+  }
+
+  private rebuildVisitHeap(): void {
+    while (this.visitHeap.pop()) {
+      /* drain stale versions */
+    }
+    for (const [id, visit] of this.state.visits) {
+      const at = visitDeadline(visit);
+      if (at !== null)
+        this.visitHeap.push({ at, id, version: this.visitVersions.get(id)! });
+    }
+  }
+
+  private rebuildSessionHeap(): void {
+    while (this.sessionHeap.pop()) {
+      /* drain stale versions */
+    }
+    for (const [id, session] of this.state.sessions) {
+      this.sessionHeap.push({
+        at: session.nextDueAt,
+        id,
+        version: this.sessionVersions.get(id)!,
+      });
+    }
+  }
+
+  private due(
+    heap: DeadlineHeap,
+    versions: Map<string, number>,
+    now: number,
+    limit: number,
+  ): string[] {
+    const valid: Deadline[] = [];
+    while (valid.length < limit && (heap.peek()?.at ?? Infinity) <= now) {
+      const item = heap.pop()!;
+      if (versions.get(item.id) === item.version) valid.push(item);
+    }
+    for (const item of valid) heap.push(item);
+    return valid.map((item) => item.id);
+  }
+
+  dueVisits(now: number, limit: number): string[] {
+    return this.due(this.visitHeap, this.visitVersions, now, limit);
+  }
+
+  dueSessions(now: number, limit: number): string[] {
+    return this.due(this.sessionHeap, this.sessionVersions, now, limit);
+  }
+
+  nextDeadline(): number | null {
+    while (
+      this.visitHeap.peek() &&
+      this.visitVersions.get(this.visitHeap.peek()!.id) !==
+        this.visitHeap.peek()!.version
+    ) {
+      this.visitHeap.pop();
+    }
+    while (
+      this.sessionHeap.peek() &&
+      this.sessionVersions.get(this.sessionHeap.peek()!.id) !==
+        this.sessionHeap.peek()!.version
+    ) {
+      this.sessionHeap.pop();
+    }
+    const next = Math.min(
+      this.visitHeap.peek()?.at ?? Infinity,
+      this.sessionHeap.peek()?.at ?? Infinity,
+    );
+    return Number.isFinite(next) ? next : null;
+  }
+
+  activeNow(now: number): number {
+    const visitors = new Set<string>();
+    const cutoff = now - ACTIVE_NOW_WINDOW_MS;
+    for (
+      let minute = Math.floor(cutoff / 60_000);
+      minute <= Math.floor(now / 60_000);
+      minute += 1
+    ) {
+      for (const visitId of this.activeBuckets.get(minute) ?? []) {
+        const visit = this.state.visits.get(visitId);
+        if (visit?.status === "open" && visit.lastActivityAt >= cutoff) {
+          visitors.add(visit.pageview.visitorId);
+        }
+      }
+    }
+    return visitors.size;
+  }
+
+  findVisitor(query: VisitorQuery): VisitorMatch | null {
+    const key = `${query.siteId}\u0000${query.visitorId}`;
+    return findVisitorCandidate(this.visitors.get(key)?.values() ?? [], query);
+  }
+}
