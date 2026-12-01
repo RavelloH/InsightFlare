@@ -3,15 +3,12 @@ import {
   expandCustomEventDataJson,
   type ExpandedCustomEventData,
 } from "@/lib/edge/ingest/custom-event-json";
-import { prepareCustomEventStatements } from "@/lib/edge/ingest/legacy-event-statement-builder";
+import { prepareAtomicCustomEventStatements } from "@/lib/edge/ingest/legacy-event-statement-builder";
 import type { LegacyEventRecord } from "@/lib/edge/ingest/v2/lines";
 
 export interface EventWriterContext {
   sitePk: number;
   expanded: ExpandedCustomEventData;
-  eventNameId: number;
-  keyIds: Map<string, number>;
-  pathIds: Map<string, number>;
 }
 
 export interface EventWriter {
@@ -38,25 +35,25 @@ export class LegacyEventWriter implements EventWriter {
   estimate(record: LegacyEventRecord): number {
     const expanded = expandCustomEventDataJson(record.eventDataJson);
     if (!expanded.ok) throw new Error(expanded.error);
-    // Event + nodes + values. Dictionary resolution has a separate budget.
-    return 1 + expanded.data.nodes.length + expanded.data.values.length;
+    return (
+      3 +
+      expanded.data.keys.length +
+      expanded.data.paths.length +
+      expanded.data.nodes.length +
+      expanded.data.values.length
+    );
   }
 
   plan(
     record: LegacyEventRecord,
     context: EventWriterContext,
   ): readonly DatabaseStatement[] {
-    return prepareCustomEventStatements(
+    return prepareAtomicCustomEventStatements(
       {
         ...record,
         createdAt: Math.floor(record.receivedAt / 1000),
       },
       context.expanded,
-      {
-        eventNameId: context.eventNameId,
-        keyIds: context.keyIds,
-        pathIds: context.pathIds,
-      },
       context.sitePk,
     );
   }
