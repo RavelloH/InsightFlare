@@ -453,7 +453,12 @@ export function applyCoreLine(
     }
     case "ev": {
       const r = line.r;
-      if (state.events.has(r.eventId)) break;
+      if (state.events.has(r.eventId)) {
+        line.duplicate = true;
+        break;
+      }
+      if (line.duplicate)
+        throw new Error("LogDO duplicate event replay mismatch");
       const visit = state.visits.get(r.visitId);
       state.events.set(r.eventId, {
         eventId: r.eventId,

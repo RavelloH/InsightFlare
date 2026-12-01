@@ -5,7 +5,7 @@ import {
   writeColdDemotion,
 } from "./cold-tier";
 import { applyEpochLine, writeEpochLine } from "./control";
-import type { CoreLine } from "./lines";
+import type { ControlLine, CoreLine } from "./lines";
 import { prepareColdContext, recoverCoreState } from "./recovery";
 import {
   checkpointColdSegmentIds,
@@ -14,6 +14,7 @@ import {
   ReferenceGraph,
   type ReferenceOptions,
 } from "./references";
+import { applyRetentionLine, planRetention } from "./retention";
 import { appendWalLine, readWalMeta, type WalStorage } from "./wal";
 
 export type CoreInput = {
@@ -73,8 +74,8 @@ export class LogDoStorageEngine {
       const result = this.indexes.apply(line);
       // A no-op may have promoted a cold Visit or advanced index time.
       // Preserve replay equivalence until a proven no-op fast path is added.
-      appendWalLine(this.storage, line);
-      return { line, result };
+      const meta = appendWalLine(this.storage, line);
+      return { line, result, checkpointDue: shouldCheckpoint(meta, false) };
     });
   }
 
@@ -100,6 +101,28 @@ export class LogDoStorageEngine {
       for (const [segmentId] of Object.values(line.b))
         this.recovered.recoveryTailColdSegmentIds.add(segmentId);
       for (const id of Object.keys(line.b)) this.indexes.syncVisit(id);
+      return line;
+    });
+  }
+
+  prune(now: number, limit?: number) {
+    return this.mutate(() => {
+      const { visits, events, candidates } = planRetention(
+        this.state,
+        now,
+        limit,
+      );
+      if (!visits.length && !events.length && !candidates.length) return null;
+      const line: Extract<ControlLine, { k: "prune" }> = {
+        k: "prune",
+        s: this.state.seq + 1,
+        t: now,
+        visits,
+        events,
+        candidates,
+      };
+      appendWalLine(this.storage, line);
+      applyRetentionLine(this.state, this.indexes, line);
       return line;
     });
   }

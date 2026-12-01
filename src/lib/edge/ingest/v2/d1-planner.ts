@@ -179,7 +179,7 @@ export function planD1Flush(input: {
       visitIds.push(id);
     }
 
-    if (line.k === "ev") {
+    if (line.k === "ev" && !line.duplicate) {
       const event = state.events.get(line.r.eventId);
       if (!event && !state.quarantined.has(line.s))
         throw new Error("LogDO unconfirmed event lacks a retained reference");

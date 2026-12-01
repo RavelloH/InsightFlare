@@ -50,7 +50,7 @@ export type CoreLine = BaseLine &
     | { k: "vis"; r: NormalizedVisibility }
     | { k: "leave"; r: NormalizedLeave }
     | { k: "id"; r: NormalizedIdentify }
-    | { k: "ev"; r: LegacyEventRecord }
+    | { k: "ev"; r: LegacyEventRecord; duplicate?: true }
     | { k: "fin"; ids: string[]; cold: string[]; sess: string[] }
   );
 
@@ -74,6 +74,14 @@ export type ControlLine =
         seq: number;
         action: "resolved" | "retry" | "orphan";
       }>;
+    }
+  | {
+      s: number;
+      t: number;
+      k: "prune";
+      visits: string[];
+      events: string[];
+      candidates: string[];
     }
   | { s: number; t: number; k: "epoch"; e: number }
   | {

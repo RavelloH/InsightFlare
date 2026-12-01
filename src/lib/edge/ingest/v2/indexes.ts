@@ -150,6 +150,12 @@ export class MemoryIndexes {
     }
   }
 
+  removeDetachedCandidate(id: string): void {
+    if (!this.state.detachedVisitorCandidates.has(id)) return;
+    this.clearDetachedCandidate(id);
+    this.removeCandidate(id);
+  }
+
   private pruneDetachedCandidates(now: number): void {
     while ((this.detachedHeap.peek()?.at ?? Infinity) < now) {
       const item = this.detachedHeap.pop()!;
@@ -387,6 +393,12 @@ export class MemoryIndexes {
 
   dueSessions(now: number, limit: number): string[] {
     return this.due(this.sessionHeap, this.sessionVersions, now, limit);
+  }
+
+  idleThresholdMs(): number {
+    return this.state.visits.size >= HOT_MAX_VISITS
+      ? HOT_OVERFLOW_IDLE_MS
+      : COLD_IDLE_MS;
   }
 
   dueIdleVisits(now: number, limit: number): string[] {

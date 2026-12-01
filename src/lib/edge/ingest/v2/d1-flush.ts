@@ -26,6 +26,8 @@ export class D1FlushCoordinator {
     batchStatements?: number;
     flushStatements?: number;
     lineBudget?: number;
+    main?: boolean;
+    dependencies?: boolean;
   }) {
     if (this.inFlight) throw new Error("LogDO D1 flush is already in flight");
     const { db, storage, engine, sitePk, now } = input;
@@ -34,8 +36,10 @@ export class D1FlushCoordinator {
       throw new Error("LogDO D1 coordinator cannot change stream");
     const dependencyAt = nextDependencyAt(state);
     if (
-      !hasPendingD1Work(state) &&
-      (dependencyAt === null || dependencyAt > now())
+      (input.main === false || !hasPendingD1Work(state)) &&
+      (input.dependencies === false ||
+        dependencyAt === null ||
+        dependencyAt > now())
     ) {
       return {
         batches: 0,
@@ -81,17 +85,20 @@ export class D1FlushCoordinator {
         this.needsSync = false;
       }
 
-      const plan = planD1Flush({
-        storage,
-        state,
-        sitePk,
-        batchStatements: input.batchStatements,
-        flushStatements: input.flushStatements,
-        lineBudget: input.lineBudget,
-      });
+      const plan =
+        input.main === false
+          ? undefined
+          : planD1Flush({
+              storage,
+              state,
+              sitePk,
+              batchStatements: input.batchStatements,
+              flushStatements: input.flushStatements,
+              lineBudget: input.lineBudget,
+            });
       let batches = 0;
       let statements = 0;
-      for (const batch of plan.batches) {
+      for (const batch of plan?.batches ?? []) {
         this.needsSync = true;
         await this.consumer.commit({ db, storage, state, plan: batch, now });
         this.needsSync = false;
@@ -100,7 +107,7 @@ export class D1FlushCoordinator {
       }
       const remaining = (input.flushStatements ?? 400) - statements;
       const dependencies =
-        remaining > 0
+        remaining > 0 && input.dependencies !== false
           ? await consumeDependencies({
               db,
               storage,

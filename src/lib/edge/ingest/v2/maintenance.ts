@@ -1,0 +1,323 @@
+import type { DatabaseRuntime } from "@/lib/db";
+import { D1_FLUSH_INTERVAL_MS } from "@/lib/edge/ingest/constants";
+
+import { D1FlushCoordinator } from "./d1-flush";
+import { hasPendingD1Work } from "./d1-planner";
+import {
+  nextDependencyAt,
+  type ResolvedDependencyEvent,
+} from "./dependency-consumer";
+import type { CoreInput, LogDoStorageEngine } from "./engine-storage";
+import type { CoreLine } from "./lines";
+import type { ReducerEffect } from "./reducer";
+import { planRetention } from "./retention";
+import { type AlarmStorage, d1RetryAt, nextLogAlarmAt } from "./scheduler";
+import type { WalStorage } from "./wal";
+
+const LIFECYCLE_BUDGET = 128;
+const SOFT_DELAY_MS = 15 * 60_000;
+const CONTINUE_MS = 1_000;
+
+interface MaintenanceHost {
+  storage: WalStorage & AlarmStorage;
+  engine: LogDoStorageEngine;
+  resolveDatabase: () => Promise<{ db: DatabaseRuntime; sitePk: number }>;
+  now: () => number;
+  jitterMs: () => number;
+  /** Must confirm storage and the scheduled alarm before exposing effects. */
+  durable: () => Promise<void>;
+  effects: (line: CoreLine, effects: readonly ReducerEffect[]) => Promise<void>;
+  dependencyEffects: (
+    events: readonly ResolvedDependencyEvent[],
+  ) => Promise<void>;
+  report: (kind: "d1" | "effect" | "fatal", error: unknown) => void;
+  /** GC is disabled until the realtime adapter supplies all extra pins. */
+  gcReferences?: () => Pick<
+    Parameters<LogDoStorageEngine["collect"]>[0],
+    "realtimeSeqs" | "inFlightRanges" | "coldSegmentIds"
+  >;
+}
+
+/** Runtime-independent maintenance coordinator. Only one physical alarm. */
+export class LogDoMaintenance {
+  private readonly consumer = new D1FlushCoordinator();
+  private d1At: number | null = null;
+  private retryAt: number | null = null;
+  private failures = 0;
+  private dependencyAt: number | null = null;
+  private retentionAt: number | null = null;
+  private softAt: number | null = null;
+  private gcAt: number | null = null;
+  private walAfter = 0;
+  private coldAfter = 0;
+  private walDone = false;
+  private coldDone = false;
+  private gcRescan = false;
+  private gcInProgress = false;
+  private running = false;
+  private alarmQueue: Promise<unknown> = Promise.resolve();
+  private alarmKnown = false;
+  private alarmAt: number | null = null;
+
+  constructor(private readonly host: MaintenanceHost) {
+    const now = host.now();
+    // On recovery we may have missed an earlier flush deadline. Resume
+    // immediately rather than delaying confirmed ingress another minute.
+    if (hasPendingD1Work(host.engine.state)) this.d1At = now;
+    this.refreshRetention();
+    this.dependencyAt = nextDependencyAt(host.engine.state);
+    this.softAt = host.engine.state.seq > 0 ? now + SOFT_DELAY_MS : null;
+  }
+
+  private refreshRetention() {
+    this.retentionAt = planRetention(
+      this.host.engine.state,
+      this.host.now(),
+    ).nextAt;
+  }
+
+  private refreshDependency() {
+    this.dependencyAt = nextDependencyAt(this.host.engine.state);
+  }
+
+  private noteAppend(line: CoreLine, changed: boolean) {
+    const { engine, now } = this.host;
+    // Avoid scanning the full event/dependency maps on every pageview.
+    if (
+      this.d1At === null &&
+      (engine.state.dirtyWatermark.size > 0 ||
+        (changed && (line.k === "ev" || line.k === "id" || line.k === "leave")))
+    )
+      this.d1At = now() + D1_FLUSH_INTERVAL_MS;
+    if (this.softAt === null) this.softAt = now() + SOFT_DELAY_MS;
+  }
+
+  private requestGC(now: number) {
+    if (!this.host.gcReferences) return;
+    // Coalesce soft GC; do not restart a paginated sweep for every ack.
+    if (this.gcInProgress) {
+      this.gcRescan = true;
+      return;
+    }
+    if (this.gcAt !== null) return;
+    this.gcAt = now + SOFT_DELAY_MS;
+    this.walAfter = 0;
+    this.coldAfter = 0;
+    this.walDone = false;
+    this.coldDone = false;
+  }
+
+  private nextAlarm(): number | null {
+    const now = this.host.now();
+    const index = this.host.engine.indexes;
+    const deferD1 = (at: number | null) =>
+      at === null
+        ? null
+        : Math.max(at, this.retryAt ?? 0, this.running ? now + CONTINUE_MS : 0);
+    const maintenanceAt = Math.min(
+      this.retentionAt ?? Infinity,
+      this.gcAt ?? Infinity,
+      index.nextIdleDeadline() ?? Infinity,
+    );
+    return nextLogAlarmAt({
+      lifecycleAt: index.nextDeadline(),
+      d1At: deferD1(this.d1At),
+      dependencyAt: deferD1(this.dependencyAt),
+      checkpointAt: this.softAt,
+      gcAt: Number.isFinite(maintenanceAt) ? maintenanceAt : null,
+    });
+  }
+
+  /** Serialize alarm mutations; recompute after await, not from stale snapshots. */
+  reconcile(): Promise<number | null> {
+    const operation = this.alarmQueue.then(async () => {
+      if (!this.alarmKnown) {
+        this.alarmAt = await this.host.storage.getAlarm();
+        this.alarmKnown = true;
+      }
+      const current = this.alarmAt;
+      const target = this.nextAlarm();
+      const now = this.host.now();
+      const next =
+        target === null
+          ? null
+          : target <= now && current !== null && current <= now
+            ? current
+            : Math.max(now, target);
+      if (next !== current) {
+        if (next === null) await this.host.storage.deleteAlarm();
+        else await this.host.storage.setAlarm(next);
+        this.alarmAt = next;
+      }
+      return next;
+    });
+    this.alarmQueue = operation.catch(() => {});
+    return operation;
+  }
+
+  private async confirm(): Promise<void> {
+    try {
+      await this.reconcile();
+      await this.host.durable();
+    } catch (error) {
+      this.host.report("fatal", error);
+      throw error;
+    }
+  }
+
+  private async deliver(line: CoreLine, effects: readonly ReducerEffect[]) {
+    if (!effects.length) return;
+    try {
+      await this.host.effects(line, effects);
+    } catch (error) {
+      this.host.report("effect", error);
+    }
+  }
+
+  async ingest(input: CoreInput) {
+    const { engine } = this.host;
+    const appended = engine.append(input);
+    this.noteAppend(appended.line, appended.result.changed);
+    if (appended.checkpointDue) {
+      engine.checkpoint();
+      this.requestGC(this.host.now());
+    }
+    await this.confirm();
+    await this.deliver(appended.line, appended.result.effects);
+    return appended.result;
+  }
+
+  /** Hidden finalization, session expiry, then timeout; never awaits D1. */
+  private async lifecycle(now: number) {
+    const { engine } = this.host;
+    const due = engine.indexes.dueVisits(now, LIFECYCLE_BUDGET);
+    const hidden = due.filter((id) => {
+      const visit = engine.state.visits.get(id);
+      return visit?.status === "hidden_pending" && visit.hiddenAt !== null;
+    });
+    const other = due.filter((id) => !hidden.includes(id));
+    const sessions = engine.indexes.dueSessions(now, LIFECYCLE_BUDGET);
+    const groups = [
+      { ids: hidden, cold: [], sess: [] },
+      { ids: [], cold: [], sess: sessions },
+      {
+        ids: other.filter((id) => engine.state.visits.has(id)),
+        cold: other.filter((id) => engine.state.coldDirectory.has(id)),
+        sess: [],
+      },
+    ];
+    // Complete all synchronous transitions before exposing effects. Ingest
+    // may run during the subsequent awaits and must see the complete state.
+    const appended = [];
+    for (const group of groups) {
+      if (!group.ids.length && !group.cold.length && !group.sess.length)
+        continue;
+      const result = engine.append({ k: "fin", t: now, ...group });
+      this.noteAppend(result.line, result.result.changed);
+      appended.push(result);
+    }
+    if (appended.length) {
+      await this.confirm();
+      for (const item of appended)
+        await this.deliver(item.line, item.result.effects);
+    }
+  }
+
+  /** One bounded maintenance invocation; D1 failures only defer D1 work. */
+  async run(): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+    // The runtime consumes a physical alarm before calling its handler.
+    this.alarmKnown = false;
+    try {
+      const { engine, now } = this.host;
+      await this.lifecycle(now());
+      // Do local maintenance before potentially slow network calls.
+      const localAt = now();
+      const idle = engine.indexes.dueIdleVisits(localAt, LIFECYCLE_BUDGET);
+      if (idle.length)
+        engine.demote(idle, localAt, engine.indexes.idleThresholdMs());
+      if (engine.prune(localAt, LIFECYCLE_BUDGET)) this.requestGC(localAt);
+      if (engine.checkpointIfDue()) this.requestGC(localAt);
+      this.refreshRetention();
+      this.softAt = null;
+      // Snapshot deadlines after local work: lifecycle can make new Visits dirty.
+      const at = now();
+      this.refreshDependency();
+      const mainDue = this.d1At !== null && this.d1At <= at;
+      const dependencyDue =
+        this.dependencyAt !== null && this.dependencyAt <= at;
+      if (
+        (mainDue || dependencyDue) &&
+        (this.retryAt === null || this.retryAt <= at)
+      ) {
+        let delayedEffects: readonly ResolvedDependencyEvent[] = [];
+        try {
+          const { db, sitePk } = await this.host.resolveDatabase();
+          const outcome = await this.consumer.flush({
+            db,
+            sitePk,
+            storage: this.host.storage,
+            engine,
+            now,
+            main: mainDue,
+            dependencies: true,
+          });
+          this.failures = 0;
+          this.retryAt = null;
+          if (mainDue) this.d1At = outcome.pending ? now() + CONTINUE_MS : null;
+          delayedEffects = outcome.dependencies?.events ?? [];
+          this.requestGC(now());
+        } catch (error) {
+          this.failures++;
+          this.retryAt = d1RetryAt(now(), this.failures, this.host.jitterMs());
+          this.host.report("d1", error);
+        }
+        if (delayedEffects.length) {
+          await this.confirm();
+          try {
+            await this.host.dependencyEffects(delayedEffects);
+          } catch (error) {
+            this.host.report("effect", error);
+          }
+        }
+      }
+      const maintenanceAt = now();
+      // D1 acknowledgements may make more rows eligible for retention.
+      if (engine.prune(maintenanceAt, LIFECYCLE_BUDGET))
+        this.requestGC(maintenanceAt);
+      if (engine.checkpointIfDue()) this.requestGC(maintenanceAt);
+      this.refreshRetention();
+      this.refreshDependency();
+
+      if (
+        this.gcAt !== null &&
+        this.gcAt <= maintenanceAt &&
+        this.host.gcReferences
+      ) {
+        this.gcInProgress = true;
+        const gc = engine.collect({
+          ...this.host.gcReferences(),
+          walAfter: this.walAfter,
+          coldAfter: this.coldAfter,
+          limit: 32,
+        });
+        this.walDone ||= gc.wal.nextAfterFirst === null;
+        this.coldDone ||= gc.cold.nextAfterFirst === null;
+        this.walAfter = gc.wal.nextAfterFirst ?? this.walAfter;
+        this.coldAfter = gc.cold.nextAfterFirst ?? this.coldAfter;
+        if (this.walDone && this.coldDone) {
+          this.gcAt = null;
+          this.gcInProgress = false;
+          if (this.gcRescan) {
+            this.gcRescan = false;
+            this.requestGC(now());
+          }
+        } else this.gcAt = now() + CONTINUE_MS;
+      }
+    } finally {
+      this.running = false;
+      await this.confirm();
+    }
+  }
+}

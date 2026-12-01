@@ -114,8 +114,9 @@ export function collectWalBlocks(
   }
   const rows = storage.sql
     .exec(
-      "SELECT first, p FROM wal WHERE first > ? ORDER BY first LIMIT ?",
+      "SELECT first, p FROM wal WHERE first > ? AND first <= ? ORDER BY first LIMIT ?",
       afterFirst,
+      Math.min(refs.options.checkpointSeq, refs.options.cursor),
       limit,
     )
     .toArray() as unknown as Array<{ first: number; p: string }>;

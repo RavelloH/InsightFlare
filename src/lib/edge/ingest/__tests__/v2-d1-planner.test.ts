@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createDatabaseRuntime } from "@/lib/db";
 import { applyAckLine, writeReceiptAck } from "@/lib/edge/ingest/v2/control";
@@ -8,6 +8,8 @@ import { D1FlushCoordinator } from "@/lib/edge/ingest/v2/d1-flush";
 import { hasPendingD1Work, planD1Flush } from "@/lib/edge/ingest/v2/d1-planner";
 import { LogDoStorageEngine } from "@/lib/edge/ingest/v2/engine-storage";
 import type { LegacyEventRecord } from "@/lib/edge/ingest/v2/lines";
+import { LogDoMaintenance } from "@/lib/edge/ingest/v2/maintenance";
+import { planRetention } from "@/lib/edge/ingest/v2/retention";
 import {
   initializeWalMeta,
   initializeWalSchema,
@@ -600,6 +602,230 @@ describe("LogDO dependency flush integration", () => {
     } finally {
       storage.close();
       d1.close();
+    }
+  });
+});
+
+describe("LogDO maintenance integration", () => {
+  function fixture() {
+    const { storage, engine } = setup();
+    const d1 = new D1Harness();
+    d1.db.exec(readFileSync("docs/schema.sql", "utf8"));
+    d1.db.exec(
+      "INSERT INTO site_identities (site_pk, site_id) VALUES (1, 'site')",
+    );
+    const db = createDatabaseRuntime(d1 as unknown as D1Database);
+    let now = 1_050;
+    const at = (value: number) => {
+      now = value;
+    };
+    const report = vi.fn();
+    const durable = vi.fn(async () => {});
+    const effects = vi.fn(async () => {});
+    const resolveDatabase = vi.fn(async () => ({ db, sitePk: 1 }));
+    const maintenance = new LogDoMaintenance({
+      storage,
+      engine,
+      resolveDatabase,
+      now: () => now,
+      jitterMs: () => 0,
+      durable,
+      effects,
+      report,
+      dependencyEffects: async () => {},
+    });
+    const alarm = async () => {
+      storage.alarmAt = null;
+      await maintenance.run();
+    };
+    return {
+      storage,
+      engine,
+      d1,
+      db,
+      at,
+      report,
+      durable,
+      effects,
+      resolveDatabase,
+      maintenance,
+      alarm,
+    };
+  }
+  it("schedules once for a burst and confirms durability before effects", async () => {
+    const f = fixture();
+    try {
+      f.effects.mockImplementation(async () => {
+        expect(f.durable).toHaveBeenCalled();
+        expect(f.storage.alarmAt).toBe(61_050);
+      });
+      await f.maintenance.ingest({
+        k: "pv",
+        t: 1_050,
+        r: pageview("one"),
+        w: 30 * 60_000,
+      });
+      const writes = f.storage.alarmWrites;
+      await f.maintenance.ingest({
+        k: "pv",
+        t: 1_050,
+        r: pageview("two"),
+        w: 30 * 60_000,
+      });
+      expect(f.storage.alarmWrites).toBe(writes);
+      expect(f.resolveDatabase).not.toHaveBeenCalled();
+      f.at(61_050);
+      await f.alarm();
+      expect(f.d1.db.prepare("SELECT count(*) AS n FROM visits").get()).toEqual(
+        { n: 2 },
+      );
+      expect(f.engine.state.dirtyWatermark.size).toBe(0);
+      expect(f.report).not.toHaveBeenCalled();
+    } finally {
+      f.storage.close();
+      f.d1.close();
+    }
+  });
+  it("finalizes hidden Visits and expires sessions during D1 retry backoff", async () => {
+    const f = fixture();
+    try {
+      await f.maintenance.ingest({
+        k: "pv",
+        t: 1_050,
+        r: pageview("hidden"),
+        w: 30 * 60_000,
+      });
+      f.at(1_100);
+      await f.maintenance.ingest({
+        k: "vis",
+        t: 1_100,
+        r: {
+          kind: "visibility",
+          siteId: "site",
+          visitId: "hidden",
+          visibilityState: "hidden",
+          eventAt: 1_100,
+          receivedAt: 1_100,
+        },
+      });
+      f.d1.failBeforeBatch = true;
+      f.at(61_050);
+      await f.alarm();
+      expect(f.report.mock.calls[0]?.[0]).toBe("d1");
+      // Repeated failed attempts grow the retry deadline past hidden expiry.
+      for (const time of [
+        91_050, 151_050, 271_050, 511_050, 991_050, 1_791_050,
+      ]) {
+        f.at(time);
+        await f.alarm();
+      }
+      const attempts = f.resolveDatabase.mock.calls.length;
+      f.at(1_801_100);
+      await f.alarm();
+      expect(f.resolveDatabase.mock.calls.length).toBe(attempts);
+      const visit =
+        f.engine.state.visits.get("hidden") ??
+        f.engine.state.coldDirectory.get("hidden")?.candidate;
+      expect(visit?.status).toBe("complete");
+      expect(f.engine.state.sessions.size).toBe(0);
+      expect(f.engine.state.dirtyWatermark.has("hidden")).toBe(true);
+      expect(f.storage.alarmAt).not.toBeNull();
+    } finally {
+      f.storage.close();
+      f.d1.close();
+    }
+  });
+  it("does not deliver effects when the alarm or durable confirmation fails", async () => {
+    const f = fixture();
+    try {
+      f.durable.mockRejectedValueOnce(new Error("durability fault"));
+      await expect(
+        f.maintenance.ingest({
+          k: "pv",
+          t: 1_050,
+          r: pageview("one"),
+          w: 30 * 60_000,
+        }),
+      ).rejects.toThrow("durability fault");
+      expect(f.effects).not.toHaveBeenCalled();
+      expect(f.report.mock.calls[0]?.[0]).toBe("fatal");
+      expect(
+        new LogDoStorageEngine(f.storage.restart(), () => {}).state.visits.has(
+          "one",
+        ),
+      ).toBe(true);
+    } finally {
+      f.storage.close();
+      f.d1.close();
+    }
+  });
+  it("keeps dirty and waiting records, prunes confirmed terminal records, and replays retention", async () => {
+    const f = fixture();
+    try {
+      f.engine.append({
+        k: "pv",
+        t: 1_050,
+        r: pageview("one"),
+        w: 30 * 60_000,
+      });
+      const record = event("event", "one");
+      f.engine.append({ k: "ev", t: record.receivedAt, r: record });
+      f.engine.append({
+        k: "leave",
+        t: 3_000,
+        r: {
+          kind: "leave",
+          siteId: "site",
+          visitId: "one",
+          performanceVisitId: "one",
+          receivedAt: 3_000,
+          leaveAt: 3_000,
+          durationMs: null,
+          exitReason: "pagehide",
+          performance: null,
+        },
+      });
+      const expiry = 3_000 + 30 * 60_000 + 1;
+      expect(f.engine.prune(expiry)).toBeNull();
+      const coordinator = new D1FlushCoordinator();
+      await coordinator.flush({
+        db: f.db,
+        storage: f.storage,
+        engine: f.engine,
+        sitePk: 1,
+        now: () => 4_000,
+      });
+      // The duplicate record can stay behind the confirmed main cursor;
+      // pruning the original must not make the next D1 flush fail.
+      f.engine.append({ k: "ev", t: 5_000, r: record });
+      expect(planRetention(f.engine.state, expiry).visits).toEqual(["one"]);
+      const pruned = f.engine.prune(expiry);
+      expect(pruned?.visits).toEqual(["one"]);
+      expect(pruned?.events).toEqual(["event"]);
+      const recovered = new LogDoStorageEngine(f.storage.restart(), () => {});
+      expect(recovered.state.visits.size).toBe(0);
+      expect(recovered.state.events.size).toBe(0);
+      expect(recovered.state.frozen.size).toBe(0);
+      expect(recovered.state.detachedVisitorCandidates.has("one")).toBe(true);
+      recovered.append({
+        k: "pv",
+        t: expiry,
+        r: { ...pageview("two"), startedAt: expiry, receivedAt: expiry },
+        w: 30 * 60_000,
+      });
+      await new D1FlushCoordinator().flush({
+        db: f.db,
+        storage: f.storage,
+        engine: recovered,
+        sitePk: 1,
+        now: () => expiry,
+      });
+      expect(f.d1.db.prepare("SELECT count(*) AS n FROM visits").get()).toEqual(
+        { n: 2 },
+      );
+    } finally {
+      f.storage.close();
+      f.d1.close();
     }
   });
 });

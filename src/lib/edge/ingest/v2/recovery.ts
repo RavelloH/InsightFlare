@@ -8,6 +8,7 @@ import { applyAckLine, applyEpochLine } from "./control";
 import { applyDependencyLine } from "./deps";
 import { MemoryIndexes } from "./indexes";
 import type { CoreLine, LogLine } from "./lines";
+import { applyRetentionLine } from "./retention";
 import type { ReducerState } from "./state";
 import { readWalMeta, readWalRange, type WalStorage } from "./wal";
 
@@ -79,6 +80,9 @@ function replayLine(
       return;
     case "ack":
       applyAckLine(state, line);
+      return;
+    case "prune":
+      applyRetentionLine(state, indexes, line);
       return;
     case "dep":
       applyDependencyLine(state, line);
