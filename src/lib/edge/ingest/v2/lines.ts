@@ -31,6 +31,7 @@ export interface LegacyEventRecord {
   eventDataJson: string;
   occurredAt: number;
   receivedAt: number;
+  sequence: number;
   userId: string;
   source: "browser";
   sessionId: null;

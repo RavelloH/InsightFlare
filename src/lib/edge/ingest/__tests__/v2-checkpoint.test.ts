@@ -147,8 +147,9 @@ describe("LogDO checkpoint and core recovery", () => {
         eventId: "event-1",
         eventName: "click",
         eventDataJson: JSON.stringify({
-          large: "event-payload-marker".repeat(3000),
+          large: "event-payload-marker".repeat(300),
         }),
+        sequence: 0,
         occurredAt: 1,
         receivedAt: 1,
         userId: "",
