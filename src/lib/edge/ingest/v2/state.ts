@@ -4,7 +4,18 @@ import type { NormalizedPageview } from "@/lib/edge/types";
 import type { FrozenVisit, LegacyEventRecord } from "./lines";
 
 export interface VisitState {
-  pageview: NormalizedPageview;
+  pageview: Pick<
+    NormalizedPageview,
+    | "siteId"
+    | "visitId"
+    | "visitorId"
+    | "sessionId"
+    | "startedAt"
+    | "hostname"
+    | "pathname"
+    | "queryString"
+    | "hashFragment"
+  >;
   pvSeq: number;
   lastSeq: number;
   status: "open" | "hidden_pending" | "complete" | "timeout";

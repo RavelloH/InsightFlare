@@ -15,6 +15,7 @@ import {
   initializeWalSchema,
   readWalMeta,
 } from "@/lib/edge/ingest/v2/wal";
+import type { NormalizedPageview } from "@/lib/edge/types";
 
 function ready(): DurableSqlHarness {
   const storage = new DurableSqlHarness();
@@ -94,6 +95,42 @@ describe("LogDO checkpoint and core recovery", () => {
       expect(
         readCheckpoint(storage, readWalMeta(storage)!).quarantined.get(1),
       ).toBe("界".repeat(400_000));
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("stores hot Visit summaries and pvSeq instead of duplicating full context", () => {
+    const storage = ready();
+    try {
+      const state = createReducerState();
+      const record = {
+        kind: "pageview",
+        siteId: "site-1",
+        visitId: "one",
+        visitorId: "visitor-1",
+        sessionId: "session-1",
+        previousVisitId: "",
+        startedAt: 1,
+        receivedAt: 1,
+        hostname: "example.com",
+        pathname: "/",
+        queryString: "",
+        hashFragment: "",
+        title: "full-context-marker".repeat(1000),
+      } as NormalizedPageview;
+      const line: CoreLine = { s: 1, t: 1, k: "pv", r: record, w: 30 * 60_000 };
+      applyCoreLine(state, line);
+      appendWalLine(storage, line);
+      const checkpoint = writeCheckpoint(storage, state);
+      const checkpointPayload = storage.sql
+        .exec("SELECT p FROM ckpt")
+        .toArray()[0]?.p;
+      expect(String(checkpointPayload)).not.toContain("full-context-marker");
+      expect(checkpoint.bytes).toBeLessThan(3000);
+      expect(
+        recoverCoreState(storage.restart()).state.visits.get("one")?.pvSeq,
+      ).toBe(1);
     } finally {
       storage.close();
     }

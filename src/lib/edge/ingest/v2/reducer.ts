@@ -191,7 +191,17 @@ function advanceSession(
 function createVisit(line: Extract<CoreLine, { k: "pv" }>): VisitState {
   const r = line.r;
   return {
-    pageview: r,
+    pageview: {
+      siteId: r.siteId,
+      visitId: r.visitId,
+      visitorId: r.visitorId,
+      sessionId: r.sessionId,
+      startedAt: r.startedAt,
+      hostname: r.hostname,
+      pathname: r.pathname,
+      queryString: r.queryString,
+      hashFragment: r.hashFragment,
+    },
     pvSeq: line.s,
     lastSeq: line.s,
     status: "open",
