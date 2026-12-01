@@ -1,0 +1,106 @@
+import type { DatabaseRuntime } from "@/lib/db";
+
+import { applyAckLine, writeReceiptAck } from "./control";
+import { D1CursorConsumer } from "./d1-consumer";
+import { hasPendingD1Work, planD1Flush } from "./d1-planner";
+import type { LogDoStorageEngine } from "./engine-storage";
+import { readStreamReceipt, registerStreamEpoch } from "./stream-receipt";
+import type { WalStorage } from "./wal";
+
+/** One instance owns one stream. Registration precedes all business writes. */
+export class D1FlushCoordinator {
+  private epoch: number | null = null;
+  private sitePk: number | null = null;
+  private needsSync = true;
+  private registered = false;
+  private inFlight = false;
+  private readonly consumer = new D1CursorConsumer();
+
+  async flush(input: {
+    db: DatabaseRuntime;
+    storage: WalStorage;
+    engine: LogDoStorageEngine;
+    sitePk: number;
+    now: () => number;
+    batchStatements?: number;
+    flushStatements?: number;
+    lineBudget?: number;
+  }) {
+    if (this.inFlight) throw new Error("LogDO D1 flush is already in flight");
+    const { db, storage, engine, sitePk, now } = input;
+    const state = engine.state;
+    if (this.sitePk !== null && this.sitePk !== sitePk)
+      throw new Error("LogDO D1 coordinator cannot change stream");
+    if (!hasPendingD1Work(state)) {
+      return {
+        batches: 0,
+        statements: 0,
+        cursor: state.cursor,
+        pending: false,
+      };
+    }
+    this.inFlight = true;
+    try {
+      this.sitePk = sitePk;
+      if (this.epoch === null) this.epoch = engine.advanceEpoch(now());
+      if (state.epoch !== this.epoch)
+        throw new Error("LogDO D1 coordinator has stale local epoch");
+
+      if (this.needsSync) {
+        const receipt = this.registered
+          ? await readStreamReceipt(db, sitePk)
+          : await registerStreamEpoch(db, sitePk, this.epoch);
+        if (
+          !receipt ||
+          receipt.epoch !== this.epoch ||
+          !Number.isSafeInteger(receipt.to_seq) ||
+          receipt.to_seq < state.cursor ||
+          receipt.to_seq > state.seq
+        )
+          throw new Error("LogDO remote receipt is inconsistent or fenced");
+
+        // The previous owner may have committed before its local ack became
+        // durable. The D1 stream receipt, not a newly generated plan, proves
+        // exactly which contiguous prefix can be acknowledged.
+        if (receipt.to_seq > state.cursor) {
+          const ack = writeReceiptAck(
+            storage,
+            state,
+            receipt,
+            receipt.to_seq,
+            now(),
+          );
+          applyAckLine(state, ack);
+        }
+        this.registered = true;
+        this.needsSync = false;
+      }
+
+      const plan = planD1Flush({
+        storage,
+        state,
+        sitePk,
+        batchStatements: input.batchStatements,
+        flushStatements: input.flushStatements,
+        lineBudget: input.lineBudget,
+      });
+      let batches = 0;
+      let statements = 0;
+      for (const batch of plan.batches) {
+        this.needsSync = true;
+        await this.consumer.commit({ db, storage, state, plan: batch, now });
+        this.needsSync = false;
+        batches += 1;
+        statements += batch.statements.length;
+      }
+      return {
+        batches,
+        statements,
+        cursor: state.cursor,
+        pending: hasPendingD1Work(state),
+      };
+    } finally {
+      this.inFlight = false;
+    }
+  }
+}
