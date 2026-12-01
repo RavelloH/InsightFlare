@@ -1273,3 +1273,215 @@ describe("LogDO sustained outage recovery", () => {
     },
   );
 });
+
+describe("LogDO alarm concurrency and maintenance closeout", () => {
+  it("re-reads a physical alarm consumed while its initial storage read is in flight", async () => {
+    const f = fixture();
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      await f.engine.ingest(request(pv("visit")));
+      const storage = f.storage.restart();
+      const engine = new LogDoEngine({ ...f.host, storage });
+      const read = vi
+        .spyOn(storage, "getAlarm")
+        .mockImplementationOnce(async () => {
+          const old = storage.alarmAt;
+          await blocked;
+          return old;
+        });
+      const reconciling = engine.reconcile();
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      f.setTime(now + 60_000);
+      storage.alarmAt = null;
+      const fired = engine.alarm();
+      await vi.waitFor(() => expect(f.resolveDatabase).toHaveBeenCalled());
+      release();
+      await Promise.all([reconciling, fired]);
+      expect(read.mock.calls.length).toBeGreaterThanOrEqual(2);
+      expect(storage.alarmAt).not.toBeNull();
+      expect(storage.alarmAt).toBeGreaterThan(Date.now());
+      expect(storage.alarmAt).toBe(
+        engine.maintenance.diagnostics().nextAlarmAt,
+      );
+      expect(engine.storageEngine.state.dirtyWatermark.size).toBe(0);
+    } finally {
+      release();
+      f.close();
+    }
+  });
+
+  it("invalidates a consumed overlapping callback and avoids sliding its continuation on every ingress", async () => {
+    const f = fixture();
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      await f.engine.ingest(request(pv("one")));
+      f.resolveDatabase.mockImplementationOnce(async () => {
+        await blocked;
+        return { db: f.db, sitePk: 1 };
+      });
+      f.setTime(now + 60_000);
+      f.storage.alarmAt = null;
+      const running = f.engine.alarm();
+      await vi.waitFor(() =>
+        expect(f.resolveDatabase).toHaveBeenCalledTimes(1),
+      );
+      await f.engine.ingest(
+        request({ ...pv("two"), visitorId: "v2" }, Date.now()),
+      );
+      const scheduled = f.storage.alarmAt!;
+      expect(scheduled).toBeGreaterThan(Date.now());
+      const writes = f.storage.alarmWrites;
+      for (let i = 1; i <= 10; i++) {
+        f.setTime(now + 60_000 + i);
+        await f.engine.ingest(
+          request({ ...pv("extra" + i), visitorId: "v" + i }, Date.now()),
+        );
+      }
+      expect(f.storage.alarmAt).toBe(scheduled);
+      expect(f.storage.alarmWrites).toBe(writes);
+      f.setTime(scheduled);
+      f.storage.alarmAt = null;
+      const read = vi.spyOn(f.storage, "getAlarm");
+      await f.engine.alarm();
+      expect(f.resolveDatabase).toHaveBeenCalledTimes(1);
+      release();
+      await running;
+      expect(read).toHaveBeenCalled();
+      expect(f.storage.alarmAt).not.toBeNull();
+      expect(f.storage.alarmAt).toBeGreaterThan(Date.now());
+      expect(f.engine.storageEngine.state.dirtyWatermark.size).toBe(0);
+    } finally {
+      release();
+      f.close();
+    }
+  });
+
+  it("coalesces exact minute-boundary session expiry with adjacent local deadlines", async () => {
+    const f = fixture();
+    try {
+      await f.engine.ingest(request(pv("visit")));
+      await f.engine.forceFlush();
+      // An open visit and its session reach the 30-minute idle/session
+      // deadline at exactly a minute boundary.
+      f.setTime(now + 15 * 60_000);
+      f.storage.alarmAt = null;
+      await f.engine.alarm();
+      expect(f.storage.alarmAt).toBe(now + 31 * 60_000);
+      f.setTime(now + 31 * 60_000);
+      f.storage.alarmAt = null;
+      await f.engine.alarm();
+      expect(f.engine.storageEngine.state.coldDirectory.has("visit")).toBe(
+        true,
+      );
+      expect(f.engine.storageEngine.state.sessions.size).toBe(0);
+    } finally {
+      f.close();
+    }
+  });
+});
+
+describe("LogDO late admission after a D1 receipt", () => {
+  it("keeps the flush deadline if new ingress arrives before maintenance consumes the completed result", async () => {
+    const f = fixture();
+    const { D1FlushCoordinator } =
+      await import("@/lib/edge/ingest/v2/d1-flush");
+    const original = D1FlushCoordinator.prototype.flush;
+    const spy = vi
+      .spyOn(D1FlushCoordinator.prototype, "flush")
+      .mockImplementationOnce(async function (
+        this: InstanceType<typeof D1FlushCoordinator>,
+        input,
+      ) {
+        const result = await original.call(this, input);
+        expect(result.pending).toBe(false);
+        await f.engine.ingest(
+          request({ ...pv("late"), visitorId: "late-visitor" }, Date.now()),
+        );
+        return result;
+      });
+    try {
+      await f.engine.ingest(request(pv("first")));
+      f.setTime(now + 60_000);
+      f.storage.alarmAt = null;
+      await f.engine.alarm();
+      expect(f.engine.storageEngine.state.dirtyWatermark.has("late")).toBe(
+        true,
+      );
+      expect(f.engine.maintenance.diagnostics().d1At).toBe(Date.now() + 1000);
+      expect(f.storage.alarmAt).toBe(Date.now() + 1000);
+      f.setTime(f.storage.alarmAt!);
+      f.storage.alarmAt = null;
+      await f.engine.alarm();
+      expect(f.engine.storageEngine.state.dirtyWatermark.size).toBe(0);
+      expect(
+        f.d1.db.prepare("SELECT visit_id FROM visits ORDER BY visit_id").all(),
+      ).toEqual([{ visit_id: "first" }, { visit_id: "late" }]);
+    } finally {
+      spy.mockRestore();
+      f.close();
+    }
+  });
+});
+
+describe("LogDO single-pass retention scheduling", () => {
+  it("schedules newly detached candidates and eventually retires them without more ingress", async () => {
+    const f = fixture();
+    const { VISITOR_CANDIDATE_RETENTION_MS } =
+      await import("@/lib/edge/ingest/v2/visitor-index");
+    try {
+      await f.engine.ingest(request(pv("visit")));
+      await f.engine.ingest(
+        request(
+          { kind: "leave", visitId: "visit", performanceVisitId: "visit" },
+          now + 100,
+        ),
+      );
+      const advance = async (at: number) => {
+        for (
+          let i = 0;
+          i < 1000 && f.storage.alarmAt !== null && f.storage.alarmAt <= at;
+          i++
+        ) {
+          f.setTime(f.storage.alarmAt);
+          f.storage.alarmAt = null;
+          await f.engine.alarm();
+        }
+        expect(f.storage.alarmAt === null || f.storage.alarmAt > at).toBe(true);
+        f.setTime(at);
+      };
+      await advance(now + 65 * 60_000);
+      const state = f.engine.storageEngine.state;
+      expect(state.visits.size).toBe(0);
+      const candidate = state.detachedVisitorCandidates.get("visit");
+      expect(candidate).toBeDefined();
+      const expiry =
+        candidate!.lastActivityAt + VISITOR_CANDIDATE_RETENTION_MS + 1;
+      expect(f.engine.maintenance.diagnostics().retentionAt).toBe(expiry);
+      expect(f.storage.alarmAt).not.toBeNull();
+      await advance(expiry + 2 * 60_000);
+      expect(state.detachedVisitorCandidates.size).toBe(0);
+      expect(f.engine.maintenance.diagnostics().retentionAt).toBeNull();
+      expect(f.abort).not.toHaveBeenCalled();
+    } finally {
+      f.close();
+    }
+  });
+  it("does not repeat a full retention scan when an idle alarm changes no state", async () => {
+    const f = fixture();
+    try {
+      const scan = vi.spyOn(f.engine.storageEngine, "pruneWithDeadline");
+      await f.engine.alarm();
+      expect(scan).toHaveBeenCalledTimes(1);
+      expect(f.storage.alarmAt).toBeNull();
+      expect(f.resolveDatabase).not.toHaveBeenCalled();
+    } finally {
+      f.close();
+    }
+  });
+});

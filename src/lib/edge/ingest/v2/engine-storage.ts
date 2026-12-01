@@ -17,7 +17,11 @@ import {
   ReferenceGraph,
   type ReferenceOptions,
 } from "./references";
-import { applyRetentionLine, planRetention } from "./retention";
+import {
+  applyRetentionLine,
+  candidatePruneAt,
+  planRetention,
+} from "./retention";
 import {
   appendWalLine,
   batchWalWrites,
@@ -174,13 +178,19 @@ export class LogDoStorageEngine {
   }
 
   prune(now: number, limit?: number) {
+    return this.pruneWithDeadline(now, limit).line;
+  }
+
+  /** Return the post-prune deadline from the same scan, not a second scan. */
+  pruneWithDeadline(now: number, limit?: number) {
     return this.mutate(() => {
-      const { visits, events, candidates } = planRetention(
+      const { visits, events, candidates, nextRemainingAt } = planRetention(
         this.state,
         now,
         limit,
       );
-      if (!visits.length && !events.length && !candidates.length) return null;
+      if (!visits.length && !events.length && !candidates.length)
+        return { line: null, nextAt: nextRemainingAt };
       const line: Extract<ControlLine, { k: "prune" }> = {
         k: "prune",
         s: this.state.seq + 1,
@@ -191,7 +201,15 @@ export class LogDoStorageEngine {
       };
       appendWalLine(this.storage, line);
       applyRetentionLine(this.state, this.indexes, line);
-      return line;
+      // Visit removal can materialize a detached session candidate. Only
+      // examine those newly affected IDs, rather than scanning all state.
+      let nextAt = nextRemainingAt;
+      for (const id of visits) {
+        const due = candidatePruneAt(this.state, id);
+        if (due !== null)
+          nextAt = nextAt === null ? due : Math.min(nextAt, due);
+      }
+      return { line, nextAt };
     });
   }
 

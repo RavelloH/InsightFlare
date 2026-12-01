@@ -49,7 +49,10 @@ function eventPruneAt(state: ReducerState, id: string): number | null {
   return event.occurredAt + FLUSHED_BUFFER_RETENTION_MS + 1;
 }
 
-function candidatePruneAt(state: ReducerState, id: string): number | null {
+export function candidatePruneAt(
+  state: ReducerState,
+  id: string,
+): number | null {
   const candidate = state.detachedVisitorCandidates.get(id);
   return candidate
     ? candidate.lastActivityAt + VISITOR_CANDIDATE_RETENTION_MS + 1
@@ -63,6 +66,8 @@ export function planRetention(
   limit = 128,
 ): {
   nextAt: number | null;
+  /** Earliest remaining deadline after applying this exact deletion set. */
+  nextRemainingAt: number | null;
   visits: string[];
   events: string[];
   candidates: string[];
@@ -73,6 +78,7 @@ export function planRetention(
   const events: string[] = [];
   const candidates: string[] = [];
   let nextAt = Infinity;
+  let nextRemainingAt = Infinity;
   let remaining = limit;
   const consider = (id: string, at: number | null, target: string[]) => {
     if (at === null) return;
@@ -80,7 +86,7 @@ export function planRetention(
     if (at <= now && remaining > 0) {
       target.push(id);
       remaining--;
-    }
+    } else nextRemainingAt = Math.min(nextRemainingAt, at);
   };
   for (const id of state.visits.keys())
     consider(id, visitPruneAt(state, id), visits);
@@ -92,6 +98,7 @@ export function planRetention(
     consider(id, candidatePruneAt(state, id), candidates);
   return {
     nextAt: Number.isFinite(nextAt) ? nextAt : null,
+    nextRemainingAt: Number.isFinite(nextRemainingAt) ? nextRemainingAt : null,
     visits,
     events,
     candidates,

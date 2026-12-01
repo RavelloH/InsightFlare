@@ -34,7 +34,9 @@ const MAX_DEPENDENCY_EFFECT_KEYS = 4_096;
 function coalesceLocalDeadline(at: number | null, now: number): number | null {
   return at === null || at <= now
     ? at
-    : (Math.floor(at / LIFECYCLE_COALESCE_MS) + 1) * LIFECYCLE_COALESCE_MS;
+    : // The strict next boundary also groups exact-minute session expiry
+      // with a Visit finalized just after that boundary.
+      (Math.floor(at / LIFECYCLE_COALESCE_MS) + 1) * LIFECYCLE_COALESCE_MS;
 }
 
 interface GcProgress {
@@ -98,6 +100,7 @@ export class LogDoMaintenance {
   private alarmQueue: Promise<unknown> = Promise.resolve();
   private effectQueue: Promise<void> = Promise.resolve();
   private alarmKnown = false;
+  private alarmGeneration = 0;
   private alarmAt: number | null = null;
 
   constructor(private readonly host: MaintenanceHost) {
@@ -181,6 +184,15 @@ export class LogDoMaintenance {
       this.host.engine.state,
       this.host.now(),
     ).nextAt;
+  }
+
+  private pruneAndSchedule(now: number) {
+    const { line, nextAt } = this.host.engine.pruneWithDeadline(
+      now,
+      LIFECYCLE_BUDGET,
+    );
+    this.retentionAt = nextAt;
+    if (line) this.requestGC(now);
   }
 
   private refreshDependency() {
@@ -281,37 +293,52 @@ export class LogDoMaintenance {
       this.gcAt ?? Infinity,
       localAt(index.nextIdleDeadline()) ?? Infinity,
     );
-    return nextLogAlarmAt({
+    const next = nextLogAlarmAt({
       lifecycleAt: localAt(index.nextDeadline()),
       d1At: deferD1(this.d1At),
       dependencyAt: deferD1(this.dependencyAt),
       checkpointAt: this.softAt,
       gcAt: Number.isFinite(maintenanceAt) ? maintenanceAt : null,
     });
+    // A maintenance owner is already working. Do not schedule an immediate
+    // GC/checkpoint/lifecycle callback while it is awaiting D1.
+    return next === null || !this.running
+      ? next
+      : Math.max(next, now + CONTINUE_MS);
   }
 
   /** Serialize alarm mutations; recompute after await, not from stale snapshots. */
   reconcile(): Promise<number | null> {
     const operation = this.alarmQueue.then(async () => {
-      if (!this.alarmKnown) {
-        this.alarmAt = await this.host.storage.getAlarm();
-        this.alarmKnown = true;
+      for (;;) {
+        const generation = this.alarmGeneration;
+        if (!this.alarmKnown) {
+          const current = await this.host.storage.getAlarm();
+          if (generation !== this.alarmGeneration) continue;
+          this.alarmAt = current;
+          this.alarmKnown = true;
+        }
+        const current = this.alarmAt;
+        const target = this.nextAlarm();
+        const now = this.host.now();
+        const next =
+          target === null
+            ? null
+            : current !== null &&
+                ((target <= now && current <= now) ||
+                  (this.running && current > now && current <= target))
+              ? current
+              : Math.max(now, target);
+        if (next !== current) {
+          if (next === null) await this.host.storage.deleteAlarm();
+          else await this.host.storage.setAlarm(next);
+          // An alarm can be consumed while either storage operation yields.
+          // Re-read instead of trusting the now-obsolete cached timestamp.
+          if (generation !== this.alarmGeneration) continue;
+          this.alarmAt = next;
+        }
+        return next;
       }
-      const current = this.alarmAt;
-      const target = this.nextAlarm();
-      const now = this.host.now();
-      const next =
-        target === null
-          ? null
-          : target <= now && current !== null && current <= now
-            ? current
-            : Math.max(now, target);
-      if (next !== current) {
-        if (next === null) await this.host.storage.deleteAlarm();
-        else await this.host.storage.setAlarm(next);
-        this.alarmAt = next;
-      }
-      return next;
     });
     this.alarmQueue = operation.catch(() => {});
     return operation;
@@ -550,10 +577,12 @@ export class LogDoMaintenance {
 
   /** One bounded maintenance invocation; D1 failures only defer D1 work. */
   async run(): Promise<void> {
+    // Even an overlapping callback consumes the physical alarm. Invalidate
+    // before the single-flight guard so the current owner can re-arm it.
+    this.alarmKnown = false;
+    this.alarmGeneration++;
     if (this.running) return;
     this.running = true;
-    // The runtime consumes a physical alarm before calling its handler.
-    this.alarmKnown = false;
     try {
       const { engine, now } = this.host;
       // Do local maintenance before potentially slow network calls.
@@ -563,10 +592,11 @@ export class LogDoMaintenance {
         const idle = engine.indexes.dueIdleVisits(localAt, LIFECYCLE_BUDGET);
         if (idle.length)
           engine.demote(idle, localAt, engine.indexes.idleThresholdMs());
-        if (engine.prune(localAt, LIFECYCLE_BUDGET)) this.requestGC(localAt);
+        this.pruneAndSchedule(localAt);
         return prepared;
       });
-      this.refreshRetention();
+      const retentionSeq = engine.state.seq;
+      const retentionCursor = engine.state.cursor;
       this.softAt = null;
       this.localResumeAt = localAt + CONTINUE_MS;
       if (effects.length) await this.deliverConfirmed(effects);
@@ -587,7 +617,7 @@ export class LogDoMaintenance {
       ) {
         try {
           const { db, sitePk } = await this.host.resolveDatabase();
-          const outcome = await this.consumer.flush({
+          await this.consumer.flush({
             db,
             sitePk,
             storage: this.host.storage,
@@ -605,7 +635,9 @@ export class LogDoMaintenance {
           this.clearFailure();
           if (mainDue)
             this.d1At =
-              outcome.pending || this.needsControlRetirement()
+              // Ingress can append between the consumer resolving and this
+              // continuation. Recheck live state before disarming D1.
+              hasPendingD1Work(engine.state) || this.needsControlRetirement()
                 ? now() + CONTINUE_MS
                 : null;
           this.requestGC(now());
@@ -616,10 +648,16 @@ export class LogDoMaintenance {
       }
       const maintenanceAt = now();
       // D1 acknowledgements may make more rows eligible for retention.
-      if (engine.prune(maintenanceAt, LIFECYCLE_BUDGET))
-        this.requestGC(maintenanceAt);
+      // The first pass already returned the remaining deadline. Revisit
+      // only when a mutation/ack can have released a pin or a deadline
+      // actually became due while the network operation was outstanding.
+      if (
+        engine.state.seq !== retentionSeq ||
+        engine.state.cursor !== retentionCursor ||
+        (this.retentionAt !== null && this.retentionAt <= maintenanceAt)
+      )
+        this.pruneAndSchedule(maintenanceAt);
       if (engine.checkpointIfDue()) this.requestGC(maintenanceAt);
-      this.refreshRetention();
       this.refreshDependency();
 
       if (
