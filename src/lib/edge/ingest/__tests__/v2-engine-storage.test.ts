@@ -172,3 +172,38 @@ describe("LogDO durable storage engine", () => {
     }
   });
 });
+
+describe("LogDO GC reference graph reuse", () => {
+  it("reuses an unchanged view across pages but rebuilds after a mutation", () => {
+    const { storage, engine } = setup();
+    try {
+      engine.append({ k: "pv", t: now, r: pv("a"), w: 30 * 60_000 });
+      engine.demote(["a"], now + idle);
+      engine.checkpoint();
+      const options = {
+        realtimeSeqs: [],
+        inFlightRanges: [],
+        coldSegmentIds: [],
+        walAfter: 0,
+        coldAfter: 0,
+        limit: 1,
+        skipWal: true,
+        reuseReferences: true,
+      };
+      const values = vi.spyOn(engine.state.visits, "values");
+      const first = engine.collect(options);
+      expect(first.cold.deleted).toBe(0);
+      expect(first.cold.nextAfterFirst).not.toBeNull();
+      const builds = values.mock.calls.length;
+      engine.collect({ ...options, coldAfter: 0 });
+      expect(values.mock.calls.length).toBe(builds);
+      engine.append({ k: "vis", t: now + idle, r: vis("a") });
+      engine.checkpoint();
+      expect(engine.collect(options).cold.deleted).toBe(1);
+      expect(values.mock.calls.length).toBeGreaterThan(builds);
+      values.mockRestore();
+    } finally {
+      storage.close();
+    }
+  });
+});

@@ -388,12 +388,48 @@ export interface WalReadResult {
   bytesRead: number;
 }
 
+/**
+ * Bounded decoded-block cache for a single synchronous, immutable planning
+ * operation. Never retain it across an await or a WAL mutation.
+ */
+export class WalPlanReader {
+  private readonly blocks = new Map<
+    number,
+    { lines: LogLine[]; bytes: number }
+  >();
+  private bytes = 0;
+  constructor(private readonly storage: WalStorage) {}
+
+  remember(row: BlockRow, lines: LogLine[], bytes: number): void {
+    if (this.blocks.has(row.first) || bytes > 1024 * 1024) return;
+    this.blocks.set(row.first, { lines, bytes });
+    this.bytes += bytes;
+    while (this.bytes > 1024 * 1024 || this.blocks.size > 16) {
+      const first = this.blocks.keys().next().value!;
+      this.bytes -= this.blocks.get(first)!.bytes;
+      this.blocks.delete(first);
+    }
+  }
+
+  read(seq: number): LogLine {
+    for (const [first, block] of this.blocks) {
+      if (seq >= first && seq - first < block.lines.length) {
+        this.blocks.delete(first);
+        this.blocks.set(first, block);
+        return block.lines[seq - first]!;
+      }
+    }
+    return readWalRange(this.storage, seq, seq, 1, this).lines[0]!;
+  }
+}
+
 /** Reads at most maxLines; the first indexed lookup finds the containing block. */
 export function readWalRange(
   storage: WalStorage,
   from: number,
   to: number,
   maxLines: number,
+  reader?: WalPlanReader,
 ): WalReadResult {
   if (
     !Number.isSafeInteger(from) ||
@@ -427,8 +463,11 @@ export function readWalRange(
   ) {
     for (const block of blocks) {
       result.blocksRead += 1;
-      result.bytesRead += encoder.encode(block.p).byteLength;
-      for (const line of decodeBlock(block)) {
+      const bytes = encoder.encode(block.p).byteLength;
+      result.bytesRead += bytes;
+      const lines = decodeBlock(block);
+      reader?.remember(block, lines, bytes);
+      for (const line of lines) {
         if (line.s < result.nextSeq) continue;
         if (line.s > to || result.lines.length >= maxLines) break;
         if (line.s !== result.nextSeq) {
@@ -443,8 +482,10 @@ export function readWalRange(
     if (result.lines.length >= maxLines || result.nextSeq > to) break;
     blocks = readRows<BlockRow>(
       storage,
-      "SELECT first, p FROM wal WHERE first > ? ORDER BY first LIMIT 16",
+      "SELECT first, p FROM wal WHERE first > ? AND first <= ? ORDER BY first LIMIT ?",
       lastFirst,
+      to,
+      Math.min(16, maxLines - result.lines.length),
     );
   }
   if (result.nextSeq <= to && result.lines.length < maxLines) {

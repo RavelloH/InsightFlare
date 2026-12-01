@@ -676,6 +676,7 @@ export class LogDoMaintenance {
           limit: 32,
           skipWal: this.walDone,
           skipCold: this.coldDone,
+          reuseReferences: true,
         });
         this.walDone ||= gc.wal.nextAfterFirst === null;
         this.coldDone ||= gc.cold.nextAfterFirst === null;

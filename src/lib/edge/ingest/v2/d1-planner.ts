@@ -8,7 +8,7 @@ import { dependencyKey } from "./deps";
 import type { LogLine } from "./lines";
 import type { ReducerState } from "./state";
 import { makeStreamBatchPlan, type StreamBatchPlan } from "./stream-receipt";
-import { readWalRange, type WalStorage } from "./wal";
+import { readWalRange, WalPlanReader, type WalStorage } from "./wal";
 
 const RECEIPT_STATEMENTS = 3;
 const DEFAULT_BATCH_STATEMENTS = 100;
@@ -111,14 +111,14 @@ export function planD1Flush(input: {
   if (state.epoch < 1 || start > horizon)
     throw new Error("LogDO pending work lacks a valid stream interval");
 
-  const window = readWalRange(storage, start, horizon, lineBudget);
+  const reader = new WalPlanReader(storage);
+  const window = readWalRange(storage, start, horizon, lineBudget, reader);
   const cache = new Map(window.lines.map((line) => [line.s, line]));
   const readLine = (seq: number): LogLine => {
-    let line = cache.get(seq);
-    if (!line) {
-      line = readWalRange(storage, seq, seq, 1).lines[0]!;
-      cache.set(seq, line);
-    }
+    // Window lines are already decoded; out-of-window references often
+    // share the same old PV or latest-mutation block.
+    const line = cache.get(seq) ?? reader.read(seq);
+    cache.set(seq, line);
     return line;
   };
   const cold = new ColdVisitReader(storage);

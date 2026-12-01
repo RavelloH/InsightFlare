@@ -45,6 +45,10 @@ export class LogDoStorageEngine {
   private failed = false;
   private readonly recovered: ReturnType<typeof recoverCoreState>;
   private checkpointSegments: Set<number>;
+  // Only reused for successive pages of the production sweep with no
+  // external pins. The sequence and checkpoint identify its durable view.
+  private gcReferenceCache: { key: string; graph: ReferenceGraph } | null =
+    null;
   readonly realtime: LogDoRealtimeView;
 
   constructor(
@@ -256,22 +260,36 @@ export class LogDoStorageEngine {
     limit: number;
     skipWal?: boolean;
     skipCold?: boolean;
+    reuseReferences?: boolean;
   }) {
     return this.mutate(() => {
       const meta = readWalMeta(this.storage);
       if (!meta || meta.seq !== this.state.seq)
         throw new Error("LogDO GC has stale durable state");
-      const refs = new ReferenceGraph(this.state, {
-        checkpointSeq: meta.checkpointSeq,
-        cursor: this.state.cursor,
-        headFirst: meta.headFirst,
-        realtimeSeqs: input.realtimeSeqs,
-        inFlightRanges: input.inFlightRanges,
-        coldSegmentIds: input.coldSegmentIds,
-        checkpointColdSegmentIds: this.checkpointSegments,
-        recoveryTailColdSegmentIds: this.recovered.recoveryTailColdSegmentIds,
-      });
-      return {
+      const realtimeSeqs = [...input.realtimeSeqs];
+      const inFlightRanges = [...input.inFlightRanges];
+      const coldSegmentIds = [...input.coldSegmentIds];
+      const reusable =
+        input.reuseReferences === true &&
+        realtimeSeqs.length === 0 &&
+        inFlightRanges.length === 0 &&
+        coldSegmentIds.length === 0;
+      const key = `${meta.seq}:${meta.checkpointSeq}:${this.state.cursor}:${meta.headFirst}`;
+      const refs =
+        reusable && this.gcReferenceCache?.key === key
+          ? this.gcReferenceCache.graph
+          : new ReferenceGraph(this.state, {
+              checkpointSeq: meta.checkpointSeq,
+              cursor: this.state.cursor,
+              headFirst: meta.headFirst,
+              realtimeSeqs,
+              inFlightRanges,
+              coldSegmentIds,
+              checkpointColdSegmentIds: this.checkpointSegments,
+              recoveryTailColdSegmentIds:
+                this.recovered.recoveryTailColdSegmentIds,
+            });
+      const result = {
         wal: input.skipWal
           ? { scanned: 0, deleted: 0, nextAfterFirst: null }
           : collectWalBlocks(this.storage, refs, input.walAfter, input.limit),
@@ -284,6 +302,15 @@ export class LogDoStorageEngine {
               input.limit,
             ),
       };
+      // Release the extra pin graph when the sweep finishes. A later
+      // ingress/receipt/checkpoint necessarily changes the key.
+      this.gcReferenceCache =
+        reusable &&
+        (result.wal.nextAfterFirst !== null ||
+          result.cold.nextAfterFirst !== null)
+          ? { key, graph: refs }
+          : null;
+      return result;
     });
   }
 }

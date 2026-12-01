@@ -89,12 +89,29 @@ function guard(
   sitePk: number,
   epoch: number,
   cursor: number,
+  present: readonly string[],
+  absent: readonly string[],
 ): DatabaseStatement {
+  // Keep the checks in the existing fence statement, so they observe the
+  // same transaction as patches and the dependency outcome. At most MAX_DUE
+  // distinct parent IDs are bound across these predicates.
+  const count = (ids: readonly string[]) =>
+    `(SELECT COUNT(*) FROM visits WHERE site_pk = ? AND visit_id IN (${ids.map(() => "?").join(",")}))`;
+  const predicates: string[] = [];
+  const bindings: (number | string)[] = [sitePk, epoch, cursor];
+  if (present.length) {
+    predicates.push(`${count(present)} = ?`);
+    bindings.push(sitePk, ...present, present.length);
+  }
+  if (absent.length) {
+    predicates.push(`${count(absent)} = 0`);
+    bindings.push(sitePk, ...absent);
+  }
   return {
     sql: `SELECT CASE WHEN EXISTS (
       SELECT 1 FROM ingest_streams WHERE site_pk = ? AND epoch = ? AND to_seq = ?
-    ) THEN 1 ELSE json('dependency_fenced') END`,
-    bindings: [sitePk, epoch, cursor],
+    ) ${predicates.map((p) => "AND " + p).join(" ")} THEN 1 ELSE json('dependency_fenced') END`,
+    bindings,
     tag: "ingest.v2.dependency.guard",
   };
 }
@@ -203,8 +220,28 @@ export async function consumeDependencies(input: {
     pending = [];
     batchCost = 1;
     if (!active.length) return;
+    const present = [
+      ...new Set(
+        active
+          .filter(
+            (p) =>
+              p.outcome.action === "resolved" &&
+              !p.business.some(
+                (s) => s.tag === "ingest.custom_events.parent_guard",
+              ),
+          )
+          .map((p) => p.visitId),
+      ),
+    ];
+    const absent = [
+      ...new Set(
+        active
+          .filter((p) => p.outcome.action === "orphan")
+          .map((p) => p.visitId),
+      ),
+    ];
     const statements = [
-      guard(sitePk, epoch, cursor),
+      guard(sitePk, epoch, cursor, present, absent),
       ...active.flatMap((p) => p.business),
     ];
     const preparedEvents = active.flatMap((p) => (p.event ? [p.event] : []));

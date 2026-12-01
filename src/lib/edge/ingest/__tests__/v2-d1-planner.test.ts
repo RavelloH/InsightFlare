@@ -484,6 +484,77 @@ describe("LogDO dependency flush integration", () => {
       d1.close();
     }
   });
+  it("does not acknowledge a late identity if its D1 parent disappears after probing", async () => {
+    const { storage, engine } = setup();
+    const { d1, db, seed } = database();
+    try {
+      seed("persisted");
+      engine.append({
+        k: "id",
+        t: 2500,
+        r: {
+          kind: "identify",
+          siteId: "site",
+          visitId: "persisted",
+          userId: "u",
+          userName: "",
+          receivedAt: 2500,
+        },
+      });
+      const coordinator = new D1FlushCoordinator();
+      const input = { db, storage, engine, sitePk: 1, now: () => 70_000 };
+      await coordinator.flush({ ...input, dependencies: false });
+      d1.beforeBatch = () => {
+        d1.beforeBatch = null;
+        d1.db.exec("DELETE FROM visits WHERE visit_id='persisted'");
+      };
+      await expect(coordinator.flush(input)).rejects.toThrow();
+      expect(engine.state.dependencies.size).toBe(1);
+      expect(
+        engine.state.pendingIdentitiesByVisit.get("persisted")?.userId,
+      ).toBe("u");
+      seed("persisted");
+      expect((await coordinator.flush(input)).dependencies?.resolved).toBe(1);
+      expect(
+        d1.db
+          .prepare("SELECT user_id FROM visits WHERE visit_id='persisted'")
+          .get(),
+      ).toEqual({ user_id: "u" });
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+  it("does not drop an expired orphan if its D1 parent appears between probe and commit", async () => {
+    const { storage, engine, ev } = setup();
+    const { d1, db, seed } = database();
+    try {
+      ev(event("late", "parent"));
+      const coordinator = new D1FlushCoordinator();
+      const input = {
+        db,
+        storage,
+        engine,
+        sitePk: 1,
+        now: () => 13 * 60 * 60_000,
+      };
+      await coordinator.flush({ ...input, dependencies: false });
+      d1.beforeBatch = () => {
+        d1.beforeBatch = null;
+        seed("parent");
+      };
+      await expect(coordinator.flush(input)).rejects.toThrow();
+      expect(engine.state.events.has("late")).toBe(true);
+      expect(engine.state.dependencies.size).toBe(1);
+      expect((await coordinator.flush(input)).dependencies?.resolved).toBe(1);
+      expect(d1.db.prepare("SELECT event_id FROM custom_events").all()).toEqual(
+        [{ event_id: "late" }],
+      );
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
   it("counts dependency probes against the D1 statement budget", async () => {
     const { storage, engine, ev } = setup();
     const { d1, db } = database();
@@ -1713,6 +1784,40 @@ describe("LogDO retention and context reference boundaries", () => {
       expect(() => cache.get(1)).toThrow(
         "Invalid LogDO realtime WAL reference",
       );
+    } finally {
+      f.storage.close();
+    }
+  });
+});
+
+describe("LogDO planning block reuse", () => {
+  it("loads a shared historical PV block once for many independently dirty visits", () => {
+    const f = setup();
+    try {
+      for (let i = 0; i < 20; i++) f.pv("visit-" + i);
+      f.ack(f.engine.state.seq);
+      f.engine.checkpoint();
+      for (let i = 0; i < 20; i++)
+        f.engine.append({
+          k: "id",
+          t: 3000 + i,
+          r: {
+            kind: "identify",
+            siteId: "site",
+            visitId: "visit-" + i,
+            userId: "new",
+            userName: "",
+            receivedAt: 3000 + i,
+          },
+        });
+      const reads = f.storage.counters.rowsRead;
+      const plan = f.plan();
+      expect(
+        plan.batches
+          .flatMap((b) => b.statements)
+          .filter((s) => s.tag === "ingest.visits.upsert_state"),
+      ).toHaveLength(20);
+      expect(f.storage.counters.rowsRead - reads).toBeLessThanOrEqual(2);
     } finally {
       f.storage.close();
     }
