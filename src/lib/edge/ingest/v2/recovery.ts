@@ -10,11 +10,12 @@ import { MemoryIndexes } from "./indexes";
 import type { CoreLine, LogLine } from "./lines";
 import { applyRetentionLine } from "./retention";
 import type { ReducerState } from "./state";
-import { readWalMeta, readWalRange, type WalStorage } from "./wal";
+import { readWalForRecovery, type WalMeta, type WalStorage } from "./wal";
 
 export interface RecoveryResult {
   indexes: MemoryIndexes;
   state: ConstructorParameters<typeof MemoryIndexes>[0];
+  walMeta: WalMeta;
   walLinesRead: number;
   walBlocksRead: number;
   walBytesRead: number;
@@ -86,9 +87,12 @@ function replayLine(
       return;
     case "dep":
       applyDependencyLine(state, line);
-      for (const outcome of line.outcomes)
+      for (const outcome of line.outcomes) {
         if (outcome.key.startsWith("event\u0000"))
           indexes.realtime.syncEvent(outcome.key.slice(6));
+        if (outcome.candidate)
+          indexes.syncDetachedCandidate(outcome.candidate.visitId);
+      }
       return;
     case "epoch":
       applyEpochLine(state, line);
@@ -106,14 +110,14 @@ function replayLine(
 
 /** Recovery reads only the checkpoint tail, never the D1 backlog. */
 export function recoverCoreState(storage: WalStorage): RecoveryResult {
-  const meta = readWalMeta(storage);
-  if (!meta) throw new Error("LogDO WAL not initialized");
+  const { meta, tail } = readWalForRecovery(storage);
   const state = readCheckpoint(storage, meta);
   const indexes = new MemoryIndexes(state);
   const coldReader = new ColdVisitReader(storage);
   const result: RecoveryResult = {
     indexes,
     state,
+    walMeta: meta,
     walLinesRead: 0,
     walBlocksRead: 0,
     walBytesRead: 0,
@@ -125,13 +129,7 @@ export function recoverCoreState(storage: WalStorage): RecoveryResult {
     recoveryTailColdSegmentIds: new Set(),
   };
   if (state.seq < meta.seq) {
-    const chunk = readWalRange(
-      storage,
-      state.seq + 1,
-      meta.seq,
-      meta.seq - state.seq,
-    );
-    for (const line of chunk.lines) {
+    for (const line of tail.lines) {
       replayLine(
         coldReader,
         state,
@@ -140,9 +138,9 @@ export function recoverCoreState(storage: WalStorage): RecoveryResult {
         result.recoveryTailColdSegmentIds,
       );
     }
-    result.walLinesRead += chunk.lines.length;
-    result.walBlocksRead += chunk.blocksRead;
-    result.walBytesRead += chunk.bytesRead;
+    result.walLinesRead = tail.lines.length;
+    result.walBlocksRead = tail.blocksRead;
+    result.walBytesRead = tail.bytesRead;
   }
   result.coldSegmentsRead = coldReader.segmentsRead;
   result.coldBytesRead = coldReader.bytesRead;

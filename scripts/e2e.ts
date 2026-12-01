@@ -22,9 +22,11 @@ const MIGRATION_PROGRESS_MAX = 85;
 const TRACKER_BUILD_PROGRESS = 90;
 const PREPARATION_PROGRESS_MAX = 100;
 const E2E_INITIAL_NOW_MS = Date.UTC(2026, 6, 13, 12);
+type IngestEngine = "v1" | "v2";
 
 interface Options {
   debug: boolean;
+  ingestEngine: IngestEngine;
   headed: boolean;
   production: boolean;
   keep: boolean;
@@ -128,9 +130,23 @@ function parseWorkers(argv: string[]): number | undefined {
   return workers;
 }
 
+function parseIngestEngine(argv: string[]): IngestEngine {
+  const explicitFlag = argv.includes("--ingest-engine");
+  const value = optionValue(argv, "ingest-engine");
+  if (explicitFlag && (!value || value.startsWith("--"))) {
+    throw new Error("--ingest-engine requires v1 or v2.");
+  }
+  const engine = value ?? "v1";
+  if (engine !== "v1" && engine !== "v2") {
+    throw new Error("--ingest-engine must be v1 or v2.");
+  }
+  return engine;
+}
+
 function parseOptions(argv: string[]): Options {
   return {
     debug: argv.includes("--debug"),
+    ingestEngine: parseIngestEngine(argv),
     headed: argv.includes("--headed"),
     production: argv.includes("--production"),
     keep: argv.includes("--keep"),
@@ -158,6 +174,7 @@ function generatedWranglerConfig(input: {
   adminPassword: string;
   archiveBucketName: string;
   controlToken: string;
+  ingestEngine: IngestEngine;
   id: string;
   mainSecret: string;
   nowMs: number;
@@ -181,6 +198,7 @@ binding = "ASSETS"
 DEMO_MODE = "0"
 DISABLE_CRON_TASKS = "1"
 INSIGHTFLARE_E2E = "1"
+INGEST_ENGINE = ${tomlString(input.ingestEngine)}
 INSIGHTFLARE_E2E_CONTROL_TOKEN = ${tomlString(input.controlToken)}
 INSIGHTFLARE_E2E_NOW = ${tomlString(String(input.nowMs))}
 INSIGHTFLARE_E2E_TEST_SITE_URL = ${tomlString(input.testSiteURL)}
@@ -260,6 +278,7 @@ async function writeRunManifest(
           timeZone: "Asia/Shanghai",
         },
         debug: options.debug,
+        ingestEngine: options.ingestEngine,
         headed: options.headed,
         production: options.production,
         keep: options.keep,
@@ -314,6 +333,7 @@ async function createEnvironment(options: Options): Promise<Environment> {
       adminPassword: environment.adminPassword,
       archiveBucketName: environment.archiveBucketName,
       controlToken: environment.controlToken,
+      ingestEngine: options.ingestEngine,
       id: environment.id,
       mainSecret: environment.mainSecret,
       nowMs: environment.nowMs,
@@ -1215,6 +1235,7 @@ async function main(): Promise<void> {
 
   try {
     rlog.info("InsightFlare E2E");
+    rlog.info(`DO ingest engine: ${options.ingestEngine}`);
     const activeEnvironment = await createEnvironment(options);
     environment = activeEnvironment;
     throwIfAborted(shutdown.signal);

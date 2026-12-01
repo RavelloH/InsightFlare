@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDatabaseRuntime } from "@/lib/db";
+import { WS_PRESENCE_LEAVE_EVENT } from "@/lib/edge/ingest/constants";
 import { initializeIngestSqlSchema } from "@/lib/edge/ingest/schema";
 import { D1FlushCoordinator } from "@/lib/edge/ingest/v2/d1-flush";
 import { hasPendingD1Work } from "@/lib/edge/ingest/v2/d1-planner";
@@ -48,14 +49,25 @@ function fixture() {
     parent: string,
     dirty: number,
     error: string | null = null,
+    eventName = "click",
   ) =>
     storage.db
       .prepare(
         `INSERT INTO buffered_custom_events(event_id,site_id,visit_id,occurred_at,received_at,sequence,event_name,event_data_json,
     user_id,dirty,flush_attempts,last_flush_error,flush_due_at,created_at)
-    VALUES(?,'site',?,?,?,0,'click','{"button":"buy"}','uid',?,2,?,?,?)`,
+    VALUES(?,'site',?,?,?,0,?,'{"button":"buy"}','uid',?,2,?,?,?)`,
       )
-      .run(id, parent, NOW - 900, NOW - 800, dirty, error, NOW, NOW / 1000 - 1);
+      .run(
+        id,
+        parent,
+        NOW - 900,
+        NOW - 800,
+        eventName,
+        dirty,
+        error,
+        NOW,
+        NOW / 1000 - 1,
+      );
   const seedD1 = (id: string, last = NOW - 1000) =>
     d1.db
       .prepare(
@@ -73,6 +85,30 @@ function fixture() {
 }
 
 describe("LogDO initial V1 migration", () => {
+  it("preserves V1 row order within equal-time realtime sources and special-event priority", async () => {
+    const f = fixture();
+    try {
+      f.seedVisit("z-first", 0);
+      f.seedVisit("a-second", 0);
+      f.seedEvent("a-special", "z-first", 0, null, WS_PRESENCE_LEAVE_EVENT);
+      f.seedEvent("z-normal", "z-first", 0, null, "purchase");
+      f.seedEvent("a-normal", "z-first", 0, null, "signup");
+      const prepared = await f.prepare();
+      importV1(f.storage, prepared, NOW);
+      const engine = new LogDoStorageEngine(f.storage.restart(), () => {});
+
+      expect(engine.realtime.events(0, NOW).map((entry) => entry.id)).toEqual([
+        "z-normal",
+        "a-normal",
+        "a-special",
+        "z-first",
+        "a-second",
+      ]);
+    } finally {
+      f.close();
+    }
+  });
+
   it("imports exact retained state, dirty work, waiting events and D1-only candidates without replay effects", async () => {
     const f = fixture();
     try {
@@ -301,6 +337,40 @@ describe("LogDO rollback and re-entry", () => {
     sitePk: 1,
     now,
   });
+  it("preserves the pending stream backoff when exporting dirty rows", async () => {
+    const f = fixture();
+    try {
+      f.seedVisit("visit", 1);
+      f.seedEvent("event", "visit", 1);
+      importV1(f.storage, await f.prepare(), NOW);
+      const engine = new LogDoStorageEngine(f.storage, () => {});
+      const retryAt = NOW + 90_000;
+      f.storage.db.prepare("INSERT INTO meta(k,v) VALUES(2,?)").run(
+        JSON.stringify({
+          failures: 3,
+          retryAt,
+          lastError: "D1 temporarily unavailable",
+        }),
+      );
+      await rollbackToV1(input(f, engine));
+      for (const table of ["buffered_visits", "buffered_custom_events"]) {
+        expect(
+          f.storage.db
+            .prepare(
+              "SELECT flush_attempts,flush_due_at,last_flush_error FROM " +
+                table,
+            )
+            .get(),
+        ).toEqual({
+          flush_attempts: 3,
+          flush_due_at: retryAt,
+          last_flush_error: "D1 temporarily unavailable",
+        });
+      }
+    } finally {
+      f.close();
+    }
+  });
   it("exports hot and cold pending work, replaces stale V1 rows, then reactivates with monotonic sequence and epoch", async () => {
     const f = fixture();
     try {
@@ -409,7 +479,7 @@ describe("LogDO rollback and re-entry", () => {
       const engine = new LogDoStorageEngine(f.storage, () => {});
       // Epoch is appended immediately before the first batch; fail only ack.
       f.storage.db.exec(
-        "CREATE TRIGGER fail_ack BEFORE UPDATE ON meta WHEN json_extract(new.v,'$.seq') = 5 BEGIN SELECT RAISE(ABORT,'ack failure'); END",
+        "CREATE TRIGGER fail_ack BEFORE UPDATE ON wal WHEN instr(substr(new.p, length(old.p) + 1), '\"k\":\"ack\"') > 0 BEGIN SELECT RAISE(ABORT, 'ack failure'); END",
       );
       await expect(
         new D1FlushCoordinator().flush({

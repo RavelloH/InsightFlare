@@ -11,6 +11,7 @@ import {
 } from "./deps";
 import type { LegacyEventRecord } from "./lines";
 import type { ReducerState } from "./state";
+import type { VisitorCandidate } from "./visitor-index";
 import { readLegacyEventRecord, readWalRange, type WalStorage } from "./wal";
 
 const MAX_DUE = 40;
@@ -30,6 +31,51 @@ export interface DependencyFlushResult {
   orphaned: number;
   statements: number;
   events: ResolvedDependencyEvent[];
+}
+
+function persistedCandidate(
+  parent: ParentRow,
+  lastActivityAt: number,
+): VisitorCandidate | undefined {
+  if (parent.status !== "open") return undefined;
+  const string = (key: string) =>
+    typeof parent[key] === "string" ? (parent[key] as string) : "";
+  const integer = (key: string) => {
+    const value = parent[key];
+    return typeof value === "number" && Number.isSafeInteger(value)
+      ? value
+      : null;
+  };
+  const startedAt = integer("started_at");
+  const siteId = string("site_id");
+  const visitorId = string("visitor_id");
+  const sessionId = string("session_id");
+  const hostname = string("hostname");
+  const pathname = string("pathname");
+  if (
+    startedAt === null ||
+    !siteId ||
+    !visitorId ||
+    !sessionId ||
+    !hostname ||
+    !pathname
+  )
+    return undefined;
+  return {
+    siteId,
+    visitorId,
+    visitId: parent.visit_id,
+    sessionId,
+    status: "open",
+    lastActivityAt,
+    startedAt,
+    hostname,
+    pathname,
+    queryString: string("query_string"),
+    hashFragment: string("hash_fragment"),
+    country: string("country"),
+    source: "persisted",
+  };
 }
 
 export function nextDependencyAt(state: ReducerState): number | null {
@@ -69,6 +115,13 @@ export async function consumeDependencies(input: {
   statementBudget?: number;
   allowOversized?: boolean;
   onEventChange?: (id: string) => void;
+  /** Queue eligible AE/WS effects before attempting the dependency D1 batch. */
+  onPreparedEvents?: (
+    events: readonly ResolvedDependencyEvent[],
+  ) => void | Promise<void>;
+  /** Release per-instance effect dedup only after the local dep outcome is durable. */
+  onDependencyResolved?: (eventIds: readonly string[]) => void;
+  onCandidateChange?: (visitId: string) => void;
   forceKeys?: Set<string>;
 }): Promise<DependencyFlushResult> {
   const { db, storage, state, sitePk, now } = input;
@@ -102,6 +155,11 @@ export async function consumeDependencies(input: {
   if (epoch < 1) throw new Error("LogDO dependencies lack a stream epoch");
 
   const ids = [...new Set(due.map(([, dep]) => dep.visitId))];
+  const hasEventProbe = due.some(([, dep]) => dep.kind === "event");
+  const probeStatements = 1 + (hasEventProbe ? 1 : 0);
+  // Count parent/event probes against the maintenance statement budget and
+  // leave room for the dependency guard/outcome batch before issuing them.
+  if (probeStatements + 1 > budget) return result;
   const parentRows = await db.all<ParentRow>({
     sql: `SELECT * FROM visits WHERE site_pk = ? AND visit_id IN (${ids.map(() => "?").join(",")})`,
     bindings: [sitePk, ...ids],
@@ -120,6 +178,7 @@ export async function consumeDependencies(input: {
     });
     for (const row of rows.results) existing.add(row.event_id);
   }
+  result.statements = probeStatements;
 
   const writer = new LegacyEventWriter();
   type Pending = {
@@ -130,6 +189,8 @@ export async function consumeDependencies(input: {
   };
   let pending: Pending[] = [];
   let batchCost = 1;
+  let batchStatements = 0;
+  const batchBudget = Math.max(0, budget - probeStatements);
   const assertOwnership = () => {
     if (state.epoch !== epoch || state.cursor !== cursor)
       throw new Error("LogDO dependency lost stream ownership");
@@ -146,20 +207,41 @@ export async function consumeDependencies(input: {
       guard(sitePk, epoch, cursor),
       ...active.flatMap((p) => p.business),
     ];
+    const preparedEvents = active.flatMap((p) => (p.event ? [p.event] : []));
+    if (preparedEvents.length) await input.onPreparedEvents?.(preparedEvents);
     await db.batch(statements);
     result.statements += statements.length;
+    batchStatements += statements.length;
     assertOwnership();
     const confirmed = active.filter(
       ({ outcome }) => state.dependencies.get(outcome.key)?.seq === outcome.seq,
     );
     // A parent may have arrived during the D1 await. Never discard its event.
-    const outcomes = confirmed.map(({ outcome, visitId }) =>
-      outcome.action === "orphan" &&
-      (state.visits.has(visitId) || state.coldDirectory.has(visitId))
-        ? { ...outcome, action: "retry" as const }
-        : outcome,
-    );
+    const outcomes = confirmed.map(({ outcome, visitId }) => {
+      if (
+        outcome.action === "orphan" &&
+        (state.visits.has(visitId) || state.coldDirectory.has(visitId))
+      )
+        return { ...outcome, action: "retry" as const, candidate: undefined };
+      // If the parent arrived locally while the batch was in flight, its local
+      // candidate now wins and must not be replaced by a stale D1 projection.
+      if (state.visits.has(visitId) || state.coldDirectory.has(visitId))
+        return { ...outcome, candidate: undefined };
+      return outcome;
+    });
     persistDependencyOutcomes(storage, state, outcomes, now);
+    for (const outcome of outcomes)
+      if (outcome.candidate)
+        input.onCandidateChange?.(outcome.candidate.visitId);
+    input.onDependencyResolved?.(
+      outcomes
+        .filter(
+          (outcome) =>
+            outcome.action === "resolved" &&
+            outcome.key.startsWith("event\u0000"),
+        )
+        .map((outcome) => outcome.key.slice("event\u0000".length)),
+    );
     for (const outcome of outcomes) input.forceKeys?.add(outcome.key);
     for (const outcome of outcomes)
       if (outcome.key.startsWith("event\u0000"))
@@ -183,11 +265,22 @@ export async function consumeDependencies(input: {
     const dirty = state.dirtyWatermark.get(dep.visitId);
     let outcome: DependencyOutcome["action"] = "retry";
     let record: LegacyEventRecord | undefined;
+    let candidate: VisitorCandidate | undefined;
     let business: readonly DatabaseStatement[] = [];
     if (dep.kind === "event") {
       const id = key.slice("event\u0000".length);
       record = readLegacyEventRecord(storage, dep.seq, id);
       if (parent) {
+        if (!local && parent.status === "open") {
+          const lastActivityAt = integerParentValue(parent, "last_activity_at");
+          if (lastActivityAt !== null)
+            candidate = persistedCandidate(
+              parent,
+              existing.has(id)
+                ? lastActivityAt
+                : Math.max(lastActivityAt, record.occurredAt),
+            );
+        }
         if (!existing.has(id)) {
           const expanded = expandCustomEventDataJson(record.eventDataJson);
           if (!expanded.ok) throw new Error(expanded.error);
@@ -253,11 +346,11 @@ export async function consumeDependencies(input: {
         business = [
           {
             sql: `UPDATE visits SET
-            perf_ttfb_ms = COALESCE(?, perf_ttfb_ms),
-            perf_fcp_ms = COALESCE(?, perf_fcp_ms),
-            perf_lcp_ms = COALESCE(?, perf_lcp_ms),
-            perf_cls = COALESCE(?, perf_cls),
-            perf_inp_ms = COALESCE(?, perf_inp_ms),
+            perf_ttfb_ms = ?,
+            perf_fcp_ms = ?,
+            perf_lcp_ms = ?,
+            perf_cls = ?,
+            perf_inp_ms = ?,
             updated_at = MAX(updated_at, ?)
             WHERE site_pk = ? AND visit_id = ?`,
             bindings: [
@@ -281,20 +374,24 @@ export async function consumeDependencies(input: {
     // when it is the sole batch in an otherwise unused maintenance budget.
     if (
       pending.length &&
-      batchCost + business.length > Math.min(100, budget - result.statements)
+      batchCost + business.length > Math.min(100, batchBudget - batchStatements)
     )
       await seal();
     if (state.dependencies.get(key)?.seq !== dep.seq) continue;
     const cost = batchCost + business.length;
+    const oversizedEvent = key.startsWith("event\u0000") && cost > 100;
+    const mayUseStandaloneOversizedEvent =
+      oversizedEvent &&
+      input.allowOversized === true &&
+      batchStatements === 0 &&
+      pending.length === 0;
     if (
-      result.statements + cost > budget &&
-      (result.statements > 0 ||
-        pending.length > 0 ||
-        input.allowOversized === false)
+      probeStatements + batchStatements + cost > budget &&
+      !mayUseStandaloneOversizedEvent
     )
       break;
     pending.push({
-      outcome: { key, seq: dep.seq, action: outcome },
+      outcome: { key, seq: dep.seq, action: outcome, candidate },
       visitId: dep.visitId,
       business,
       event:
@@ -306,11 +403,21 @@ export async function consumeDependencies(input: {
           : undefined,
     });
     batchCost = cost;
-    if (batchCost >= 100 || result.statements + batchCost >= budget) {
+    if (
+      batchCost >= 100 ||
+      probeStatements + batchStatements + batchCost >= budget
+    ) {
       await seal();
       if (result.statements >= budget) break;
     }
   }
   if (pending.length) await seal();
   return result;
+}
+
+function integerParentValue(parent: ParentRow, key: string): number | null {
+  const value = parent[key];
+  return typeof value === "number" && Number.isSafeInteger(value)
+    ? value
+    : null;
 }

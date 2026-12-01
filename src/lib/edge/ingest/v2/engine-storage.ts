@@ -18,7 +18,14 @@ import {
   type ReferenceOptions,
 } from "./references";
 import { applyRetentionLine, planRetention } from "./retention";
-import { appendWalLine, readWalMeta, type WalStorage } from "./wal";
+import {
+  appendWalLine,
+  batchWalWrites,
+  closeWalJournal,
+  openWalJournal,
+  readWalMeta,
+  type WalStorage,
+} from "./wal";
 
 export type CoreInput = {
   [K in CoreLine["k"]]: Omit<Extract<CoreLine, { k: K }>, "s" | "fz">;
@@ -40,7 +47,9 @@ export class LogDoStorageEngine {
     private readonly storage: WalStorage,
     private readonly onFatal: (cause: unknown) => void,
   ) {
+    closeWalJournal(storage);
     this.recovered = recoverCoreState(storage);
+    openWalJournal(storage, this.recovered.walMeta);
     this.checkpointSegments = this.recovered.checkpointColdSegmentIds;
     currentInvocationLogger()?.setPerformance({
       logdoRecoveryWalLines: this.recovered.walLinesRead,
@@ -78,6 +87,18 @@ export class LogDoStorageEngine {
 
   get indexes() {
     return this.recovered.indexes;
+  }
+
+  get sealedSeq() {
+    return readWalMeta(this.storage)!.checkpointSeq;
+  }
+
+  get walStorage() {
+    return this.storage;
+  }
+
+  batchLocalMaintenance<T>(operation: () => T): T {
+    return this.mutate(() => batchWalWrites(this.storage, operation));
   }
 
   observeState() {
@@ -184,6 +205,7 @@ export class LogDoStorageEngine {
         this.state.sessions.size === 0 &&
         this.state.events.size === 0 &&
         this.state.dependencies.size === 0 &&
+        this.state.detachedVisitorCandidates.size === 0 &&
         this.state.dirtyWatermark.size === 0;
       if (!shouldCheckpoint(meta, empty)) return null;
       return this.persistCheckpoint();
@@ -204,16 +226,6 @@ export class LogDoStorageEngine {
 
   checkpoint() {
     return this.mutate(() => this.persistCheckpoint());
-  }
-
-  /** Seal a short tail when a coalesced GC sweep is about to begin. */
-  checkpointForCollection() {
-    return this.mutate(() => {
-      const meta = readWalMeta(this.storage);
-      if (!meta || meta.seq !== this.state.seq)
-        throw new Error("LogDO GC has stale checkpoint metadata");
-      return meta.checkpointSeq === meta.seq ? null : this.persistCheckpoint();
-    });
   }
 
   /** Run GC only with the caller's complete realtime/in-flight reference set. */

@@ -5,6 +5,7 @@ import {
   appendWalLineInTransaction,
   readWalMeta,
   type WalStorage,
+  walTransaction,
 } from "./wal";
 
 const SEGMENT_TARGET_BYTES = 128 * 1024;
@@ -154,7 +155,7 @@ export function writeColdDemotion(
     return { id, dseq: visit.lastSeq, visit: structuredClone(visit) };
   });
   items.sort((a, b) => deadline(a.visit) - deadline(b.visit));
-  return storage.transactionSync(() => {
+  return walTransaction(storage, () => {
     const meta = readWalMeta(storage);
     if (!meta || meta.seq !== state.seq)
       throw new Error("LogDO cold demotion has stale WAL head");

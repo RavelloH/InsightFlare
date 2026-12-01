@@ -1,3 +1,9 @@
+import { MAX_CLIENT_EVENT_LAG_MS } from "@/lib/edge/ingest/normalize";
+
+/** Keep enough history for a pageview arriving at the allowed lateness limit. */
+export const VISITOR_CANDIDATE_RETENTION_MS =
+  1440 * 60_000 + MAX_CLIENT_EVENT_LAG_MS;
+
 export interface VisitorCandidate {
   siteId: string;
   visitorId: string;

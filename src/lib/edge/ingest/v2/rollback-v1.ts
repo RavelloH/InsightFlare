@@ -10,6 +10,7 @@ import { updateTime } from "./d1-planner";
 import { dependencyKey } from "./deps";
 import type { LogDoStorageEngine } from "./engine-storage";
 import { readMigrationMarker, type V1RollbackMarker } from "./migrate-v1";
+import { readD1RetryState } from "./scheduler";
 import { registerStreamEpoch } from "./stream-receipt";
 import {
   readLegacyEventRecord,
@@ -38,8 +39,10 @@ export async function rollbackToV1(input: {
   siteId: string;
   sitePk: number;
   now: number;
+  confirmEpoch?: () => Promise<void>;
 }): Promise<V1RollbackMarker> {
-  const { storage, engine, db, siteId, sitePk, now } = input;
+  const { engine, db, siteId, sitePk, now } = input;
+  const storage = engine.walStorage;
   const marker = readMigrationMarker(storage);
   if (!marker || marker.siteId !== siteId)
     throw new Error("LogDO rollback marker mismatch");
@@ -56,6 +59,7 @@ export async function rollbackToV1(input: {
     );
   const priorHead = state.seq;
   const epoch = engine.advanceEpoch(now);
+  await input.confirmEpoch?.();
   const receipt = await registerStreamEpoch(db, sitePk, epoch);
   if (
     receipt.epoch !== epoch ||
@@ -102,6 +106,11 @@ export async function rollbackToV1(input: {
       readMigrationMarker(storage)?.phase !== "v2"
     )
       throw new Error("LogDO rollback stale export");
+    const streamRetry = readD1RetryState(storage);
+    const retryDueAt = Math.max(now, streamRetry?.retryAt ?? now);
+    const retryError = streamRetry
+      ? (streamRetry.lastError ?? "LogDO D1 retry pending")
+      : null;
     // The old V1 buffer is a stale snapshot, not a merge target.
     // Replacement and marker switch must commit together.
     for (const table of [
@@ -137,10 +146,10 @@ export async function rollbackToV1(input: {
         ...row,
         hiddenAt: visit.hiddenAt,
         dirty,
-        flushAttempts: 0,
-        flushDueAt: dirty ? now : null,
+        flushAttempts: dirty ? (streamRetry?.failures ?? 0) : 0,
+        flushDueAt: dirty ? retryDueAt : null,
         bufferRevision: 1,
-        lastFlushError: null,
+        lastFlushError: dirty ? retryError : null,
       });
     }
     for (const event of state.events.values()) {
@@ -154,11 +163,13 @@ export async function rollbackToV1(input: {
         !persisted.has(event.eventId)
           ? 1
           : 0;
-      const due = dirty ? (dep?.nextDueAt ?? now) : null;
+      const due = dirty ? Math.max(dep?.nextDueAt ?? now, retryDueAt) : null;
       const error =
         dirty && dep && !record.suppressDependencyEffects
           ? "waiting_for_visit"
-          : null;
+          : dirty
+            ? retryError
+            : null;
       run(
         storage,
         `INSERT INTO buffered_custom_events(event_id,site_id,visit_id,occurred_at,received_at,sequence,event_name,event_data_json,user_id,
@@ -174,7 +185,7 @@ export async function rollbackToV1(input: {
         record.eventDataJson,
         record.userId,
         dirty,
-        dirty ? (dep?.attempts ?? 0) : 0,
+        dirty ? Math.max(dep?.attempts ?? 0, streamRetry?.failures ?? 0) : 0,
         error,
         due,
         due,

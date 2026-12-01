@@ -12,7 +12,12 @@ import type { CoreInput, LogDoStorageEngine } from "./engine-storage";
 import type { CoreLine } from "./lines";
 import type { ReducerEffect } from "./reducer";
 import { planRetention } from "./retention";
-import { type AlarmStorage, d1RetryAt, nextLogAlarmAt } from "./scheduler";
+import {
+  type AlarmStorage,
+  d1RetryAt,
+  nextLogAlarmAt,
+  readD1RetryState,
+} from "./scheduler";
 import type { WalStorage } from "./wal";
 
 const LIFECYCLE_BUDGET = 128;
@@ -22,13 +27,14 @@ const CONTINUE_MS = 1_000;
 // each receipt itself appends. Only retire larger suffixes at maintenance.
 const CONTROL_RETIRE_MIN_LINES = 32;
 const LIFECYCLE_COALESCE_MS = 60_000;
+const MAX_DEPENDENCY_EFFECT_KEYS = 4_096;
 
 // Round only future local deadlines up. An already due task stays due,
 // including a bounded batch with more work left. Never execute early.
 function coalesceLocalDeadline(at: number | null, now: number): number | null {
   return at === null || at <= now
     ? at
-    : Math.ceil(at / LIFECYCLE_COALESCE_MS) * LIFECYCLE_COALESCE_MS;
+    : (Math.floor(at / LIFECYCLE_COALESCE_MS) + 1) * LIFECYCLE_COALESCE_MS;
 }
 
 interface GcProgress {
@@ -77,6 +83,7 @@ export class LogDoMaintenance {
   private failures = 0;
   private dependencyAt: number | null = null;
   private retentionAt: number | null = null;
+  private localResumeAt = 0;
   private softAt: number | null = null;
   private gcAt: number | null = null;
   private walAfter = 0;
@@ -87,6 +94,7 @@ export class LogDoMaintenance {
   private gcRescan = false;
   private gcInProgress = false;
   private running = false;
+  private readonly dependencyEffectKeys = new Set<string>();
   private alarmQueue: Promise<unknown> = Promise.resolve();
   private effectQueue: Promise<void> = Promise.resolve();
   private alarmKnown = false;
@@ -94,21 +102,8 @@ export class LogDoMaintenance {
 
   constructor(private readonly host: MaintenanceHost) {
     const now = host.now();
-    const persisted = host.storage.sql
-      .exec("SELECT v FROM meta WHERE k = 2")
-      .toArray()[0];
-    if (persisted) {
-      const retry = JSON.parse(String(persisted.v)) as {
-        failures: number;
-        retryAt: number;
-      };
-      if (
-        !Number.isSafeInteger(retry.failures) ||
-        retry.failures < 1 ||
-        !Number.isSafeInteger(retry.retryAt) ||
-        retry.retryAt < 0
-      )
-        throw new Error("Invalid LogDO persisted D1 retry");
+    const retry = readD1RetryState(host.storage);
+    if (retry) {
       this.failures = retry.failures;
       this.retryAt = retry.retryAt;
     }
@@ -148,14 +143,19 @@ export class LogDoMaintenance {
     }
   }
 
-  private recordFailure(now: number) {
+  private recordFailure(now: number, error: unknown) {
     this.failures++;
     this.retryAt = d1RetryAt(now, this.failures, this.host.jitterMs());
     try {
       this.host.storage.sql
         .exec(
           "INSERT INTO meta(k,v) VALUES (2,?) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
-          JSON.stringify({ failures: this.failures, retryAt: this.retryAt }),
+          JSON.stringify({
+            failures: this.failures,
+            retryAt: this.retryAt,
+            lastError:
+              error instanceof Error ? error.message.slice(0, 512) : undefined,
+          }),
         )
         .toArray();
     } catch (error) {
@@ -228,8 +228,16 @@ export class LogDoMaintenance {
     );
   }
 
-  private requestGC(now: number) {
+  private requestGC(now: number, force = false) {
     if (!this.host.gcReferences) return;
+    // A prefix must already be checkpointed and confirmed before it can
+    // release storage. Sealing short active tails just for a scan adds
+    // recurring writes even when every old block is still referenced.
+    if (
+      !force &&
+      Math.min(this.host.engine.sealedSeq, this.host.engine.state.cursor) === 0
+    )
+      return;
     // Coalesce soft GC; do not restart a paginated sweep for every ack.
     if (this.gcInProgress) {
       this.gcRescan = true;
@@ -264,13 +272,17 @@ export class LogDoMaintenance {
       at === null
         ? null
         : Math.max(at, this.retryAt ?? 0, this.running ? now + CONTINUE_MS : 0);
+    const localAt = (at: number | null) => {
+      const due = coalesceLocalDeadline(at, now);
+      return due === null ? null : Math.max(due, this.localResumeAt);
+    };
     const maintenanceAt = Math.min(
-      coalesceLocalDeadline(this.retentionAt, now) ?? Infinity,
+      localAt(this.retentionAt) ?? Infinity,
       this.gcAt ?? Infinity,
-      coalesceLocalDeadline(index.nextIdleDeadline(), now) ?? Infinity,
+      localAt(index.nextIdleDeadline()) ?? Infinity,
     );
     return nextLogAlarmAt({
-      lifecycleAt: coalesceLocalDeadline(index.nextDeadline(), now),
+      lifecycleAt: localAt(index.nextDeadline()),
       d1At: deferD1(this.d1At),
       dependencyAt: deferD1(this.dependencyAt),
       checkpointAt: this.softAt,
@@ -315,6 +327,15 @@ export class LogDoMaintenance {
     }
   }
 
+  private readonly confirmEpoch = async (): Promise<void> => {
+    try {
+      await this.host.durable();
+    } catch (error) {
+      this.host.report("fatal", error);
+      throw error;
+    }
+  };
+
   private prepare(
     line: CoreLine,
     effects: readonly ReducerEffect[],
@@ -339,6 +360,46 @@ export class LogDoMaintenance {
     } catch (error) {
       this.host.report("effect", error);
     }
+  }
+
+  /**
+   * Dependency effects are best effort and must not wait for D1. Keep only a
+   * bounded set of unresolved event IDs so an in-instance retry after an
+   * uncertain D1 response cannot broadcast the same event twice.
+   */
+  private queueDependencyEffects(
+    events: readonly ResolvedDependencyEvent[],
+  ): Promise<void> {
+    const fresh: ResolvedDependencyEvent[] = [];
+    for (const event of events) {
+      const id = event.record.eventId;
+      if (this.dependencyEffectKeys.has(id)) continue;
+      if (this.dependencyEffectKeys.size >= MAX_DEPENDENCY_EFFECT_KEYS) {
+        const oldest = this.dependencyEffectKeys.values().next().value;
+        if (oldest !== undefined) this.dependencyEffectKeys.delete(oldest);
+      }
+      this.dependencyEffectKeys.add(id);
+      fresh.push(event);
+    }
+    if (!fresh.length) return Promise.resolve();
+    let prepared: PreparedEffects;
+    try {
+      prepared =
+        this.host.prepareDependencyEffects?.(fresh) ??
+        (async () => {
+          await this.host.dependencyEffects?.(fresh);
+        });
+    } catch (error) {
+      this.host.report("effect", error);
+      return Promise.resolve();
+    }
+    // Match the V1 deferred-event order: expose AE/WS before the D1 event
+    // batch. New ingress remains independent of this maintenance promise.
+    return this.deliverConfirmed([prepared]);
+  }
+
+  private releaseDependencyEffectKeys(eventIds: readonly string[]) {
+    for (const id of eventIds) this.dependencyEffectKeys.delete(id);
   }
 
   private deliverConfirmed(
@@ -373,7 +434,7 @@ export class LogDoMaintenance {
   }
 
   /** Hidden finalization, session expiry, then timeout; never awaits D1. */
-  private async lifecycle(now: number) {
+  private prepareLifecycle(now: number): PreparedEffects[] {
     const { engine } = this.host;
     const due = engine.indexes.dueVisits(now, LIFECYCLE_BUDGET);
     const hidden = due.filter((id) => {
@@ -401,9 +462,14 @@ export class LogDoMaintenance {
       this.noteAppend(result.line, result.result.changed);
       appended.push(this.prepare(result.line, result.result.effects));
     }
-    if (appended.length) {
-      await this.deliverConfirmed(appended);
-    }
+    return appended;
+  }
+
+  private async lifecycle(now: number) {
+    const appended = this.host.engine.batchLocalMaintenance(() =>
+      this.prepareLifecycle(now),
+    );
+    if (appended.length) await this.deliverConfirmed(appended);
   }
 
   /** E2E only: host excludes ingress and waits for existing maintenance.
@@ -427,6 +493,7 @@ export class LogDoMaintenance {
             storage,
             engine,
             now,
+            confirmEpoch: this.confirmEpoch,
             dependencies: false,
           });
           if (engine.state.cursor <= before && hasPendingD1Work(engine.state))
@@ -439,24 +506,20 @@ export class LogDoMaintenance {
           )
         ) {
           const before = forceKeys.size;
-          const result = await this.consumer.flush({
+          await this.consumer.flush({
             db,
             sitePk,
             storage,
             engine,
             now,
+            confirmEpoch: this.confirmEpoch,
             main: false,
             forceKeys,
+            onDependencyReady: (events) => this.queueDependencyEffects(events),
+            onDependencyResolved: (ids) =>
+              this.releaseDependencyEffectKeys(ids),
+            onCandidateChange: (id) => engine.indexes.syncDetachedCandidate(id),
           });
-          const events = result.dependencies?.events ?? [];
-          if (events.length) {
-            const prepared =
-              this.host.prepareDependencyEffects?.(events) ??
-              (async () => {
-                await this.host.dependencyEffects?.(events);
-              });
-            await this.deliverConfirmed([prepared]);
-          }
           if (forceKeys.size <= before)
             throw new Error("LogDO force dependency flush made no progress");
         }
@@ -468,9 +531,9 @@ export class LogDoMaintenance {
       if (engine.checkpointIfDue()) this.requestGC(now());
       // Forced receipts may release old pins even below the checkpoint
       // threshold. Use the same coalesced collection path as normal D1.
-      this.requestGC(now());
+      this.requestGC(now(), true);
     } catch (error) {
-      this.recordFailure(now());
+      this.recordFailure(now(), error);
       if (hasPendingD1Work(engine.state)) this.d1At = now();
       this.refreshDependency();
       this.host.report("d1", error);
@@ -493,16 +556,21 @@ export class LogDoMaintenance {
     this.alarmKnown = false;
     try {
       const { engine, now } = this.host;
-      await this.lifecycle(now());
       // Do local maintenance before potentially slow network calls.
       const localAt = now();
-      const idle = engine.indexes.dueIdleVisits(localAt, LIFECYCLE_BUDGET);
-      if (idle.length)
-        engine.demote(idle, localAt, engine.indexes.idleThresholdMs());
-      if (engine.prune(localAt, LIFECYCLE_BUDGET)) this.requestGC(localAt);
-      if (engine.checkpointIfDue()) this.requestGC(localAt);
+      const effects = engine.batchLocalMaintenance(() => {
+        const prepared = this.prepareLifecycle(localAt);
+        const idle = engine.indexes.dueIdleVisits(localAt, LIFECYCLE_BUDGET);
+        if (idle.length)
+          engine.demote(idle, localAt, engine.indexes.idleThresholdMs());
+        if (engine.prune(localAt, LIFECYCLE_BUDGET)) this.requestGC(localAt);
+        return prepared;
+      });
       this.refreshRetention();
       this.softAt = null;
+      this.localResumeAt = localAt + CONTINUE_MS;
+      if (effects.length) await this.deliverConfirmed(effects);
+      if (engine.checkpointIfDue()) this.requestGC(localAt);
       // Snapshot deadlines after local work: lifecycle can make new Visits dirty.
       const at = now();
       this.refreshDependency();
@@ -517,7 +585,6 @@ export class LogDoMaintenance {
         (mainDue || dependencyDue) &&
         (this.retryAt === null || this.retryAt <= at)
       ) {
-        let delayedEffects: readonly ResolvedDependencyEvent[] = [];
         try {
           const { db, sitePk } = await this.host.resolveDatabase();
           const outcome = await this.consumer.flush({
@@ -526,9 +593,14 @@ export class LogDoMaintenance {
             storage: this.host.storage,
             engine,
             now,
+            confirmEpoch: this.confirmEpoch,
             main: mainDue,
             dependencies: true,
             retireControlTail: retire,
+            onDependencyReady: (events) => this.queueDependencyEffects(events),
+            onDependencyResolved: (ids) =>
+              this.releaseDependencyEffectKeys(ids),
+            onCandidateChange: (id) => engine.indexes.syncDetachedCandidate(id),
           });
           this.clearFailure();
           if (mainDue)
@@ -536,25 +608,10 @@ export class LogDoMaintenance {
               outcome.pending || this.needsControlRetirement()
                 ? now() + CONTINUE_MS
                 : null;
-          delayedEffects = outcome.dependencies?.events ?? [];
           this.requestGC(now());
         } catch (error) {
-          this.recordFailure(now());
+          this.recordFailure(now(), error);
           this.host.report("d1", error);
-        }
-        if (delayedEffects.length) {
-          let prepared: PreparedEffects;
-          try {
-            prepared =
-              this.host.prepareDependencyEffects?.(delayedEffects) ??
-              (async () => {
-                await this.host.dependencyEffects?.(delayedEffects);
-              });
-          } catch (error) {
-            this.host.report("effect", error);
-            prepared = async () => {};
-          }
-          await this.deliverConfirmed([prepared]);
         }
       }
       const maintenanceAt = now();
@@ -571,9 +628,6 @@ export class LogDoMaintenance {
         this.host.gcReferences
       ) {
         if (!this.gcInProgress) {
-          // Reclaim small, already-confirmed tails too; this is not on the
-          // ingest hot path and at most once per coalesced sweep.
-          engine.checkpointForCollection();
           this.gcTargetSeq = engine.state.seq;
           this.gcInProgress = true;
         }
@@ -600,6 +654,7 @@ export class LogDoMaintenance {
         } else this.gcAt = now() + CONTINUE_MS;
       }
     } finally {
+      this.localResumeAt = this.host.now() + CONTINUE_MS;
       this.running = false;
       await this.confirm();
     }

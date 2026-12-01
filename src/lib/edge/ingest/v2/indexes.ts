@@ -10,6 +10,7 @@ import { applyCoreLine, type ReducerResult } from "./reducer";
 import type { ReducerState, VisitState } from "./state";
 import {
   findVisitorCandidate,
+  VISITOR_CANDIDATE_RETENTION_MS,
   type VisitorCandidate,
   type VisitorMatch,
   type VisitorQuery,
@@ -24,7 +25,6 @@ interface Deadline {
 const COLD_IDLE_MS = 30 * 60_000;
 const HOT_OVERFLOW_IDLE_MS = 5 * 60_000;
 const HOT_MAX_VISITS = 20_000;
-const MAX_SESSION_WINDOW_MS = 1440 * 60_000;
 
 class DeadlineHeap {
   private readonly items: Deadline[] = [];
@@ -141,7 +141,7 @@ export class MemoryIndexes {
     const version = ++this.generation;
     this.detachedVersions.set(candidate.visitId, version);
     this.detachedHeap.push({
-      at: candidate.lastActivityAt + MAX_SESSION_WINDOW_MS,
+      at: candidate.lastActivityAt + VISITOR_CANDIDATE_RETENTION_MS,
       id: candidate.visitId,
       version,
     });
@@ -156,6 +156,21 @@ export class MemoryIndexes {
     if (!this.state.detachedVisitorCandidates.has(id)) return;
     this.clearDetachedCandidate(id);
     this.removeCandidate(id);
+  }
+
+  /** Apply a WAL-confirmed D1 projection to the detached visitor lookup. */
+  syncDetachedCandidate(visitId: string): void {
+    const candidate = this.state.detachedVisitorCandidates.get(visitId);
+    if (!candidate) return;
+    this.setCandidate(candidate);
+    const version = ++this.generation;
+    this.detachedVersions.set(visitId, version);
+    // Match migration's candidate horizon, including the accepted client lag.
+    this.detachedHeap.push({
+      at: candidate.lastActivityAt + VISITOR_CANDIDATE_RETENTION_MS,
+      id: visitId,
+      version,
+    });
   }
 
   private pruneDetachedCandidates(now: number): void {
@@ -173,7 +188,7 @@ export class MemoryIndexes {
     }
     for (const [id, candidate] of this.state.detachedVisitorCandidates) {
       this.detachedHeap.push({
-        at: candidate.lastActivityAt + MAX_SESSION_WINDOW_MS,
+        at: candidate.lastActivityAt + VISITOR_CANDIDATE_RETENTION_MS,
         id,
         version: this.detachedVersions.get(id)!,
       });

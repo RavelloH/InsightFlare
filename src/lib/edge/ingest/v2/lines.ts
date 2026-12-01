@@ -5,6 +5,8 @@ import type {
   NormalizedVisibility,
 } from "@/lib/edge/types";
 
+import type { VisitorCandidate } from "./visitor-index";
+
 export interface FrozenVisit {
   visitId: string;
   status: "complete" | "timeout";
@@ -76,6 +78,8 @@ export type ControlLine =
         key: string;
         seq: number;
         action: "resolved" | "retry" | "orphan";
+        /** Confirmed D1-only parent projection, applied during WAL recovery. */
+        candidate?: VisitorCandidate;
       }>;
     }
   | {

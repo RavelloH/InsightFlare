@@ -64,11 +64,20 @@ describe("LogDO durable storage engine", () => {
       engine.append({ k: "vis", t: now + idle, r: vis("a") });
       expect(engine.state.coldDirectory.has("a")).toBe(false);
       expect(engine.state.visits.get("a")?.status).toBe("hidden_pending");
+      // The one-row append does not rewrite the checkpoint metadata.
+      const stored = storage.db.prepare("SELECT v FROM meta WHERE k=0").get();
+      expect(JSON.parse(String(stored?.v))).toMatchObject({
+        seq: 0,
+        epoch: 0,
+        journaled: true,
+      });
       const recovered = new LogDoStorageEngine(storage.restart(), fatal);
       expect(serializeReducerState(recovered.state)).toEqual(
         serializeReducerState(engine.state),
       );
       expect(fatal).not.toHaveBeenCalled();
+      expect(recovered.recoveryMetrics.walLinesRead).toBe(4);
+      expect(recovered.advanceEpoch(now + idle)).toBe(2);
     } finally {
       storage.close();
     }
@@ -78,14 +87,14 @@ describe("LogDO durable storage engine", () => {
     const { storage, fatal, engine } = setup();
     try {
       storage.db.exec(
-        "CREATE TRIGGER fail_meta BEFORE UPDATE ON meta BEGIN SELECT RAISE(ABORT, 'injected'); END",
+        "CREATE TRIGGER fail_wal BEFORE INSERT ON wal BEGIN SELECT RAISE(ABORT, 'injected'); END",
       );
       expect(() =>
         engine.append({ k: "pv", t: now, r: pv("a"), w: 30 * 60_000 }),
       ).toThrow("injected");
       expect(fatal).toHaveBeenCalledTimes(1);
       expect(() => engine.advanceEpoch(now)).toThrow("requires recovery");
-      storage.db.exec("DROP TRIGGER fail_meta");
+      storage.db.exec("DROP TRIGGER fail_wal");
       const recovered = new LogDoStorageEngine(storage.restart(), fatal);
       expect(recovered.state.seq).toBe(0);
       expect(recovered.state.visits.size).toBe(0);
@@ -93,6 +102,29 @@ describe("LogDO durable storage engine", () => {
         recovered.append({ k: "pv", t: now, r: pv("a"), w: 30 * 60_000 }).line
           .s,
       ).toBe(1);
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("rolls back all coalesced maintenance lines when one block write fails", () => {
+    const { storage, fatal, engine } = setup();
+    try {
+      engine.append({ k: "pv", t: now, r: pv("a"), w: 30 * 60_000 });
+      storage.db.exec(
+        "CREATE TRIGGER fail_maintenance BEFORE UPDATE ON wal BEGIN SELECT RAISE(ABORT, 'maintenance fault'); END",
+      );
+      expect(() =>
+        engine.batchLocalMaintenance(() => {
+          engine.append({ k: "vis", t: now + idle, r: vis("a") });
+          engine.append({ k: "pv", t: now + idle, r: pv("b"), w: 30 * 60_000 });
+        }),
+      ).toThrow("maintenance fault");
+      expect(fatal).toHaveBeenCalledOnce();
+      const recovered = new LogDoStorageEngine(storage.restart(), fatal);
+      expect(recovered.state.seq).toBe(1);
+      expect(recovered.state.visits.size).toBe(1);
+      expect(recovered.state.visits.get("a")?.status).toBe("open");
     } finally {
       storage.close();
     }

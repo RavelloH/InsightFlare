@@ -3,9 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   HIDDEN_LEAVE_GRACE_MS,
   VISIT_TIMEOUT_MS,
+  WS_PRESENCE_LEAVE_EVENT,
 } from "@/lib/edge/ingest/constants";
 import { MemoryIndexes } from "@/lib/edge/ingest/v2/indexes";
 import type { CoreLine } from "@/lib/edge/ingest/v2/lines";
+import { RealtimeIndex } from "@/lib/edge/ingest/v2/realtime-index";
+import { LogDoRealtimeView } from "@/lib/edge/ingest/v2/realtime-view";
 import { applyCoreLine } from "@/lib/edge/ingest/v2/reducer";
 import {
   createReducerState,
@@ -258,7 +261,7 @@ describe("LogDO deterministic reducer", () => {
     });
   });
 
-  it("ignores client duration and merges performance into its target Visit", () => {
+  it("ignores client duration and replaces the complete performance group", () => {
     const state = createReducerState();
     applyCoreLine(state, pvLine(1, pageview("one")));
     applyCoreLine(
@@ -278,11 +281,41 @@ describe("LogDO deterministic reducer", () => {
         leaveAt: T + 500,
         durationMs: 999_999,
         exitReason: "pagehide",
-        performance: { lcp: 123 },
+        performance: { ttfb: 1, fcp: 2, lcp: 3, cls: 4, inp: 5 },
       },
     });
     expect(result.frozen[0]?.durationMs).toBe(500);
-    expect(state.visits.get("perf-target")?.perfLcpMs).toBe(123);
+    expect(state.visits.get("perf-target")).toMatchObject({
+      perfTtfbMs: 1,
+      perfFcpMs: 2,
+      perfLcpMs: 3,
+      perfCls: 4,
+      perfInpMs: 5,
+    });
+    const partial = applyCoreLine(state, {
+      s: 4,
+      t: T + 600,
+      k: "leave",
+      r: {
+        kind: "leave",
+        siteId: "site-1",
+        visitId: "missing",
+        performanceVisitId: "perf-target",
+        receivedAt: T + 600,
+        leaveAt: T + 600,
+        durationMs: null,
+        exitReason: "pagehide",
+        performance: { lcp: 123 },
+      },
+    });
+    expect(partial.changed).toBe(true);
+    expect(state.visits.get("perf-target")).toMatchObject({
+      perfTtfbMs: null,
+      perfFcpMs: null,
+      perfLcpMs: 123,
+      perfCls: null,
+      perfInpMs: null,
+    });
     expect(result.effects.map((effect) => effect.kind)).toContain(
       "duration_finalized",
     );
@@ -405,7 +438,7 @@ describe("LogDO deterministic reducer", () => {
     ).toEqual([T, T]);
   });
 
-  it("applies pending performance when its Visit arrives", () => {
+  it("retains only the latest pending performance group when its Visit arrives", () => {
     const state = createReducerState();
     applyCoreLine(state, {
       s: 1,
@@ -441,10 +474,88 @@ describe("LogDO deterministic reducer", () => {
     });
     expect(state.dependencies.get("performance\u0000late")?.seq).toBe(2);
     applyCoreLine(state, pvLine(3, pageview("late")));
-    expect(state.visits.get("late")?.perfLcpMs).toBe(123);
-    expect(state.visits.get("late")?.perfFcpMs).toBe(456);
+    expect(state.visits.get("late")).toMatchObject({
+      perfLcpMs: null,
+      perfFcpMs: 456,
+    });
     expect(state.pendingPerformanceByVisit.has("late")).toBe(false);
     expect(state.dependencies.get("performance\u0000late")?.nextDueAt).toBe(T);
+  });
+
+  it("orders equal-time realtime candidates like V1 special-event and source priority", () => {
+    const state = createReducerState();
+    const lines: CoreLine[] = [];
+    const append = (line: CoreLine) => {
+      lines.push(line);
+      applyCoreLine(state, line);
+    };
+    const first = pageview("page-z", { startedAt: T, receivedAt: T });
+    const second = pageview("page-a", {
+      startedAt: T,
+      receivedAt: T,
+      sessionId: "session-a",
+    });
+    const leaving = pageview("page-leave", {
+      startedAt: T,
+      receivedAt: T,
+      sessionId: "session-leave",
+    });
+    append(pvLine(1, first));
+    append(pvLine(2, second));
+    append(pvLine(3, leaving));
+    const record = (eventId: string, eventName: string) => ({
+      siteId: "site-1",
+      visitId: "page-z",
+      eventId,
+      eventName,
+      eventDataJson: "{}",
+      occurredAt: T,
+      receivedAt: T,
+      sequence: 0,
+      userId: "",
+      source: "browser" as const,
+      sessionId: null,
+      visitorId: null,
+    });
+    append({ s: 4, t: T, k: "ev", r: record("z-normal", "purchase") });
+    append({ s: 5, t: T, k: "ev", r: record("a-normal", "signup") });
+    append({
+      s: 6,
+      t: T,
+      k: "ev",
+      r: record("a-special", WS_PRESENCE_LEAVE_EVENT),
+    });
+    append({
+      s: 7,
+      t: T,
+      k: "leave",
+      r: {
+        kind: "leave",
+        siteId: "site-1",
+        visitId: "page-leave",
+        performanceVisitId: "page-leave",
+        receivedAt: T,
+        leaveAt: T,
+        durationMs: null,
+        exitReason: "pagehide",
+        performance: null,
+      },
+    });
+
+    const index = new RealtimeIndex(state);
+    const storage = {} as ConstructorParameters<typeof LogDoRealtimeView>[0];
+    const view = new LogDoRealtimeView(storage, state, index);
+    for (const line of lines) view.context.remember(line);
+
+    expect(view.events(T, T).map((entry) => entry.id)).toEqual([
+      "page-z",
+      "page-a",
+      "page-leave",
+      "z-normal",
+      "a-normal",
+      "a-special",
+      "leave:page-leave",
+    ]);
   });
 
   it("deduplicates events, advances only open Visits, and never extends the session", () => {
@@ -656,6 +767,42 @@ describe("LogDO visitor index", () => {
       },
     );
     expect(match?.candidate.visitId).toBe("old");
+  });
+
+  it("keeps a 1440-minute candidate for a legitimately late pageview", () => {
+    const window = 1440 * 60_000;
+    const receivedAt = T + window + 10_000;
+    const state = createReducerState();
+    const indexes = new MemoryIndexes(state, [
+      { ...base, source: "persisted" },
+    ]);
+    indexes.apply({
+      k: "fin",
+      s: 1,
+      t: receivedAt,
+      ids: [],
+      cold: [],
+      sess: [],
+    });
+    const query = {
+      siteId: base.siteId,
+      visitorId: base.visitorId,
+      visitId: "late",
+      startedAt: receivedAt - 20_000,
+      sessionWindowMs: window,
+    };
+    expect(indexes.findVisitor(query)?.candidate.sessionId).toBe(
+      base.sessionId,
+    );
+    indexes.apply({
+      k: "fin",
+      s: 2,
+      t: receivedAt + 30_000,
+      ids: [],
+      cold: [],
+      sess: [],
+    });
+    expect(state.detachedVisitorCandidates.size).toBe(0);
   });
 
   it("scores exact route, compatible partial route and preserves a 1440-minute window", () => {

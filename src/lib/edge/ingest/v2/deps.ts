@@ -5,6 +5,7 @@ import {
   appendWalLineInTransaction,
   readWalMeta,
   type WalStorage,
+  walTransaction,
 } from "./wal";
 
 const INITIAL_RETRY_MS = 60_000;
@@ -110,6 +111,20 @@ export function applyDependencyLine(
     }
     if (outcome.action === "orphan" && current.kind !== "event")
       throw new Error("Cannot discard a LogDO Visit patch as an orphan");
+    if (outcome.candidate) {
+      if (
+        current.kind !== "event" ||
+        outcome.action !== "resolved" ||
+        outcome.candidate.visitId !== current.visitId ||
+        outcome.candidate.source !== "persisted" ||
+        !Number.isSafeInteger(outcome.candidate.lastActivityAt)
+      )
+        throw new Error("Invalid LogDO dependency candidate projection");
+      state.detachedVisitorCandidates.set(
+        outcome.candidate.visitId,
+        outcome.candidate,
+      );
+    }
     state.dependencies.delete(outcome.key);
     if (current.kind === "event") {
       const eventId = outcome.key.slice("event\u0000".length);
@@ -156,7 +171,7 @@ export function persistDependencyOutcomes(
     k: "dep",
     outcomes: current.map((outcome) => ({ ...outcome })),
   };
-  storage.transactionSync(() => {
+  walTransaction(storage, () => {
     const meta = readWalMeta(storage);
     if (!meta || meta.seq !== state.seq || meta.epoch !== state.epoch)
       throw new Error("LogDO dependency outcome has stale WAL head");

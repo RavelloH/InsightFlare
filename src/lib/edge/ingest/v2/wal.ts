@@ -19,6 +19,8 @@ export interface WalStorage {
 
 export interface WalMeta {
   fmt: 1;
+  /** Metadata may lag the tail. The missing fields are derived from WAL. */
+  journaled?: true;
   seq: number;
   bank: 0 | 1;
   parts: number;
@@ -41,6 +43,12 @@ interface BlockRow {
 }
 
 const encoder = new TextEncoder();
+const liveHeads = new WeakMap<WalStorage, WalMeta>();
+interface WalWrite {
+  insert: boolean;
+  payload: string;
+}
+const pendingWrites = new WeakMap<WalStorage, Map<number, WalWrite>>();
 
 function readRows<T>(
   storage: WalStorage,
@@ -88,7 +96,7 @@ export function initializeWalSchema(storage: WalStorage): void {
     .toArray();
 }
 
-export function readWalMeta(storage: WalStorage): WalMeta | null {
+function readStoredWalMeta(storage: WalStorage): WalMeta | null {
   const row = readRows<MetaRow>(storage, "SELECT v FROM meta WHERE k = 0")[0];
   if (!row) return null;
   const meta = JSON.parse(row.v) as WalMeta;
@@ -121,6 +129,155 @@ export function readWalMeta(storage: WalStorage): WalMeta | null {
     throw new Error("Invalid LogDO WAL metadata");
   }
   return meta;
+}
+
+/** Use the immutable committed head snapshot while this instance owns the WAL. */
+export function readWalMeta(storage: WalStorage): WalMeta | null {
+  const live = liveHeads.get(storage);
+  if (live) return { ...live };
+  const meta = readStoredWalMeta(storage);
+  if (meta?.journaled) readJournalTail(storage, meta);
+  return meta;
+}
+
+function readJournalTail(storage: WalStorage, meta: WalMeta): WalReadResult {
+  const result: WalReadResult = {
+    lines: [],
+    nextSeq: meta.checkpointSeq + 1,
+    blocksRead: 0,
+    bytesRead: 0,
+  };
+  const rows = readRows<BlockRow>(
+    storage,
+    "SELECT first, p FROM wal WHERE first > ? ORDER BY first",
+    meta.checkpointSeq,
+  );
+  for (const row of rows) {
+    const bytes = encoder.encode(row.p).byteLength;
+    result.blocksRead++;
+    result.bytesRead += bytes;
+    for (const line of decodeBlock(row)) {
+      if (line.s !== result.nextSeq++)
+        throw new Error("Missing LogDO journal sequence");
+      result.lines.push(line);
+      if (line.s > meta.seq) {
+        meta.seq = line.s;
+        if (line.k === "epoch") {
+          if (line.e !== meta.epoch + 1)
+            throw new Error("Nonmonotonic LogDO journal epoch");
+          meta.epoch = line.e;
+        } else if (line.k === "demote") {
+          for (const [segmentId] of Object.values(line.b))
+            meta.nextColdSegmentId = Math.max(
+              meta.nextColdSegmentId,
+              segmentId + 1,
+            );
+        }
+      }
+    }
+    meta.headFirst = row.first;
+    meta.headBytes = bytes;
+  }
+  if (result.nextSeq !== meta.seq + 1)
+    throw new Error("Missing LogDO journal head");
+  meta.tailBytes = result.bytesRead;
+  return result;
+}
+
+/** Recover the checkpoint metadata and tail with one pass over the WAL. */
+export function readWalForRecovery(storage: WalStorage): {
+  meta: WalMeta;
+  tail: WalReadResult;
+} {
+  const meta = readStoredWalMeta(storage);
+  if (!meta) throw new Error("LogDO WAL not initialized");
+  const start = meta.checkpointSeq + 1;
+  return {
+    meta,
+    tail: meta.journaled
+      ? readJournalTail(storage, meta)
+      : readWalRange(
+          storage,
+          start,
+          meta.seq,
+          Math.max(1, meta.seq - start + 1),
+        ),
+  };
+}
+
+/** Only a live, recovered LogDO enables one-row appends. */
+export function openWalJournal(storage: WalStorage, meta: WalMeta): void {
+  if (!meta.journaled) {
+    const journaled: WalMeta = { ...meta, journaled: true };
+    if (
+      run(
+        storage,
+        "UPDATE meta SET v = ? WHERE k = 0",
+        JSON.stringify(journaled),
+      ) !== 1
+    )
+      throw new Error("LogDO WAL journal initialization failed");
+    meta = journaled;
+  }
+  liveHeads.set(storage, { ...meta });
+}
+
+export function closeWalJournal(storage: WalStorage): void {
+  liveHeads.delete(storage);
+}
+
+/** Publish the head in memory only as part of the matching SQLite operation. */
+export function updateWalMeta(storage: WalStorage, meta: WalMeta): void {
+  if (
+    run(storage, "UPDATE meta SET v = ? WHERE k = 0", JSON.stringify(meta)) !==
+    1
+  )
+    throw new Error("LogDO WAL metadata update failed");
+  if (liveHeads.has(storage)) liveHeads.set(storage, { ...meta });
+}
+
+export function walTransaction<T>(storage: WalStorage, callback: () => T): T {
+  if (pendingWrites.has(storage)) return callback();
+  const before = liveHeads.get(storage);
+  try {
+    return storage.transactionSync(callback);
+  } catch (error) {
+    if (before) liveHeads.set(storage, before);
+    throw error;
+  }
+}
+
+/** Flush adjacent maintenance records in one SQLite write per touched block. */
+export function batchWalWrites<T>(storage: WalStorage, callback: () => T): T {
+  return walTransaction(storage, () => {
+    if (!liveHeads.has(storage) || pendingWrites.has(storage))
+      throw new Error("LogDO WAL batching requires its live journal");
+    const writes = new Map<number, WalWrite>();
+    pendingWrites.set(storage, writes);
+    try {
+      const result = callback();
+      for (const [first, write] of writes)
+        writeWalBlock(storage, first, write.payload, write.insert);
+      return result;
+    } finally {
+      pendingWrites.delete(storage);
+    }
+  });
+}
+
+function writeWalBlock(
+  storage: WalStorage,
+  first: number,
+  payload: string,
+  insert: boolean,
+): void {
+  const changed = insert
+    ? run(storage, "INSERT INTO wal (first, p) VALUES (?, ?)", first, payload)
+    : run(storage, "UPDATE wal SET p = p || ? WHERE first = ?", payload, first);
+  if (changed !== 1)
+    throw new Error(
+      insert ? "LogDO WAL block insert failed" : "LogDO WAL head disappeared",
+    );
 }
 
 export function createInitialWalMeta(): WalMeta {
@@ -170,41 +327,24 @@ export function appendWalLineInTransaction(
   }
   const newBlock =
     meta.headFirst === null || meta.headBytes + bytes > WAL_TARGET_BYTES;
+  const first = newBlock ? line.s : meta.headFirst!;
+  const writes = pendingWrites.get(storage);
+  if (writes) {
+    const entry = writes.get(first);
+    if (entry) entry.payload += payload;
+    else writes.set(first, { insert: newBlock, payload });
+  } else writeWalBlock(storage, first, payload, newBlock);
   if (newBlock) {
-    if (
-      run(
-        storage,
-        "INSERT INTO wal (first, p) VALUES (?, ?)",
-        line.s,
-        payload,
-      ) !== 1
-    ) {
-      throw new Error("LogDO WAL block insert failed");
-    }
     meta.headFirst = line.s;
     meta.headBytes = bytes;
   } else {
-    if (
-      run(
-        storage,
-        "UPDATE wal SET p = p || ? WHERE first = ?",
-        payload,
-        meta.headFirst,
-      ) !== 1
-    ) {
-      throw new Error("LogDO WAL head disappeared");
-    }
     meta.headBytes += bytes;
   }
   meta.seq = line.s;
   meta.tailBytes += bytes;
   updateMeta?.(meta);
-  if (
-    run(storage, "UPDATE meta SET v = ? WHERE k = 0", JSON.stringify(meta)) !==
-    1
-  ) {
-    throw new Error("LogDO WAL metadata update failed");
-  }
+  if (liveHeads.has(storage)) liveHeads.set(storage, { ...meta });
+  else updateWalMeta(storage, meta);
   // Counts successful SQL appends within the current invocation, like
   // the storage row counters (an enclosing transaction can still fail).
   const logger = currentInvocationLogger();
@@ -218,7 +358,7 @@ export function appendWalLineInTransaction(
 
 /** One logical append, including sequence metadata, commits in one DO transaction. */
 export function appendWalLine(storage: WalStorage, line: LogLine): WalMeta {
-  return storage.transactionSync(() =>
+  return walTransaction(storage, () =>
     appendWalLineInTransaction(storage, line),
   );
 }

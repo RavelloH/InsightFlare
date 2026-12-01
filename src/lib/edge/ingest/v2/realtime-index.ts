@@ -6,14 +6,21 @@ interface Entry {
   id: string;
   at: number;
   seq: number;
+  presenceLeave?: boolean;
 }
 class TimeIndex {
   private readonly buckets = new Map<number, Map<string, Entry>>();
   private readonly entries = new Map<string, Entry>();
 
-  set(id: string, at: number | null, seq = 0) {
+  set(id: string, at: number | null, seq = 0, presenceLeave = false) {
     const old = this.entries.get(id);
-    if (old && old.at === at && old.seq === seq) return;
+    if (
+      old &&
+      old.at === at &&
+      old.seq === seq &&
+      old.presenceLeave === presenceLeave
+    )
+      return;
     if (old) {
       const minute = Math.floor(old.at / MINUTE);
       const bucket = this.buckets.get(minute)!;
@@ -24,7 +31,7 @@ class TimeIndex {
     if (at === null) return;
     const minute = Math.floor(at / MINUTE);
     const bucket = this.buckets.get(minute) ?? new Map<string, Entry>();
-    const entry = { id, at, seq };
+    const entry = { id, at, seq, presenceLeave };
     bucket.set(id, entry);
     this.buckets.set(minute, bucket);
     this.entries.set(id, entry);
@@ -94,7 +101,12 @@ export class RealtimeIndex {
 
   syncEvent(id: string) {
     const event = this.state.events.get(id);
-    this.events.set(id, event?.occurredAt ?? null, event?.seq ?? 0);
+    this.events.set(
+      id,
+      event?.occurredAt ?? null,
+      event?.seq ?? 0,
+      event?.presenceLeave ?? false,
+    );
   }
 
   previous(

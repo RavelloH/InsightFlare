@@ -5,6 +5,7 @@ import {
   appendWalLineInTransaction,
   readWalMeta,
   type WalStorage,
+  walTransaction,
 } from "@/lib/edge/ingest/v2/wal";
 
 export function applyEpochLine(
@@ -24,7 +25,7 @@ export function writeEpochLine(
   state: ReducerState,
   now: number,
 ): Extract<ControlLine, { k: "epoch" }> {
-  return storage.transactionSync(() => {
+  return walTransaction(storage, () => {
     const meta = readWalMeta(storage);
     if (!meta || meta.seq !== state.seq || meta.epoch !== state.epoch) {
       throw new Error("LogDO epoch has stale WAL metadata");
@@ -82,7 +83,7 @@ export function writeReceiptAck(
   ) {
     throw new Error("LogDO ack lacks a matching D1 receipt");
   }
-  return storage.transactionSync(() => {
+  return walTransaction(storage, () => {
     const meta = readWalMeta(storage);
     if (!meta || meta.seq !== state.seq || meta.epoch !== state.epoch) {
       throw new Error("LogDO ack has stale WAL metadata");

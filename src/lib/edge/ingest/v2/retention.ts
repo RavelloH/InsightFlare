@@ -7,9 +7,9 @@ import { dependencyKey } from "./deps";
 import type { MemoryIndexes } from "./indexes";
 import type { ControlLine } from "./lines";
 import type { ReducerState } from "./state";
+import { VISITOR_CANDIDATE_RETENTION_MS } from "./visitor-index";
 
 type PruneLine = Extract<ControlLine, { k: "prune" }>;
-const CANDIDATE_RETENTION = 24 * 60 * 60_000;
 
 function visitPruneAt(state: ReducerState, id: string): number | null {
   // A late identify/performance may have been absorbed into the local Visit
@@ -51,7 +51,9 @@ function eventPruneAt(state: ReducerState, id: string): number | null {
 
 function candidatePruneAt(state: ReducerState, id: string): number | null {
   const candidate = state.detachedVisitorCandidates.get(id);
-  return candidate ? candidate.lastActivityAt + CANDIDATE_RETENTION + 1 : null;
+  return candidate
+    ? candidate.lastActivityAt + VISITOR_CANDIDATE_RETENTION_MS + 1
+    : null;
 }
 
 /** Only maintenance/recovery uses this scan, never the ingest hot path. */

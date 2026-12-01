@@ -4,7 +4,13 @@ import {
   type SerializedReducerState,
   serializeReducerState,
 } from "./state";
-import { readWalMeta, type WalMeta, type WalStorage } from "./wal";
+import {
+  readWalMeta,
+  updateWalMeta,
+  type WalMeta,
+  type WalStorage,
+  walTransaction,
+} from "./wal";
 
 const CHECKPOINT_PART_BYTES = 1024 * 1024;
 const MIN_TAIL_BYTES = 256 * 1024;
@@ -55,7 +61,7 @@ export function writeCheckpoint(
   storage: WalStorage,
   state: ReducerState,
 ): CheckpointWriteResult {
-  return storage.transactionSync(() =>
+  return walTransaction(storage, () =>
     writeCheckpointInTransaction(storage, state),
   );
 }
@@ -99,6 +105,7 @@ export function writeCheckpointInTransaction(
   }
   const next: WalMeta = {
     ...meta,
+    journaled: true,
     bank,
     parts: parts.length,
     checkpointSeq: state.seq,
@@ -107,13 +114,7 @@ export function writeCheckpointInTransaction(
     tailBytes: 0,
     checkpointBytes: bytes,
   };
-  const updated = storage.sql.exec(
-    "UPDATE meta SET v = ? WHERE k = 0",
-    JSON.stringify(next),
-  );
-  updated.toArray();
-  if (updated.rowsWritten !== 1)
-    throw new Error("LogDO checkpoint metadata update failed");
+  updateWalMeta(storage, next);
   return { seq: state.seq, bank, parts: parts.length, bytes };
 }
 

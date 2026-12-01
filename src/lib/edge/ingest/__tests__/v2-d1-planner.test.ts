@@ -20,6 +20,7 @@ import type { SqlBinding } from "@/lib/edge/ingest/sql";
 import { applyAckLine, writeReceiptAck } from "@/lib/edge/ingest/v2/control";
 import { D1FlushCoordinator } from "@/lib/edge/ingest/v2/d1-flush";
 import { hasPendingD1Work, planD1Flush } from "@/lib/edge/ingest/v2/d1-planner";
+import { consumeDependencies } from "@/lib/edge/ingest/v2/dependency-consumer";
 import { LogDoEffects } from "@/lib/edge/ingest/v2/effects";
 import { LogDoStorageEngine } from "@/lib/edge/ingest/v2/engine-storage";
 import type { LegacyEventRecord } from "@/lib/edge/ingest/v2/lines";
@@ -324,6 +325,39 @@ describe("LogDO D1 flush coordinator", () => {
     }
   });
 
+  it("confirms the local epoch before registering a D1 fence", async () => {
+    const { storage, engine, pv } = setup();
+    const { d1, db } = database();
+    try {
+      pv("visit");
+      await expect(
+        new D1FlushCoordinator().flush({
+          db,
+          storage,
+          engine,
+          sitePk: 1,
+          now: () => 3_000,
+          confirmEpoch: async () => {
+            const restarted = new LogDoStorageEngine(
+              storage.restart(),
+              () => {},
+            );
+            expect(restarted.state.epoch).toBe(engine.state.epoch);
+            expect(
+              d1.db.prepare("SELECT epoch FROM ingest_streams").all(),
+            ).toEqual([]);
+            throw new Error("epoch confirmation failed");
+          },
+        }),
+      ).rejects.toThrow("epoch confirmation failed");
+      expect(d1.batchCalls).toBe(0);
+      expect(d1.db.prepare("SELECT visit_id FROM visits").all()).toEqual([]);
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+
   it("recovers the old owner's committed prefix after local acknowledgement failed", async () => {
     const { storage, engine, pv, ev } = setup();
     const { d1, db } = database();
@@ -331,7 +365,7 @@ describe("LogDO D1 flush coordinator", () => {
       pv("visit");
       ev(event("event", "visit"));
       storage.db.exec(
-        "CREATE TRIGGER fail_ack BEFORE UPDATE ON meta WHEN json_extract(new.v, '$.seq') = 5 BEGIN SELECT RAISE(ABORT, 'ack_fault'); END",
+        "CREATE TRIGGER fail_ack BEFORE UPDATE ON wal WHEN instr(substr(new.p, length(old.p) + 1), '\"k\":\"ack\"') > 0 BEGIN SELECT RAISE(ABORT, 'ack_fault'); END",
       );
       const input = { db, storage, engine, sitePk: 1, now: () => 3_000 };
       await expect(new D1FlushCoordinator().flush(input)).rejects.toThrow(
@@ -430,7 +464,7 @@ describe("LogDO dependency flush integration", () => {
       const input = { db, storage, engine, sitePk: 1, now: () => now };
       const first = await coordinator.flush(input);
       expect(first.dependencies?.retried).toBe(2);
-      expect(first.dependencies?.statements).toBe(1);
+      expect(first.dependencies?.statements).toBe(3);
       expect(d1.batchCalls).toBe(2);
       const recovered = new LogDoStorageEngine(storage.restart(), () => {});
       expect(
@@ -450,6 +484,45 @@ describe("LogDO dependency flush integration", () => {
       d1.close();
     }
   });
+  it("counts dependency probes against the D1 statement budget", async () => {
+    const { storage, engine, ev } = setup();
+    const { d1, db } = database();
+    try {
+      ev(event("waiting", "absent"));
+      const coordinator = new D1FlushCoordinator();
+      const input = { db, storage, engine, sitePk: 1, now: () => 3_000 };
+      await coordinator.flush({ ...input, dependencies: false });
+      const callsBefore = d1.batchCalls;
+      const tooSmall = await consumeDependencies({
+        db,
+        storage,
+        state: engine.state,
+        sitePk: 1,
+        now: 70_000,
+        statementBudget: 2,
+        allowOversized: false,
+      });
+      expect(tooSmall.statements).toBe(0);
+      expect(d1.batchCalls).toBe(callsBefore);
+      expect(engine.state.dependencies.size).toBe(1);
+
+      const fullyBudgeted = await consumeDependencies({
+        db,
+        storage,
+        state: engine.state,
+        sitePk: 1,
+        now: 70_000,
+        statementBudget: 3,
+        allowOversized: false,
+      });
+      expect(fullyBudgeted.statements).toBe(3);
+      expect(fullyBudgeted.retried).toBe(1);
+      expect(d1.batchCalls).toBe(callsBefore + 1);
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
   it("recovers a lost dependency write response without repeating dictionary writes", async () => {
     const { storage, engine, ev } = setup();
     const { d1, db, seed } = database();
@@ -458,13 +531,25 @@ describe("LogDO dependency flush integration", () => {
       ev(event("event", "persisted"));
       let now = 3_000;
       const coordinator = new D1FlushCoordinator();
-      const input = { db, storage, engine, sitePk: 1, now: () => now };
+      const onDependencyReady = vi.fn();
+      const input = {
+        db,
+        storage,
+        engine,
+        sitePk: 1,
+        now: () => now,
+        onDependencyReady,
+      };
       await coordinator.flush(input);
       now = 70_000;
+      d1.beforeBatch = () => {
+        expect(onDependencyReady).toHaveBeenCalledTimes(1);
+      };
       d1.loseResponseAfterCommit = true;
       await expect(coordinator.flush(input)).rejects.toThrow(
         "lost D1 response",
       );
+      expect(onDependencyReady).toHaveBeenCalledTimes(1);
       expect(engine.state.dependencies.size).toBe(1);
       expect(d1.db.prepare("SELECT event_id FROM custom_events").all()).toEqual(
         [{ event_id: "event" }],
@@ -477,6 +562,7 @@ describe("LogDO dependency flush integration", () => {
         engine: recovered,
       });
       expect(outcome.dependencies?.resolved).toBe(1);
+      expect(onDependencyReady).toHaveBeenCalledTimes(1);
       expect(
         d1.db.prepare("SELECT last_seen_at FROM custom_event_names").get(),
       ).toEqual({ last_seen_at: 500 });
@@ -484,6 +570,207 @@ describe("LogDO dependency flush integration", () => {
       expect(
         d1.db.prepare("SELECT last_activity_at FROM visits").get(),
       ).toEqual({ last_activity_at: 2000 });
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+  it("projects a confirmed D1-only event activity update into the visitor candidate", async () => {
+    const { storage, engine, ev } = setup();
+    const { d1, db, seed } = database();
+    try {
+      seed("persisted");
+      d1.db
+        .prepare(
+          "UPDATE visits SET session_id = 'session-old' WHERE visit_id = 'persisted'",
+        )
+        .run();
+      engine.state.detachedVisitorCandidates.set("persisted", {
+        siteId: "site",
+        visitorId: "visitor",
+        visitId: "persisted",
+        sessionId: "session-old",
+        status: "open",
+        lastActivityAt: 1_000,
+        startedAt: 1_000,
+        hostname: "example.com",
+        pathname: "/",
+        queryString: "",
+        hashFragment: "",
+        country: "",
+        source: "persisted",
+      });
+      engine.indexes.syncDetachedCandidate("persisted");
+      engine.checkpoint();
+
+      ev({
+        ...event("late", "persisted"),
+        occurredAt: 1_861_000,
+        receivedAt: 1_861_000,
+      });
+      let now = 1_861_000;
+      const coordinator = new D1FlushCoordinator();
+      const input = {
+        db,
+        storage,
+        engine,
+        sitePk: 1,
+        now: () => now,
+        onCandidateChange: (id: string) =>
+          engine.indexes.syncDetachedCandidate(id),
+      };
+      await coordinator.flush(input);
+      now = 1_921_000;
+      const outcome = await coordinator.flush(input);
+
+      expect(outcome.dependencies?.resolved).toBe(1);
+      expect(
+        d1.db.prepare("SELECT last_activity_at FROM visits").get(),
+      ).toEqual({ last_activity_at: 1_861_000 });
+      expect(
+        engine.state.detachedVisitorCandidates.get("persisted"),
+      ).toMatchObject({ lastActivityAt: 1_861_000, sessionId: "session-old" });
+      expect(
+        engine.indexes.findVisitor({
+          siteId: "site",
+          visitorId: "visitor",
+          visitId: "next",
+          startedAt: 1_861_050,
+          sessionWindowMs: 30 * 60_000,
+        })?.candidate.sessionId,
+      ).toBe("session-old");
+
+      const recovered = new LogDoStorageEngine(storage.restart(), () => {});
+      expect(
+        recovered.indexes.findVisitor({
+          siteId: "site",
+          visitorId: "visitor",
+          visitId: "next",
+          startedAt: 1_861_050,
+          sessionWindowMs: 30 * 60_000,
+        })?.candidate.sessionId,
+      ).toBe("session-old");
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+  it("does not project event time when an existing D1 event caused no activity update", async () => {
+    const { storage, engine, ev } = setup();
+    const { d1, db, seed } = database();
+    try {
+      seed("persisted");
+      d1.db.exec(`
+        INSERT INTO custom_event_names (id, site_id, name, last_seen_at, site_pk)
+        VALUES (1, 'site', 'click', 1, 1);
+        INSERT INTO custom_events (
+          event_id, site_id, visit_id, event_name_id, occurred_at, received_at,
+          sequence, node_count, value_count, site_pk
+        ) VALUES ('already-there', 'site', 'persisted', 1, 1861000, 1861000, 0, 0, 0, 1);
+      `);
+      engine.state.detachedVisitorCandidates.set("persisted", {
+        siteId: "site",
+        visitorId: "visitor",
+        visitId: "persisted",
+        sessionId: "session",
+        status: "open",
+        lastActivityAt: 1_000,
+        startedAt: 1_000,
+        hostname: "example.com",
+        pathname: "/",
+        queryString: "",
+        hashFragment: "",
+        source: "persisted",
+      });
+      engine.indexes.syncDetachedCandidate("persisted");
+      engine.checkpoint();
+      ev({
+        ...event("already-there", "persisted"),
+        occurredAt: 1_861_000,
+        receivedAt: 1_861_000,
+      });
+
+      let now = 1_861_000;
+      const coordinator = new D1FlushCoordinator();
+      const input = {
+        db,
+        storage,
+        engine,
+        sitePk: 1,
+        now: () => now,
+        onCandidateChange: (id: string) =>
+          engine.indexes.syncDetachedCandidate(id),
+      };
+      await coordinator.flush(input);
+      now = 1_921_000;
+      const outcome = await coordinator.flush(input);
+
+      expect(outcome.dependencies?.resolved).toBe(1);
+      expect(
+        engine.state.detachedVisitorCandidates.get("persisted"),
+      ).toMatchObject({ lastActivityAt: 1_000 });
+      expect(
+        engine.indexes.findVisitor({
+          siteId: "site",
+          visitorId: "visitor",
+          visitId: "next",
+          startedAt: 1_861_050,
+          sessionWindowMs: 30 * 60_000,
+        }),
+      ).toBeNull();
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+  it("queues dependency effects before D1 and deduplicates an in-instance retry", async () => {
+    const { storage, engine, ev } = setup();
+    const { d1, db, seed } = database();
+    let now = 3_000;
+    try {
+      seed("persisted");
+      ev(event("event", "persisted"));
+      await new D1FlushCoordinator().flush({
+        db,
+        storage,
+        engine,
+        sitePk: 1,
+        now: () => now,
+        dependencies: false,
+      });
+      let delivered = 0;
+      const prepareDependencyEffects = vi.fn(() => async () => {
+        delivered += 1;
+      });
+      const maintenance = new LogDoMaintenance({
+        engine,
+        storage,
+        now: () => now,
+        jitterMs: () => 0,
+        resolveDatabase: async () => ({ db, sitePk: 1 }),
+        durable: async () => {},
+        prepareDependencyEffects,
+        report: vi.fn(),
+      });
+
+      now = 70_000;
+      let failed = false;
+      d1.beforeBatch = () => {
+        expect(delivered).toBe(1);
+        if (!failed) {
+          failed = true;
+          throw new Error("injected D1 outage");
+        }
+      };
+      await maintenance.run();
+      expect(prepareDependencyEffects).toHaveBeenCalledTimes(1);
+      now = 140_000;
+      await maintenance.forceFlush();
+      expect(prepareDependencyEffects).toHaveBeenCalledTimes(1);
+      expect(delivered).toBe(1);
+      expect(d1.db.prepare("SELECT event_id FROM custom_events").all()).toEqual(
+        [{ event_id: "event" }],
+      );
     } finally {
       storage.close();
       d1.close();

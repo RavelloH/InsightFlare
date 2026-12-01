@@ -1,6 +1,7 @@
 import {
   HIDDEN_LEAVE_GRACE_MS,
   VISIT_TIMEOUT_MS,
+  WS_PRESENCE_LEAVE_EVENT,
 } from "@/lib/edge/ingest/constants";
 import type { AnalyticsSessionState } from "@/lib/edge/ingest/session-state";
 import type { TrackerPerformancePayload } from "@/lib/edge/types";
@@ -88,8 +89,8 @@ function addPerformance(
     ["inp", "perfInpMs"],
   ] as const;
   for (const [source, destination] of pairs) {
-    const value = performance[source];
-    if (value !== undefined && value !== null && visit[destination] !== value) {
+    const value = performance[source] ?? null;
+    if (visit[destination] !== value) {
       visit[destination] = value;
       changed = true;
     }
@@ -364,18 +365,13 @@ export function applyCoreLine(
       const r = line.r;
       const perfVisit = state.visits.get(r.performanceVisitId);
       if (perfVisit) {
-        result.changed = addPerformance(perfVisit, r.performance, line.s);
+        result.changed =
+          addPerformance(perfVisit, r.performance, line.s) || result.changed;
       } else if (r.performance) {
-        const previous = state.pendingPerformanceByVisit.get(
-          r.performanceVisitId,
-        );
-        const performance = { ...(previous?.performance ?? {}) };
-        for (const key of ["ttfb", "fcp", "lcp", "cls", "inp"] as const) {
-          const value = r.performance[key];
-          if (value !== undefined && value !== null) performance[key] = value;
-        }
         state.pendingPerformanceByVisit.set(r.performanceVisitId, {
-          performance,
+          // V1 writes the complete metric group for every report. Omitted
+          // fields therefore clear values from the prior report.
+          performance: { ...r.performance },
           seq: line.s,
         });
         enqueueDependency(
@@ -465,6 +461,7 @@ export function applyCoreLine(
         receivedAt: r.receivedAt,
         seq: line.s,
         waitingForVisit: !visit,
+        presenceLeave: r.eventName === WS_PRESENCE_LEAVE_EVENT,
       });
       if (!visit) {
         const pending = state.pendingEventsByVisit.get(r.visitId) ?? [];

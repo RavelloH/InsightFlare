@@ -1,9 +1,32 @@
+import type { WalStorage } from "./wal";
+
 export interface LogDeadlines {
   lifecycleAt?: number | null;
   d1At?: number | null;
   dependencyAt?: number | null;
   checkpointAt?: number | null;
   gcAt?: number | null;
+}
+
+export interface D1RetryState {
+  failures: number;
+  retryAt: number;
+  lastError?: string;
+}
+
+export function readD1RetryState(storage: WalStorage): D1RetryState | null {
+  const row = storage.sql.exec("SELECT v FROM meta WHERE k = 2").toArray()[0];
+  if (!row) return null;
+  const retry = JSON.parse(String(row.v)) as D1RetryState;
+  if (
+    !Number.isSafeInteger(retry.failures) ||
+    retry.failures < 1 ||
+    !Number.isSafeInteger(retry.retryAt) ||
+    retry.retryAt < 0 ||
+    (retry.lastError !== undefined && typeof retry.lastError !== "string")
+  )
+    throw new Error("Invalid LogDO persisted D1 retry");
+  return retry;
 }
 
 export interface AlarmStorage {

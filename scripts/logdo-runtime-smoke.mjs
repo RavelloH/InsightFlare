@@ -41,7 +41,7 @@ const { Miniflare, convertV4MiniflareOptions } = miniflare;
       tsconfig: path.join(root, "tsconfig.json"),
       logLevel: "warning",
     });
-    const opts = (version) => ({
+    const opts = (version, scope = "migration") => ({
       modules: true,
       scriptPath: entry,
       compatibilityDate: "2026-03-01",
@@ -49,9 +49,9 @@ const { Miniflare, convertV4MiniflareOptions } = miniflare;
       durableObjects: {
         INGEST_DO: { className: "IngestDurableObject", useSQLite: true },
       },
-      durableObjectsPersist: path.join(dir, "do"),
+      durableObjectsPersist: path.join(dir, scope, "do"),
       d1Databases: { DB: "logdo-smoke" },
-      d1Persist: path.join(dir, "d1"),
+      d1Persist: path.join(dir, scope, "d1"),
       bindings: {
         INGEST_ENGINE: version,
         DAILY_SALT_SECRET: "test-secret",
@@ -59,29 +59,193 @@ const { Miniflare, convertV4MiniflareOptions } = miniflare;
         INSIGHTFLARE_E2E: "1",
       },
     });
-    const open = (version) =>
-      new Miniflare({
-        ...convertV4MiniflareOptions(opts(version)),
-        resourcePersistencePath: path.join(dir, "persist"),
+    const open = (version, scope = "migration") => {
+      fs.mkdirSync(path.join(dir, scope), { recursive: true });
+      return new Miniflare({
+        ...convertV4MiniflareOptions(opts(version, scope)),
+        resourcePersistencePath: path.join(dir, scope, "persist"),
       });
-    let mf = open("v1");
-    try {
-      const db = await mf.getD1Database("DB");
-      const sql = fs
-        .readFileSync(path.join(root, "docs/schema.sql"), "utf8")
-        .replace(/^--.*$/gm, "");
-      // Full schema generated in statement order; D1 exec handles statements individually.
-      const statements = sql
-        .split(";")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      for (let i = 0; i < statements.length; i += 40)
-        await db.batch(statements.slice(i, i + 40).map((s) => db.prepare(s)));
+    };
+    const schema = fs
+      .readFileSync(path.join(root, "docs/schema.sql"), "utf8")
+      .replace(/^--.*$/gm, "");
+    const schemaStatements = schema
+      .split(";")
+      .map((statement) => statement.trim())
+      .filter(Boolean);
+    const initializeDatabase = async (db) => {
+      for (let i = 0; i < schemaStatements.length; i += 40) {
+        await db.batch(
+          schemaStatements
+            .slice(i, i + 40)
+            .map((statement) => db.prepare(statement)),
+        );
+      }
       await db
         .prepare(
           "INSERT INTO site_identities(site_pk,site_id) VALUES(1,'site')",
         )
         .run();
+    };
+    const startReplayRuntime = async (version, scope, initialize = false) => {
+      const replayMf = open(version, scope);
+      const db = await replayMf.getD1Database("DB");
+      if (initialize) await initializeDatabase(db);
+      const ingest = async (kind, visitId, at, extra = {}) => {
+        const response = await replayMf.dispatchFetch("http://local/ingest", {
+          method: "POST",
+          body: JSON.stringify({
+            client: {
+              kind,
+              siteId: "site",
+              visitId,
+              visitorId: "visitor",
+              timestamp: at,
+              startedAt: at,
+              hostname: "example.com",
+              pathname: "/page",
+              ...extra,
+            },
+            request: {
+              method: "POST",
+              url: "https://example.com",
+              headers: { "user-agent": "Mozilla/5.0" },
+              body: "",
+              receivedAt: at,
+              cf: { country: "JP" },
+            },
+            trace: {
+              id: `differential-${kind}-${visitId}-${at}`,
+              source: "test",
+              acceptedAt: at,
+            },
+          }),
+        });
+        const body = await response.text();
+        assert.equal(response.status, 202, body);
+        return body;
+      };
+      const get = async (pathname) => {
+        const response = await replayMf.dispatchFetch(
+          `http://local${pathname}`,
+        );
+        assert.equal(response.status, 200, await response.clone().text());
+        return response.json();
+      };
+      const flush = async () => {
+        const response = await replayMf.dispatchFetch(
+          "http://local/flush?force=1",
+          { method: "POST" },
+        );
+        assert.equal(response.status, 200, await response.clone().text());
+      };
+      return { db, flush, get, ingest, mf: replayMf };
+    };
+
+    const runRealtimeOrderProbe = async (version, scope, at) => {
+      const runtime = await startReplayRuntime(version, scope, true);
+      try {
+        await runtime.ingest("pageview", "order-visit", at);
+        await runtime.ingest("custom_event", "order-visit", at, {
+          eventId: "order-purchase",
+          eventName: "purchase",
+          eventData: { currency: "USD" },
+        });
+        await runtime.ingest("leave", "order-visit", at, {
+          durationMs: 0,
+        });
+        const snapshot = await runtime.get(
+          `/snapshot?from=${at}&to=${at}&limit=2`,
+        );
+        return snapshot.events.map((event) => ({
+          eventAt: event.eventAt,
+          eventKind: event.eventKind,
+          eventName: event.eventName,
+          eventType: event.eventType,
+          id: event.id,
+          visitId: event.visitId,
+        }));
+      } finally {
+        await runtime.mf.dispose();
+      }
+    };
+
+    const runPerformanceProbe = async (version, scope, at) => {
+      const runtime = await startReplayRuntime(version, scope, true);
+      try {
+        await runtime.ingest("pageview", "perf-visit", at);
+        await runtime.ingest("leave", "perf-visit", at + 10, {
+          performance: { lcp: 321 },
+        });
+        await runtime.ingest("leave", "perf-visit", at + 20, {
+          performance: { fcp: 123 },
+        });
+        await runtime.flush();
+        return await runtime.db
+          .prepare(
+            "SELECT status,perf_ttfb_ms,perf_fcp_ms,perf_lcp_ms,perf_cls,perf_inp_ms FROM visits WHERE visit_id='perf-visit'",
+          )
+          .first();
+      } finally {
+        await runtime.mf.dispose();
+      }
+    };
+
+    const runD1ParentProbe = async (version, scope, at) => {
+      // Seed the legacy D1-only parent, then restart with the selected engine.
+      const seed = await startReplayRuntime("v1", scope, true);
+      let parentSessionId;
+      try {
+        await seed.ingest("pageview", "d1-parent", at, {
+          visitorId: "d1-visitor",
+        });
+        await seed.flush();
+        parentSessionId = await seed.db
+          .prepare("SELECT session_id FROM visits WHERE visit_id='d1-parent'")
+          .first("session_id");
+      } finally {
+        await seed.mf.dispose();
+      }
+
+      const runtime = await startReplayRuntime(version, scope, false);
+      try {
+        await runtime.ingest("custom_event", "d1-parent", at + 60_000, {
+          eventId: "d1-parent-event",
+          eventName: "purchase",
+          eventData: { currency: "USD" },
+          visitorId: "d1-visitor",
+        });
+        await runtime.ingest("pageview", "d1-next", at + 120_000, {
+          visitorId: "d1-visitor",
+        });
+        await runtime.flush();
+        const rows = await runtime.db
+          .prepare(
+            "SELECT visit_id,session_id,last_activity_at FROM visits WHERE visit_id IN ('d1-parent','d1-next') ORDER BY visit_id",
+          )
+          .all();
+        const events = await runtime.db
+          .prepare(
+            "SELECT e.event_id,n.name AS event_name,e.visit_id FROM custom_events e JOIN custom_event_names n ON n.id=e.event_name_id WHERE e.event_id='d1-parent-event'",
+          )
+          .all();
+        return {
+          parentSessionId,
+          events: events.results,
+          rows: rows.results.map((row) => ({
+            lastActivityAt: row.last_activity_at,
+            sessionId: row.session_id,
+            visitId: row.visit_id,
+          })),
+        };
+      } finally {
+        await runtime.mf.dispose();
+      }
+    };
+    let mf = open("v1");
+    try {
+      const db = await mf.getD1Database("DB");
+      await initializeDatabase(db);
       const t = Date.now();
       const ingest = async (kind, visitId, extra = {}) => {
         const r = await mf.dispatchFetch("http://local/ingest", {
@@ -239,6 +403,74 @@ const { Miniflare, convertV4MiniflareOptions } = miniflare;
             .all()
         ).results.map((x) => x.visit_id),
         ["after", "hidden", "new", "old", "parent"],
+      );
+      const differentialAt = Date.now();
+      // Each engine gets a fresh store and the same payloads/timestamps.
+      const orderV1 = await runRealtimeOrderProbe(
+        "v1",
+        "differential-order-v1",
+        differentialAt,
+      );
+      const orderV2 = await runRealtimeOrderProbe(
+        "v2",
+        "differential-order-v2",
+        differentialAt,
+      );
+      assert.deepEqual(
+        orderV1.map((event) => event.eventKind),
+        ["pageview", "custom_event"],
+      );
+      assert.deepEqual(orderV2, orderV1);
+
+      const performanceV1 = await runPerformanceProbe(
+        "v1",
+        "differential-performance-v1",
+        differentialAt,
+      );
+      const performanceV2 = await runPerformanceProbe(
+        "v2",
+        "differential-performance-v2",
+        differentialAt,
+      );
+      assert.deepEqual(performanceV1, {
+        status: "complete",
+        perf_ttfb_ms: null,
+        perf_fcp_ms: 123,
+        perf_lcp_ms: null,
+        perf_cls: null,
+        perf_inp_ms: null,
+      });
+      assert.deepEqual(performanceV2, performanceV1);
+
+      const parentV1 = await runD1ParentProbe(
+        "v1",
+        "differential-parent-v1",
+        differentialAt,
+      );
+      const parentV2 = await runD1ParentProbe(
+        "v2",
+        "differential-parent-v2",
+        differentialAt,
+      );
+      assert.equal(
+        parentV1.rows.find((row) => row.visitId === "d1-next")?.sessionId,
+        parentV1.parentSessionId,
+      );
+      assert.deepEqual(parentV1.events, [
+        {
+          event_id: "d1-parent-event",
+          event_name: "purchase",
+          visit_id: "d1-parent",
+        },
+      ]);
+      assert.deepEqual(parentV2, parentV1);
+      console.log(
+        "REAL_WORKERD_DIFFERENTIAL_PASS",
+        JSON.stringify({
+          realtimeOrder: orderV1.map((event) => event.eventKind),
+          performance: performanceV1,
+          d1Parent: parentV1,
+        }),
       );
       console.log(
         "REAL_WORKERD_MIGRATION_PASS",

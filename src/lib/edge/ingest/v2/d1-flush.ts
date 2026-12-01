@@ -24,16 +24,27 @@ export class D1FlushCoordinator {
     engine: LogDoStorageEngine;
     sitePk: number;
     now: () => number;
+    confirmEpoch?: () => Promise<void>;
     batchStatements?: number;
     flushStatements?: number;
     lineBudget?: number;
     main?: boolean;
     dependencies?: boolean;
     forceKeys?: Set<string>;
+    onDependencyReady?: Parameters<
+      typeof consumeDependencies
+    >[0]["onPreparedEvents"];
+    onDependencyResolved?: Parameters<
+      typeof consumeDependencies
+    >[0]["onDependencyResolved"];
+    onCandidateChange?: Parameters<
+      typeof consumeDependencies
+    >[0]["onCandidateChange"];
     retireControlTail?: boolean;
   }) {
     if (this.inFlight) throw new Error("LogDO D1 flush is already in flight");
-    const { db, storage, engine, sitePk, now } = input;
+    const { db, engine, sitePk, now } = input;
+    const storage = engine.walStorage;
     const state = engine.state;
     if (this.sitePk !== null && this.sitePk !== sitePk)
       throw new Error("LogDO D1 coordinator cannot change stream");
@@ -55,7 +66,11 @@ export class D1FlushCoordinator {
     this.inFlight = true;
     try {
       this.sitePk = sitePk;
-      if (this.epoch === null) this.epoch = engine.advanceEpoch(now());
+      if (this.epoch === null) {
+        const epoch = engine.advanceEpoch(now());
+        await input.confirmEpoch?.();
+        this.epoch = epoch;
+      }
       if (state.epoch !== this.epoch)
         throw new Error("LogDO D1 coordinator has stale local epoch");
 
@@ -126,6 +141,9 @@ export class D1FlushCoordinator {
               allowOversized: statements === 0,
               forceKeys: input.forceKeys,
               onEventChange: (id) => engine.indexes.realtime.syncEvent(id),
+              onPreparedEvents: input.onDependencyReady,
+              onDependencyResolved: input.onDependencyResolved,
+              onCandidateChange: input.onCandidateChange,
             })
           : undefined;
       if (dependencies?.orphaned)

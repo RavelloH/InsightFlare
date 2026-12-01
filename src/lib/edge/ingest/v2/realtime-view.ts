@@ -132,7 +132,13 @@ function snapshotContext(pv: NormalizedPageview, visit: VisitState) {
   };
 }
 
-type Candidate = { id: string; at: number; seq: number; source: 0 | 1 | 2 };
+type Candidate = {
+  id: string;
+  at: number;
+  seq: number;
+  source: 0 | 1 | 2;
+  presenceLeave?: boolean;
+};
 
 /** Read-only view over retained state, not a scan of the D1 backlog or WAL. */
 export class LogDoRealtimeView {
@@ -183,7 +189,8 @@ export class LogDoRealtimeView {
     entries.sort(
       (a, b) =>
         b.at - a.at ||
-        Number(b.source !== 2) - Number(a.source !== 2) ||
+        Number(a.presenceLeave === true || a.source === 2) -
+          Number(b.presenceLeave === true || b.source === 2) ||
         a.source - b.source ||
         a.seq - b.seq,
     );

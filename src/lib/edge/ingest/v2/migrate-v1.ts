@@ -1,6 +1,6 @@
 import type { DatabaseRuntime } from "@/lib/db";
+import { WS_PRESENCE_LEAVE_EVENT } from "@/lib/edge/ingest/constants";
 import { expandCustomEventDataJson } from "@/lib/edge/ingest/custom-event-json";
-import { MAX_CLIENT_EVENT_LAG_MS } from "@/lib/edge/ingest/normalize";
 import type { AnalyticsSessionState } from "@/lib/edge/ingest/session-state";
 import type { SqlBinding } from "@/lib/edge/ingest/sql";
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
@@ -15,9 +15,13 @@ import {
   makeStreamBatchPlan,
   readStreamReceipt,
 } from "./stream-receipt";
-import type { VisitorCandidate } from "./visitor-index";
+import {
+  VISITOR_CANDIDATE_RETENTION_MS,
+  type VisitorCandidate,
+} from "./visitor-index";
 import {
   appendWalLineInTransaction,
+  closeWalJournal,
   createInitialWalMeta,
   initializeWalSchema,
   readWalMeta,
@@ -26,7 +30,7 @@ import {
 
 const PAGE = 500;
 const MAX_CANDIDATES = 100_000;
-const MAX_WINDOW_MS = 1440 * 60_000;
+const MIGRATED_SESSION_WINDOW_MS = 1440 * 60_000;
 type Row = Record<string, unknown>;
 
 export interface V2MigrationMarker {
@@ -137,7 +141,7 @@ export async function prepareV1Migration(input: {
     throw new Error("LogDO previous stream requires re-entry reconciliation");
   }
   const candidates: VisitorCandidate[] = [];
-  const cutoff = now - MAX_WINDOW_MS - MAX_CLIENT_EVENT_LAG_MS;
+  const cutoff = now - VISITOR_CANDIDATE_RETENTION_MS;
   let afterAt = cutoff,
     afterId = "";
   for (;;) {
@@ -302,6 +306,7 @@ export function importV1(
   initializeWalSchema(storage);
   return storage.transactionSync(() => {
     const existing = readMigrationMarker(storage);
+    if (existing?.phase !== "v2") closeWalJournal(storage);
     const previousMeta = readWalMeta(storage);
     if (existing?.siteId !== undefined && existing.siteId !== prepared.siteId)
       throw new Error("LogDO migration site mismatch");
@@ -373,12 +378,13 @@ export function importV1(
       appendWalLineInTransaction(storage, line);
       state.seq = line.s;
     };
-    // Keyset pages avoid materializing all V1 payloads in a second array.
-    for (let after = ""; ;) {
+    // Preserve V1 SQLite row order within each snapshot source. The realtime
+    // view uses imported seq as its per-source tie order.
+    for (let afterRowId = 0; ;) {
       const page = rows<Row>(
         storage,
-        "SELECT * FROM buffered_visits WHERE visit_id > ? ORDER BY visit_id LIMIT ?",
-        after,
+        "SELECT rowid AS _logdo_rowid, * FROM buffered_visits WHERE rowid > ? ORDER BY rowid LIMIT ?",
+        afterRowId,
         PAGE,
       );
       for (const row of page) {
@@ -390,21 +396,21 @@ export function importV1(
           s: seq,
           t: now,
           r: pv,
-          w: MAX_WINDOW_MS,
+          w: MIGRATED_SESSION_WINDOW_MS,
           importedUpdatedAt: number(row, "updated_at") * 1000,
         });
         state.visits.set(pv.visitId, visitState(row, pv, seq));
         if (number(row, "dirty") !== 0)
           state.dirtyWatermark.set(pv.visitId, seq);
-        after = pv.visitId;
+        afterRowId = number(row, "_logdo_rowid");
       }
       if (page.length < PAGE) break;
     }
-    for (let after = ""; ;) {
+    for (let afterRowId = 0; ;) {
       const page = rows<Row>(
         storage,
-        "SELECT * FROM buffered_custom_events WHERE event_id > ? ORDER BY event_id LIMIT ?",
-        after,
+        "SELECT rowid AS _logdo_rowid, * FROM buffered_custom_events WHERE rowid > ? ORDER BY rowid LIMIT ?",
+        afterRowId,
         PAGE,
       );
       for (const row of page) {
@@ -455,7 +461,7 @@ export function importV1(
             )
             .toArray();
           state.quarantined.set(seq, expanded.error);
-          after = record.eventId;
+          afterRowId = number(row, "_logdo_rowid");
           continue;
         }
         state.events.set(record.eventId, {
@@ -465,6 +471,7 @@ export function importV1(
           receivedAt: record.receivedAt,
           seq,
           waitingForVisit: waiting,
+          presenceLeave: record.eventName === WS_PRESENCE_LEAVE_EVENT,
           ...(!dirty ? { importedClean: true as const } : {}),
         });
         if (waiting) {
@@ -485,7 +492,7 @@ export function importV1(
           pending.push(record.eventId);
           state.pendingEventsByVisit.set(record.visitId, pending);
         }
-        after = record.eventId;
+        afterRowId = number(row, "_logdo_rowid");
       }
       if (page.length < PAGE) break;
     }

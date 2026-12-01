@@ -113,17 +113,26 @@ export class LogDoEngine {
   }
 
   private async ingestRequest(request: Request): Promise<Response> {
+    const logger = currentInvocationLogger();
+    const badRequest = () => {
+      logger?.warn("do.ingest.bad_request");
+      return new Response("Bad Request", { status: 400 });
+    };
     let envelope: IngestEnvelopePayload;
     try {
-      envelope = (await request.json()) as IngestEnvelopePayload;
+      const read = () => request.json<IngestEnvelopePayload>();
+      envelope = await (logger
+        ? logger.measure("do.request_body_read", read)
+        : read());
     } catch {
-      return new Response("Bad Request", { status: 400 });
+      return badRequest();
     }
     if (!envelope || typeof envelope !== "object" || !envelope.request)
-      return new Response("Bad Request", { status: 400 });
+      return badRequest();
+    logger?.setTraceId(envelope.trace?.id || undefined);
+    logger?.info("do.ingest.received");
     const siteId = clampString(coerceString(envelope.client?.siteId), 120);
-    if (siteId && siteId !== this.host.siteId)
-      return new Response("Bad Request", { status: 400 });
+    if (siteId && siteId !== this.host.siteId) return badRequest();
 
     // Normalization performs asynchronous identity derivation. Serialize
     // normalization and the synchronous append boundary, not network
@@ -131,32 +140,38 @@ export class LogDoEngine {
     const operation = this.ingress.then(async () => {
       let waiting: BufferedCustomEventInput | undefined;
       const engine = this.storageEngine;
-      const result = await normalizeIngestRecord(envelope, {
-        env: this.host.env,
-        getVisitContext: async (site, id) => {
-          if (site !== this.host.siteId) return null;
-          const context = engine.realtime.visitContext(id);
-          return context
-            ? {
-                ...context.pageview,
-                userId: context.visit.userId,
-                userName: context.visit.userName,
-                lastActivityAt: context.visit.lastActivityAt,
-              }
-            : null;
-        },
-        findRecentVisitorSession: async (query) => {
-          const match = engine.indexes.findVisitor(query);
-          return match
-            ? { ...match.candidate, routeMatch: match.routeMatch }
-            : null;
-        },
-        insertBufferedCustomEvent: (record) => {
-          waiting = record;
-          return !engine.state.events.has(record.eventId);
-        },
-      });
+      const normalize = () =>
+        normalizeIngestRecord(envelope, {
+          env: this.host.env,
+          getVisitContext: async (site, id) => {
+            if (site !== this.host.siteId) return null;
+            const context = engine.realtime.visitContext(id);
+            return context
+              ? {
+                  ...context.pageview,
+                  userId: context.visit.userId,
+                  userName: context.visit.userName,
+                  lastActivityAt: context.visit.lastActivityAt,
+                }
+              : null;
+          },
+          findRecentVisitorSession: async (query) => {
+            const match = engine.indexes.findVisitor(query);
+            return match
+              ? { ...match.candidate, routeMatch: match.routeMatch }
+              : null;
+          },
+          insertBufferedCustomEvent: (record) => {
+            waiting = record;
+            return !engine.state.events.has(record.eventId);
+          },
+        });
+      const result = await (logger
+        ? logger.measure("do.ingest.normalize", normalize)
+        : normalize());
       const record = result.record;
+      if (!record)
+        logger?.warn("do.ingest.ignored." + (result.reason || "unknown"));
       let input: CoreInput | undefined;
       const t = this.host.now();
       if (record) {
@@ -257,7 +272,9 @@ export class LogDoEngine {
       () => {},
     );
     const { completion } = await operation;
-    return completion;
+    const response = await completion;
+    logger?.info("do.ingest.completed");
+    return response;
   }
 
   snapshot(url: URL): Response {

@@ -119,8 +119,10 @@ export class IngestDurableObject extends DurableObject {
   private readonly doState: DurableObjectState;
   private readonly doEnv: Env;
   private engineReady: Promise<void> | undefined;
-  private readonly initialMarker: ReturnType<typeof readMigrationMarker>;
   private engineInitialized = false;
+  private activeEngineCalls = 0;
+  private engineRetryAt: number | null = null;
+  private engineRetryAttempts = 0;
   private readonly sql: IngestSqlAccess;
   private logdo: LogDoEngine | null = null;
   private readonly dictionaryIds = new Map<string, number>();
@@ -149,10 +151,8 @@ export class IngestDurableObject extends DurableObject {
     // Only synchronous local initialization belongs in the constructor.
     // Migration may require paginated D1 reads, which must not hold the
     // platform's 30-second blockConcurrencyWhile gate.
-    this.initialMarker = readMigrationMarker(
-      instrumentLogDoStorage(state.storage),
-    );
-    if (this.initialMarker?.phase !== "v2") this.sql.initializeSchema();
+    const marker = readMigrationMarker(instrumentLogDoStorage(state.storage));
+    if (marker?.phase !== "v2") this.sql.initializeSchema();
   }
 
   /** Every data-bearing entry point awaits the same initialization. Unlike
@@ -164,9 +164,34 @@ export class IngestDurableObject extends DurableObject {
     }));
   }
 
+  /** Existing traffic can retry a deferred transition at an idle boundary. */
+  private enterEngine(): () => void {
+    if (
+      this.activeEngineCalls === 0 &&
+      this.engineRetryAt !== null &&
+      Date.now() >= this.engineRetryAt
+    ) {
+      this.engineRetryAt = null;
+      this.engineInitialized = false;
+      this.engineReady = undefined;
+    }
+    this.activeEngineCalls++;
+    return () => {
+      this.activeEngineCalls--;
+    };
+  }
+
+  private deferEngineTransition() {
+    const delay = Math.min(
+      15 * 60_000,
+      60_000 * 2 ** Math.min(this.engineRetryAttempts++, 4),
+    );
+    this.engineRetryAt = Date.now() + delay;
+  }
+
   private async initializeEngine(): Promise<void> {
     const storage = instrumentLogDoStorage(this.doState.storage);
-    const marker = this.initialMarker;
+    const marker = readMigrationMarker(storage);
     const name = this.doState.id?.name;
     if (name && marker && name !== marker.siteId)
       throw new Error("LogDO namespace site mismatch");
@@ -194,12 +219,14 @@ export class IngestDurableObject extends DurableObject {
             siteId: marker.siteId,
             sitePk,
             now: Date.now(),
+            confirmEpoch: () => this.doState.storage.sync(),
           });
         } catch (error) {
           // Rollback may already have fenced the prior coordinator. Restore
           // a fresh V2 owner only if the authoritative marker still says V2.
           if (readMigrationMarker(storage)?.phase !== "v2") throw error;
           console.warn("LogDO rollback deferred", errorLogData(error));
+          this.deferEngineTransition();
           this.logdo = createLogDoRuntime(
             this.doState,
             this.doEnv,
@@ -252,6 +279,7 @@ export class IngestDurableObject extends DurableObject {
       // A failed preparation/transaction leaves V1 authoritative.
       if (readMigrationMarker(storage)?.phase === "v2") throw error;
       console.warn("LogDO activation deferred", errorLogData(error));
+      this.deferEngineTransition();
       return;
     }
     await this.doState.storage.sync();
@@ -323,6 +351,7 @@ export class IngestDurableObject extends DurableObject {
     logger.setRouteKey(doRoute);
     logger.info("do.request.started");
 
+    const release = this.enterEngine();
     try {
       return await runWithInvocationLogger(logger, async () => {
         await logger.measure("do.schema_ready", () => this.schemaReady);
@@ -347,6 +376,7 @@ export class IngestDurableObject extends DurableObject {
       });
       throw error;
     } finally {
+      release();
       logger.info("do.request.completed");
       logger.emit();
     }
@@ -435,6 +465,7 @@ export class IngestDurableObject extends DurableObject {
     registerInvocationMetrics(this.doEnv, logger);
     logger.setRouteKey("do.alarm");
     logger.info("do.alarm.started");
+    const release = this.enterEngine();
     try {
       await runWithInvocationLogger(logger, async () => {
         await logger.measure("do.schema_ready", () => this.schemaReady);
@@ -471,6 +502,7 @@ export class IngestDurableObject extends DurableObject {
       logger.error("do.alarm.failed", errorLogData(error));
       throw error;
     } finally {
+      release();
       logger.info("do.alarm.completed");
       logger.emit();
     }
@@ -643,6 +675,7 @@ export class IngestDurableObject extends DurableObject {
     registerInvocationMetrics(this.doEnv, logger);
     logger.setRouteKey("do.websocket.snapshot_refresh");
     let ok = false;
+    const release = this.enterEngine();
     try {
       await runWithInvocationLogger(logger, async () => {
         await this.schemaReady;
@@ -657,6 +690,7 @@ export class IngestDurableObject extends DurableObject {
     } catch (error) {
       logger.error("do.websocket.snapshot_refresh_failed", errorLogData(error));
     } finally {
+      release();
       logger.setRequest({
         route: "/ws",
         method: "WEBSOCKET",

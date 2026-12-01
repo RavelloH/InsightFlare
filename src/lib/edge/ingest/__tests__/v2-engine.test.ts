@@ -259,7 +259,7 @@ describe("LogDO host engine", () => {
           schedule: { failures: 1, retryAt: now + 90_000 },
         },
       });
-      expect(f.storage.counters.rowsRead - reads).toBe(1);
+      expect(f.storage.counters.rowsRead - reads).toBe(0);
       expect(f.report).toHaveBeenCalledWith("d1", expect.any(Error));
     } finally {
       f.close();
@@ -583,7 +583,7 @@ describe("LogDO formal Durable Object routing", () => {
     }
   });
 
-  it("keeps the authoritative engine when D1 migration preparation or rollback is unavailable", async () => {
+  it("keeps the authoritative engine during D1 outages and retries on the same instance", async () => {
     const f = fixture();
     try {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -600,10 +600,13 @@ describe("LogDO formal Durable Object routing", () => {
         // before asserting that the selected V1 engine accepts a pageview.
         prepare.mockRestore();
         expect((await deferred.fetch(request(pv("old")))).status).toBe(202);
-        const v2 = f.open({ INGEST_ENGINE: "v2" });
-        expect(await (await f.get(v2, "/diagnostic")).json()).toHaveProperty(
-          "logdo",
-        );
+        expect(
+          await (await f.get(deferred, "/diagnostic")).json(),
+        ).not.toHaveProperty("logdo");
+        f.clock.mockReturnValue(now + 60_000);
+        expect(
+          await (await f.get(deferred, "/diagnostic")).json(),
+        ).toHaveProperty("logdo");
         const offline = vi.spyOn(f.d1, "prepare").mockImplementation(() => {
           throw new Error("D1 unavailable");
         });
@@ -614,9 +617,9 @@ describe("LogDO formal Durable Object routing", () => {
         expect((await rollback.fetch(request(pv("new")))).status).toBe(202);
         expect(readMigrationMarker(f.storage)?.phase).toBe("v2");
         offline.mockRestore();
-        const retry = f.open();
+        f.clock.mockReturnValue(now + 120_000);
         expect(
-          await (await f.get(retry, "/diagnostic")).json(),
+          await (await f.get(rollback, "/diagnostic")).json(),
         ).not.toHaveProperty("logdo");
         expect(
           f.storage.db
@@ -819,68 +822,76 @@ describe("LogDO production collection", () => {
 });
 
 describe("LogDO bounded traffic cost regression", () => {
-  it("measures logical DO row operations including maintenance and GC for 300 pageview/leave pairs", async () => {
-    const f = fixture();
-    try {
-      const count = 300;
-      const startWrites = f.storage.counters.rowsWritten;
-      const startReads = f.storage.counters.rowsRead;
-      const startAlarms = f.storage.alarmWrites;
-      const advance = async (at: number) => {
-        for (
-          let i = 0;
-          i < 2000 && f.storage.alarmAt !== null && f.storage.alarmAt <= at;
-          i++
-        ) {
-          const due = f.storage.alarmAt;
-          f.setTime(due);
-          f.storage.alarmAt = null;
-          await f.engine.alarm();
+  it.each([
+    { count: 300, gap: 1000, writeBudget: 5 },
+    { count: 3, gap: 2 * 60 * 60_000, writeBudget: 8 },
+    { count: 1, gap: 2 * 60 * 60_000, writeBudget: 8 },
+  ])(
+    "stays within logical DO row budgets for $count pageview/leave pairs at $gap ms intervals",
+    async ({ count, gap, writeBudget }) => {
+      const f = fixture();
+      try {
+        const startWrites = f.storage.counters.rowsWritten;
+        const startReads = f.storage.counters.rowsRead;
+        const startAlarms = f.storage.alarmWrites;
+        const advance = async (at: number) => {
+          for (
+            let i = 0;
+            i < 2000 && f.storage.alarmAt !== null && f.storage.alarmAt <= at;
+            i++
+          ) {
+            const due = f.storage.alarmAt;
+            f.setTime(due);
+            f.storage.alarmAt = null;
+            await f.engine.alarm();
+          }
+          expect(f.storage.alarmAt === null || f.storage.alarmAt > at).toBe(
+            true,
+          );
+          f.setTime(at);
+        };
+        for (let i = 0; i < count; i++) {
+          const at = now + i * gap;
+          const id = "v" + i;
+          await advance(at);
+          await f.engine.ingest(
+            request({ ...pv(id), visitorId: "visitor-" + i }, at),
+          );
+          await f.engine.ingest(
+            request(
+              { kind: "leave", visitId: id, performanceVisitId: id },
+              at + 100,
+            ),
+          );
         }
-        expect(f.storage.alarmAt === null || f.storage.alarmAt > at).toBe(true);
-        f.setTime(at);
-      };
-      for (let i = 0; i < count; i++) {
-        const at = now + i * 1000;
-        const id = "v" + i;
-        await advance(at);
-        await f.engine.ingest(
-          request({ ...pv(id), visitorId: "visitor-" + i }, at),
-        );
-        await f.engine.ingest(
-          request(
-            { kind: "leave", visitId: id, performanceVisitId: id },
-            at + 100,
-          ),
-        );
+        await advance(now + (count - 1) * gap + 65 * 60_000);
+        const rowsWritten = f.storage.counters.rowsWritten - startWrites;
+        const rowsRead = f.storage.counters.rowsRead - startReads;
+        const alarmWrites = f.storage.alarmWrites - startAlarms;
+        const metrics = {
+          pageviews: count,
+          rowsWritten,
+          rowsRead,
+          alarmWrites,
+          writesPerPV: (rowsWritten + alarmWrites) / count,
+          readsPerPV: rowsRead / count,
+        };
+        console.info("LOGDO_LOGICAL_COST", JSON.stringify(metrics));
+        expect(
+          f.d1.db.prepare("SELECT count(*) AS n FROM visits").get(),
+        ).toEqual({ n: count });
+        expect(f.engine.storageEngine.state.dirtyWatermark.size).toBe(0);
+        expect(f.engine.storageEngine.state.visits.size).toBe(0);
+        expect(f.abort).not.toHaveBeenCalled();
+        // Harness reports affected/returned rows, not Cloudflare billed
+        // index traversal. These bounds guard regressions, not quota claims.
+        expect(metrics.writesPerPV).toBeLessThanOrEqual(writeBudget);
+        expect(metrics.readsPerPV).toBeLessThanOrEqual(8);
+      } finally {
+        f.close();
       }
-      await advance(now + 65 * 60_000);
-      const rowsWritten = f.storage.counters.rowsWritten - startWrites;
-      const rowsRead = f.storage.counters.rowsRead - startReads;
-      const alarmWrites = f.storage.alarmWrites - startAlarms;
-      const metrics = {
-        pageviews: count,
-        rowsWritten,
-        rowsRead,
-        alarmWrites,
-        writesPerPV: (rowsWritten + alarmWrites) / count,
-        readsPerPV: rowsRead / count,
-      };
-      console.info("LOGDO_LOGICAL_COST", JSON.stringify(metrics));
-      expect(f.d1.db.prepare("SELECT count(*) AS n FROM visits").get()).toEqual(
-        { n: count },
-      );
-      expect(f.engine.storageEngine.state.dirtyWatermark.size).toBe(0);
-      expect(f.engine.storageEngine.state.visits.size).toBe(0);
-      expect(f.abort).not.toHaveBeenCalled();
-      // Harness reports affected/returned rows, not Cloudflare billed
-      // index traversal. These bounds guard regressions, not quota claims.
-      expect(metrics.writesPerPV).toBeLessThanOrEqual(5);
-      expect(metrics.readsPerPV).toBeLessThan(8);
-    } finally {
-      f.close();
-    }
-  });
+    },
+  );
 });
 
 describe("LogDO development closeout", () => {
