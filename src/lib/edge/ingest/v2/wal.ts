@@ -1,6 +1,6 @@
 import type { SqlBinding } from "@/lib/edge/ingest/sql";
 
-import type { LogLine } from "./lines";
+import type { LegacyEventRecord, LogLine } from "./lines";
 
 export const WAL_TARGET_BYTES = 64 * 1024;
 
@@ -293,4 +293,17 @@ export function readWalRange(
     throw new Error(`Missing LogDO WAL seq ${result.nextSeq}`);
   }
   return result;
+}
+
+/** Resolve a checkpointed dependency from its pinned WAL sequence. */
+export function readLegacyEventRecord(
+  storage: WalStorage,
+  seq: number,
+  eventId: string,
+): LegacyEventRecord {
+  const line = readWalRange(storage, seq, seq, 1).lines[0];
+  if (line?.k !== "ev" || line.r.eventId !== eventId) {
+    throw new Error(`Invalid LogDO event reference ${eventId} at ${seq}`);
+  }
+  return line.r;
 }

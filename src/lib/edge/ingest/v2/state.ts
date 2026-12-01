@@ -1,7 +1,7 @@
 import type { AnalyticsSessionState } from "@/lib/edge/ingest/session-state";
 import type { NormalizedPageview } from "@/lib/edge/types";
 
-import type { FrozenVisit, LegacyEventRecord } from "./lines";
+import type { FrozenVisit } from "./lines";
 import type { VisitorCandidate } from "./visitor-index";
 
 export interface ColdVisitReference {
@@ -46,7 +46,10 @@ export interface VisitState {
 }
 
 export interface EventState {
-  record: LegacyEventRecord;
+  eventId: string;
+  visitId: string;
+  occurredAt: number;
+  receivedAt: number;
   seq: number;
   waitingForVisit: boolean;
 }

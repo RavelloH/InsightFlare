@@ -25,7 +25,13 @@ export type ReducerEffect =
       state: "hidden" | "visible";
     }
   | { kind: "identify"; visitId: string; known: boolean }
-  | { kind: "event"; record: LegacyEventRecord; visitId: string }
+  | {
+      kind: "event";
+      eventId: string;
+      seq: number;
+      visitId: string;
+      record?: LegacyEventRecord;
+    }
   | {
       kind: "session_ended";
       session: AnalyticsSessionState;
@@ -286,7 +292,8 @@ export function applyCoreLine(
           event.waitingForVisit = false;
           result.effects.push({
             kind: "event",
-            record: event.record,
+            eventId: event.eventId,
+            seq: event.seq,
             visitId: r.visitId,
           });
         }
@@ -410,7 +417,10 @@ export function applyCoreLine(
       if (state.events.has(r.eventId)) break;
       const visit = state.visits.get(r.visitId);
       state.events.set(r.eventId, {
-        record: r,
+        eventId: r.eventId,
+        visitId: r.visitId,
+        occurredAt: r.occurredAt,
+        receivedAt: r.receivedAt,
         seq: line.s,
         waitingForVisit: !visit,
       });
@@ -424,7 +434,13 @@ export function applyCoreLine(
           visit.lastActivityAt = r.occurredAt;
           visit.lastSeq = line.s;
         }
-        result.effects.push({ kind: "event", record: r, visitId: r.visitId });
+        result.effects.push({
+          kind: "event",
+          eventId: r.eventId,
+          seq: line.s,
+          visitId: r.visitId,
+          record: r,
+        });
       }
       result.changed = true;
       break;

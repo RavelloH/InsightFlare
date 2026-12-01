@@ -13,6 +13,7 @@ import {
   appendWalLine,
   initializeWalMeta,
   initializeWalSchema,
+  readLegacyEventRecord,
   readWalMeta,
 } from "@/lib/edge/ingest/v2/wal";
 import type { NormalizedPageview } from "@/lib/edge/types";
@@ -131,6 +132,45 @@ describe("LogDO checkpoint and core recovery", () => {
       expect(
         recoverCoreState(storage.restart()).state.visits.get("one")?.pvSeq,
       ).toBe(1);
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("keeps pending event payload in WAL while checkpointing only its reference", () => {
+    const storage = ready();
+    try {
+      const state = createReducerState();
+      const record = {
+        siteId: "site-1",
+        visitId: "missing",
+        eventId: "event-1",
+        eventName: "click",
+        eventDataJson: JSON.stringify({
+          large: "event-payload-marker".repeat(3000),
+        }),
+        occurredAt: 1,
+        receivedAt: 1,
+        userId: "",
+        source: "browser" as const,
+        sessionId: null,
+        visitorId: null,
+      };
+      const line: CoreLine = { s: 1, t: 1, k: "ev", r: record };
+      applyCoreLine(state, line);
+      appendWalLine(storage, line);
+      const checkpoint = writeCheckpoint(storage, state);
+      const payload = storage.sql.exec("SELECT p FROM ckpt").toArray()[0]?.p;
+      expect(String(payload)).not.toContain("event-payload-marker");
+      expect(checkpoint.bytes).toBeLessThan(1000);
+      const recovered = recoverCoreState(storage.restart());
+      expect(recovered.state.events.get("event-1")).toMatchObject({
+        seq: 1,
+        waitingForVisit: true,
+      });
+      expect(
+        readLegacyEventRecord(storage, 1, "event-1").eventDataJson,
+      ).toContain("event-payload-marker");
     } finally {
       storage.close();
     }
