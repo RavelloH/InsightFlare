@@ -5,6 +5,7 @@ import {
 import type { AnalyticsSessionState } from "@/lib/edge/ingest/session-state";
 import type { TrackerPerformancePayload } from "@/lib/edge/types";
 
+import { enqueueDependency, wakeVisitDependencies } from "./deps";
 import type { CoreLine, FrozenVisit, LegacyEventRecord } from "./lines";
 import type { ReducerState, VisitState } from "./state";
 
@@ -280,6 +281,24 @@ export function applyCoreLine(
         );
       }
       state.visits.set(r.visitId, createVisit(line));
+      const createdVisit = state.visits.get(r.visitId)!;
+      const pendingIdentity = state.pendingIdentitiesByVisit.get(r.visitId);
+      if (pendingIdentity) {
+        createdVisit.userId = pendingIdentity.userId;
+        createdVisit.userName = pendingIdentity.userName;
+        state.pendingIdentitiesByVisit.delete(r.visitId);
+      }
+      const pendingPerformance = state.pendingPerformanceByVisit.get(r.visitId);
+      if (pendingPerformance) {
+        addPerformance(createdVisit, pendingPerformance.performance, line.s);
+        state.pendingPerformanceByVisit.delete(r.visitId);
+      }
+      wakeVisitDependencies(
+        state,
+        r.visitId,
+        state.pendingEventsByVisit.get(r.visitId) ?? [],
+        line.t,
+      );
       const sessionPageIndex = advanceSession(state, line);
       result.effects.push({
         kind: "pageview",
@@ -353,10 +372,26 @@ export function applyCoreLine(
       if (perfVisit) {
         result.changed = addPerformance(perfVisit, r.performance, line.s);
       } else if (r.performance) {
+        const previous = state.pendingPerformanceByVisit.get(
+          r.performanceVisitId,
+        );
+        const performance = { ...(previous?.performance ?? {}) };
+        for (const key of ["ttfb", "fcp", "lcp", "cls", "inp"] as const) {
+          const value = r.performance[key];
+          if (value !== undefined && value !== null) performance[key] = value;
+        }
         state.pendingPerformanceByVisit.set(r.performanceVisitId, {
-          performance: r.performance,
+          performance,
           seq: line.s,
         });
+        enqueueDependency(
+          state,
+          "performance",
+          r.performanceVisitId,
+          r.performanceVisitId,
+          line.s,
+          line.t,
+        );
         result.changed = true;
       }
       const visit = state.visits.get(r.visitId);
@@ -403,6 +438,14 @@ export function applyCoreLine(
           userName: r.userName,
           seq: line.s,
         });
+        enqueueDependency(
+          state,
+          "identify",
+          r.visitId,
+          r.visitId,
+          line.s,
+          line.t,
+        );
         result.changed = true;
       }
       result.effects.push({
@@ -428,6 +471,7 @@ export function applyCoreLine(
         const pending = state.pendingEventsByVisit.get(r.visitId) ?? [];
         pending.push(r.eventId);
         state.pendingEventsByVisit.set(r.visitId, pending);
+        enqueueDependency(state, "event", r.eventId, r.visitId, line.s, line.t);
         result.waitingForVisit = true;
       } else {
         if (visit.status === "open" && r.occurredAt > visit.lastActivityAt) {

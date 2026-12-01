@@ -54,12 +54,22 @@ export interface EventState {
   waitingForVisit: boolean;
 }
 
+export interface DependencyState {
+  kind: "event" | "identify" | "performance";
+  visitId: string;
+  seq: number;
+  firstAt: number;
+  attempts: number;
+  nextDueAt: number;
+}
+
 export interface ReducerState {
   seq: number;
   visits: Map<string, VisitState>;
   coldDirectory: Map<string, ColdVisitReference>;
   sessions: Map<string, AnalyticsSessionState>;
   events: Map<string, EventState>;
+  dependencies: Map<string, DependencyState>;
   pendingEventsByVisit: Map<string, string[]>;
   pendingIdentitiesByVisit: Map<
     string,
@@ -91,6 +101,7 @@ export function createReducerState(): ReducerState {
     coldDirectory: new Map(),
     sessions: new Map(),
     events: new Map(),
+    dependencies: new Map(),
     pendingEventsByVisit: new Map(),
     pendingIdentitiesByVisit: new Map(),
     pendingPerformanceByVisit: new Map(),
@@ -107,6 +118,7 @@ export interface SerializedReducerState {
   coldDirectory: Array<[string, ColdVisitReference]>;
   sessions: Array<[string, AnalyticsSessionState]>;
   events: Array<[string, EventState]>;
+  dependencies: Array<[string, DependencyState]>;
   pendingEventsByVisit: Array<[string, string[]]>;
   pendingIdentitiesByVisit: Array<
     [string, { userId: string; userName: string; seq: number }]
@@ -141,6 +153,7 @@ export function serializeReducerState(
     coldDirectory: [...state.coldDirectory],
     sessions: [...state.sessions],
     events: [...state.events],
+    dependencies: [...state.dependencies],
     pendingEventsByVisit: [...state.pendingEventsByVisit],
     pendingIdentitiesByVisit: [...state.pendingIdentitiesByVisit],
     pendingPerformanceByVisit: [...state.pendingPerformanceByVisit],
@@ -160,6 +173,7 @@ export function restoreReducerState(
     coldDirectory: new Map(data.coldDirectory ?? []),
     sessions: new Map(data.sessions),
     events: new Map(data.events),
+    dependencies: new Map(data.dependencies ?? []),
     pendingEventsByVisit: new Map(data.pendingEventsByVisit),
     pendingIdentitiesByVisit: new Map(data.pendingIdentitiesByVisit),
     pendingPerformanceByVisit: new Map(data.pendingPerformanceByVisit),

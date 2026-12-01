@@ -360,7 +360,55 @@ describe("LogDO deterministic reducer", () => {
       "event",
     ]);
     expect(state.events.get("event-1")?.waitingForVisit).toBe(false);
-    expect(state.pendingIdentitiesByVisit.get("late")?.userId).toBe("u1");
+    expect(state.visits.get("late")?.userId).toBe("u1");
+    expect(state.pendingIdentitiesByVisit.has("late")).toBe(false);
+    expect(
+      [...state.dependencies.values()].map(
+        (dependency) => dependency.nextDueAt,
+      ),
+    ).toEqual([T, T]);
+  });
+
+  it("applies pending performance when its Visit arrives", () => {
+    const state = createReducerState();
+    applyCoreLine(state, {
+      s: 1,
+      t: T,
+      k: "leave",
+      r: {
+        kind: "leave",
+        siteId: "site-1",
+        visitId: "missing",
+        performanceVisitId: "late",
+        receivedAt: T,
+        leaveAt: T,
+        durationMs: null,
+        exitReason: "pagehide",
+        performance: { lcp: 123 },
+      },
+    });
+    applyCoreLine(state, {
+      s: 2,
+      t: T + 1,
+      k: "leave",
+      r: {
+        kind: "leave",
+        siteId: "site-1",
+        visitId: "missing",
+        performanceVisitId: "late",
+        receivedAt: T + 1,
+        leaveAt: T + 1,
+        durationMs: null,
+        exitReason: "pagehide",
+        performance: { fcp: 456 },
+      },
+    });
+    expect(state.dependencies.get("performance\u0000late")?.seq).toBe(2);
+    applyCoreLine(state, pvLine(3, pageview("late")));
+    expect(state.visits.get("late")?.perfLcpMs).toBe(123);
+    expect(state.visits.get("late")?.perfFcpMs).toBe(456);
+    expect(state.pendingPerformanceByVisit.has("late")).toBe(false);
+    expect(state.dependencies.get("performance\u0000late")?.nextDueAt).toBe(T);
   });
 
   it("deduplicates events, advances only open Visits, and never extends the session", () => {

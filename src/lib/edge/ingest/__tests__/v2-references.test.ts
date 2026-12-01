@@ -57,7 +57,16 @@ describe("LogDO unified references", () => {
   });
 
   it("pins recovery, unacknowledged and in-flight intervals", () => {
-    const refs = new ReferenceGraph(createReducerState(), {
+    const state = createReducerState();
+    state.dependencies.set("event\u0000orphan", {
+      kind: "event",
+      visitId: "missing",
+      seq: 2,
+      firstAt: 0,
+      attempts: 0,
+      nextDueAt: 60_000,
+    });
+    const refs = new ReferenceGraph(state, {
       checkpointSeq: 10,
       cursor: 8,
       headFirst: 20,
@@ -69,7 +78,8 @@ describe("LogDO unified references", () => {
     expect(refs.blockPins(9, 10)).toContain("d1_cursor");
     expect(refs.blockPins(11, 12)).toContain("recovery_tail");
     expect(refs.blockPins(20, 20)).toContain("active_head");
-    expect(refs.canCollectBlock(1, 2)).toBe(true);
+    expect(refs.canCollectBlock(1, 1)).toBe(true);
+    expect(refs.blockPins(2, 2)).toContain("exact_reference");
   });
 
   it("retains cold segments referenced by the live or committed checkpoint generation", () => {

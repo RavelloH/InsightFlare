@@ -112,6 +112,7 @@ export function readCheckpoint(
       coldDirectory: [],
       sessions: [],
       events: [],
+      dependencies: [],
       pendingEventsByVisit: [],
       pendingIdentitiesByVisit: [],
       pendingPerformanceByVisit: [],

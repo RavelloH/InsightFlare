@@ -35,6 +35,8 @@ export class ReferenceGraph {
     for (const seq of options.coldVisitPvSeqs ?? []) seqs.add(seq);
     for (const visit of state.visits.values()) seqs.add(visit.pvSeq);
     for (const event of state.events.values()) seqs.add(event.seq);
+    for (const dependency of state.dependencies.values())
+      seqs.add(dependency.seq);
     for (const pending of state.pendingIdentitiesByVisit.values())
       seqs.add(pending.seq);
     for (const pending of state.pendingPerformanceByVisit.values())
