@@ -558,6 +558,32 @@ describe("LogDO visitor index", () => {
     source: "local",
   };
 
+  it("checkpoints imported D1-only candidates through a restart", () => {
+    const state = createReducerState();
+    new MemoryIndexes(state, [{ ...base, source: "persisted" }]);
+    expect(state.detachedVisitorCandidates.size).toBe(1);
+    const recovered = restoreReducerState(serializeReducerState(state));
+    const indexes = new MemoryIndexes(recovered);
+    expect(
+      indexes.findVisitor({
+        siteId: "site-1",
+        visitorId: "visitor-1",
+        visitId: "new",
+        startedAt: T + 23 * 60 * 60_000,
+        sessionWindowMs: 1440 * 60_000,
+      })?.candidate.visitId,
+    ).toBe("old");
+    indexes.apply({
+      s: 1,
+      t: T + 25 * 60 * 60_000,
+      k: "fin",
+      ids: [],
+      cold: [],
+      sess: [],
+    });
+    expect(recovered.detachedVisitorCandidates.size).toBe(0);
+  });
+
   it("preserves V1 local-first matching even when a D1 candidate scores better", () => {
     const match = findVisitorCandidate(
       [

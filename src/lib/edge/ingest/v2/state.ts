@@ -72,6 +72,7 @@ export interface ReducerState {
   events: Map<string, EventState>;
   dependencies: Map<string, DependencyState>;
   dirtyWatermark: Map<string, number>;
+  detachedVisitorCandidates: Map<string, VisitorCandidate>;
   pendingEventsByVisit: Map<string, string[]>;
   pendingIdentitiesByVisit: Map<
     string,
@@ -106,6 +107,7 @@ export function createReducerState(): ReducerState {
     events: new Map(),
     dependencies: new Map(),
     dirtyWatermark: new Map(),
+    detachedVisitorCandidates: new Map(),
     pendingEventsByVisit: new Map(),
     pendingIdentitiesByVisit: new Map(),
     pendingPerformanceByVisit: new Map(),
@@ -124,6 +126,7 @@ export interface SerializedReducerState {
   events: Array<[string, EventState]>;
   dependencies: Array<[string, DependencyState]>;
   dirtyWatermark: Array<[string, number]>;
+  detachedVisitorCandidates: Array<[string, VisitorCandidate]>;
   pendingEventsByVisit: Array<[string, string[]]>;
   pendingIdentitiesByVisit: Array<
     [string, { userId: string; userName: string; seq: number }]
@@ -160,6 +163,7 @@ export function serializeReducerState(
     events: [...state.events],
     dependencies: [...state.dependencies],
     dirtyWatermark: [...state.dirtyWatermark],
+    detachedVisitorCandidates: [...state.detachedVisitorCandidates],
     pendingEventsByVisit: [...state.pendingEventsByVisit],
     pendingIdentitiesByVisit: [...state.pendingIdentitiesByVisit],
     pendingPerformanceByVisit: [...state.pendingPerformanceByVisit],
@@ -195,6 +199,7 @@ export function restoreReducerState(
     events: new Map(data.events),
     dependencies: new Map(data.dependencies ?? []),
     dirtyWatermark: new Map(data.dirtyWatermark ?? []),
+    detachedVisitorCandidates: new Map(data.detachedVisitorCandidates ?? []),
     pendingEventsByVisit: new Map(data.pendingEventsByVisit),
     pendingIdentitiesByVisit: new Map(data.pendingIdentitiesByVisit),
     pendingPerformanceByVisit: new Map(data.pendingPerformanceByVisit),

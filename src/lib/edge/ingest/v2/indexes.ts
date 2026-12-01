@@ -23,6 +23,7 @@ interface Deadline {
 const COLD_IDLE_MS = 30 * 60_000;
 const HOT_OVERFLOW_IDLE_MS = 5 * 60_000;
 const HOT_MAX_VISITS = 20_000;
+const MAX_SESSION_WINDOW_MS = 1440 * 60_000;
 
 class DeadlineHeap {
   private readonly items: Deadline[] = [];
@@ -89,8 +90,10 @@ export class MemoryIndexes {
   private readonly sessionHeap = new DeadlineHeap();
   private readonly idleHeap = new DeadlineHeap();
   private readonly overflowIdleHeap = new DeadlineHeap();
+  private readonly detachedHeap = new DeadlineHeap();
   private readonly visitVersions = new Map<string, number>();
   private readonly sessionVersions = new Map<string, number>();
+  private readonly detachedVersions = new Map<string, number>();
   private readonly activeMinuteByVisit = new Map<string, number>();
   private readonly activeBuckets = new Map<number, Set<string>>();
   private readonly visitors = new Map<string, Map<string, VisitorCandidate>>();
@@ -100,7 +103,10 @@ export class MemoryIndexes {
     private readonly state: ReducerState,
     migratedCandidates: Iterable<VisitorCandidate> = [],
   ) {
-    for (const candidate of migratedCandidates) this.setCandidate(candidate);
+    for (const candidate of [...state.detachedVisitorCandidates.values()])
+      this.putDetachedCandidate(candidate);
+    for (const candidate of migratedCandidates)
+      this.putDetachedCandidate(candidate);
     for (const visitId of state.visits.keys()) this.syncVisit(visitId);
     for (const visitId of state.coldDirectory.keys()) this.syncVisit(visitId);
     for (const sessionId of state.sessions.keys()) this.syncSession(sessionId);
@@ -112,6 +118,58 @@ export class MemoryIndexes {
     group.set(candidate.visitId, candidate);
     this.visitors.set(key, group);
     this.visitorKeyByVisit.set(candidate.visitId, key);
+  }
+
+  private removeCandidate(visitId: string): void {
+    const key = this.visitorKeyByVisit.get(visitId);
+    if (!key) return;
+    const group = this.visitors.get(key);
+    group?.delete(visitId);
+    if (group?.size === 0) this.visitors.delete(key);
+    this.visitorKeyByVisit.delete(visitId);
+  }
+
+  private putDetachedCandidate(candidate: VisitorCandidate): void {
+    this.state.detachedVisitorCandidates.set(candidate.visitId, candidate);
+    this.setCandidate(candidate);
+    const version = (this.detachedVersions.get(candidate.visitId) ?? 0) + 1;
+    this.detachedVersions.set(candidate.visitId, version);
+    this.detachedHeap.push({
+      at: candidate.lastActivityAt + MAX_SESSION_WINDOW_MS,
+      id: candidate.visitId,
+      version,
+    });
+  }
+
+  private clearDetachedCandidate(visitId: string): void {
+    if (this.state.detachedVisitorCandidates.delete(visitId)) {
+      this.detachedVersions.set(
+        visitId,
+        (this.detachedVersions.get(visitId) ?? 0) + 1,
+      );
+    }
+  }
+
+  private pruneDetachedCandidates(now: number): void {
+    while ((this.detachedHeap.peek()?.at ?? Infinity) < now) {
+      const item = this.detachedHeap.pop()!;
+      if (this.detachedVersions.get(item.id) !== item.version) continue;
+      this.clearDetachedCandidate(item.id);
+      this.removeCandidate(item.id);
+    }
+  }
+
+  private rebuildDetachedHeap(): void {
+    while (this.detachedHeap.pop()) {
+      /* discard stale entries */
+    }
+    for (const [id, candidate] of this.state.detachedVisitorCandidates) {
+      this.detachedHeap.push({
+        at: candidate.lastActivityAt + MAX_SESSION_WINDOW_MS,
+        id,
+        version: this.detachedVersions.get(id)!,
+      });
+    }
   }
 
   syncVisit(visitId: string): void {
@@ -128,6 +186,7 @@ export class MemoryIndexes {
     if (!visit) {
       const cold = this.state.coldDirectory.get(visitId);
       if (cold) {
+        this.clearDetachedCandidate(visitId);
         this.setCandidate(cold.candidate);
         if (cold.candidate.status === "open") {
           this.visitHeap.push({
@@ -139,14 +198,15 @@ export class MemoryIndexes {
         return;
       }
       const key = this.visitorKeyByVisit.get(visitId);
-      if (key) {
-        const group = this.visitors.get(key);
-        group?.delete(visitId);
-        if (group?.size === 0) this.visitors.delete(key);
-        this.visitorKeyByVisit.delete(visitId);
+      const candidate = key && this.visitors.get(key)?.get(visitId);
+      if (candidate) {
+        const detached = { ...candidate, source: "persisted" as const };
+        if (!this.state.detachedVisitorCandidates.has(visitId))
+          this.putDetachedCandidate(detached);
       }
       return;
     }
+    this.clearDetachedCandidate(visitId);
     const deadline = visitDeadline(visit);
     if (deadline !== null)
       this.visitHeap.push({ at: deadline, id: visitId, version });
@@ -237,6 +297,12 @@ export class MemoryIndexes {
     if (this.sessionHeap.size > this.state.sessions.size * 3 + 32) {
       this.rebuildSessionHeap();
     }
+    this.pruneDetachedCandidates(line.t);
+    if (
+      this.detachedHeap.size >
+      this.state.detachedVisitorCandidates.size * 3 + 32
+    )
+      this.rebuildDetachedHeap();
     return result;
   }
 

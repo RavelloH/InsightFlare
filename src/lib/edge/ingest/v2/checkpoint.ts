@@ -124,6 +124,7 @@ export function readCheckpoint(
       events: [],
       dependencies: [],
       dirtyWatermark: [],
+      detachedVisitorCandidates: [],
       pendingEventsByVisit: [],
       pendingIdentitiesByVisit: [],
       pendingPerformanceByVisit: [],
