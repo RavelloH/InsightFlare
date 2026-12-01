@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { RealtimeStatusDot } from "@insightflare/product-ui/realtime";
 import { AnimatedNumber } from "@insightflare/ui/animated-number";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
+import { Card, CardContent } from "@insightflare/ui/card";
 import {
   Tooltip,
   TooltipContent,
@@ -212,7 +214,7 @@ export function RealtimePanelTrend({
         {values.map((value, i) => (
           <div
             key={minute - (TREND_MINUTES - 1 - i) * MINUTE_MS}
-            className="min-w-0 flex-1 rounded-none bg-foreground/50 hover:bg-foreground"
+            className="min-w-0 flex-1 rounded-none bg-primary/60 transition-[height,background-color] duration-300 ease-out hover:bg-primary motion-reduce:transition-none"
             style={{
               height:
                 value === 0 ? "1px" : Math.max(2, (value / max) * 32) + "px",
@@ -307,89 +309,108 @@ export function RealtimeStatusPanel({
       : state.presenceLimited
         ? labels.presenceUnavailable
         : null;
-  const numberFormat = useMemo(
-    () => new Intl.NumberFormat(intlLocale(locale)),
-    [locale],
-  );
   const siteBase = realtimeHref?.replace(/\/realtime$/, "");
 
   return (
     <div className="flex min-h-full flex-col gap-5">
-      <div className="space-y-3">
-        <div className="flex items-end justify-between gap-4">
-          <div className="space-y-1">
-            <p className="text-sm text-muted-foreground">{labels.activeNow}</p>
-            <div className="font-mono text-3xl font-semibold tabular-nums">
-              {presenceReady ? (
-                <AnimatedNumber value={state.activeNow} continuous />
-              ) : (
-                "--"
-              )}
-            </div>
-          </div>
-          <dl className="grid shrink-0 grid-cols-2 gap-x-4 text-right">
-            {(
-              [
-                [labels.panelVisitors30m, state.visitorsLast30m],
-                [labels.panelViews30m, state.viewsLast30m],
-              ] as const
-            ).map(([label, value]) => (
-              <div key={label} className="min-w-0">
-                <dt className="text-[11px] text-muted-foreground">{label}</dt>
-                <dd className="font-mono text-sm font-medium tabular-nums">
-                  {ready ? numberFormat.format(value) : "--"}
-                </dd>
+      <Card size="sm" className="w-full gap-0 py-3">
+        <CardContent className="space-y-3 px-3">
+          <div className="flex items-end justify-between gap-4">
+            <div className="space-y-1">
+              <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                <RealtimeStatusDot
+                  status={state.status}
+                  pulse={presenceReady && mode !== "snapshot"}
+                />
+                {labels.activeNow}
+              </p>
+              <div className="font-mono text-3xl font-semibold tabular-nums">
+                <AutoTransition
+                  type="fade"
+                  duration={0.16}
+                  initial={false}
+                  presenceMode="wait"
+                >
+                  {presenceReady ? (
+                    <span key="value">
+                      <AnimatedNumber value={state.activeNow} continuous />
+                    </span>
+                  ) : (
+                    <span key="empty">--</span>
+                  )}
+                </AutoTransition>
               </div>
-            ))}
-          </dl>
-        </div>
-        {ready ? (
-          <RealtimePanelTrend
-            events={state.events}
-            label={labels.panelViewsTrend}
-            locale={intlLocale(locale)}
-            startLabel={labels.panelTrendStart}
-            endLabel={labels.panelTrendEnd}
-          />
+            </div>
+            <dl className="grid shrink-0 grid-cols-2 gap-x-5 text-right">
+              {(
+                [
+                  [labels.panelVisitors30m, state.visitorsLast30m],
+                  [labels.panelViews30m, state.viewsLast30m],
+                ] as const
+              ).map(([label, value]) => (
+                <div key={label} className="min-w-0">
+                  <dt className="text-[11px] text-muted-foreground">{label}</dt>
+                  <dd className="font-mono text-sm font-medium tabular-nums">
+                    {ready ? <AnimatedNumber value={value} continuous /> : "--"}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+          <AutoResizer duration={0.24}>
+            {ready ? (
+              <RealtimePanelTrend
+                events={state.events}
+                label={labels.panelViewsTrend}
+                locale={intlLocale(locale)}
+                startLabel={labels.panelTrendStart}
+                endLabel={labels.panelTrendEnd}
+              />
+            ) : null}
+          </AutoResizer>
+        </CardContent>
+      </Card>
+      <AutoTransition type="fade" duration={0.2} initial={false}>
+        {sessionsReady ? (
+          <div key="sessions" className="space-y-5">
+            <RealtimeActivePages rows={rows} messages={messages} />
+            <RealtimeLiveSessions
+              rows={rows}
+              events={state.events}
+              messages={messages}
+              locale={locale}
+              siteBase={siteBase}
+              onNavigate={onNavigate}
+            />
+          </div>
         ) : null}
-      </div>
-      {sessionsReady ? (
-        <>
-          <RealtimeActivePages
-            rows={rows}
-            messages={messages}
-            locale={locale}
-          />
-          <RealtimeLiveSessions
-            rows={rows}
-            events={state.events}
-            messages={messages}
-            locale={locale}
-            siteBase={siteBase}
-            onNavigate={onNavigate}
-          />
-        </>
-      ) : null}
+      </AutoTransition>
       <div className="mt-auto space-y-3 border-t pt-3">
         <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
-          <span className="inline-flex shrink-0 items-center gap-1.5">
-            <RealtimeStatusDot status={state.status} pulse={false} />
-            {realtimeStatusText(messages, state.status)}
-          </span>
+          <AutoTransition type="fade" duration={0.16} initial={false}>
+            <span key={state.status} className="block shrink-0">
+              {realtimeStatusText(messages, state.status)}
+            </span>
+          </AutoTransition>
           <AutoTransition type="fade" initial={false}>
             <span key={mode} className="block text-right">
               {modeText}
             </span>
           </AutoTransition>
         </div>
-        {limitation ? (
-          <p
-            className="border px-3 py-2 text-xs text-muted-foreground"
-            data-realtime-panel-limitation
-          >
-            {limitation}
-          </p>
-        ) : null}
+        <AutoResizer duration={0.24}>
+          <AutoTransition type="fade" duration={0.18} initial={false}>
+            {limitation ? (
+              <p
+                key={limitation}
+                className="border border-dashed px-3 py-2 text-xs text-muted-foreground"
+                data-realtime-panel-limitation
+              >
+                {limitation}
+              </p>
+            ) : null}
+          </AutoTransition>
+        </AutoResizer>
         {realtimeHref && mode !== "native" ? (
           <Button variant="outline" className="w-full" asChild>
             <Link href={realtimeHref} onClick={onNavigate}>

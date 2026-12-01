@@ -18,6 +18,9 @@ import type {
 } from "@/lib/realtime/types";
 
 const { push } = vi.hoisted(() => ({ push: vi.fn() }));
+vi.mock("@insightflare/ui/animated-number", () => ({
+  AnimatedNumber: ({ value }: { value: number }) => <span>{value}</span>,
+}));
 vi.mock("@/lib/router", () => ({
   default: ({ children }: { children: unknown }) => children,
   useRouter: () => ({ push }),
@@ -215,7 +218,7 @@ describe("live session panel views", () => {
     const rows = buildLiveSessionRows(events, NOW);
     await render(
       <>
-        <RealtimeActivePages rows={rows} messages={messages} locale="en" />
+        <RealtimeActivePages rows={rows} messages={messages} />
         <RealtimeLiveSessions
           rows={rows}
           events={events}
@@ -248,6 +251,9 @@ describe("live session panel views", () => {
       />,
     );
     expect(container.textContent).toContain(messages.realtime.panelOnlineEmpty);
+    // AutoTransition waits for the empty state to exit; start from a fresh root.
+    await act(async () => root.unmount());
+    root = createRoot(container);
 
     const many = Array.from({ length: 25 }, (_, index) =>
       event({
