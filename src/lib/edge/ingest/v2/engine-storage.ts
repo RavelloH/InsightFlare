@@ -6,6 +6,7 @@ import {
 } from "./cold-tier";
 import { applyEpochLine, writeEpochLine } from "./control";
 import type { ControlLine, CoreLine } from "./lines";
+import { LogDoRealtimeView } from "./realtime-view";
 import { prepareColdContext, recoverCoreState } from "./recovery";
 import {
   checkpointColdSegmentIds,
@@ -31,6 +32,7 @@ export class LogDoStorageEngine {
   private failed = false;
   private readonly recovered: ReturnType<typeof recoverCoreState>;
   private checkpointSegments: Set<number>;
+  readonly realtime: LogDoRealtimeView;
 
   constructor(
     private readonly storage: WalStorage,
@@ -38,6 +40,11 @@ export class LogDoStorageEngine {
   ) {
     this.recovered = recoverCoreState(storage);
     this.checkpointSegments = this.recovered.checkpointColdSegmentIds;
+    this.realtime = new LogDoRealtimeView(
+      storage,
+      this.state,
+      this.indexes.realtime,
+    );
   }
 
   get state() {
@@ -75,6 +82,7 @@ export class LogDoStorageEngine {
       // A no-op may have promoted a cold Visit or advanced index time.
       // Preserve replay equivalence until a proven no-op fast path is added.
       const meta = appendWalLine(this.storage, line);
+      this.realtime.context.remember(line);
       return { line, result, checkpointDue: shouldCheckpoint(meta, false) };
     });
   }

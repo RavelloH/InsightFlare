@@ -211,6 +211,7 @@ function createVisit(line: Extract<CoreLine, { k: "pv" }>): VisitState {
       pathname: r.pathname,
       queryString: r.queryString,
       hashFragment: r.hashFragment,
+      country: r.country,
     },
     pvSeq: line.s,
     lastSeq: line.s,
@@ -303,12 +304,9 @@ export function applyCoreLine(
         const event = state.events.get(eventId);
         if (event?.waitingForVisit) {
           event.waitingForVisit = false;
-          result.effects.push({
-            kind: "event",
-            eventId: event.eventId,
-            seq: event.seq,
-            visitId: r.visitId,
-          });
+          // The dependency consumer delivers this deferred event after
+          // confirmed D1 insertion. Snapshot visibility follows the local
+          // parent immediately, but AE/WS must not be emitted twice.
         }
       }
       state.pendingEventsByVisit.delete(r.visitId);

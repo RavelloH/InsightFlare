@@ -45,6 +45,7 @@ function candidate(visit: VisitState): VisitorCandidate {
     pathname: r.pathname,
     queryString: r.queryString,
     hashFragment: r.hashFragment,
+    country: r.country,
     source: "local",
   };
 }

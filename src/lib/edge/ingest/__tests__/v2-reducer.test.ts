@@ -394,10 +394,7 @@ describe("LogDO deterministic reducer", () => {
     expect(event.waitingForVisit).toBe(true);
     expect(event.effects).toEqual([]);
     const arrival = applyCoreLine(state, pvLine(3, pageview("late")));
-    expect(arrival.effects.map((effect) => effect.kind)).toEqual([
-      "pageview",
-      "event",
-    ]);
+    expect(arrival.effects.map((effect) => effect.kind)).toEqual(["pageview"]);
     expect(state.events.get("event-1")?.waitingForVisit).toBe(false);
     expect(state.visits.get("late")?.userId).toBe("u1");
     expect(state.pendingIdentitiesByVisit.has("late")).toBe(false);

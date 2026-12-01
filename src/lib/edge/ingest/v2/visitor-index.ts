@@ -10,6 +10,7 @@ export interface VisitorCandidate {
   pathname: string;
   queryString: string;
   hashFragment: string;
+  country?: string;
   source: "local" | "persisted";
 }
 

@@ -116,6 +116,7 @@ export class D1FlushCoordinator {
               now: now(),
               statementBudget: remaining,
               allowOversized: statements === 0,
+              onEventChange: (id) => engine.indexes.realtime.syncEvent(id),
             })
           : undefined;
       return {

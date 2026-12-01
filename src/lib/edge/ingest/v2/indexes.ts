@@ -5,6 +5,7 @@ import {
 } from "@/lib/edge/ingest/constants";
 
 import type { CoreLine } from "./lines";
+import { RealtimeIndex } from "./realtime-index";
 import { applyCoreLine, type ReducerResult } from "./reducer";
 import type { ReducerState, VisitState } from "./state";
 import {
@@ -86,6 +87,7 @@ function visitDeadline(visit: VisitState): number | null {
 
 /** Rebuildable views; only the reducer state and migrated candidates need checkpoints. */
 export class MemoryIndexes {
+  readonly realtime: RealtimeIndex;
   private readonly visitHeap = new DeadlineHeap();
   private readonly sessionHeap = new DeadlineHeap();
   private readonly idleHeap = new DeadlineHeap();
@@ -103,6 +105,7 @@ export class MemoryIndexes {
     private readonly state: ReducerState,
     migratedCandidates: Iterable<VisitorCandidate> = [],
   ) {
+    this.realtime = new RealtimeIndex(state);
     for (const candidate of [...state.detachedVisitorCandidates.values()])
       this.putDetachedCandidate(candidate);
     for (const candidate of migratedCandidates)
@@ -179,6 +182,7 @@ export class MemoryIndexes {
   }
 
   syncVisit(visitId: string): void {
+    this.realtime.syncVisit(visitId);
     const priorMinute = this.activeMinuteByVisit.get(visitId);
     if (priorMinute !== undefined) {
       const bucket = this.activeBuckets.get(priorMinute);
@@ -275,6 +279,7 @@ export class MemoryIndexes {
       case "id":
       case "ev":
         this.syncVisit(line.r.visitId);
+        if (line.k === "ev") this.realtime.syncEvent(line.r.eventId);
         break;
       case "leave":
         this.syncVisit(line.r.visitId);

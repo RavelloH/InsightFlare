@@ -120,7 +120,10 @@ export function applyRetentionLine(
     state.frozen.delete(id);
     indexes.syncVisit(id);
   }
-  for (const id of line.events) state.events.delete(id);
+  for (const id of line.events) {
+    state.events.delete(id);
+    indexes.realtime.syncEvent(id);
+  }
   for (const id of line.candidates) indexes.removeDetachedCandidate(id);
   state.seq = line.s;
 }

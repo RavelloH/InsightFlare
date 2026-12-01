@@ -3,6 +3,19 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDatabaseRuntime } from "@/lib/db";
+import {
+  insertBufferedCustomEvent,
+  insertVisit,
+} from "@/lib/edge/ingest/buffer-store";
+import {
+  pushInitialRealtimeSnapshotFromSource,
+  readActiveRealtimeVisits,
+  readActiveRealtimeVisitsWithCoverage,
+  readRecentRealtimeEvents,
+} from "@/lib/edge/ingest/realtime";
+import { readRealtimeWidgetAggregate } from "@/lib/edge/ingest/realtime-widget";
+import { initializeIngestSqlSchema } from "@/lib/edge/ingest/schema";
+import type { SqlBinding } from "@/lib/edge/ingest/sql";
 import { applyAckLine, writeReceiptAck } from "@/lib/edge/ingest/v2/control";
 import { D1FlushCoordinator } from "@/lib/edge/ingest/v2/d1-flush";
 import { hasPendingD1Work, planD1Flush } from "@/lib/edge/ingest/v2/d1-planner";
@@ -826,6 +839,204 @@ describe("LogDO maintenance integration", () => {
     } finally {
       f.storage.close();
       f.d1.close();
+    }
+  });
+});
+
+describe("LogDO realtime source parity", () => {
+  it("matches actual V1 snapshot, active, widget and coverage queries, before and after recovery", async () => {
+    const { storage, engine } = setup();
+    const v1 = new DurableSqlHarness();
+    initializeIngestSqlSchema(v1.sql, {
+      transactionSync: (cb) => v1.transactionSync(cb),
+    });
+    const ctx = {
+      sqlRun: (sql: string, ...bindings: SqlBinding[]) => {
+        const result = v1.sql.exec(sql, ...bindings);
+        result.toArray();
+        return result.rowsWritten;
+      },
+      sqlAll: <T>(sql: string, ...bindings: SqlBinding[]) =>
+        v1.sql.exec(sql, ...bindings).toArray() as T[],
+    };
+    try {
+      const records = [
+        { ...pageview("old"), startedAt: 1_000, receivedAt: 1_050 },
+        { ...pageview("new"), startedAt: 2_000, receivedAt: 2_050 },
+        {
+          ...pageview("other"),
+          visitorId: "visitor-2",
+          sessionId: "session-2",
+          startedAt: 2_100,
+          receivedAt: 2_150,
+        },
+        {
+          ...pageview("third"),
+          visitorId: "visitor-3",
+          sessionId: "session-3",
+          startedAt: 2_200,
+          receivedAt: 2_250,
+        },
+      ];
+      for (const pv of records) {
+        await insertVisit(ctx, pv);
+        engine.append({ k: "pv", r: pv, t: pv.receivedAt, w: 30 * 60_000 });
+      }
+      const leave = {
+        kind: "leave" as const,
+        siteId: "site",
+        visitId: "old",
+        performanceVisitId: "old",
+        receivedAt: 3_000,
+        leaveAt: 3_000,
+        durationMs: null,
+        exitReason: "pagehide",
+        performance: { lcp: 42 },
+      };
+      engine.append({ k: "leave", r: leave, t: 3_000 });
+      const old = engine.state.visits.get("old")!;
+      ctx.sqlRun(
+        "UPDATE buffered_visits SET status=?,last_activity_at=?,ended_at=?,finalized_at=?,duration_ms=?,duration_source=?,exit_reason=?,perf_lcp_ms=? WHERE visit_id=?",
+        old.status,
+        old.lastActivityAt,
+        old.endedAt,
+        old.finalizedAt,
+        old.durationMs,
+        old.durationSource,
+        old.exitReason,
+        old.perfLcpMs,
+        "old",
+      );
+      for (const record of [
+        event("known", "new"),
+        {
+          ...event("waiting", "missing"),
+          occurredAt: 2_500,
+          receivedAt: 2_600,
+        },
+      ]) {
+        engine.append({ k: "ev", r: record, t: record.receivedAt });
+        insertBufferedCustomEvent(ctx, record);
+      }
+      ctx.sqlRun(
+        "UPDATE buffered_visits SET last_activity_at=? WHERE visit_id=?",
+        engine.state.visits.get("new")!.lastActivityAt,
+        "new",
+      );
+      const expected = readRecentRealtimeEvents(ctx, 0, 4_000, 100, true);
+      expect(engine.realtime.events(0, 4_000, 100)).toEqual(expected);
+      expect(engine.realtime.activeVisits(0)).toEqual(
+        readActiveRealtimeVisits(ctx, 0),
+      );
+      expect(engine.realtime.activeWithCoverage(0, 2_000)).toEqual(
+        readActiveRealtimeVisitsWithCoverage(ctx, 0, 2_000),
+      );
+      const widget = readRealtimeWidgetAggregate(ctx, 4_000);
+      const reads = storage.counters.rowsRead;
+      expect(engine.realtime.widget(4_000)).toEqual(widget);
+      expect(engine.realtime.activeNow(4_000)).toBe(3);
+      expect(storage.counters.rowsRead).toBe(reads);
+      expect(engine.realtime.events(0, 4_000, 100)).toEqual(expected);
+      expect(storage.counters.rowsRead).toBe(reads);
+      engine.checkpoint();
+      const recovered = new LogDoStorageEngine(storage.restart(), () => {});
+      expect(recovered.realtime.events(0, 4_000, 100)).toEqual(expected);
+      expect(recovered.realtime.widget(4_000)).toEqual(widget);
+      expect(recovered.realtime.activeVisits(0)).toEqual(
+        readActiveRealtimeVisits(ctx, 0),
+      );
+    } finally {
+      storage.close();
+      v1.close();
+    }
+  });
+
+  it("includes a cold older Visit's recent leave and keeps event index in sync with retention", async () => {
+    const { storage, engine, ack } = setup();
+    try {
+      engine.append({ k: "pv", r: pageview("old"), t: 1_050, w: 30 * 60_000 });
+      const now = 31 * 60_000;
+      engine.demote(["old"], now);
+      expect(engine.realtime.events(0, 2_000).map((r) => r.id)).toEqual([
+        "old",
+      ]);
+      engine.append({
+        k: "leave",
+        t: now,
+        r: {
+          kind: "leave",
+          siteId: "site",
+          visitId: "old",
+          performanceVisitId: "old",
+          receivedAt: now,
+          leaveAt: now,
+          durationMs: null,
+          exitReason: "pagehide",
+          performance: null,
+        },
+      });
+      expect(engine.realtime.events(now - 100, now).map((r) => r.id)).toEqual([
+        "leave:old",
+      ]);
+      ack(engine.state.seq);
+      engine.prune(now + 30 * 60_000 + 1);
+      expect(engine.realtime.events(0, now)).toEqual([]);
+      expect(
+        new LogDoStorageEngine(storage.restart(), () => {}).realtime.events(
+          0,
+          now,
+        ),
+      ).toEqual([]);
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("shares legacy and compact websocket envelopes and checks leases", async () => {
+    const { storage, engine } = setup();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(4_000);
+    try {
+      engine.append({ k: "pv", r: pageview("one"), t: 1_050, w: 30 * 60_000 });
+      const send = vi.fn(),
+        close = vi.fn();
+      const socket = {
+        send,
+        close,
+        deserializeAttachment: () => ({
+          version: 2,
+          userId: "user",
+          leaseUntilMs: 10_000,
+          connectedAtMs: 1_000,
+        }),
+      } as unknown as WebSocket;
+      expect(
+        await pushInitialRealtimeSnapshotFromSource(
+          engine.realtime,
+          socket,
+          "legacy",
+        ),
+      ).toBe(true);
+      expect(JSON.parse(send.mock.calls[0]![0]).data.events[0].id).toBe("one");
+      expect(
+        await pushInitialRealtimeSnapshotFromSource(
+          engine.realtime,
+          socket,
+          "compact-v1",
+        ),
+      ).toBe(true);
+      clock.mockReturnValue(10_001);
+      expect(
+        await pushInitialRealtimeSnapshotFromSource(
+          engine.realtime,
+          socket,
+          "legacy",
+        ),
+      ).toBe(false);
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(close).toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+      storage.close();
     }
   });
 });

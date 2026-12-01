@@ -24,7 +24,7 @@ export interface VisitState {
     | "pathname"
     | "queryString"
     | "hashFragment"
-  >;
+  > & { country?: string };
   pvSeq: number;
   lastSeq: number;
   status: "open" | "hidden_pending" | "complete" | "timeout";

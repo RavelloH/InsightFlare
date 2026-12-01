@@ -86,6 +86,9 @@ function replayLine(
       return;
     case "dep":
       applyDependencyLine(state, line);
+      for (const outcome of line.outcomes)
+        if (outcome.key.startsWith("event\u0000"))
+          indexes.realtime.syncEvent(outcome.key.slice(6));
       return;
     case "epoch":
       applyEpochLine(state, line);

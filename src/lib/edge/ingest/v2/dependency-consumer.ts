@@ -68,6 +68,7 @@ export async function consumeDependencies(input: {
   limit?: number;
   statementBudget?: number;
   allowOversized?: boolean;
+  onEventChange?: (id: string) => void;
 }): Promise<DependencyFlushResult> {
   const { db, storage, state, sitePk, now } = input;
   const limit = input.limit ?? MAX_DUE;
@@ -154,6 +155,9 @@ export async function consumeDependencies(input: {
         : outcome,
     );
     persistDependencyOutcomes(storage, state, outcomes, now);
+    for (const outcome of outcomes)
+      if (outcome.key.startsWith("event\u0000"))
+        input.onEventChange?.(outcome.key.slice(6));
     for (const [i, outcome] of outcomes.entries()) {
       if (outcome.action === "resolved") {
         result.resolved += 1;
