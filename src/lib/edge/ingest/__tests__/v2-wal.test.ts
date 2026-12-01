@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import { DurableSqlHarness } from "@/lib/edge/ingest/__tests__/v2-harness";
 import {
   appendWalLine,
+  decodeBlock,
   initializeWalMeta,
   initializeWalSchema,
+  readLegacyEventRecord,
   readWalMeta,
   readWalRange,
   WAL_TARGET_BYTES,
@@ -18,6 +20,40 @@ function ready(): DurableSqlHarness {
 }
 
 describe("LogDO WAL", () => {
+  it("fails closed on invalid ranges, block envelopes and event references", () => {
+    const storage = ready();
+    try {
+      expect(initializeWalMeta(storage)?.seq).toBe(0);
+      expect(() => readWalRange(storage, 0, 1, 1)).toThrow("Invalid");
+      expect(() => readWalRange(storage, 1, 1, 0)).toThrow("budget");
+      expect(readWalRange(storage, 1, 0, 1).lines).toEqual([]);
+      expect(() => readWalRange(storage, 1, 1, 1)).toThrow("Missing");
+      expect(() => decodeBlock({ first: 1, p: "{}" })).toThrow("Unterminated");
+      expect(() => decodeBlock({ first: 2, p: '{"s":1}\n' })).toThrow(
+        "key mismatch",
+      );
+      expect(() => decodeBlock({ first: 1, p: '{"s":1}\n{"s":3}\n' })).toThrow(
+        "sequence gap",
+      );
+      appendWalLine(storage, { s: 1, t: 1, k: "q", qs: 1, err: "bad" });
+      expect(() => readLegacyEventRecord(storage, 1, "event")).toThrow(
+        "Invalid LogDO event reference",
+      );
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("rejects corrupt WAL metadata before replay or append", () => {
+    const storage = ready();
+    try {
+      storage.sql.exec("UPDATE meta SET v = ? WHERE k = 0", "{}").toArray();
+      expect(() => readWalMeta(storage)).toThrow("Invalid LogDO WAL metadata");
+    } finally {
+      storage.close();
+    }
+  });
+
   it("atomically appends and reads a bounded range after restart", () => {
     const storage = ready();
     try {
