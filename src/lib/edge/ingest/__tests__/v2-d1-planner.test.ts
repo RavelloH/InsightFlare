@@ -1611,3 +1611,219 @@ describe("LogDO durable effect adapter", () => {
     }
   });
 });
+
+/**
+ * Test-only cutover experiment. A V2 receipt cannot fence a statement from
+ * the pre-LogDO binary, because that binary never references ingest_streams.
+ * Explore a database-level gate without enabling triggers in production.
+ */
+describe("LogDO first-generation cutover fence experiment", () => {
+  function fixture() {
+    const core = setup();
+    const d1 = new D1Harness();
+    d1.db.exec(readFileSync("docs/schema.sql", "utf8"));
+    d1.db.exec(
+      "INSERT INTO site_identities(site_pk,site_id) VALUES(1,'site'),(2,'other')",
+    );
+    const db = createDatabaseRuntime(d1 as unknown as D1Database);
+    core.pv("visit");
+    core.engine.append({
+      k: "leave",
+      t: 2000,
+      r: {
+        kind: "leave",
+        siteId: "site",
+        visitId: "visit",
+        performanceVisitId: "visit",
+        receivedAt: 2000,
+        leaveAt: 2000,
+        exitReason: "pagehide",
+        performance: { lcp: 321 },
+      },
+    });
+    core.engine.append({
+      k: "id",
+      t: 2100,
+      r: {
+        kind: "identify",
+        siteId: "site",
+        visitId: "visit",
+        receivedAt: 2100,
+        userId: "old",
+        userName: "old",
+      },
+    });
+    // These are the same two Visit business statements used by the legacy
+    // flush. Strip only the V2-only guard/receipt statements.
+    const legacy = core
+      .plan()
+      .batches[0]!.statements.filter((s) => !s.tag?.startsWith("ingest.v2."));
+    core.engine.append({
+      k: "id",
+      t: 3000,
+      r: {
+        kind: "identify",
+        siteId: "site",
+        visitId: "visit",
+        receivedAt: 3000,
+        userId: "new",
+        userName: "new",
+      },
+    });
+    const next = core.plan().batches[0]!;
+    const persisted = () =>
+      d1.db
+        .prepare(
+          "SELECT user_id,perf_lcp_ms,status FROM visits WHERE visit_id='visit'",
+        )
+        .get();
+    return {
+      core,
+      d1,
+      db,
+      legacy,
+      next,
+      persisted,
+      close: () => {
+        core.storage.close();
+        d1.close();
+      },
+    };
+  }
+
+  it("demonstrates the old unguarded writer can overwrite V2 even with a valid receipt", async () => {
+    const f = fixture();
+    try {
+      await f.db.batch(f.legacy);
+      await f.db.run({
+        sql: "INSERT INTO ingest_streams(site_pk,epoch,to_seq) VALUES(1,1,0)",
+        tag: "test.receipt",
+      });
+      await f.db.batch(f.next.statements);
+      expect(f.persisted()).toMatchObject({
+        user_id: "new",
+        perf_lcp_ms: 321,
+        status: "complete",
+      });
+      // A pre-LogDO batch submitted earlier but executed here has no guard.
+      await f.db.batch(f.legacy);
+      expect(f.persisted()).toMatchObject({ user_id: "old" });
+      expect(
+        f.d1.db
+          .prepare("SELECT epoch,to_seq FROM ingest_streams WHERE site_pk=1")
+          .get(),
+      ).toEqual({ epoch: 1, to_seq: f.next.to });
+    } finally {
+      f.close();
+    }
+  });
+
+  it("proves a per-site transactional database gate rejects late legacy writes while leaving the V2 batch and rollup usable", async () => {
+    const f = fixture();
+    let release!: () => void;
+    const delayed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      // No migration or production schema is modified by this experiment.
+      f.d1.db.exec(`
+        CREATE TABLE test_cutover_gate(site_pk INTEGER PRIMARY KEY, permit INTEGER NOT NULL CHECK(permit IN (0,1)));
+        CREATE TRIGGER test_fence_visit_insert BEFORE INSERT ON visits
+        WHEN EXISTS(SELECT 1 FROM test_cutover_gate WHERE site_pk=NEW.site_pk AND permit=0)
+        BEGIN SELECT RAISE(ABORT,'legacy ingest fenced'); END;
+        CREATE TRIGGER test_fence_visit_details BEFORE UPDATE OF updated_at,user_id,user_name,perf_ttfb_ms,perf_fcp_ms,perf_lcp_ms,perf_cls,perf_inp_ms ON visits
+        WHEN EXISTS(SELECT 1 FROM test_cutover_gate WHERE site_pk=OLD.site_pk AND permit=0)
+        BEGIN SELECT RAISE(ABORT,'legacy ingest fenced'); END;
+        CREATE TRIGGER test_fence_event_insert BEFORE INSERT ON custom_events
+        WHEN EXISTS(SELECT 1 FROM test_cutover_gate WHERE site_pk=NEW.site_pk AND permit=0)
+        BEGIN SELECT RAISE(ABORT,'legacy ingest fenced'); END;
+      `);
+      await f.db.batch(f.legacy);
+      f.d1.beforeBatch = async () => {
+        f.d1.beforeBatch = null;
+        await delayed;
+      };
+      // Capture the rejected promise immediately, without an unhandled rejection.
+      const late = f.db.batch(f.legacy).then(
+        () => null,
+        (error) => error,
+      );
+      // A cutover gate is committed before the first V2 batch. SQLite
+      // serializes writers: a transaction that already won must precede it.
+      await f.db.run({
+        sql: "INSERT INTO test_cutover_gate VALUES(1,0)",
+        tag: "test.fence",
+      });
+      await f.db.run({
+        sql: "INSERT INTO ingest_streams(site_pk,epoch,to_seq) VALUES(1,1,0)",
+        tag: "test.receipt",
+      });
+      const permit = (value: number) => ({
+        sql: "UPDATE test_cutover_gate SET permit=? WHERE site_pk=1",
+        bindings: [value],
+        tag: "test.permit",
+      });
+      const [guard, advance, ...rest] = f.next.statements;
+      const business = rest.slice(0, -1);
+      const receipt = rest.at(-1)!;
+      await f.db.batch([
+        guard!,
+        advance!,
+        permit(1),
+        ...business,
+        permit(0),
+        receipt,
+      ]);
+      expect(f.persisted()).toMatchObject({ user_id: "new" });
+      release();
+      expect(String(await late)).toContain("legacy ingest fenced");
+      expect(f.persisted()).toMatchObject({ user_id: "new" });
+      await expect(
+        f.db.run({
+          sql: "UPDATE visits SET user_id='late-identify' WHERE visit_id='visit'",
+          tag: "test.legacy.identify",
+        }),
+      ).rejects.toThrow("legacy ingest fenced");
+      // The old V1 event INSERT cannot mutate an already fenced site either.
+      f.d1.db.exec(
+        "INSERT INTO custom_event_names(id,site_id,site_pk,name,last_seen_at) VALUES(1,'site',1,'click',1)",
+      );
+      await expect(
+        f.db.run({
+          sql: `INSERT INTO custom_events(event_id,site_id,site_pk,visit_id,event_name_id,occurred_at,received_at,node_count,value_count)
+        VALUES('late-event','site',1,'visit',1,1,1,0,0)`,
+          tag: "test.legacy.event",
+        }),
+      ).rejects.toThrow("legacy ingest fenced");
+      // A failed authorized transaction cannot leave a permission active.
+      await expect(
+        f.db.batch([
+          permit(1),
+          { sql: "SELECT json('bad')", tag: "test.failure" },
+          permit(0),
+        ]),
+      ).rejects.toThrow();
+      expect(
+        f.d1.db
+          .prepare("SELECT permit FROM test_cutover_gate WHERE site_pk=1")
+          .get(),
+      ).toEqual({ permit: 0 });
+      // Other sites and the existing hourly rollup lifecycle-only SQL are
+      // not blocked. Further writer inventory is required before adoption.
+      f.d1.db.exec(
+        "INSERT INTO visits(visit_id,site_id,site_pk,visitor_id,session_id,status,started_at,last_activity_at,pathname,hostname) VALUES('other','other',2,'v','s','open',1,1,'/','example.com')",
+      );
+      await f.db.run({
+        sql: `UPDATE visits SET status='timeout',last_activity_at=4000,ended_at=4000,finalized_at=4000,duration_ms=NULL,duration_source='timeout' WHERE visit_id='visit'`,
+        tag: "test.rollup",
+      });
+      expect(f.persisted()).toMatchObject({
+        status: "timeout",
+        user_id: "new",
+      });
+    } finally {
+      release();
+      f.close();
+    }
+  });
+});
