@@ -52,6 +52,7 @@ export interface EventState {
   receivedAt: number;
   seq: number;
   waitingForVisit: boolean;
+  importedClean?: true;
 }
 
 export interface DependencyState {

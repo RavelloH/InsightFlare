@@ -114,7 +114,12 @@ export async function readLogDoDiagnostic(
     oldestOccurredAt: number | null = null;
   for (const event of state.events.values()) {
     const dep = state.dependencies.get(dependencyKey("event", event.eventId));
-    if (event.seq <= state.cursor && !dep && !event.waitingForVisit) continue;
+    if (
+      (event.importedClean || event.seq <= state.cursor) &&
+      !dep &&
+      !event.waitingForVisit
+    )
+      continue;
     const attempts = Math.max(failures, dep?.attempts ?? 0);
     dirtyEvents++;
     if (attempts >= DIAGNOSTIC_STUCK_FLUSH_ATTEMPTS) stuckEvents++;

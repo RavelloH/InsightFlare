@@ -41,7 +41,7 @@ function eventPruneAt(state: ReducerState, id: string): number | null {
   const event = state.events.get(id);
   if (
     !event ||
-    event.seq > state.cursor ||
+    (!event.importedClean && event.seq > state.cursor) ||
     event.waitingForVisit ||
     state.dependencies.has(dependencyKey("event", id))
   )

@@ -25,6 +25,8 @@ export interface FrozenVisit {
 
 export interface LegacyEventRecord {
   traceId?: string;
+  /** V1 already delivered or may have delivered this retained event. */
+  suppressDependencyEffects?: true;
   siteId: string;
   visitId: string;
   eventId: string;
@@ -47,11 +49,11 @@ interface BaseLine {
 
 export type CoreLine = BaseLine &
   (
-    | { k: "pv"; r: NormalizedPageview; w: number }
+    | { k: "pv"; r: NormalizedPageview; w: number; importedUpdatedAt?: number }
     | { k: "vis"; r: NormalizedVisibility }
     | { k: "leave"; r: NormalizedLeave }
     | { k: "id"; r: NormalizedIdentify }
-    | { k: "ev"; r: LegacyEventRecord; duplicate?: true }
+    | { k: "ev"; r: LegacyEventRecord; duplicate?: true; importedClean?: true }
     | { k: "fin"; ids: string[]; cold: string[]; sess: string[] }
   );
 

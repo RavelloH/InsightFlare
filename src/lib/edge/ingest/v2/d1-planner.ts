@@ -45,7 +45,9 @@ function updateTime(line: LogLine): number {
     case "vis":
     case "leave":
     case "ev":
-      return line.r.receivedAt;
+      return line.k === "pv"
+        ? (line.importedUpdatedAt ?? line.r.receivedAt)
+        : line.r.receivedAt;
     default:
       return line.t;
   }
@@ -55,7 +57,7 @@ function updateTime(line: LogLine): number {
 export function hasPendingD1Work(state: ReducerState): boolean {
   if (state.dirtyWatermark.size > 0) return true;
   for (const event of state.events.values())
-    if (event.seq > state.cursor) return true;
+    if (!event.importedClean && event.seq > state.cursor) return true;
   for (const dependency of state.dependencies.values())
     if (dependency.seq > state.cursor) return true;
   return false;
@@ -140,8 +142,8 @@ export function planD1Flush(input: {
   };
 
   for (const line of window.lines) {
-    if (line.k === "mig")
-      throw new Error("LogDO migration business planning is not implemented");
+    // Migration marker has no D1 business effect; its imported records
+    // are planned independently from their normal pv/ev context lines.
     const group: DatabaseStatement[] = [];
     const visitIds: string[] = [];
     for (const id of new Set(affectedVisits(line))) {
@@ -179,7 +181,7 @@ export function planD1Flush(input: {
       visitIds.push(id);
     }
 
-    if (line.k === "ev" && !line.duplicate) {
+    if (line.k === "ev" && !line.duplicate && !line.importedClean) {
       const event = state.events.get(line.r.eventId);
       if (!event && !state.quarantined.has(line.s))
         throw new Error("LogDO unconfirmed event lacks a retained reference");

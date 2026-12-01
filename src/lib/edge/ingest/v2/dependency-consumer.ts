@@ -292,7 +292,10 @@ export async function consumeDependencies(input: {
       visitId: dep.visitId,
       business,
       event:
-        record && parent && !existing.has(record.eventId)
+        record &&
+        parent &&
+        !record.suppressDependencyEffects &&
+        !existing.has(record.eventId)
           ? { record, parent }
           : undefined,
     });

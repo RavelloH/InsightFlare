@@ -55,58 +55,66 @@ export function writeCheckpoint(
   storage: WalStorage,
   state: ReducerState,
 ): CheckpointWriteResult {
+  return storage.transactionSync(() =>
+    writeCheckpointInTransaction(storage, state),
+  );
+}
+
+/** Caller owns the transaction, including migration marker and imported WAL. */
+export function writeCheckpointInTransaction(
+  storage: WalStorage,
+  state: ReducerState,
+): CheckpointWriteResult {
   const payload = JSON.stringify(serializeReducerState(state));
   const parts = splitUtf8(payload);
   const bytes = encoder.encode(payload).byteLength;
-  return storage.transactionSync(() => {
-    const meta = readWalMeta(storage);
-    if (!meta || state.seq !== meta.seq) {
-      throw new Error("LogDO checkpoint state is not at the durable WAL head");
-    }
-    if (state.seq === meta.checkpointSeq && meta.parts > 0) {
-      return {
-        seq: state.seq,
-        bank: meta.bank,
-        parts: meta.parts,
-        bytes,
-      };
-    }
-    const bank: 0 | 1 = meta.bank === 0 ? 1 : 0;
+  const meta = readWalMeta(storage);
+  if (!meta || state.seq !== meta.seq) {
+    throw new Error("LogDO checkpoint state is not at the durable WAL head");
+  }
+  if (state.seq === meta.checkpointSeq && meta.parts > 0) {
+    return {
+      seq: state.seq,
+      bank: meta.bank,
+      parts: meta.parts,
+      bytes,
+    };
+  }
+  const bank: 0 | 1 = meta.bank === 0 ? 1 : 0;
+  storage.sql
+    .exec(
+      "DELETE FROM ckpt WHERE part >= ? AND part < ?",
+      bank * MAX_PARTS,
+      (bank + 1) * MAX_PARTS,
+    )
+    .toArray();
+  for (let i = 0; i < parts.length; i += 1) {
     storage.sql
       .exec(
-        "DELETE FROM ckpt WHERE part >= ? AND part < ?",
-        bank * MAX_PARTS,
-        (bank + 1) * MAX_PARTS,
+        "INSERT INTO ckpt (part, p) VALUES (?, ?)",
+        bank * MAX_PARTS + i,
+        parts[i]!,
       )
       .toArray();
-    for (let i = 0; i < parts.length; i += 1) {
-      storage.sql
-        .exec(
-          "INSERT INTO ckpt (part, p) VALUES (?, ?)",
-          bank * MAX_PARTS + i,
-          parts[i]!,
-        )
-        .toArray();
-    }
-    const next: WalMeta = {
-      ...meta,
-      bank,
-      parts: parts.length,
-      checkpointSeq: state.seq,
-      headFirst: null,
-      headBytes: 0,
-      tailBytes: 0,
-      checkpointBytes: bytes,
-    };
-    const updated = storage.sql.exec(
-      "UPDATE meta SET v = ? WHERE k = 0",
-      JSON.stringify(next),
-    );
-    updated.toArray();
-    if (updated.rowsWritten !== 1)
-      throw new Error("LogDO checkpoint metadata update failed");
-    return { seq: state.seq, bank, parts: parts.length, bytes };
-  });
+  }
+  const next: WalMeta = {
+    ...meta,
+    bank,
+    parts: parts.length,
+    checkpointSeq: state.seq,
+    headFirst: null,
+    headBytes: 0,
+    tailBytes: 0,
+    checkpointBytes: bytes,
+  };
+  const updated = storage.sql.exec(
+    "UPDATE meta SET v = ? WHERE k = 0",
+    JSON.stringify(next),
+  );
+  updated.toArray();
+  if (updated.rowsWritten !== 1)
+    throw new Error("LogDO checkpoint metadata update failed");
+  return { seq: state.seq, bank, parts: parts.length, bytes };
 }
 
 export function readCheckpoint(
