@@ -1637,6 +1637,7 @@ describe("LogDO first-generation cutover fence experiment", () => {
         performanceVisitId: "visit",
         receivedAt: 2000,
         leaveAt: 2000,
+        durationMs: null,
         exitReason: "pagehide",
         performance: { lcp: 321 },
       },
