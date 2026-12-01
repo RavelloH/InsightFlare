@@ -34,6 +34,8 @@ describe("LogDO unified references", () => {
         checkpointSeq: 4,
         cursor: 4,
         headFirst: 4,
+        checkpointColdSegmentIds: [],
+        recoveryTailColdSegmentIds: [],
         coldVisitPvSeqs: [2],
         coldSegmentIds: [9],
       });
@@ -59,6 +61,8 @@ describe("LogDO unified references", () => {
       checkpointSeq: 10,
       cursor: 8,
       headFirst: 20,
+      checkpointColdSegmentIds: [],
+      recoveryTailColdSegmentIds: [],
       inFlightRanges: [{ from: 3, to: 5 }],
     });
     expect(refs.blockPins(3, 4)).toContain("in_flight_plan");
@@ -102,17 +106,31 @@ describe("LogDO unified references", () => {
         cursor: 4,
         headFirst: null,
         checkpointColdSegmentIds: [3],
+        recoveryTailColdSegmentIds: [4],
       });
       expect(checkpointColdSegmentIds(state)).toEqual(new Set([2]));
       expect(collectColdSegments(storage, refs, 0, 4)).toMatchObject({
         scanned: 4,
-        deleted: 2,
+        deleted: 1,
       });
       expect(
         storage.sql
           .exec("SELECT segment_id FROM coldv ORDER BY segment_id")
           .toArray(),
-      ).toEqual([{ segment_id: 2 }, { segment_id: 3 }]);
+      ).toEqual([{ segment_id: 2 }, { segment_id: 3 }, { segment_id: 4 }]);
+      const afterCheckpoint = new ReferenceGraph(state, {
+        checkpointSeq: 5,
+        cursor: 5,
+        headFirst: null,
+        checkpointColdSegmentIds: [],
+        recoveryTailColdSegmentIds: [],
+      });
+      expect(collectColdSegments(storage, afterCheckpoint, 0, 4).deleted).toBe(
+        2,
+      );
+      expect(
+        storage.sql.exec("SELECT segment_id FROM coldv").toArray(),
+      ).toEqual([{ segment_id: 2 }]);
     } finally {
       storage.close();
     }

@@ -89,11 +89,14 @@ export function applyDemoteLine(
   line: Extract<ControlLine, { k: "demote" }>,
 ): void {
   if (line.s !== state.seq + 1) throw new Error("Noncontiguous LogDO demote");
-  for (const [id, [segmentId, dseq]] of Object.entries(line.b)) {
+  for (const [id, [, dseq]] of Object.entries(line.b)) {
     const visit = state.visits.get(id);
     if (!visit || visit.lastSeq !== dseq || state.coldDirectory.has(id)) {
       throw new Error(`Invalid LogDO demote reference ${id}`);
     }
+  }
+  for (const [id, [segmentId, dseq]] of Object.entries(line.b)) {
+    const visit = state.visits.get(id)!;
     const reference: ColdVisitReference = {
       segmentId,
       dseq,

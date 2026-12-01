@@ -11,6 +11,7 @@ export interface RecoveryResult {
   walLinesRead: number;
   walBlocksRead: number;
   walBytesRead: number;
+  recoveryTailColdSegmentIds: Set<number>;
 }
 
 function prepareColdContext(
@@ -49,6 +50,7 @@ function replayLine(
   state: ReducerState,
   indexes: MemoryIndexes,
   line: LogLine,
+  recoveryTailColdSegmentIds: Set<number>,
 ): void {
   switch (line.k) {
     case "pv":
@@ -62,6 +64,8 @@ function replayLine(
       return;
     case "demote":
       applyDemoteLine(state, line);
+      for (const [segmentId] of Object.values(line.b))
+        recoveryTailColdSegmentIds.add(segmentId);
       for (const id of Object.keys(line.b)) indexes.syncVisit(id);
       return;
     case "ack":
@@ -96,6 +100,7 @@ export function recoverCoreState(storage: WalStorage): RecoveryResult {
     walLinesRead: 0,
     walBlocksRead: 0,
     walBytesRead: 0,
+    recoveryTailColdSegmentIds: new Set(),
   };
   if (state.seq < meta.seq) {
     const chunk = readWalRange(
@@ -105,7 +110,13 @@ export function recoverCoreState(storage: WalStorage): RecoveryResult {
       meta.seq - state.seq,
     );
     for (const line of chunk.lines) {
-      replayLine(storage, state, indexes, line);
+      replayLine(
+        storage,
+        state,
+        indexes,
+        line,
+        result.recoveryTailColdSegmentIds,
+      );
     }
     result.walLinesRead += chunk.lines.length;
     result.walBlocksRead += chunk.blocksRead;

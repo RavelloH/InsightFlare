@@ -75,6 +75,7 @@ describe("LogDO cold tier", () => {
       );
       const recovered = recoverCoreState(storage.restart());
       expect(recovered.state.coldDirectory.get("visit")).toEqual(reference);
+      expect(recovered.recoveryTailColdSegmentIds).toEqual(new Set([1]));
       expect(
         recovered.indexes.findVisitor({
           siteId: "site",
@@ -139,6 +140,25 @@ describe("LogDO cold tier", () => {
       expect(recovered.state.coldDirectory.has("visit")).toBe(false);
       expect(recovered.walLinesRead).toBe(2);
       expect(recovered.walBlocksRead).toBe(1);
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("rejects a malformed multi-visit demotion without partial state changes", () => {
+    const { storage, state } = ready();
+    try {
+      expect(() =>
+        applyDemoteLine(state, {
+          s: 2,
+          t: T + IDLE,
+          k: "demote",
+          b: { visit: [1, 1], missing: [2, 1] },
+        }),
+      ).toThrow("Invalid LogDO demote reference missing");
+      expect(state.seq).toBe(1);
+      expect(state.visits.has("visit")).toBe(true);
+      expect(state.coldDirectory.size).toBe(0);
     } finally {
       storage.close();
     }

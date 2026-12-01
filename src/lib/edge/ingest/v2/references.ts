@@ -14,7 +14,8 @@ export interface ReferenceOptions {
   coldVisitPvSeqs?: Iterable<number>;
   inFlightRanges?: Iterable<SequenceRange>;
   coldSegmentIds?: Iterable<number>;
-  checkpointColdSegmentIds?: Iterable<number>;
+  checkpointColdSegmentIds: Iterable<number>;
+  recoveryTailColdSegmentIds: Iterable<number>;
 }
 
 /** In-memory pins are rebuilt from durable state and active immutable plans. */
@@ -42,7 +43,9 @@ export class ReferenceGraph {
     this.exactSeqs = [...seqs].sort((a, b) => a - b);
     this.inFlightRanges = [...(options.inFlightRanges ?? [])];
     this.coldSegmentIds = new Set(options.coldSegmentIds ?? []);
-    for (const id of options.checkpointColdSegmentIds ?? [])
+    for (const id of options.checkpointColdSegmentIds)
+      this.coldSegmentIds.add(id);
+    for (const id of options.recoveryTailColdSegmentIds)
       this.coldSegmentIds.add(id);
     for (const cold of state.coldDirectory.values())
       this.coldSegmentIds.add(cold.segmentId);
