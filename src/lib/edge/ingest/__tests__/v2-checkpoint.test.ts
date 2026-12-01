@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { DurableSqlHarness } from "@/lib/edge/ingest/__tests__/v2-harness";
 import {
   readCheckpoint,
+  shouldCheckpoint,
   writeCheckpoint,
 } from "@/lib/edge/ingest/v2/checkpoint";
 import type { CoreLine } from "@/lib/edge/ingest/v2/lines";
@@ -30,6 +31,36 @@ function tick(seq: number): CoreLine {
 }
 
 describe("LogDO checkpoint and core recovery", () => {
+  it("tracks tail bytes and only checkpoints after the byte threshold", () => {
+    const storage = ready();
+    try {
+      const state = createReducerState();
+      expect(shouldCheckpoint(readWalMeta(storage)!, true)).toBe(false);
+      const line = tick(1);
+      applyCoreLine(state, line);
+      const appended = appendWalLine(storage, line);
+      expect(appended.tailBytes).toBeGreaterThan(0);
+      expect(shouldCheckpoint(appended, false)).toBe(false);
+      expect(shouldCheckpoint(appended, true)).toBe(true);
+      expect(
+        shouldCheckpoint({ ...appended, tailBytes: 256 * 1024 }, false),
+      ).toBe(true);
+      expect(
+        shouldCheckpoint(
+          { ...appended, tailBytes: 256 * 1024, checkpointBytes: 300 * 1024 },
+          false,
+        ),
+      ).toBe(false);
+      const checkpoint = writeCheckpoint(storage, state);
+      const sealed = readWalMeta(storage)!;
+      expect(sealed.tailBytes).toBe(0);
+      expect(sealed.checkpointBytes).toBe(checkpoint.bytes);
+      expect(shouldCheckpoint(sealed, true)).toBe(false);
+    } finally {
+      storage.close();
+    }
+  });
+
   it("switches banks and replays only the post-checkpoint tail", () => {
     const storage = ready();
     try {

@@ -25,6 +25,8 @@ export interface WalMeta {
   epoch: number;
   headFirst: number | null;
   headBytes: number;
+  tailBytes: number;
+  checkpointBytes: number;
   nextColdSegmentId: number;
 }
 
@@ -108,6 +110,10 @@ export function readWalMeta(storage: WalStorage): WalMeta | null {
         meta.headFirst > meta.seq)) ||
     !Number.isSafeInteger(meta.headBytes) ||
     meta.headBytes < 0 ||
+    !Number.isSafeInteger(meta.tailBytes) ||
+    meta.tailBytes < 0 ||
+    !Number.isSafeInteger(meta.checkpointBytes) ||
+    meta.checkpointBytes < 0 ||
     !Number.isSafeInteger(meta.nextColdSegmentId) ||
     meta.nextColdSegmentId < 1
   ) {
@@ -126,6 +132,8 @@ export function createInitialWalMeta(): WalMeta {
     epoch: 0,
     headFirst: null,
     headBytes: 0,
+    tailBytes: 0,
+    checkpointBytes: 0,
     nextColdSegmentId: 1,
   };
 }
@@ -188,6 +196,7 @@ export function appendWalLineInTransaction(
     meta.headBytes += bytes;
   }
   meta.seq = line.s;
+  meta.tailBytes += bytes;
   updateMeta?.(meta);
   if (
     run(storage, "UPDATE meta SET v = ? WHERE k = 0", JSON.stringify(meta)) !==

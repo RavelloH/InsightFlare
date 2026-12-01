@@ -7,6 +7,7 @@ import {
 import { readWalMeta, type WalMeta, type WalStorage } from "./wal";
 
 const CHECKPOINT_PART_BYTES = 1024 * 1024;
+const MIN_TAIL_BYTES = 256 * 1024;
 const MAX_PARTS = 1000;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -40,6 +41,13 @@ export interface CheckpointWriteResult {
   bank: 0 | 1;
   parts: number;
   bytes: number;
+}
+
+/** Bound recovery-tail bytes without rewriting the checkpoint on every append. */
+export function shouldCheckpoint(meta: WalMeta, stateEmpty: boolean): boolean {
+  if (meta.seq === meta.checkpointSeq) return false;
+  if (stateEmpty) return true;
+  return meta.tailBytes >= Math.max(MIN_TAIL_BYTES, meta.checkpointBytes);
 }
 
 /** The inactive bank and metadata switch commit together. */
@@ -87,6 +95,8 @@ export function writeCheckpoint(
       checkpointSeq: state.seq,
       headFirst: null,
       headBytes: 0,
+      tailBytes: 0,
+      checkpointBytes: bytes,
     };
     const updated = storage.sql.exec(
       "UPDATE meta SET v = ? WHERE k = 0",
