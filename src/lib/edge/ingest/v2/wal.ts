@@ -25,6 +25,7 @@ export interface WalMeta {
   epoch: number;
   headFirst: number | null;
   headBytes: number;
+  nextColdSegmentId: number;
 }
 
 interface MetaRow {
@@ -106,7 +107,9 @@ export function readWalMeta(storage: WalStorage): WalMeta | null {
         meta.headFirst < 1 ||
         meta.headFirst > meta.seq)) ||
     !Number.isSafeInteger(meta.headBytes) ||
-    meta.headBytes < 0
+    meta.headBytes < 0 ||
+    !Number.isSafeInteger(meta.nextColdSegmentId) ||
+    meta.nextColdSegmentId < 1
   ) {
     throw new Error("Invalid LogDO WAL metadata");
   }
@@ -123,6 +126,7 @@ export function createInitialWalMeta(): WalMeta {
     epoch: 0,
     headFirst: null,
     headBytes: 0,
+    nextColdSegmentId: 1,
   };
 }
 
@@ -143,55 +147,62 @@ export function initializeWalMeta(storage: WalStorage): WalMeta {
 }
 
 /** One logical append, including sequence metadata, commits in one DO transaction. */
-export function appendWalLine(storage: WalStorage, line: LogLine): WalMeta {
+export function appendWalLineInTransaction(
+  storage: WalStorage,
+  line: LogLine,
+  updateMeta?: (meta: WalMeta) => void,
+): WalMeta {
   const payload = `${JSON.stringify(line)}\n`;
   const bytes = encoder.encode(payload).byteLength;
-  return storage.transactionSync(() => {
-    const meta = readWalMeta(storage);
-    if (!meta) throw new Error("LogDO WAL not initialized");
-    if (line.s !== meta.seq + 1) {
-      throw new Error(`Noncontiguous WAL append ${line.s} after ${meta.seq}`);
-    }
-    const newBlock =
-      meta.headFirst === null || meta.headBytes + bytes > WAL_TARGET_BYTES;
-    if (newBlock) {
-      if (
-        run(
-          storage,
-          "INSERT INTO wal (first, p) VALUES (?, ?)",
-          line.s,
-          payload,
-        ) !== 1
-      ) {
-        throw new Error("LogDO WAL block insert failed");
-      }
-      meta.headFirst = line.s;
-      meta.headBytes = bytes;
-    } else {
-      if (
-        run(
-          storage,
-          "UPDATE wal SET p = p || ? WHERE first = ?",
-          payload,
-          meta.headFirst,
-        ) !== 1
-      ) {
-        throw new Error("LogDO WAL head disappeared");
-      }
-      meta.headBytes += bytes;
-    }
-    meta.seq = line.s;
+  const meta = readWalMeta(storage);
+  if (!meta) throw new Error("LogDO WAL not initialized");
+  if (line.s !== meta.seq + 1) {
+    throw new Error(`Noncontiguous WAL append ${line.s} after ${meta.seq}`);
+  }
+  const newBlock =
+    meta.headFirst === null || meta.headBytes + bytes > WAL_TARGET_BYTES;
+  if (newBlock) {
     if (
       run(
         storage,
-        "UPDATE meta SET v = ? WHERE k = 0",
-        JSON.stringify(meta),
+        "INSERT INTO wal (first, p) VALUES (?, ?)",
+        line.s,
+        payload,
       ) !== 1
     ) {
-      throw new Error("LogDO WAL metadata update failed");
+      throw new Error("LogDO WAL block insert failed");
     }
-    return meta;
-  });
+    meta.headFirst = line.s;
+    meta.headBytes = bytes;
+  } else {
+    if (
+      run(
+        storage,
+        "UPDATE wal SET p = p || ? WHERE first = ?",
+        payload,
+        meta.headFirst,
+      ) !== 1
+    ) {
+      throw new Error("LogDO WAL head disappeared");
+    }
+    meta.headBytes += bytes;
+  }
+  meta.seq = line.s;
+  updateMeta?.(meta);
+  if (
+    run(storage, "UPDATE meta SET v = ? WHERE k = 0", JSON.stringify(meta)) !==
+    1
+  ) {
+    throw new Error("LogDO WAL metadata update failed");
+  }
+  return meta;
+}
+
+/** One logical append, including sequence metadata, commits in one DO transaction. */
+export function appendWalLine(storage: WalStorage, line: LogLine): WalMeta {
+  return storage.transactionSync(() =>
+    appendWalLineInTransaction(storage, line),
+  );
 }
 
 export function decodeBlock(row: BlockRow): LogLine[] {

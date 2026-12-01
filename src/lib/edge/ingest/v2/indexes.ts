@@ -96,6 +96,8 @@ export class MemoryIndexes {
   ) {
     for (const candidate of migratedCandidates) this.setCandidate(candidate);
     for (const visitId of state.visits.keys()) this.syncVisit(visitId);
+    for (const reference of state.coldDirectory.values())
+      this.setCandidate(reference.candidate);
     for (const sessionId of state.sessions.keys()) this.syncSession(sessionId);
   }
 
@@ -119,6 +121,11 @@ export class MemoryIndexes {
     const version = (this.visitVersions.get(visitId) ?? 0) + 1;
     this.visitVersions.set(visitId, version);
     if (!visit) {
+      const cold = this.state.coldDirectory.get(visitId);
+      if (cold) {
+        this.setCandidate(cold.candidate);
+        return;
+      }
       const key = this.visitorKeyByVisit.get(visitId);
       if (key) {
         const group = this.visitors.get(key);

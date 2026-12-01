@@ -14,6 +14,7 @@ export interface ReferenceOptions {
   coldVisitPvSeqs?: Iterable<number>;
   inFlightRanges?: Iterable<SequenceRange>;
   coldSegmentIds?: Iterable<number>;
+  checkpointColdSegmentIds?: Iterable<number>;
 }
 
 /** In-memory pins are rebuilt from durable state and active immutable plans. */
@@ -27,6 +28,9 @@ export class ReferenceGraph {
     readonly options: ReferenceOptions,
   ) {
     const seqs = new Set<number>(options.realtimeSeqs ?? []);
+    for (const cold of state.coldDirectory.values()) {
+      seqs.add(cold.pvSeq);
+    }
     for (const seq of options.coldVisitPvSeqs ?? []) seqs.add(seq);
     for (const visit of state.visits.values()) seqs.add(visit.pvSeq);
     for (const event of state.events.values()) seqs.add(event.seq);
@@ -38,6 +42,10 @@ export class ReferenceGraph {
     this.exactSeqs = [...seqs].sort((a, b) => a - b);
     this.inFlightRanges = [...(options.inFlightRanges ?? [])];
     this.coldSegmentIds = new Set(options.coldSegmentIds ?? []);
+    for (const id of options.checkpointColdSegmentIds ?? [])
+      this.coldSegmentIds.add(id);
+    for (const cold of state.coldDirectory.values())
+      this.coldSegmentIds.add(cold.segmentId);
   }
 
   private hasExactSeq(first: number, last: number): boolean {
@@ -74,6 +82,13 @@ export class ReferenceGraph {
   canCollectColdSegment(segmentId: number): boolean {
     return !this.coldSegmentIds.has(segmentId);
   }
+}
+
+/** Cold segments require both live-directory and checkpoint-generation pins. */
+export function checkpointColdSegmentIds(state: ReducerState): Set<number> {
+  return new Set(
+    [...state.coldDirectory.values()].map((reference) => reference.segmentId),
+  );
 }
 
 export interface GarbageCollectResult {
@@ -116,5 +131,40 @@ export function collectWalBlocks(
     scanned: rows.length,
     deleted: deletable.length,
     nextAfterFirst: rows.length === limit ? rows[rows.length - 1]!.first : null,
+  };
+}
+
+export function collectColdSegments(
+  storage: WalStorage,
+  refs: ReferenceGraph,
+  afterSegmentId: number,
+  limit: number,
+): GarbageCollectResult {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 128) {
+    throw new Error("Invalid LogDO cold GC budget");
+  }
+  const rows = storage.sql
+    .exec(
+      "SELECT segment_id FROM coldv WHERE segment_id > ? ORDER BY segment_id LIMIT ?",
+      afterSegmentId,
+      limit,
+    )
+    .toArray() as unknown as Array<{ segment_id: number }>;
+  const deletable = rows
+    .map((row) => row.segment_id)
+    .filter((id) => refs.canCollectColdSegment(id));
+  if (deletable.length > 0) {
+    storage.transactionSync(() => {
+      for (const id of deletable)
+        storage.sql
+          .exec("DELETE FROM coldv WHERE segment_id = ?", id)
+          .toArray();
+    });
+  }
+  return {
+    scanned: rows.length,
+    deleted: deletable.length,
+    nextAfterFirst:
+      rows.length === limit ? rows[rows.length - 1]!.segment_id : null,
   };
 }

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { DurableSqlHarness } from "@/lib/edge/ingest/__tests__/v2-harness";
 import {
+  checkpointColdSegmentIds,
+  collectColdSegments,
   collectWalBlocks,
   ReferenceGraph,
 } from "@/lib/edge/ingest/v2/references";
@@ -64,5 +66,55 @@ describe("LogDO unified references", () => {
     expect(refs.blockPins(11, 12)).toContain("recovery_tail");
     expect(refs.blockPins(20, 20)).toContain("active_head");
     expect(refs.canCollectBlock(1, 2)).toBe(true);
+  });
+
+  it("retains cold segments referenced by the live or committed checkpoint generation", () => {
+    const storage = new DurableSqlHarness();
+    try {
+      initializeWalSchema(storage);
+      for (let id = 1; id <= 4; id += 1)
+        storage.sql
+          .exec("INSERT INTO coldv (segment_id, p) VALUES (?, ?)", id, "{}")
+          .toArray();
+      const state = createReducerState();
+      state.coldDirectory.set("live", {
+        segmentId: 2,
+        dseq: 2,
+        deadline: 10,
+        pvSeq: 1,
+        candidate: {
+          siteId: "s",
+          visitorId: "v",
+          visitId: "live",
+          sessionId: "session",
+          status: "open",
+          lastActivityAt: 0,
+          startedAt: 0,
+          hostname: "h",
+          pathname: "/",
+          queryString: "",
+          hashFragment: "",
+          source: "local",
+        },
+      });
+      const refs = new ReferenceGraph(state, {
+        checkpointSeq: 4,
+        cursor: 4,
+        headFirst: null,
+        checkpointColdSegmentIds: [3],
+      });
+      expect(checkpointColdSegmentIds(state)).toEqual(new Set([2]));
+      expect(collectColdSegments(storage, refs, 0, 4)).toMatchObject({
+        scanned: 4,
+        deleted: 2,
+      });
+      expect(
+        storage.sql
+          .exec("SELECT segment_id FROM coldv ORDER BY segment_id")
+          .toArray(),
+      ).toEqual([{ segment_id: 2 }, { segment_id: 3 }]);
+    } finally {
+      storage.close();
+    }
   });
 });

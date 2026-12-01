@@ -102,6 +102,16 @@ function hasOtherOpenVisit(state: ReducerState, visit: VisitState): boolean {
       return true;
     }
   }
+  for (const reference of state.coldDirectory.values()) {
+    const candidate = reference.candidate;
+    if (
+      candidate.status === "open" &&
+      candidate.siteId === visit.pageview.siteId &&
+      candidate.visitorId === visit.pageview.visitorId
+    ) {
+      return true;
+    }
+  }
   return false;
 }
 
@@ -240,7 +250,8 @@ export function applyCoreLine(
   switch (line.k) {
     case "pv": {
       const r = line.r;
-      if (state.visits.has(r.visitId)) break;
+      if (state.visits.has(r.visitId) || state.coldDirectory.has(r.visitId))
+        break;
       const previous = state.visits.get(r.previousVisitId);
       if (
         previous &&

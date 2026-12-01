@@ -1,6 +1,8 @@
 import { readCheckpoint } from "./checkpoint";
+import { applyDemoteLine, promoteColdVisit, readColdVisit } from "./cold-tier";
 import { MemoryIndexes } from "./indexes";
-import type { CoreLine } from "./lines";
+import type { CoreLine, LogLine } from "./lines";
+import type { ReducerState } from "./state";
 import { readWalMeta, readWalRange, type WalStorage } from "./wal";
 
 export interface RecoveryResult {
@@ -11,7 +13,78 @@ export interface RecoveryResult {
   walBytesRead: number;
 }
 
-/** Recovery reads only the checkpoint tail. Control lines are added by later stages. */
+function prepareColdContext(
+  storage: WalStorage,
+  state: ReducerState,
+  line: CoreLine,
+  indexes: MemoryIndexes,
+): void {
+  const ids: string[] = [];
+  switch (line.k) {
+    case "pv":
+      ids.push(line.r.previousVisitId);
+      break;
+    case "vis":
+    case "id":
+    case "ev":
+      ids.push(line.r.visitId);
+      break;
+    case "leave":
+      ids.push(line.r.visitId, line.r.performanceVisitId);
+      break;
+    case "fin":
+      ids.push(...line.cold);
+      break;
+  }
+  for (const id of new Set(ids)) {
+    const reference = state.coldDirectory.get(id);
+    if (!reference) continue;
+    promoteColdVisit(state, id, readColdVisit(storage, id, reference));
+    indexes.syncVisit(id);
+  }
+}
+
+function replayLine(
+  storage: WalStorage,
+  state: ReducerState,
+  indexes: MemoryIndexes,
+  line: LogLine,
+): void {
+  switch (line.k) {
+    case "pv":
+    case "vis":
+    case "leave":
+    case "id":
+    case "ev":
+    case "fin":
+      prepareColdContext(storage, state, line, indexes);
+      indexes.apply(line as CoreLine);
+      return;
+    case "demote":
+      applyDemoteLine(state, line);
+      for (const id of Object.keys(line.b)) indexes.syncVisit(id);
+      return;
+    case "ack":
+      if (line.from !== state.cursor + 1 || line.upto < line.from - 1)
+        throw new Error("Invalid LogDO receipt replay");
+      state.cursor = line.upto;
+      state.seq = line.s;
+      return;
+    case "epoch":
+      if (line.e <= state.epoch) throw new Error("Nonmonotonic LogDO epoch");
+      state.epoch = line.e;
+      state.seq = line.s;
+      return;
+    case "q":
+      state.quarantined.set(line.qs, line.err);
+      state.seq = line.s;
+      return;
+    case "mig":
+      throw new Error("LogDO migration replay is not implemented");
+  }
+}
+
+/** Recovery reads only the checkpoint tail, never the D1 backlog. */
 export function recoverCoreState(storage: WalStorage): RecoveryResult {
   const meta = readWalMeta(storage);
   if (!meta) throw new Error("LogDO WAL not initialized");
@@ -24,20 +97,15 @@ export function recoverCoreState(storage: WalStorage): RecoveryResult {
     walBlocksRead: 0,
     walBytesRead: 0,
   };
-  while (state.seq < meta.seq) {
-    const chunk = readWalRange(storage, state.seq + 1, meta.seq, 32);
+  if (state.seq < meta.seq) {
+    const chunk = readWalRange(
+      storage,
+      state.seq + 1,
+      meta.seq,
+      meta.seq - state.seq,
+    );
     for (const line of chunk.lines) {
-      if (
-        line.k !== "pv" &&
-        line.k !== "vis" &&
-        line.k !== "leave" &&
-        line.k !== "id" &&
-        line.k !== "ev" &&
-        line.k !== "fin"
-      ) {
-        throw new Error(`Unsupported LogDO recovery line ${line.k}`);
-      }
-      indexes.apply(line as CoreLine);
+      replayLine(storage, state, indexes, line);
     }
     result.walLinesRead += chunk.lines.length;
     result.walBlocksRead += chunk.blocksRead;

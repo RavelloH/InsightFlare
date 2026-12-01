@@ -109,6 +109,7 @@ export function readCheckpoint(
     return restoreReducerState({
       seq: 0,
       visits: [],
+      coldDirectory: [],
       sessions: [],
       events: [],
       pendingEventsByVisit: [],

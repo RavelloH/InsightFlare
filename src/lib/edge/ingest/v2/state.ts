@@ -2,6 +2,15 @@ import type { AnalyticsSessionState } from "@/lib/edge/ingest/session-state";
 import type { NormalizedPageview } from "@/lib/edge/types";
 
 import type { FrozenVisit, LegacyEventRecord } from "./lines";
+import type { VisitorCandidate } from "./visitor-index";
+
+export interface ColdVisitReference {
+  segmentId: number;
+  dseq: number;
+  deadline: number;
+  pvSeq: number;
+  candidate: VisitorCandidate;
+}
 
 export interface VisitState {
   pageview: Pick<
@@ -45,6 +54,7 @@ export interface EventState {
 export interface ReducerState {
   seq: number;
   visits: Map<string, VisitState>;
+  coldDirectory: Map<string, ColdVisitReference>;
   sessions: Map<string, AnalyticsSessionState>;
   events: Map<string, EventState>;
   pendingEventsByVisit: Map<string, string[]>;
@@ -75,6 +85,7 @@ export function createReducerState(): ReducerState {
   return {
     seq: 0,
     visits: new Map(),
+    coldDirectory: new Map(),
     sessions: new Map(),
     events: new Map(),
     pendingEventsByVisit: new Map(),
@@ -90,6 +101,7 @@ export function createReducerState(): ReducerState {
 export interface SerializedReducerState {
   seq: number;
   visits: Array<[string, VisitState]>;
+  coldDirectory: Array<[string, ColdVisitReference]>;
   sessions: Array<[string, AnalyticsSessionState]>;
   events: Array<[string, EventState]>;
   pendingEventsByVisit: Array<[string, string[]]>;
@@ -123,6 +135,7 @@ export function serializeReducerState(
   return {
     seq: state.seq,
     visits: [...state.visits],
+    coldDirectory: [...state.coldDirectory],
     sessions: [...state.sessions],
     events: [...state.events],
     pendingEventsByVisit: [...state.pendingEventsByVisit],
@@ -141,6 +154,7 @@ export function restoreReducerState(
   return {
     seq: data.seq,
     visits: new Map(data.visits),
+    coldDirectory: new Map(data.coldDirectory ?? []),
     sessions: new Map(data.sessions),
     events: new Map(data.events),
     pendingEventsByVisit: new Map(data.pendingEventsByVisit),
