@@ -9,6 +9,7 @@ import {
   readColdVisit,
   writeColdDemotion,
 } from "@/lib/edge/ingest/v2/cold-tier";
+import { MemoryIndexes } from "@/lib/edge/ingest/v2/indexes";
 import type { CoreLine } from "@/lib/edge/ingest/v2/lines";
 import { recoverCoreState } from "@/lib/edge/ingest/v2/recovery";
 import { applyCoreLine } from "@/lib/edge/ingest/v2/reducer";
@@ -63,6 +64,31 @@ function ready() {
 }
 
 describe("LogDO cold tier", () => {
+  it("selects idle hot Visits at 30 minutes or 5 minutes above the soft cap", () => {
+    const { storage, state } = ready();
+    try {
+      const normal = new MemoryIndexes(state);
+      expect(normal.nextIdleDeadline()).toBe(T + 30 * 60_000);
+      expect(normal.dueIdleVisits(T + 5 * 60_000, 1)).toEqual([]);
+      expect(normal.dueIdleVisits(T + 30 * 60_000, 1)).toEqual(["visit"]);
+
+      const visit = state.visits.get("visit")!;
+      for (let i = 1; i < 20_000; i += 1) {
+        const id = `visit-${i}`;
+        state.visits.set(id, {
+          ...visit,
+          pageview: { ...visit.pageview, visitId: id },
+        });
+      }
+      const overflow = new MemoryIndexes(state);
+      expect(overflow.nextIdleDeadline()).toBe(T + 5 * 60_000);
+      expect(overflow.dueIdleVisits(T + 5 * 60_000 - 1, 1)).toEqual([]);
+      expect(overflow.dueIdleVisits(T + 5 * 60_000, 1)).toHaveLength(1);
+    } finally {
+      storage.close();
+    }
+  });
+
   it("commits an immutable segment and demotion atomically, then replays it", () => {
     const { storage, state } = ready();
     try {

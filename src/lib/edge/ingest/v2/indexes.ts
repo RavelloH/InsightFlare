@@ -20,6 +20,10 @@ interface Deadline {
   version: number;
 }
 
+const COLD_IDLE_MS = 30 * 60_000;
+const HOT_OVERFLOW_IDLE_MS = 5 * 60_000;
+const HOT_MAX_VISITS = 20_000;
+
 class DeadlineHeap {
   private readonly items: Deadline[] = [];
 
@@ -83,6 +87,8 @@ function visitDeadline(visit: VisitState): number | null {
 export class MemoryIndexes {
   private readonly visitHeap = new DeadlineHeap();
   private readonly sessionHeap = new DeadlineHeap();
+  private readonly idleHeap = new DeadlineHeap();
+  private readonly overflowIdleHeap = new DeadlineHeap();
   private readonly visitVersions = new Map<string, number>();
   private readonly sessionVersions = new Map<string, number>();
   private readonly activeMinuteByVisit = new Map<string, number>();
@@ -144,6 +150,21 @@ export class MemoryIndexes {
     const deadline = visitDeadline(visit);
     if (deadline !== null)
       this.visitHeap.push({ at: deadline, id: visitId, version });
+    if (
+      visit.status === "open" ||
+      (visit.status === "complete" && visit.durationSource === "hidden")
+    ) {
+      this.idleHeap.push({
+        at: visit.lastActivityAt + COLD_IDLE_MS,
+        id: visitId,
+        version,
+      });
+      this.overflowIdleHeap.push({
+        at: visit.lastActivityAt + HOT_OVERFLOW_IDLE_MS,
+        id: visitId,
+        version,
+      });
+    }
     if (visit.status === "open") {
       const minute = Math.floor(visit.lastActivityAt / 60_000);
       const bucket = this.activeBuckets.get(minute) ?? new Set<string>();
@@ -208,6 +229,11 @@ export class MemoryIndexes {
     ) {
       this.rebuildVisitHeap();
     }
+    if (
+      this.idleHeap.size > this.state.visits.size * 3 + 32 ||
+      this.overflowIdleHeap.size > this.state.visits.size * 3 + 32
+    )
+      this.rebuildIdleHeaps();
     if (this.sessionHeap.size > this.state.sessions.size * 3 + 32) {
       this.rebuildSessionHeap();
     }
@@ -247,6 +273,33 @@ export class MemoryIndexes {
     }
   }
 
+  private rebuildIdleHeaps(): void {
+    while (this.idleHeap.pop()) {
+      /* discard stale entries */
+    }
+    while (this.overflowIdleHeap.pop()) {
+      /* discard stale entries */
+    }
+    for (const [id, visit] of this.state.visits) {
+      if (
+        visit.status !== "open" &&
+        !(visit.status === "complete" && visit.durationSource === "hidden")
+      )
+        continue;
+      const version = this.visitVersions.get(id)!;
+      this.idleHeap.push({
+        at: visit.lastActivityAt + COLD_IDLE_MS,
+        id,
+        version,
+      });
+      this.overflowIdleHeap.push({
+        at: visit.lastActivityAt + HOT_OVERFLOW_IDLE_MS,
+        id,
+        version,
+      });
+    }
+  }
+
   private due(
     heap: DeadlineHeap,
     versions: Map<string, number>,
@@ -268,6 +321,27 @@ export class MemoryIndexes {
 
   dueSessions(now: number, limit: number): string[] {
     return this.due(this.sessionHeap, this.sessionVersions, now, limit);
+  }
+
+  dueIdleVisits(now: number, limit: number): string[] {
+    const heap =
+      this.state.visits.size >= HOT_MAX_VISITS
+        ? this.overflowIdleHeap
+        : this.idleHeap;
+    return this.due(heap, this.visitVersions, now, limit);
+  }
+
+  nextIdleDeadline(): number | null {
+    const heap =
+      this.state.visits.size >= HOT_MAX_VISITS
+        ? this.overflowIdleHeap
+        : this.idleHeap;
+    while (
+      heap.peek() &&
+      this.visitVersions.get(heap.peek()!.id) !== heap.peek()!.version
+    )
+      heap.pop();
+    return heap.peek()?.at ?? null;
   }
 
   nextDeadline(): number | null {
