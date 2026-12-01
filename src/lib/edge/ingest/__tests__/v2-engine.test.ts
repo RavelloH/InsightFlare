@@ -1171,23 +1171,22 @@ describe("LogDO sustained outage recovery", () => {
       const f = fixture();
       try {
         let engine = f.engine;
+        let storage = f.storage;
         const expected: string[] = [];
         const expectedEvents: string[] = [];
         f.resolveDatabase.mockRejectedValue(new Error("D1 offline"));
         const advance = async (at: number) => {
           for (
             let i = 0;
-            i < 2000 && f.storage.alarmAt !== null && f.storage.alarmAt <= at;
+            i < 2000 && storage.alarmAt !== null && storage.alarmAt <= at;
             i++
           ) {
-            const due = f.storage.alarmAt;
+            const due = storage.alarmAt;
             f.setTime(due);
-            f.storage.alarmAt = null;
+            storage.alarmAt = null;
             await engine.alarm();
           }
-          expect(f.storage.alarmAt === null || f.storage.alarmAt > at).toBe(
-            true,
-          );
+          expect(storage.alarmAt === null || storage.alarmAt > at).toBe(true);
           f.setTime(at);
         };
         for (let minute = 0; minute < minutes; minute += 5) {
@@ -1222,9 +1221,10 @@ describe("LogDO sustained outage recovery", () => {
           expected.push(id);
           expectedEvents.push(eventId);
           if (minute % 15 === 10) {
+            storage = storage.restart();
             engine = new LogDoEngine({
               ...f.host,
-              storage: f.storage.restart(),
+              storage,
             });
             await engine.reconcile();
           }
@@ -1236,13 +1236,17 @@ describe("LogDO sustained outage recovery", () => {
         expect(engine.storageEngine.state.dirtyWatermark.size).toBe(
           expected.length,
         );
-        const recovered = new LogDoEngine({
+        storage = storage.restart();
+        engine = new LogDoEngine({
           ...f.host,
-          storage: f.storage.restart(),
+          storage,
         });
-        engine = recovered;
         f.resolveDatabase.mockResolvedValue({ db: f.db, sitePk: 1 });
-        await engine.forceFlush();
+        // Recover using the persisted backoff and ordinary scheduled alarms,
+        // not the E2E force-flush bypass. Include the maximum retry jitter.
+        const restoredAt = now + minutes * 60_000;
+        await engine.reconcile();
+        await advance(restoredAt + 16 * 60_000);
         expect(
           f.d1.db
             .prepare("SELECT visit_id FROM visits ORDER BY visit_id")

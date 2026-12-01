@@ -242,6 +242,109 @@ const { Miniflare, convertV4MiniflareOptions } = miniflare;
         await runtime.mf.dispose();
       }
     };
+    // Exercise real SQLite pagination on both sides of the migration.
+    // All data lives in an isolated, temporary local persistence scope.
+    const runCapacityProbe = async () => {
+      const scope = "capacity";
+      const visitCount = 520;
+      const candidateCount = 530;
+      const eventCount = 52;
+      const expectedVisits = Array.from(
+        { length: visitCount },
+        (_, i) => "capacity-" + String(i).padStart(4, "0"),
+      );
+      const expectedEvents = expectedVisits
+        .filter((_, i) => i % 10 === 0)
+        .map((id) => "event-" + id);
+      const seed = await startReplayRuntime("v1", scope, true);
+      let before;
+      try {
+        const at = Date.now();
+        for (let start = 0; start < candidateCount; start += 50) {
+          await seed.db.batch(
+            Array.from(
+              { length: Math.min(50, candidateCount - start) },
+              (_, offset) => {
+                const id =
+                  "candidate-" + String(start + offset).padStart(4, "0");
+                return seed.db
+                  .prepare(
+                    "INSERT INTO visits(visit_id,site_id,site_pk,visitor_id,session_id,status,started_at,last_activity_at,pathname,hostname) VALUES(?,'site',1,?,?,'open',?,?,'/candidate','example.com')",
+                  )
+                  .bind(id, id, id, at, at);
+              },
+            ),
+          );
+        }
+        for (const [i, id] of expectedVisits.entries()) {
+          await seed.ingest("pageview", id, Date.now(), { visitorId: id });
+          if (i % 10 === 0)
+            await seed.ingest("custom_event", id, Date.now(), {
+              visitorId: id,
+              eventId: "event-" + id,
+              eventName: "purchase",
+              eventData: { index: i },
+            });
+        }
+        before = await seed.get("/diagnostic");
+        assert.equal(before.visits.total, visitCount);
+        assert.equal(before.customEvents.total, eventCount);
+      } finally {
+        await seed.mf.dispose();
+      }
+      const runtime = await startReplayRuntime("v2", scope);
+      try {
+        const begin = performance.now();
+        const migrated = await runtime.get("/diagnostic");
+        const migrationMs = performance.now() - begin;
+        assert.equal(migrated.logdo.engine, "v2");
+        assert.equal(migrated.visits.total, visitCount);
+        assert.equal(migrated.customEvents.total, eventCount);
+        assert.equal(migrated.logdo.detachedCandidates, candidateCount);
+        // Migration schedules overdue dirty work immediately. Observe the
+        // actual Workerd alarm path without /flush or a synthetic alarm call.
+        const started = Date.now();
+        let state = migrated;
+        while (state.visits.dirty.total || state.customEvents.dirty) {
+          assert.ok(
+            Date.now() - started < 60_000,
+            "natural Workerd alarm did not drain migration backlog",
+          );
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          state = await runtime.get("/diagnostic");
+        }
+        const visits = (
+          await runtime.db
+            .prepare(
+              "SELECT visit_id FROM visits WHERE visit_id LIKE 'capacity-%' ORDER BY visit_id",
+            )
+            .all()
+        ).results.map((r) => r.visit_id);
+        const events = (
+          await runtime.db
+            .prepare("SELECT event_id FROM custom_events ORDER BY event_id")
+            .all()
+        ).results.map((r) => r.event_id);
+        assert.deepEqual(visits, expectedVisits);
+        assert.deepEqual(events, expectedEvents);
+        assert.equal(state.logdo.dependencies, 0);
+        console.log(
+          "REAL_WORKERD_CAPACITY_PASS",
+          JSON.stringify({
+            visitCount,
+            candidateCount,
+            eventCount,
+            migrationMs: Math.round(migrationMs),
+            drainMs: Date.now() - started,
+            dirtyBefore: before.visits.dirty.total,
+            dirtyAfter: state.visits.dirty.total,
+            checkpointBytes: migrated.logdo.checkpointBytes,
+          }),
+        );
+      } finally {
+        await runtime.mf.dispose();
+      }
+    };
     let mf = open("v1");
     try {
       const db = await mf.getD1Database("DB");
@@ -484,6 +587,7 @@ const { Miniflare, convertV4MiniflareOptions } = miniflare;
     } finally {
       await mf.dispose();
     }
+    await runCapacityProbe();
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
