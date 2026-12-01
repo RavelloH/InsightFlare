@@ -1,0 +1,142 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { LogDoStorageEngine } from "@/lib/edge/ingest/v2/engine-storage";
+import { serializeReducerState } from "@/lib/edge/ingest/v2/state";
+import {
+  initializeWalMeta,
+  initializeWalSchema,
+} from "@/lib/edge/ingest/v2/wal";
+import type {
+  NormalizedPageview,
+  NormalizedVisibility,
+} from "@/lib/edge/types";
+
+import { DurableSqlHarness } from "./v2-harness";
+
+const now = 1_000_000;
+const idle = 31 * 60_000;
+const pv = (id: string) =>
+  ({
+    kind: "pageview",
+    siteId: "site",
+    visitId: id,
+    visitorId: "visitor",
+    sessionId: "session",
+    previousVisitId: "",
+    previousVisitStartedAt: null,
+    startedAt: now,
+    receivedAt: now,
+    hostname: "example.com",
+    pathname: "/",
+    queryString: "",
+    hashFragment: "",
+    userId: "",
+    userName: "",
+  }) as NormalizedPageview;
+const vis = (id: string) =>
+  ({
+    kind: "visibility",
+    siteId: "site",
+    visitId: id,
+    visibilityState: "hidden",
+    eventAt: now + idle,
+    receivedAt: now + idle,
+  }) as NormalizedVisibility;
+function setup() {
+  const storage = new DurableSqlHarness();
+  initializeWalSchema(storage);
+  initializeWalMeta(storage);
+  const fatal = vi.fn();
+  return { storage, fatal, engine: new LogDoStorageEngine(storage, fatal) };
+}
+
+describe("LogDO durable storage engine", () => {
+  it("recovers live transitions, epoch, demotion and promotion without effects", () => {
+    const { storage, fatal, engine } = setup();
+    try {
+      expect(
+        engine.append({ k: "pv", t: now, r: pv("a"), w: 30 * 60_000 }).result
+          .effects,
+      ).not.toHaveLength(0);
+      expect(engine.advanceEpoch(now)).toBe(1);
+      expect(engine.demote(["a"], now + idle)).not.toBeNull();
+      expect(engine.state.coldDirectory.has("a")).toBe(true);
+      engine.append({ k: "vis", t: now + idle, r: vis("a") });
+      expect(engine.state.coldDirectory.has("a")).toBe(false);
+      expect(engine.state.visits.get("a")?.status).toBe("hidden_pending");
+      const recovered = new LogDoStorageEngine(storage.restart(), fatal);
+      expect(serializeReducerState(recovered.state)).toEqual(
+        serializeReducerState(engine.state),
+      );
+      expect(fatal).not.toHaveBeenCalled();
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("fails closed after an append rolls back and recovers the prior state", () => {
+    const { storage, fatal, engine } = setup();
+    try {
+      storage.db.exec(
+        "CREATE TRIGGER fail_meta BEFORE UPDATE ON meta BEGIN SELECT RAISE(ABORT, 'injected'); END",
+      );
+      expect(() =>
+        engine.append({ k: "pv", t: now, r: pv("a"), w: 30 * 60_000 }),
+      ).toThrow("injected");
+      expect(fatal).toHaveBeenCalledTimes(1);
+      expect(() => engine.advanceEpoch(now)).toThrow("requires recovery");
+      storage.db.exec("DROP TRIGGER fail_meta");
+      const recovered = new LogDoStorageEngine(storage.restart(), fatal);
+      expect(recovered.state.seq).toBe(0);
+      expect(recovered.state.visits.size).toBe(0);
+      expect(
+        recovered.append({ k: "pv", t: now, r: pv("a"), w: 30 * 60_000 }).line
+          .s,
+      ).toBe(1);
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("pins cold segments needed by the recovery tail until checkpoint commits", () => {
+    const { storage, fatal, engine } = setup();
+    try {
+      engine.append({ k: "pv", t: now, r: pv("a"), w: 30 * 60_000 });
+      engine.demote(["a"], now + idle);
+      engine.append({ k: "vis", t: now + idle, r: vis("a") });
+      const options = {
+        realtimeSeqs: [],
+        inFlightRanges: [],
+        coldSegmentIds: [],
+        walAfter: 0,
+        coldAfter: 0,
+        limit: 10,
+      };
+      expect(engine.collect(options).cold.deleted).toBe(0);
+      const restarted = new LogDoStorageEngine(storage.restart(), fatal);
+      expect(restarted.collect(options).cold.deleted).toBe(0);
+      expect(restarted.checkpointIfDue()).toBeNull();
+      expect(restarted.checkpoint()).not.toBeNull();
+      expect(restarted.collect(options).cold.deleted).toBe(1);
+      expect(restarted.checkpointIfDue()).toBeNull();
+      expect(new LogDoStorageEngine(storage.restart(), fatal).state.seq).toBe(
+        3,
+      );
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("does not write a checkpoint for an entirely idle engine", () => {
+    const { storage, engine } = setup();
+    try {
+      expect(engine.checkpointIfDue()).toBeNull();
+      engine.advanceEpoch(now);
+      expect(engine.checkpointIfDue()?.seq).toBe(1);
+      expect(engine.checkpointIfDue()).toBeNull();
+      expect(engine.demote([], now)).toBeNull();
+    } finally {
+      storage.close();
+    }
+  });
+});

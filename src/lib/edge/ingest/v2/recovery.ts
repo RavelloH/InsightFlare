@@ -18,10 +18,11 @@ export interface RecoveryResult {
   walBytesRead: number;
   coldSegmentsRead: number;
   coldBytesRead: number;
+  checkpointColdSegmentIds: Set<number>;
   recoveryTailColdSegmentIds: Set<number>;
 }
 
-function prepareColdContext(
+export function prepareColdContext(
   reader: ColdVisitReader,
   state: ReducerState,
   line: CoreLine,
@@ -105,6 +106,9 @@ export function recoverCoreState(storage: WalStorage): RecoveryResult {
     walBytesRead: 0,
     coldSegmentsRead: 0,
     coldBytesRead: 0,
+    checkpointColdSegmentIds: new Set(
+      [...state.coldDirectory.values()].map((reference) => reference.segmentId),
+    ),
     recoveryTailColdSegmentIds: new Set(),
   };
   if (state.seq < meta.seq) {

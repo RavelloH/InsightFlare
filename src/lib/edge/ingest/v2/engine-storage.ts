@@ -1,0 +1,169 @@
+import { shouldCheckpoint, writeCheckpoint } from "./checkpoint";
+import {
+  applyDemoteLine,
+  ColdVisitReader,
+  writeColdDemotion,
+} from "./cold-tier";
+import { applyEpochLine, writeEpochLine } from "./control";
+import type { CoreLine } from "./lines";
+import { prepareColdContext, recoverCoreState } from "./recovery";
+import {
+  checkpointColdSegmentIds,
+  collectColdSegments,
+  collectWalBlocks,
+  ReferenceGraph,
+  type ReferenceOptions,
+} from "./references";
+import { appendWalLine, readWalMeta, type WalStorage } from "./wal";
+
+export type CoreInput = {
+  [K in CoreLine["k"]]: Omit<Extract<CoreLine, { k: K }>, "s" | "fz">;
+}[CoreLine["k"]];
+
+/**
+ * Synchronous durable-state boundary for request and maintenance paths.
+ * The outer DO initializes/migrates storage before opening it, confirms durable
+ * writes before external effects, and aborts the instance on a fatal error.
+ * No D1 or network awaits occur inside a mutation.
+ */
+export class LogDoStorageEngine {
+  private failed = false;
+  private readonly recovered: ReturnType<typeof recoverCoreState>;
+  private checkpointSegments: Set<number>;
+
+  constructor(
+    private readonly storage: WalStorage,
+    private readonly onFatal: (cause: unknown) => void,
+  ) {
+    this.recovered = recoverCoreState(storage);
+    this.checkpointSegments = this.recovered.checkpointColdSegmentIds;
+  }
+
+  get state() {
+    return this.recovered.state;
+  }
+
+  get indexes() {
+    return this.recovered.indexes;
+  }
+
+  private mutate<T>(operation: () => T): T {
+    if (this.failed) throw new Error("LogDO storage engine requires recovery");
+    try {
+      return operation();
+    } catch (cause) {
+      this.failed = true;
+      this.onFatal(cause);
+      throw cause;
+    }
+  }
+
+  append(input: CoreInput) {
+    return this.mutate(() => {
+      const line = {
+        ...structuredClone(input),
+        s: this.state.seq + 1,
+      } as CoreLine;
+      prepareColdContext(
+        new ColdVisitReader(this.storage),
+        this.state,
+        line,
+        this.indexes,
+      );
+      const result = this.indexes.apply(line);
+      // A no-op may have promoted a cold Visit or advanced index time.
+      // Preserve replay equivalence until a proven no-op fast path is added.
+      appendWalLine(this.storage, line);
+      return { line, result };
+    });
+  }
+
+  advanceEpoch(now: number) {
+    return this.mutate(() => {
+      const line = writeEpochLine(this.storage, this.state, now);
+      applyEpochLine(this.state, line);
+      return line.e;
+    });
+  }
+
+  demote(ids: readonly string[], now: number, minimumIdleMs?: number) {
+    return this.mutate(() => {
+      const line = writeColdDemotion(
+        this.storage,
+        this.state,
+        ids,
+        now,
+        minimumIdleMs,
+      );
+      if (!line) return null;
+      applyDemoteLine(this.state, line);
+      for (const [segmentId] of Object.values(line.b))
+        this.recovered.recoveryTailColdSegmentIds.add(segmentId);
+      for (const id of Object.keys(line.b)) this.indexes.syncVisit(id);
+      return line;
+    });
+  }
+
+  checkpointIfDue() {
+    return this.mutate(() => {
+      const meta = readWalMeta(this.storage);
+      if (!meta) throw new Error("LogDO WAL metadata disappeared");
+      const empty =
+        this.state.visits.size === 0 &&
+        this.state.coldDirectory.size === 0 &&
+        this.state.sessions.size === 0 &&
+        this.state.events.size === 0 &&
+        this.state.dependencies.size === 0 &&
+        this.state.dirtyWatermark.size === 0;
+      if (!shouldCheckpoint(meta, empty)) return null;
+      return this.persistCheckpoint();
+    });
+  }
+
+  private persistCheckpoint() {
+    const segments = checkpointColdSegmentIds(this.state);
+    const result = writeCheckpoint(this.storage, this.state);
+    this.checkpointSegments = segments;
+    this.recovered.recoveryTailColdSegmentIds.clear();
+    return result;
+  }
+
+  checkpoint() {
+    return this.mutate(() => this.persistCheckpoint());
+  }
+
+  /** Run GC only with the caller's complete realtime/in-flight reference set. */
+  collect(input: {
+    realtimeSeqs: Iterable<number>;
+    inFlightRanges: NonNullable<ReferenceOptions["inFlightRanges"]>;
+    coldSegmentIds: Iterable<number>;
+    walAfter: number;
+    coldAfter: number;
+    limit: number;
+  }) {
+    return this.mutate(() => {
+      const meta = readWalMeta(this.storage);
+      if (!meta || meta.seq !== this.state.seq)
+        throw new Error("LogDO GC has stale durable state");
+      const refs = new ReferenceGraph(this.state, {
+        checkpointSeq: meta.checkpointSeq,
+        cursor: this.state.cursor,
+        headFirst: meta.headFirst,
+        realtimeSeqs: input.realtimeSeqs,
+        inFlightRanges: input.inFlightRanges,
+        coldSegmentIds: input.coldSegmentIds,
+        checkpointColdSegmentIds: this.checkpointSegments,
+        recoveryTailColdSegmentIds: this.recovered.recoveryTailColdSegmentIds,
+      });
+      return {
+        wal: collectWalBlocks(this.storage, refs, input.walAfter, input.limit),
+        cold: collectColdSegments(
+          this.storage,
+          refs,
+          input.coldAfter,
+          input.limit,
+        ),
+      };
+    });
+  }
+}
