@@ -123,6 +123,7 @@ export function readCheckpoint(
       sessions: [],
       events: [],
       dependencies: [],
+      dirtyWatermark: [],
       pendingEventsByVisit: [],
       pendingIdentitiesByVisit: [],
       pendingPerformanceByVisit: [],

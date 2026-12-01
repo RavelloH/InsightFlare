@@ -557,6 +557,24 @@ export function applyCoreLine(
   }
   if (line.fz === undefined && result.frozen.length > 0)
     line.fz = result.frozen;
+  const affectedVisits = (() => {
+    switch (line.k) {
+      case "pv":
+        return [line.r.visitId, line.r.previousVisitId];
+      case "vis":
+      case "id":
+      case "ev":
+        return [line.r.visitId];
+      case "leave":
+        return [line.r.visitId, line.r.performanceVisitId];
+      case "fin":
+        return [...line.ids, ...line.cold];
+    }
+  })();
+  for (const visitId of new Set(affectedVisits)) {
+    if (state.visits.get(visitId)?.lastSeq === line.s)
+      state.dirtyWatermark.set(visitId, line.s);
+  }
   state.seq = line.s;
   return result;
 }

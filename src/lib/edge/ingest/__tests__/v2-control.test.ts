@@ -9,13 +9,18 @@ import {
 } from "@/lib/edge/ingest/v2/control";
 import { recoverCoreState } from "@/lib/edge/ingest/v2/recovery";
 import { applyCoreLine } from "@/lib/edge/ingest/v2/reducer";
-import { createReducerState } from "@/lib/edge/ingest/v2/state";
+import {
+  createReducerState,
+  restoreReducerState,
+  serializeReducerState,
+} from "@/lib/edge/ingest/v2/state";
 import {
   appendWalLine,
   initializeWalMeta,
   initializeWalSchema,
   readWalMeta,
 } from "@/lib/edge/ingest/v2/wal";
+import type { NormalizedPageview } from "@/lib/edge/types";
 
 function ready() {
   const storage = new DurableSqlHarness();
@@ -26,6 +31,67 @@ function ready() {
 }
 
 describe("LogDO durable control lines", () => {
+  it("clears only Visit revisions covered by the confirmed receipt", () => {
+    const state = createReducerState();
+    applyCoreLine(state, {
+      s: 1,
+      t: 1,
+      k: "pv",
+      w: 30 * 60_000,
+      r: {
+        kind: "pageview",
+        siteId: "site",
+        visitId: "visit",
+        visitorId: "visitor",
+        sessionId: "session",
+        previousVisitId: "",
+        startedAt: 1,
+        receivedAt: 1,
+        hostname: "example.com",
+        pathname: "/",
+        queryString: "",
+        hashFragment: "",
+      } as NormalizedPageview,
+    });
+    applyCoreLine(state, {
+      s: 2,
+      t: 2,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site",
+        visitId: "visit",
+        visibilityState: "hidden",
+        eventAt: 2,
+        receivedAt: 2,
+      },
+    });
+    expect(state.dirtyWatermark.get("visit")).toBe(2);
+    const recovered = restoreReducerState(serializeReducerState(state));
+    applyAckLine(recovered, {
+      s: 3,
+      t: 3,
+      k: "ack",
+      from: 1,
+      upto: 1,
+      deps: [],
+      dd: [],
+      ew: { name: "legacy", version: 1 },
+    });
+    expect(recovered.dirtyWatermark.get("visit")).toBe(2);
+    applyAckLine(recovered, {
+      s: 4,
+      t: 4,
+      k: "ack",
+      from: 2,
+      upto: 2,
+      deps: [],
+      dd: [],
+      ew: { name: "legacy", version: 1 },
+    });
+    expect(recovered.dirtyWatermark.size).toBe(0);
+  });
+
   it("persists an epoch before D1 registration and replays a receipt ack", () => {
     const { storage, state } = ready();
     try {

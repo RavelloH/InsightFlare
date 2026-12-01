@@ -23,6 +23,7 @@ import {
   initializeWalMeta,
   initializeWalSchema,
 } from "@/lib/edge/ingest/v2/wal";
+import type { NormalizedPageview } from "@/lib/edge/types";
 
 function ready() {
   const storage = new DurableSqlHarness();
@@ -62,6 +63,34 @@ function appendTick(
   appendWalLine(storage, line);
 }
 
+function appendPageview(
+  storage: DurableSqlHarness,
+  state: ReturnType<typeof createReducerState>,
+) {
+  const line: CoreLine = {
+    s: state.seq + 1,
+    t: 3,
+    k: "pv",
+    w: 30 * 60_000,
+    r: {
+      kind: "pageview",
+      siteId: "site",
+      visitId: "concurrent",
+      visitorId: "visitor",
+      sessionId: "session",
+      previousVisitId: "",
+      startedAt: 3,
+      receivedAt: 3,
+      hostname: "example.com",
+      pathname: "/",
+      queryString: "",
+      hashFragment: "",
+    } as NormalizedPageview,
+  };
+  applyCoreLine(state, line);
+  appendWalLine(storage, line);
+}
+
 function plan(from: number, to: number) {
   return makeStreamBatchPlan({
     sitePk: 1,
@@ -78,7 +107,7 @@ describe("LogDO D1 cursor consumer", () => {
     try {
       appendTick(storage, state); // seq 2
       await registerStreamEpoch(db, 1, 1);
-      d1.beforeBatch = () => appendTick(storage, state); // seq 3 while awaiting D1
+      d1.beforeBatch = () => appendPageview(storage, state); // seq 3 while awaiting D1
       const outcome = await new D1CursorConsumer().commit({
         db,
         storage,
@@ -89,7 +118,10 @@ describe("LogDO D1 cursor consumer", () => {
       expect(outcome).toBe("committed");
       expect(state.cursor).toBe(2);
       expect(state.seq).toBe(4);
-      expect(recoverCoreState(storage.restart()).state.cursor).toBe(2);
+      expect(state.dirtyWatermark.get("concurrent")).toBe(3);
+      const recovered = recoverCoreState(storage.restart()).state;
+      expect(recovered.cursor).toBe(2);
+      expect(recovered.dirtyWatermark.get("concurrent")).toBe(3);
       expect(d1.db.prepare("SELECT id FROM business").all()).toEqual([
         { id: 2 },
       ]);

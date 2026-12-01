@@ -71,6 +71,7 @@ export interface ReducerState {
   sessions: Map<string, AnalyticsSessionState>;
   events: Map<string, EventState>;
   dependencies: Map<string, DependencyState>;
+  dirtyWatermark: Map<string, number>;
   pendingEventsByVisit: Map<string, string[]>;
   pendingIdentitiesByVisit: Map<
     string,
@@ -104,6 +105,7 @@ export function createReducerState(): ReducerState {
     sessions: new Map(),
     events: new Map(),
     dependencies: new Map(),
+    dirtyWatermark: new Map(),
     pendingEventsByVisit: new Map(),
     pendingIdentitiesByVisit: new Map(),
     pendingPerformanceByVisit: new Map(),
@@ -121,6 +123,7 @@ export interface SerializedReducerState {
   sessions: Array<[string, AnalyticsSessionState]>;
   events: Array<[string, EventState]>;
   dependencies: Array<[string, DependencyState]>;
+  dirtyWatermark: Array<[string, number]>;
   pendingEventsByVisit: Array<[string, string[]]>;
   pendingIdentitiesByVisit: Array<
     [string, { userId: string; userName: string; seq: number }]
@@ -156,6 +159,7 @@ export function serializeReducerState(
     sessions: [...state.sessions],
     events: [...state.events],
     dependencies: [...state.dependencies],
+    dirtyWatermark: [...state.dirtyWatermark],
     pendingEventsByVisit: [...state.pendingEventsByVisit],
     pendingIdentitiesByVisit: [...state.pendingIdentitiesByVisit],
     pendingPerformanceByVisit: [...state.pendingPerformanceByVisit],
@@ -190,6 +194,7 @@ export function restoreReducerState(
     sessions: new Map(data.sessions),
     events: new Map(data.events),
     dependencies: new Map(data.dependencies ?? []),
+    dirtyWatermark: new Map(data.dirtyWatermark ?? []),
     pendingEventsByVisit: new Map(data.pendingEventsByVisit),
     pendingIdentitiesByVisit: new Map(data.pendingIdentitiesByVisit),
     pendingPerformanceByVisit: new Map(data.pendingPerformanceByVisit),

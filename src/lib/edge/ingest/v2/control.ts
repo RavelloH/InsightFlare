@@ -59,6 +59,9 @@ export function applyAckLine(
     throw new Error("Invalid LogDO receipt ack");
   }
   state.cursor = line.upto;
+  for (const [visitId, watermark] of state.dirtyWatermark) {
+    if (watermark <= line.upto) state.dirtyWatermark.delete(visitId);
+  }
   state.seq = line.s;
 }
 
