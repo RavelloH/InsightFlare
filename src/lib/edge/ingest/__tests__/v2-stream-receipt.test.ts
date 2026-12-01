@@ -72,6 +72,27 @@ function receipt(d1: D1Harness): { epoch: number; to_seq: number } {
 }
 
 describe("LogDO D1 stream credential", () => {
+  it("classifies receipt boundaries without skipping or repeating an interval", () => {
+    const batch = plan(2, 3, 5, 1);
+    expect(resolveStreamReceipt(batch, { epoch: 1, to_seq: 2 })).toEqual({
+      kind: "needs_registration",
+    });
+    expect(resolveStreamReceipt(batch, { epoch: 2, to_seq: 2 })).toEqual({
+      kind: "retry",
+    });
+    expect(resolveStreamReceipt(batch, { epoch: 2, to_seq: 4 })).toEqual({
+      kind: "partial",
+      nextFrom: 5,
+    });
+    expect(resolveStreamReceipt(batch, { epoch: 2, to_seq: 5 })).toEqual({
+      kind: "covered",
+      upto: 5,
+    });
+    expect(() => resolveStreamReceipt(batch, { epoch: 2, to_seq: 1 })).toThrow(
+      "regressed",
+    );
+  });
+
   it("returns a transaction-local receipt after the business statements", async () => {
     const d1 = ready();
     try {

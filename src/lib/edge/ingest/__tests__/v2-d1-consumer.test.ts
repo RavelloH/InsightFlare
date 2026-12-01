@@ -202,4 +202,57 @@ describe("LogDO D1 cursor consumer", () => {
       d1.close();
     }
   });
+
+  it("fails closed when a newer epoch or partial receipt wins before commit", async () => {
+    for (const outcome of ["fenced", "partial"] as const) {
+      const { storage, state, d1, db } = ready();
+      try {
+        appendTick(storage, state);
+        await registerStreamEpoch(db, 1, 1);
+        d1.beforeBatch = () => {
+          d1.db.exec(
+            outcome === "fenced"
+              ? "UPDATE ingest_streams SET epoch = 2 WHERE site_pk = 1"
+              : "UPDATE ingest_streams SET to_seq = 1 WHERE site_pk = 1",
+          );
+        };
+        await expect(
+          new D1CursorConsumer().commit({
+            db,
+            storage,
+            state,
+            plan: plan(1, 2),
+            now: () => 3,
+          }),
+        ).rejects.toThrow(outcome === "fenced" ? "fenced" : "partially covers");
+        expect(state.cursor).toBe(0);
+        expect(d1.db.prepare("SELECT id FROM business").all()).toEqual([]);
+      } finally {
+        storage.close();
+        d1.close();
+      }
+    }
+  });
+
+  it("prevents overlapping flushes while D1 is awaited", async () => {
+    const { storage, state, d1, db } = ready();
+    try {
+      appendTick(storage, state);
+      await registerStreamEpoch(db, 1, 1);
+      let release!: () => void;
+      const wait = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      d1.beforeBatch = () => wait;
+      const consumer = new D1CursorConsumer();
+      const input = { db, storage, state, plan: plan(1, 2), now: () => 3 };
+      const first = consumer.commit(input);
+      await expect(consumer.commit(input)).rejects.toThrow("already in flight");
+      release();
+      expect(await first).toBe("committed");
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
 });

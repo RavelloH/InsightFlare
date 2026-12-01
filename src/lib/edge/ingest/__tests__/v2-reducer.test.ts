@@ -584,6 +584,57 @@ describe("LogDO visitor index", () => {
     expect(recovered.detachedVisitorCandidates.size).toBe(0);
   });
 
+  it("retains an acknowledged Visit candidate as persisted after hot cleanup", () => {
+    const state = createReducerState();
+    const indexes = new MemoryIndexes(state);
+    indexes.apply(pvLine(1, pageview("one")));
+    state.visits.delete("one");
+    indexes.syncVisit("one");
+    expect(state.detachedVisitorCandidates.get("one")?.source).toBe(
+      "persisted",
+    );
+    const recovered = restoreReducerState(serializeReducerState(state));
+    expect(
+      new MemoryIndexes(recovered).findVisitor({
+        siteId: "site-1",
+        visitorId: "visitor-1",
+        visitId: "next",
+        startedAt: T + 23 * 60 * 60_000,
+        sessionWindowMs: 1440 * 60_000,
+      })?.candidate.visitId,
+    ).toBe("one");
+  });
+
+  it("keeps the newest candidate through repeated migration and heap rebuild", () => {
+    const state = createReducerState();
+    const imported = Array.from({ length: 40 }, (_, index) => ({
+      ...base,
+      lastActivityAt: T + index * 1000,
+      source: "persisted" as const,
+    }));
+    const indexes = new MemoryIndexes(state, imported);
+    indexes.apply({
+      s: 1,
+      t: T + 40_000,
+      k: "fin",
+      ids: [],
+      cold: [],
+      sess: [],
+    });
+    expect(state.detachedVisitorCandidates.get("old")?.lastActivityAt).toBe(
+      T + 39_000,
+    );
+    indexes.apply({
+      s: 2,
+      t: T + 25 * 60 * 60_000,
+      k: "fin",
+      ids: [],
+      cold: [],
+      sess: [],
+    });
+    expect(state.detachedVisitorCandidates.size).toBe(0);
+  });
+
   it("preserves V1 local-first matching even when a D1 candidate scores better", () => {
     const match = findVisitorCandidate(
       [
@@ -644,6 +695,57 @@ describe("LogDO visitor index", () => {
 });
 
 describe("LogDO memory indexes", () => {
+  it("rebuilds stale lifecycle and idle heaps after repeated activity", () => {
+    const state = createReducerState();
+    const indexes = new MemoryIndexes(state);
+    indexes.apply(pvLine(1, pageview("one")));
+    for (let s = 2; s <= 80; s += 1) {
+      indexes.apply({
+        s,
+        t: T + s * 1000,
+        k: "ev",
+        r: {
+          siteId: "site-1",
+          visitId: "one",
+          eventId: `event-${s}`,
+          eventName: "click",
+          eventDataJson: "{}",
+          sequence: s,
+          occurredAt: T + s * 1000,
+          receivedAt: T + s * 1000,
+          userId: "",
+          source: "browser",
+          sessionId: null,
+          visitorId: null,
+        },
+      });
+    }
+    expect(indexes.nextIdleDeadline()).toBe(T + 80_000 + 30 * 60_000);
+    expect(indexes.dueVisits(T + VISIT_TIMEOUT_MS, 1)).toEqual([]);
+    expect(indexes.dueVisits(T + 80_000 + VISIT_TIMEOUT_MS, 1)).toEqual([
+      "one",
+    ]);
+  });
+
+  it("rebuilds stale session deadlines after repeated pageviews", () => {
+    const state = createReducerState();
+    const indexes = new MemoryIndexes(state);
+    for (let s = 1; s <= 45; s += 1) {
+      indexes.apply(
+        pvLine(
+          s,
+          pageview(`visit-${s}`, {
+            startedAt: T + s * 1000,
+            receivedAt: T + s * 1000,
+          }),
+        ),
+      );
+    }
+    expect(indexes.dueSessions(T + 45_000 + 30 * 60_000, 1)).toEqual([
+      "session-1",
+    ]);
+  });
+
   it("tracks active visitors and lifecycle deadlines without scanning SQLite", () => {
     const state = createReducerState();
     const indexes = new MemoryIndexes(state);
