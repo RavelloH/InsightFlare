@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { DurableSqlHarness } from "@/lib/edge/ingest/__tests__/v2-harness";
+import { VISIT_TIMEOUT_MS } from "@/lib/edge/ingest/constants";
 import { writeCheckpoint } from "@/lib/edge/ingest/v2/checkpoint";
 import {
   applyDemoteLine,
@@ -75,6 +76,14 @@ describe("LogDO cold tier", () => {
       );
       const recovered = recoverCoreState(storage.restart());
       expect(recovered.state.coldDirectory.get("visit")).toEqual(reference);
+      expect(recovered.indexes.nextDeadline()).toBe(T + 30 * 60_000);
+      expect(recovered.indexes.dueVisits(T + VISIT_TIMEOUT_MS - 1, 1)).toEqual(
+        [],
+      );
+      expect(recovered.indexes.dueVisits(T + VISIT_TIMEOUT_MS, 1)).toEqual([
+        "visit",
+      ]);
+      expect(recovered.state.openByVisitor.get("site\u0000visitor")).toBe(1);
       expect(recovered.recoveryTailColdSegmentIds).toEqual(new Set([1]));
       expect(
         recovered.indexes.findVisitor({

@@ -96,8 +96,7 @@ export class MemoryIndexes {
   ) {
     for (const candidate of migratedCandidates) this.setCandidate(candidate);
     for (const visitId of state.visits.keys()) this.syncVisit(visitId);
-    for (const reference of state.coldDirectory.values())
-      this.setCandidate(reference.candidate);
+    for (const visitId of state.coldDirectory.keys()) this.syncVisit(visitId);
     for (const sessionId of state.sessions.keys()) this.syncSession(sessionId);
   }
 
@@ -124,6 +123,13 @@ export class MemoryIndexes {
       const cold = this.state.coldDirectory.get(visitId);
       if (cold) {
         this.setCandidate(cold.candidate);
+        if (cold.candidate.status === "open") {
+          this.visitHeap.push({
+            at: cold.candidate.lastActivityAt + VISIT_TIMEOUT_MS,
+            id: visitId,
+            version,
+          });
+        }
         return;
       }
       const key = this.visitorKeyByVisit.get(visitId);
@@ -196,7 +202,10 @@ export class MemoryIndexes {
         break;
     }
     // Rebuild lazily when stale heap entries dominate; no storage reads.
-    if (this.visitHeap.size > this.state.visits.size * 3 + 32) {
+    if (
+      this.visitHeap.size >
+      (this.state.visits.size + this.state.coldDirectory.size) * 3 + 32
+    ) {
       this.rebuildVisitHeap();
     }
     if (this.sessionHeap.size > this.state.sessions.size * 3 + 32) {
@@ -213,6 +222,15 @@ export class MemoryIndexes {
       const at = visitDeadline(visit);
       if (at !== null)
         this.visitHeap.push({ at, id, version: this.visitVersions.get(id)! });
+    }
+    for (const [id, reference] of this.state.coldDirectory) {
+      if (reference.candidate.status === "open") {
+        this.visitHeap.push({
+          at: reference.candidate.lastActivityAt + VISIT_TIMEOUT_MS,
+          id,
+          version: this.visitVersions.get(id)!,
+        });
+      }
     }
   }
 
