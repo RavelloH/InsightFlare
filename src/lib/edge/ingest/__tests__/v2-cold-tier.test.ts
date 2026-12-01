@@ -180,6 +180,56 @@ describe("LogDO cold tier", () => {
     }
   });
 
+  it("reads a shared cold segment once for two tail promotions", () => {
+    const { storage, state } = ready();
+    try {
+      const second: CoreLine = {
+        s: 2,
+        t: T + 1,
+        k: "pv",
+        r: pageview("visit-2"),
+        w: 30 * 60_000,
+      };
+      applyCoreLine(state, second);
+      appendWalLine(storage, second);
+      writeCheckpoint(storage, state);
+      const demote = writeColdDemotion(
+        storage,
+        state,
+        ["visit", "visit-2"],
+        T + IDLE,
+      )!;
+      expect(demote.b.visit?.[0]).toBe(demote.b["visit-2"]?.[0]);
+      applyDemoteLine(state, demote);
+      for (const [i, visitId] of ["visit", "visit-2"].entries()) {
+        appendWalLine(storage, {
+          s: i + 4,
+          t: T + IDLE + i + 1,
+          k: "vis",
+          r: {
+            kind: "visibility",
+            siteId: "site",
+            visitId,
+            visibilityState: "hidden",
+            eventAt: T + IDLE + i + 1,
+            receivedAt: T + IDLE + i + 1,
+          },
+        });
+      }
+      const recovered = recoverCoreState(storage.restart());
+      expect(recovered.coldSegmentsRead).toBe(1);
+      expect(recovered.coldBytesRead).toBeGreaterThan(0);
+      expect(recovered.state.visits.get("visit")?.status).toBe(
+        "hidden_pending",
+      );
+      expect(recovered.state.visits.get("visit-2")?.status).toBe(
+        "hidden_pending",
+      );
+    } finally {
+      storage.close();
+    }
+  });
+
   it("rejects a malformed multi-visit demotion without partial state changes", () => {
     const { storage, state } = ready();
     try {

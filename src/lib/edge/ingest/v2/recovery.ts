@@ -1,5 +1,9 @@
 import { readCheckpoint } from "./checkpoint";
-import { applyDemoteLine, promoteColdVisit, readColdVisit } from "./cold-tier";
+import {
+  applyDemoteLine,
+  ColdVisitReader,
+  promoteColdVisit,
+} from "./cold-tier";
 import { applyAckLine, applyEpochLine } from "./control";
 import { MemoryIndexes } from "./indexes";
 import type { CoreLine, LogLine } from "./lines";
@@ -12,11 +16,13 @@ export interface RecoveryResult {
   walLinesRead: number;
   walBlocksRead: number;
   walBytesRead: number;
+  coldSegmentsRead: number;
+  coldBytesRead: number;
   recoveryTailColdSegmentIds: Set<number>;
 }
 
 function prepareColdContext(
-  storage: WalStorage,
+  reader: ColdVisitReader,
   state: ReducerState,
   line: CoreLine,
   indexes: MemoryIndexes,
@@ -41,13 +47,13 @@ function prepareColdContext(
   for (const id of new Set(ids)) {
     const reference = state.coldDirectory.get(id);
     if (!reference) continue;
-    promoteColdVisit(state, id, readColdVisit(storage, id, reference));
+    promoteColdVisit(state, id, reader.read(id, reference));
     indexes.syncVisit(id);
   }
 }
 
 function replayLine(
-  storage: WalStorage,
+  reader: ColdVisitReader,
   state: ReducerState,
   indexes: MemoryIndexes,
   line: LogLine,
@@ -60,7 +66,7 @@ function replayLine(
     case "id":
     case "ev":
     case "fin":
-      prepareColdContext(storage, state, line, indexes);
+      prepareColdContext(reader, state, line, indexes);
       indexes.apply(line as CoreLine);
       return;
     case "demote":
@@ -90,12 +96,15 @@ export function recoverCoreState(storage: WalStorage): RecoveryResult {
   if (!meta) throw new Error("LogDO WAL not initialized");
   const state = readCheckpoint(storage, meta);
   const indexes = new MemoryIndexes(state);
+  const coldReader = new ColdVisitReader(storage);
   const result: RecoveryResult = {
     indexes,
     state,
     walLinesRead: 0,
     walBlocksRead: 0,
     walBytesRead: 0,
+    coldSegmentsRead: 0,
+    coldBytesRead: 0,
     recoveryTailColdSegmentIds: new Set(),
   };
   if (state.seq < meta.seq) {
@@ -107,7 +116,7 @@ export function recoverCoreState(storage: WalStorage): RecoveryResult {
     );
     for (const line of chunk.lines) {
       replayLine(
-        storage,
+        coldReader,
         state,
         indexes,
         line,
@@ -118,6 +127,8 @@ export function recoverCoreState(storage: WalStorage): RecoveryResult {
     result.walBlocksRead += chunk.blocksRead;
     result.walBytesRead += chunk.bytesRead;
   }
+  result.coldSegmentsRead = coldReader.segmentsRead;
+  result.coldBytesRead = coldReader.bytesRead;
   if (state.epoch !== meta.epoch)
     throw new Error("LogDO WAL epoch metadata mismatch");
   return result;

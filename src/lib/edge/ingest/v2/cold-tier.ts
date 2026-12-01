@@ -57,30 +57,49 @@ function parseSegment(payload: string): ColdSegment {
   return segment;
 }
 
+/** Invocation-scoped cache: sealed segments are immutable, even after demotion. */
+export class ColdVisitReader {
+  private readonly segments = new Map<number, ColdSegment>();
+  segmentsRead = 0;
+  bytesRead = 0;
+
+  constructor(private readonly storage: WalStorage) {}
+
+  read(id: string, reference: ColdVisitReference): VisitState {
+    let segment = this.segments.get(reference.segmentId);
+    if (!segment) {
+      const rows = this.storage.sql
+        .exec("SELECT p FROM coldv WHERE segment_id = ?", reference.segmentId)
+        .toArray() as unknown as Array<{ p: string }>;
+      if (rows.length !== 1)
+        throw new Error(`Missing LogDO cold segment ${reference.segmentId}`);
+      segment = parseSegment(rows[0]!.p);
+      this.segments.set(reference.segmentId, segment);
+      this.segmentsRead += 1;
+      this.bytesRead += encoder.encode(rows[0]!.p).byteLength;
+    }
+    const item = segment.items.find((entry) => entry.id === id);
+    if (
+      !item ||
+      item.dseq !== reference.dseq ||
+      item.visit.lastSeq !== reference.dseq ||
+      item.visit.pvSeq !== reference.pvSeq ||
+      item.visit.pageview.visitId !== id ||
+      Math.floor(reference.deadline / BUCKET_MS) !== segment.bucket
+    ) {
+      throw new Error(`Stale LogDO cold Visit ${id}`);
+    }
+    return structuredClone(item.visit);
+  }
+}
+
 /** Load exactly one immutable segment and reject a stale directory reference. */
 export function readColdVisit(
   storage: WalStorage,
   id: string,
   reference: ColdVisitReference,
 ): VisitState {
-  const rows = storage.sql
-    .exec("SELECT p FROM coldv WHERE segment_id = ?", reference.segmentId)
-    .toArray() as unknown as Array<{ p: string }>;
-  if (rows.length !== 1)
-    throw new Error(`Missing LogDO cold segment ${reference.segmentId}`);
-  const segment = parseSegment(rows[0]!.p);
-  const item = segment.items.find((entry) => entry.id === id);
-  if (
-    !item ||
-    item.dseq !== reference.dseq ||
-    item.visit.lastSeq !== reference.dseq ||
-    item.visit.pvSeq !== reference.pvSeq ||
-    item.visit.pageview.visitId !== id ||
-    Math.floor(reference.deadline / BUCKET_MS) !== segment.bucket
-  ) {
-    throw new Error(`Stale LogDO cold Visit ${id}`);
-  }
-  return structuredClone(item.visit);
+  return new ColdVisitReader(storage).read(id, reference);
 }
 
 /** Deterministic state transition; storage access belongs to the engine. */
