@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDatabaseRuntime } from "@/lib/db";
+import type { TrafficAnalyticsEnvironment } from "@/lib/edge/analytics-engine";
 import {
   insertBufferedCustomEvent,
   insertVisit,
@@ -19,6 +20,7 @@ import type { SqlBinding } from "@/lib/edge/ingest/sql";
 import { applyAckLine, writeReceiptAck } from "@/lib/edge/ingest/v2/control";
 import { D1FlushCoordinator } from "@/lib/edge/ingest/v2/d1-flush";
 import { hasPendingD1Work, planD1Flush } from "@/lib/edge/ingest/v2/d1-planner";
+import { LogDoEffects } from "@/lib/edge/ingest/v2/effects";
 import { LogDoStorageEngine } from "@/lib/edge/ingest/v2/engine-storage";
 import type { LegacyEventRecord } from "@/lib/edge/ingest/v2/lines";
 import { LogDoMaintenance } from "@/lib/edge/ingest/v2/maintenance";
@@ -1037,6 +1039,288 @@ describe("LogDO realtime source parity", () => {
     } finally {
       clock.mockRestore();
       storage.close();
+    }
+  });
+});
+
+describe("LogDO durable effect adapter", () => {
+  function fixture() {
+    const { storage, engine } = setup();
+    const traffic = vi.fn(),
+      events = vi.fn(),
+      send = vi.fn(),
+      report = vi.fn();
+    const socket = {
+      send,
+      close: vi.fn(),
+      deserializeAttachment: () => ({
+        version: 2,
+        userId: "user",
+        leaseUntilMs: 100_000_000,
+        connectedAtMs: 0,
+      }),
+    } as unknown as WebSocket;
+    const adapter = new LogDoEffects(engine.realtime, {
+      env: {
+        TRAFFIC_ANALYTICS: { writeDataPoint: traffic },
+        EVENT_ANALYTICS: { writeDataPoint: events },
+      } as unknown as TrafficAnalyticsEnvironment,
+      sockets: () => [socket],
+      report,
+    });
+    const messages = () => send.mock.calls.map((c) => JSON.parse(c[0]));
+    return {
+      storage,
+      engine,
+      adapter,
+      traffic,
+      events,
+      send,
+      report,
+      messages,
+    };
+  }
+
+  it("freezes identity and context before delivery and does not replay or double deliver", async () => {
+    const f = fixture();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(4_000);
+    try {
+      const pv = f.engine.append({
+        k: "pv",
+        t: 1_050,
+        r: pageview("one"),
+        w: 30 * 60_000,
+      });
+      const p = f.adapter.prepare(pv.line, pv.result.effects);
+      const ev = f.engine.append({
+        k: "ev",
+        t: 2_345,
+        r: { ...event("click", "one"), traceId: "event-trace" },
+      });
+      const e = f.adapter.prepare(ev.line, ev.result.effects);
+      const id = f.engine.append({
+        k: "id",
+        t: 3_000,
+        r: {
+          kind: "identify",
+          siteId: "site",
+          visitId: "one",
+          userId: "later",
+          userName: "Later",
+          receivedAt: 3_000,
+        },
+      });
+      const i = f.adapter.prepare(id.line, id.result.effects);
+      expect(f.send).not.toHaveBeenCalled();
+      await p();
+      await e();
+      await i();
+      await e();
+      expect(f.traffic).toHaveBeenCalledTimes(1);
+      expect(f.events).toHaveBeenCalledTimes(1);
+      expect(f.messages().map((m) => m.data.eventKind)).toEqual([
+        "pageview",
+        "custom_event",
+        "identify",
+      ]);
+      expect(f.messages()[1].data).toMatchObject({
+        userId: "",
+        traceId: "event-trace",
+        previousVisitId: "",
+        visitId: "one",
+        sessionId: "session",
+      });
+      expect(f.messages()[2].data).toMatchObject({
+        userId: "later",
+        visitorId: "visitor",
+        sessionId: "session",
+      });
+      new LogDoStorageEngine(f.storage.restart(), () => {});
+      expect(f.send).toHaveBeenCalledTimes(3);
+      expect(f.report).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+      f.storage.close();
+    }
+  });
+
+  it("delivers visibility, route finalization, explicit leave and expired sessions with the V1 writers", async () => {
+    const f = fixture();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(4_000);
+    try {
+      const deliver = async (
+        input: Parameters<LogDoStorageEngine["append"]>[0],
+      ) => {
+        const a = f.engine.append(input);
+        await f.adapter.prepare(a.line, a.result.effects)();
+      };
+      await deliver({ k: "pv", t: 1_050, r: pageview("one"), w: 30 * 60_000 });
+      await deliver({
+        k: "vis",
+        t: 2_000,
+        r: {
+          kind: "visibility",
+          siteId: "site",
+          visitId: "one",
+          visibilityState: "hidden",
+          receivedAt: 2_000,
+          eventAt: 2_000,
+        },
+      });
+      await deliver({
+        k: "vis",
+        t: 2_500,
+        r: {
+          kind: "visibility",
+          siteId: "site",
+          visitId: "one",
+          visibilityState: "visible",
+          receivedAt: 2_500,
+          eventAt: 2_500,
+        },
+      });
+      await deliver({
+        k: "pv",
+        t: 3_000,
+        r: {
+          ...pageview("two"),
+          startedAt: 3_000,
+          receivedAt: 3_000,
+          previousVisitId: "one",
+          previousVisitStartedAt: 1_000,
+        },
+        w: 30 * 60_000,
+      });
+      await deliver({
+        k: "leave",
+        t: 4_000,
+        r: {
+          kind: "leave",
+          siteId: "site",
+          visitId: "two",
+          performanceVisitId: "two",
+          receivedAt: 4_000,
+          leaveAt: 4_000,
+          durationMs: null,
+          exitReason: "pagehide",
+          performance: { lcp: 45 },
+        },
+      });
+      await deliver({
+        k: "fin",
+        t: 3_000 + 30 * 60_000,
+        ids: [],
+        cold: [],
+        sess: ["session"],
+      });
+      expect(f.traffic).toHaveBeenCalledTimes(5);
+      expect(
+        f
+          .messages()
+          .filter((m) => m.type === "event")
+          .map((m) => m.data.eventKind),
+      ).toEqual(["pageview", "visibility", "visibility", "pageview", "leave"]);
+      expect(f.messages().filter((m) => m.type !== "event")).toHaveLength(2);
+      expect(f.messages().at(-1).data).toMatchObject({
+        eventKind: "leave",
+        status: "complete",
+        performance: { lcp: 45 },
+        durationMs: 1000,
+      });
+      expect(f.report).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+      f.storage.close();
+    }
+  });
+
+  it("delivers a late D1-only event using confirmed parent context", async () => {
+    const f = fixture();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(4_000);
+    try {
+      const record = event("late", "parent");
+      const parent = {
+        visit_id: "parent",
+        site_id: "site",
+        visitor_id: "persisted-visitor",
+        session_id: "persisted-session",
+        started_at: 1000,
+        pathname: "/persisted",
+        user_id: "stored-user",
+        country: "JP",
+      };
+      const prepared = f.adapter.prepareDependencies([{ record, parent }]);
+      parent.pathname = "/changed";
+      await prepared();
+      expect(f.events).toHaveBeenCalledTimes(1);
+      expect(f.messages()[0].data).toMatchObject({
+        visitId: "parent",
+        visitorId: "persisted-visitor",
+        sessionId: "persisted-session",
+        pathname: "/persisted",
+        userId: "stored-user",
+        country: "JP",
+      });
+      expect(f.report).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+      f.storage.close();
+    }
+  });
+
+  it("preserves append ordering even if a later durability confirmation resolves first", async () => {
+    const f = fixture();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(4_000);
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    const durable = vi.fn(() => (++calls === 1 ? wait : Promise.resolve()));
+    const maintenance = new LogDoMaintenance({
+      engine: f.engine,
+      storage: f.storage,
+      now: () => 4_000,
+      jitterMs: () => 0,
+      resolveDatabase: async () => {
+        throw new Error("unexpected D1");
+      },
+      durable,
+      prepareEffects: (line, effects) => f.adapter.prepare(line, effects),
+      report: (_kind, error) => f.report(error),
+    });
+    try {
+      const first = maintenance.ingest({
+        k: "pv",
+        t: 1_050,
+        r: pageview("one"),
+        w: 30 * 60_000,
+      });
+      const second = maintenance.ingest({
+        k: "id",
+        t: 2_000,
+        r: {
+          kind: "identify",
+          siteId: "site",
+          visitId: "one",
+          userId: "new",
+          userName: "",
+          receivedAt: 2_000,
+        },
+      });
+      await vi.waitFor(() => expect(durable).toHaveBeenCalledTimes(2));
+      expect(f.send).not.toHaveBeenCalled();
+      release();
+      await Promise.all([first, second]);
+      expect(f.messages().map((m) => m.data.eventKind)).toEqual([
+        "pageview",
+        "identify",
+      ]);
+      expect(f.report).not.toHaveBeenCalled();
+    } finally {
+      release();
+      clock.mockRestore();
+      f.storage.close();
     }
   });
 });

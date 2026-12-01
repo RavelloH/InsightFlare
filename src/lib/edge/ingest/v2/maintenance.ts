@@ -7,6 +7,7 @@ import {
   nextDependencyAt,
   type ResolvedDependencyEvent,
 } from "./dependency-consumer";
+import type { PreparedEffects } from "./effects";
 import type { CoreInput, LogDoStorageEngine } from "./engine-storage";
 import type { CoreLine } from "./lines";
 import type { ReducerEffect } from "./reducer";
@@ -26,8 +27,18 @@ interface MaintenanceHost {
   jitterMs: () => number;
   /** Must confirm storage and the scheduled alarm before exposing effects. */
   durable: () => Promise<void>;
-  effects: (line: CoreLine, effects: readonly ReducerEffect[]) => Promise<void>;
-  dependencyEffects: (
+  prepareEffects?: (
+    line: CoreLine,
+    effects: readonly ReducerEffect[],
+  ) => PreparedEffects;
+  effects?: (
+    line: CoreLine,
+    effects: readonly ReducerEffect[],
+  ) => Promise<void>;
+  prepareDependencyEffects?: (
+    events: readonly ResolvedDependencyEvent[],
+  ) => PreparedEffects;
+  dependencyEffects?: (
     events: readonly ResolvedDependencyEvent[],
   ) => Promise<void>;
   report: (kind: "d1" | "effect" | "fatal", error: unknown) => void;
@@ -56,6 +67,7 @@ export class LogDoMaintenance {
   private gcInProgress = false;
   private running = false;
   private alarmQueue: Promise<unknown> = Promise.resolve();
+  private effectQueue: Promise<void> = Promise.resolve();
   private alarmKnown = false;
   private alarmAt: number | null = null;
 
@@ -165,25 +177,60 @@ export class LogDoMaintenance {
     }
   }
 
-  private async deliver(line: CoreLine, effects: readonly ReducerEffect[]) {
-    if (!effects.length) return;
+  private prepare(
+    line: CoreLine,
+    effects: readonly ReducerEffect[],
+  ): PreparedEffects {
+    if (!effects.length) return async () => {};
     try {
-      await this.host.effects(line, effects);
+      return (
+        this.host.prepareEffects?.(line, effects) ??
+        (async () => {
+          await this.host.effects?.(line, effects);
+        })
+      );
+    } catch (error) {
+      this.host.report("effect", error);
+      return async () => {};
+    }
+  }
+
+  private async deliver(prepared: PreparedEffects) {
+    try {
+      await prepared();
     } catch (error) {
       this.host.report("effect", error);
     }
+  }
+
+  private deliverConfirmed(
+    prepared: readonly PreparedEffects[],
+  ): Promise<void> {
+    // Confirmation starts immediately, while actual effects are delivered in
+    // durable append order. A failed confirmation suppresses its own effects.
+    const confirmed = this.confirm();
+    const ready = confirmed.then(
+      () => true,
+      () => false,
+    );
+    const operation = this.effectQueue.then(async () => {
+      if (await ready)
+        for (const effect of prepared) await this.deliver(effect);
+    });
+    this.effectQueue = operation.catch(() => {});
+    return Promise.all([confirmed, operation]).then(() => {});
   }
 
   async ingest(input: CoreInput) {
     const { engine } = this.host;
     const appended = engine.append(input);
     this.noteAppend(appended.line, appended.result.changed);
+    const prepared = this.prepare(appended.line, appended.result.effects);
     if (appended.checkpointDue) {
       engine.checkpoint();
       this.requestGC(this.host.now());
     }
-    await this.confirm();
-    await this.deliver(appended.line, appended.result.effects);
+    await this.deliverConfirmed([prepared]);
     return appended.result;
   }
 
@@ -214,12 +261,10 @@ export class LogDoMaintenance {
         continue;
       const result = engine.append({ k: "fin", t: now, ...group });
       this.noteAppend(result.line, result.result.changed);
-      appended.push(result);
+      appended.push(this.prepare(result.line, result.result.effects));
     }
     if (appended.length) {
-      await this.confirm();
-      for (const item of appended)
-        await this.deliver(item.line, item.result.effects);
+      await this.deliverConfirmed(appended);
     }
   }
 
@@ -274,12 +319,18 @@ export class LogDoMaintenance {
           this.host.report("d1", error);
         }
         if (delayedEffects.length) {
-          await this.confirm();
+          let prepared: PreparedEffects;
           try {
-            await this.host.dependencyEffects(delayedEffects);
+            prepared =
+              this.host.prepareDependencyEffects?.(delayedEffects) ??
+              (async () => {
+                await this.host.dependencyEffects?.(delayedEffects);
+              });
           } catch (error) {
             this.host.report("effect", error);
+            prepared = async () => {};
           }
+          await this.deliverConfirmed([prepared]);
         }
       }
       const maintenanceAt = now();

@@ -24,6 +24,7 @@ export interface FrozenVisit {
 }
 
 export interface LegacyEventRecord {
+  traceId?: string;
   siteId: string;
   visitId: string;
   eventId: string;

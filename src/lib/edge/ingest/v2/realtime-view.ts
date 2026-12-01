@@ -151,6 +151,13 @@ export class LogDoRealtimeView {
     return hot ?? (ref ? cold.read(id, ref) : undefined);
   }
 
+  visitContext(
+    id: string,
+  ): { visit: VisitState; pageview: NormalizedPageview } | undefined {
+    const visit = this.readVisit(id, new ColdVisitReader(this.storage));
+    return visit ? { visit, pageview: this.pageview(visit) } : undefined;
+  }
+
   pageview(visit: VisitState): NormalizedPageview {
     const line = this.context.get(visit.pvSeq);
     if (line.k !== "pv" || line.r.visitId !== visit.pageview.visitId)

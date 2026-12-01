@@ -291,7 +291,10 @@ export async function consumeDependencies(input: {
       outcome: { key, seq: dep.seq, action: outcome },
       visitId: dep.visitId,
       business,
-      event: record && parent ? { record, parent } : undefined,
+      event:
+        record && parent && !existing.has(record.eventId)
+          ? { record, parent }
+          : undefined,
     });
     batchCost = cost;
     if (batchCost >= 100 || result.statements + batchCost >= budget) {
