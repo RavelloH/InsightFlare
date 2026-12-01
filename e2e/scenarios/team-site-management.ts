@@ -38,7 +38,6 @@ export function registerTeamSiteManagementScenarios(context: E2eContext) {
       name: "E2E Site A",
       domain: "e2e-site-a.example.test",
       publicSlug: "e2e-site-a",
-      waitForHydration: true,
     });
 
     const settingsForm = page
@@ -65,7 +64,6 @@ export function registerTeamSiteManagementScenarios(context: E2eContext) {
       name: "E2E Site B",
       domain: "e2e-site-b.example.test",
       publicSlug: "e2e-site-b",
-      waitForHydration: true,
     });
 
     const teamASites = await apiRequest<Site[]>(
@@ -94,7 +92,6 @@ export function registerTeamSiteManagementScenarios(context: E2eContext) {
       name: "E2E Site C",
       domain: "e2e-site-c.example.test",
       publicSlug: "e2e-site-c",
-      waitForHydration: true,
     });
     const teamBSites = await apiRequest<Site[]>(
       page,
@@ -123,6 +120,25 @@ export function registerTeamSiteManagementScenarios(context: E2eContext) {
     });
 
     await signIn(page, "owner-a", ownerAPassword);
+    // New sites are private by default. Prepare the enabled share that this
+    // SSR/navigation scenario explicitly checks, rather than relying on a
+    // public slug in the create-site form to enable it implicitly.
+    const share = await apiRequest<Site>(
+      page,
+      "PATCH",
+      "/api/private/admin/sites",
+      {
+        siteId: siteA?.id || "",
+        publicEnabled: true,
+        publicSlug: "e2e-ssr-links",
+      },
+    );
+    expect(share.status).toBe(200);
+    expect(share.payload.data).toMatchObject({
+      id: siteA?.id,
+      publicEnabled: true,
+      publicSlug: "e2e-ssr-links",
+    });
     await page.goto(`/zh/app/${teamA?.slug}/widgets`, {
       waitUntil: "domcontentloaded",
     });
@@ -177,6 +193,17 @@ export function registerTeamSiteManagementScenarios(context: E2eContext) {
     await expect(page.getByText("公开链接").first()).toBeVisible();
     await expect(transition).toHaveAttribute("data-transition", "idle");
     expect(errors).toEqual([]);
+    const resetShare = await apiRequest<Site>(
+      page,
+      "PATCH",
+      "/api/private/admin/sites",
+      {
+        siteId: siteA?.id || "",
+        publicEnabled: false,
+      },
+    );
+    expect(resetShare.status).toBe(200);
+    expect(resetShare.payload.data).toMatchObject({ publicEnabled: false });
   });
 
   test("5. Team A owner assigns full and site-scoped member access", async ({

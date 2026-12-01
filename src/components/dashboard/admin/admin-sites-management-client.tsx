@@ -20,6 +20,7 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { useDashboardTimeZone } from "@/components/dashboard/shell/dashboard-query-provider";
+import { useHydrated } from "@/hooks/use-hydrated";
 import { shortDateTime } from "@/lib/dashboard/format";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import type { SiteData, TeamData } from "@/lib/dashboard-api/client/edge";
@@ -61,6 +62,7 @@ export function AdminSitesManagementClient({
   activeTeam,
   initialSites = null,
 }: AdminSitesManagementClientProps) {
+  const hydrated = useHydrated();
   const timeZone = useDashboardTimeZone();
   const router = useRouter();
   const t = messages.adminSites;
@@ -157,6 +159,7 @@ export function AdminSitesManagementClient({
               <Label htmlFor="admin-site-name">{t.name}</Label>
               <Input
                 id="admin-site-name"
+                disabled={!hydrated}
                 value={name}
                 onChange={(event) => setName(event.target.value)}
                 required
@@ -166,6 +169,7 @@ export function AdminSitesManagementClient({
               <Label htmlFor="admin-site-domain">{t.domain}</Label>
               <Input
                 id="admin-site-domain"
+                disabled={!hydrated}
                 value={domain}
                 onChange={(event) => setDomain(event.target.value)}
                 required
@@ -175,12 +179,13 @@ export function AdminSitesManagementClient({
               <Label htmlFor="admin-site-public-slug">{t.publicSlug}</Label>
               <Input
                 id="admin-site-public-slug"
+                disabled={!hydrated}
                 value={publicSlug}
                 onChange={(event) => setPublicSlug(event.target.value)}
               />
             </div>
             <div className="md:col-span-2">
-              <Button type="submit" disabled={submitting}>
+              <Button type="submit" disabled={!hydrated || submitting}>
                 <AutoTransition className="inline-flex items-center gap-[var(--button-content-gap)]">
                   {submitting ? (
                     <span

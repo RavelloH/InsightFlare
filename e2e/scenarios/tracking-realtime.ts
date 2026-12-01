@@ -514,6 +514,12 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
     await expect(
       page.getByText(String(expected?.overview.views), { exact: true }).first(),
     ).toBeVisible({ timeout: 15_000 });
+    // The overview map intentionally defers its client renderer until its
+    // card enters the viewport. Exercise that path before checking the map.
+    await page
+      .getByText("OpenStreetMap contributors", { exact: true })
+      .first()
+      .scrollIntoViewIfNeeded();
     await expect(page.locator('[data-geo-map-mode="flat"]')).toBeVisible({
       timeout: 15_000,
     });
