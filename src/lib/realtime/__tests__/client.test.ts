@@ -3043,6 +3043,39 @@ describe("realtime client", () => {
     expect(listener).toHaveBeenCalledTimes(3);
     expect(sockets).toHaveLength(0);
   });
+  it("tracks live activity list owners independently and prioritizes live over search", async () => {
+    const client = await importClientWithEnv();
+    const listener = vi.fn();
+    const unsubscribe = client.subscribeLiveOverview(listener);
+    expect(client.getLiveListStatus()).toBeNull();
+    expect(client.getLiveListStatus("site-a")).toBeNull();
+
+    const search = client.retainLiveList("site-a", "search");
+    expect(client.getLiveListStatus("site-a")).toBe("search");
+    const live = client.retainLiveList("site-a", "live");
+    const secondLive = client.retainLiveList("site-a", "live");
+    const other = client.retainLiveList("site-b", "search");
+    expect(client.getLiveListStatus("site-a")).toBe("live");
+    expect(client.getLiveListStatus("site-b")).toBe("search");
+    expect(listener).toHaveBeenCalledTimes(4);
+
+    live();
+    live();
+    expect(client.getLiveListStatus("site-a")).toBe("live");
+    expect(listener).toHaveBeenCalledTimes(5);
+    secondLive();
+    expect(client.getLiveListStatus("site-a")).toBe("search");
+    search();
+    expect(client.getLiveListStatus("site-a")).toBeNull();
+    expect(client.getLiveListStatus("site-b")).toBe("search");
+    expect(listener).toHaveBeenCalledTimes(7);
+
+    unsubscribe();
+    other();
+    expect(client.getLiveListStatus("site-b")).toBeNull();
+    expect(listener).toHaveBeenCalledTimes(7);
+    expect(sockets).toHaveLength(0);
+  });
   it("normalizes legacy screen dimensions and EU flags without inventing invalid values", async () => {
     const client = await importClientWithEnv();
     vi.stubGlobal("WebSocket", FakeSocket);
