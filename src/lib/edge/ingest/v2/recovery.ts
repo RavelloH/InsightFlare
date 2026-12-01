@@ -1,5 +1,6 @@
 import { readCheckpoint } from "./checkpoint";
 import { applyDemoteLine, promoteColdVisit, readColdVisit } from "./cold-tier";
+import { applyAckLine, applyEpochLine } from "./control";
 import { MemoryIndexes } from "./indexes";
 import type { CoreLine, LogLine } from "./lines";
 import type { ReducerState } from "./state";
@@ -69,15 +70,10 @@ function replayLine(
       for (const id of Object.keys(line.b)) indexes.syncVisit(id);
       return;
     case "ack":
-      if (line.from !== state.cursor + 1 || line.upto < line.from - 1)
-        throw new Error("Invalid LogDO receipt replay");
-      state.cursor = line.upto;
-      state.seq = line.s;
+      applyAckLine(state, line);
       return;
     case "epoch":
-      if (line.e <= state.epoch) throw new Error("Nonmonotonic LogDO epoch");
-      state.epoch = line.e;
-      state.seq = line.s;
+      applyEpochLine(state, line);
       return;
     case "q":
       state.quarantined.set(line.qs, line.err);
@@ -122,5 +118,7 @@ export function recoverCoreState(storage: WalStorage): RecoveryResult {
     result.walBlocksRead += chunk.blocksRead;
     result.walBytesRead += chunk.bytesRead;
   }
+  if (state.epoch !== meta.epoch)
+    throw new Error("LogDO WAL epoch metadata mismatch");
   return result;
 }
