@@ -1,0 +1,101 @@
+import { describe, expect, it } from "vitest";
+
+import { DurableSqlHarness } from "@/lib/edge/ingest/__tests__/v2-harness";
+import {
+  readCheckpoint,
+  writeCheckpoint,
+} from "@/lib/edge/ingest/v2/checkpoint";
+import type { CoreLine } from "@/lib/edge/ingest/v2/lines";
+import { recoverCoreState } from "@/lib/edge/ingest/v2/recovery";
+import { applyCoreLine } from "@/lib/edge/ingest/v2/reducer";
+import { createReducerState } from "@/lib/edge/ingest/v2/state";
+import {
+  appendWalLine,
+  initializeWalMeta,
+  initializeWalSchema,
+  readWalMeta,
+} from "@/lib/edge/ingest/v2/wal";
+
+function ready(): DurableSqlHarness {
+  const storage = new DurableSqlHarness();
+  initializeWalSchema(storage);
+  initializeWalMeta(storage);
+  return storage;
+}
+
+function tick(seq: number): CoreLine {
+  return { s: seq, t: seq, k: "fin", ids: [], cold: [], sess: [] };
+}
+
+describe("LogDO checkpoint and core recovery", () => {
+  it("switches banks and replays only the post-checkpoint tail", () => {
+    const storage = ready();
+    try {
+      const state = createReducerState();
+      for (let s = 1; s <= 3; s += 1) {
+        const line = tick(s);
+        applyCoreLine(state, line);
+        appendWalLine(storage, line);
+      }
+      expect(writeCheckpoint(storage, state)).toMatchObject({
+        seq: 3,
+        bank: 1,
+      });
+      expect(readWalMeta(storage)?.headFirst).toBeNull();
+      for (let s = 4; s <= 5; s += 1) {
+        const line = tick(s);
+        applyCoreLine(state, line);
+        appendWalLine(storage, line);
+      }
+      const recovered = recoverCoreState(storage.restart());
+      expect(recovered.state.seq).toBe(5);
+      expect(recovered.walLinesRead).toBe(2);
+      expect(recovered.walBlocksRead).toBe(1);
+      expect(recovered.indexes.nextDeadline()).toBeNull();
+      expect(readCheckpoint(storage, readWalMeta(storage)!).seq).toBe(3);
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("keeps the previous bank and WAL tail when the metadata switch fails", () => {
+    const storage = ready();
+    try {
+      const state = createReducerState();
+      applyCoreLine(state, tick(1));
+      appendWalLine(storage, tick(1));
+      writeCheckpoint(storage, state);
+      applyCoreLine(state, tick(2));
+      appendWalLine(storage, tick(2));
+      storage.db.exec(`
+        CREATE TRIGGER fail_checkpoint BEFORE UPDATE ON meta
+        WHEN json_extract(new.v, '$.checkpointSeq') = 2
+        BEGIN SELECT RAISE(ABORT, 'checkpoint_fault'); END
+      `);
+      expect(() => writeCheckpoint(storage, state)).toThrow("checkpoint_fault");
+      expect(readWalMeta(storage)).toMatchObject({
+        bank: 1,
+        checkpointSeq: 1,
+        seq: 2,
+      });
+      expect(recoverCoreState(storage.restart()).state.seq).toBe(2);
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("splits a large UTF-8 checkpoint without cutting a character", () => {
+    const storage = ready();
+    try {
+      const state = createReducerState();
+      state.quarantined.set(1, "界".repeat(400_000));
+      const result = writeCheckpoint(storage, state);
+      expect(result.parts).toBe(2);
+      expect(
+        readCheckpoint(storage, readWalMeta(storage)!).quarantined.get(1),
+      ).toBe("界".repeat(400_000));
+    } finally {
+      storage.close();
+    }
+  });
+});
