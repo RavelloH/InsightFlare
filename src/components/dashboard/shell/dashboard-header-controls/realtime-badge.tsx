@@ -5,6 +5,7 @@ import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import { Card, CardContent } from "@insightflare/ui/card";
+import { Clickable } from "@insightflare/ui/clickable";
 import {
   Tooltip,
   TooltipContent,
@@ -27,8 +28,8 @@ import { resolveRealtimeEventKind } from "@/lib/realtime/types";
 import Link from "@/lib/router";
 
 import {
-  RealtimeActivePages,
   RealtimeLiveSessions,
+  RealtimeOnlineBreakdown,
   useLiveSessionRows,
 } from "./realtime-live-sessions";
 export const selectRealtimeHeaderState = (state: RealtimeChannelState) => ({
@@ -75,13 +76,14 @@ export function RealtimeActiveBadge({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button
-          type="button"
+        <Clickable
           onClick={onClick}
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-label={`${messages.realtime.panelTitle}: ${label}: ${valueText} · ${statusText}`}
-          className="inline-flex h-9 items-center rounded-none px-1 text-xs font-medium text-foreground/90 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          enableHoverScale={false}
+          tapScale={0.94}
+          className="h-9 px-1 text-xs font-medium text-foreground/90 transition-colors hover:bg-muted"
         >
           <AutoTransition
             type="fade"
@@ -112,7 +114,7 @@ export function RealtimeActiveBadge({
               pulse={status === "connected" && pulse}
             />
           </span>
-        </button>
+        </Clickable>
       </TooltipTrigger>
       <TooltipContent side="bottom">{`${label}: ${valueText} · ${statusText}`}</TooltipContent>
     </Tooltip>
@@ -373,7 +375,11 @@ export function RealtimeStatusPanel({
       <AutoTransition type="fade" duration={0.2} initial={false}>
         {sessionsReady ? (
           <div key="sessions" className="space-y-5">
-            <RealtimeActivePages rows={rows} messages={messages} />
+            <RealtimeOnlineBreakdown
+              rows={rows}
+              messages={messages}
+              locale={locale}
+            />
             <RealtimeLiveSessions
               rows={rows}
               events={state.events}

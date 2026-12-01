@@ -9,7 +9,12 @@ import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import { Card, CardContent } from "@insightflare/ui/card";
 import { Clickable } from "@insightflare/ui/clickable";
-import { RiFileList3Line, RiUserLocationLine } from "@remixicon/react";
+import {
+  type TabbedDataTableColumn,
+  type TabbedDataTableTab,
+  TabbedDataTableView,
+} from "@insightflare/ui/tabbed-table";
+import { RiUserLocationLine } from "@remixicon/react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 
 import {
@@ -37,14 +42,14 @@ import type {
 import { useRouter } from "@/lib/router";
 
 import {
-  type ActivePageRow,
-  buildActivePages,
   buildLiveSessionRows,
+  buildOnlineBreakdown,
   type LiveSessionRow,
+  type OnlineBreakdownDimension,
+  type OnlineBreakdownRow,
 } from "./realtime-panel-data";
 
 const PAGE_SIZE = 20;
-const ACTIVE_PAGE_LIMIT = 5;
 const RECOMPUTE_MS = 5_000;
 const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 // Same motion language as the realtime log stream.
@@ -53,7 +58,6 @@ const ITEM_TRANSITION = {
   opacity: { duration: 0.18, ease: EASE_OUT },
   y: { duration: 0.34, ease: EASE_OUT },
 } as const;
-const BAR_TRANSITION = { duration: 0.42, ease: EASE_OUT } as const;
 
 export function useLiveSessionRows(
   events: RealtimeEventCollection,
@@ -91,62 +95,121 @@ function SectionTitle({
   );
 }
 
-export const RealtimeActivePages = memo(function RealtimeActivePages({
+const BREAKDOWN_DIMENSIONS = [
+  "pages",
+  "sources",
+  "countries",
+  "devices",
+] as const satisfies readonly OnlineBreakdownDimension[];
+
+export const RealtimeOnlineBreakdown = memo(function RealtimeOnlineBreakdown({
   rows,
   messages,
+  locale,
 }: {
   rows: readonly LiveSessionRow[];
   messages: AppMessages;
+  locale: Locale;
 }) {
-  const reduceMotion = useReducedMotion() ?? false;
-  const pages: ActivePageRow[] = useMemo(
-    () => buildActivePages(rows, ACTIVE_PAGE_LIMIT),
+  const labels = messages.realtime;
+  const [tab, setTab] = useState<OnlineBreakdownDimension>("pages");
+  const tabs = useMemo(
+    () =>
+      [
+        { value: "pages", label: labels.panelBreakdownPages },
+        { value: "sources", label: labels.panelBreakdownSources },
+        { value: "countries", label: labels.panelBreakdownCountries },
+        { value: "devices", label: labels.panelBreakdownDevices },
+      ] as const satisfies readonly TabbedDataTableTab<OnlineBreakdownDimension>[],
+    [labels],
+  );
+  const rowsByTab = useMemo(
+    () =>
+      Object.fromEntries(
+        BREAKDOWN_DIMENSIONS.map((dimension) => [
+          dimension,
+          buildOnlineBreakdown(rows, dimension),
+        ]),
+      ) as Record<OnlineBreakdownDimension, OnlineBreakdownRow[]>,
     [rows],
   );
-  const max = pages[0]?.visitors ?? 1;
-  return (
-    <AutoResizer duration={0.24}>
-      {pages.length === 0 ? null : (
-        <section className="space-y-2" data-realtime-active-pages>
-          <SectionTitle
-            icon={<RiFileList3Line />}
-            title={messages.realtime.panelActivePages}
+  const columns = useMemo(
+    () =>
+      [
+        {
+          key: "visitors",
+          label: labels.panelBreakdownVisitors,
+          getValue: (row) => row.visitors,
+          format: (value) => <AnimatedNumber value={value} continuous />,
+          className: "font-mono tabular-nums",
+        },
+      ] satisfies TabbedDataTableColumn<
+        OnlineBreakdownRow,
+        "visitors",
+        OnlineBreakdownDimension
+      >[],
+    [labels],
+  );
+  const renderLabel = (
+    row: OnlineBreakdownRow,
+    { tab: dimension }: { tab: OnlineBreakdownDimension },
+  ) => {
+    switch (dimension) {
+      case "pages":
+        return (
+          <span className="block truncate font-mono text-xs" title={row.value}>
+            {formatPathWithHash(row.value, "")}
+          </span>
+        );
+      case "sources":
+        return (
+          <ReferrerMeta
+            referrerHost={row.value}
+            directLabel={messages.overview.direct}
+            className="text-xs"
           />
-          <ul className="m-0 list-none space-y-1 p-0">
-            <AnimatePresence initial={false} mode="popLayout">
-              {pages.map((page) => (
-                <motion.li
-                  key={page.pathname}
-                  layout={reduceMotion ? false : "position"}
-                  initial={reduceMotion ? false : { opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0 }}
-                  transition={ITEM_TRANSITION}
-                  className="relative flex h-7 items-center justify-between gap-3 overflow-hidden px-2 text-xs"
-                >
-                  <motion.span
-                    aria-hidden="true"
-                    className="absolute inset-y-0 left-0 bg-primary/10"
-                    initial={false}
-                    animate={{ width: `${(page.visitors / max) * 100}%` }}
-                    transition={reduceMotion ? { duration: 0 } : BAR_TRANSITION}
-                  />
-                  <span
-                    className="relative min-w-0 truncate font-mono"
-                    title={page.pathname}
-                  >
-                    {formatPathWithHash(page.pathname, "")}
-                  </span>
-                  <span className="relative shrink-0 font-mono tabular-nums">
-                    <AnimatedNumber value={page.visitors} continuous />
-                  </span>
-                </motion.li>
-              ))}
-            </AnimatePresence>
-          </ul>
-        </section>
-      )}
-    </AutoResizer>
+        );
+      case "countries":
+        return (
+          <CountryRegionMeta
+            locale={locale}
+            messages={messages}
+            country={row.value}
+            className="text-xs"
+          />
+        );
+      case "devices":
+        return (
+          <DeviceMeta
+            deviceType={row.value}
+            deviceLabels={messages.common.deviceLabels}
+            unknownLabel={messages.common.unknown}
+            className="text-xs"
+          />
+        );
+    }
+  };
+  const activeRows = rowsByTab[tab];
+
+  return (
+    <section data-realtime-online-breakdown>
+      <TabbedDataTableView
+        tabs={tabs}
+        columns={columns}
+        rows={activeRows}
+        rowsByTab={rowsByTab}
+        value={tab}
+        onValueChange={setTab}
+        state={activeRows.length > 0 ? "ready" : "empty"}
+        labelColumnLabel={(current) => current.label}
+        loadingLabel={messages.common.loading}
+        emptyLabel={labels.panelOnlineEmpty}
+        className="[&_table]:table-fixed"
+        viewportClassName="max-h-60"
+        getRowKey={(row) => row.key || "(none)"}
+        renderLabel={renderLabel}
+      />
+    </section>
   );
 });
 
@@ -179,98 +242,101 @@ const LiveSessionCard = memo(
       : null;
     const source = row.entry ?? page;
     const labels = messages.realtime;
+    // Translated place names can wrap the meta row; animate the height.
     return (
-      <Card size="sm" className="w-full gap-0 py-2.5">
-        <CardContent className="px-3">
-          <div className="flex items-start gap-3">
-            <VisitorAvatar
-              seed={resolveVisitorAvatarSeed(latest.userId, latest.visitorId)}
-              className="mt-0.5 size-[30px]"
-            />
-            <div className="min-w-0 flex-1 space-y-1.5">
-              <div className="flex items-baseline justify-between gap-3">
-                <p className="min-w-0 truncate text-sm font-medium text-foreground">
-                  {visitorDisplayName(
-                    latest.userName,
-                    latest.userId,
-                    messages.sessions.anonymous,
-                  )}
-                </p>
-                <p className="shrink-0 font-mono text-[11px] text-foreground">
-                  <RealtimeRelativeTime
-                    locale={intlLocale(locale)}
-                    timestamp={latest.eventAt}
+      <AutoResizer duration={0.24}>
+        <Card size="sm" className="w-full gap-0 py-2.5">
+          <CardContent className="px-3">
+            <div className="flex items-start gap-3">
+              <VisitorAvatar
+                seed={resolveVisitorAvatarSeed(latest.userId, latest.visitorId)}
+                className="mt-0.5 size-[30px]"
+              />
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex items-baseline justify-between gap-3">
+                  <p className="min-w-0 truncate text-sm font-medium text-foreground">
+                    {visitorDisplayName(
+                      latest.userName,
+                      latest.userId,
+                      messages.sessions.anonymous,
+                    )}
+                  </p>
+                  <p className="shrink-0 font-mono text-[11px] text-foreground">
+                    <RealtimeRelativeTime
+                      locale={intlLocale(locale)}
+                      timestamp={latest.eventAt}
+                    />
+                  </p>
+                </div>
+                <div className="flex items-baseline justify-between gap-3">
+                  <p
+                    className="min-w-0 truncate font-mono text-xs text-foreground"
+                    title={page.title || currentPath}
+                  >
+                    {currentPath}
+                  </p>
+                  <p className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+                    {formatI18nTemplate(labels.panelSessionViews, {
+                      count: row.views,
+                    })}
+                    {row.customEvents > 0
+                      ? ` · ${formatI18nTemplate(labels.panelSessionEvents, {
+                          count: row.customEvents,
+                        })}`
+                      : null}
+                  </p>
+                </div>
+                {entryPath && entryPath !== currentPath ? (
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    {labels.panelEntry}{" "}
+                    <span className="font-mono">{entryPath}</span>
+                  </p>
+                ) : null}
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                  <BrowserMeta
+                    browser={latest.browser}
+                    version={latest.browserVersion}
+                    unknownLabel={messages.common.unknown}
                   />
-                </p>
-              </div>
-              <div className="flex items-baseline justify-between gap-3">
-                <p
-                  className="min-w-0 truncate font-mono text-xs text-foreground"
-                  title={page.title || currentPath}
-                >
-                  {currentPath}
-                </p>
-                <p className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
-                  {formatI18nTemplate(labels.panelSessionViews, {
-                    count: row.views,
-                  })}
-                  {row.customEvents > 0
-                    ? ` · ${formatI18nTemplate(labels.panelSessionEvents, {
-                        count: row.customEvents,
-                      })}`
-                    : null}
-                </p>
-              </div>
-              {entryPath && entryPath !== currentPath ? (
-                <p className="truncate text-[11px] text-muted-foreground">
-                  {labels.panelEntry}{" "}
-                  <span className="font-mono">{entryPath}</span>
-                </p>
-              ) : null}
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-                <BrowserMeta
-                  browser={latest.browser}
-                  version={latest.browserVersion}
-                  unknownLabel={messages.common.unknown}
-                />
-                <OsMeta
-                  os={latest.os ?? ""}
-                  version={latest.osVersion}
-                  unknownLabel={messages.common.unknown}
-                />
-                <DeviceMeta
-                  deviceType={latest.deviceType}
-                  deviceLabels={messages.common.deviceLabels}
-                  unknownLabel={messages.common.unknown}
-                />
-                <ReferrerMeta
-                  referrerHost={source.referrerHost}
-                  referrerUrl={source.referrerUrl}
-                  directLabel={messages.overview.direct}
-                />
-                {/* Last on purpose: translated place names change width, so
+                  <OsMeta
+                    os={latest.os ?? ""}
+                    version={latest.osVersion}
+                    unknownLabel={messages.common.unknown}
+                  />
+                  <DeviceMeta
+                    deviceType={latest.deviceType}
+                    deviceLabels={messages.common.deviceLabels}
+                    unknownLabel={messages.common.unknown}
+                  />
+                  <ReferrerMeta
+                    referrerHost={source.referrerHost}
+                    referrerUrl={source.referrerUrl}
+                    directLabel={messages.overview.direct}
+                  />
+                  {/* Last on purpose: translated place names change width, so
                     nothing sits to its right and the width change animates. */}
-                <AutoResizer
-                  animateWidth
-                  animateHeight={false}
-                  duration={0.24}
-                  className="min-w-0 max-w-full"
-                >
-                  <CountryRegionMeta
-                    locale={locale}
-                    messages={messages}
-                    country={latest.country}
-                    region={latest.region}
-                    regionCode={latest.regionCode}
-                    city={latest.city}
-                    className="whitespace-nowrap"
-                  />
-                </AutoResizer>
+                  <AutoResizer
+                    animateWidth
+                    animateHeight={false}
+                    duration={0.24}
+                    className="min-w-0 max-w-full"
+                  >
+                    <CountryRegionMeta
+                      locale={locale}
+                      messages={messages}
+                      country={latest.country}
+                      region={latest.region}
+                      regionCode={latest.regionCode}
+                      city={latest.city}
+                      className="whitespace-nowrap"
+                    />
+                  </AutoResizer>
+                </div>
               </div>
             </div>
-          </div>
-        </CardContent>
-      </Card>
+          </CardContent>
+        </Card>
+      </AutoResizer>
     );
   },
   (previous, next) =>

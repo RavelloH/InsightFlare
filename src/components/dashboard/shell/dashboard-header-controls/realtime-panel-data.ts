@@ -19,8 +19,10 @@ export interface LiveSessionRow {
   customEvents: number;
 }
 
-export interface ActivePageRow {
-  pathname: string;
+export interface OnlineBreakdownRow {
+  key: string;
+  /** Raw dimension value; empty means direct or unknown. */
+  value: string;
   visitors: number;
 }
 
@@ -94,21 +96,42 @@ export function buildLiveSessionRows(
   return rows;
 }
 
-/** Pages currently in front of online visitors, most viewed first. */
-export function buildActivePages(
+export type OnlineBreakdownDimension =
+  "pages" | "sources" | "countries" | "devices";
+
+function breakdownValue(
+  row: LiveSessionRow,
+  dimension: OnlineBreakdownDimension,
+): string {
+  const page = row.current ?? row.latest;
+  switch (dimension) {
+    case "pages":
+      return page.pathname || "/";
+    case "sources":
+      return (row.entry ?? page).referrerHost.trim();
+    case "countries":
+      return row.latest.country.trim();
+    case "devices":
+      return row.latest.deviceType.trim();
+  }
+}
+
+/** Online visitors grouped by one dimension, most visitors first. */
+export function buildOnlineBreakdown(
   rows: readonly LiveSessionRow[],
-  limit: number,
-): ActivePageRow[] {
+  dimension: OnlineBreakdownDimension,
+): OnlineBreakdownRow[] {
   const counts = new Map<string, number>();
   for (const row of rows) {
-    const pathname = (row.current ?? row.latest).pathname || "/";
-    counts.set(pathname, (counts.get(pathname) ?? 0) + 1);
+    const value = breakdownValue(row, dimension);
+    counts.set(value, (counts.get(value) ?? 0) + 1);
   }
-  return Array.from(counts, ([pathname, visitors]) => ({ pathname, visitors }))
-    .sort(
-      (left, right) =>
-        right.visitors - left.visitors ||
-        left.pathname.localeCompare(right.pathname),
-    )
-    .slice(0, limit);
+  return Array.from(counts, ([value, visitors]) => ({
+    key: value,
+    value,
+    visitors,
+  })).sort(
+    (left, right) =>
+      right.visitors - left.visitors || left.value.localeCompare(right.value),
+  );
 }

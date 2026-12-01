@@ -3,12 +3,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  RealtimeActivePages,
   RealtimeLiveSessions,
+  RealtimeOnlineBreakdown,
 } from "@/components/dashboard/shell/dashboard-header-controls/realtime-live-sessions";
 import {
-  buildActivePages,
   buildLiveSessionRows,
+  buildOnlineBreakdown,
 } from "@/components/dashboard/shell/dashboard-header-controls/realtime-panel-data";
 import { getMessages } from "@/lib/i18n/messages";
 import { createPresenceScanner } from "@/lib/realtime/presence";
@@ -183,12 +183,22 @@ describe("live session rows", () => {
     expect(buildLiveSessionRows([], NOW)).toEqual([]);
   });
 
-  it("ranks current pages by online visitors", () => {
+  it("groups online visitors by page, source, country and device", () => {
     const rows = buildLiveSessionRows(collection(all), NOW);
-    expect(buildActivePages(rows, 5)).toEqual([
-      { pathname: "/pricing", visitors: 2 },
+    expect(buildOnlineBreakdown(rows, "pages")).toEqual([
+      { key: "/pricing", value: "/pricing", visitors: 2 },
     ]);
-    expect(buildActivePages([], 5)).toEqual([]);
+    expect(buildOnlineBreakdown(rows, "sources")).toEqual([
+      { key: "", value: "", visitors: 1 },
+      { key: "news.example", value: "news.example", visitors: 1 },
+    ]);
+    expect(buildOnlineBreakdown(rows, "countries")).toEqual([
+      { key: "US", value: "US", visitors: 2 },
+    ]);
+    expect(buildOnlineBreakdown(rows, "devices")).toEqual([
+      { key: "desktop", value: "desktop", visitors: 2 },
+    ]);
+    expect(buildOnlineBreakdown([], "pages")).toEqual([]);
   });
 });
 
@@ -218,7 +228,7 @@ describe("live session panel views", () => {
     const rows = buildLiveSessionRows(events, NOW);
     await render(
       <>
-        <RealtimeActivePages rows={rows} messages={messages} />
+        <RealtimeOnlineBreakdown rows={rows} messages={messages} locale="en" />
         <RealtimeLiveSessions
           rows={rows}
           events={events}
@@ -236,7 +246,7 @@ describe("live session panel views", () => {
     expect(first).toContain("Views 2");
     expect(first).toContain("Events 1");
     expect(
-      container.querySelector("[data-realtime-active-pages]")?.textContent,
+      container.querySelector("[data-realtime-online-breakdown]")?.textContent,
     ).toContain("/pricing");
   });
 
