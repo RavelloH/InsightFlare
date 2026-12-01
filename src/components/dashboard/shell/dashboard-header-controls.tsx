@@ -138,6 +138,7 @@ import {
   resolveHeaderAnalysisMode,
   selectRealtimeHeaderState,
 } from "./dashboard-header-controls/realtime-badge";
+import { resolveSiteSection } from "./dashboard-header-controls/realtime-dashboard-state";
 interface DashboardHeaderControlsProps {
   locale: Locale;
   messages: AppMessages;
@@ -630,6 +631,41 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
     setRange(value);
   };
 
+  const handleComparisonClear = () => {
+    const params = withDashboardComparisonSearchParams(searchParams, null);
+    const updated = serializeDashboardSearchParams(params);
+    const current = serializeDashboardSearchParams(searchParams);
+    if (updated !== current) {
+      const target = updated ? `${livePathname}?${updated}` : livePathname;
+      replaceUrlWithoutNavigation(target);
+    }
+    setComparisonSettings(
+      comparisonSettingsFromSearchState(
+        parseDashboardComparisonSearchParams(params),
+        uiFilterDsl ?? "",
+      ),
+    );
+  };
+  const realtimeDashboard = {
+    native: realtimeMode === "native",
+    live: liveOverview,
+    section: resolveSiteSection(
+      livePathname,
+      realtimeHref?.replace(/\/realtime$/, ""),
+    ),
+    filtered: hasActiveFilters,
+    comparison: hasActiveComparison,
+    preset: window.preset,
+  };
+  const realtimeActions = {
+    onClearFilters: () =>
+      applyFilterDocument({ ...queryDocument, root: null }, undefined, {
+        closePanel: false,
+      }),
+    onCloseComparison: handleComparisonClear,
+    onViewToday: () => handleRangeValueChange("today"),
+  };
+
   const handleIntervalValueChange = (value: DashboardInterval) => {
     if (!orderedAllowedIntervals.includes(value)) return;
     setDashboardInterval(value);
@@ -699,7 +735,8 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
                     <RealtimeStatusPanel
                       siteId={realtimeSiteId}
                       messages={messages}
-                      mode={realtimeMode}
+                      dashboard={realtimeDashboard}
+                      actions={realtimeActions}
                       locale={locale}
                       realtimeHref={realtimeHref}
                       onNavigate={() => setMobileRealtimeOpen(false)}
@@ -951,7 +988,7 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
               />
               <SheetContent
                 side="right"
-                className="flex h-full max-h-screen w-full flex-col data-[side=right]:sm:max-w-md"
+                className="flex h-full max-h-screen w-full flex-col data-[side=right]:sm:max-w-lg"
               >
                 <SheetHeader>
                   <SheetTitle>{messages.realtime.panelTitle}</SheetTitle>
@@ -964,7 +1001,8 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
                     <RealtimeStatusPanel
                       siteId={realtimeSiteId}
                       messages={messages}
-                      mode={realtimeMode}
+                      dashboard={realtimeDashboard}
+                      actions={realtimeActions}
                       locale={locale}
                       realtimeHref={realtimeHref}
                       onNavigate={() => setDesktopRealtimeOpen(false)}

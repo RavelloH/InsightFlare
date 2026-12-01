@@ -50,10 +50,11 @@ import {
   hasPostCutCoverage,
   type PostCutProjector,
 } from "./post-cut-projection";
+import { createPresenceScanner, REALTIME_ACTIVE_WINDOW_MS } from "./presence";
 const RECORD_WINDOW_MS = 30 * 60 * 1000;
 // A per-channel retained-record guard, not an estimate of total JS heap.
 export const MAX_RETAINED_REALTIME_EVENTS = 30_000;
-const ACTIVE_WINDOW_MS = 5 * 60 * 1000;
+const ACTIVE_WINDOW_MS = REALTIME_ACTIVE_WINDOW_MS;
 const MAX_RECONNECT_ATTEMPTS = 5;
 const RECONNECT_DELAY_MS = 2_000;
 const CONNECT_WATCHDOG_MS = 4_000;
@@ -1336,55 +1337,30 @@ function buildPresenceState(
 ): Pick<RealtimeChannelState, "activeNow" | "points"> & {
   activeEventTimes: number[];
 } {
-  const activeCutoff = now - ACTIVE_WINDOW_MS;
-  const seenVisitors = new Set<string>();
-  const latestVisitVisibility = new Map<string, "hidden" | "visible">();
-  const points: RealtimeVisitorPoint[] = [];
-  const activeEventTimes: number[] = [];
-
   // Sorted blocks guarantee that the first eligible record is the latest
-  // for this visitor. A leave consumes the visitor without making it active.
-  // Older visibility records cannot affect a newer eligible activity.
+  // for this visitor; the shared scanner owns the presence rule.
+  const scanner = createPresenceScanner(now);
   presence: for (const block of blocks) {
     for (const event of block) {
-      if (event.eventAt < activeCutoff) break presence;
-      const eventKind =
-        event.eventKind ??
-        normalizeRealtimeEventKind(undefined, event.eventType);
-      if (eventKind === "visibility") {
-        if (event.visitId && !latestVisitVisibility.has(event.visitId)) {
-          latestVisitVisibility.set(
-            event.visitId,
-            event.visibilityState === "visible" ? "visible" : "hidden",
-          );
-        }
-        continue;
-      }
-      if (eventKind === "identify") continue;
-      if (
-        !event.visitorId ||
-        event.status === "hidden_pending" ||
-        latestVisitVisibility.get(event.visitId) === "hidden" ||
-        seenVisitors.has(event.visitorId)
-      ) {
-        continue;
-      }
-      seenVisitors.add(event.visitorId);
-      if (eventKind === "leave") continue;
-      activeEventTimes.push(event.eventAt);
-      if (
-        points.length >= MAX_RENDERABLE_POINTS ||
-        !isValidCoordinate(event.latitude, event.longitude)
-      )
-        continue;
-      points.push({
-        visitorId: event.visitorId,
-        eventAt: event.eventAt,
-        latitude: Number(event.latitude),
-        longitude: Number(event.longitude),
-        country: event.country,
-      });
+      if (!scanner.accept(event)) break presence;
     }
+  }
+  const points: RealtimeVisitorPoint[] = [];
+  const activeEventTimes: number[] = [];
+  for (const event of scanner.active) {
+    activeEventTimes.push(event.eventAt);
+    if (
+      points.length >= MAX_RENDERABLE_POINTS ||
+      !isValidCoordinate(event.latitude, event.longitude)
+    )
+      continue;
+    points.push({
+      visitorId: event.visitorId,
+      eventAt: event.eventAt,
+      latitude: Number(event.latitude),
+      longitude: Number(event.longitude),
+      country: event.country,
+    });
   }
 
   return {

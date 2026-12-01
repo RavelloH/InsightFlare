@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { RealtimeStatusDot } from "@insightflare/product-ui/realtime";
 import { AnimatedNumber } from "@insightflare/ui/animated-number";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
+import { Card, CardContent } from "@insightflare/ui/card";
+import { Clickable } from "@insightflare/ui/clickable";
 import {
   Tooltip,
   TooltipContent,
@@ -11,6 +14,8 @@ import {
 
 import { realtimeStatusText } from "@/components/dashboard/realtime/realtime-status-indicator";
 import { useRealtimeChannelSelector } from "@/hooks/use-realtime-channel";
+import { intlLocale } from "@/lib/dashboard/format";
+import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { selectRealtimeCoverage } from "@/lib/realtime/coverage";
 import type {
@@ -21,6 +26,20 @@ import type {
 } from "@/lib/realtime/types";
 import { resolveRealtimeEventKind } from "@/lib/realtime/types";
 import Link from "@/lib/router";
+
+import {
+  type LiveDashboardActions,
+  RealtimeDashboardCard,
+} from "./realtime-dashboard-card";
+import {
+  type LiveDashboardInput,
+  resolveLiveDashboardState,
+} from "./realtime-dashboard-state";
+import {
+  RealtimeLiveSessions,
+  RealtimeOnlineBreakdown,
+  useLiveSessionRows,
+} from "./realtime-live-sessions";
 export const selectRealtimeHeaderState = (state: RealtimeChannelState) => ({
   activeNow: state.activeNow,
   status: state.status,
@@ -65,13 +84,14 @@ export function RealtimeActiveBadge({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button
-          type="button"
+        <Clickable
           onClick={onClick}
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-label={`${messages.realtime.panelTitle}: ${label}: ${valueText} · ${statusText}`}
-          className="inline-flex h-9 items-center rounded-none px-1 text-xs font-medium text-foreground/90 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          enableHoverScale={false}
+          tapScale={0.94}
+          className="h-9 px-1 text-xs font-medium text-foreground/90 transition-colors hover:bg-muted"
         >
           <AutoTransition
             type="fade"
@@ -102,7 +122,7 @@ export function RealtimeActiveBadge({
               pulse={status === "connected" && pulse}
             />
           </span>
-        </button>
+        </Clickable>
       </TooltipTrigger>
       <TooltipContent side="bottom">{`${label}: ${valueText} · ${statusText}`}</TooltipContent>
     </Tooltip>
@@ -158,10 +178,14 @@ export function RealtimePanelTrend({
   events,
   label,
   locale,
+  startLabel,
+  endLabel,
 }: {
   events: RealtimeEventCollection;
   label: string;
   locale: string;
+  startLabel?: string;
+  endLabel?: string;
 }) {
   const [minute, setMinute] = useState(
     () => Math.floor(Date.now() / MINUTE_MS) * MINUTE_MS,
@@ -187,29 +211,38 @@ export function RealtimePanelTrend({
   const max = Math.max(1, ...values);
   const format = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   return (
-    <div className="space-y-2 rounded-none border p-3">
+    <div className="space-y-1.5">
       <p className="text-xs text-muted-foreground">{label}</p>
       <div
         role="img"
         aria-label={
           label + ": " + values.map((value) => format.format(value)).join(", ")
         }
-        className="flex h-12 items-end gap-0.5"
+        className="flex h-8 items-end gap-px"
         data-realtime-panel-trend
       >
         {values.map((value, i) => (
           <div
             key={minute - (TREND_MINUTES - 1 - i) * MINUTE_MS}
-            className="min-w-0 flex-1 rounded-none bg-foreground/60"
+            className="min-w-0 flex-1 rounded-none bg-primary/60 transition-[height,background-color] duration-300 ease-out hover:bg-primary motion-reduce:transition-none"
             style={{
               height:
-                value === 0 ? "1px" : Math.max(2, (value / max) * 48) + "px",
+                value === 0 ? "1px" : Math.max(2, (value / max) * 32) + "px",
             }}
             title={format.format(value)}
             aria-hidden="true"
           />
         ))}
       </div>
+      {startLabel && endLabel ? (
+        <div
+          className="flex justify-between text-[10px] text-muted-foreground"
+          aria-hidden="true"
+        >
+          <span>{startLabel}</span>
+          <span>{endLabel}</span>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -248,15 +281,20 @@ export function resolveHeaderAnalysisMode(
 export function RealtimeStatusPanel({
   siteId,
   messages,
-  mode,
+  dashboard,
+  actions,
   locale,
   realtimeHref,
   onNavigate,
 }: {
   siteId: string | undefined;
   messages: AppMessages;
-  mode: HeaderAnalysisMode;
-  locale: string;
+  dashboard: Omit<
+    LiveDashboardInput,
+    "connection" | "hasConnected" | "limited"
+  >;
+  actions: LiveDashboardActions;
+  locale: Locale;
   realtimeHref?: string;
   onNavigate?: () => void;
 }) {
@@ -267,91 +305,117 @@ export function RealtimeStatusPanel({
     { enabled: Boolean(siteId), publishIntervalMs: 1000 },
   );
   const labels = messages.realtime;
-  const modeText =
-    mode === "native"
-      ? labels.panelModeNative
-      : mode === "incremental"
-        ? labels.panelModeIncremental
-        : mode === "filtered"
-          ? labels.panelModeFiltered
-          : labels.panelModeSnapshot;
   const ready = state.snapshotReady && state.status === "connected";
   const presenceReady = state.presenceReady && state.status === "connected";
+  const sessionsReady = ready && presenceReady;
+  const rows = useLiveSessionRows(state.events, sessionsReady);
+  const dashboardState = resolveLiveDashboardState({
+    ...dashboard,
+    connection: state.status,
+    hasConnected: state.hasConnected,
+    limited:
+      state.retentionLimited || state.coverageLimited || state.presenceLimited,
+  });
+  const lastUpdateAt = useMemo(
+    () => (ready ? (state.events.slice(0, 1)[0]?.eventAt ?? null) : null),
+    [ready, state.events],
+  );
+  const siteBase = realtimeHref?.replace(/\/realtime$/, "");
 
   return (
-    <div className="space-y-5">
-      <div className="space-y-1">
-        <p className="text-xs text-muted-foreground">{labels.panelSiteScope}</p>
-        <p className="text-sm text-muted-foreground">{labels.activeNow}</p>
-        <div className="font-mono text-3xl font-semibold tabular-nums">
-          {presenceReady ? (
-            <AnimatedNumber value={state.activeNow} continuous />
-          ) : (
-            "--"
-          )}
-        </div>
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        {(
-          [
-            [labels.panelVisitors30m, state.visitorsLast30m],
-            [labels.panelViews30m, state.viewsLast30m],
-          ] as const
-        ).map(([label, value]) => (
-          <div key={label} className="min-w-0 rounded-none border p-3">
-            <p className="text-xs text-muted-foreground">{label}</p>
-            <div className="mt-1 font-mono text-xl font-medium tabular-nums">
-              {ready ? <AnimatedNumber value={value} continuous /> : "--"}
+    <div className="flex min-h-full flex-col gap-5">
+      <Card size="sm" className="w-full gap-0 py-3">
+        <CardContent className="space-y-3 px-3">
+          <div className="flex items-end justify-between gap-4">
+            <div className="space-y-1">
+              <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                <RealtimeStatusDot
+                  status={state.status}
+                  pulse={presenceReady && dashboardState.status === "live"}
+                />
+                {labels.activeNow}
+              </p>
+              <div className="font-mono text-3xl font-semibold tabular-nums">
+                <AutoTransition
+                  type="fade"
+                  duration={0.16}
+                  initial={false}
+                  presenceMode="wait"
+                >
+                  {presenceReady ? (
+                    <span key="value">
+                      <AnimatedNumber value={state.activeNow} continuous />
+                    </span>
+                  ) : (
+                    <span key="empty">--</span>
+                  )}
+                </AutoTransition>
+              </div>
             </div>
+            <dl className="grid shrink-0 grid-cols-2 gap-x-5 text-right">
+              {(
+                [
+                  [labels.panelVisitors30m, state.visitorsLast30m],
+                  [labels.panelViews30m, state.viewsLast30m],
+                ] as const
+              ).map(([label, value]) => (
+                <div key={label} className="min-w-0">
+                  <dt className="text-[11px] text-muted-foreground">{label}</dt>
+                  <dd className="font-mono text-sm font-medium tabular-nums">
+                    {ready ? <AnimatedNumber value={value} continuous /> : "--"}
+                  </dd>
+                </div>
+              ))}
+            </dl>
           </div>
-        ))}
-      </div>
-      {ready ? (
-        <RealtimePanelTrend
-          events={state.events}
-          label={labels.panelViewsTrend}
+          <AutoResizer duration={0.24}>
+            {ready ? (
+              <RealtimePanelTrend
+                events={state.events}
+                label={labels.panelViewsTrend}
+                locale={intlLocale(locale)}
+                startLabel={labels.panelTrendStart}
+                endLabel={labels.panelTrendEnd}
+              />
+            ) : null}
+          </AutoResizer>
+        </CardContent>
+      </Card>
+      <AutoTransition type="fade" duration={0.2} initial={false}>
+        {sessionsReady ? (
+          <div key="sessions" className="space-y-5">
+            <RealtimeOnlineBreakdown
+              rows={rows}
+              messages={messages}
+              locale={locale}
+            />
+            <RealtimeLiveSessions
+              rows={rows}
+              events={state.events}
+              messages={messages}
+              locale={locale}
+              siteBase={siteBase}
+              onNavigate={onNavigate}
+            />
+          </div>
+        ) : null}
+      </AutoTransition>
+      <div className="mt-auto space-y-3">
+        <RealtimeDashboardCard
+          state={dashboardState}
+          lastUpdateAt={lastUpdateAt}
+          messages={messages}
           locale={locale}
+          actions={actions}
         />
-      ) : null}
-      <div className="space-y-2 border-t pt-4">
-        <h3 className="text-sm font-medium">{labels.panelAnalysisMode}</h3>
-        <AutoTransition type="fade" initial={false}>
-          <p
-            key={
-              state.retentionLimited
-                ? "retention-limited"
-                : state.coverageLimited
-                  ? "limited"
-                  : state.presenceLimited
-                    ? "presence-limited"
-                    : mode
-            }
-            className="text-sm text-muted-foreground"
-          >
-            {state.retentionLimited
-              ? labels.retentionLimited
-              : state.coverageLimited
-                ? labels.snapshotLimited
-                : state.presenceLimited
-                  ? labels.presenceUnavailable
-                  : modeText}
-          </p>
-        </AutoTransition>
+        {realtimeHref && !dashboard.native ? (
+          <Button variant="outline" className="w-full" asChild>
+            <Link href={realtimeHref} onClick={onNavigate}>
+              {labels.panelOpenRealtime}
+            </Link>
+          </Button>
+        ) : null}
       </div>
-      <div className="flex items-center justify-between gap-3 border-t pt-4 text-sm">
-        <span className="text-muted-foreground">{labels.panelConnection}</span>
-        <span className="inline-flex items-center gap-1">
-          <RealtimeStatusDot status={state.status} pulse={false} />
-          {realtimeStatusText(messages, state.status)}
-        </span>
-      </div>
-      {realtimeHref && mode !== "native" ? (
-        <Button variant="outline" className="w-full" asChild>
-          <Link href={realtimeHref} onClick={onNavigate}>
-            {labels.panelOpenRealtime}
-          </Link>
-        </Button>
-      ) : null}
     </div>
   );
 }

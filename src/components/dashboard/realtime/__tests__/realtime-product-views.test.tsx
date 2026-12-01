@@ -2672,7 +2672,7 @@ describe("realtime product views", () => {
           onClick={onClick}
         />,
       );
-      const button = container.querySelector("button");
+      const button = container.querySelector<HTMLElement>('[role="button"]');
       expect(button?.getAttribute("aria-expanded")).toBe("false");
       expect(button?.getAttribute("aria-label")).toContain("Active now: 0");
       expect(container.innerHTML).not.toContain("animate-ping");
