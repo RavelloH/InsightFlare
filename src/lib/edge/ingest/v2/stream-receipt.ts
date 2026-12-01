@@ -1,0 +1,154 @@
+import type { DatabaseRuntime, DatabaseStatement } from "@/lib/db";
+
+export interface StreamReceipt {
+  epoch: number;
+  to_seq: number;
+}
+
+export interface StreamBatchPlan {
+  readonly sitePk: number;
+  readonly epoch: number;
+  readonly from: number;
+  readonly to: number;
+  readonly statements: readonly DatabaseStatement[];
+}
+
+const guardSql = `
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM ingest_streams
+    WHERE site_pk = ? AND epoch = ? AND to_seq = ?
+  ) THEN 1 ELSE json('stream_cas_failed') END
+`;
+
+/** Registration preserves a higher epoch and the last committed cursor. */
+export function streamRegistrationStatement(
+  sitePk: number,
+  epoch: number,
+): DatabaseStatement {
+  if (
+    !Number.isSafeInteger(sitePk) ||
+    sitePk < 1 ||
+    !Number.isSafeInteger(epoch) ||
+    epoch < 1
+  ) {
+    throw new Error("Invalid LogDO stream registration");
+  }
+  return {
+    sql: `
+      INSERT INTO ingest_streams (site_pk, epoch, to_seq)
+      VALUES (?, ?, 0)
+      ON CONFLICT(site_pk) DO UPDATE SET epoch = excluded.epoch
+      WHERE ingest_streams.epoch < excluded.epoch
+    `,
+    bindings: [sitePk, epoch],
+    tag: "ingest.v2.stream.register",
+  };
+}
+
+export function streamReceiptStatement(sitePk: number): DatabaseStatement {
+  return {
+    sql: "SELECT epoch, to_seq FROM ingest_streams WHERE site_pk = ?",
+    bindings: [sitePk],
+    tag: "ingest.v2.stream.receipt",
+  };
+}
+
+/** The guard runs first inside the same D1 batch transaction as business SQL. */
+export function makeStreamBatchPlan(input: {
+  sitePk: number;
+  epoch: number;
+  from: number;
+  to: number;
+  business: readonly DatabaseStatement[];
+}): StreamBatchPlan {
+  if (
+    !Number.isSafeInteger(input.sitePk) ||
+    input.sitePk < 1 ||
+    !Number.isSafeInteger(input.epoch) ||
+    input.epoch < 1 ||
+    !Number.isSafeInteger(input.from) ||
+    input.from < 1 ||
+    !Number.isSafeInteger(input.to) ||
+    input.to < input.from
+  ) {
+    throw new Error("Invalid LogDO stream batch interval");
+  }
+  const freezeStatement = (statement: DatabaseStatement): DatabaseStatement =>
+    Object.freeze({
+      sql: statement.sql,
+      bindings: statement.bindings
+        ? Object.freeze([...statement.bindings])
+        : undefined,
+      tag: statement.tag,
+    });
+  const statements = Object.freeze([
+    freezeStatement({
+      sql: guardSql,
+      bindings: [input.sitePk, input.epoch, input.from - 1],
+      tag: "ingest.v2.stream.guard",
+    }),
+    freezeStatement({
+      sql: `
+        UPDATE ingest_streams SET to_seq = ?
+        WHERE site_pk = ? AND epoch = ? AND to_seq = ?
+      `,
+      bindings: [input.to, input.sitePk, input.epoch, input.from - 1],
+      tag: "ingest.v2.stream.advance",
+    }),
+    ...input.business.map(freezeStatement),
+  ]);
+  return Object.freeze({
+    sitePk: input.sitePk,
+    epoch: input.epoch,
+    from: input.from,
+    to: input.to,
+    statements,
+  });
+}
+
+export async function readStreamReceipt(
+  db: DatabaseRuntime,
+  sitePk: number,
+): Promise<StreamReceipt | null> {
+  return db.first<StreamReceipt>(streamReceiptStatement(sitePk));
+}
+
+export async function registerStreamEpoch(
+  db: DatabaseRuntime,
+  sitePk: number,
+  epoch: number,
+): Promise<StreamReceipt> {
+  await db.run(streamRegistrationStatement(sitePk, epoch));
+  const receipt = await readStreamReceipt(db, sitePk);
+  if (!receipt || receipt.epoch !== epoch)
+    throw new Error("LogDO stream epoch fenced during registration");
+  return receipt;
+}
+
+export async function commitStreamBatch(
+  db: DatabaseRuntime,
+  plan: StreamBatchPlan,
+): Promise<void> {
+  await db.batch(plan.statements);
+}
+
+export type ReceiptResolution =
+  | { kind: "fenced"; receipt: StreamReceipt }
+  | { kind: "covered"; upto: number }
+  | { kind: "partial"; nextFrom: number }
+  | { kind: "needs_registration" }
+  | { kind: "retry" };
+
+/** A lost response is resolved from a consistent primary receipt read. */
+export function resolveStreamReceipt(
+  plan: StreamBatchPlan,
+  receipt: StreamReceipt,
+): ReceiptResolution {
+  if (receipt.epoch > plan.epoch) return { kind: "fenced", receipt };
+  if (receipt.epoch < plan.epoch) return { kind: "needs_registration" };
+  if (receipt.to_seq >= plan.to) return { kind: "covered", upto: plan.to };
+  if (receipt.to_seq >= plan.from)
+    return { kind: "partial", nextFrom: receipt.to_seq + 1 };
+  if (receipt.to_seq === plan.from - 1) return { kind: "retry" };
+  throw new Error("LogDO stream receipt regressed before batch start");
+}

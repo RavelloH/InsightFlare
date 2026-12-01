@@ -1,0 +1,148 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import type { DatabaseStatement } from "@/lib/db";
+import { D1Harness } from "@/lib/edge/ingest/__tests__/v2-harness";
+import {
+  makeStreamBatchPlan,
+  resolveStreamReceipt,
+  type StreamBatchPlan,
+  streamRegistrationStatement,
+} from "@/lib/edge/ingest/v2/stream-receipt";
+
+function ready(): D1Harness {
+  const d1 = new D1Harness();
+  d1.db.exec("PRAGMA foreign_keys = ON");
+  d1.db.exec("CREATE TABLE site_identities (site_pk INTEGER PRIMARY KEY)");
+  d1.db.exec("INSERT INTO site_identities VALUES (1)");
+  d1.db.exec(
+    readFileSync(
+      resolve(process.cwd(), "migrations/0049_create_ingest_streams.sql"),
+      "utf8",
+    ),
+  );
+  d1.db.exec(
+    "CREATE TABLE business (id INTEGER PRIMARY KEY, value TEXT NOT NULL)",
+  );
+  return d1;
+}
+
+function prepared(d1: D1Harness, statement: DatabaseStatement) {
+  return d1
+    .prepare(statement.sql)
+    .bind(...((statement.bindings ?? []) as Array<string | number | null>));
+}
+
+async function register(d1: D1Harness, epoch: number): Promise<void> {
+  await prepared(d1, streamRegistrationStatement(1, epoch)).run();
+}
+
+async function commit(d1: D1Harness, plan: StreamBatchPlan): Promise<void> {
+  await d1.batch(plan.statements.map((statement) => prepared(d1, statement)));
+}
+
+function plan(
+  epoch: number,
+  from: number,
+  to: number,
+  id: number,
+): StreamBatchPlan {
+  return makeStreamBatchPlan({
+    sitePk: 1,
+    epoch,
+    from,
+    to,
+    business: [
+      {
+        sql: "INSERT INTO business (id, value) VALUES (?, ?)",
+        bindings: [id, `value-${id}`],
+      },
+    ],
+  });
+}
+
+function receipt(d1: D1Harness): { epoch: number; to_seq: number } {
+  return d1.db
+    .prepare("SELECT epoch, to_seq FROM ingest_streams WHERE site_pk = 1")
+    .get() as { epoch: number; to_seq: number };
+}
+
+describe("LogDO D1 stream credential", () => {
+  it("rejects duplicate intervals before any business statement and keeps the plan immutable", async () => {
+    const d1 = ready();
+    try {
+      await register(d1, 1);
+      const first = plan(1, 1, 2, 1);
+      expect(Object.isFrozen(first)).toBe(true);
+      expect(Object.isFrozen(first.statements[2]!.bindings)).toBe(true);
+      await commit(d1, first);
+      await expect(commit(d1, first)).rejects.toThrow("malformed JSON");
+      expect(receipt(d1)).toEqual({ epoch: 1, to_seq: 2 });
+      expect(d1.db.prepare("SELECT id FROM business").all()).toEqual([
+        { id: 1 },
+      ]);
+    } finally {
+      d1.close();
+    }
+  });
+
+  it("fences a late zombie and lets a new epoch catch up with an early one", async () => {
+    const d1 = ready();
+    try {
+      await register(d1, 1);
+      const zombie = plan(1, 1, 1, 1);
+      await commit(d1, zombie); // old instance won before the new epoch registered
+      await register(d1, 2);
+      expect(receipt(d1)).toEqual({ epoch: 2, to_seq: 1 });
+      expect(resolveStreamReceipt(plan(2, 1, 1, 2), receipt(d1))).toEqual({
+        kind: "covered",
+        upto: 1,
+      });
+      await expect(commit(d1, plan(1, 2, 2, 3))).rejects.toThrow(
+        "malformed JSON",
+      );
+      await register(d1, 1); // registration cannot lower the fence
+      expect(receipt(d1)).toEqual({ epoch: 2, to_seq: 1 });
+      await commit(d1, plan(2, 2, 2, 2));
+      expect(receipt(d1)).toEqual({ epoch: 2, to_seq: 2 });
+      expect(
+        d1.db.prepare("SELECT id FROM business ORDER BY id").all(),
+      ).toEqual([{ id: 1 }, { id: 2 }]);
+    } finally {
+      d1.close();
+    }
+  });
+
+  it("uses the receipt after an uncertain response without resending business SQL", async () => {
+    const d1 = ready();
+    try {
+      await register(d1, 1);
+      const first = plan(1, 1, 1, 1);
+      d1.loseResponseAfterCommit = true;
+      await expect(commit(d1, first)).rejects.toThrow("lost D1 response");
+      expect(resolveStreamReceipt(first, receipt(d1))).toEqual({
+        kind: "covered",
+        upto: 1,
+      });
+      expect(d1.db.prepare("SELECT id FROM business").all()).toEqual([
+        { id: 1 },
+      ]);
+    } finally {
+      d1.close();
+    }
+  });
+
+  it("rolls back credential advancement when business SQL fails", async () => {
+    const d1 = ready();
+    try {
+      await register(d1, 1);
+      await expect(commit(d1, plan(1, 1, 1, 1))).resolves.toBeUndefined();
+      await expect(commit(d1, plan(1, 2, 2, 1))).rejects.toThrow();
+      expect(receipt(d1)).toEqual({ epoch: 1, to_seq: 1 });
+    } finally {
+      d1.close();
+    }
+  });
+});
