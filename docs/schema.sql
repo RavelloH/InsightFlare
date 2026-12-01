@@ -268,6 +268,12 @@ CREATE INDEX idx_dashboards_owner_team_updated
 CREATE INDEX idx_dashboards_team_visibility_updated
   ON dashboards(team_id, visibility, updated_at DESC, id DESC);
 
+CREATE TABLE ingest_streams (
+  site_pk INTEGER PRIMARY KEY REFERENCES site_identities(site_pk) ON DELETE CASCADE,
+  epoch INTEGER NOT NULL CHECK (epoch >= 0),
+  to_seq INTEGER NOT NULL CHECK (to_seq >= 0)
+);
+
 CREATE TABLE notification_messages (
   id TEXT PRIMARY KEY,
   team_id TEXT NOT NULL,
@@ -689,4 +695,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0045_team_owner_lookup_index.sql'),
   ('0046_create_dashboards.sql'),
   ('0047_user_account_preferences.sql'),
-  ('0048_create_annotations.sql');
+  ('0048_create_annotations.sql'),
+  ('0049_create_ingest_streams.sql');
