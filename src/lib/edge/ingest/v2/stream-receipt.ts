@@ -96,6 +96,7 @@ export function makeStreamBatchPlan(input: {
       tag: "ingest.v2.stream.advance",
     }),
     ...input.business.map(freezeStatement),
+    freezeStatement(streamReceiptStatement(input.sitePk)),
   ]);
   return Object.freeze({
     sitePk: input.sitePk,
@@ -128,8 +129,13 @@ export async function registerStreamEpoch(
 export async function commitStreamBatch(
   db: DatabaseRuntime,
   plan: StreamBatchPlan,
-): Promise<void> {
-  await db.batch(plan.statements);
+): Promise<StreamReceipt> {
+  const result = await db.batch(plan.statements);
+  const receipt = result.at(-1)?.results?.[0] as StreamReceipt | undefined;
+  if (receipt?.epoch !== plan.epoch || receipt.to_seq !== plan.to) {
+    throw new Error("LogDO D1 batch did not return its committed receipt");
+  }
+  return receipt;
 }
 
 export type ReceiptResolution =

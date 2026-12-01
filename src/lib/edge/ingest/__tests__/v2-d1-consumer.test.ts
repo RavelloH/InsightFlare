@@ -1,0 +1,173 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { createDatabaseRuntime } from "@/lib/db";
+import {
+  D1Harness,
+  DurableSqlHarness,
+} from "@/lib/edge/ingest/__tests__/v2-harness";
+import { applyEpochLine, writeEpochLine } from "@/lib/edge/ingest/v2/control";
+import { D1CursorConsumer } from "@/lib/edge/ingest/v2/d1-consumer";
+import type { CoreLine } from "@/lib/edge/ingest/v2/lines";
+import { recoverCoreState } from "@/lib/edge/ingest/v2/recovery";
+import { applyCoreLine } from "@/lib/edge/ingest/v2/reducer";
+import { createReducerState } from "@/lib/edge/ingest/v2/state";
+import {
+  makeStreamBatchPlan,
+  registerStreamEpoch,
+} from "@/lib/edge/ingest/v2/stream-receipt";
+import {
+  appendWalLine,
+  initializeWalMeta,
+  initializeWalSchema,
+} from "@/lib/edge/ingest/v2/wal";
+
+function ready() {
+  const storage = new DurableSqlHarness();
+  initializeWalSchema(storage);
+  initializeWalMeta(storage);
+  const state = createReducerState();
+  const epoch = writeEpochLine(storage, state, 1);
+  applyEpochLine(state, epoch);
+  const d1 = new D1Harness();
+  d1.db.exec("PRAGMA foreign_keys = ON");
+  d1.db.exec("CREATE TABLE site_identities (site_pk INTEGER PRIMARY KEY)");
+  d1.db.exec("INSERT INTO site_identities VALUES (1)");
+  d1.db.exec(
+    readFileSync(
+      resolve(process.cwd(), "migrations/0049_create_ingest_streams.sql"),
+      "utf8",
+    ),
+  );
+  d1.db.exec("CREATE TABLE business (id INTEGER PRIMARY KEY)");
+  const db = createDatabaseRuntime(d1 as unknown as D1Database);
+  return { storage, state, d1, db };
+}
+
+function appendTick(
+  storage: DurableSqlHarness,
+  state: ReturnType<typeof createReducerState>,
+) {
+  const line: CoreLine = {
+    s: state.seq + 1,
+    t: state.seq + 1,
+    k: "fin",
+    ids: [],
+    cold: [],
+    sess: [],
+  };
+  applyCoreLine(state, line);
+  appendWalLine(storage, line);
+}
+
+function plan(from: number, to: number) {
+  return makeStreamBatchPlan({
+    sitePk: 1,
+    epoch: 1,
+    from,
+    to,
+    business: [{ sql: "INSERT INTO business (id) VALUES (?)", bindings: [to] }],
+  });
+}
+
+describe("LogDO D1 cursor consumer", () => {
+  it("acks a fixed plan after a concurrent WAL append", async () => {
+    const { storage, state, d1, db } = ready();
+    try {
+      appendTick(storage, state); // seq 2
+      await registerStreamEpoch(db, 1, 1);
+      d1.beforeBatch = () => appendTick(storage, state); // seq 3 while awaiting D1
+      const outcome = await new D1CursorConsumer().commit({
+        db,
+        storage,
+        state,
+        plan: plan(1, 2),
+        now: () => 4,
+      });
+      expect(outcome).toBe("committed");
+      expect(state.cursor).toBe(2);
+      expect(state.seq).toBe(4);
+      expect(recoverCoreState(storage.restart()).state.cursor).toBe(2);
+      expect(d1.db.prepare("SELECT id FROM business").all()).toEqual([
+        { id: 2 },
+      ]);
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+
+  it("uses a receipt after the D1 response is lost and does not reapply SQL", async () => {
+    const { storage, state, d1, db } = ready();
+    try {
+      appendTick(storage, state);
+      await registerStreamEpoch(db, 1, 1);
+      d1.loseResponseAfterCommit = true;
+      const outcome = await new D1CursorConsumer().commit({
+        db,
+        storage,
+        state,
+        plan: plan(1, 2),
+        now: () => 3,
+      });
+      expect(outcome).toBe("receipt_recovered");
+      expect(state.cursor).toBe(2);
+      expect(d1.db.prepare("SELECT id FROM business").all()).toEqual([
+        { id: 2 },
+      ]);
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+
+  it("keeps the local cursor when the transaction rolls back", async () => {
+    const { storage, state, d1, db } = ready();
+    try {
+      appendTick(storage, state);
+      await registerStreamEpoch(db, 1, 1);
+      d1.failBeforeBatch = true;
+      await expect(
+        new D1CursorConsumer().commit({
+          db,
+          storage,
+          state,
+          plan: plan(1, 2),
+          now: () => 3,
+        }),
+      ).rejects.toThrow("injected D1 outage");
+      expect(state.cursor).toBe(0);
+      expect(recoverCoreState(storage.restart()).state.cursor).toBe(0);
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+
+  it("recovers a durable D1 commit after local ack persistence fails", async () => {
+    const { storage, state, d1, db } = ready();
+    try {
+      appendTick(storage, state);
+      await registerStreamEpoch(db, 1, 1);
+      storage.db.exec(`CREATE TRIGGER fail_ack BEFORE UPDATE ON meta
+        WHEN json_extract(new.v, '$.seq') = 3
+        BEGIN SELECT RAISE(ABORT, 'ack_fault'); END`);
+      const consumer = new D1CursorConsumer();
+      const input = { db, storage, state, plan: plan(1, 2), now: () => 3 };
+      await expect(consumer.commit(input)).rejects.toThrow("ack_fault");
+      expect(state.cursor).toBe(0);
+      expect(recoverCoreState(storage.restart()).state.cursor).toBe(0);
+      storage.db.exec("DROP TRIGGER fail_ack");
+      expect(await consumer.commit(input)).toBe("receipt_recovered");
+      expect(state.cursor).toBe(2);
+      expect(d1.db.prepare("SELECT id FROM business").all()).toEqual([
+        { id: 2 },
+      ]);
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+});

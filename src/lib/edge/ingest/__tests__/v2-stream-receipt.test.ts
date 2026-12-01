@@ -4,8 +4,10 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { DatabaseStatement } from "@/lib/db";
+import { createDatabaseRuntime } from "@/lib/db";
 import { D1Harness } from "@/lib/edge/ingest/__tests__/v2-harness";
 import {
+  commitStreamBatch,
   makeStreamBatchPlan,
   resolveStreamReceipt,
   type StreamBatchPlan,
@@ -70,6 +72,21 @@ function receipt(d1: D1Harness): { epoch: number; to_seq: number } {
 }
 
 describe("LogDO D1 stream credential", () => {
+  it("returns a transaction-local receipt after the business statements", async () => {
+    const d1 = ready();
+    try {
+      await register(d1, 1);
+      const result = await commitStreamBatch(
+        createDatabaseRuntime(d1 as unknown as D1Database),
+        plan(1, 1, 1, 1),
+      );
+      expect(result).toEqual({ epoch: 1, to_seq: 1 });
+      expect(receipt(d1)).toEqual(result);
+    } finally {
+      d1.close();
+    }
+  });
+
   it("rejects duplicate intervals before any business statement and keeps the plan immutable", async () => {
     const d1 = ready();
     try {
