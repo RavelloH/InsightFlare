@@ -344,6 +344,8 @@ describe("live dashboard state", () => {
   const base: LiveDashboardInput = {
     native: false,
     live: false,
+    list: null,
+    listWindow: true,
     section: "",
     filtered: false,
     comparison: false,
@@ -367,10 +369,11 @@ describe("live dashboard state", () => {
   it("reports live reports and the realtime page connection", () => {
     expect(resolveLiveDashboardState({ ...base, live: true })).toEqual({
       status: "live",
+      scope: "page",
     });
     expect(
       resolveLiveDashboardState({ ...base, native: true, section: "realtime" }),
-    ).toEqual({ status: "live" });
+    ).toEqual({ status: "live", scope: "page" });
     expect(
       resolveLiveDashboardState({
         ...base,
@@ -399,6 +402,36 @@ describe("live dashboard state", () => {
       status: "off",
       reason: "range",
     });
+  });
+
+  it("treats visitors, sessions and events as activity lists", () => {
+    for (const section of ["visitors", "sessions", "events"]) {
+      const list = { ...base, section, comparison: true, preset: "7d" };
+      expect(resolveLiveDashboardState({ ...list, list: "live" })).toEqual({
+        status: "live",
+        scope: "list",
+      });
+      expect(
+        resolveLiveDashboardState({ ...list, list: "search", filtered: true }),
+      ).toEqual({ status: "off", reason: "filtered" });
+      expect(
+        resolveLiveDashboardState({
+          ...list,
+          list: "search",
+          listWindow: false,
+        }),
+      ).toEqual({ status: "off", reason: "range" });
+      expect(resolveLiveDashboardState({ ...list, list: "search" })).toEqual({
+        status: "off",
+        reason: "search",
+      });
+      expect(
+        resolveLiveDashboardState({ ...list, connection: "disconnected" }),
+      ).toEqual({ status: "pending", reason: "reconnecting" });
+    }
+    expect(
+      resolveLiveDashboardState({ ...base, section: "funnels", list: "live" }),
+    ).toEqual({ status: "off", reason: "unsupported" });
   });
 
   it("separates connecting, recovering and limited states", () => {
@@ -443,7 +476,7 @@ describe("live dashboard card", () => {
     await act(async () =>
       root.render(
         <RealtimeDashboardCard
-          state={{ status: "live" }}
+          state={{ status: "live", scope: "page" }}
           lastUpdateAt={Date.now() - 3000}
           messages={messages}
           locale="en"
@@ -493,6 +526,38 @@ describe("live dashboard card", () => {
       await act(async () => button?.click());
       expect(handler).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it("describes live activity lists and searches", async () => {
+    await act(async () =>
+      root.render(
+        <RealtimeDashboardCard
+          state={{ status: "live", scope: "list" }}
+          lastUpdateAt={Date.now()}
+          messages={messages}
+          locale="en"
+          actions={{}}
+        />,
+      ),
+    );
+    expect(container.textContent).toContain(messages.realtime.liveMessageList);
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await act(async () =>
+      root.render(
+        <RealtimeDashboardCard
+          state={{ status: "off", reason: "search" }}
+          lastUpdateAt={null}
+          messages={messages}
+          locale="en"
+          actions={{ onViewToday: vi.fn() }}
+        />,
+      ),
+    );
+    expect(container.textContent).toContain(
+      messages.realtime.liveMessageSearch,
+    );
+    expect(container.querySelector("button")).toBeNull();
   });
 
   it("explains unsupported pages and pending connections without actions", async () => {

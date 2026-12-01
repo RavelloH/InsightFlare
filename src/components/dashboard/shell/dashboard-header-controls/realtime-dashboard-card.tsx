@@ -21,7 +21,14 @@ export interface LiveDashboardActions {
 }
 
 function stateKey(state: LiveDashboardState): string {
-  return state.status === "live" ? "live" : `${state.status}:${state.reason}`;
+  return state.status === "live"
+    ? `live:${state.scope}`
+    : `${state.status}:${state.reason}`;
+}
+
+function markKey(state: LiveDashboardState): string {
+  if (state.status !== "pending") return state.status;
+  return state.reason === "failed" ? "failed" : "pending";
 }
 
 function StatusMark({ state }: { state: LiveDashboardState }) {
@@ -69,12 +76,15 @@ export function RealtimeDashboardCard({
               : labels.liveStatusFailed;
   const message =
     state.status === "live"
-      ? labels.liveMessageLive
+      ? state.scope === "list"
+        ? labels.liveMessageList
+        : labels.liveMessageLive
       : {
           unsupported: labels.liveMessageUnsupported,
           filtered: labels.liveMessageFiltered,
           comparison: labels.liveMessageComparison,
           range: labels.liveMessageRange,
+          search: labels.liveMessageSearch,
           connecting: labels.liveMessageConnecting,
           reconnecting: labels.liveMessageReconnecting,
           failed: labels.liveMessageFailed,
@@ -108,22 +118,35 @@ export function RealtimeDashboardCard({
             <RiDashboard3Line />
             {labels.liveDashboardTitle}
           </h3>
-          <AutoResizer animateWidth animateHeight={false} duration={0.2}>
+          {/* The ripple overflows its dot; keep it outside the width
+              resizer, which clips its content. */}
+          <span className="inline-flex items-center gap-1 text-[11px] text-foreground">
             <AutoTransition
+              as="span"
               type="fade"
               duration={0.16}
               initial={false}
               presenceMode="wait"
+              className="inline-flex"
             >
-              <span
-                key={statusLabel}
-                className="inline-flex items-center gap-1 whitespace-nowrap text-[11px] text-foreground"
-              >
+              <span key={markKey(state)} className="inline-flex">
                 <StatusMark state={state} />
-                {statusLabel}
               </span>
             </AutoTransition>
-          </AutoResizer>
+            <AutoResizer animateWidth animateHeight={false} duration={0.2}>
+              <AutoTransition
+                as="span"
+                type="fade"
+                duration={0.16}
+                initial={false}
+                presenceMode="wait"
+              >
+                <span key={statusLabel} className="whitespace-nowrap">
+                  {statusLabel}
+                </span>
+              </AutoTransition>
+            </AutoResizer>
+          </span>
         </div>
         <AutoResizer duration={0.24}>
           <AutoTransition
