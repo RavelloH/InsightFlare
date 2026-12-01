@@ -39,7 +39,7 @@ function affectedVisits(line: LogLine): readonly string[] {
   }
 }
 
-function updateTime(line: LogLine): number {
+export function updateTime(line: LogLine): number {
   switch (line.k) {
     case "pv":
     case "vis":

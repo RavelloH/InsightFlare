@@ -8,7 +8,11 @@ import { writeCheckpointInTransaction } from "./checkpoint";
 import { dependencyKey, enqueueDependency } from "./deps";
 import type { CoreLine, LegacyEventRecord } from "./lines";
 import { createReducerState, type VisitState } from "./state";
-import { readStreamReceipt } from "./stream-receipt";
+import {
+  commitStreamBatch,
+  makeStreamBatchPlan,
+  readStreamReceipt,
+} from "./stream-receipt";
 import type { VisitorCandidate } from "./visitor-index";
 import {
   appendWalLineInTransaction,
@@ -35,7 +39,19 @@ export interface V2MigrationMarker {
   candidates: number;
 }
 
+export interface V1RollbackMarker {
+  version: 1;
+  phase: "v1";
+  siteId: string;
+  exportedAt: number;
+  exportedSeq: number;
+  epoch: number;
+  cursor: number;
+}
+export type MigrationMarker = V2MigrationMarker | V1RollbackMarker;
+
 export interface PreparedV1Migration {
+  base?: V1RollbackMarker;
   siteId: string;
   preparedAt: number;
   candidates: readonly VisitorCandidate[];
@@ -51,16 +67,22 @@ function rows<T>(
 
 export function readMigrationMarker(
   storage: WalStorage,
-): V2MigrationMarker | null {
+): MigrationMarker | null {
   const row = rows<{ v: string }>(storage, "SELECT v FROM meta WHERE k = 1")[0];
   if (!row) return null;
-  const marker = JSON.parse(row.v) as V2MigrationMarker;
+  const marker = JSON.parse(row.v) as MigrationMarker;
   if (
     marker.version !== 1 ||
-    marker.phase !== "v2" ||
     !marker.siteId ||
-    !Number.isSafeInteger(marker.importedSeq) ||
-    marker.importedSeq < 1
+    (marker.phase === "v2"
+      ? !Number.isSafeInteger(marker.importedSeq) || marker.importedSeq < 1
+      : marker.phase !== "v1" ||
+        !Number.isSafeInteger(marker.exportedSeq) ||
+        !Number.isSafeInteger(marker.epoch) ||
+        marker.epoch < 1 ||
+        !Number.isSafeInteger(marker.cursor) ||
+        marker.cursor < 0 ||
+        marker.exportedSeq < marker.cursor)
   )
     throw new Error("Invalid LogDO migration marker");
   return marker;
@@ -68,8 +90,8 @@ export function readMigrationMarker(
 
 /**
  * Caller must exclude V1 writes/flushes until activation completes. No
- * local data is modified while the D1 snapshot is loaded. A previous
- * generation is deliberately rejected until rollback/re-entry is supported.
+ * local data is modified while the D1 snapshot is loaded. Re-entry requires
+ * the exact durable rollback marker, verified by the exclusive migration owner.
  */
 export async function prepareV1Migration(input: {
   db: DatabaseRuntime;
@@ -77,6 +99,7 @@ export async function prepareV1Migration(input: {
   sitePk: number;
   now: number;
   maxCandidates?: number;
+  base?: V1RollbackMarker;
 }): Promise<PreparedV1Migration> {
   const { db, siteId, sitePk, now } = input;
   const max = input.maxCandidates ?? MAX_CANDIDATES;
@@ -90,8 +113,19 @@ export async function prepareV1Migration(input: {
     max > MAX_CANDIDATES
   )
     throw new Error("Invalid LogDO migration input");
-  if (await readStreamReceipt(db, sitePk))
+  const receipt = await readStreamReceipt(db, sitePk);
+  const base = input.base;
+  if (base) {
+    if (
+      base.siteId !== siteId ||
+      !receipt ||
+      receipt.epoch !== base.epoch ||
+      (receipt.to_seq !== base.cursor && receipt.to_seq !== base.exportedSeq)
+    )
+      throw new Error("LogDO re-entry receipt mismatch");
+  } else if (receipt) {
     throw new Error("LogDO previous stream requires re-entry reconciliation");
+  }
   const candidates: VisitorCandidate[] = [];
   const cutoff = now - MAX_WINDOW_MS - MAX_CLIENT_EVENT_LAG_MS;
   let afterAt = cutoff,
@@ -124,7 +158,21 @@ export async function prepareV1Migration(input: {
     }
     if (page.results.length < PAGE) break;
   }
-  return { siteId, preparedAt: now, candidates };
+  // Only after V1 owns the exported state may the obsolete V2 interval
+  // be retired. A lost response is safe: a retry accepts the exact head.
+  if (base && receipt!.to_seq < base.exportedSeq) {
+    await commitStreamBatch(
+      db,
+      makeStreamBatchPlan({
+        sitePk,
+        epoch: base.epoch,
+        from: receipt!.to_seq + 1,
+        to: base.exportedSeq,
+        business: [],
+      }),
+    );
+  }
+  return { siteId, preparedAt: now, candidates, ...(base ? { base } : {}) };
 }
 
 function text(row: Row, key: string): string {
@@ -234,7 +282,7 @@ function visitState(row: Row, pv: NormalizedPageview, seq: number): VisitState {
   };
 }
 
-/** First activation only. V1 tables are untouched, and marker, WAL and
+/** Initial activation or re-entry. V1 tables are untouched, and marker, WAL and
  * checkpoint become visible together or not at all. No AE/WS is emitted. */
 export function importV1(
   storage: WalStorage,
@@ -244,27 +292,52 @@ export function importV1(
   initializeWalSchema(storage);
   return storage.transactionSync(() => {
     const existing = readMigrationMarker(storage);
-    if (existing) {
-      if (existing.siteId !== prepared.siteId)
-        throw new Error("LogDO migration site mismatch");
-      if (!readWalMeta(storage))
-        throw new Error("LogDO migration marker lacks WAL");
+    const previousMeta = readWalMeta(storage);
+    if (existing?.siteId !== undefined && existing.siteId !== prepared.siteId)
+      throw new Error("LogDO migration site mismatch");
+    if (existing?.phase === "v2") {
+      if (!previousMeta) throw new Error("LogDO migration marker lacks WAL");
       return existing;
     }
-    if (readWalMeta(storage))
+    const base = prepared.base;
+    if (existing?.phase === "v1") {
+      if (
+        !base ||
+        base.exportedSeq !== existing.exportedSeq ||
+        base.epoch !== existing.epoch ||
+        base.cursor !== existing.cursor ||
+        base.siteId !== existing.siteId ||
+        previousMeta?.seq !== base.exportedSeq ||
+        previousMeta.epoch !== base.epoch
+      )
+        throw new Error("LogDO re-entry local marker mismatch");
+    } else if (previousMeta || base) {
       throw new Error("LogDO existing WAL requires migration reconciliation");
+    }
     if (
       !prepared.siteId ||
       !Number.isSafeInteger(now) ||
       now < prepared.preparedAt
     )
       throw new Error("Invalid LogDO migration activation time");
-    storage.sql
-      .exec(
-        "INSERT INTO meta(k,v) VALUES (0,?)",
-        JSON.stringify(createInitialWalMeta()),
-      )
-      .toArray();
+    const initial = createInitialWalMeta();
+    if (base) {
+      // V1 is authoritative; old V2 references no longer serve readers.
+      // Retire the previous generation atomically with the new checkpoint.
+      initial.seq = base.exportedSeq;
+      initial.checkpointSeq = base.exportedSeq;
+      initial.epoch = base.epoch;
+      initial.nextColdSegmentId = previousMeta!.nextColdSegmentId;
+      for (const table of ["wal", "ckpt", "coldv", "quarantine"])
+        storage.sql.exec("DELETE FROM " + table).toArray();
+      storage.sql
+        .exec("UPDATE meta SET v = ? WHERE k = 0", JSON.stringify(initial))
+        .toArray();
+    } else {
+      storage.sql
+        .exec("INSERT INTO meta(k,v) VALUES (0,?)", JSON.stringify(initial))
+        .toArray();
+    }
     if (
       rows<Row>(
         storage,
@@ -277,6 +350,9 @@ export function importV1(
     )
       throw new Error("Invalid empty V1 primary identifier");
     const state = createReducerState();
+    state.seq = initial.seq;
+    state.cursor = initial.seq;
+    state.epoch = initial.epoch;
     const site = prepared.siteId;
     const assertSite = (row: Row) => {
       if (row.site_id !== site)
@@ -420,7 +496,10 @@ export function importV1(
     state.seq = marker.importedSeq;
     writeCheckpointInTransaction(storage, state);
     storage.sql
-      .exec("INSERT INTO meta(k,v) VALUES (1,?)", JSON.stringify(marker))
+      .exec(
+        "INSERT INTO meta(k,v) VALUES (1,?) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+        JSON.stringify(marker),
+      )
       .toArray();
     return marker;
   });

@@ -12,6 +12,7 @@ import {
   prepareV1Migration,
   readMigrationMarker,
 } from "@/lib/edge/ingest/v2/migrate-v1";
+import { rollbackToV1 } from "@/lib/edge/ingest/v2/rollback-v1";
 import { readWalMeta } from "@/lib/edge/ingest/v2/wal";
 
 import { D1Harness, DurableSqlHarness } from "./v2-harness";
@@ -281,6 +282,276 @@ describe("LogDO initial V1 migration", () => {
           .prepare("SELECT name FROM sqlite_master WHERE name='meta'")
           .get(),
       ).toBeUndefined();
+    } finally {
+      f.close();
+    }
+  });
+});
+
+describe("LogDO rollback and re-entry", () => {
+  const input = (
+    f: ReturnType<typeof fixture>,
+    engine: LogDoStorageEngine,
+    now = NOW,
+  ) => ({
+    storage: f.storage,
+    engine,
+    db: f.db,
+    siteId: "site",
+    sitePk: 1,
+    now,
+  });
+  it("exports hot and cold pending work, replaces stale V1 rows, then reactivates with monotonic sequence and epoch", async () => {
+    const f = fixture();
+    try {
+      f.seedVisit("cold", 1);
+      f.seedVisit("hot", 1);
+      f.seedEvent("pending", "hot", 1);
+      f.seedEvent("waiting", "absent", 1, "waiting_for_visit");
+      f.storage.db
+        .prepare(
+          "INSERT INTO analytics_sessions VALUES('site','session','visitor',?,?,7,'/entry','/last','hot',?)",
+        )
+        .run(NOW - 6000, NOW - 1000, NOW + 1800000);
+      const first = importV1(f.storage, await f.prepare(), NOW);
+      const engine = new LogDoStorageEngine(f.storage, () => {});
+      const at = NOW + 31 * 60_000;
+      engine.demote(["cold"], at);
+      engine.append({
+        k: "id",
+        t: at,
+        r: {
+          kind: "identify",
+          siteId: "site",
+          visitId: "hot",
+          userId: "new",
+          userName: "",
+          receivedAt: at,
+        },
+      });
+      f.seedVisit("stale", 0);
+      const back = await rollbackToV1(input(f, engine, at));
+      expect(back.phase).toBe("v1");
+      expect(back.exportedSeq).toBeGreaterThan(first.importedSeq);
+      expect(readMigrationMarker(f.storage)).toEqual(back);
+      expect(
+        f.storage.db
+          .prepare(
+            "SELECT visit_id,dirty,user_id FROM buffered_visits ORDER BY visit_id",
+          )
+          .all(),
+      ).toEqual([
+        { visit_id: "cold", dirty: 1, user_id: "uid" },
+        { visit_id: "hot", dirty: 1, user_id: "new" },
+      ]);
+      expect(
+        f.storage.db
+          .prepare(
+            "SELECT event_id,dirty FROM buffered_custom_events ORDER BY event_id",
+          )
+          .all(),
+      ).toEqual([
+        { event_id: "pending", dirty: 1 },
+        { event_id: "waiting", dirty: 1 },
+      ]);
+      expect(
+        f.storage.db.prepare("SELECT page_count FROM analytics_sessions").get(),
+      ).toEqual({ page_count: 7 });
+      expect(await rollbackToV1(input(f, engine, at))).toEqual(back);
+      // V1 continues accepting data after rollback.
+      f.seedVisit("new-v1", 1);
+      const prepared = await prepareV1Migration({
+        db: f.db,
+        siteId: "site",
+        sitePk: 1,
+        now: at + 1,
+        base: back,
+      });
+      expect(
+        f.d1.db.prepare("SELECT epoch,to_seq FROM ingest_streams").get(),
+      ).toEqual({ epoch: back.epoch, to_seq: back.exportedSeq });
+      const second = importV1(f.storage, prepared, at + 1);
+      expect(second.importedSeq).toBeGreaterThan(back.exportedSeq);
+      const recovered = new LogDoStorageEngine(f.storage.restart(), () => {});
+      expect(recovered.state.cursor).toBe(back.exportedSeq);
+      expect(recovered.state.epoch).toBe(back.epoch);
+      expect(recovered.state.visits.size).toBe(3);
+      await new D1FlushCoordinator().flush({
+        db: f.db,
+        storage: f.storage,
+        engine: recovered,
+        sitePk: 1,
+        now: () => at + 1,
+      });
+      expect(recovered.state.epoch).toBeGreaterThan(back.epoch);
+      expect(
+        f.d1.db.prepare("SELECT visit_id FROM visits ORDER BY visit_id").all(),
+      ).toEqual([
+        { visit_id: "cold" },
+        { visit_id: "hot" },
+        { visit_id: "new-v1" },
+      ]);
+      expect(
+        f.d1.db.prepare("SELECT event_id FROM custom_events").all(),
+      ).toEqual([{ event_id: "pending" }]);
+      expect(recovered.state.dependencies.size).toBe(1);
+    } finally {
+      f.close();
+    }
+  });
+
+  it("reconciles a committed D1 batch when its local acknowledgement was lost", async () => {
+    const f = fixture();
+    try {
+      f.seedVisit("visit", 1);
+      f.seedEvent("event", "visit", 1);
+      importV1(f.storage, await f.prepare(), NOW);
+      const engine = new LogDoStorageEngine(f.storage, () => {});
+      // Epoch is appended immediately before the first batch; fail only ack.
+      f.storage.db.exec(
+        "CREATE TRIGGER fail_ack BEFORE UPDATE ON meta WHEN json_extract(new.v,'$.seq') = 5 BEGIN SELECT RAISE(ABORT,'ack failure'); END",
+      );
+      await expect(
+        new D1FlushCoordinator().flush({
+          db: f.db,
+          storage: f.storage,
+          engine,
+          sitePk: 1,
+          now: () => NOW,
+        }),
+      ).rejects.toThrow("ack failure");
+      f.storage.db.exec("DROP TRIGGER fail_ack");
+      expect(
+        f.d1.db.prepare("SELECT event_id FROM custom_events").all(),
+      ).toEqual([{ event_id: "event" }]);
+      const recovered = new LogDoStorageEngine(f.storage.restart(), () => {});
+      const back = await rollbackToV1(input(f, recovered, NOW + 1));
+      expect(back.cursor).toBe(4);
+      expect(
+        f.storage.db.prepare("SELECT dirty FROM buffered_visits").get(),
+      ).toEqual({ dirty: 0 });
+      expect(
+        f.storage.db.prepare("SELECT dirty FROM buffered_custom_events").get(),
+      ).toEqual({ dirty: 0 });
+    } finally {
+      f.close();
+    }
+  });
+
+  it("keeps V2 authoritative on export failure, rejects unresolved patches, and retries a lost re-entry receipt", async () => {
+    const f = fixture();
+    try {
+      f.seedVisit("visit", 1);
+      importV1(f.storage, await f.prepare(), NOW);
+      let engine = new LogDoStorageEngine(f.storage, () => {});
+      const original = f.storage.sql.exec;
+      const sql = vi.spyOn(f.storage.sql, "exec");
+      sql.mockImplementation((query, ...args) => {
+        if (query.includes("UPDATE meta SET v = ? WHERE k = 1"))
+          throw new Error("export marker fault");
+        return original(query, ...args);
+      });
+      await expect(rollbackToV1(input(f, engine))).rejects.toThrow(
+        "export marker fault",
+      );
+      sql.mockRestore();
+      expect(readMigrationMarker(f.storage)?.phase).toBe("v2");
+      expect(
+        f.storage.db.prepare("SELECT visit_id FROM buffered_visits").all(),
+      ).toEqual([{ visit_id: "visit" }]);
+      engine = new LogDoStorageEngine(f.storage.restart(), () => {});
+      const back = await rollbackToV1(input(f, engine, NOW + 1));
+      f.d1.loseResponseAfterCommit = true;
+      await expect(
+        prepareV1Migration({
+          db: f.db,
+          siteId: "site",
+          sitePk: 1,
+          now: NOW + 2,
+          base: back,
+        }),
+      ).rejects.toThrow("lost D1 response");
+      expect(readMigrationMarker(f.storage)).toEqual(back);
+      const prepared = await prepareV1Migration({
+        db: f.db,
+        siteId: "site",
+        sitePk: 1,
+        now: NOW + 2,
+        base: back,
+      });
+      importV1(f.storage, prepared, NOW + 2);
+      engine = new LogDoStorageEngine(f.storage, () => {});
+      engine.append({
+        k: "id",
+        t: NOW + 3,
+        r: {
+          kind: "identify",
+          siteId: "site",
+          visitId: "absent",
+          userId: "x",
+          userName: "",
+          receivedAt: NOW + 3,
+        },
+      });
+      await expect(rollbackToV1(input(f, engine, NOW + 3))).rejects.toThrow(
+        "unresolved patches",
+      );
+      expect(readMigrationMarker(f.storage)?.phase).toBe("v2");
+    } finally {
+      f.close();
+    }
+  });
+});
+
+describe("LogDO rollback dependency reconciliation", () => {
+  it("recognizes an already persisted dependency event and defers rollback during D1 outage", async () => {
+    const f = fixture();
+    try {
+      f.seedD1("parent");
+      f.seedEvent("waiting", "parent", 1, "waiting_for_visit");
+      importV1(f.storage, await f.prepare(), NOW);
+      const engine = new LogDoStorageEngine(f.storage, () => {});
+      // Simulate a committed dependency whose local outcome did not survive.
+      f.d1.db.exec(
+        "INSERT INTO custom_event_names(id,site_id,site_pk,name,last_seen_at) VALUES(1,'site',1,'click',123)",
+      );
+      f.d1.db
+        .prepare(
+          `INSERT INTO custom_events(event_id,site_id,site_pk,visit_id,event_name_id,occurred_at,received_at,node_count,value_count)
+        VALUES('waiting','site',1,'parent',1,?,?,0,0)`,
+        )
+        .run(NOW - 900, NOW - 800);
+      const args = {
+        storage: f.storage,
+        engine,
+        db: f.db,
+        siteId: "site",
+        sitePk: 1,
+        now: NOW,
+      };
+      const failing = {
+        ...f.db,
+        all: async () => {
+          throw new Error("D1 unavailable");
+        },
+      } as typeof f.db;
+      await expect(rollbackToV1({ ...args, db: failing })).rejects.toThrow(
+        "D1 unavailable",
+      );
+      expect(readMigrationMarker(f.storage)?.phase).toBe("v2");
+      expect(
+        f.storage.db.prepare("SELECT dirty FROM buffered_custom_events").get(),
+      ).toEqual({ dirty: 1 });
+      const recovered = new LogDoStorageEngine(f.storage.restart(), () => {});
+      await rollbackToV1({ ...args, engine: recovered });
+      expect(
+        f.storage.db
+          .prepare("SELECT dirty,last_flush_error FROM buffered_custom_events")
+          .get(),
+      ).toEqual({ dirty: 0, last_flush_error: null });
+      expect(
+        f.d1.db.prepare("SELECT last_seen_at FROM custom_event_names").get(),
+      ).toEqual({ last_seen_at: 123 });
     } finally {
       f.close();
     }

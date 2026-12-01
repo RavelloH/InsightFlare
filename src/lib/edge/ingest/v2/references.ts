@@ -31,9 +31,14 @@ export class ReferenceGraph {
     const seqs = new Set<number>(options.realtimeSeqs ?? []);
     for (const cold of state.coldDirectory.values()) {
       seqs.add(cold.pvSeq);
+      // Exact last-update timestamp is needed for lossless V1 export.
+      seqs.add(cold.dseq);
     }
     for (const seq of options.coldVisitPvSeqs ?? []) seqs.add(seq);
-    for (const visit of state.visits.values()) seqs.add(visit.pvSeq);
+    for (const visit of state.visits.values()) {
+      seqs.add(visit.pvSeq);
+      seqs.add(visit.lastSeq);
+    }
     for (const event of state.events.values()) seqs.add(event.seq);
     for (const dependency of state.dependencies.values())
       seqs.add(dependency.seq);
