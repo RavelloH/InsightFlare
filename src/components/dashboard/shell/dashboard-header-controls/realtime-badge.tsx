@@ -28,6 +28,14 @@ import { resolveRealtimeEventKind } from "@/lib/realtime/types";
 import Link from "@/lib/router";
 
 import {
+  type LiveDashboardActions,
+  RealtimeDashboardCard,
+} from "./realtime-dashboard-card";
+import {
+  type LiveDashboardInput,
+  resolveLiveDashboardState,
+} from "./realtime-dashboard-state";
+import {
   RealtimeLiveSessions,
   RealtimeOnlineBreakdown,
   useLiveSessionRows,
@@ -273,14 +281,19 @@ export function resolveHeaderAnalysisMode(
 export function RealtimeStatusPanel({
   siteId,
   messages,
-  mode,
+  dashboard,
+  actions,
   locale,
   realtimeHref,
   onNavigate,
 }: {
   siteId: string | undefined;
   messages: AppMessages;
-  mode: HeaderAnalysisMode;
+  dashboard: Omit<
+    LiveDashboardInput,
+    "connection" | "hasConnected" | "limited"
+  >;
+  actions: LiveDashboardActions;
   locale: Locale;
   realtimeHref?: string;
   onNavigate?: () => void;
@@ -292,25 +305,21 @@ export function RealtimeStatusPanel({
     { enabled: Boolean(siteId), publishIntervalMs: 1000 },
   );
   const labels = messages.realtime;
-  const modeText =
-    mode === "native"
-      ? labels.panelModeNative
-      : mode === "incremental"
-        ? labels.panelModeIncremental
-        : mode === "filtered"
-          ? labels.panelModeFiltered
-          : labels.panelModeSnapshot;
   const ready = state.snapshotReady && state.status === "connected";
   const presenceReady = state.presenceReady && state.status === "connected";
   const sessionsReady = ready && presenceReady;
   const rows = useLiveSessionRows(state.events, sessionsReady);
-  const limitation = state.retentionLimited
-    ? labels.retentionLimited
-    : state.coverageLimited
-      ? labels.snapshotLimited
-      : state.presenceLimited
-        ? labels.presenceUnavailable
-        : null;
+  const dashboardState = resolveLiveDashboardState({
+    ...dashboard,
+    connection: state.status,
+    hasConnected: state.hasConnected,
+    limited:
+      state.retentionLimited || state.coverageLimited || state.presenceLimited,
+  });
+  const lastUpdateAt = useMemo(
+    () => (ready ? (state.events.slice(0, 1)[0]?.eventAt ?? null) : null),
+    [ready, state.events],
+  );
   const siteBase = realtimeHref?.replace(/\/realtime$/, "");
 
   return (
@@ -322,7 +331,7 @@ export function RealtimeStatusPanel({
               <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                 <RealtimeStatusDot
                   status={state.status}
-                  pulse={presenceReady && mode !== "snapshot"}
+                  pulse={presenceReady && dashboardState.status === "live"}
                 />
                 {labels.activeNow}
               </p>
@@ -391,33 +400,15 @@ export function RealtimeStatusPanel({
           </div>
         ) : null}
       </AutoTransition>
-      <div className="mt-auto space-y-3 border-t pt-3">
-        <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
-          <AutoTransition type="fade" duration={0.16} initial={false}>
-            <span key={state.status} className="block shrink-0">
-              {realtimeStatusText(messages, state.status)}
-            </span>
-          </AutoTransition>
-          <AutoTransition type="fade" initial={false}>
-            <span key={mode} className="block text-right">
-              {modeText}
-            </span>
-          </AutoTransition>
-        </div>
-        <AutoResizer duration={0.24}>
-          <AutoTransition type="fade" duration={0.18} initial={false}>
-            {limitation ? (
-              <p
-                key={limitation}
-                className="border border-dashed px-3 py-2 text-xs text-muted-foreground"
-                data-realtime-panel-limitation
-              >
-                {limitation}
-              </p>
-            ) : null}
-          </AutoTransition>
-        </AutoResizer>
-        {realtimeHref && mode !== "native" ? (
+      <div className="mt-auto space-y-3">
+        <RealtimeDashboardCard
+          state={dashboardState}
+          lastUpdateAt={lastUpdateAt}
+          messages={messages}
+          locale={locale}
+          actions={actions}
+        />
+        {realtimeHref && !dashboard.native ? (
           <Button variant="outline" className="w-full" asChild>
             <Link href={realtimeHref} onClick={onNavigate}>
               {labels.panelOpenRealtime}

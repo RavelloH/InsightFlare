@@ -2,6 +2,12 @@ import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { RealtimeDashboardCard } from "@/components/dashboard/shell/dashboard-header-controls/realtime-dashboard-card";
+import {
+  type LiveDashboardInput,
+  resolveLiveDashboardState,
+  resolveSiteSection,
+} from "@/components/dashboard/shell/dashboard-header-controls/realtime-dashboard-state";
 import {
   RealtimeLiveSessions,
   RealtimeOnlineBreakdown,
@@ -292,5 +298,182 @@ describe("live session panel views", () => {
     expect(
       container.querySelectorAll("[data-realtime-live-session]"),
     ).toHaveLength(25);
+  });
+});
+
+describe("live dashboard state", () => {
+  const base: LiveDashboardInput = {
+    native: false,
+    live: false,
+    section: "",
+    filtered: false,
+    comparison: false,
+    preset: "today",
+    connection: "connected",
+    hasConnected: true,
+    limited: false,
+  };
+
+  it("resolves site sections below the site base", () => {
+    expect(resolveSiteSection("/en/app/t/s", "/en/app/t/s")).toBe("");
+    expect(resolveSiteSection("/en/app/t/s/", "/en/app/t/s")).toBe("");
+    expect(resolveSiteSection("/en/app/t/s/geo", "/en/app/t/s")).toBe("geo");
+    expect(resolveSiteSection("/en/app/t/s/pages/x", "/en/app/t/s")).toBe(
+      "pages",
+    );
+    expect(resolveSiteSection("/en/app/t/other", "/en/app/t/s")).toBeNull();
+    expect(resolveSiteSection("/en/app/t/s", undefined)).toBeNull();
+  });
+
+  it("reports live reports and the realtime page connection", () => {
+    expect(resolveLiveDashboardState({ ...base, live: true })).toEqual({
+      status: "live",
+    });
+    expect(
+      resolveLiveDashboardState({ ...base, native: true, section: "realtime" }),
+    ).toEqual({ status: "live" });
+    expect(
+      resolveLiveDashboardState({
+        ...base,
+        native: true,
+        connection: "failed",
+      }),
+    ).toEqual({ status: "pending", reason: "failed" });
+  });
+
+  it("explains the first actionable reason a report is not live", () => {
+    expect(
+      resolveLiveDashboardState({ ...base, section: "pages", filtered: true }),
+    ).toEqual({ status: "off", reason: "unsupported" });
+    expect(
+      resolveLiveDashboardState({ ...base, filtered: true, comparison: true }),
+    ).toEqual({ status: "off", reason: "filtered" });
+    expect(
+      resolveLiveDashboardState({
+        ...base,
+        section: "geo",
+        comparison: true,
+        preset: "yesterday",
+      }),
+    ).toEqual({ status: "off", reason: "comparison" });
+    expect(resolveLiveDashboardState({ ...base, preset: "custom" })).toEqual({
+      status: "off",
+      reason: "range",
+    });
+  });
+
+  it("separates connecting, recovering and limited states", () => {
+    expect(
+      resolveLiveDashboardState({
+        ...base,
+        connection: "connecting",
+        hasConnected: false,
+      }),
+    ).toEqual({ status: "pending", reason: "connecting" });
+    expect(
+      resolveLiveDashboardState({ ...base, connection: "disconnected" }),
+    ).toEqual({ status: "pending", reason: "reconnecting" });
+    expect(resolveLiveDashboardState({ ...base, limited: true })).toEqual({
+      status: "pending",
+      reason: "busy",
+    });
+    expect(resolveLiveDashboardState(base)).toEqual({
+      status: "pending",
+      reason: "connecting",
+    });
+  });
+});
+
+describe("live dashboard card", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  const messages = getMessages("en");
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it("shows a short live message with the last update", async () => {
+    await act(async () =>
+      root.render(
+        <RealtimeDashboardCard
+          state={{ status: "live" }}
+          lastUpdateAt={Date.now() - 3000}
+          messages={messages}
+          locale="en"
+          actions={{}}
+        />,
+      ),
+    );
+    const text = container.textContent ?? "";
+    expect(text).toContain(messages.realtime.liveStatusLive);
+    expect(text).toContain(messages.realtime.liveMessageLive);
+    expect(text).toContain(messages.realtime.liveLastUpdate);
+    expect(container.querySelector("button")).toBeNull();
+  });
+
+  it("offers the action that turns live updates back on", async () => {
+    const actions = {
+      onClearFilters: vi.fn(),
+      onCloseComparison: vi.fn(),
+      onViewToday: vi.fn(),
+    };
+    const cases = [
+      ["filtered", messages.realtime.liveClearFilters, actions.onClearFilters],
+      [
+        "comparison",
+        messages.realtime.liveCloseComparison,
+        actions.onCloseComparison,
+      ],
+      ["range", messages.realtime.liveViewToday, actions.onViewToday],
+    ] as const;
+    for (const [reason, label, handler] of cases) {
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      await act(async () =>
+        root.render(
+          <RealtimeDashboardCard
+            state={{ status: "off", reason }}
+            lastUpdateAt={null}
+            messages={messages}
+            locale="en"
+            actions={actions}
+          />,
+        ),
+      );
+      expect(container.textContent).toContain(messages.realtime.liveStatusOff);
+      const button = container.querySelector("button");
+      expect(button?.textContent).toBe(label);
+      await act(async () => button?.click());
+      expect(handler).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("explains unsupported pages and pending connections without actions", async () => {
+    await act(async () =>
+      root.render(
+        <RealtimeDashboardCard
+          state={{ status: "pending", reason: "reconnecting" }}
+          lastUpdateAt={null}
+          messages={messages}
+          locale="en"
+          actions={{ onViewToday: vi.fn() }}
+        />,
+      ),
+    );
+    expect(container.textContent).toContain(
+      messages.realtime.liveMessageReconnecting,
+    );
+    expect(container.textContent).toContain(
+      messages.realtime.liveStatusRecovering,
+    );
+    expect(container.querySelector("button")).toBeNull();
   });
 });
