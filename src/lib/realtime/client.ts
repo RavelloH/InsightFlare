@@ -130,6 +130,33 @@ export function subscribeLiveOverview(listener: () => void): () => void {
 export function isLiveOverview(siteId?: string): boolean {
   return Boolean(siteId && liveReports.has(siteId));
 }
+/**
+ * Activity lists (visitors, sessions, events) announce new rows instead of
+ * updating totals. "search" marks a list that would be live but is searching.
+ */
+export type LiveListStatus = "live" | "search";
+const liveLists = new Map<string, Map<object, LiveListStatus>>();
+export function retainLiveList(
+  siteId: string,
+  status: LiveListStatus,
+): () => void {
+  const owner = {};
+  const owners = liveLists.get(siteId) ?? new Map<object, LiveListStatus>();
+  owners.set(owner, status);
+  liveLists.set(siteId, owners);
+  reportListeners.forEach((listener) => listener());
+  return () => {
+    if (!owners.delete(owner)) return;
+    if (!owners.size) liveLists.delete(siteId);
+    reportListeners.forEach((listener) => listener());
+  };
+}
+export function getLiveListStatus(siteId?: string): LiveListStatus | null {
+  const owners = siteId ? liveLists.get(siteId) : undefined;
+  if (!owners) return null;
+  for (const status of owners.values()) if (status === "live") return "live";
+  return "search";
+}
 export function isRealtimeMockEnabled(): boolean {
   return USE_REALTIME_MOCK;
 }

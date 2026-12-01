@@ -76,6 +76,7 @@ import {
 import { FilterActiveCountBadge } from "@/components/dashboard/filters/filter-active-count-badge";
 import { FilterPanel } from "@/components/dashboard/filters/filter-panel";
 import { useDashboardQueryControls } from "@/components/dashboard/shell/dashboard-query-provider";
+import { isLiveListWindow } from "@/components/dashboard/site-pages/common/use-dashboard-query";
 import { useRealtimeChannelSelector } from "@/hooks/use-realtime-channel";
 import {
   replaceUrlWithoutNavigation,
@@ -112,6 +113,7 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import {
+  getLiveListStatus,
   isLiveOverview,
   isRealtimeMockEnabled,
   subscribeLiveOverview,
@@ -404,6 +406,11 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
     () => isLiveOverview(realtimeSiteId),
     () => false,
   );
+  const liveListStatus = useSyncExternalStore(
+    subscribeLiveOverview,
+    () => getLiveListStatus(realtimeSiteId),
+    () => null,
+  );
   const realtimeMode = resolveHeaderAnalysisMode(
     filterDisabled,
     hasActiveFilters,
@@ -646,13 +653,19 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
       ),
     );
   };
+  const realtimeSection = resolveSiteSection(
+    livePathname,
+    realtimeHref?.replace(/\/realtime$/, ""),
+  );
   const realtimeDashboard = {
     native: realtimeMode === "native",
     live: liveOverview,
-    section: resolveSiteSection(
-      livePathname,
-      realtimeHref?.replace(/\/realtime$/, ""),
-    ),
+    list: liveListStatus,
+    // Event records never treat a custom window as live.
+    listWindow:
+      isLiveListWindow(window) &&
+      !(realtimeSection === "events" && window.preset === "custom"),
+    section: realtimeSection,
     filtered: hasActiveFilters,
     comparison: hasActiveComparison,
     preset: window.preset,

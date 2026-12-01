@@ -19,6 +19,7 @@ import {
   isLiveListWindow,
   resolveListRefreshWindow,
   useListActivityRefresh,
+  useLiveListRegistration,
 } from "@/components/dashboard/site-pages/common/use-dashboard-query";
 import { TimeZoneProvider } from "@/components/time-zone-provider";
 import { replaceUrlWithoutNavigation } from "@/lib/dashboard/client/history";
@@ -27,6 +28,7 @@ import {
   type TimeWindow,
 } from "@/lib/dashboard/query-state";
 import { filterScopePreferenceFromDocument } from "@/lib/filter-contract";
+import { getLiveListStatus, type LiveListStatus } from "@/lib/realtime/client";
 function Probe() {
   const { filters, scopePreference } = useDashboardQuery();
   return createElement(
@@ -512,6 +514,43 @@ describe("DashboardQueryProvider", () => {
   });
 });
 
+describe("live list registration", () => {
+  it("registers only eligible lists and cleans up on status, site and mount changes", async () => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    function Probe({
+      siteId,
+      status,
+    }: {
+      siteId: string;
+      status: LiveListStatus | null;
+    }) {
+      useLiveListRegistration(siteId, status);
+      return null;
+    }
+    const render = (siteId: string, status: LiveListStatus | null) =>
+      act(async () => root.render(<Probe siteId={siteId} status={status} />));
+    try {
+      await render("", "live");
+      expect(getLiveListStatus("")).toBeNull();
+      await render("registration-a", null);
+      expect(getLiveListStatus("registration-a")).toBeNull();
+      await render("registration-a", "live");
+      expect(getLiveListStatus("registration-a")).toBe("live");
+      await render("registration-a", "search");
+      expect(getLiveListStatus("registration-a")).toBe("search");
+      await render("registration-b", "live");
+      expect(getLiveListStatus("registration-a")).toBeNull();
+      expect(getLiveListStatus("registration-b")).toBe("live");
+      await render("registration-b", null);
+      expect(getLiveListStatus("registration-b")).toBeNull();
+      await render("registration-b", "live");
+    } finally {
+      await act(async () => root.unmount());
+    }
+    expect(getLiveListStatus("registration-b")).toBeNull();
+  });
+});
 describe("live list refresh", () => {
   const now = Date.UTC(2026, 10, 27, 12, 0, 0);
   const base = resolveTimeWindow("30d", now - 120_000, { timeZone: "UTC" });

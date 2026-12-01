@@ -54,6 +54,7 @@ import {
   isLiveListWindow,
   useDashboardQuery,
   useListActivityRefresh,
+  useLiveListRegistration,
 } from "@/components/dashboard/site-pages/common/use-dashboard-query";
 import { SessionDetailClientPage } from "@/components/dashboard/site-pages/sessions/session-detail-client-page";
 import { VisitorDetailClientPage } from "@/components/dashboard/site-pages/visitors/visitor-detail-client-page";
@@ -941,6 +942,10 @@ export function VisitorsClientPage({
     !query.trim() &&
     !debouncedQuery &&
     isLiveListWindow(timeWindow);
+  useLiveListRegistration(
+    siteId,
+    activityEnabled ? "live" : query.trim() || debouncedQuery ? "search" : null,
+  );
   const activity = useRealtimeListActivity(
     siteId,
     "visitor",

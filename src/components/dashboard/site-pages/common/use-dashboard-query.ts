@@ -9,6 +9,7 @@ import {
   resolveTimeWindow,
   type TimeWindow,
 } from "@/lib/dashboard/query-state";
+import { type LiveListStatus, retainLiveList } from "@/lib/realtime/client";
 
 export {
   useDashboardQuery,
@@ -20,6 +21,17 @@ export function isLiveListWindow(window: TimeWindow, now = Date.now()) {
     window.preset !== "yesterday" &&
     (window.preset !== "custom" || (window.from <= now && window.to > now))
   );
+}
+
+/** Tell the header's live dashboard what this activity list is doing. */
+export function useLiveListRegistration(
+  siteId: string,
+  status: LiveListStatus | null,
+) {
+  useEffect(() => {
+    if (!siteId || !status) return;
+    return retainLiveList(siteId, status);
+  }, [siteId, status]);
 }
 
 export function resolveListRefreshWindow(

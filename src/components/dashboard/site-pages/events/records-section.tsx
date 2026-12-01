@@ -50,6 +50,7 @@ import { ListActivityNotice } from "@/components/dashboard/site-pages/common/lis
 import {
   isLiveListWindow,
   useListActivityRefresh,
+  useLiveListRegistration,
 } from "@/components/dashboard/site-pages/common/use-dashboard-query";
 import { EventDetailDrawer } from "@/components/dashboard/site-pages/events/event-detail-drawer";
 import { useRealtimeListActivity } from "@/hooks/use-realtime-channel";
@@ -849,6 +850,14 @@ export const EventRecordsSection = memo(function EventRecordsSection({
     !debouncedQuery &&
     timeWindow.preset !== "custom" &&
     isLiveListWindow(timeWindow);
+  useLiveListRegistration(
+    siteId,
+    activityEnabled
+      ? "live"
+      : eventName?.trim() || query.trim() || debouncedQuery
+        ? "search"
+        : null,
+  );
   const activity = useRealtimeListActivity(
     siteId,
     "event",
