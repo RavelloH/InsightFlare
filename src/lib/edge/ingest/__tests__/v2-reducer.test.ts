@@ -788,3 +788,41 @@ describe("LogDO memory indexes", () => {
     ).toBe("hidden_pending");
   });
 });
+
+describe("LogDO index generation retention", () => {
+  it("releases obsolete index keys without validating stale heap entries when an ID is reused", () => {
+    const state = createReducerState();
+    const indexes = new MemoryIndexes(state);
+    indexes.apply(pvLine(1, pageview("reused")));
+    state.visits.delete("reused");
+    state.sessions.delete("session-1");
+    indexes.syncVisit("reused");
+    indexes.syncSession("session-1");
+    indexes.removeDetachedCandidate("reused");
+    expect(indexes.diagnostics()).toMatchObject({
+      visitVersions: 0,
+      sessionVersions: 0,
+      detachedVersions: 0,
+      visitorGroups: 0,
+    });
+    indexes.apply(
+      pvLine(
+        2,
+        pageview("reused", { startedAt: T + 1000, receivedAt: T + 1000 }),
+      ),
+    );
+    expect(indexes.dueSessions(T + 30 * 60_000, 10)).toEqual([]);
+    expect(indexes.dueVisits(T + VISIT_TIMEOUT_MS, 10)).toEqual([]);
+    expect(indexes.dueSessions(T + 1000 + 30 * 60_000, 10)).toEqual([
+      "session-1",
+    ]);
+    expect(indexes.dueVisits(T + 1000 + VISIT_TIMEOUT_MS, 10)).toEqual([
+      "reused",
+    ]);
+    expect(indexes.diagnostics()).toMatchObject({
+      visitVersions: 1,
+      sessionVersions: 1,
+      detachedVersions: 0,
+    });
+  });
+});

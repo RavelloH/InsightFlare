@@ -217,7 +217,31 @@ export class LogDoEngine {
         new Response(record ? "ok" : `ignored:${result.reason || "unknown"}`, {
           status: 202,
         });
-      if (!input) return { completion: Promise.resolve(response()) };
+      if (!input) {
+        // The normalization callback may have found an already buffered
+        // waiting event while the original request is confirming storage.
+        // Do not acknowledge it before the durable boundary.
+        if (waiting)
+          currentInvocationLogger()?.increment("logdoDuplicateSkips");
+        return {
+          completion: waiting
+            ? this.reconcile().then(response)
+            : Promise.resolve(response()),
+        };
+      }
+      // These two duplicate classes have no business/state/effect changes.
+      // Check before cold promotion or index mutation. Preserve the V1
+      // response contract, including the waiting-event response, and
+      // confirm any original in-flight append before acknowledging.
+      if (
+        (input.k === "pv" &&
+          (engine.state.visits.has(input.r.visitId) ||
+            engine.state.coldDirectory.has(input.r.visitId))) ||
+        (input.k === "ev" && engine.state.events.has(input.r.eventId))
+      ) {
+        currentInvocationLogger()?.increment("logdoDuplicateSkips");
+        return { completion: this.reconcile().then(response) };
+      }
       // The synchronous prefix of maintenance.ingest appends before yielding.
       const completion = this.maintenance
         .ingest(input)

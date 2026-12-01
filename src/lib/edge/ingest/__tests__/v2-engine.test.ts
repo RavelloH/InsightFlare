@@ -721,8 +721,6 @@ describe("LogDO production collection", () => {
       expect(f.d1.db.prepare("SELECT visit_id FROM visits").all()).toEqual([
         { visit_id: "live" },
       ]);
-      f.setTime(now + 30 * 60_000);
-      await f.engine.alarm();
       expect(count()).toBeLessThan(initial);
       const progress = JSON.parse(
         (
@@ -733,6 +731,7 @@ describe("LogDO production collection", () => {
       );
       expect(progress.walDone).toBe(false);
       expect(progress.walAfter).toBeGreaterThan(0);
+      f.setTime(now + 30 * 60_000);
       const recovered = new LogDoEngine({
         ...f.host,
         storage: f.storage.restart(),
@@ -878,6 +877,84 @@ describe("LogDO bounded traffic cost regression", () => {
       // index traversal. These bounds guard regressions, not quota claims.
       expect(metrics.writesPerPV).toBeLessThanOrEqual(5);
       expect(metrics.readsPerPV).toBeLessThan(8);
+    } finally {
+      f.close();
+    }
+  });
+});
+
+describe("LogDO development closeout", () => {
+  it("skips duplicate pageviews and events without promoting cold state or appending WAL", async () => {
+    const f = fixture();
+    try {
+      await f.engine.ingest(request(pv("one")));
+      await f.engine.ingest(request(ev("one", "event")));
+      const core = f.engine.storageEngine;
+      core.demote(["one"], now + 31 * 60_000);
+      const seq = core.state.seq;
+      const writes = f.storage.counters.rowsWritten;
+      const effects = f.writeDataPoint.mock.calls.length;
+      const logger = createInvocationLogger({
+        source: "do",
+        trigger: "request",
+      });
+      await runWithInvocationLogger(logger, async () => {
+        expect(await (await f.engine.ingest(request(pv("one")))).text()).toBe(
+          "ok",
+        );
+        expect(
+          await (await f.engine.ingest(request(ev("one", "event")))).text(),
+        ).toBe("ok");
+      });
+      expect(core.state.seq).toBe(seq);
+      expect(core.state.coldDirectory.has("one")).toBe(true);
+      expect(f.storage.counters.rowsWritten).toBe(writes);
+      expect(f.writeDataPoint).toHaveBeenCalledTimes(effects);
+      expect(logger.build().performance).toMatchObject({
+        logdoDuplicateSkips: 2,
+      });
+      const recovered = new LogDoEngine({
+        ...f.host,
+        storage: f.storage.restart(),
+      });
+      expect(recovered.storageEngine.state.coldDirectory.has("one")).toBe(true);
+      expect(recovered.storageEngine.state.seq).toBe(seq);
+    } finally {
+      f.close();
+    }
+  });
+
+  it("emits LogDO invocation metrics without adding storage reads", async () => {
+    const f = fixture();
+    try {
+      const logger = createInvocationLogger({
+        source: "do",
+        trigger: "request",
+      });
+      await runWithInvocationLogger(logger, () =>
+        f.engine.ingest(request(pv("one"))),
+      );
+      expect(logger.build().performance).toMatchObject({
+        logdoAppends: 1,
+        logdoCursorLag: 1,
+        logdoHotVisits: 1,
+        logdoColdVisits: 0,
+        logdoDependencies: 0,
+        logdoHotOverflow: false,
+        logdoTailBytes: expect.any(Number),
+      });
+      const recoveryLogger = createInvocationLogger({
+        source: "do",
+        trigger: "request",
+      });
+      await runWithInvocationLogger(recoveryLogger, async () => {
+        new LogDoEngine({ ...f.host, storage: f.storage.restart() });
+      });
+      expect(recoveryLogger.build().performance).toMatchObject({
+        logdoRecoveryWalLines: 1,
+        logdoRecoveryWalBytes: expect.any(Number),
+        logdoRecoveryColdBytes: 0,
+      });
     } finally {
       f.close();
     }

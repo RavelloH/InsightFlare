@@ -1,4 +1,5 @@
 import type { SqlBinding } from "@/lib/edge/ingest/sql";
+import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 
 import type { LegacyEventRecord, LogLine } from "./lines";
 
@@ -204,6 +205,14 @@ export function appendWalLineInTransaction(
   ) {
     throw new Error("LogDO WAL metadata update failed");
   }
+  // Counts successful SQL appends within the current invocation, like
+  // the storage row counters (an enclosing transaction can still fail).
+  const logger = currentInvocationLogger();
+  logger?.increment("logdoAppends");
+  logger?.setPerformance({
+    logdoTailBytes: meta.tailBytes,
+    logdoCheckpointBytes: meta.checkpointBytes,
+  });
   return meta;
 }
 

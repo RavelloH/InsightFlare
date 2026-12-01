@@ -93,6 +93,9 @@ export class MemoryIndexes {
   private readonly idleHeap = new DeadlineHeap();
   private readonly overflowIdleHeap = new DeadlineHeap();
   private readonly detachedHeap = new DeadlineHeap();
+  // Generations are unique even when an expired ID is reused. This lets
+  // us delete version entries instead of retaining every ID forever.
+  private generation = 0;
   private readonly visitVersions = new Map<string, number>();
   private readonly sessionVersions = new Map<string, number>();
   private readonly detachedVersions = new Map<string, number>();
@@ -135,7 +138,7 @@ export class MemoryIndexes {
   private putDetachedCandidate(candidate: VisitorCandidate): void {
     this.state.detachedVisitorCandidates.set(candidate.visitId, candidate);
     this.setCandidate(candidate);
-    const version = (this.detachedVersions.get(candidate.visitId) ?? 0) + 1;
+    const version = ++this.generation;
     this.detachedVersions.set(candidate.visitId, version);
     this.detachedHeap.push({
       at: candidate.lastActivityAt + MAX_SESSION_WINDOW_MS,
@@ -145,12 +148,8 @@ export class MemoryIndexes {
   }
 
   private clearDetachedCandidate(visitId: string): void {
-    if (this.state.detachedVisitorCandidates.delete(visitId)) {
-      this.detachedVersions.set(
-        visitId,
-        (this.detachedVersions.get(visitId) ?? 0) + 1,
-      );
-    }
+    this.state.detachedVisitorCandidates.delete(visitId);
+    this.detachedVersions.delete(visitId);
   }
 
   removeDetachedCandidate(id: string): void {
@@ -191,10 +190,11 @@ export class MemoryIndexes {
       this.activeMinuteByVisit.delete(visitId);
     }
     const visit = this.state.visits.get(visitId);
-    const version = (this.visitVersions.get(visitId) ?? 0) + 1;
-    this.visitVersions.set(visitId, version);
+    const cold = this.state.coldDirectory.get(visitId);
+    const version = ++this.generation;
+    if (visit || cold) this.visitVersions.set(visitId, version);
+    else this.visitVersions.delete(visitId);
     if (!visit) {
-      const cold = this.state.coldDirectory.get(visitId);
       if (cold) {
         this.clearDetachedCandidate(visitId);
         this.setCandidate(cold.candidate);
@@ -260,11 +260,12 @@ export class MemoryIndexes {
   }
 
   syncSession(sessionId: string): void {
-    const version = (this.sessionVersions.get(sessionId) ?? 0) + 1;
-    this.sessionVersions.set(sessionId, version);
     const session = this.state.sessions.get(sessionId);
-    if (session)
+    if (session) {
+      const version = ++this.generation;
+      this.sessionVersions.set(sessionId, version);
       this.sessionHeap.push({ at: session.nextDueAt, id: sessionId, version });
+    } else this.sessionVersions.delete(sessionId);
   }
 
   apply(line: CoreLine): ReducerResult {
@@ -447,6 +448,20 @@ export class MemoryIndexes {
       this.sessionHeap.peek()?.at ?? Infinity,
     );
     return Number.isFinite(next) ? next : null;
+  }
+
+  diagnostics() {
+    return {
+      visitVersions: this.visitVersions.size,
+      sessionVersions: this.sessionVersions.size,
+      detachedVersions: this.detachedVersions.size,
+      visitHeap: this.visitHeap.size,
+      sessionHeap: this.sessionHeap.size,
+      idleHeap: this.idleHeap.size,
+      overflowIdleHeap: this.overflowIdleHeap.size,
+      detachedHeap: this.detachedHeap.size,
+      visitorGroups: this.visitors.size,
+    };
   }
 
   activeNow(now: number): number {

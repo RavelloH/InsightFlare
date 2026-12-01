@@ -224,6 +224,23 @@ export interface InvocationPerformance {
   doAlarmGets?: number;
   doAlarmSets?: number;
   doAlarmDeletes?: number;
+  /** LogDO-specific measurements, present only for V2 operations. */
+  logdoAppends?: number;
+  logdoDuplicateSkips?: number;
+  logdoCursorLag?: number;
+  logdoTailBytes?: number;
+  logdoCheckpointBytes?: number;
+  logdoHotVisits?: number;
+  logdoColdVisits?: number;
+  logdoDependencies?: number;
+  logdoHotOverflow?: boolean;
+  logdoRecoveryWalLines?: number;
+  logdoRecoveryWalBytes?: number;
+  logdoRecoveryColdBytes?: number;
+  logdoReceiptHits?: number;
+  logdoFenced?: number;
+  logdoOrphanDropped?: number;
+  logdoQuarantined?: number;
   kvOperations?: number;
   r2Operations?: number;
   doCalls?: number;
@@ -257,6 +274,11 @@ export type InvocationPerformanceCounter =
   | "doAlarmGets"
   | "doAlarmSets"
   | "doAlarmDeletes"
+  | "logdoAppends"
+  | "logdoDuplicateSkips"
+  | "logdoReceiptHits"
+  | "logdoFenced"
+  | "logdoOrphanDropped"
   | "kvOperations"
   | "r2Operations"
   | "doCalls"

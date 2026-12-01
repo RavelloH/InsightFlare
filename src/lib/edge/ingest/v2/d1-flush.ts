@@ -1,4 +1,5 @@
 import type { DatabaseRuntime } from "@/lib/db";
+import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 
 import { applyAckLine, writeReceiptAck } from "./control";
 import { D1CursorConsumer } from "./d1-consumer";
@@ -68,13 +69,16 @@ export class D1FlushCoordinator {
           !Number.isSafeInteger(receipt.to_seq) ||
           receipt.to_seq < state.cursor ||
           receipt.to_seq > state.seq
-        )
+        ) {
+          currentInvocationLogger()?.increment("logdoFenced");
           throw new Error("LogDO remote receipt is inconsistent or fenced");
+        }
 
         // The previous owner may have committed before its local ack became
         // durable. The D1 stream receipt, not a newly generated plan, proves
         // exactly which contiguous prefix can be acknowledged.
         if (receipt.to_seq > state.cursor) {
+          currentInvocationLogger()?.increment("logdoReceiptHits");
           const ack = writeReceiptAck(
             storage,
             state,
@@ -124,6 +128,12 @@ export class D1FlushCoordinator {
               onEventChange: (id) => engine.indexes.realtime.syncEvent(id),
             })
           : undefined;
+      if (dependencies?.orphaned)
+        currentInvocationLogger()?.increment(
+          "logdoOrphanDropped",
+          dependencies.orphaned,
+        );
+      engine.observeState();
       return {
         batches,
         statements: statements + (dependencies?.statements ?? 0),

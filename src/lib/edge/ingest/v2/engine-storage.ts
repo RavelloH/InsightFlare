@@ -1,3 +1,5 @@
+import { currentInvocationLogger } from "@/lib/edge/observability/logger";
+
 import { shouldCheckpoint, writeCheckpoint } from "./checkpoint";
 import {
   applyDemoteLine,
@@ -40,6 +42,12 @@ export class LogDoStorageEngine {
   ) {
     this.recovered = recoverCoreState(storage);
     this.checkpointSegments = this.recovered.checkpointColdSegmentIds;
+    currentInvocationLogger()?.setPerformance({
+      logdoRecoveryWalLines: this.recovered.walLinesRead,
+      logdoRecoveryWalBytes: this.recovered.walBytesRead,
+      logdoRecoveryColdBytes: this.recovered.coldBytesRead,
+    });
+    this.observeState();
     this.realtime = new LogDoRealtimeView(
       storage,
       this.state,
@@ -72,10 +80,24 @@ export class LogDoStorageEngine {
     return this.recovered.indexes;
   }
 
+  observeState() {
+    const state = this.state;
+    currentInvocationLogger()?.setPerformance({
+      logdoCursorLag: state.seq - state.cursor,
+      logdoHotVisits: state.visits.size,
+      logdoColdVisits: state.coldDirectory.size,
+      logdoDependencies: state.dependencies.size,
+      logdoHotOverflow: state.visits.size > 20_000,
+      logdoQuarantined: state.quarantined.size,
+    });
+  }
+
   private mutate<T>(operation: () => T): T {
     if (this.failed) throw new Error("LogDO storage engine requires recovery");
     try {
-      return operation();
+      const value = operation();
+      this.observeState();
+      return value;
     } catch (cause) {
       this.failed = true;
       this.onFatal(cause);
@@ -172,6 +194,10 @@ export class LogDoStorageEngine {
     const segments = checkpointColdSegmentIds(this.state);
     const result = writeCheckpoint(this.storage, this.state);
     this.checkpointSegments = segments;
+    currentInvocationLogger()?.setPerformance({
+      logdoCheckpointBytes: result.bytes,
+      logdoTailBytes: 0,
+    });
     this.recovered.recoveryTailColdSegmentIds.clear();
     return result;
   }

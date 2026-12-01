@@ -1,7 +1,9 @@
 import type { DatabaseRuntime } from "@/lib/db";
+import { expandCustomEventDataJson } from "@/lib/edge/ingest/custom-event-json";
 import { MAX_CLIENT_EVENT_LAG_MS } from "@/lib/edge/ingest/normalize";
 import type { AnalyticsSessionState } from "@/lib/edge/ingest/session-state";
 import type { SqlBinding } from "@/lib/edge/ingest/sql";
+import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 import type { NormalizedPageview } from "@/lib/edge/types";
 
 import { writeCheckpointInTransaction } from "./checkpoint";
@@ -37,6 +39,7 @@ export interface V2MigrationMarker {
   events: number;
   sessions: number;
   candidates: number;
+  quarantined?: number;
 }
 
 export interface V1RollbackMarker {
@@ -436,6 +439,25 @@ export function importV1(
           r: record,
           ...(!dirty ? { importedClean: true as const } : {}),
         });
+        // The V1 buffer normally contains only normalized JSON. An
+        // explicitly invalid historical payload must not poison every
+        // subsequent valid D1 batch. Retain the complete original row,
+        // pin its WAL line and expose the error; do not quarantine D1 or
+        // platform failures, including legal oversized event batches.
+        const expanded = expandCustomEventDataJson(record.eventDataJson);
+        if (!expanded.ok) {
+          storage.sql
+            .exec(
+              "INSERT INTO quarantine(s,p,err) VALUES(?,?,?)",
+              seq,
+              JSON.stringify(row),
+              expanded.error,
+            )
+            .toArray();
+          state.quarantined.set(seq, expanded.error);
+          after = record.eventId;
+          continue;
+        }
         state.events.set(record.eventId, {
           eventId: record.eventId,
           visitId: record.visitId,
@@ -494,6 +516,9 @@ export function importV1(
       events: state.events.size,
       sessions: state.sessions.size,
       candidates: state.detachedVisitorCandidates.size,
+      ...(state.quarantined.size
+        ? { quarantined: state.quarantined.size }
+        : {}),
     };
     appendWalLineInTransaction(storage, {
       k: "mig",
@@ -509,6 +534,10 @@ export function importV1(
         JSON.stringify(marker),
       )
       .toArray();
+    if (state.quarantined.size)
+      currentInvocationLogger()?.warn("do.logdo.migration_quarantined", {
+        count: state.quarantined.size,
+      });
     return marker;
   });
 }

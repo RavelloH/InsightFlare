@@ -466,6 +466,9 @@ export class LogDoMaintenance {
       this.refreshDependency();
       this.refreshRetention();
       if (engine.checkpointIfDue()) this.requestGC(now());
+      // Forced receipts may release old pins even below the checkpoint
+      // threshold. Use the same coalesced collection path as normal D1.
+      this.requestGC(now());
     } catch (error) {
       this.recordFailure(now());
       if (hasPendingD1Work(engine.state)) this.d1At = now();
@@ -476,6 +479,10 @@ export class LogDoMaintenance {
       this.running = false;
       await this.confirm();
     }
+    // E2E must not report a fully successful flush when a historical
+    // payload remains isolated for manual recovery.
+    if (engine.state.quarantined.size)
+      throw new Error("LogDO force flush contains quarantined records");
   }
 
   /** One bounded maintenance invocation; D1 failures only defer D1 work. */

@@ -98,7 +98,9 @@ function replayLine(
       state.seq = line.s;
       return;
     case "mig":
-      throw new Error("LogDO migration replay is not implemented");
+      // Migration records are atomic with their initial checkpoint and
+      // cannot appear in a valid recovery tail.
+      throw new Error("LogDO migration marker outside its atomic checkpoint");
   }
 }
 

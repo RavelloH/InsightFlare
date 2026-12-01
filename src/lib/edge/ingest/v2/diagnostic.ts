@@ -191,6 +191,7 @@ export async function readLogDoDiagnostic(
       flushAttemptsScope: "stream" as const,
       schedule,
       recovery: engine.recoveryMetrics,
+      indexes: engine.indexes.diagnostics(),
     },
   };
 }

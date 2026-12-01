@@ -629,3 +629,69 @@ describe("LogDO rollback after collection", () => {
     }
   });
 });
+
+describe("LogDO deterministic historical payload isolation", () => {
+  it("preserves invalid V1 event data without blocking valid D1 work or falsely reporting a lossless rollback", async () => {
+    const f = fixture();
+    try {
+      f.seedVisit("parent", 1);
+      f.seedEvent("bad", "parent", 1);
+      f.seedEvent("good", "parent", 1);
+      f.storage.db
+        .prepare(
+          "UPDATE buffered_custom_events SET event_data_json=? WHERE event_id='bad'",
+        )
+        .run("{broken");
+      const marker = importV1(f.storage, await f.prepare(), NOW);
+      expect(marker).toMatchObject({ events: 1, quarantined: 1 });
+      const engine = new LogDoStorageEngine(f.storage.restart(), () => {});
+      const [[seq, error]] = Array.from(engine.state.quarantined.entries());
+      expect(error).toBe("eventData must be valid JSON");
+      expect(engine.state.events.has("bad")).toBe(false);
+      const isolated = f.storage.db
+        .prepare("SELECT p,err FROM quarantine WHERE s=?")
+        .get(seq) as { p: string; err: string };
+      expect(JSON.parse(isolated.p)).toMatchObject({
+        event_id: "bad",
+        event_data_json: "{broken",
+        dirty: 1,
+      });
+      expect(isolated.err).toBe(error);
+      await new D1FlushCoordinator().flush({
+        db: f.db,
+        storage: f.storage,
+        engine,
+        sitePk: 1,
+        now: () => NOW,
+      });
+      expect(
+        f.d1.db.prepare("SELECT event_id FROM custom_events").all(),
+      ).toEqual([{ event_id: "good" }]);
+      expect(engine.state.dirtyWatermark.size).toBe(0);
+      engine.checkpoint();
+      engine.collect({
+        realtimeSeqs: [],
+        inFlightRanges: [],
+        coldSegmentIds: [],
+        walAfter: 0,
+        coldAfter: 0,
+        limit: 32,
+      });
+      const recovered = new LogDoStorageEngine(f.storage.restart(), () => {});
+      expect(recovered.state.quarantined.get(seq)).toBe(error);
+      await expect(
+        rollbackToV1({
+          storage: f.storage,
+          engine: recovered,
+          db: f.db,
+          siteId: "site",
+          sitePk: 1,
+          now: NOW,
+        }),
+      ).rejects.toThrow("quarantine");
+      expect(readMigrationMarker(f.storage)?.phase).toBe("v2");
+    } finally {
+      f.close();
+    }
+  });
+});
