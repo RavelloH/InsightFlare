@@ -1,6 +1,7 @@
 import type { DatabaseStatement } from "@/lib/db";
 import { expandCustomEventDataJson } from "@/lib/edge/ingest/custom-event-json";
 
+import { LegacyDictionaryBatch } from "./writers/dictionary-batch";
 import { LegacyEventWriter } from "./writers/event-writer";
 import { buildV1VisitBindingRow, planV1Visit } from "./writers/visit-writer";
 import { ColdVisitReader } from "./cold-tier";
@@ -126,7 +127,7 @@ export function planD1Flush(input: {
   const emittedVisits = new Set<string>();
   let from = start;
   let to = start - 1;
-  let business: DatabaseStatement[] = [];
+  let business = new LegacyDictionaryBatch();
   let committedCost = 0;
 
   const seal = () => {
@@ -136,12 +137,12 @@ export function planD1Flush(input: {
       epoch: state.epoch,
       from,
       to,
-      business,
+      business: business.statements,
     });
     batches.push(plan);
     committedCost += plan.statements.length;
     from = to + 1;
-    business = [];
+    business = new LegacyDictionaryBatch();
   };
 
   for (const line of window.lines) {
@@ -204,10 +205,17 @@ export function planD1Flush(input: {
     // may exceed the ordinary batch budget; execute it in a dedicated batch.
     if (
       to >= from &&
-      business.length + group.length + RECEIPT_STATEMENTS > batchLimit
+      (group.length + RECEIPT_STATEMENTS > batchLimit ||
+        business.statements.length +
+          business.additionalCost(group) +
+          RECEIPT_STATEMENTS >
+          batchLimit)
     )
       seal();
-    const nextCost = business.length + group.length + RECEIPT_STATEMENTS;
+    const nextCost =
+      business.statements.length +
+      business.additionalCost(group) +
+      RECEIPT_STATEMENTS;
     if (
       committedCost + nextCost > flushLimit &&
       (batches.length > 0 || to >= from)
@@ -215,7 +223,7 @@ export function planD1Flush(input: {
       seal();
       break;
     }
-    business.push(...group);
+    business.append(group);
     for (const id of visitIds) emittedVisits.add(id);
     to = line.s;
     if (nextCost >= batchLimit) seal();

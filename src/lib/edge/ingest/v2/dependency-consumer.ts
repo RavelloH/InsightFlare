@@ -3,6 +3,7 @@ import { ORPHAN_CUSTOM_EVENT_TIMEOUT_MS } from "@/lib/edge/ingest/constants";
 import { expandCustomEventDataJson } from "@/lib/edge/ingest/custom-event-json";
 import { toUnixSeconds } from "@/lib/edge/ingest/time";
 
+import { LegacyDictionaryBatch } from "./writers/dictionary-batch";
 import { LegacyEventWriter } from "./writers/event-writer";
 import {
   type DependencyOutcome,
@@ -240,9 +241,14 @@ export async function consumeDependencies(input: {
           .map((p) => p.visitId),
       ),
     ];
+    // Only merge the still-current revisions after the final ownership
+    // check. Keep the conservative pre-seal budget: stale revisions can
+    // disappear while preparing a batch.
+    const business = new LegacyDictionaryBatch();
+    for (const p of active) business.append(p.business);
     const statements = [
       guard(sitePk, epoch, cursor, present, absent),
-      ...active.flatMap((p) => p.business),
+      ...business.statements,
     ];
     const preparedEvents = active.flatMap((p) => (p.event ? [p.event] : []));
     if (preparedEvents.length) await input.onPreparedEvents?.(preparedEvents);
