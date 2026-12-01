@@ -11,6 +11,8 @@ import {
 
 import { realtimeStatusText } from "@/components/dashboard/realtime/realtime-status-indicator";
 import { useRealtimeChannelSelector } from "@/hooks/use-realtime-channel";
+import { intlLocale } from "@/lib/dashboard/format";
+import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { selectRealtimeCoverage } from "@/lib/realtime/coverage";
 import type {
@@ -21,6 +23,12 @@ import type {
 } from "@/lib/realtime/types";
 import { resolveRealtimeEventKind } from "@/lib/realtime/types";
 import Link from "@/lib/router";
+
+import {
+  RealtimeActivePages,
+  RealtimeLiveSessions,
+  useLiveSessionRows,
+} from "./realtime-live-sessions";
 export const selectRealtimeHeaderState = (state: RealtimeChannelState) => ({
   activeNow: state.activeNow,
   status: state.status,
@@ -158,10 +166,14 @@ export function RealtimePanelTrend({
   events,
   label,
   locale,
+  startLabel,
+  endLabel,
 }: {
   events: RealtimeEventCollection;
   label: string;
   locale: string;
+  startLabel?: string;
+  endLabel?: string;
 }) {
   const [minute, setMinute] = useState(
     () => Math.floor(Date.now() / MINUTE_MS) * MINUTE_MS,
@@ -187,29 +199,38 @@ export function RealtimePanelTrend({
   const max = Math.max(1, ...values);
   const format = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   return (
-    <div className="space-y-2 rounded-none border p-3">
+    <div className="space-y-1.5">
       <p className="text-xs text-muted-foreground">{label}</p>
       <div
         role="img"
         aria-label={
           label + ": " + values.map((value) => format.format(value)).join(", ")
         }
-        className="flex h-12 items-end gap-0.5"
+        className="flex h-8 items-end gap-px"
         data-realtime-panel-trend
       >
         {values.map((value, i) => (
           <div
             key={minute - (TREND_MINUTES - 1 - i) * MINUTE_MS}
-            className="min-w-0 flex-1 rounded-none bg-foreground/60"
+            className="min-w-0 flex-1 rounded-none bg-foreground/50 hover:bg-foreground"
             style={{
               height:
-                value === 0 ? "1px" : Math.max(2, (value / max) * 48) + "px",
+                value === 0 ? "1px" : Math.max(2, (value / max) * 32) + "px",
             }}
             title={format.format(value)}
             aria-hidden="true"
           />
         ))}
       </div>
+      {startLabel && endLabel ? (
+        <div
+          className="flex justify-between text-[10px] text-muted-foreground"
+          aria-hidden="true"
+        >
+          <span>{startLabel}</span>
+          <span>{endLabel}</span>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -256,7 +277,7 @@ export function RealtimeStatusPanel({
   siteId: string | undefined;
   messages: AppMessages;
   mode: HeaderAnalysisMode;
-  locale: string;
+  locale: Locale;
   realtimeHref?: string;
   onNavigate?: () => void;
 }) {
@@ -277,81 +298,106 @@ export function RealtimeStatusPanel({
           : labels.panelModeSnapshot;
   const ready = state.snapshotReady && state.status === "connected";
   const presenceReady = state.presenceReady && state.status === "connected";
+  const sessionsReady = ready && presenceReady;
+  const rows = useLiveSessionRows(state.events, sessionsReady);
+  const limitation = state.retentionLimited
+    ? labels.retentionLimited
+    : state.coverageLimited
+      ? labels.snapshotLimited
+      : state.presenceLimited
+        ? labels.presenceUnavailable
+        : null;
+  const numberFormat = useMemo(
+    () => new Intl.NumberFormat(intlLocale(locale)),
+    [locale],
+  );
+  const siteBase = realtimeHref?.replace(/\/realtime$/, "");
 
   return (
-    <div className="space-y-5">
-      <div className="space-y-1">
-        <p className="text-xs text-muted-foreground">{labels.panelSiteScope}</p>
-        <p className="text-sm text-muted-foreground">{labels.activeNow}</p>
-        <div className="font-mono text-3xl font-semibold tabular-nums">
-          {presenceReady ? (
-            <AnimatedNumber value={state.activeNow} continuous />
-          ) : (
-            "--"
-          )}
-        </div>
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        {(
-          [
-            [labels.panelVisitors30m, state.visitorsLast30m],
-            [labels.panelViews30m, state.viewsLast30m],
-          ] as const
-        ).map(([label, value]) => (
-          <div key={label} className="min-w-0 rounded-none border p-3">
-            <p className="text-xs text-muted-foreground">{label}</p>
-            <div className="mt-1 font-mono text-xl font-medium tabular-nums">
-              {ready ? <AnimatedNumber value={value} continuous /> : "--"}
+    <div className="flex min-h-full flex-col gap-5">
+      <div className="space-y-3">
+        <div className="flex items-end justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-sm text-muted-foreground">{labels.activeNow}</p>
+            <div className="font-mono text-3xl font-semibold tabular-nums">
+              {presenceReady ? (
+                <AnimatedNumber value={state.activeNow} continuous />
+              ) : (
+                "--"
+              )}
             </div>
           </div>
-        ))}
+          <dl className="grid shrink-0 grid-cols-2 gap-x-4 text-right">
+            {(
+              [
+                [labels.panelVisitors30m, state.visitorsLast30m],
+                [labels.panelViews30m, state.viewsLast30m],
+              ] as const
+            ).map(([label, value]) => (
+              <div key={label} className="min-w-0">
+                <dt className="text-[11px] text-muted-foreground">{label}</dt>
+                <dd className="font-mono text-sm font-medium tabular-nums">
+                  {ready ? numberFormat.format(value) : "--"}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+        {ready ? (
+          <RealtimePanelTrend
+            events={state.events}
+            label={labels.panelViewsTrend}
+            locale={intlLocale(locale)}
+            startLabel={labels.panelTrendStart}
+            endLabel={labels.panelTrendEnd}
+          />
+        ) : null}
       </div>
-      {ready ? (
-        <RealtimePanelTrend
-          events={state.events}
-          label={labels.panelViewsTrend}
-          locale={locale}
-        />
+      {sessionsReady ? (
+        <>
+          <RealtimeActivePages
+            rows={rows}
+            messages={messages}
+            locale={locale}
+          />
+          <RealtimeLiveSessions
+            rows={rows}
+            events={state.events}
+            messages={messages}
+            locale={locale}
+            siteBase={siteBase}
+            onNavigate={onNavigate}
+          />
+        </>
       ) : null}
-      <div className="space-y-2 border-t pt-4">
-        <h3 className="text-sm font-medium">{labels.panelAnalysisMode}</h3>
-        <AutoTransition type="fade" initial={false}>
+      <div className="mt-auto space-y-3 border-t pt-3">
+        <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+          <span className="inline-flex shrink-0 items-center gap-1.5">
+            <RealtimeStatusDot status={state.status} pulse={false} />
+            {realtimeStatusText(messages, state.status)}
+          </span>
+          <AutoTransition type="fade" initial={false}>
+            <span key={mode} className="block text-right">
+              {modeText}
+            </span>
+          </AutoTransition>
+        </div>
+        {limitation ? (
           <p
-            key={
-              state.retentionLimited
-                ? "retention-limited"
-                : state.coverageLimited
-                  ? "limited"
-                  : state.presenceLimited
-                    ? "presence-limited"
-                    : mode
-            }
-            className="text-sm text-muted-foreground"
+            className="border px-3 py-2 text-xs text-muted-foreground"
+            data-realtime-panel-limitation
           >
-            {state.retentionLimited
-              ? labels.retentionLimited
-              : state.coverageLimited
-                ? labels.snapshotLimited
-                : state.presenceLimited
-                  ? labels.presenceUnavailable
-                  : modeText}
+            {limitation}
           </p>
-        </AutoTransition>
+        ) : null}
+        {realtimeHref && mode !== "native" ? (
+          <Button variant="outline" className="w-full" asChild>
+            <Link href={realtimeHref} onClick={onNavigate}>
+              {labels.panelOpenRealtime}
+            </Link>
+          </Button>
+        ) : null}
       </div>
-      <div className="flex items-center justify-between gap-3 border-t pt-4 text-sm">
-        <span className="text-muted-foreground">{labels.panelConnection}</span>
-        <span className="inline-flex items-center gap-1">
-          <RealtimeStatusDot status={state.status} pulse={false} />
-          {realtimeStatusText(messages, state.status)}
-        </span>
-      </div>
-      {realtimeHref && mode !== "native" ? (
-        <Button variant="outline" className="w-full" asChild>
-          <Link href={realtimeHref} onClick={onNavigate}>
-            {labels.panelOpenRealtime}
-          </Link>
-        </Button>
-      ) : null}
     </div>
   );
 }

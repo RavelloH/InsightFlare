@@ -951,7 +951,7 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
               />
               <SheetContent
                 side="right"
-                className="flex h-full max-h-screen w-full flex-col data-[side=right]:sm:max-w-md"
+                className="flex h-full max-h-screen w-full flex-col data-[side=right]:sm:max-w-lg"
               >
                 <SheetHeader>
                   <SheetTitle>{messages.realtime.panelTitle}</SheetTitle>
