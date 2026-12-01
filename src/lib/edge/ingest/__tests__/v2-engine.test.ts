@@ -266,6 +266,45 @@ describe("LogDO host engine", () => {
     }
   });
 
+  it("retains D1 retry deadline across reconstruction and clears it after success", async () => {
+    const f = fixture();
+    try {
+      await f.engine.ingest(request(pv("one")));
+      f.resolveDatabase.mockRejectedValueOnce(new Error("offline"));
+      f.setTime(now + 60_000);
+      f.storage.alarmAt = null;
+      await f.engine.alarm();
+      const retry = f.engine.maintenance.diagnostics().retryAt;
+      expect(retry).toBe(now + 90_000);
+      const recovered = new LogDoEngine({
+        ...f.host,
+        storage: f.storage.restart(),
+      });
+      expect(recovered.maintenance.diagnostics()).toMatchObject({
+        failures: 1,
+        retryAt: retry,
+      });
+      f.setTime(now + 61_000);
+      await recovered.alarm();
+      expect(f.resolveDatabase).toHaveBeenCalledTimes(1);
+      f.setTime(retry!);
+      await recovered.alarm();
+      expect(f.resolveDatabase).toHaveBeenCalledTimes(2);
+      expect(recovered.maintenance.diagnostics()).toMatchObject({
+        failures: 0,
+        retryAt: null,
+      });
+      expect(
+        f.storage.db.prepare("SELECT v FROM meta WHERE k=2").get(),
+      ).toBeUndefined();
+      expect(f.d1.db.prepare("SELECT visit_id FROM visits").all()).toEqual([
+        { visit_id: "one" },
+      ]);
+    } finally {
+      f.close();
+    }
+  });
+
   it("uses actual runtime storage sync, abort and alarm plumbing without creating a new namespace", async () => {
     const f = fixture();
     try {
@@ -368,10 +407,13 @@ describe("LogDO formal Durable Object routing", () => {
     } as Env;
     const open = (
       overrides: Partial<Env> = {},
-      name: string | undefined = "site",
+      name: string | null = "site",
     ) => {
       const state = {
-        id: { name },
+        id: {
+          name: name ?? undefined,
+          equals: (other: { name?: string }) => other.name === "site",
+        },
         storage: {
           sql: storage.sql,
           transactionSync: storage.transactionSync.bind(storage),
@@ -387,7 +429,13 @@ describe("LogDO formal Durable Object routing", () => {
           throw new Error(reason);
         },
       } as unknown as DurableObjectState;
-      return new IngestDurableObject(state, { ...base, ...overrides });
+      return new IngestDurableObject(state, {
+        ...base,
+        INGEST_DO: {
+          idFromName: (site: string) => ({ name: site }),
+        } as unknown as DurableObjectNamespace,
+        ...overrides,
+      });
     };
     const get = (object: IngestDurableObject, path: string) =>
       object.fetch(new Request("https://internal" + path));
@@ -442,6 +490,28 @@ describe("LogDO formal Durable Object routing", () => {
       expect(await (await f.get(v1, "/diagnostic")).json()).not.toHaveProperty(
         "logdo",
       );
+    } finally {
+      f.close();
+    }
+  });
+
+  it("activates an unnamed legacy instance from its verified persisted site", async () => {
+    const f = fixture();
+    try {
+      const old = f.open();
+      await old.fetch(request(pv("old")));
+      const upgraded = f.open({ INGEST_ENGINE: "v2" }, null);
+      expect(await (await f.get(upgraded, "/diagnostic")).json()).toMatchObject(
+        { visits: { total: 1, dirty: { total: 1 } }, logdo: { engine: "v2" } },
+      );
+      expect(readMigrationMarker(f.storage)).toMatchObject({
+        phase: "v2",
+        siteId: "site",
+      });
+      await f.post(upgraded, "/flush?force=1");
+      expect(f.d1.db.prepare("SELECT visit_id FROM visits").all()).toEqual([
+        { visit_id: "old" },
+      ]);
     } finally {
       f.close();
     }

@@ -337,6 +337,7 @@ export function importV1(
       initial.nextColdSegmentId = previousMeta!.nextColdSegmentId;
       for (const table of ["wal", "ckpt", "coldv", "quarantine"])
         storage.sql.exec("DELETE FROM " + table).toArray();
+      storage.sql.exec("DELETE FROM meta WHERE k = 2").toArray();
       storage.sql
         .exec("UPDATE meta SET v = ? WHERE k = 0", JSON.stringify(initial))
         .toArray();

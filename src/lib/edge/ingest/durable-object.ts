@@ -118,7 +118,9 @@ import {
 export class IngestDurableObject extends DurableObject {
   private readonly doState: DurableObjectState;
   private readonly doEnv: Env;
-  private readonly schemaReady: Promise<void>;
+  private engineReady: Promise<void> | undefined;
+  private readonly initialMarker: ReturnType<typeof readMigrationMarker>;
+  private engineInitialized = false;
   private readonly sql: IngestSqlAccess;
   private logdo: LogDoEngine | null = null;
   private readonly dictionaryIds = new Map<string, number>();
@@ -144,20 +146,36 @@ export class IngestDurableObject extends DurableObject {
     // application-level heartbeat remains handled while the object hibernates
     // and after the constructor runs again.
     this.configureWebSocketAutoResponse();
-    this.schemaReady = this.doState.blockConcurrencyWhile(async () => {
-      await this.initializeEngine();
-    });
+    // Only synchronous local initialization belongs in the constructor.
+    // Migration may require paginated D1 reads, which must not hold the
+    // platform's 30-second blockConcurrencyWhile gate.
+    this.initialMarker = readMigrationMarker(
+      instrumentLogDoStorage(state.storage),
+    );
+    if (this.initialMarker?.phase !== "v2") this.sql.initializeSchema();
   }
 
-  /** Engine selection is immutable for this instance. Constructor input gate
-   * excludes requests, alarms and hibernated socket refresh during migration. */
+  /** Every data-bearing entry point awaits the same initialization. Unlike
+   * blockConcurrencyWhile, this promise can await network preparation
+   * without resetting the instance on the constructor gate's timeout. */
+  private get schemaReady(): Promise<void> {
+    return (this.engineReady ??= this.initializeEngine().then(() => {
+      this.engineInitialized = true;
+    }));
+  }
+
   private async initializeEngine(): Promise<void> {
     const storage = instrumentLogDoStorage(this.doState.storage);
-    const marker = readMigrationMarker(storage);
+    const marker = this.initialMarker;
     const name = this.doState.id?.name;
     if (name && marker && name !== marker.siteId)
       throw new Error("LogDO namespace site mismatch");
-    const siteId = marker?.siteId ?? name;
+    // Some legacy wakeups have only the opaque object ID. Recover the
+    // authoritative site from existing V1 rows, not a request payload.
+    const siteId =
+      marker?.siteId ??
+      name ??
+      (this.doEnv.INGEST_ENGINE === "v2" ? this.readLegacySiteId() : undefined);
     const desired = !!siteId && wantsLogDo(this.doEnv, siteId);
 
     if (marker?.phase === "v2") {
@@ -204,7 +222,6 @@ export class IngestDurableObject extends DurableObject {
       return;
     }
 
-    this.sql.initializeSchema();
     if (!desired || !siteId) {
       // A crash after committing the V1 marker but before scheduling the
       // exported pending work must not leave that work without an alarm.
@@ -240,6 +257,34 @@ export class IngestDurableObject extends DurableObject {
     await this.doState.storage.sync();
     this.logdo = createLogDoRuntime(this.doState, this.doEnv, siteId);
     await this.logdo.reconcile();
+  }
+
+  private readLegacySiteId(): string | undefined {
+    // Read at most one row per table. The import transaction validates
+    // every row's site ID before it commits.
+    const sites = new Set<string>();
+    for (const table of [
+      "buffered_visits",
+      "buffered_custom_events",
+      "analytics_sessions",
+    ]) {
+      const row = this.sql.sqlOne<{ site_id: string }>(
+        `SELECT site_id FROM ${table} LIMIT 1`,
+      );
+      if (row?.site_id) sites.add(row.site_id);
+    }
+    if (sites.size !== 1) return undefined;
+    const site = [...sites][0]!;
+    const id = this.doState.id;
+    // Verify against the opaque namespace ID where available. A malformed
+    // old namespace stays V1; never import one site's rows into another.
+    if (
+      !id ||
+      typeof id.equals !== "function" ||
+      !id.equals(this.doEnv.INGEST_DO.idFromName(site))
+    )
+      return undefined;
+    return site;
   }
 
   private sqlRun(query: string, ...bindings: SqlBinding[]): number {
@@ -412,6 +457,7 @@ export class IngestDurableObject extends DurableObject {
         // alarm may already have been consumed.  Reconcile the remaining
         // backlog as a bounded, one-shot retry before preserving the original
         // maintenance failure for the platform.
+        if (!this.engineInitialized) throw error;
         await runWithInvocationLogger(logger, () =>
           this.logdo
             ? this.logdo.reconcile()

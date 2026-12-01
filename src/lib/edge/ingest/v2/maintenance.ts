@@ -73,12 +73,58 @@ export class LogDoMaintenance {
 
   constructor(private readonly host: MaintenanceHost) {
     const now = host.now();
+    const persisted = host.storage.sql
+      .exec("SELECT v FROM meta WHERE k = 2")
+      .toArray()[0];
+    if (persisted) {
+      const retry = JSON.parse(String(persisted.v)) as {
+        failures: number;
+        retryAt: number;
+      };
+      if (
+        !Number.isSafeInteger(retry.failures) ||
+        retry.failures < 1 ||
+        !Number.isSafeInteger(retry.retryAt) ||
+        retry.retryAt < 0
+      )
+        throw new Error("Invalid LogDO persisted D1 retry");
+      this.failures = retry.failures;
+      this.retryAt = retry.retryAt;
+    }
     // On recovery we may have missed an earlier flush deadline. Resume
     // immediately rather than delaying confirmed ingress another minute.
     if (hasPendingD1Work(host.engine.state)) this.d1At = now;
     this.refreshRetention();
     this.dependencyAt = nextDependencyAt(host.engine.state);
     this.softAt = host.engine.state.seq > 0 ? now + SOFT_DELAY_MS : null;
+  }
+
+  private recordFailure(now: number) {
+    this.failures++;
+    this.retryAt = d1RetryAt(now, this.failures, this.host.jitterMs());
+    try {
+      this.host.storage.sql
+        .exec(
+          "INSERT INTO meta(k,v) VALUES (2,?) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+          JSON.stringify({ failures: this.failures, retryAt: this.retryAt }),
+        )
+        .toArray();
+    } catch (error) {
+      this.host.report("fatal", error);
+      throw error;
+    }
+  }
+
+  private clearFailure() {
+    if (this.failures === 0 && this.retryAt === null) return;
+    try {
+      this.host.storage.sql.exec("DELETE FROM meta WHERE k = 2").toArray();
+    } catch (error) {
+      this.host.report("fatal", error);
+      throw error;
+    }
+    this.failures = 0;
+    this.retryAt = null;
   }
 
   private refreshRetention() {
@@ -338,14 +384,12 @@ export class LogDoMaintenance {
         }
       }
       this.d1At = null;
-      this.failures = 0;
-      this.retryAt = null;
+      this.clearFailure();
       this.refreshDependency();
       this.refreshRetention();
       if (engine.checkpointIfDue()) this.requestGC(now());
     } catch (error) {
-      this.failures++;
-      this.retryAt = d1RetryAt(now(), this.failures, this.host.jitterMs());
+      this.recordFailure(now());
       if (hasPendingD1Work(engine.state)) this.d1At = now();
       this.refreshDependency();
       this.host.report("d1", error);
@@ -396,14 +440,12 @@ export class LogDoMaintenance {
             main: mainDue,
             dependencies: true,
           });
-          this.failures = 0;
-          this.retryAt = null;
+          this.clearFailure();
           if (mainDue) this.d1At = outcome.pending ? now() + CONTINUE_MS : null;
           delayedEffects = outcome.dependencies?.events ?? [];
           this.requestGC(now());
         } catch (error) {
-          this.failures++;
-          this.retryAt = d1RetryAt(now(), this.failures, this.host.jitterMs());
+          this.recordFailure(now());
           this.host.report("d1", error);
         }
         if (delayedEffects.length) {
