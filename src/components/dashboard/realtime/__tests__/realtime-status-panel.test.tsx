@@ -1,5 +1,7 @@
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
+import { TooltipProvider } from "@insightflare/ui/tooltip";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RealtimeDashboardCard } from "@/components/dashboard/shell/dashboard-header-controls/realtime-dashboard-card";
@@ -226,7 +228,13 @@ describe("live session panel views", () => {
   });
 
   async function render(element: ReactElement) {
-    await act(async () => root.render(element));
+    await act(async () =>
+      root.render(
+        <LayerManagerProvider>
+          <TooltipProvider>{element}</TooltipProvider>
+        </LayerManagerProvider>,
+      ),
+    );
   }
 
   it("renders online visitors with their current page and session counts", async () => {
@@ -254,6 +262,37 @@ describe("live session panel views", () => {
     expect(
       container.querySelector("[data-realtime-online-breakdown]")?.textContent,
     ).toContain("/pricing");
+  });
+
+  it("highlights only visitors that arrive after the list is shown", async () => {
+    const first = collection(sessionB);
+    const props = { messages, locale: "en" as const };
+    await render(
+      <RealtimeLiveSessions
+        rows={buildLiveSessionRows(first, NOW)}
+        events={first}
+        {...props}
+      />,
+    );
+    expect(container.querySelectorAll("[data-live-feed-flash]")).toHaveLength(
+      0,
+    );
+    const next = collection([...sessionA, ...sessionB]);
+    await render(
+      <RealtimeLiveSessions
+        rows={buildLiveSessionRows(next, NOW)}
+        events={next}
+        {...props}
+      />,
+    );
+    const flashes = container.querySelectorAll("[data-live-feed-flash]");
+    expect(flashes).toHaveLength(1);
+    expect(
+      flashes[0]
+        ?.closest("li")
+        ?.querySelector("[data-realtime-live-session]")
+        ?.getAttribute("data-realtime-live-session"),
+    ).toBe("s1");
   });
 
   it("shows an empty state and pages long lists", async () => {

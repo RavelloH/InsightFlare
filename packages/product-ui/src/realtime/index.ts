@@ -1,4 +1,10 @@
 export {
+  LIVE_FEED_SPRING,
+  LiveFeedRow,
+  type LiveFeedRowProps,
+  useLiveFeedArrivals,
+} from "./live-feed";
+export {
   BROWSER_APPLE_ICON_KEYS,
   BROWSER_ICON_DIR,
   BROWSER_MONOCHROME_ICON_KEYS,

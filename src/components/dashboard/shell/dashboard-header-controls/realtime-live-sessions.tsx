@@ -1,6 +1,8 @@
 import { memo, type ReactNode, useMemo, useState } from "react";
 import {
+  LiveFeedRow,
   RealtimeRelativeTime,
+  useLiveFeedArrivals,
   useRealtimeClock,
 } from "@insightflare/product-ui/realtime";
 import { AnimatedNumber } from "@insightflare/ui/animated-number";
@@ -14,8 +16,13 @@ import {
   type TabbedDataTableTab,
   TabbedDataTableView,
 } from "@insightflare/ui/tabbed-table";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@insightflare/ui/tooltip";
 import { RiUserLocationLine } from "@remixicon/react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, useReducedMotion } from "motion/react";
 
 import {
   BrowserMeta,
@@ -51,13 +58,6 @@ import {
 
 const PAGE_SIZE = 20;
 const RECOMPUTE_MS = 5_000;
-const EASE_OUT = [0.22, 1, 0.36, 1] as const;
-// Same motion language as the realtime log stream.
-const ITEM_TRANSITION = {
-  layout: { duration: 0.34, ease: EASE_OUT },
-  opacity: { duration: 0.18, ease: EASE_OUT },
-  y: { duration: 0.34, ease: EASE_OUT },
-} as const;
 
 export function useLiveSessionRows(
   events: RealtimeEventCollection,
@@ -224,6 +224,20 @@ function sameRow(left: LiveSessionRow, right: LiveSessionRow): boolean {
   );
 }
 
+/** Icon only; the tooltip repeats the same meta with its full label. */
+function IconMeta({ children }: { children: ReactNode }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="inline-flex shrink-0 [&>span]:gap-0 [&>span>span:last-child]:sr-only">
+          {children}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="text-xs">{children}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 const LiveSessionCard = memo(
   function LiveSessionCard({
     row,
@@ -242,7 +256,8 @@ const LiveSessionCard = memo(
       : null;
     const source = row.entry ?? page;
     const labels = messages.realtime;
-    // Translated place names can wrap the meta row; animate the height.
+    // Translated place names can change the location width and wrapping;
+    // the card animates its height instead of jumping.
     return (
       <AutoResizer duration={0.24}>
         <Card size="sm" className="w-full gap-0 py-2.5">
@@ -252,8 +267,8 @@ const LiveSessionCard = memo(
                 seed={resolveVisitorAvatarSeed(latest.userId, latest.visitorId)}
                 className="mt-0.5 size-[30px]"
               />
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <div className="flex items-baseline justify-between gap-3">
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex items-center gap-2">
                   <p className="min-w-0 truncate text-sm font-medium text-foreground">
                     {visitorDisplayName(
                       latest.userName,
@@ -261,13 +276,61 @@ const LiveSessionCard = memo(
                       messages.sessions.anonymous,
                     )}
                   </p>
-                  <p className="shrink-0 font-mono text-[11px] text-foreground">
+                  <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+                    <IconMeta>
+                      <BrowserMeta
+                        browser={latest.browser}
+                        version={latest.browserVersion}
+                        unknownLabel={messages.common.unknown}
+                      />
+                    </IconMeta>
+                    <IconMeta>
+                      <OsMeta
+                        os={latest.os ?? ""}
+                        version={latest.osVersion}
+                        unknownLabel={messages.common.unknown}
+                      />
+                    </IconMeta>
+                    <IconMeta>
+                      <DeviceMeta
+                        deviceType={latest.deviceType}
+                        deviceLabels={messages.common.deviceLabels}
+                        unknownLabel={messages.common.unknown}
+                      />
+                    </IconMeta>
+                    <IconMeta>
+                      <ReferrerMeta
+                        referrerHost={source.referrerHost}
+                        referrerUrl={source.referrerUrl}
+                        directLabel={messages.overview.direct}
+                      />
+                    </IconMeta>
+                  </span>
+                  <p className="ml-auto shrink-0 pl-1 font-mono text-[11px] text-foreground">
                     <RealtimeRelativeTime
                       locale={intlLocale(locale)}
                       timestamp={latest.eventAt}
                     />
                   </p>
                 </div>
+                {/* The location owns its line: translated place names change
+                    width, so nothing sits beside it. */}
+                <AutoResizer
+                  animateWidth
+                  animateHeight={false}
+                  duration={0.24}
+                  className="min-w-0 max-w-full text-[11px] text-muted-foreground"
+                >
+                  <CountryRegionMeta
+                    locale={locale}
+                    messages={messages}
+                    country={latest.country}
+                    region={latest.region}
+                    regionCode={latest.regionCode}
+                    city={latest.city}
+                    className="whitespace-nowrap"
+                  />
+                </AutoResizer>
                 <div className="flex items-baseline justify-between gap-3">
                   <p
                     className="min-w-0 truncate font-mono text-xs text-foreground"
@@ -292,46 +355,6 @@ const LiveSessionCard = memo(
                     <span className="font-mono">{entryPath}</span>
                   </p>
                 ) : null}
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-                  <BrowserMeta
-                    browser={latest.browser}
-                    version={latest.browserVersion}
-                    unknownLabel={messages.common.unknown}
-                  />
-                  <OsMeta
-                    os={latest.os ?? ""}
-                    version={latest.osVersion}
-                    unknownLabel={messages.common.unknown}
-                  />
-                  <DeviceMeta
-                    deviceType={latest.deviceType}
-                    deviceLabels={messages.common.deviceLabels}
-                    unknownLabel={messages.common.unknown}
-                  />
-                  <ReferrerMeta
-                    referrerHost={source.referrerHost}
-                    referrerUrl={source.referrerUrl}
-                    directLabel={messages.overview.direct}
-                  />
-                  {/* Last on purpose: translated place names change width, so
-                    nothing sits to its right and the width change animates. */}
-                  <AutoResizer
-                    animateWidth
-                    animateHeight={false}
-                    duration={0.24}
-                    className="min-w-0 max-w-full"
-                  >
-                    <CountryRegionMeta
-                      locale={locale}
-                      messages={messages}
-                      country={latest.country}
-                      region={latest.region}
-                      regionCode={latest.regionCode}
-                      city={latest.city}
-                      className="whitespace-nowrap"
-                    />
-                  </AutoResizer>
-                </div>
               </div>
             </div>
           </CardContent>
@@ -366,6 +389,8 @@ export function RealtimeLiveSessions({
   const [visible, setVisible] = useState(PAGE_SIZE);
   const [selected, setSelected] = useState<RealtimeEvent | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
+  const visibleRows = rows.slice(0, visible);
+  const arrivals = useLiveFeedArrivals(visibleRows.map((row) => row.key));
   const labels = messages.realtime;
   const openDetail = (section: "visitors" | "sessions", id: string) => {
     if (!siteBase || !id) return;
@@ -393,15 +418,11 @@ export function RealtimeLiveSessions({
         ) : (
           <ul key="list" className="m-0 list-none space-y-2 p-0">
             <AnimatePresence initial={false} mode="popLayout">
-              {rows.slice(0, visible).map((row) => (
-                <motion.li
+              {visibleRows.map((row) => (
+                <LiveFeedRow
                   key={row.key}
-                  layout={reduceMotion ? false : "position"}
-                  initial={reduceMotion ? false : { opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -10 }}
-                  transition={ITEM_TRANSITION}
-                  className="list-none"
+                  reduceMotion={reduceMotion}
+                  flash={arrivals.has(row.key)}
                 >
                   <Clickable
                     className="block w-full rounded-none text-left focus-visible:ring-2 focus-visible:ring-ring"
@@ -420,7 +441,7 @@ export function RealtimeLiveSessions({
                       locale={locale}
                     />
                   </Clickable>
-                </motion.li>
+                </LiveFeedRow>
               ))}
             </AnimatePresence>
           </ul>
