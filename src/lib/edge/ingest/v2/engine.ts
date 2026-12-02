@@ -21,6 +21,7 @@ import { handleLogDoDiagnostic } from "./diagnostic";
 import { LogDoEffects } from "./effects";
 import { type CoreInput, LogDoStorageEngine } from "./engine-storage";
 import { LogDoMaintenance } from "./maintenance";
+import { canApplyVisibility } from "./reducer";
 import type { AlarmStorage } from "./scheduler";
 import type { WalStorage } from "./wal";
 
@@ -256,6 +257,23 @@ export class LogDoEngine {
       ) {
         currentInvocationLogger()?.increment("logdoDuplicateSkips");
         return { completion: this.reconcile().then(response) };
+      }
+      // No-op lifecycle reports have neither a durable business change nor
+      // an AE/WS effect. Keep cold active records on the normal path: the
+      // compact directory cannot prove their visibility timestamps.
+      if (input.k === "vis" || (input.k === "leave" && !input.r.performance)) {
+        const visit = engine.state.visits.get(input.r.visitId);
+        const cold = engine.state.coldDirectory.get(input.r.visitId);
+        const coldActive =
+          cold?.candidate.status === "open" ||
+          cold?.candidate.status === "hidden_pending";
+        const hotActive =
+          visit?.status === "open" || visit?.status === "hidden_pending";
+        if (
+          !coldActive &&
+          (input.k === "vis" ? !canApplyVisibility(visit, input.r) : !hotActive)
+        )
+          return { completion: this.reconcile().then(response) };
       }
       // The synchronous prefix of maintenance.ingest appends before yielding.
       const completion = this.maintenance

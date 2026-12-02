@@ -4,7 +4,10 @@ import {
   WS_PRESENCE_LEAVE_EVENT,
 } from "@/lib/edge/ingest/constants";
 import type { AnalyticsSessionState } from "@/lib/edge/ingest/session-state";
-import type { TrackerPerformancePayload } from "@/lib/edge/types";
+import type {
+  NormalizedVisibility,
+  TrackerPerformancePayload,
+} from "@/lib/edge/types";
 
 import { enqueueDependency, wakeVisitDependencies } from "./deps";
 import type { CoreLine, FrozenVisit, LegacyEventRecord } from "./lines";
@@ -97,6 +100,29 @@ function addPerformance(
   }
   if (changed) visit.lastSeq = seq;
   return changed;
+}
+
+/** Shared admission rule for visibility; cold active Visits still require promotion. */
+export function canApplyVisibility(
+  visit: VisitState | undefined,
+  r: NormalizedVisibility,
+): visit is VisitState {
+  if (!visit || (visit.status !== "open" && visit.status !== "hidden_pending"))
+    return false;
+  if (visit.visibilityAt !== null && r.eventAt < visit.visibilityAt)
+    return false;
+  if (r.visibilityState === "hidden")
+    return (
+      visit.status === "open" ||
+      visit.lastActivityAt < r.eventAt ||
+      (visit.hiddenAt === null && visit.lastActivityAt === r.eventAt)
+    );
+  return (
+    visit.status === "hidden_pending" &&
+    (visit.hiddenAt === null ||
+      (r.eventAt >= visit.hiddenAt &&
+        r.eventAt - visit.hiddenAt <= HIDDEN_LEAVE_GRACE_MS))
+  );
 }
 
 function openKey(visit: VisitState): string {
@@ -317,34 +343,16 @@ export function applyCoreLine(
     case "vis": {
       const r = line.r;
       const visit = state.visits.get(r.visitId);
-      if (
-        !visit ||
-        (visit.status !== "open" && visit.status !== "hidden_pending")
-      )
-        break;
-      if (visit.visibilityAt !== null && r.eventAt < visit.visibilityAt) break;
+      if (!canApplyVisibility(visit, r)) break;
       if (r.visibilityState === "hidden") {
         if (visit.status === "open") {
           adjustOpenCount(state, visit, -1);
           visit.status = "hidden_pending";
           visit.hiddenAt = r.eventAt;
-        } else if (
-          visit.lastActivityAt >= r.eventAt &&
-          !(visit.hiddenAt === null && visit.lastActivityAt === r.eventAt)
-        ) {
-          break;
         } else {
           visit.hiddenAt ??= r.eventAt;
         }
       } else {
-        if (
-          visit.status !== "hidden_pending" ||
-          (visit.hiddenAt !== null &&
-            (r.eventAt < visit.hiddenAt ||
-              r.eventAt - visit.hiddenAt > HIDDEN_LEAVE_GRACE_MS))
-        ) {
-          break;
-        }
         visit.status = "open";
         adjustOpenCount(state, visit, 1);
         visit.hiddenAt = null;

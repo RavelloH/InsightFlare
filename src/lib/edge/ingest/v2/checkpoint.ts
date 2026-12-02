@@ -87,17 +87,20 @@ export function writeCheckpointInTransaction(
     };
   }
   const bank: 0 | 1 = meta.bank === 0 ? 1 : 0;
+  // The inactive bank may still contain the previous generation. Replace
+  // retained part keys directly and delete only the obsolete suffix; the
+  // bank switch remains atomic with these writes.
   storage.sql
     .exec(
       "DELETE FROM ckpt WHERE part >= ? AND part < ?",
-      bank * MAX_PARTS,
+      bank * MAX_PARTS + parts.length,
       (bank + 1) * MAX_PARTS,
     )
     .toArray();
   for (let i = 0; i < parts.length; i += 1) {
     storage.sql
       .exec(
-        "INSERT INTO ckpt (part, p) VALUES (?, ?)",
+        "INSERT INTO ckpt (part, p) VALUES (?, ?) ON CONFLICT(part) DO UPDATE SET p = excluded.p",
         bank * MAX_PARTS + i,
         parts[i]!,
       )

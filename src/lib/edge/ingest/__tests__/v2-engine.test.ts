@@ -1790,3 +1790,90 @@ describe("LogDO terminal GC closeout", () => {
     },
   );
 });
+
+describe("LogDO redundant lifecycle admission", () => {
+  it("skips missing, stale and terminal lifecycle reports but retains performance patches and cold active transitions", async () => {
+    const f = fixture();
+    try {
+      const core = f.engine.storageEngine;
+      const visibility = (
+        visitId: string,
+        visibilityState: "hidden" | "visible",
+        at: number,
+      ) =>
+        request(
+          { kind: "visibility", visitId, visibilityState, timestamp: at },
+          at,
+        );
+      const leave = (
+        visitId: string,
+        at: number,
+        performance?: { lcp: number },
+      ) =>
+        request(
+          {
+            kind: "leave",
+            visitId,
+            performanceVisitId: visitId,
+            timestamp: at,
+            performance,
+          },
+          at,
+        );
+      const skip = async (req: Request) => {
+        const seq = core.state.seq,
+          writes = f.storage.counters.rowsWritten,
+          effects = f.writeDataPoint.mock.calls.length;
+        expect(await (await f.engine.ingest(req)).text()).toBe("ok");
+        expect(core.state.seq).toBe(seq);
+        expect(f.storage.counters.rowsWritten).toBe(writes);
+        expect(f.writeDataPoint.mock.calls.length).toBe(effects);
+      };
+      await skip(visibility("missing", "hidden", now));
+      await skip(leave("missing", now));
+      await f.engine.ingest(request(pv("visit")));
+      await skip(visibility("visit", "visible", now));
+      f.setTime(now + 2000);
+      await f.engine.ingest(visibility("visit", "hidden", now + 2000));
+      expect(core.state.visits.get("visit")?.status).toBe("hidden_pending");
+      await skip(visibility("visit", "hidden", now + 2000));
+      await skip(visibility("visit", "visible", now + 1000));
+      f.setTime(now + 3000);
+      await f.engine.ingest(visibility("visit", "visible", now + 3000));
+      expect(core.state.visits.get("visit")?.status).toBe("open");
+      f.setTime(now + 4000);
+      await f.engine.ingest(leave("visit", now + 4000));
+      await skip(leave("visit", now + 4000));
+      await skip(visibility("visit", "hidden", now + 4000));
+      await f.engine.ingest(leave("visit", now + 4000, { lcp: 321 }));
+      expect(core.state.visits.get("visit")?.perfLcpMs).toBe(321);
+      await f.engine.ingest(leave("missing", now + 4000, { lcp: 222 }));
+      expect(core.state.pendingPerformanceByVisit.has("missing")).toBe(true);
+      await f.engine.ingest(request(pv("missing"), now + 4000));
+      expect(core.state.visits.get("missing")?.perfLcpMs).toBe(222);
+      core.demote(["missing"], now + 31 * 60_000 + 4000);
+      expect(core.state.coldDirectory.has("missing")).toBe(true);
+      f.setTime(now + 31 * 60_000 + 4000);
+      await f.engine.ingest(visibility("missing", "hidden", Date.now()));
+      expect(core.state.visits.get("missing")?.status).toBe("hidden_pending");
+      const recovered = new LogDoEngine({
+        ...f.host,
+        storage: f.storage.restart(),
+      });
+      expect(recovered.storageEngine.state.visits.get("missing")?.status).toBe(
+        "hidden_pending",
+      );
+      await recovered.forceFlush();
+      expect(
+        f.d1.db
+          .prepare("SELECT visit_id,perf_lcp_ms FROM visits ORDER BY visit_id")
+          .all(),
+      ).toEqual([
+        { visit_id: "missing", perf_lcp_ms: 222 },
+        { visit_id: "visit", perf_lcp_ms: 321 },
+      ]);
+    } finally {
+      f.close();
+    }
+  });
+});

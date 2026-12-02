@@ -260,3 +260,75 @@ describe("LogDO control tail recovery guards", () => {
     }
   });
 });
+
+describe("LogDO checkpoint bank reuse", () => {
+  it("overwrites existing parts once, deletes only obsolete parts and preserves both banks on failure", () => {
+    const storage = ready();
+    try {
+      const state = createReducerState();
+      const advance = () => {
+        const line = tick(state.seq + 1);
+        applyCoreLine(state, line);
+        appendWalLine(storage, line);
+      };
+      advance();
+      state.quarantined.set(1, "界".repeat(400_000));
+      expect(writeCheckpoint(storage, state)).toMatchObject({
+        bank: 1,
+        parts: 2,
+      });
+      advance();
+      expect(writeCheckpoint(storage, state)).toMatchObject({
+        bank: 0,
+        parts: 2,
+      });
+      advance();
+      state.quarantined.clear();
+      const before = storage.db
+        .prepare("SELECT part,p FROM ckpt ORDER BY part")
+        .all();
+      const meta = readWalMeta(storage);
+      storage.db.exec(
+        "CREATE TRIGGER fail_bank_switch BEFORE UPDATE ON meta WHEN json_extract(new.v,'$.checkpointSeq')=3 BEGIN SELECT RAISE(ABORT,'bank switch fault'); END",
+      );
+      expect(() => writeCheckpoint(storage, state)).toThrow(
+        "bank switch fault",
+      );
+      expect(
+        storage.db.prepare("SELECT part,p FROM ckpt ORDER BY part").all(),
+      ).toEqual(before);
+      expect(readWalMeta(storage)).toEqual(meta);
+      storage.db.exec("DROP TRIGGER fail_bank_switch");
+      const start = storage.counters.rowsWritten;
+      expect(writeCheckpoint(storage, state)).toMatchObject({
+        bank: 1,
+        parts: 1,
+      });
+      expect(storage.counters.rowsWritten - start).toBe(3); // one overwrite, one obsolete part, meta
+      expect(
+        storage.db.prepare("SELECT part FROM ckpt ORDER BY part").all(),
+      ).toEqual([{ part: 0 }, { part: 1 }, { part: 1000 }]);
+      expect(
+        readCheckpoint(storage, readWalMeta(storage)!).quarantined.size,
+      ).toBe(0);
+      advance();
+      expect(writeCheckpoint(storage, state)).toMatchObject({
+        bank: 0,
+        parts: 1,
+      });
+      advance();
+      const sameSize = storage.counters.rowsWritten;
+      expect(writeCheckpoint(storage, state)).toMatchObject({
+        bank: 1,
+        parts: 1,
+      });
+      expect(storage.counters.rowsWritten - sameSize).toBe(2);
+      const recovered = recoverCoreState(storage.restart());
+      expect(recovered.state.seq).toBe(5);
+      expect(recovered.state.quarantined.size).toBe(0);
+      expect(recovered.walLinesRead).toBe(0);
+    } finally {
+      storage.close();
+    }
+  });
+});
