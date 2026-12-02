@@ -1627,7 +1627,7 @@ describe("LogDO full retention-window cost", () => {
         expect(
           (full.rowsWritten + full.alarmWrites) / count,
         ).toBeLessThanOrEqual(
-          count === 1 ? 14 : count === 3 ? 11 : events ? 6 : 5,
+          count === 1 ? 12 : count === 3 ? 10 : events ? 6 : 5,
         );
         const recovered = new LogDoEngine({
           ...f.host,
@@ -1640,6 +1640,150 @@ describe("LogDO full retention-window cost", () => {
         expect(
           f.d1.db.prepare("SELECT count(*) AS n FROM visits").get(),
         ).toEqual({ n: count + 1 });
+      } finally {
+        f.close();
+      }
+    },
+  );
+});
+
+describe("LogDO terminal GC closeout", () => {
+  it("finishes the idle checkpoint and collection in one alarm without a completion marker", async () => {
+    const f = fixture();
+    const { VISITOR_CANDIDATE_RETENTION_MS } =
+      await import("@/lib/edge/ingest/v2/visitor-index");
+    try {
+      await f.engine.ingest(request(pv("visit")));
+      await f.engine.ingest(
+        request(
+          { kind: "leave", visitId: "visit", performanceVisitId: "visit" },
+          now + 100,
+        ),
+      );
+      const advance = async (at: number) => {
+        for (
+          let i = 0;
+          i < 1000 && f.storage.alarmAt !== null && f.storage.alarmAt <= at;
+          i++
+        ) {
+          f.setTime(f.storage.alarmAt);
+          f.storage.alarmAt = null;
+          await f.engine.alarm();
+        }
+        expect(f.storage.alarmAt === null || f.storage.alarmAt > at).toBe(true);
+        f.setTime(at);
+      };
+      await advance(now + 65 * 60_000);
+      const engine = f.engine.storageEngine;
+      expect(engine.state.detachedVisitorCandidates.size).toBe(1);
+      const expiry =
+        engine.state.detachedVisitorCandidates.get("visit")!.lastActivityAt +
+        VISITOR_CANDIDATE_RETENTION_MS +
+        1;
+      const finalAt = f.storage.alarmAt!;
+      expect(finalAt).toBeGreaterThanOrEqual(expiry);
+      const marker = () =>
+        f.storage.db.prepare("SELECT v FROM meta WHERE k=3").get();
+      expect(marker()).toBeUndefined();
+      f.setTime(finalAt);
+      f.storage.alarmAt = null;
+      const writes = f.storage.alarmWrites;
+      await f.engine.alarm();
+      expect(engine.fullyCheckpointedIdle).toBe(true);
+      expect(engine.isIdleCollectionComplete()).toBe(true);
+      expect(marker()).toBeUndefined();
+      expect(f.storage.alarmAt).toBeNull();
+      expect(f.storage.alarmWrites).toBe(writes);
+      // A stale valid marker from a previous sweep is also harmless.
+      f.storage.db.prepare("INSERT INTO meta(k,v) VALUES(3,?)").run(
+        JSON.stringify({
+          targetSeq: 1,
+          walAfter: 0,
+          coldAfter: 0,
+          walDone: false,
+          coldDone: false,
+        }),
+      );
+      const storage = f.storage.restart();
+      const recovered = new LogDoEngine({ ...f.host, storage });
+      await recovered.reconcile();
+      expect(storage.alarmAt).toBeNull();
+      expect(recovered.maintenance.diagnostics().gcAt).toBeNull();
+      await recovered.ingest(request(pv("next"), Date.now()));
+      await recovered.forceFlush();
+      expect(
+        f.d1.db.prepare("SELECT visit_id FROM visits ORDER BY visit_id").all(),
+      ).toEqual([{ visit_id: "next" }, { visit_id: "visit" }]);
+    } finally {
+      f.close();
+    }
+  });
+
+  it.each([false, true])(
+    "restarts a terminal collection after interruption (old completed marker: %s)",
+    async (oldMarker) => {
+      const f = fixture();
+      const { VISITOR_CANDIDATE_RETENTION_MS } =
+        await import("@/lib/edge/ingest/v2/visitor-index");
+      try {
+        await f.engine.ingest(request(pv("visit")));
+        await f.engine.ingest(
+          request(
+            { kind: "leave", visitId: "visit", performanceVisitId: "visit" },
+            now + 100,
+          ),
+        );
+        for (
+          let i = 0;
+          i < 1000 &&
+          f.storage.alarmAt !== null &&
+          f.storage.alarmAt < now + VISITOR_CANDIDATE_RETENTION_MS;
+          i++
+        ) {
+          f.setTime(f.storage.alarmAt);
+          f.storage.alarmAt = null;
+          await f.engine.alarm();
+        }
+        const at = f.storage.alarmAt!;
+        expect(at).toBeGreaterThanOrEqual(now + VISITOR_CANDIDATE_RETENTION_MS);
+        f.setTime(at);
+        f.storage.alarmAt = null;
+        const failure = vi
+          .spyOn(f.engine.storageEngine, "collect")
+          .mockImplementationOnce(() => {
+            throw new Error("interrupted before GC");
+          });
+        await expect(f.engine.alarm()).rejects.toThrow("interrupted before GC");
+        failure.mockRestore();
+        expect(f.engine.storageEngine.fullyCheckpointedIdle).toBe(true);
+        expect(f.engine.storageEngine.isIdleCollectionComplete()).toBe(false);
+        expect(
+          f.storage.db.prepare("SELECT v FROM meta WHERE k=3").get(),
+        ).toBeUndefined();
+        if (oldMarker)
+          f.storage.db.prepare("INSERT INTO meta(k,v) VALUES(3,?)").run(
+            JSON.stringify({
+              targetSeq: f.engine.storageEngine.state.seq,
+              walAfter: 0,
+              coldAfter: 0,
+              walDone: true,
+              coldDone: true,
+            }),
+          );
+        const storage = f.storage.restart();
+        const recovered = new LogDoEngine({ ...f.host, storage });
+        await recovered.reconcile();
+        expect(storage.alarmAt).not.toBeNull();
+        const d1Calls = f.d1.batchCalls;
+        f.setTime(storage.alarmAt!);
+        storage.alarmAt = null;
+        await recovered.alarm();
+        expect(recovered.storageEngine.isIdleCollectionComplete()).toBe(true);
+        expect(storage.alarmAt).toBeNull();
+        expect(f.d1.batchCalls).toBe(d1Calls);
+        expect(f.d1.db.prepare("SELECT visit_id FROM visits").all()).toEqual([
+          { visit_id: "visit" },
+        ]);
       } finally {
         f.close();
       }

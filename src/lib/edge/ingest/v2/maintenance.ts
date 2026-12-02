@@ -132,6 +132,9 @@ export class LogDoMaintenance {
           typeof progress.coldDone !== "boolean"
         )
           throw new Error("Invalid LogDO GC progress");
+        // A terminal one-page sweep may omit its completion marker. Verify
+        // the storage itself before ignoring a stale but valid progress row.
+        if (host.engine.isIdleCollectionComplete()) return;
         if (!progress.walDone || !progress.coldDone) {
           this.gcTargetSeq = progress.targetSeq;
           this.walAfter = progress.walAfter;
@@ -140,9 +143,19 @@ export class LogDoMaintenance {
           this.coldDone = progress.coldDone;
           this.gcInProgress = true;
           this.gcAt = now;
-        } else if (progress.targetSeq < host.engine.state.seq)
+        } else if (
+          progress.targetSeq < host.engine.state.seq ||
+          host.engine.fullyCheckpointedIdle
+        ) {
+          // Older implementations may have marked a sweep complete while
+          // retaining a confirmed prefix in the final mixed WAL block.
           this.requestGC(now);
-      } else if (host.engine.state.seq > 0) this.requestGC(now);
+        }
+      } else if (
+        host.engine.state.seq > 0 &&
+        !host.engine.isIdleCollectionComplete()
+      )
+        this.requestGC(now);
     }
   }
 
@@ -240,7 +253,7 @@ export class LogDoMaintenance {
     );
   }
 
-  private requestGC(now: number, force = false) {
+  private requestGC(now: number, force = false, immediate = false) {
     if (!this.host.gcReferences) return;
     // A prefix must already be checkpointed and confirmed before it can
     // release storage. Sealing short active tails just for a scan adds
@@ -255,8 +268,11 @@ export class LogDoMaintenance {
       this.gcRescan = true;
       return;
     }
-    if (this.gcAt !== null) return;
-    this.gcAt = now + SOFT_DELAY_MS;
+    if (this.gcAt !== null) {
+      if (immediate) this.gcAt = Math.min(this.gcAt, now);
+      return;
+    }
+    this.gcAt = immediate ? now : now + SOFT_DELAY_MS;
     this.walAfter = 0;
     this.coldAfter = 0;
     this.walDone = false;
@@ -600,7 +616,10 @@ export class LogDoMaintenance {
       this.softAt = null;
       this.localResumeAt = localAt + CONTINUE_MS;
       if (effects.length) await this.deliverConfirmed(effects);
-      if (engine.checkpointIfDue()) this.requestGC(localAt);
+      // A checkpoint created in this maintenance invocation can be collected
+      // by the same owner after D1 work, without another wakeup. Keep the
+      // normal soft delay for ingress and force-flush checkpoints.
+      if (engine.checkpointIfDue()) this.requestGC(localAt, false, true);
       // Snapshot deadlines after local work: lifecycle can make new Visits dirty.
       const at = now();
       this.refreshDependency();
@@ -657,7 +676,7 @@ export class LogDoMaintenance {
         (this.retentionAt !== null && this.retentionAt <= maintenanceAt)
       )
         this.pruneAndSchedule(maintenanceAt);
-      if (engine.checkpointIfDue()) this.requestGC(maintenanceAt);
+      if (engine.checkpointIfDue()) this.requestGC(maintenanceAt, false, true);
       this.refreshDependency();
 
       if (
@@ -669,8 +688,19 @@ export class LogDoMaintenance {
           this.gcTargetSeq = engine.state.seq;
           this.gcInProgress = true;
         }
+        const pins = this.host.gcReferences();
+        const realtimeSeqs = [...pins.realtimeSeqs];
+        const inFlightRanges = [...pins.inFlightRanges];
+        const coldSegmentIds = [...pins.coldSegmentIds];
+        const firstPage =
+          this.walAfter === 0 &&
+          this.coldAfter === 0 &&
+          !this.walDone &&
+          !this.coldDone;
         const gc = engine.collect({
-          ...this.host.gcReferences(),
+          realtimeSeqs,
+          inFlightRanges,
+          coldSegmentIds,
           walAfter: this.walAfter,
           coldAfter: this.coldAfter,
           limit: 32,
@@ -682,7 +712,20 @@ export class LogDoMaintenance {
         this.coldDone ||= gc.cold.nextAfterFirst === null;
         this.walAfter = gc.wal.nextAfterFirst ?? this.walAfter;
         this.coldAfter = gc.cold.nextAfterFirst ?? this.coldAfter;
-        this.persistGC();
+        // No persisted page cursor is needed for a terminal single-page
+        // sweep. Recovery proves completion by checking the remaining rows;
+        // if collection was interrupted it simply repeats safely.
+        const terminal =
+          firstPage &&
+          this.walDone &&
+          this.coldDone &&
+          !this.gcRescan &&
+          engine.state.seq === this.gcTargetSeq &&
+          realtimeSeqs.length === 0 &&
+          inFlightRanges.length === 0 &&
+          coldSegmentIds.length === 0 &&
+          engine.fullyCheckpointedIdle;
+        if (!terminal) this.persistGC();
         if (this.walDone && this.coldDone) {
           this.gcAt = null;
           this.gcInProgress = false;

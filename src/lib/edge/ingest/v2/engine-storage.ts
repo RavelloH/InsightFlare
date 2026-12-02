@@ -101,6 +101,41 @@ export class LogDoStorageEngine {
     return readWalMeta(this.storage)!.checkpointSeq;
   }
 
+  /** Narrow proof used only at terminal GC and cold start. */
+  get fullyCheckpointedIdle(): boolean {
+    const state = this.state;
+    return (
+      this.sealedSeq === state.seq &&
+      state.visits.size === 0 &&
+      state.coldDirectory.size === 0 &&
+      state.sessions.size === 0 &&
+      state.events.size === 0 &&
+      state.dependencies.size === 0 &&
+      state.dirtyWatermark.size === 0 &&
+      state.detachedVisitorCandidates.size === 0 &&
+      state.pendingEventsByVisit.size === 0 &&
+      state.pendingIdentitiesByVisit.size === 0 &&
+      state.pendingPerformanceByVisit.size === 0 &&
+      state.quarantined.size === 0 &&
+      state.frozen.size === 0
+    );
+  }
+
+  /** An empty checkpoint is not itself proof that its GC committed. */
+  isIdleCollectionComplete(): boolean {
+    if (!this.fullyCheckpointedIdle) return false;
+    return (
+      this.storage.sql
+        .exec(
+          "SELECT first FROM wal WHERE first <= ? LIMIT 1",
+          this.state.cursor,
+        )
+        .toArray().length === 0 &&
+      this.storage.sql.exec("SELECT segment_id FROM coldv LIMIT 1").toArray()
+        .length === 0
+    );
+  }
+
   get walStorage() {
     return this.storage;
   }
