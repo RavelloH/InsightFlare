@@ -1,6 +1,8 @@
 export interface Env {
   DB: D1Database;
   INGEST_DO: DurableObjectNamespace;
+  INGEST_ENGINE?: "v1" | "v2";
+  INGEST_ENGINE_V2_SITES?: string;
   REQUEST_ANALYTICS?: AnalyticsEngineDataset;
   TRAFFIC_ANALYTICS?: AnalyticsEngineDataset;
   EVENT_ANALYTICS?: AnalyticsEngineDataset;

@@ -649,8 +649,46 @@ export function encodeInitialRealtimeSnapshot(
   return payload;
 }
 
-export async function pushInitialRealtimeSnapshot(
+export interface RealtimeSnapshotSource {
+  events(
+    from: number,
+    to: number,
+    limit?: number,
+    narrow?: boolean,
+  ): Record<string, unknown>[];
+  activeVisits(cutoff: number, limit?: number): Record<string, unknown>[];
+  activeWithCoverage(
+    cutoff: number,
+    pendingBefore: number,
+    limit?: number,
+  ): {
+    visits: Record<string, unknown>[];
+    pendingOlderVisitsComplete: boolean;
+  };
+}
+
+export function pushInitialRealtimeSnapshot(
   context: RealtimeContext,
+  socket: WebSocket,
+  protocol: RealtimeSnapshotProtocol = "legacy",
+): Promise<boolean> {
+  return pushInitialRealtimeSnapshotFromSource(
+    {
+      events: (from, to, limit, narrow) =>
+        readRecentRealtimeEvents(context, from, to, limit, narrow),
+      activeVisits: (cutoff, limit) =>
+        readActiveRealtimeVisits(context, cutoff, limit),
+      activeWithCoverage: (cutoff, before, limit) =>
+        readActiveRealtimeVisitsWithCoverage(context, cutoff, before, limit),
+    },
+    socket,
+    protocol,
+  );
+}
+
+/** Both engines share lease checks, output limits and wire encoders. */
+export async function pushInitialRealtimeSnapshotFromSource(
+  source: RealtimeSnapshotSource,
   socket: WebSocket,
   protocol: RealtimeSnapshotProtocol = "legacy",
 ): Promise<boolean> {
@@ -662,8 +700,7 @@ export async function pushInitialRealtimeSnapshot(
       return false;
     }
     const fromMs = Math.max(0, now - RECENT_EVENT_RETENTION_MS);
-    const events = readRecentRealtimeEvents(
-      context,
+    const events = source.events(
       fromMs,
       now,
       bounded ? WS_SNAPSHOT_EVENT_LIMIT + 1 : undefined,
@@ -671,8 +708,7 @@ export async function pushInitialRealtimeSnapshot(
     );
     const activeVisitSnapshot =
       protocol === COMPACT_SNAPSHOT_PROTOCOL
-        ? readActiveRealtimeVisitsWithCoverage(
-            context,
+        ? source.activeWithCoverage(
             now - ACTIVE_NOW_WINDOW_MS,
             fromMs + REALTIME_BASELINE_SNAPSHOT_OVERLAP_MS,
             WS_SNAPSHOT_VISIT_LIMIT + 1,
@@ -680,8 +716,7 @@ export async function pushInitialRealtimeSnapshot(
         : undefined;
     const visits =
       activeVisitSnapshot?.visits ??
-      readActiveRealtimeVisits(
-        context,
+      source.activeVisits(
         now - ACTIVE_NOW_WINDOW_MS,
         bounded ? WS_SNAPSHOT_VISIT_LIMIT + 1 : undefined,
       );

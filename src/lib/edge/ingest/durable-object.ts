@@ -36,6 +36,15 @@ import {
 } from "@/lib/realtime/snapshot-codec";
 import { REALTIME_REFRESH_SNAPSHOT } from "@/lib/realtime/types";
 
+import type { LogDoEngine } from "./v2/engine";
+import {
+  importV1,
+  prepareV1Migration,
+  readMigrationMarker,
+} from "./v2/migrate-v1";
+import { rollbackToV1 } from "./v2/rollback-v1";
+import { createLogDoRuntime, instrumentLogDoStorage } from "./v2/runtime-host";
+import { wantsLogDo } from "./v2/selection";
 import {
   attachPerformanceToVisit as attachPerformanceToVisitInBufferStore,
   findRecentVisitorSession as findRecentVisitorSessionInBufferStore,
@@ -60,6 +69,7 @@ import {
   flushPendingToD1 as flushPendingToD1InFlushStore,
   flushTimeouts as flushTimeoutsInFlushStore,
 } from "./flush";
+import { resolveSitePk } from "./flush-types";
 import { jsonResponse, type RealtimeSnapshotRecord } from "./normalize";
 import { pageviewTrafficSnapshot } from "./pageview-snapshot";
 import {
@@ -94,6 +104,7 @@ import {
 import { readTrafficVisitSnapshot as readTrafficVisitSnapshotFromDatabase } from "./visit-snapshot-reader";
 import {
   getDurableObjectWebSockets,
+  hasAuthorizedRealtimeViewer,
   isRealtimeUserId,
   REALTIME_LEASE_HEADER,
   REALTIME_LEASE_MAX_MS,
@@ -108,8 +119,13 @@ import {
 export class IngestDurableObject extends DurableObject {
   private readonly doState: DurableObjectState;
   private readonly doEnv: Env;
-  private readonly schemaReady: Promise<void>;
+  private engineReady: Promise<void> | undefined;
+  private engineInitialized = false;
+  private activeEngineCalls = 0;
+  private engineRetryAt: number | null = null;
+  private engineRetryAttempts = 0;
   private readonly sql: IngestSqlAccess;
+  private logdo: LogDoEngine | null = null;
   private readonly dictionaryIds = new Map<string, number>();
   private readonly sitePks = new Map<string, number>();
   private realtimeWidgetCache: {
@@ -133,9 +149,171 @@ export class IngestDurableObject extends DurableObject {
     // application-level heartbeat remains handled while the object hibernates
     // and after the constructor runs again.
     this.configureWebSocketAutoResponse();
-    this.schemaReady = this.doState.blockConcurrencyWhile(async () => {
-      this.sql.initializeSchema();
-    });
+    // Only synchronous local initialization belongs in the constructor.
+    // Migration may require paginated D1 reads, which must not hold the
+    // platform's 30-second blockConcurrencyWhile gate.
+    const marker = readMigrationMarker(instrumentLogDoStorage(state.storage));
+    if (marker?.phase !== "v2") this.sql.initializeSchema();
+  }
+
+  /** Every data-bearing entry point awaits the same initialization. Unlike
+   * blockConcurrencyWhile, this promise can await network preparation
+   * without resetting the instance on the constructor gate's timeout. */
+  private get schemaReady(): Promise<void> {
+    return (this.engineReady ??= this.initializeEngine().then(() => {
+      this.engineInitialized = true;
+    }));
+  }
+
+  /** Existing traffic can retry a deferred transition at an idle boundary. */
+  private enterEngine(): () => void {
+    if (
+      this.activeEngineCalls === 0 &&
+      this.engineRetryAt !== null &&
+      Date.now() >= this.engineRetryAt
+    ) {
+      this.engineRetryAt = null;
+      this.engineInitialized = false;
+      this.engineReady = undefined;
+    }
+    this.activeEngineCalls++;
+    return () => {
+      this.activeEngineCalls--;
+    };
+  }
+
+  private deferEngineTransition() {
+    const delay = Math.min(
+      15 * 60_000,
+      60_000 * 2 ** Math.min(this.engineRetryAttempts++, 4),
+    );
+    this.engineRetryAt = Date.now() + delay;
+  }
+
+  private async initializeEngine(): Promise<void> {
+    const storage = instrumentLogDoStorage(this.doState.storage);
+    const marker = readMigrationMarker(storage);
+    const name = this.doState.id?.name;
+    if (name && marker && name !== marker.siteId)
+      throw new Error("LogDO namespace site mismatch");
+    // Some legacy wakeups have only the opaque object ID. Recover the
+    // authoritative site from existing V1 rows, not a request payload.
+    const siteId =
+      marker?.siteId ??
+      name ??
+      (this.doEnv.INGEST_ENGINE === "v2" ? this.readLegacySiteId() : undefined);
+    const desired = !!siteId && wantsLogDo(this.doEnv, siteId);
+
+    if (marker?.phase === "v2") {
+      this.logdo = createLogDoRuntime(this.doState, this.doEnv, marker.siteId);
+      if (!desired) {
+        try {
+          const db = createDatabaseRuntime(this.doEnv.DB);
+          const sitePk = await resolveSitePk(
+            { env: this.doEnv, sitePks: this.sitePks },
+            marker.siteId,
+          );
+          await rollbackToV1({
+            storage,
+            engine: this.logdo.storageEngine,
+            db,
+            siteId: marker.siteId,
+            sitePk,
+            now: Date.now(),
+            confirmEpoch: () => this.doState.storage.sync(),
+          });
+        } catch (error) {
+          // Rollback may already have fenced the prior coordinator. Restore
+          // a fresh V2 owner only if the authoritative marker still says V2.
+          if (readMigrationMarker(storage)?.phase !== "v2") throw error;
+          console.warn("LogDO rollback deferred", errorLogData(error));
+          this.deferEngineTransition();
+          this.logdo = createLogDoRuntime(
+            this.doState,
+            this.doEnv,
+            marker.siteId,
+          );
+          await this.logdo.reconcile();
+          return;
+        }
+        // Never fall back to V2 after the export transaction committed.
+        await this.doState.storage.sync();
+        this.logdo = null;
+        this.sql.initializeSchema();
+        await this.reconcileAlarm(
+          createInvocationLogger({ source: "do", trigger: "alarm" }),
+          true,
+        );
+        return;
+      }
+      await this.logdo.reconcile();
+      return;
+    }
+
+    if (!desired || !siteId) {
+      // A crash after committing the V1 marker but before scheduling the
+      // exported pending work must not leave that work without an alarm.
+      if (marker?.phase === "v1") {
+        await this.reconcileAlarm(
+          createInvocationLogger({ source: "do", trigger: "alarm" }),
+          true,
+        );
+        await this.doState.storage.sync();
+      }
+      return;
+    }
+    try {
+      const db = createDatabaseRuntime(this.doEnv.DB);
+      const sitePk = await resolveSitePk(
+        { env: this.doEnv, sitePks: this.sitePks },
+        siteId,
+      );
+      const prepared = await prepareV1Migration({
+        db,
+        siteId,
+        sitePk,
+        now: Date.now(),
+        base: marker?.phase === "v1" ? marker : undefined,
+      });
+      importV1(storage, prepared, Date.now());
+    } catch (error) {
+      // A failed preparation/transaction leaves V1 authoritative.
+      if (readMigrationMarker(storage)?.phase === "v2") throw error;
+      console.warn("LogDO activation deferred", errorLogData(error));
+      this.deferEngineTransition();
+      return;
+    }
+    await this.doState.storage.sync();
+    this.logdo = createLogDoRuntime(this.doState, this.doEnv, siteId);
+    await this.logdo.reconcile();
+  }
+
+  private readLegacySiteId(): string | undefined {
+    // Read at most one row per table. The import transaction validates
+    // every row's site ID before it commits.
+    const sites = new Set<string>();
+    for (const table of [
+      "buffered_visits",
+      "buffered_custom_events",
+      "analytics_sessions",
+    ]) {
+      const row = this.sql.sqlOne<{ site_id: string }>(
+        `SELECT site_id FROM ${table} LIMIT 1`,
+      );
+      if (row?.site_id) sites.add(row.site_id);
+    }
+    if (sites.size !== 1) return undefined;
+    const site = [...sites][0]!;
+    const id = this.doState.id;
+    // Verify against the opaque namespace ID where available. A malformed
+    // old namespace stays V1; never import one site's rows into another.
+    if (
+      !id ||
+      typeof id.equals !== "function" ||
+      !id.equals(this.doEnv.INGEST_DO.idFromName(site))
+    )
+      return undefined;
+    return site;
   }
 
   private sqlRun(query: string, ...bindings: SqlBinding[]): number {
@@ -174,6 +352,7 @@ export class IngestDurableObject extends DurableObject {
     logger.setRouteKey(doRoute);
     logger.info("do.request.started");
 
+    const release = this.enterEngine();
     try {
       return await runWithInvocationLogger(logger, async () => {
         await logger.measure("do.schema_ready", () => this.schemaReady);
@@ -198,6 +377,7 @@ export class IngestDurableObject extends DurableObject {
       });
       throw error;
     } finally {
+      release();
       logger.info("do.request.completed");
       logger.emit();
     }
@@ -221,25 +401,34 @@ export class IngestDurableObject extends DurableObject {
     }
 
     if (url.pathname === "/ingest" && request.method === "POST") {
-      return this.handleIngest(request, logger);
+      return this.logdo
+        ? this.logdo.ingest(request)
+        : this.handleIngest(request, logger);
     }
 
     if (url.pathname === "/snapshot" && request.method === "GET") {
-      return this.handleSnapshot(url, logger);
+      return this.logdo
+        ? this.logdo.snapshot(url)
+        : this.handleSnapshot(url, logger);
     }
 
     if (url.pathname === "/active" && request.method === "GET") {
-      return this.handleActive(logger);
+      return this.logdo ? this.logdo.active() : this.handleActive(logger);
     }
     if (url.pathname === "/widget-realtime" && request.method === "GET") {
-      return this.handleWidgetRealtime(logger);
+      return this.logdo
+        ? this.logdo.widget()
+        : this.handleWidgetRealtime(logger);
     }
 
     if (url.pathname === "/diagnostic" && request.method === "GET") {
-      return this.handleDiagnostic(logger);
+      return this.logdo
+        ? this.logdo.diagnostic()
+        : this.handleDiagnostic(logger);
     }
 
     if (url.pathname === "/reconcile" && request.method === "POST") {
+      if (this.logdo) return this.logdo.reconcile();
       logger.info("do.alarm.reconcile_internal_started");
       await this.reconcileAlarm(logger);
       logger.info("do.alarm.reconcile_internal_completed");
@@ -250,6 +439,11 @@ export class IngestDurableObject extends DurableObject {
       const force =
         this.doEnv.INSIGHTFLARE_E2E === "1" &&
         url.searchParams.get("force") === "1";
+      if (this.logdo) {
+        if (force) return this.logdo.forceFlush();
+        await this.logdo.alarm();
+        return jsonResponse({ ok: true });
+      }
       logger.info("do.flush.manual_started");
       await this.runMaintenance(logger, force);
       await this.reconcileAlarm(logger, true);
@@ -272,6 +466,7 @@ export class IngestDurableObject extends DurableObject {
     registerInvocationMetrics(this.doEnv, logger);
     logger.setRouteKey("do.alarm");
     logger.info("do.alarm.started");
+    const release = this.enterEngine();
     try {
       await runWithInvocationLogger(logger, async () => {
         await logger.measure("do.schema_ready", () => this.schemaReady);
@@ -279,6 +474,10 @@ export class IngestDurableObject extends DurableObject {
           retryCount: alarmInfo?.retryCount ?? 0,
           isRetry: Boolean(alarmInfo?.isRetry),
         });
+        if (this.logdo) {
+          await logger.measure("do.maintenance", () => this.logdo!.alarm());
+          return;
+        }
         await logger.measure("do.maintenance", () =>
           this.runMaintenance(logger),
         );
@@ -290,8 +489,11 @@ export class IngestDurableObject extends DurableObject {
         // alarm may already have been consumed.  Reconcile the remaining
         // backlog as a bounded, one-shot retry before preserving the original
         // maintenance failure for the platform.
+        if (!this.engineInitialized) throw error;
         await runWithInvocationLogger(logger, () =>
-          this.reconcileAlarm(logger, true, alarmInfo, true),
+          this.logdo
+            ? this.logdo.reconcile()
+            : this.reconcileAlarm(logger, true, alarmInfo, true),
         );
       } catch (reconcileError) {
         // A storage failure while scheduling recovery must not hide the
@@ -301,6 +503,7 @@ export class IngestDurableObject extends DurableObject {
       logger.error("do.alarm.failed", errorLogData(error));
       throw error;
     } finally {
+      release();
       logger.info("do.alarm.completed");
       logger.emit();
     }
@@ -406,6 +609,12 @@ export class IngestDurableObject extends DurableObject {
     const server = pair[1];
 
     const protocol = resolveSnapshotProtocol(url.searchParams.get("snapshot"));
+    const firstViewer =
+      this.logdo !== null &&
+      !hasAuthorizedRealtimeViewer(
+        getDurableObjectWebSockets(this.doState),
+        now,
+      );
     this.doState.acceptWebSocket(server);
     server.serializeAttachment({
       version: WEBSOCKET_ATTACHMENT_VERSION,
@@ -417,6 +626,9 @@ export class IngestDurableObject extends DurableObject {
         : {}),
     } satisfies WebSocketAttachment);
     rememberWebSocketLease(server, leaseUntilMs);
+    // Schedule durably before returning the upgrade, but do not await D1.
+    // All following connections observe the registered authorized socket.
+    if (firstViewer && this.logdo) await this.logdo.viewerConnected();
     logger.info("do.websocket.connected");
     if (
       await logger.measure("do.websocket.initial_snapshot", () =>
@@ -473,6 +685,7 @@ export class IngestDurableObject extends DurableObject {
     registerInvocationMetrics(this.doEnv, logger);
     logger.setRouteKey("do.websocket.snapshot_refresh");
     let ok = false;
+    const release = this.enterEngine();
     try {
       await runWithInvocationLogger(logger, async () => {
         await this.schemaReady;
@@ -487,6 +700,7 @@ export class IngestDurableObject extends DurableObject {
     } catch (error) {
       logger.error("do.websocket.snapshot_refresh_failed", errorLogData(error));
     } finally {
+      release();
       logger.setRequest({
         route: "/ws",
         method: "WEBSOCKET",
@@ -1356,6 +1570,7 @@ export class IngestDurableObject extends DurableObject {
           UPDATE buffered_visits
           SET status = 'hidden_pending',
               hidden_at = ?,
+              visibility_at = ?,
               last_activity_at = CASE WHEN last_activity_at > ? THEN last_activity_at ELSE ? END,
               dirty = 1,
               buffer_revision = buffer_revision + 1,
@@ -1374,7 +1589,9 @@ export class IngestDurableObject extends DurableObject {
           WHERE site_id = ?
             AND visit_id = ?
             AND status = 'open'
+            AND (visibility_at IS NULL OR visibility_at <= ?)
         `,
+        record.eventAt,
         record.eventAt,
         record.eventAt,
         record.eventAt,
@@ -1386,12 +1603,14 @@ export class IngestDurableObject extends DurableObject {
         updatedAt,
         record.siteId,
         record.visitId,
+        record.eventAt,
       );
       if (rowsWritten === 0) {
         rowsWritten = this.sqlRun(
           `
             UPDATE buffered_visits
             SET hidden_at = COALESCE(hidden_at, ?),
+                visibility_at = ?,
                 last_activity_at = CASE WHEN last_activity_at > ? THEN last_activity_at ELSE ? END,
                 dirty = 1,
                 buffer_revision = buffer_revision + 1,
@@ -1410,11 +1629,13 @@ export class IngestDurableObject extends DurableObject {
             WHERE site_id = ?
               AND visit_id = ?
               AND status = 'hidden_pending'
+              AND (visibility_at IS NULL OR visibility_at <= ?)
               AND (
                 last_activity_at < ?
                 OR (hidden_at IS NULL AND last_activity_at = ?)
               )
           `,
+          record.eventAt,
           record.eventAt,
           record.eventAt,
           record.eventAt,
@@ -1427,6 +1648,7 @@ export class IngestDurableObject extends DurableObject {
           updatedAt,
           record.siteId,
           record.visitId,
+          record.eventAt,
           record.eventAt,
           record.eventAt,
         );
@@ -1447,6 +1669,7 @@ export class IngestDurableObject extends DurableObject {
         UPDATE buffered_visits
         SET status = 'open',
             hidden_at = NULL,
+            visibility_at = ?,
             last_activity_at = CASE WHEN last_activity_at > ? THEN last_activity_at ELSE ? END,
             dirty = 1,
             buffer_revision = buffer_revision + 1,
@@ -1465,8 +1688,10 @@ export class IngestDurableObject extends DurableObject {
         WHERE site_id = ?
           AND visit_id = ?
           AND status = 'hidden_pending'
-          AND (hidden_at IS NULL OR ? - hidden_at <= ?)
+          AND (visibility_at IS NULL OR visibility_at <= ?)
+          AND (hidden_at IS NULL OR (? >= hidden_at AND ? - hidden_at <= ?))
       `,
+      record.eventAt,
       record.eventAt,
       record.eventAt,
       flushDueAt,
@@ -1477,6 +1702,8 @@ export class IngestDurableObject extends DurableObject {
       updatedAt,
       record.siteId,
       record.visitId,
+      record.eventAt,
+      record.eventAt,
       record.eventAt,
       HIDDEN_LEAVE_GRACE_MS,
     );
@@ -2003,6 +2230,7 @@ export class IngestDurableObject extends DurableObject {
     logger: InvocationLogger,
     protocol: RealtimeSnapshotProtocol,
   ): Promise<boolean> {
+    if (this.logdo) return this.logdo.initialSnapshot(socket, protocol);
     return pushInitialRealtimeSnapshot(
       {
         sqlAll: <T>(query: string, ...bindings: SqlBinding[]) =>

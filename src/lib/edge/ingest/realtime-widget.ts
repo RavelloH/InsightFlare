@@ -8,12 +8,12 @@ export interface RealtimeWidgetAggregate {
   pages: { path: string; activeVisitors: number }[];
 }
 
-interface ActiveVisit {
+export interface ActiveVisit {
   visitorId: string;
   country: string;
   pathname: string;
 }
-interface MinuteBucket {
+export interface MinuteBucket {
   minute: number;
   visitors: number;
   views: number;
@@ -39,6 +39,27 @@ export function readRealtimeWidgetAggregate(
      WHERE status = 'open' AND last_activity_at >= ?`,
     now - ACTIVE_NOW_WINDOW_MS,
   );
+  const minuteNow = Math.floor(now / 60_000);
+  const firstMinute = minuteNow - 29;
+  const buckets = reader.sqlAll<MinuteBucket>(
+    `SELECT CAST(started_at / 60000 AS INTEGER) AS minute,
+       COUNT(DISTINCT visitor_id) AS visitors, COUNT(*) AS views
+       FROM buffered_visits
+       WHERE started_at >= ? AND started_at < ?
+       GROUP BY CAST(started_at / 60000 AS INTEGER)
+       ORDER BY minute`,
+    firstMinute * 60_000,
+    now + 1,
+  );
+  return aggregateRealtimeWidget(activeRows, buckets, now);
+}
+
+/** Shared aggregation and privacy thresholds for both storage engines. */
+export function aggregateRealtimeWidget(
+  activeRows: readonly ActiveVisit[],
+  buckets: readonly MinuteBucket[],
+  now: number,
+): RealtimeWidgetAggregate {
   const visitors = new Set<string>();
   const countries = new Map<string, Set<string>>();
   const pages = new Map<string, Set<string>>();
@@ -70,18 +91,7 @@ export function readRealtimeWidgetAggregate(
           b.activeVisitors - a.activeVisitors || a.key.localeCompare(b.key),
       );
 
-  const minuteNow = Math.floor(now / 60_000);
-  const firstMinute = minuteNow - 29;
-  const buckets = reader.sqlAll<MinuteBucket>(
-    `SELECT CAST(started_at / 60000 AS INTEGER) AS minute,
-       COUNT(DISTINCT visitor_id) AS visitors, COUNT(*) AS views
-       FROM buffered_visits
-       WHERE started_at >= ? AND started_at < ?
-       GROUP BY CAST(started_at / 60000 AS INTEGER)
-       ORDER BY minute`,
-    firstMinute * 60_000,
-    now + 1,
-  );
+  const firstMinute = Math.floor(now / 60_000) - 29;
   const byMinute = new Map(buckets.map((row) => [row.minute, row]));
   const bars = Array.from({ length: 30 }, (_, i) => {
     const minute = firstMinute + i;

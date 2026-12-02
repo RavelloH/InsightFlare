@@ -60,21 +60,16 @@ export async function createSiteThroughUi(
     name: string;
     publicSlug: string;
     teamSlug: string;
-    waitForHydration?: boolean;
   },
 ): Promise<void> {
-  const sitesLoaded = input.waitForHydration
-    ? page.waitForResponse(
-        (response) =>
-          response.url().includes("/api/private/admin/sites") &&
-          response.request().method() === "GET",
-      )
-    : null;
   await page.goto(`/zh/app/${input.teamSlug}/manage/sites`, {
     waitUntil: "domcontentloaded",
   });
-  if (sitesLoaded) expect((await sitesLoaded).status()).toBe(200);
-  await expect(page.locator("#admin-site-name")).toBeVisible();
+  // SSR may already contain the sites. Wait for the hydrated form,
+  // not for a redundant list request.
+  await expect(page.locator("#admin-site-name")).toBeEditable({
+    timeout: 45_000,
+  });
   await page.locator("#admin-site-name").fill(input.name);
   await page.locator("#admin-site-domain").fill(input.domain);
   await page.locator("#admin-site-public-slug").fill(input.publicSlug);

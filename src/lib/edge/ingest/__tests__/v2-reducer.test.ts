@@ -1,0 +1,975 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  HIDDEN_LEAVE_GRACE_MS,
+  VISIT_TIMEOUT_MS,
+  WS_PRESENCE_LEAVE_EVENT,
+} from "@/lib/edge/ingest/constants";
+import { MemoryIndexes } from "@/lib/edge/ingest/v2/indexes";
+import type { CoreLine } from "@/lib/edge/ingest/v2/lines";
+import { RealtimeIndex } from "@/lib/edge/ingest/v2/realtime-index";
+import { LogDoRealtimeView } from "@/lib/edge/ingest/v2/realtime-view";
+import { applyCoreLine } from "@/lib/edge/ingest/v2/reducer";
+import {
+  createReducerState,
+  restoreReducerState,
+  serializeReducerState,
+} from "@/lib/edge/ingest/v2/state";
+import {
+  findVisitorCandidate,
+  pruneVisitorCandidates,
+  type VisitorCandidate,
+} from "@/lib/edge/ingest/v2/visitor-index";
+import type { NormalizedPageview } from "@/lib/edge/types";
+
+const T = 1_000_000;
+
+function pageview(
+  visitId: string,
+  overrides: Partial<NormalizedPageview> = {},
+): NormalizedPageview {
+  return {
+    kind: "pageview",
+    siteId: "site-1",
+    visitId,
+    visitorId: "visitor-1",
+    sessionId: "session-1",
+    previousVisitId: "",
+    previousVisitStartedAt: null,
+    startedAt: T,
+    receivedAt: T,
+    pathname: "/one",
+    queryString: "",
+    hashFragment: "",
+    hostname: "example.com",
+    title: "One",
+    referrerUrl: "",
+    referrerHost: "",
+    utmSource: "",
+    utmMedium: "",
+    utmCampaign: "",
+    utmTerm: "",
+    utmContent: "",
+    isEU: false,
+    country: "US",
+    region: "",
+    regionCode: "",
+    city: "",
+    continent: "NA",
+    latitude: null,
+    longitude: null,
+    postalCode: "",
+    metroCode: "",
+    timezone: "",
+    asOrganization: "",
+    uaRaw: "",
+    browser: "",
+    browserVersion: "",
+    os: "",
+    osVersion: "",
+    deviceType: "desktop",
+    screenWidth: null,
+    screenHeight: null,
+    language: "en",
+    ...overrides,
+  };
+}
+
+function pvLine(s: number, record: NormalizedPageview): CoreLine {
+  return { s, t: record.receivedAt, k: "pv", r: record, w: 30 * 60_000 };
+}
+
+describe("LogDO deterministic reducer", () => {
+  it("ignores duplicate pageviews before closing a route predecessor", () => {
+    const state = createReducerState();
+    applyCoreLine(state, pvLine(1, pageview("old")));
+    const next = pageview("new", {
+      startedAt: T + 1000,
+      receivedAt: T + 1000,
+      previousVisitId: "old",
+      previousVisitStartedAt: T,
+    });
+    const first = applyCoreLine(state, pvLine(2, next));
+    expect(first.frozen[0]).toMatchObject({
+      visitId: "old",
+      status: "complete",
+      durationMs: 1000,
+      durationSource: "server",
+      exitReason: "route_change",
+    });
+    expect(first.effects.map((effect) => effect.kind)).toEqual([
+      "visit_finalized",
+      "duration_finalized",
+      "pageview",
+    ]);
+    const duplicate = applyCoreLine(state, pvLine(3, next));
+    expect(duplicate.changed).toBe(false);
+    expect(duplicate.effects).toEqual([]);
+    expect(state.sessions.get("session-1")?.pageCount).toBe(2);
+  });
+
+  it("keeps the newest session path when a pageview arrives late", () => {
+    const state = createReducerState();
+    applyCoreLine(
+      state,
+      pvLine(1, pageview("late", { startedAt: T + 200, pathname: "/new" })),
+    );
+    applyCoreLine(
+      state,
+      pvLine(2, pageview("early", { startedAt: T, pathname: "/old" })),
+    );
+    expect(state.sessions.get("session-1")).toMatchObject({
+      pageCount: 2,
+      lastPath: "/new",
+      lastVisitId: "late",
+      lastActivityAt: T + 200,
+    });
+  });
+
+  it("rejects stale visibility and finishes hidden Visits at hiddenAt", () => {
+    const state = createReducerState();
+    applyCoreLine(state, pvLine(1, pageview("one")));
+    applyCoreLine(state, {
+      s: 2,
+      t: T + 100,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        visibilityState: "hidden",
+        eventAt: T + 100,
+        receivedAt: T + 100,
+      },
+    });
+    const stale = applyCoreLine(state, {
+      s: 3,
+      t: T + 150,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        visibilityState: "visible",
+        eventAt: T + 50,
+        receivedAt: T + 150,
+      },
+    });
+    expect(stale.changed).toBe(false);
+    expect(state.visits.get("one")?.status).toBe("hidden_pending");
+    const fin: CoreLine = {
+      s: 4,
+      t: T + 100 + HIDDEN_LEAVE_GRACE_MS,
+      k: "fin",
+      ids: ["one"],
+      cold: [],
+      sess: [],
+    };
+    expect(applyCoreLine(state, fin).frozen[0]).toMatchObject({
+      endedAt: T + 100,
+      durationMs: 100,
+      durationSource: "hidden",
+      exitReason: "hidden_timeout",
+    });
+    expect(fin.fz).toHaveLength(1);
+  });
+
+  it("returns hidden Visits to open only within the grace window", () => {
+    const state = createReducerState();
+    applyCoreLine(state, pvLine(1, pageview("one")));
+    applyCoreLine(state, {
+      s: 2,
+      t: T + 100,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        visibilityState: "hidden",
+        eventAt: T + 100,
+        receivedAt: T + 100,
+      },
+    });
+    const visible = applyCoreLine(state, {
+      s: 3,
+      t: T + 200,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        visibilityState: "visible",
+        eventAt: T + 200,
+        receivedAt: T + 200,
+      },
+    });
+    expect(visible.changed).toBe(true);
+    expect(state.visits.get("one")?.status).toBe("open");
+    const repeatedVisible = applyCoreLine(state, {
+      s: 4,
+      t: T + 300,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        visibilityState: "visible",
+        eventAt: T + 300,
+        receivedAt: T + 300,
+      },
+    });
+    expect(repeatedVisible.changed).toBe(false);
+  });
+
+  it("uses hiddenAt for a late leave beyond the hidden grace window", () => {
+    const state = createReducerState();
+    applyCoreLine(state, pvLine(1, pageview("one")));
+    applyCoreLine(state, {
+      s: 2,
+      t: T + 100,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        visibilityState: "hidden",
+        eventAt: T + 100,
+        receivedAt: T + 100,
+      },
+    });
+    const result = applyCoreLine(state, {
+      s: 3,
+      t: T + HIDDEN_LEAVE_GRACE_MS + 200,
+      k: "leave",
+      r: {
+        kind: "leave",
+        siteId: "site-1",
+        visitId: "one",
+        performanceVisitId: "one",
+        receivedAt: T + HIDDEN_LEAVE_GRACE_MS + 200,
+        leaveAt: T + HIDDEN_LEAVE_GRACE_MS + 200,
+        durationMs: 999,
+        exitReason: "pagehide",
+        performance: null,
+      },
+    });
+    expect(result.frozen[0]).toMatchObject({
+      endedAt: T + 100,
+      durationMs: 100,
+      durationSource: "hidden",
+      exitReason: "hidden_timeout",
+    });
+  });
+
+  it("ignores client duration and replaces the complete performance group", () => {
+    const state = createReducerState();
+    applyCoreLine(state, pvLine(1, pageview("one")));
+    applyCoreLine(
+      state,
+      pvLine(2, pageview("perf-target", { sessionId: "session-2" })),
+    );
+    const result = applyCoreLine(state, {
+      s: 3,
+      t: T + 500,
+      k: "leave",
+      r: {
+        kind: "leave",
+        siteId: "site-1",
+        visitId: "one",
+        performanceVisitId: "perf-target",
+        receivedAt: T + 500,
+        leaveAt: T + 500,
+        durationMs: 999_999,
+        exitReason: "pagehide",
+        performance: { ttfb: 1, fcp: 2, lcp: 3, cls: 4, inp: 5 },
+      },
+    });
+    expect(result.frozen[0]?.durationMs).toBe(500);
+    expect(state.visits.get("perf-target")).toMatchObject({
+      perfTtfbMs: 1,
+      perfFcpMs: 2,
+      perfLcpMs: 3,
+      perfCls: 4,
+      perfInpMs: 5,
+    });
+    const partial = applyCoreLine(state, {
+      s: 4,
+      t: T + 600,
+      k: "leave",
+      r: {
+        kind: "leave",
+        siteId: "site-1",
+        visitId: "missing",
+        performanceVisitId: "perf-target",
+        receivedAt: T + 600,
+        leaveAt: T + 600,
+        durationMs: null,
+        exitReason: "pagehide",
+        performance: { lcp: 123 },
+      },
+    });
+    expect(partial.changed).toBe(true);
+    expect(state.visits.get("perf-target")).toMatchObject({
+      perfTtfbMs: null,
+      perfFcpMs: null,
+      perfLcpMs: 123,
+      perfCls: null,
+      perfInpMs: null,
+    });
+    expect(result.effects.map((effect) => effect.kind)).toContain(
+      "duration_finalized",
+    );
+  });
+
+  it("keeps multi-tab presence counts through checkpoint restore", () => {
+    const state = createReducerState();
+    applyCoreLine(state, pvLine(1, pageview("one")));
+    applyCoreLine(
+      state,
+      pvLine(2, pageview("two", { sessionId: "session-2" })),
+    );
+    const recovered = restoreReducerState(serializeReducerState(state));
+    expect(recovered.openByVisitor.get("site-1\u0000visitor-1")).toBe(2);
+    const leave = (s: number, visitId: string): CoreLine => ({
+      s,
+      t: T + s,
+      k: "leave",
+      r: {
+        kind: "leave",
+        siteId: "site-1",
+        visitId,
+        performanceVisitId: visitId,
+        receivedAt: T + s,
+        leaveAt: T + s,
+        durationMs: null,
+        exitReason: "pagehide",
+        performance: null,
+      },
+    });
+    expect(
+      applyCoreLine(recovered, leave(3, "one")).effects.map(
+        (effect) => effect.kind,
+      ),
+    ).not.toContain("presence_leave");
+    expect(recovered.openByVisitor.get("site-1\u0000visitor-1")).toBe(1);
+    expect(
+      applyCoreLine(recovered, leave(4, "two")).effects.map(
+        (effect) => effect.kind,
+      ),
+    ).toContain("presence_leave");
+    expect(recovered.openByVisitor.size).toBe(0);
+  });
+
+  it("times out at detection time with a null duration and ends sessions", () => {
+    const state = createReducerState();
+    applyCoreLine(state, pvLine(1, pageview("one")));
+    const now = T + VISIT_TIMEOUT_MS + 1;
+    const result = applyCoreLine(state, {
+      s: 2,
+      t: now,
+      k: "fin",
+      ids: ["one"],
+      cold: [],
+      sess: ["session-1"],
+    });
+    expect(result.frozen[0]).toMatchObject({
+      status: "timeout",
+      endedAt: now,
+      durationMs: null,
+      durationSource: "timeout",
+      exitReason: "timeout",
+    });
+    expect(result.effects.map((effect) => effect.kind)).toEqual([
+      "visit_finalized",
+      "presence_leave",
+      "session_ended",
+    ]);
+    expect(state.sessions.size).toBe(0);
+  });
+
+  it("retains unknown identify and event dependencies and emits deferred event on pageview", () => {
+    const state = createReducerState();
+    const identify = applyCoreLine(state, {
+      s: 1,
+      t: T,
+      k: "id",
+      r: {
+        kind: "identify",
+        siteId: "site-1",
+        visitId: "late",
+        userId: "u1",
+        userName: "",
+        receivedAt: T,
+      },
+    });
+    expect(identify.effects).toEqual([
+      { kind: "identify", visitId: "late", known: false },
+    ]);
+    const event = applyCoreLine(state, {
+      s: 2,
+      t: T,
+      k: "ev",
+      r: {
+        siteId: "site-1",
+        visitId: "late",
+        eventId: "event-1",
+        eventName: "signup",
+        eventDataJson: "{}",
+        sequence: 0,
+        occurredAt: T,
+        receivedAt: T,
+        userId: "",
+        source: "browser",
+        sessionId: null,
+        visitorId: null,
+      },
+    });
+    expect(event.waitingForVisit).toBe(true);
+    expect(event.effects).toEqual([]);
+    const arrival = applyCoreLine(state, pvLine(3, pageview("late")));
+    expect(arrival.effects.map((effect) => effect.kind)).toEqual(["pageview"]);
+    expect(state.events.get("event-1")?.waitingForVisit).toBe(false);
+    expect(state.visits.get("late")?.userId).toBe("u1");
+    expect(state.pendingIdentitiesByVisit.has("late")).toBe(false);
+    expect(
+      [...state.dependencies.values()].map(
+        (dependency) => dependency.nextDueAt,
+      ),
+    ).toEqual([T, T]);
+  });
+
+  it("retains only the latest pending performance group when its Visit arrives", () => {
+    const state = createReducerState();
+    applyCoreLine(state, {
+      s: 1,
+      t: T,
+      k: "leave",
+      r: {
+        kind: "leave",
+        siteId: "site-1",
+        visitId: "missing",
+        performanceVisitId: "late",
+        receivedAt: T,
+        leaveAt: T,
+        durationMs: null,
+        exitReason: "pagehide",
+        performance: { lcp: 123 },
+      },
+    });
+    applyCoreLine(state, {
+      s: 2,
+      t: T + 1,
+      k: "leave",
+      r: {
+        kind: "leave",
+        siteId: "site-1",
+        visitId: "missing",
+        performanceVisitId: "late",
+        receivedAt: T + 1,
+        leaveAt: T + 1,
+        durationMs: null,
+        exitReason: "pagehide",
+        performance: { fcp: 456 },
+      },
+    });
+    expect(state.dependencies.get("performance\u0000late")?.seq).toBe(2);
+    applyCoreLine(state, pvLine(3, pageview("late")));
+    expect(state.visits.get("late")).toMatchObject({
+      perfLcpMs: null,
+      perfFcpMs: 456,
+    });
+    expect(state.pendingPerformanceByVisit.has("late")).toBe(false);
+    expect(state.dependencies.get("performance\u0000late")?.nextDueAt).toBe(T);
+  });
+
+  it("orders equal-time realtime candidates like V1 special-event and source priority", () => {
+    const state = createReducerState();
+    const lines: CoreLine[] = [];
+    const append = (line: CoreLine) => {
+      lines.push(line);
+      applyCoreLine(state, line);
+    };
+    const first = pageview("page-z", { startedAt: T, receivedAt: T });
+    const second = pageview("page-a", {
+      startedAt: T,
+      receivedAt: T,
+      sessionId: "session-a",
+    });
+    const leaving = pageview("page-leave", {
+      startedAt: T,
+      receivedAt: T,
+      sessionId: "session-leave",
+    });
+    append(pvLine(1, first));
+    append(pvLine(2, second));
+    append(pvLine(3, leaving));
+    const record = (eventId: string, eventName: string) => ({
+      siteId: "site-1",
+      visitId: "page-z",
+      eventId,
+      eventName,
+      eventDataJson: "{}",
+      occurredAt: T,
+      receivedAt: T,
+      sequence: 0,
+      userId: "",
+      source: "browser" as const,
+      sessionId: null,
+      visitorId: null,
+    });
+    append({ s: 4, t: T, k: "ev", r: record("z-normal", "purchase") });
+    append({ s: 5, t: T, k: "ev", r: record("a-normal", "signup") });
+    append({
+      s: 6,
+      t: T,
+      k: "ev",
+      r: record("a-special", WS_PRESENCE_LEAVE_EVENT),
+    });
+    append({
+      s: 7,
+      t: T,
+      k: "leave",
+      r: {
+        kind: "leave",
+        siteId: "site-1",
+        visitId: "page-leave",
+        performanceVisitId: "page-leave",
+        receivedAt: T,
+        leaveAt: T,
+        durationMs: null,
+        exitReason: "pagehide",
+        performance: null,
+      },
+    });
+
+    const index = new RealtimeIndex(state);
+    const storage = {} as ConstructorParameters<typeof LogDoRealtimeView>[0];
+    const view = new LogDoRealtimeView(storage, state, index);
+    for (const line of lines) view.context.remember(line);
+
+    expect(view.events(T, T).map((entry) => entry.id)).toEqual([
+      "page-z",
+      "page-a",
+      "page-leave",
+      "z-normal",
+      "a-normal",
+      "a-special",
+      "leave:page-leave",
+    ]);
+  });
+
+  it("deduplicates events, advances only open Visits, and never extends the session", () => {
+    const state = createReducerState();
+    applyCoreLine(state, pvLine(1, pageview("one")));
+    const eventRecord = {
+      siteId: "site-1",
+      visitId: "one",
+      eventId: "event-1",
+      eventName: "click",
+      eventDataJson: "{}",
+      sequence: 0,
+      occurredAt: T + 100,
+      receivedAt: T + 100,
+      userId: "",
+      source: "browser" as const,
+      sessionId: null,
+      visitorId: null,
+    };
+    const first = applyCoreLine(state, {
+      s: 2,
+      t: T + 100,
+      k: "ev",
+      r: eventRecord,
+    });
+    expect(first.effects.map((effect) => effect.kind)).toEqual(["event"]);
+    expect(state.visits.get("one")?.lastActivityAt).toBe(T + 100);
+    expect(state.sessions.get("session-1")?.lastActivityAt).toBe(T);
+    const repeated = applyCoreLine(state, {
+      s: 3,
+      t: T + 101,
+      k: "ev",
+      r: eventRecord,
+    });
+    expect(repeated.changed).toBe(false);
+    applyCoreLine(state, {
+      s: 4,
+      t: T + 200,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        visibilityState: "hidden",
+        eventAt: T + 200,
+        receivedAt: T + 200,
+      },
+    });
+    applyCoreLine(state, {
+      s: 5,
+      t: T + 300,
+      k: "ev",
+      r: { ...eventRecord, eventId: "event-2", occurredAt: T + 300 },
+    });
+    expect(state.visits.get("one")?.lastActivityAt).toBe(T + 200);
+    expect(state.sessions.get("session-1")?.lastActivityAt).toBe(T);
+  });
+
+  it("replays to identical state and rejects a changed frozen terminal row", () => {
+    const first = createReducerState();
+    const lines: CoreLine[] = [
+      pvLine(1, pageview("one")),
+      {
+        s: 2,
+        t: T + 200,
+        k: "leave",
+        r: {
+          kind: "leave",
+          siteId: "site-1",
+          visitId: "one",
+          performanceVisitId: "one",
+          receivedAt: T + 200,
+          leaveAt: T + 200,
+          durationMs: null,
+          exitReason: "pagehide",
+          performance: null,
+        },
+      },
+    ];
+    for (const line of lines) applyCoreLine(first, line);
+    const second = createReducerState();
+    for (const line of structuredClone(lines)) applyCoreLine(second, line);
+    expect(serializeReducerState(second)).toEqual(serializeReducerState(first));
+    expect(restoreReducerState(serializeReducerState(first))).toEqual(first);
+    const corrupted = structuredClone(lines);
+    corrupted[1]!.fz![0]!.durationMs = 999;
+    const third = createReducerState();
+    applyCoreLine(third, corrupted[0]!);
+    expect(() => applyCoreLine(third, corrupted[1]!)).toThrow(
+      "Frozen Visit mismatch",
+    );
+  });
+});
+
+describe("LogDO visitor index", () => {
+  const base: VisitorCandidate = {
+    siteId: "site-1",
+    visitorId: "visitor-1",
+    visitId: "old",
+    sessionId: "session-local",
+    status: "open",
+    lastActivityAt: T,
+    startedAt: T - 100,
+    hostname: "example.com",
+    pathname: "/one",
+    queryString: "",
+    hashFragment: "",
+    source: "local",
+  };
+
+  it("checkpoints imported D1-only candidates through a restart", () => {
+    const state = createReducerState();
+    new MemoryIndexes(state, [{ ...base, source: "persisted" }]);
+    expect(state.detachedVisitorCandidates.size).toBe(1);
+    const recovered = restoreReducerState(serializeReducerState(state));
+    const indexes = new MemoryIndexes(recovered);
+    expect(
+      indexes.findVisitor({
+        siteId: "site-1",
+        visitorId: "visitor-1",
+        visitId: "new",
+        startedAt: T + 23 * 60 * 60_000,
+        sessionWindowMs: 1440 * 60_000,
+      })?.candidate.visitId,
+    ).toBe("old");
+    indexes.apply({
+      s: 1,
+      t: T + 25 * 60 * 60_000,
+      k: "fin",
+      ids: [],
+      cold: [],
+      sess: [],
+    });
+    expect(recovered.detachedVisitorCandidates.size).toBe(0);
+  });
+
+  it("retains an acknowledged Visit candidate as persisted after hot cleanup", () => {
+    const state = createReducerState();
+    const indexes = new MemoryIndexes(state);
+    indexes.apply(pvLine(1, pageview("one")));
+    state.visits.delete("one");
+    indexes.syncVisit("one");
+    expect(state.detachedVisitorCandidates.get("one")?.source).toBe(
+      "persisted",
+    );
+    const recovered = restoreReducerState(serializeReducerState(state));
+    expect(
+      new MemoryIndexes(recovered).findVisitor({
+        siteId: "site-1",
+        visitorId: "visitor-1",
+        visitId: "next",
+        startedAt: T + 23 * 60 * 60_000,
+        sessionWindowMs: 1440 * 60_000,
+      })?.candidate.visitId,
+    ).toBe("one");
+  });
+
+  it("keeps the newest candidate through repeated migration and heap rebuild", () => {
+    const state = createReducerState();
+    const imported = Array.from({ length: 40 }, (_, index) => ({
+      ...base,
+      lastActivityAt: T + index * 1000,
+      source: "persisted" as const,
+    }));
+    const indexes = new MemoryIndexes(state, imported);
+    indexes.apply({
+      s: 1,
+      t: T + 40_000,
+      k: "fin",
+      ids: [],
+      cold: [],
+      sess: [],
+    });
+    expect(state.detachedVisitorCandidates.get("old")?.lastActivityAt).toBe(
+      T + 39_000,
+    );
+    indexes.apply({
+      s: 2,
+      t: T + 25 * 60 * 60_000,
+      k: "fin",
+      ids: [],
+      cold: [],
+      sess: [],
+    });
+    expect(state.detachedVisitorCandidates.size).toBe(0);
+  });
+
+  it("preserves V1 local-first matching even when a D1 candidate scores better", () => {
+    const match = findVisitorCandidate(
+      [
+        base,
+        {
+          ...base,
+          source: "persisted",
+          visitId: "persisted",
+          sessionId: "session-persisted",
+          pathname: "/best",
+          lastActivityAt: T + 100,
+        },
+      ],
+      {
+        siteId: "site-1",
+        visitorId: "visitor-1",
+        visitId: "new",
+        startedAt: T + 200,
+        sessionWindowMs: 30 * 60_000,
+        routePreviousHostname: "example.com",
+        routePreviousPathname: "/best",
+      },
+    );
+    expect(match?.candidate.visitId).toBe("old");
+  });
+
+  it("keeps a 1440-minute candidate for a legitimately late pageview", () => {
+    const window = 1440 * 60_000;
+    const receivedAt = T + window + 10_000;
+    const state = createReducerState();
+    const indexes = new MemoryIndexes(state, [
+      { ...base, source: "persisted" },
+    ]);
+    indexes.apply({
+      k: "fin",
+      s: 1,
+      t: receivedAt,
+      ids: [],
+      cold: [],
+      sess: [],
+    });
+    const query = {
+      siteId: base.siteId,
+      visitorId: base.visitorId,
+      visitId: "late",
+      startedAt: receivedAt - 20_000,
+      sessionWindowMs: window,
+    };
+    expect(indexes.findVisitor(query)?.candidate.sessionId).toBe(
+      base.sessionId,
+    );
+    indexes.apply({
+      k: "fin",
+      s: 2,
+      t: receivedAt + 30_000,
+      ids: [],
+      cold: [],
+      sess: [],
+    });
+    expect(state.detachedVisitorCandidates.size).toBe(0);
+  });
+
+  it("scores exact route, compatible partial route and preserves a 1440-minute window", () => {
+    const query = {
+      siteId: "site-1",
+      visitorId: "visitor-1",
+      visitId: "new",
+      startedAt: T + 23 * 60 * 60_000,
+      sessionWindowMs: 1440 * 60_000,
+      routePreviousHostname: "example.com",
+      routePreviousPathname: "/one",
+      routePreviousQueryString: "?a=1",
+    };
+    expect(findVisitorCandidate([base], query)?.routeMatch).toBe(1);
+    expect(
+      findVisitorCandidate([{ ...base, queryString: "?a=1" }], query)
+        ?.routeMatch,
+    ).toBe(2);
+    expect(
+      pruneVisitorCandidates(
+        [base],
+        T + 23 * 60 * 60_000,
+        query.sessionWindowMs,
+      ),
+    ).toHaveLength(1);
+    expect(
+      pruneVisitorCandidates(
+        [base],
+        T + 25 * 60 * 60_000,
+        query.sessionWindowMs,
+      ),
+    ).toHaveLength(0);
+  });
+});
+
+describe("LogDO memory indexes", () => {
+  it("rebuilds stale lifecycle and idle heaps after repeated activity", () => {
+    const state = createReducerState();
+    const indexes = new MemoryIndexes(state);
+    indexes.apply(pvLine(1, pageview("one")));
+    for (let s = 2; s <= 80; s += 1) {
+      indexes.apply({
+        s,
+        t: T + s * 1000,
+        k: "ev",
+        r: {
+          siteId: "site-1",
+          visitId: "one",
+          eventId: `event-${s}`,
+          eventName: "click",
+          eventDataJson: "{}",
+          sequence: s,
+          occurredAt: T + s * 1000,
+          receivedAt: T + s * 1000,
+          userId: "",
+          source: "browser",
+          sessionId: null,
+          visitorId: null,
+        },
+      });
+    }
+    expect(indexes.nextIdleDeadline()).toBe(T + 80_000 + 30 * 60_000);
+    expect(indexes.dueVisits(T + VISIT_TIMEOUT_MS, 1)).toEqual([]);
+    expect(indexes.dueVisits(T + 80_000 + VISIT_TIMEOUT_MS, 1)).toEqual([
+      "one",
+    ]);
+  });
+
+  it("rebuilds stale session deadlines after repeated pageviews", () => {
+    const state = createReducerState();
+    const indexes = new MemoryIndexes(state);
+    for (let s = 1; s <= 45; s += 1) {
+      indexes.apply(
+        pvLine(
+          s,
+          pageview(`visit-${s}`, {
+            startedAt: T + s * 1000,
+            receivedAt: T + s * 1000,
+          }),
+        ),
+      );
+    }
+    expect(indexes.dueSessions(T + 45_000 + 30 * 60_000, 1)).toEqual([
+      "session-1",
+    ]);
+  });
+
+  it("tracks active visitors and lifecycle deadlines without scanning SQLite", () => {
+    const state = createReducerState();
+    const indexes = new MemoryIndexes(state);
+    expect(indexes.nextDeadline()).toBeNull();
+    indexes.apply(pvLine(1, pageview("one")));
+    indexes.apply(
+      pvLine(
+        2,
+        pageview("two", { visitorId: "visitor-2", sessionId: "session-2" }),
+      ),
+    );
+    expect(indexes.activeNow(T)).toBe(2);
+    expect(indexes.nextDeadline()).toBe(T + 30 * 60_000);
+    expect(indexes.dueSessions(T + 30 * 60_000, 10)).toEqual([
+      "session-1",
+      "session-2",
+    ]);
+    indexes.apply({
+      s: 3,
+      t: T + 100,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        visibilityState: "hidden",
+        receivedAt: T + 100,
+        eventAt: T + 100,
+      },
+    });
+    expect(indexes.activeNow(T + 100)).toBe(1);
+    expect(indexes.dueVisits(T + 100 + HIDDEN_LEAVE_GRACE_MS, 10)).toEqual([
+      "one",
+    ]);
+    expect(
+      indexes.findVisitor({
+        siteId: "site-1",
+        visitorId: "visitor-1",
+        visitId: "next",
+        startedAt: T + 200,
+        sessionWindowMs: 30 * 60_000,
+      })?.candidate.status,
+    ).toBe("hidden_pending");
+  });
+});
+
+describe("LogDO index generation retention", () => {
+  it("releases obsolete index keys without validating stale heap entries when an ID is reused", () => {
+    const state = createReducerState();
+    const indexes = new MemoryIndexes(state);
+    indexes.apply(pvLine(1, pageview("reused")));
+    state.visits.delete("reused");
+    state.sessions.delete("session-1");
+    indexes.syncVisit("reused");
+    indexes.syncSession("session-1");
+    indexes.removeDetachedCandidate("reused");
+    expect(indexes.diagnostics()).toMatchObject({
+      visitVersions: 0,
+      sessionVersions: 0,
+      detachedVersions: 0,
+      visitorGroups: 0,
+    });
+    indexes.apply(
+      pvLine(
+        2,
+        pageview("reused", { startedAt: T + 1000, receivedAt: T + 1000 }),
+      ),
+    );
+    expect(indexes.dueSessions(T + 30 * 60_000, 10)).toEqual([]);
+    expect(indexes.dueVisits(T + VISIT_TIMEOUT_MS, 10)).toEqual([]);
+    expect(indexes.dueSessions(T + 1000 + 30 * 60_000, 10)).toEqual([
+      "session-1",
+    ]);
+    expect(indexes.dueVisits(T + 1000 + VISIT_TIMEOUT_MS, 10)).toEqual([
+      "reused",
+    ]);
+    expect(indexes.diagnostics()).toMatchObject({
+      visitVersions: 1,
+      sessionVersions: 1,
+      detachedVersions: 0,
+    });
+  });
+});

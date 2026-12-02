@@ -58,6 +58,8 @@ export interface VisitRow {
 }
 export interface BufferedVisitRow extends VisitRow, VisitBindingRow {
   hiddenAt?: number | null;
+  /** Local-only V1 transition watermark; zero means known absent. */
+  visibilityAt?: number | null;
   endedAt: number | null;
   finalizedAt: number | null;
   durationMs: number | null;

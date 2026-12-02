@@ -1,0 +1,166 @@
+import type { DatabaseRuntime } from "@/lib/db";
+import { currentInvocationLogger } from "@/lib/edge/observability/logger";
+
+import { applyAckLine, writeReceiptAck } from "./control";
+import { D1CursorConsumer } from "./d1-consumer";
+import { hasPendingD1Work, planD1Flush } from "./d1-planner";
+import { consumeDependencies, nextDependencyAt } from "./dependency-consumer";
+import type { LogDoStorageEngine } from "./engine-storage";
+import { readStreamReceipt, registerStreamEpoch } from "./stream-receipt";
+import type { WalStorage } from "./wal";
+
+/** One instance owns one stream. Registration precedes all business writes. */
+export class D1FlushCoordinator {
+  private epoch: number | null = null;
+  private sitePk: number | null = null;
+  private needsSync = true;
+  private registered = false;
+  private inFlight = false;
+  private readonly consumer = new D1CursorConsumer();
+
+  async flush(input: {
+    db: DatabaseRuntime;
+    storage: WalStorage;
+    engine: LogDoStorageEngine;
+    sitePk: number;
+    now: () => number;
+    confirmEpoch?: () => Promise<void>;
+    batchStatements?: number;
+    flushStatements?: number;
+    lineBudget?: number;
+    main?: boolean;
+    dependencies?: boolean;
+    forceKeys?: Set<string>;
+    onDependencyReady?: Parameters<
+      typeof consumeDependencies
+    >[0]["onPreparedEvents"];
+    onDependencyResolved?: Parameters<
+      typeof consumeDependencies
+    >[0]["onDependencyResolved"];
+    onCandidateChange?: Parameters<
+      typeof consumeDependencies
+    >[0]["onCandidateChange"];
+    retireControlTail?: boolean;
+  }) {
+    if (this.inFlight) throw new Error("LogDO D1 flush is already in flight");
+    const { db, engine, sitePk, now } = input;
+    const storage = engine.walStorage;
+    const state = engine.state;
+    if (this.sitePk !== null && this.sitePk !== sitePk)
+      throw new Error("LogDO D1 coordinator cannot change stream");
+    const dependencyAt = nextDependencyAt(state);
+    if (
+      (input.main === false ||
+        (!hasPendingD1Work(state) && !input.retireControlTail)) &&
+      (input.dependencies === false ||
+        dependencyAt === null ||
+        (!input.forceKeys && dependencyAt > now()))
+    ) {
+      return {
+        batches: 0,
+        statements: 0,
+        cursor: state.cursor,
+        pending: false,
+      };
+    }
+    this.inFlight = true;
+    try {
+      this.sitePk = sitePk;
+      if (this.epoch === null) {
+        const epoch = engine.advanceEpoch(now());
+        await input.confirmEpoch?.();
+        this.epoch = epoch;
+      }
+      if (state.epoch !== this.epoch)
+        throw new Error("LogDO D1 coordinator has stale local epoch");
+
+      if (this.needsSync) {
+        const receipt = this.registered
+          ? await readStreamReceipt(db, sitePk)
+          : await registerStreamEpoch(db, sitePk, this.epoch);
+        if (
+          !receipt ||
+          receipt.epoch !== this.epoch ||
+          !Number.isSafeInteger(receipt.to_seq) ||
+          receipt.to_seq < state.cursor ||
+          receipt.to_seq > state.seq
+        ) {
+          currentInvocationLogger()?.increment("logdoFenced");
+          throw new Error("LogDO remote receipt is inconsistent or fenced");
+        }
+
+        // The previous owner may have committed before its local ack became
+        // durable. The D1 stream receipt, not a newly generated plan, proves
+        // exactly which contiguous prefix can be acknowledged.
+        if (receipt.to_seq > state.cursor) {
+          currentInvocationLogger()?.increment("logdoReceiptHits");
+          const ack = writeReceiptAck(
+            storage,
+            state,
+            receipt,
+            receipt.to_seq,
+            now(),
+          );
+          applyAckLine(state, ack);
+        }
+        this.registered = true;
+        this.needsSync = false;
+      }
+
+      const plan =
+        input.main === false
+          ? undefined
+          : planD1Flush({
+              storage,
+              state,
+              sitePk,
+              batchStatements: input.batchStatements,
+              flushStatements: input.flushStatements,
+              lineBudget: input.lineBudget,
+              retireControlTail: input.retireControlTail,
+            });
+      let batches = 0;
+      let statements = 0;
+      for (const batch of plan?.batches ?? []) {
+        this.needsSync = true;
+        await this.consumer.commit({ db, storage, state, plan: batch, now });
+        this.needsSync = false;
+        batches += 1;
+        statements += batch.statements.length;
+      }
+      const remaining = (input.flushStatements ?? 400) - statements;
+      const dependencies =
+        remaining > 0 && input.dependencies !== false
+          ? await consumeDependencies({
+              db,
+              storage,
+              state,
+              sitePk,
+              now: now(),
+              statementBudget: remaining,
+              allowOversized: statements === 0,
+              forceKeys: input.forceKeys,
+              onEventChange: (id) => engine.indexes.realtime.syncEvent(id),
+              onPreparedEvents: input.onDependencyReady,
+              onDependencyResolved: input.onDependencyResolved,
+              onCandidateChange: input.onCandidateChange,
+            })
+          : undefined;
+      if (dependencies?.orphaned)
+        currentInvocationLogger()?.increment(
+          "logdoOrphanDropped",
+          dependencies.orphaned,
+        );
+      engine.observeState();
+      return {
+        batches,
+        statements: statements + (dependencies?.statements ?? 0),
+        cursor: state.cursor,
+        pending: hasPendingD1Work(state),
+        dependencies,
+      };
+    } finally {
+      this.inFlight = false;
+    }
+  }
+}
