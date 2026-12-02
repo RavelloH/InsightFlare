@@ -1485,3 +1485,164 @@ describe("LogDO single-pass retention scheduling", () => {
     }
   });
 });
+
+describe("LogDO full retention-window cost", () => {
+  it.each([
+    { count: 1, gap: 1, events: 0 },
+    { count: 3, gap: 2 * 60 * 60_000, events: 0 },
+    { count: 300, gap: 1000, events: 0 },
+    { count: 100, gap: 1000, events: 3 },
+  ])(
+    "measures full lifetime for $count PV and $events events/PV",
+    async ({ count, gap, events }) => {
+      const f = fixture();
+      const { VISITOR_CANDIDATE_RETENTION_MS } =
+        await import("@/lib/edge/ingest/v2/visitor-index");
+      try {
+        const start = { ...f.storage.counters };
+        const alarmStart = f.storage.alarmWrites;
+        const d1Start = Number(
+          f.d1.db.prepare("SELECT total_changes() AS n").get()!.n,
+        );
+        let callbacks = 0;
+        const advance = async (at: number) => {
+          for (
+            let i = 0;
+            i < 4000 && f.storage.alarmAt !== null && f.storage.alarmAt <= at;
+            i++
+          ) {
+            f.setTime(f.storage.alarmAt);
+            f.storage.alarmAt = null;
+            callbacks++;
+            await f.engine.alarm();
+          }
+          expect(f.storage.alarmAt === null || f.storage.alarmAt > at).toBe(
+            true,
+          );
+          f.setTime(at);
+        };
+        for (let i = 0; i < count; i++) {
+          const at = now + i * gap,
+            id = "lifetime-" + i;
+          await advance(at);
+          expect(
+            (await f.engine.ingest(request({ ...pv(id), visitorId: id }, at)))
+              .status,
+          ).toBe(202);
+          for (let j = 0; j < events; j++)
+            expect(
+              (
+                await f.engine.ingest(
+                  request(ev(id, id + "-event-" + j), at + 1),
+                )
+              ).status,
+            ).toBe(202);
+          expect(
+            (
+              await f.engine.ingest(
+                request(
+                  { kind: "leave", visitId: id, performanceVisitId: id },
+                  at + 100,
+                ),
+              )
+            ).status,
+          ).toBe(202);
+        }
+        await advance(now + (count - 1) * gap + 65 * 60_000);
+        const sample = () => ({
+          rowsWritten: f.storage.counters.rowsWritten - start.rowsWritten,
+          rowsRead: f.storage.counters.rowsRead - start.rowsRead,
+          alarmWrites: f.storage.alarmWrites - alarmStart,
+          callbacks,
+          d1Changes:
+            Number(f.d1.db.prepare("SELECT total_changes() AS n").get()!.n) -
+            d1Start,
+          d1Batches: f.d1.batchCalls,
+        });
+        const short = sample();
+        await advance(
+          now +
+            (count - 1) * gap +
+            VISITOR_CANDIDATE_RETENTION_MS +
+            65 * 60_000,
+        );
+        const full = sample();
+        const state = f.engine.storageEngine.state;
+        const remainingWal = f.storage.db
+          .prepare(
+            "SELECT count(*) AS blocks,coalesce(sum(length(p)),0) AS chars FROM wal",
+          )
+          .get();
+        console.info(
+          "LOGDO_FULL_LIFETIME_COST",
+          JSON.stringify({
+            count,
+            events,
+            short,
+            full,
+            writesPerPV: (full.rowsWritten + full.alarmWrites) / count,
+            remainingWal,
+            cursor: state.cursor,
+            seq: state.seq,
+            alarm: f.storage.alarmAt,
+          }),
+        );
+        expect(
+          f.d1.db.prepare("SELECT count(*) AS n FROM visits").get(),
+        ).toEqual({ n: count });
+        expect(
+          f.d1.db.prepare("SELECT count(*) AS n FROM custom_events").get(),
+        ).toEqual({ n: count * events });
+        expect(
+          state.visits.size +
+            state.coldDirectory.size +
+            state.events.size +
+            state.sessions.size +
+            state.detachedVisitorCandidates.size +
+            state.dirtyWatermark.size +
+            state.dependencies.size,
+        ).toBe(0);
+        expect(f.storage.alarmAt).toBeNull();
+        expect(f.abort).not.toHaveBeenCalled();
+        // A completely retired site retains only the unconsumed control
+        // suffix, never the acknowledged business payload.
+        const rows = f.storage.db
+          .prepare("SELECT first,p FROM wal ORDER BY first")
+          .all() as Array<{ first: number; p: string }>;
+        expect(rows.every((r) => r.first > state.cursor)).toBe(true);
+        expect(
+          rows
+            .flatMap((r) =>
+              r.p
+                .trim()
+                .split("\n")
+                .map((line) => JSON.parse(line).k),
+            )
+            .every((k) =>
+              ["ack", "prune", "fin", "epoch", "demote", "dep"].includes(k),
+            ),
+        ).toBe(true);
+        expect(full.d1Batches).toBe(short.d1Batches);
+        // Full-window budgets include deferred candidate expiry and GC.
+        expect(
+          (full.rowsWritten + full.alarmWrites) / count,
+        ).toBeLessThanOrEqual(
+          count === 1 ? 14 : count === 3 ? 11 : events ? 6 : 5,
+        );
+        const recovered = new LogDoEngine({
+          ...f.host,
+          storage: f.storage.restart(),
+        });
+        expect(recovered.storageEngine.state.seq).toBe(state.seq);
+        expect(recovered.storageEngine.state.cursor).toBe(state.cursor);
+        await recovered.ingest(request(pv("after-retirement"), Date.now()));
+        await recovered.forceFlush();
+        expect(
+          f.d1.db.prepare("SELECT count(*) AS n FROM visits").get(),
+        ).toEqual({ n: count + 1 });
+      } finally {
+        f.close();
+      }
+    },
+  );
+});

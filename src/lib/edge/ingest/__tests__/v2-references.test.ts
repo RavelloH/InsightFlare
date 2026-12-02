@@ -146,3 +146,54 @@ describe("LogDO unified references", () => {
     }
   });
 });
+
+describe("LogDO confirmed prefix compaction", () => {
+  it("preserves suffix bytes, skips pinned and active blocks, and rolls back a failed rewrite", () => {
+    const storage = new DurableSqlHarness();
+    try {
+      initializeWalSchema(storage);
+      initializeWalMeta(storage);
+      for (let s = 1; s <= 4; s++)
+        appendWalLine(storage, { k: "q", s, t: s, qs: s, err: "payload-" + s });
+      const original = storage.db.prepare("SELECT first,p FROM wal").get() as {
+        first: number;
+        p: string;
+      };
+      const refs = (headFirst: number | null, pins: number[] = []) =>
+        new ReferenceGraph(createReducerState(), {
+          checkpointSeq: 4,
+          cursor: 2,
+          headFirst,
+          checkpointColdSegmentIds: [],
+          recoveryTailColdSegmentIds: [],
+          realtimeSeqs: pins,
+        });
+      collectWalBlocks(storage, refs(1), 0, 32);
+      collectWalBlocks(storage, refs(null, [1]), 0, 32);
+      expect(storage.db.prepare("SELECT first,p FROM wal").get()).toEqual(
+        original,
+      );
+      storage.db.exec(
+        "CREATE TRIGGER fail_compact BEFORE UPDATE ON wal BEGIN SELECT RAISE(ABORT,'compact failure'); END",
+      );
+      expect(() => collectWalBlocks(storage, refs(null), 0, 32)).toThrow(
+        "compact failure",
+      );
+      expect(storage.db.prepare("SELECT first,p FROM wal").get()).toEqual(
+        original,
+      );
+      storage.db.exec("DROP TRIGGER fail_compact");
+      collectWalBlocks(storage, refs(null), 0, 32);
+      expect(storage.db.prepare("SELECT first,p FROM wal").get()).toEqual({
+        first: 3,
+        p: original.p.split("\n").slice(2).join("\n"),
+      });
+      expect(readWalRange(storage, 3, 4, 2).lines.map((l) => l.s)).toEqual([
+        3, 4,
+      ]);
+      expect(collectWalBlocks(storage, refs(null), 0, 32).scanned).toBe(0);
+    } finally {
+      storage.close();
+    }
+  });
+});
