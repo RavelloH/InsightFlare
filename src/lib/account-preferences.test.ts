@@ -98,6 +98,24 @@ describe("account preferences", () => {
     expect(
       parseAccountPreferencesPatch({ contrastPreference: "dark" }),
     ).toMatchObject({ ok: false });
+    expect(readAccountPreferences({ adaptiveIconInversion: false })).toEqual({
+      timeZone: "",
+      preferredLocale: "",
+      adaptiveIconInversion: false,
+    });
+    expect(readAccountPreferences({ adaptiveIconInversion: "false" })).toEqual({
+      timeZone: "",
+      preferredLocale: "",
+    });
+    expect(
+      parseAccountPreferencesPatch({ adaptiveIconInversion: false }),
+    ).toEqual({ ok: true, patch: { adaptiveIconInversion: false } });
+    expect(
+      parseAccountPreferencesPatch({ adaptiveIconInversion: true }),
+    ).toEqual({ ok: true, patch: { adaptiveIconInversion: true } });
+    expect(
+      parseAccountPreferencesPatch({ adaptiveIconInversion: null }),
+    ).toMatchObject({ ok: false });
     expect(
       parseAccountPreferencesPatch({ colorVisionPreference: true }),
     ).toMatchObject({ ok: false });

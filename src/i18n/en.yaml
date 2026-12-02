@@ -2229,6 +2229,10 @@ siteSettings:
 accountSettings:
   displayPreferencesTitle: "Accessible Display"
   displayPreferencesDescription: "Adjust contrast and chart colors. These preferences follow your account across devices."
+  adaptiveIconInversionLabel: "Automatic icon inversion"
+  adaptiveIconInversionDescription: "Adapt dark icons in dark mode for better visibility."
+  adaptiveIconInversionEnabled: "Enabled"
+  adaptiveIconInversionDisabled: "Disabled"
   colorVisionLabel: "Color vision"
   colorVisionAccessible: "Color vision assistance"
   colorVisionDescription: "Improves differentiation of red and green data and states."

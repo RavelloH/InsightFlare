@@ -81,6 +81,9 @@ export const LabelWithLeadingIcon = memo(function LabelWithLeadingIcon({
               alt=""
               width={16}
               height={16}
+              data-adaptive-icon-inversion={
+                technologyIcon.invertInDark || undefined
+              }
               className={`block h-4 w-4 shrink-0 object-contain ${technologyIcon.invertInDark ? "dark:invert" : ""}`}
               loading="lazy"
               decoding="async"

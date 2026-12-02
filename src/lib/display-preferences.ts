@@ -4,6 +4,7 @@ export type ColorVisionPreference = "standard" | "accessible";
 export interface DisplayPreferences {
   contrastPreference: ContrastPreference;
   colorVisionPreference: ColorVisionPreference;
+  adaptiveIconInversion: boolean;
 }
 
 export function isContrastPreference(
@@ -22,6 +23,7 @@ export function normalizeDisplayPreferences(
   value?: {
     contrastPreference?: unknown;
     colorVisionPreference?: unknown;
+    adaptiveIconInversion?: unknown;
   } | null,
 ): DisplayPreferences {
   return {
@@ -31,5 +33,6 @@ export function normalizeDisplayPreferences(
     colorVisionPreference: isColorVisionPreference(value?.colorVisionPreference)
       ? value.colorVisionPreference
       : "standard",
+    adaptiveIconInversion: value?.adaptiveIconInversion !== false,
   };
 }

@@ -65,6 +65,7 @@ export function LogoIcon({
       alt=""
       width={16}
       height={16}
+      data-adaptive-icon-inversion={invertInDark || undefined}
       className={`block h-4 w-4 shrink-0 object-contain ${invertInDark ? "dark:invert" : ""}`}
       loading="lazy"
       decoding="async"

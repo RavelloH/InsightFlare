@@ -2162,6 +2162,10 @@ siteSettings:
 accountSettings:
   displayPreferencesTitle: "辅助显示"
   displayPreferencesDescription: "调整界面与数据图表的可辨识度，设置随账户在设备间同步。"
+  adaptiveIconInversionLabel: "图标自动反转"
+  adaptiveIconInversionDescription: "在深色模式下自动调整较暗的图标，提高可辨识度。"
+  adaptiveIconInversionEnabled: "开启"
+  adaptiveIconInversionDisabled: "关闭"
   colorVisionLabel: "色觉适配"
   colorVisionAccessible: "色觉辅助"
   colorVisionDescription: "改善红绿色觉辨识困难时的数据及状态区分。"

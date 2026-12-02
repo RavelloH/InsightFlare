@@ -44,6 +44,7 @@ function TechnologyIcon({ name }: { name: string | null }) {
       alt=""
       width={16}
       height={16}
+      data-adaptive-icon-inversion={source.invertInDark || undefined}
       className={cn(
         "block size-4 shrink-0 object-contain",
         source.invertInDark && "dark:invert",

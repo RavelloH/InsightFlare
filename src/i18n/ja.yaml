@@ -2171,6 +2171,10 @@ siteSettings:
 accountSettings:
   displayPreferencesTitle: "アクセシブル表示"
   displayPreferencesDescription: "コントラストとグラフの色を調整します。設定はアカウントに保存され、端末間で同期されます。"
+  adaptiveIconInversionLabel: "アイコンの自動反転"
+  adaptiveIconInversionDescription: "ダークモードで暗いアイコンを見やすく調整します。"
+  adaptiveIconInversionEnabled: "有効"
+  adaptiveIconInversionDisabled: "無効"
   colorVisionLabel: "色覚サポート"
   colorVisionAccessible: "色覚補助"
   colorVisionDescription: "赤と緑の識別が難しい場合にデータや状態を区別しやすくします。"

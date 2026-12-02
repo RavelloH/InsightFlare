@@ -228,6 +228,7 @@ function LogoIcon({
       alt=""
       width={16}
       height={16}
+      data-adaptive-icon-inversion={invertInDark || undefined}
       className={cn(
         "block size-4 shrink-0 object-contain",
         invertInDark && "dark:invert",

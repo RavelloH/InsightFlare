@@ -36,6 +36,7 @@ describe("adaptive site icon", () => {
     const img = container.querySelector("img")!;
     expect(img.getAttribute("src")).toBe("https://github.com/favicon.ico");
     expect(img.getAttribute("loading")).toBe("lazy");
+    expect(img.hasAttribute("data-adaptive-icon-inversion")).toBe(true);
     expect(img.className).toContain("dark:[filter:url(#" + filterId + ")]");
     const fallback = container.querySelector("[data-site-icon-fallback]")!;
     expect(fallback.textContent).toBe("G");

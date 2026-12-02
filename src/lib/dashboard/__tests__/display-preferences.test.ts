@@ -16,6 +16,7 @@ describe("display preferences", () => {
     expect(normalizeDisplayPreferences()).toEqual({
       contrastPreference: "system",
       colorVisionPreference: "standard",
+      adaptiveIconInversion: true,
     });
     expect(
       normalizeDisplayPreferences({
@@ -31,7 +32,16 @@ describe("display preferences", () => {
     ).toEqual({
       contrastPreference: "high",
       colorVisionPreference: "accessible",
+      adaptiveIconInversion: true,
     });
+    expect(
+      normalizeDisplayPreferences({ adaptiveIconInversion: false })
+        .adaptiveIconInversion,
+    ).toBe(false);
+    expect(
+      normalizeDisplayPreferences({ adaptiveIconInversion: "false" })
+        .adaptiveIconInversion,
+    ).toBe(true);
     expect(isContrastPreference("standard")).toBe(true);
     expect(isContrastPreference("dark")).toBe(false);
     expect(isColorVisionPreference("standard")).toBe(true);
