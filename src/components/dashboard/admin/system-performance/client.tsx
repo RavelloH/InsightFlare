@@ -14,6 +14,10 @@ import { Spinner } from "@insightflare/ui/spinner";
 import { RiRefreshLine } from "@remixicon/react";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 
+import {
+  type AeSetupState,
+  AnalyticsEngineSetup,
+} from "@/components/dashboard/common/feature-setup-panel";
 import { useDashboardTimeWindow } from "@/components/dashboard/shell/dashboard-query-provider";
 import { useLiveSearchParams } from "@/lib/dashboard/client/history";
 import type { Locale } from "@/lib/i18n/config";
@@ -60,9 +64,11 @@ const SAMPLE_FILTERS_CLEARED = {
 export function SystemPerformanceClient({
   locale,
   messages,
+  setup = null,
 }: {
   locale: Locale;
   messages: AppMessages;
+  setup?: AeSetupState | null;
 }) {
   const copy = messages.systemPerformance;
   const queryClient = useQueryClient();
@@ -77,17 +83,17 @@ export function SystemPerformanceClient({
   const overview = usePerformanceView<OverviewData>(
     "overview",
     useMemo(() => ({ ...base, limit: 100 }), [base]),
-    tab === "overview",
+    !setup && tab === "overview",
   );
   const routes = usePerformanceView<RoutesData>(
     "routes",
     useMemo(() => ({ ...base, limit: 50 }), [base]),
-    tab === "overview",
+    !setup && tab === "overview",
   );
   const errors = usePerformanceView<ErrorsData>(
     "errors",
     useMemo(() => ({ ...base, limit: 100 }), [base]),
-    tab === "overview" || tab === "errors",
+    !setup && (tab === "overview" || tab === "errors"),
   );
   const hotspots = usePerformanceView<HotspotsData>(
     "hotspots",
@@ -95,7 +101,7 @@ export function SystemPerformanceClient({
       () => ({ ...base, kind: state.kind, limit: 50 }),
       [base, state.kind],
     ),
-    tab === "hotspots",
+    !setup && tab === "hotspots",
   );
   const samples = usePerformanceView<SamplesData>(
     "samples",
@@ -122,7 +128,7 @@ export function SystemPerformanceClient({
         state.sampleTrigger,
       ],
     ),
-    tab === "samples",
+    !setup && tab === "samples",
   );
 
   const fetching = useIsFetching({ queryKey: PERFORMANCE_QUERY_ROOT }) > 0;
@@ -235,6 +241,14 @@ export function SystemPerformanceClient({
         : null))
     : null;
   const limited = Boolean(current?.data?.resultLimitsReached?.length);
+  const status = current?.data?.status;
+  const featureSetup =
+    setup ??
+    (status === "reader_not_configured" ||
+    status === "writer_not_bound" ||
+    status === "disabled"
+      ? { reason: status, enableUrl: "" }
+      : null);
 
   function renderView() {
     if (tab === "do")
@@ -250,6 +264,15 @@ export function SystemPerformanceClient({
               perfSource: "do",
             })
           }
+        />
+      );
+    if (featureSetup)
+      return (
+        <AnalyticsEngineSetup
+          locale={locale}
+          messages={messages}
+          setup={featureSetup}
+          feature="performance"
         />
       );
     if (blocking)
@@ -325,7 +348,7 @@ export function SystemPerformanceClient({
         )}
         actions={
           <>
-            {tab !== "do" ? (
+            {tab !== "do" && !featureSetup ? (
               <Select
                 value={state.source}
                 onValueChange={(value) =>
@@ -348,7 +371,7 @@ export function SystemPerformanceClient({
                 </SelectContent>
               </Select>
             ) : null}
-            {tab !== "do" ? (
+            {tab !== "do" && !featureSetup ? (
               <Button variant="outline" disabled={fetching} onClick={refresh}>
                 {fetching ? (
                   <Spinner data-icon="inline-start" />
@@ -361,17 +384,19 @@ export function SystemPerformanceClient({
           </>
         }
       />
-      <ActiveFilters
-        copy={copy}
-        filters={activeFilters}
-        onClear={() =>
-          navigate({
-            ...SAMPLE_FILTERS_CLEARED,
-            routeKey: null,
-            appVersion: null,
-          })
-        }
-      />
+      {!featureSetup && (
+        <ActiveFilters
+          copy={copy}
+          filters={activeFilters}
+          onClear={() =>
+            navigate({
+              ...SAMPLE_FILTERS_CLEARED,
+              routeKey: null,
+              appVersion: null,
+            })
+          }
+        />
+      )}
       {limited && !blocking ? (
         <p className="text-xs text-muted-foreground">{copy.status.limited}</p>
       ) : null}

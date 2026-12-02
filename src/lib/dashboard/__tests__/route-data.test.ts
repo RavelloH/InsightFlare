@@ -92,6 +92,7 @@ import {
   loadAccountNotificationPreferences,
   loadAdminTeamsInitialData,
   loadAdminUsersInitialData,
+  loadAeSetupState,
   loadAnalyticsEngineSnapshot,
   loadApiKeysInitialData,
   loadDashboardBootstrap,
@@ -353,6 +354,79 @@ describe("Dashboard route data loaders", () => {
       expect(
         snapshot.operations.find((op) => op.name === "dashboard.team_snapshot"),
       ).toBeUndefined();
+    }
+  });
+
+  it("uses existing team counts to identify a truly empty workspace without additional reads", async () => {
+    vi.mocked(getDashboardRootContext).mockResolvedValue({
+      user: { id: "user", systemRole: "user" },
+      teams: [{ id: "team-a", siteCount: 0, membershipRole: "owner" }],
+    } as never);
+    const result = await loadDashboardBootstrap({
+      data: { page: "workspace" },
+    });
+    expect(result.workspaceHasSites).toBe(false);
+    expect(readDashboardAdmin).not.toHaveBeenCalled();
+    expect(teamDashboardExecute).not.toHaveBeenCalled();
+  });
+
+  it("uses existing counts for a manageable team and checks restricted memberships", async () => {
+    const user = { id: "user", systemRole: "user" };
+    vi.mocked(getDashboardRootContext).mockResolvedValue({
+      user,
+      teams: [{ id: "team-a", siteCount: 3, membershipRole: "owner" }],
+    } as never);
+    expect(
+      (await loadDashboardBootstrap({ data: { page: "workspace" } }))
+        .workspaceHasSites,
+    ).toBe(true);
+    expect(readDashboardAdmin).not.toHaveBeenCalled();
+    vi.mocked(getDashboardRootContext).mockResolvedValue({
+      user,
+      teams: [{ id: "team-b", siteCount: 3, membershipRole: "member" }],
+    } as never);
+    expect(
+      (await loadDashboardBootstrap({ data: { page: "workspace" } }))
+        .workspaceHasSites,
+    ).toBe(false);
+    expect(readDashboardAdmin).toHaveBeenCalledWith("sites", {
+      teamId: "team-b",
+    });
+    vi.mocked(readDashboardAdmin).mockResolvedValueOnce([
+      { id: "accessible" },
+    ] as never);
+    expect(
+      (await loadDashboardBootstrap({ data: { page: "workspace" } }))
+        .workspaceHasSites,
+    ).toBe(true);
+    vi.mocked(readDashboardAdmin).mockRejectedValueOnce(
+      new Error("unavailable"),
+    );
+    expect(
+      (await loadDashboardBootstrap({ data: { page: "workspace" } }))
+        .workspaceHasSites,
+    ).toBeNull();
+  });
+
+  it("does not disclose AE setup metadata to non-admins even during preview", async () => {
+    vi.stubEnv("VITE_ONBOARDING_PREVIEW", "ae-reader");
+    try {
+      vi.mocked(getDashboardProfile).mockResolvedValue({
+        user: { systemRole: "user" },
+      } as never);
+      expect(
+        await loadAeSetupState({ data: { feature: "requests" } }),
+      ).toBeNull();
+      expect(readDashboardAdmin).not.toHaveBeenCalled();
+      vi.mocked(getDashboardProfile).mockResolvedValue({
+        user: { systemRole: "admin" },
+      } as never);
+      expect(
+        await loadAeSetupState({ data: { feature: "performance" } }),
+      ).toEqual({ reason: "reader_not_configured", enableUrl: "" });
+      expect(readDashboardAdmin).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 

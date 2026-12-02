@@ -5,6 +5,7 @@ import {
   apiKeysQueryOptions,
 } from "@/components/dashboard/admin/api-keys-client";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
+import { onboardingPreview } from "@/lib/dashboard/onboarding-preview";
 import { canManageTeam } from "@/lib/dashboard/permissions";
 import { loadApiKeysInitialData } from "@/lib/dashboard/route-data";
 import { dashboardPageTitle } from "@/lib/page-title";
@@ -16,6 +17,7 @@ export const Route = createFileRoute("/$locale/app/$teamSlug/api-keys")({
       throw notFound();
   },
   loader: ({ context }) => {
+    if (onboardingPreview("resources")) return { deferred: null };
     const teamId = context.teamContext.activeTeam.id;
     if (typeof window === "undefined")
       return {

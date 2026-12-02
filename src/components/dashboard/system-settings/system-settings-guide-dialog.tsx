@@ -8,13 +8,14 @@ import {
   ResponsiveDialogTitle,
   ResponsiveDialogTrigger,
 } from "@insightflare/ui/responsive-dialog";
-import { RiBookOpenLine } from "@remixicon/react";
+import { RiBookOpenLine, RiExternalLinkLine } from "@remixicon/react";
 
 interface SystemSettingsGuideDialogProps {
   triggerLabel: string;
   title: string;
   description: string;
   steps: string[];
+  links?: Readonly<Record<number, { label: string; href: string }>>;
 }
 
 export function SystemSettingsGuideDialog({
@@ -22,11 +23,12 @@ export function SystemSettingsGuideDialog({
   title,
   description,
   steps,
+  links,
 }: SystemSettingsGuideDialogProps) {
   return (
     <ResponsiveDialog>
       <ResponsiveDialogTrigger asChild>
-        <Button type="button" variant="outline" size="sm" className="ml-auto">
+        <Button type="button" variant="outline" size="sm">
           <RiBookOpenLine data-icon="inline-start" />
           {triggerLabel}
         </Button>
@@ -41,10 +43,30 @@ export function SystemSettingsGuideDialog({
           </ResponsiveDialogDescription>
         </ResponsiveDialogHeader>
         <ResponsiveDialogBody>
-          <ol className="grid list-decimal gap-2 pl-4 text-xs/relaxed text-muted-foreground">
-            {steps.map((step) => (
-              <li key={step} className="pl-1">
-                {step}
+          <ol className="grid gap-4 text-sm text-muted-foreground">
+            {steps.map((step, index) => (
+              <li key={step} className="flex items-start gap-3">
+                <span
+                  className="flex size-7 shrink-0 items-center justify-center bg-muted text-foreground font-medium"
+                  aria-hidden
+                >
+                  {index + 1}
+                </span>
+                <div className="min-w-0 space-y-2">
+                  <p>{step}</p>
+                  {links?.[index] && (
+                    <Button asChild variant="outline" size="sm">
+                      <a
+                        href={links[index].href}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {links[index].label}
+                        <RiExternalLinkLine data-icon="inline-end" />
+                      </a>
+                    </Button>
+                  )}
+                </div>
               </li>
             ))}
           </ol>

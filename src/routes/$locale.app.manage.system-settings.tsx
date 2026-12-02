@@ -82,6 +82,7 @@ function Page() {
         subtitle={messages.systemSettings.subtitle}
       />
       <AnalyticsEngineSettingsClient
+        locale={locale}
         messages={messages}
         userId={dashboardRoot.user.id}
         deferredData={data.analyticsEngine}

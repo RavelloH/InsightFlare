@@ -627,6 +627,16 @@ export function NotificationEmailSettingsClient({
                       title={copy.notificationEmailGuideTitle}
                       description={copy.notificationEmailGuideDescription}
                       steps={copy.notificationEmailGuideSteps}
+                      links={{
+                        0: {
+                          label: "Resend Domains",
+                          href: "https://resend.com/domains",
+                        },
+                        1: {
+                          label: "API Keys",
+                          href: "https://resend.com/api-keys",
+                        },
+                      }}
                     />
                   </div>
                 </form>

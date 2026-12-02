@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import { Input } from "@insightflare/ui/input";
@@ -13,8 +14,31 @@ import {
 import { Spinner } from "@insightflare/ui/spinner";
 import { RiAddLine, RiCloseLine, RiGlobalLine } from "@remixicon/react";
 
-import { useTeamManagementContext } from "./context";
+import {
+  type TeamManagementViewModel,
+  useTeamManagementContext,
+} from "./context";
+type CreateSiteDialogProps = Pick<
+  TeamManagementViewModel,
+  | "createSiteDialogOpen"
+  | "createSiteDomain"
+  | "createSiteError"
+  | "createSiteName"
+  | "createSitePublicSlug"
+  | "creatingSite"
+  | "handleCreateSite"
+  | "messages"
+  | "setCreateSiteDialogOpen"
+  | "setCreateSiteDomain"
+  | "setCreateSiteError"
+  | "setCreateSiteName"
+  | "setCreateSitePublicSlug"
+  | "siteCreateCopy"
+> & { teamField?: ReactNode; preview?: boolean };
 export function TeamManagementCreateSiteDialog() {
+  return <CreateSiteDialog {...useTeamManagementContext()} />;
+}
+export function CreateSiteDialog(props: CreateSiteDialogProps) {
   const {
     createSiteDialogOpen,
     createSiteDomain,
@@ -30,7 +54,7 @@ export function TeamManagementCreateSiteDialog() {
     setCreateSiteName,
     setCreateSitePublicSlug,
     siteCreateCopy,
-  } = useTeamManagementContext();
+  } = props;
 
   return (
     <Dialog
@@ -54,9 +78,10 @@ export function TeamManagementCreateSiteDialog() {
           className="min-h-0 space-y-3 overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:px-0 md:pb-0"
           onSubmit={(event) => {
             event.preventDefault();
-            void handleCreateSite();
+            if (!props.preview) void handleCreateSite();
           }}
         >
+          {props.teamField}
           <div className="space-y-1.5">
             <Label htmlFor="team-dashboard-create-site-name">
               {siteCreateCopy.name}
@@ -108,7 +133,7 @@ export function TeamManagementCreateSiteDialog() {
               <RiCloseLine data-icon="inline-start" />
               <span>{messages.teamSelect.cancel}</span>
             </Button>
-            <Button type="submit" disabled={creatingSite}>
+            <Button type="submit" disabled={creatingSite || props.preview}>
               <AutoTransition className="inline-flex items-center gap-[var(--button-content-gap)]">
                 {creatingSite ? (
                   <span

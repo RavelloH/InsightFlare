@@ -16,7 +16,12 @@ import { Button } from "@insightflare/ui/button";
 import { Card, CardContent } from "@insightflare/ui/card";
 import { PageHeading } from "@insightflare/ui/page-heading";
 import { Spinner } from "@insightflare/ui/spinner";
-import { RiAddLine, RiCloseLine, RiDeleteBinLine } from "@remixicon/react";
+import {
+  RiAddLine,
+  RiCloseLine,
+  RiDeleteBinLine,
+  RiFocus3Line,
+} from "@remixicon/react";
 import {
   useInfiniteQuery,
   useQuery,
@@ -24,6 +29,10 @@ import {
 } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import {
+  ResourceEmptyPreview,
+  ResourceEmptyState,
+} from "@/components/dashboard/common/resource-empty-state";
 import {
   dashboardComparisonLabel,
   useDashboardComparisonQuery,
@@ -44,6 +53,7 @@ import {
 } from "@/lib/dashboard/client/history";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
+import { onboardingPreview } from "@/lib/dashboard/onboarding-preview";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { GoalDefinition } from "@/lib/dashboard-api/client/edge";
 import type { FilterDocument } from "@/lib/filter-contract/index";
@@ -78,7 +88,25 @@ function GoalListLoading({
     </div>
   );
 }
-export function GoalsClientPage({
+export function GoalsClientPage(
+  props: Parameters<typeof GoalsClientPageContent>[0],
+) {
+  const labels = props.messages.goals;
+  if (onboardingPreview("resources"))
+    return (
+      <ResourceEmptyPreview
+        pageTitle={labels.title}
+        pageDescription={labels.subtitle}
+        title={labels.empty}
+        description={labels.emptyHint}
+        icon={<RiFocus3Line className="size-6" />}
+        actionLabel={props.canManage ? labels.create : undefined}
+        previewLabel={props.messages.onboarding.preview}
+      />
+    );
+  return <GoalsClientPageContent {...props} />;
+}
+function GoalsClientPageContent({
   locale,
   messages,
   siteId,
@@ -288,24 +316,20 @@ export function GoalsClientPage({
             </CardContent>
           </Card>
         ) : goals.length === 0 ? (
-          <Card>
-            <CardContent className="flex flex-col items-center gap-4 p-10 text-center">
-              <p className="font-medium">{labels.empty}</p>
-              <p className="text-sm text-muted-foreground">
-                {labels.emptyHint}
-              </p>
-              {canManage ? (
-                <Button
-                  onClick={() => {
+          <ResourceEmptyState
+            title={labels.empty}
+            description={labels.emptyHint}
+            icon={<RiFocus3Line className="size-6" />}
+            actionLabel={labels.create}
+            onCreate={
+              canManage
+                ? () => {
                     setEditing(null);
                     setEditorOpen(true);
-                  }}
-                >
-                  <RiAddLine data-icon="inline-start" /> {labels.create}
-                </Button>
-              ) : null}
-            </CardContent>
-          </Card>
+                  }
+                : undefined
+            }
+          />
         ) : (
           <div className="grid min-w-0 items-stretch gap-4 md:grid-cols-2">
             {goals.map((goal) => (

@@ -14,8 +14,10 @@ import {
   WorkspaceClient,
   workspaceInventoryQueryOptions,
 } from "@/components/dashboard/workspace/workspace-client";
+import { WorkspaceOnboarding } from "@/components/dashboard/workspace/workspace-onboarding";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
 import { resolveReportingTimeZone } from "@/lib/analytics/time-zone";
+import { onboardingPreview } from "@/lib/dashboard/onboarding-preview";
 import {
   loadTeamDashboardSnapshot,
   loadWorkspaceSiteInventory,
@@ -29,12 +31,16 @@ import Link from "@/lib/router";
 export const Route = createFileRoute("/$locale/app/")({
   loader: ({ context }) => {
     const { dashboardRoot, initialDashboardWindow } = context;
-    if (!dashboardRoot) return { snapshots: {}, inventory: null };
+    if (!dashboardRoot)
+      return { mode: "unavailable" as const, snapshots: {}, inventory: null };
+    if (onboardingPreview("workspace") || context.workspaceHasSites === false)
+      return { mode: "onboarding" as const, snapshots: {}, inventory: null };
     const teamIds = dashboardRoot.teams
       .slice(0, WORKSPACE_TEAM_LIMIT)
       .map((team) => team.id);
     if (typeof window === "undefined") {
       return {
+        mode: "dashboard" as const,
         snapshots: Object.fromEntries(
           teamIds.map((teamId) => [
             teamId,
@@ -65,7 +71,7 @@ export const Route = createFileRoute("/$locale/app/")({
         );
       }
     }
-    return { snapshots: {}, inventory: null };
+    return { mode: "dashboard" as const, snapshots: {}, inventory: null };
   },
   head: ({ match }) => ({
     meta: [
@@ -87,7 +93,17 @@ function AppIndexPage() {
     dashboardRoot,
     initialDashboardWindow,
   } = Route.useRouteContext();
-  const { snapshots, inventory } = Route.useLoaderData();
+  const { mode, snapshots, inventory } = Route.useLoaderData();
+  if (dashboardRoot && mode === "onboarding") {
+    return (
+      <WorkspaceOnboarding
+        locale={locale}
+        messages={t}
+        dashboard={dashboardRoot}
+        preview={onboardingPreview("workspace")}
+      />
+    );
+  }
   if (dashboardRoot) {
     return (
       <WorkspaceClient

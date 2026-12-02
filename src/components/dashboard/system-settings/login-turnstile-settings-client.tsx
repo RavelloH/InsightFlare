@@ -594,6 +594,12 @@ export function LoginTurnstileSettingsClient({
                     title={copy.loginTurnstileGuideTitle}
                     description={copy.loginTurnstileGuideDescription}
                     steps={copy.loginTurnstileGuideSteps}
+                    links={{
+                      0: {
+                        label: "Cloudflare Dashboard",
+                        href: "https://dash.cloudflare.com/",
+                      },
+                    }}
                   />
                 </div>
               </form>
