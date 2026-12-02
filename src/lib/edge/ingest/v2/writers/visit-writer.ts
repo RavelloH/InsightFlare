@@ -1,5 +1,11 @@
 import type { DatabaseStatement } from "@/lib/db";
-import type { VisitBindingRow } from "@/lib/edge/ingest/sql";
+import {
+  logdoFinalizedVisitDetailBindings,
+  UPDATE_LOGDO_FINALIZED_VISIT_DETAILS_SQL,
+  UPSERT_LOGDO_FINALIZED_VISIT_STATE_SQL,
+  type VisitBindingRow,
+  visitBindings,
+} from "@/lib/edge/ingest/sql";
 import { toUnixSeconds } from "@/lib/edge/ingest/time";
 import type { VisitState } from "@/lib/edge/ingest/v2/state";
 import { prepareVisitStatements } from "@/lib/edge/ingest/visit-statement-builder";
@@ -44,9 +50,22 @@ export function buildV1VisitBindingRow(input: {
   };
 }
 
-export function planV1Visit(
+export function planLogDoVisit(
   row: VisitBindingRow,
   sitePk: number,
 ): readonly DatabaseStatement[] {
-  return prepareVisitStatements(row, sitePk);
+  if (row.status === "open" || row.status === "hidden_pending")
+    return prepareVisitStatements(row, sitePk);
+  return [
+    {
+      sql: UPSERT_LOGDO_FINALIZED_VISIT_STATE_SQL,
+      bindings: visitBindings(row, sitePk),
+      tag: "ingest.visits.upsert_state",
+    },
+    {
+      sql: UPDATE_LOGDO_FINALIZED_VISIT_DETAILS_SQL,
+      bindings: logdoFinalizedVisitDetailBindings(row),
+      tag: "ingest.visits.update_details",
+    },
+  ];
 }

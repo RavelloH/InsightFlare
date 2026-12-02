@@ -4,7 +4,7 @@ import { applyCoreLine } from "@/lib/edge/ingest/v2/reducer";
 import { createReducerState } from "@/lib/edge/ingest/v2/state";
 import {
   buildV1VisitBindingRow,
-  planV1Visit,
+  planLogDoVisit,
 } from "@/lib/edge/ingest/v2/writers/visit-writer";
 import type { NormalizedPageview } from "@/lib/edge/types";
 
@@ -103,9 +103,130 @@ describe("LogDO V1 VisitWriter", () => {
       createdAt: 1,
       updatedAt: 2,
     });
-    expect(planV1Visit(row, 4).map((statement) => statement.tag)).toEqual([
+    expect(planLogDoVisit(row, 4).map((statement) => statement.tag)).toEqual([
       "ingest.visits.upsert_state",
       "ingest.visits.update_details",
     ]);
+  });
+});
+
+describe("LogDO terminal Visit index-sensitive updates", () => {
+  it("matches V1 rows without rewriting indexed columns for duration-only and combined detail changes", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { createDatabaseRuntime } = await import("@/lib/db");
+    const { D1Harness } = await import("./v2-harness");
+    const { prepareVisitStatements } =
+      await import("@/lib/edge/ingest/visit-statement-builder");
+    const baseline = new D1Harness(),
+      optimized = new D1Harness();
+    try {
+      for (const d1 of [baseline, optimized]) {
+        d1.db.exec(readFileSync("docs/schema.sql", "utf8"));
+        d1.db.exec(
+          "INSERT INTO site_identities(site_pk,site_id) VALUES(1,'site')",
+        );
+      }
+      const oldDb = createDatabaseRuntime(baseline as unknown as D1Database);
+      const newDb = createDatabaseRuntime(optimized as unknown as D1Database);
+      const state = createReducerState(),
+        record = pageview();
+      applyCoreLine(state, {
+        s: 1,
+        t: 1050,
+        k: "pv",
+        r: record,
+        w: 30 * 60_000,
+      });
+      const base = buildV1VisitBindingRow({
+        pageview: record,
+        visit: state.visits.get("visit")!,
+        updateReceivedAt: 1050,
+        batchTo: 1,
+      });
+      const terminal = {
+        ...base,
+        status: "complete",
+        lastActivityAt: 2000,
+        endedAt: 2000,
+        finalizedAt: 2000,
+        durationMs: 1000,
+        durationSource: "leave",
+        exitReason: "leave",
+        updatedAt: 2,
+      };
+      const compare = async (row: typeof base) => {
+        await oldDb.batch(prepareVisitStatements(row, 1));
+        await newDb.batch(planLogDoVisit(row, 1));
+        expect(optimized.db.prepare("SELECT * FROM visits").all()).toEqual(
+          baseline.db.prepare("SELECT * FROM visits").all(),
+        );
+      };
+      await compare(base);
+      await compare({ ...terminal, userId: "identified", perfLcpMs: 321 });
+      // Reject any UPDATE mentioning the indexed lifecycle columns. The
+      // optimized SQL must not execute that statement when they match.
+      optimized.db.exec(
+        "CREATE TRIGGER guard_indexed BEFORE UPDATE OF status,last_activity_at ON visits BEGIN SELECT RAISE(ABORT,'unnecessary index update'); END",
+      );
+      await compare({
+        ...terminal,
+        durationMs: 2000,
+        userId: "identified",
+        perfLcpMs: 321,
+        updatedAt: 3,
+      });
+      const patched = {
+        ...terminal,
+        endedAt: null,
+        finalizedAt: null,
+        durationMs: null,
+        durationSource: "",
+        exitReason: "",
+        userId: "",
+        perfLcpMs: null,
+        updatedAt: 4,
+      };
+      await compare(patched);
+      await compare({ ...patched, updatedAt: 5 });
+      expect(
+        optimized.db.prepare("SELECT updated_at FROM visits").get(),
+      ).toEqual({ updated_at: 4 });
+      await compare({ ...base, perfLcpMs: 999, updatedAt: 6 });
+      expect(
+        optimized.db.prepare("SELECT status,perf_lcp_ms FROM visits").get(),
+      ).toEqual({ status: "complete", perf_lcp_ms: null });
+      optimized.db.exec("DROP TRIGGER guard_indexed");
+      // A failed second statement must not leave a half-applied transition.
+      optimized.db.exec(
+        "CREATE TRIGGER reject_details BEFORE UPDATE OF user_id ON visits BEGIN SELECT RAISE(ABORT,'detail failure'); END",
+      );
+      const before = optimized.db.prepare("SELECT * FROM visits").all();
+      await expect(
+        newDb.batch(
+          planLogDoVisit(
+            {
+              ...terminal,
+              status: "timeout",
+              lastActivityAt: 3000,
+              userId: "new",
+            },
+            1,
+          ),
+        ),
+      ).rejects.toThrow("detail failure");
+      expect(optimized.db.prepare("SELECT * FROM visits").all()).toEqual(
+        before,
+      );
+      optimized.db.exec("DROP TRIGGER reject_details");
+      await compare({
+        ...terminal,
+        status: "timeout",
+        lastActivityAt: 3000,
+        userId: "new",
+      });
+    } finally {
+      baseline.close();
+      optimized.close();
+    }
   });
 });

@@ -177,11 +177,12 @@ const FINALIZED_VISIT_UPDATE_COLUMNS = [
 function buildVisitUpsertSql(
   updateColumns: readonly VisitD1Column[],
   conflictGuard?: string,
+  changeColumns: readonly VisitD1Column[] = updateColumns,
 ): string {
   const assignments = updateColumns
     .map((column) => `    ${column} = excluded.${column}`)
     .join(",\n");
-  const changes = updateColumns
+  const changes = changeColumns
     .map((column) => `      visits.${column} IS NOT excluded.${column}`)
     .join("\n      OR ");
   const where = conflictGuard
@@ -261,6 +262,28 @@ export const UPDATE_ACTIVE_VISIT_DETAILS_SQL = buildVisitDetailUpdateSql(
 export const UPDATE_FINALIZED_VISIT_DETAILS_SQL = buildVisitDetailUpdateSql(
   VISIT_DETAIL_UPDATE_COLUMNS,
 );
+
+// LogDO's two-statement terminal group remains atomic. On an existing row,
+// only touch the indexed lifecycle columns when one actually changes.
+// The first statement still sets *all* lifecycle columns on a transition,
+// so the second statement is a no-op unless a non-indexed field differs.
+export const UPSERT_LOGDO_FINALIZED_VISIT_STATE_SQL = buildVisitUpsertSql(
+  FINALIZED_VISIT_STATE_UPDATE_COLUMNS,
+  undefined,
+  ACTIVE_VISIT_STATE_UPDATE_COLUMNS,
+);
+
+const LOGDO_FINALIZED_VISIT_DETAIL_COLUMNS = [
+  "ended_at",
+  "finalized_at",
+  "duration_ms",
+  "duration_source",
+  "exit_reason",
+  ...VISIT_DETAIL_UPDATE_COLUMNS,
+] as const satisfies readonly VisitD1Column[];
+
+export const UPDATE_LOGDO_FINALIZED_VISIT_DETAILS_SQL =
+  buildVisitDetailUpdateSql(LOGDO_FINALIZED_VISIT_DETAIL_COLUMNS);
 
 export function visitUpsertSql(status: string): string {
   return status === "open" || status === "hidden_pending"
@@ -365,8 +388,8 @@ export function visitBindings(
   ];
 }
 
-export function visitDetailBindings(row: VisitBindingRow): SqlBinding[] {
-  const details = [
+function visitDetailValues(row: VisitBindingRow): SqlBinding[] {
+  return [
     row.userId || null,
     row.userName || null,
     row.perfTtfbMs,
@@ -374,6 +397,24 @@ export function visitDetailBindings(row: VisitBindingRow): SqlBinding[] {
     row.perfLcpMs,
     row.perfCls,
     row.perfInpMs,
+  ];
+}
+
+export function visitDetailBindings(row: VisitBindingRow): SqlBinding[] {
+  const details = visitDetailValues(row);
+  return [...details, row.updatedAt, row.visitId, ...details];
+}
+
+export function logdoFinalizedVisitDetailBindings(
+  row: VisitBindingRow,
+): SqlBinding[] {
+  const details = [
+    row.endedAt,
+    row.finalizedAt,
+    row.durationMs,
+    row.durationSource || null,
+    row.exitReason || null,
+    ...visitDetailValues(row),
   ];
   return [...details, row.updatedAt, row.visitId, ...details];
 }

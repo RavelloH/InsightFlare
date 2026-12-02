@@ -3,7 +3,7 @@ import { expandCustomEventDataJson } from "@/lib/edge/ingest/custom-event-json";
 
 import { LegacyDictionaryBatch } from "./writers/dictionary-batch";
 import { LegacyEventWriter } from "./writers/event-writer";
-import { buildV1VisitBindingRow, planV1Visit } from "./writers/visit-writer";
+import { buildV1VisitBindingRow, planLogDoVisit } from "./writers/visit-writer";
 import { ColdVisitReader } from "./cold-tier";
 import { dependencyKey } from "./deps";
 import type { LogLine } from "./lines";
@@ -172,7 +172,7 @@ export function planD1Flush(input: {
       if (pv.k !== "pv" || pv.r.visitId !== id)
         throw new Error("Invalid LogDO Visit pageview reference");
       group.push(
-        ...planV1Visit(
+        ...planLogDoVisit(
           buildV1VisitBindingRow({
             pageview: pv.r,
             visit,
