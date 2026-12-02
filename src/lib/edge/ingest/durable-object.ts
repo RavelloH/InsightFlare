@@ -104,6 +104,7 @@ import {
 import { readTrafficVisitSnapshot as readTrafficVisitSnapshotFromDatabase } from "./visit-snapshot-reader";
 import {
   getDurableObjectWebSockets,
+  hasAuthorizedRealtimeViewer,
   isRealtimeUserId,
   REALTIME_LEASE_HEADER,
   REALTIME_LEASE_MAX_MS,
@@ -608,6 +609,12 @@ export class IngestDurableObject extends DurableObject {
     const server = pair[1];
 
     const protocol = resolveSnapshotProtocol(url.searchParams.get("snapshot"));
+    const firstViewer =
+      this.logdo !== null &&
+      !hasAuthorizedRealtimeViewer(
+        getDurableObjectWebSockets(this.doState),
+        now,
+      );
     this.doState.acceptWebSocket(server);
     server.serializeAttachment({
       version: WEBSOCKET_ATTACHMENT_VERSION,
@@ -619,6 +626,9 @@ export class IngestDurableObject extends DurableObject {
         : {}),
     } satisfies WebSocketAttachment);
     rememberWebSocketLease(server, leaseUntilMs);
+    // Schedule durably before returning the upgrade, but do not await D1.
+    // All following connections observe the registered authorized socket.
+    if (firstViewer && this.logdo) await this.logdo.viewerConnected();
     logger.info("do.websocket.connected");
     if (
       await logger.measure("do.websocket.initial_snapshot", () =>

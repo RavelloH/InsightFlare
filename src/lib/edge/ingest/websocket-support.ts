@@ -45,6 +45,19 @@ export function readWebSocketLease(socket: WebSocket): number {
   rememberWebSocketLease(socket, until);
   return until;
 }
+/** Hibernatable sockets and the existing lease are the only demand signal.
+ * Do not count closing, revoked, expired or malformed connections. */
+export function hasAuthorizedRealtimeViewer(
+  sockets: Iterable<WebSocket>,
+  now: number,
+): boolean {
+  for (const socket of sockets) {
+    if (socket.readyState === 1 && readWebSocketLease(socket) > now)
+      return true;
+  }
+  return false;
+}
+
 /** Reserve an explicit refresh before reading SQL; persisted on the existing
  * attachment so hibernation cannot reset the cooldown. Missing fields from
  * old connections fail closed. This is never called by ingestion. */

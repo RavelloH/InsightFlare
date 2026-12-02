@@ -60,7 +60,24 @@ const ev = (visitId: string, eventId: string) => ({
   eventName: "click",
   eventData: { button: "buy" },
 });
-function fixture() {
+function viewer(until = Number.MAX_SAFE_INTEGER, readyState = 1) {
+  return {
+    readyState,
+    send: vi.fn(),
+    close: vi.fn(),
+    deserializeAttachment: () => ({
+      version: 2,
+      userId: "viewer",
+      connectedAtMs: now,
+      leaseUntilMs: until,
+    }),
+  } as unknown as WebSocket;
+}
+
+// Existing 60s tests exercise the observed-site contract. New tests also
+// cover the real unattended default with no valid sockets.
+function fixture(viewed = true) {
+  const sockets: WebSocket[] = viewed ? [viewer()] : [];
   const storage = new DurableSqlHarness();
   initializeWalSchema(storage);
   initializeWalMeta(storage);
@@ -92,7 +109,7 @@ function fixture() {
     abort,
     report,
     resolveDatabase,
-    sockets: () => [],
+    sockets: () => sockets,
   };
   const engine = new LogDoEngine(host);
   const setTime = (time: number) => clock.mockReturnValue(time);
@@ -113,6 +130,7 @@ function fixture() {
     report,
     resolveDatabase,
     writeDataPoint,
+    sockets,
     setTime,
     close,
   };
@@ -325,7 +343,7 @@ describe("LogDO host engine", () => {
       const engine = createLogDoRuntime(state, f.env, "site");
       await engine.ingest(request(pv("one")));
       expect(sync).toHaveBeenCalled();
-      expect(f.storage.alarmAt).toBe(now + 60_000);
+      expect(f.storage.alarmAt).toBe(now + 180_000);
       sync.mockRejectedValueOnce(new Error("sync fault"));
       await expect(engine.ingest(request(pv("two")))).rejects.toThrow(
         "sync fault",
@@ -1873,6 +1891,133 @@ describe("LogDO redundant lifecycle admission", () => {
         { visit_id: "visit", perf_lcp_ms: 321 },
       ]);
     } finally {
+      f.close();
+    }
+  });
+});
+
+describe("LogDO demand-aware D1 deadlines", () => {
+  it("arms 180s unattended, accelerates on first viewer, then uses 60s without sliding or extending a batch", async () => {
+    const f = fixture(false);
+    try {
+      await f.engine.ingest(request(pv("one")));
+      expect(f.storage.alarmAt).toBe(now + 180_000);
+      f.setTime(now + 90_000);
+      await f.engine.ingest(
+        request(
+          { kind: "leave", visitId: "one", performanceVisitId: "one" },
+          Date.now(),
+        ),
+      );
+      expect(f.storage.alarmAt).toBe(now + 180_000);
+      expect(f.d1.batchCalls).toBe(0);
+      const socket = viewer(now + 15 * 60_000);
+      f.sockets.push(socket);
+      const before = f.storage.alarmWrites;
+      await f.engine.viewerConnected();
+      expect(f.storage.alarmAt).toBe(Date.now());
+      expect(f.storage.alarmWrites - before).toBe(1);
+      expect(f.d1.batchCalls).toBe(0);
+      await f.engine.viewerConnected();
+      expect(f.storage.alarmWrites - before).toBe(1);
+      expect(await f.engine.initialSnapshot(socket, "compact-v1")).toBe(true);
+      expect(socket.send).toHaveBeenCalled();
+      f.storage.alarmAt = null;
+      await f.engine.alarm();
+      expect(
+        f.d1.db.prepare("SELECT status FROM visits WHERE visit_id='one'").get(),
+      ).toEqual({ status: "complete" });
+      const cleanWrites = f.storage.alarmWrites;
+      await f.engine.viewerConnected();
+      expect(f.storage.alarmWrites).toBe(cleanWrites);
+      await f.engine.ingest(
+        request({ ...pv("two"), visitorId: "two" }, Date.now()),
+      );
+      const observed = Date.now() + 60_000;
+      expect(f.engine.maintenance.diagnostics().d1At).toBe(observed);
+      f.sockets.length = 0;
+      f.setTime(Date.now() + 1000);
+      await f.engine.ingest(
+        request({ ...pv("three"), visitorId: "three" }, Date.now()),
+      );
+      expect(f.engine.maintenance.diagnostics().d1At).toBe(observed);
+      f.setTime(observed);
+      f.storage.alarmAt = null;
+      await f.engine.alarm();
+      await f.engine.ingest(
+        request({ ...pv("four"), visitorId: "four" }, Date.now()),
+      );
+      expect(f.engine.maintenance.diagnostics().d1At).toBe(observed + 180_000);
+      expect(f.abort).not.toHaveBeenCalled();
+    } finally {
+      f.close();
+    }
+  });
+
+  it("ignores expired, closing, revoked and malformed sockets; honors recovered leases", async () => {
+    const f = fixture(false);
+    try {
+      f.sockets.push(viewer(now), viewer(now + 60_000, 2), viewer(0), {
+        readyState: 1,
+        deserializeAttachment: () => null,
+        send: vi.fn(),
+        close: vi.fn(),
+      } as unknown as WebSocket);
+      await f.engine.ingest(request(pv("one")));
+      expect(f.engine.maintenance.diagnostics().d1At).toBe(now + 180_000);
+      f.sockets.length = 0;
+      f.sockets.push(viewer(now + 15 * 60_000));
+      const storage = f.storage.restart();
+      const recovered = new LogDoEngine({ ...f.host, storage });
+      await recovered.reconcile();
+      expect(storage.alarmAt).toBe(now);
+      storage.alarmAt = null;
+      await recovered.alarm();
+      await recovered.ingest(request({ ...pv("two"), visitorId: "two" }));
+      expect(recovered.maintenance.diagnostics().d1At).toBe(now + 60_000);
+      expect(f.abort).not.toHaveBeenCalled();
+    } finally {
+      f.close();
+    }
+  });
+
+  it("does not bypass D1 retry or block a snapshot on an in-flight flush", async () => {
+    const f = fixture(false);
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      await f.engine.ingest(request(pv("one")));
+      f.setTime(now + 180_000);
+      f.resolveDatabase.mockRejectedValueOnce(new Error("offline"));
+      f.storage.alarmAt = null;
+      await f.engine.alarm();
+      const retry = f.engine.maintenance.diagnostics().retryAt!;
+      expect(retry).toBe(now + 210_000);
+      const socket = viewer(now + 15 * 60_000);
+      f.sockets.push(socket);
+      await f.engine.viewerConnected();
+      expect(f.storage.alarmAt).toBe(retry);
+      expect(f.resolveDatabase).toHaveBeenCalledTimes(1);
+      f.setTime(retry);
+      f.resolveDatabase.mockImplementationOnce(async () => {
+        await blocked;
+        return { db: f.db, sitePk: 1 };
+      });
+      f.storage.alarmAt = null;
+      const running = f.engine.alarm();
+      await vi.waitFor(() =>
+        expect(f.resolveDatabase).toHaveBeenCalledTimes(2),
+      );
+      await f.engine.viewerConnected();
+      expect(await f.engine.initialSnapshot(socket, "compact-v1")).toBe(true);
+      release();
+      await running;
+      expect(f.engine.maintenance.diagnostics().retryAt).toBeNull();
+      expect(f.engine.storageEngine.state.dirtyWatermark.size).toBe(0);
+    } finally {
+      release();
       f.close();
     }
   });

@@ -588,6 +588,93 @@ const { Miniflare, convertV4MiniflareOptions } = miniflare;
       await mf.dispose();
     }
     await runCapacityProbe();
+
+    // A real WebSocket upgrade must accelerate an already armed unattended
+    // batch. Observe the natural alarm, never /flush or a synthetic callback.
+    const demand = await startReplayRuntime("v2", "viewer-demand", true);
+    const sockets = [];
+    try {
+      const at = Date.now();
+      await demand.ingest("pageview", "unattended", at);
+      await demand.ingest("leave", "unattended", at + 1);
+      const before = await demand.get("/diagnostic");
+      assert.equal(before.logdo.engine, "v2");
+      assert.ok(before.logdo.schedule.d1At >= at + 180_000);
+      assert.ok(before.logdo.schedule.d1At <= Date.now() + 180_000);
+      assert.equal(before.visits.dirty.total, 1);
+      assert.equal(
+        (await demand.db.prepare("SELECT count(*) AS n FROM visits").first()).n,
+        0,
+      );
+      const connect = async () => {
+        const res = await demand.mf.dispatchFetch("http://local/ws", {
+          headers: {
+            Upgrade: "websocket",
+            "x-insightflare-realtime-user": "viewer",
+            "x-insightflare-realtime-lease-until": String(Date.now() + 600_000),
+          },
+        });
+        assert.equal(res.status, 101);
+        const socket = res.webSocket;
+        assert.ok(socket, "Missing real Workerd WebSocket");
+        sockets.push(socket);
+        const snapshot = new Promise((resolve, reject) => {
+          const timeout = setTimeout(
+            () => reject(new Error("No initial snapshot")),
+            10_000,
+          );
+          socket.addEventListener("message", (event) => {
+            const payload = JSON.parse(String(event.data));
+            if (payload.data?.events) {
+              clearTimeout(timeout);
+              resolve(payload);
+            }
+          });
+        });
+        socket.accept();
+        return snapshot;
+      };
+      const connectedAt = Date.now();
+      const snapshot = await connect();
+      assert.ok(
+        snapshot.data.events.some((event) => event.visitId === "unattended"),
+      );
+      let state = await demand.get("/diagnostic");
+      while (state.visits.dirty.total) {
+        assert.ok(
+          Date.now() - connectedAt < 15_000,
+          "First viewer did not accelerate natural D1 alarm",
+        );
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        state = await demand.get("/diagnostic");
+      }
+      assert.deepEqual(
+        await demand.db.prepare("SELECT visit_id,status FROM visits").first(),
+        { visit_id: "unattended", status: "complete" },
+      );
+      const drainMs = Date.now() - connectedAt;
+      const observedAt = Date.now();
+      await demand.ingest("pageview", "observed", observedAt);
+      const observed = await demand.get("/diagnostic");
+      assert.ok(observed.logdo.schedule.d1At >= observedAt + 60_000);
+      assert.ok(observed.logdo.schedule.d1At <= Date.now() + 60_000);
+      await connect();
+      const second = await demand.get("/diagnostic");
+      assert.equal(second.logdo.schedule.d1At, observed.logdo.schedule.d1At);
+      assert.equal(second.visits.dirty.total, 1);
+      console.log(
+        "REAL_WORKERD_VIEWER_DEMAND_PASS",
+        JSON.stringify({
+          unattendedDelayMs: before.logdo.schedule.d1At - at,
+          observedDelayMs: observed.logdo.schedule.d1At - observedAt,
+          drainMs,
+          secondConnectionPreservedDeadline: true,
+        }),
+      );
+    } finally {
+      for (const socket of sockets) socket.close(1000, "Probe complete");
+      await demand.mf.dispose();
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

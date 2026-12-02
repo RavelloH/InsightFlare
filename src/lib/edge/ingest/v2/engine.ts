@@ -8,6 +8,7 @@ import {
 import type { RealtimeWidgetAggregate } from "@/lib/edge/ingest/realtime-widget";
 import { normalizeIngestRecord } from "@/lib/edge/ingest/record-normalize";
 import type { BufferedCustomEventInput } from "@/lib/edge/ingest/types";
+import { hasAuthorizedRealtimeViewer } from "@/lib/edge/ingest/websocket-support";
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 import type { Env, IngestEnvelopePayload } from "@/lib/edge/types";
 import {
@@ -74,6 +75,8 @@ export class LogDoEngine {
       engine: this.storageEngine,
       now: host.now,
       jitterMs: host.jitterMs,
+      hasRealtimeViewer: () =>
+        hasAuthorizedRealtimeViewer(host.sockets(), host.now()),
       resolveDatabase: host.resolveDatabase,
       durable: host.durable,
       prepareEffects: (line, descriptions) =>
@@ -368,6 +371,10 @@ export class LogDoEngine {
       socket,
       protocol,
     );
+  }
+
+  viewerConnected(): Promise<void> {
+    return this.admitted(() => this.maintenance.viewerConnected());
   }
 
   async reconcile(): Promise<Response> {

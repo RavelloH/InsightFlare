@@ -23,6 +23,9 @@ import type { WalStorage } from "./wal";
 const LIFECYCLE_BUDGET = 128;
 const SOFT_DELAY_MS = 15 * 60_000;
 const CONTINUE_MS = 1_000;
+// Only LogDO relaxes the healthy deadline when no authorized dashboard
+// is viewing this site. Never extend an already armed batch.
+const UNOBSERVED_D1_FLUSH_INTERVAL_MS = 180_000;
 // Keep a tiny unconsumed control suffix instead of chasing the ack that
 // each receipt itself appends. Only retire larger suffixes at maintenance.
 const CONTROL_RETIRE_MIN_LINES = 32;
@@ -53,6 +56,8 @@ interface MaintenanceHost {
   resolveDatabase: () => Promise<{ db: DatabaseRuntime; sitePk: number }>;
   now: () => number;
   jitterMs: () => number;
+  /** Omitted by standalone maintenance hosts: preserve the 60s contract. */
+  hasRealtimeViewer?: () => boolean;
   /** Must confirm storage and the scheduled alarm before exposing effects. */
   durable: () => Promise<void>;
   prepareEffects?: (
@@ -220,8 +225,22 @@ export class LogDoMaintenance {
       (engine.state.dirtyWatermark.size > 0 ||
         (changed && (line.k === "ev" || line.k === "id" || line.k === "leave")))
     )
-      this.d1At = now() + D1_FLUSH_INTERVAL_MS;
+      this.d1At =
+        now() +
+        (this.host.hasRealtimeViewer?.() === false
+          ? UNOBSERVED_D1_FLUSH_INTERVAL_MS
+          : D1_FLUSH_INTERVAL_MS);
     if (this.softAt === null) this.softAt = now() + SOFT_DELAY_MS;
+  }
+
+  /** A 0 -> 1 authorized viewer transition accelerates existing work only.
+   * Reuse the ordinary alarm and its retry/budget/single-owner semantics.
+   * Never call the exclusive E2E force drain from a dashboard handshake. */
+  async viewerConnected(): Promise<void> {
+    const { engine, now } = this.host;
+    if (!hasPendingD1Work(engine.state)) return;
+    this.d1At = Math.min(this.d1At ?? Infinity, now());
+    await this.confirm();
   }
 
   private persistGC() {
