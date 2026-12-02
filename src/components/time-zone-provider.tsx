@@ -48,7 +48,8 @@ export function AccountPreferencesProvider({
       current.timeZone === next.timeZone &&
       current.preferredLocale === next.preferredLocale &&
       current.contrastPreference === next.contrastPreference &&
-      current.colorVisionPreference === next.colorVisionPreference
+      current.colorVisionPreference === next.colorVisionPreference &&
+      current.adaptiveIconInversion === next.adaptiveIconInversion
         ? current
         : next,
     );
@@ -145,6 +146,7 @@ export function useAccountPreferencesFromUser(user: {
     preferredLocale,
     contrastPreference,
     colorVisionPreference,
+    adaptiveIconInversion,
   } = readAccountPreferences(user.preferences, user);
   useClientLayoutEffect(() => {
     if (!userId) return;
@@ -153,6 +155,7 @@ export function useAccountPreferencesFromUser(user: {
       preferredLocale,
       contrastPreference,
       colorVisionPreference,
+      adaptiveIconInversion,
     });
     return () => setAccountPreferences(readAccountPreferences(null));
   }, [
@@ -161,6 +164,7 @@ export function useAccountPreferencesFromUser(user: {
     preferredLocale,
     contrastPreference,
     colorVisionPreference,
+    adaptiveIconInversion,
     userId,
   ]);
 }

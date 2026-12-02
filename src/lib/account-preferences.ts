@@ -42,6 +42,9 @@ export function readAccountPreferences(
     ...(isColorVisionPreference(record.colorVisionPreference)
       ? { colorVisionPreference: record.colorVisionPreference }
       : {}),
+    ...(typeof record.adaptiveIconInversion === "boolean"
+      ? { adaptiveIconInversion: record.adaptiveIconInversion }
+      : {}),
     timeZone: normalizeTimeZone(zone),
     preferredLocale: isValidLocale(locale) ? locale : "",
   };
@@ -77,6 +80,13 @@ export function parseAccountPreferencesPatch(
       if (!isColorVisionPreference(raw))
         return { ok: false, error: "Invalid color vision preference" };
       patch.colorVisionPreference = raw;
+    } else if (key === "adaptiveIconInversion") {
+      if (typeof raw !== "boolean")
+        return {
+          ok: false,
+          error: "Invalid adaptive icon inversion preference",
+        };
+      patch.adaptiveIconInversion = raw;
     } else {
       return { ok: false, error: "Unknown account preference" };
     }

@@ -50,15 +50,20 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   const [system, setSystem] = useState<"light" | "dark">("light");
   const [hydrated, setHydrated] = useState(false);
   const {
-    preferences: { contrastPreference, colorVisionPreference },
+    preferences: {
+      contrastPreference,
+      colorVisionPreference,
+      adaptiveIconInversion,
+    },
   } = useAccountPreferences();
   const displayPreferences = useMemo(
     () =>
       normalizeDisplayPreferences({
         contrastPreference,
         colorVisionPreference,
+        adaptiveIconInversion,
       }),
-    [contrastPreference, colorVisionPreference],
+    [contrastPreference, colorVisionPreference, adaptiveIconInversion],
   );
   const [systemContrast, setSystemContrast] = useState(false);
   const resolvedContrast =
@@ -97,6 +102,9 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
       displayPreferences.contrastPreference;
     document.documentElement.dataset.colorVision =
       displayPreferences.colorVisionPreference;
+    document.documentElement.dataset.adaptiveIconInversion = String(
+      displayPreferences.adaptiveIconInversion,
+    );
   }, [displayPreferences]);
 
   const setTheme = useCallback((nextTheme: Theme) => {

@@ -2,6 +2,11 @@
 @import "tailwindcss/utilities.css" layer(utilities);
 @source "./src";
 
+/* The app may opt out of adaptive brand artwork without remounting images. */
+:root[data-adaptive-icon-inversion="false"] [data-adaptive-icon-inversion] {
+  filter: none;
+}
+
 /* A marker can mount before the chart's initial reveal finishes. Allow the
    chart to settle briefly, then reveal the marker as a single keyed group. */
 @keyframes annotation-appear {

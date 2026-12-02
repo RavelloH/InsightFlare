@@ -138,7 +138,8 @@ export function AccountSettingsClient({
   const [displaySaving, setDisplaySaving] = useState(false);
   const displayChanged =
     displayDraft.contrastPreference !== displaySaved.contrastPreference ||
-    displayDraft.colorVisionPreference !== displaySaved.colorVisionPreference;
+    displayDraft.colorVisionPreference !== displaySaved.colorVisionPreference ||
+    displayDraft.adaptiveIconInversion !== displaySaved.adaptiveIconInversion;
   const [profileUser, setProfileUser] = useState(user);
   const [profileName, setProfileName] = useState(user.name || "");
   const [profileUsername, setProfileUsername] = useState(user.username || "");
@@ -476,6 +477,10 @@ export function AccountSettingsClient({
             ...(displayDraft.colorVisionPreference !==
             displaySaved.colorVisionPreference
               ? { colorVisionPreference: displayDraft.colorVisionPreference }
+              : {}),
+            ...(displayDraft.adaptiveIconInversion !==
+            displaySaved.adaptiveIconInversion
+              ? { adaptiveIconInversion: displayDraft.adaptiveIconInversion }
               : {}),
           },
         },
@@ -1042,6 +1047,42 @@ export function AccountSettingsClient({
                     <SelectItem value="high">{copy.contrastHigh}</SelectItem>
                   </SelectContent>
                 </Select>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="account-adaptive-icon-inversion">
+                  {copy.adaptiveIconInversionLabel}
+                </FieldLabel>
+                <Select
+                  value={
+                    displayDraft.adaptiveIconInversion ? "enabled" : "disabled"
+                  }
+                  disabled={displaySaving}
+                  onValueChange={(value) => {
+                    if (value === "enabled" || value === "disabled")
+                      setDisplayDraft((current) => ({
+                        ...current,
+                        adaptiveIconInversion: value === "enabled",
+                      }));
+                  }}
+                >
+                  <SelectTrigger
+                    id="account-adaptive-icon-inversion"
+                    className="w-full"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="enabled">
+                      {copy.adaptiveIconInversionEnabled}
+                    </SelectItem>
+                    <SelectItem value="disabled">
+                      {copy.adaptiveIconInversionDisabled}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                <FieldDescription>
+                  {copy.adaptiveIconInversionDescription}
+                </FieldDescription>
               </Field>
               <div className="flex justify-start">
                 <Button

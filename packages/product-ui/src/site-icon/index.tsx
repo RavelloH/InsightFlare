@@ -180,6 +180,7 @@ function AdaptiveSiteIconImage({
       {src && status !== "failed" && (
         <img
           ref={handleImageRef}
+          data-adaptive-icon-inversion
           src={src}
           alt=""
           width={size}

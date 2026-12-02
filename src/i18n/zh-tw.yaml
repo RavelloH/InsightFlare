@@ -2165,6 +2165,10 @@ siteSettings:
 accountSettings:
   displayPreferencesTitle: "輔助顯示"
   displayPreferencesDescription: "調整介面與資料圖表的可辨識度，設定隨帳戶在裝置間同步。"
+  adaptiveIconInversionLabel: "圖示自動反轉"
+  adaptiveIconInversionDescription: "在深色模式下自動調整較暗的圖示，提高辨識度。"
+  adaptiveIconInversionEnabled: "開啟"
+  adaptiveIconInversionDisabled: "關閉"
   colorVisionLabel: "色覺適配"
   colorVisionAccessible: "色覺輔助"
   colorVisionDescription: "改善紅綠色覺辨識困難時的資料及狀態區分。"
