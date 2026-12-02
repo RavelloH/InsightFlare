@@ -1315,9 +1315,12 @@ describe("LogDO alarm concurrency and maintenance closeout", () => {
       f.setTime(now + 60_000);
       storage.alarmAt = null;
       const fired = engine.alarm();
-      await vi.waitFor(() => expect(f.resolveDatabase).toHaveBeenCalled());
+      // The owner now confirms the next local alarm before D1. It must
+      // not start D1 behind a blocked alarm reconciliation.
+      expect(f.resolveDatabase).not.toHaveBeenCalled();
       release();
       await Promise.all([reconciling, fired]);
+      expect(f.resolveDatabase).toHaveBeenCalledTimes(1);
       expect(read.mock.calls.length).toBeGreaterThanOrEqual(2);
       expect(storage.alarmAt).not.toBeNull();
       expect(storage.alarmAt).toBeGreaterThan(Date.now());
@@ -1372,7 +1375,16 @@ describe("LogDO alarm concurrency and maintenance closeout", () => {
       await running;
       expect(read).toHaveBeenCalled();
       expect(f.storage.alarmAt).not.toBeNull();
-      expect(f.storage.alarmAt).toBeGreaterThan(Date.now());
+      expect(f.storage.alarmAt).toBeGreaterThanOrEqual(Date.now());
+      // Idle demotion/GC are deferred while D1 owns its horizon. They
+      // may become immediately due after the long wait, but must not
+      // repeatedly re-arm the same consumed deadline.
+      if (f.storage.alarmAt === Date.now()) {
+        f.storage.alarmAt = null;
+        await f.engine.alarm();
+        expect(f.storage.alarmAt).not.toBeNull();
+        expect(f.storage.alarmAt).toBeGreaterThan(Date.now());
+      }
       expect(f.engine.storageEngine.state.dirtyWatermark.size).toBe(0);
     } finally {
       release();
@@ -2021,4 +2033,100 @@ describe("LogDO demand-aware D1 deadlines", () => {
       f.close();
     }
   });
+});
+
+describe("LogDO lifecycle during slow D1", () => {
+  it.each(["resolve", "batch"] as const)(
+    "finalizes hidden visits and emits AE while %s is still pending",
+    async (where) => {
+      const f = fixture();
+      let release!: () => void;
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let entered = false;
+      let running: Promise<void> | undefined;
+      const original = f.db.batch.bind(f.db);
+      const spy = vi
+        .spyOn(f.db, "batch")
+        .mockImplementation(async (statements) => {
+          if (
+            where === "batch" &&
+            !entered &&
+            statements.some((s) => s.tag === "ingest.visits.upsert_state")
+          ) {
+            entered = true;
+            await blocked;
+          }
+          return original(statements);
+        });
+      try {
+        await f.engine.ingest(request(pv("slow")));
+        f.setTime(now + 1000);
+        await f.engine.ingest(
+          request(
+            { kind: "visibility", visitId: "slow", visibilityState: "hidden" },
+            Date.now(),
+          ),
+        );
+        if (where === "resolve")
+          f.resolveDatabase.mockImplementationOnce(async () => {
+            entered = true;
+            await blocked;
+            return { db: f.db, sitePk: 1 };
+          });
+        const finalized = () =>
+          f.writeDataPoint.mock.calls.filter(
+            ([point]) => point.doubles?.[0] === 2,
+          ).length;
+        expect(finalized()).toBe(0);
+        f.setTime(now + 60_000);
+        f.storage.alarmAt = null;
+        running = f.engine.alarm();
+        await vi.waitFor(() => expect(entered).toBe(true));
+        // No extra ingress: the first alarm itself must durably schedule the
+        // local expiry while the D1 owner remains suspended.
+        const deadline = f.storage.alarmAt!;
+        expect(deadline).toBeGreaterThanOrEqual(now + 30 * 60_000 + 1000);
+        expect(deadline).toBeLessThanOrEqual(now + 31 * 60_000);
+        const before = f.d1.batchCalls;
+        f.setTime(deadline);
+        f.storage.alarmAt = null;
+        await f.engine.alarm();
+        const state = f.engine.storageEngine.state;
+        expect(state.visits.get("slow")).toMatchObject({
+          status: "complete",
+          exitReason: "hidden_timeout",
+        });
+        expect(finalized()).toBe(1);
+        expect(f.resolveDatabase).toHaveBeenCalledTimes(1);
+        expect(f.d1.batchCalls).toBe(before);
+        // A duplicate local alarm must neither send the fact again nor
+        // start a second D1 owner.
+        await f.engine.alarm();
+        expect(finalized()).toBe(1);
+        expect(f.d1.batchCalls).toBe(before);
+        release();
+        await running;
+        if (where === "batch")
+          expect(state.dirtyWatermark.has("slow")).toBe(true);
+        await f.engine.forceFlush();
+        expect(
+          f.d1.db
+            .prepare(
+              "SELECT status,exit_reason FROM visits WHERE visit_id='slow'",
+            )
+            .get(),
+        ).toEqual({ status: "complete", exit_reason: "hidden_timeout" });
+        expect(state.dirtyWatermark.size).toBe(0);
+        expect(finalized()).toBe(1);
+        expect(f.abort).not.toHaveBeenCalled();
+      } finally {
+        release();
+        await running?.catch(() => {});
+        spy.mockRestore();
+        f.close();
+      }
+    },
+  );
 });

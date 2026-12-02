@@ -279,7 +279,17 @@ function visitState(row: Row, pv: NormalizedPageview, seq: number): VisitState {
     lastSeq: seq,
     status,
     lastActivityAt: number(row, "last_activity_at"),
-    visibilityAt: n("hidden_at"),
+    // A pre-upgrade V1 row cannot distinguish a visible transition
+    // from later activity once hidden_at has been cleared. Use the
+    // conservative activity watermark for those unknown rows only.
+    // New V1 rows and V2 rollback exports carry the exact watermark.
+    visibilityAt:
+      n("visibility_at") === 0
+        ? null
+        : (n("visibility_at") ??
+          (number(row, "last_activity_at") > pv.startedAt
+            ? number(row, "last_activity_at")
+            : n("hidden_at"))),
     hiddenAt: n("hidden_at"),
     endedAt: n("ended_at"),
     finalizedAt: n("finalized_at"),

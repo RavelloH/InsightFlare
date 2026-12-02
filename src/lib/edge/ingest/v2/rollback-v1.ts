@@ -1,5 +1,6 @@
 import type { DatabaseRuntime } from "@/lib/db";
 import { insertBufferedVisitRow } from "@/lib/edge/ingest/buffer-store";
+import { ensureVisitVisibilityColumn } from "@/lib/edge/ingest/schema";
 import type { SqlBinding } from "@/lib/edge/ingest/sql";
 import { toUnixSeconds } from "@/lib/edge/ingest/time";
 
@@ -111,6 +112,9 @@ export async function rollbackToV1(input: {
     const retryError = streamRetry
       ? (streamRetry.lastError ?? "LogDO D1 retry pending")
       : null;
+    // A V2-authoritative object may have been activated before the
+    // local visibility column was introduced. Upgrade inside export.
+    ensureVisitVisibilityColumn(storage.sql);
     // The old V1 buffer is a stale snapshot, not a merge target.
     // Replacement and marker switch must commit together.
     for (const table of [
@@ -145,6 +149,7 @@ export async function rollbackToV1(input: {
       insertBufferedVisitRow(writer, {
         ...row,
         hiddenAt: visit.hiddenAt,
+        visibilityAt: visit.visibilityAt ?? 0,
         dirty,
         flushAttempts: dirty ? (streamRetry?.failures ?? 0) : 0,
         flushDueAt: dirty ? retryDueAt : null,

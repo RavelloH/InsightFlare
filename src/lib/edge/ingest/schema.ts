@@ -112,6 +112,13 @@ function ensureColumn(
   sql.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${columnType}`);
 }
 
+/** NULL means the legacy watermark is unknown; zero means no transition. */
+export function ensureVisitVisibilityColumn(
+  sql: DurableObjectSqlStorage,
+): void {
+  ensureColumn(sql, "buffered_visits", "visibility_at", "INTEGER");
+}
+
 const LEGACY_EVENT_CONTEXT_COLUMNS = [
   "visitor_id",
   "session_id",
@@ -378,6 +385,7 @@ export function initializeIngestSqlSchema(
         started_at INTEGER NOT NULL,
         last_activity_at INTEGER NOT NULL,
         hidden_at INTEGER,
+        visibility_at INTEGER,
         ended_at INTEGER,
         finalized_at INTEGER,
         duration_ms INTEGER,
@@ -441,6 +449,7 @@ export function initializeIngestSqlSchema(
   ensureColumn(sql, "buffered_visits", "user_id", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(sql, "buffered_visits", "user_name", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(sql, "buffered_visits", "hidden_at", "INTEGER");
+  ensureVisitVisibilityColumn(sql);
   ensureColumn(sql, "buffered_visits", "next_due_at", "INTEGER");
   ensureColumn(sql, "buffered_visits", "flush_due_at", "INTEGER");
   ensureColumn(

@@ -1570,6 +1570,7 @@ export class IngestDurableObject extends DurableObject {
           UPDATE buffered_visits
           SET status = 'hidden_pending',
               hidden_at = ?,
+              visibility_at = ?,
               last_activity_at = CASE WHEN last_activity_at > ? THEN last_activity_at ELSE ? END,
               dirty = 1,
               buffer_revision = buffer_revision + 1,
@@ -1588,7 +1589,9 @@ export class IngestDurableObject extends DurableObject {
           WHERE site_id = ?
             AND visit_id = ?
             AND status = 'open'
+            AND (visibility_at IS NULL OR visibility_at <= ?)
         `,
+        record.eventAt,
         record.eventAt,
         record.eventAt,
         record.eventAt,
@@ -1600,12 +1603,14 @@ export class IngestDurableObject extends DurableObject {
         updatedAt,
         record.siteId,
         record.visitId,
+        record.eventAt,
       );
       if (rowsWritten === 0) {
         rowsWritten = this.sqlRun(
           `
             UPDATE buffered_visits
             SET hidden_at = COALESCE(hidden_at, ?),
+                visibility_at = ?,
                 last_activity_at = CASE WHEN last_activity_at > ? THEN last_activity_at ELSE ? END,
                 dirty = 1,
                 buffer_revision = buffer_revision + 1,
@@ -1624,11 +1629,13 @@ export class IngestDurableObject extends DurableObject {
             WHERE site_id = ?
               AND visit_id = ?
               AND status = 'hidden_pending'
+              AND (visibility_at IS NULL OR visibility_at <= ?)
               AND (
                 last_activity_at < ?
                 OR (hidden_at IS NULL AND last_activity_at = ?)
               )
           `,
+          record.eventAt,
           record.eventAt,
           record.eventAt,
           record.eventAt,
@@ -1641,6 +1648,7 @@ export class IngestDurableObject extends DurableObject {
           updatedAt,
           record.siteId,
           record.visitId,
+          record.eventAt,
           record.eventAt,
           record.eventAt,
         );
@@ -1661,6 +1669,7 @@ export class IngestDurableObject extends DurableObject {
         UPDATE buffered_visits
         SET status = 'open',
             hidden_at = NULL,
+            visibility_at = ?,
             last_activity_at = CASE WHEN last_activity_at > ? THEN last_activity_at ELSE ? END,
             dirty = 1,
             buffer_revision = buffer_revision + 1,
@@ -1679,8 +1688,10 @@ export class IngestDurableObject extends DurableObject {
         WHERE site_id = ?
           AND visit_id = ?
           AND status = 'hidden_pending'
-          AND (hidden_at IS NULL OR ? - hidden_at <= ?)
+          AND (visibility_at IS NULL OR visibility_at <= ?)
+          AND (hidden_at IS NULL OR (? >= hidden_at AND ? - hidden_at <= ?))
       `,
+      record.eventAt,
       record.eventAt,
       record.eventAt,
       flushDueAt,
@@ -1691,6 +1702,8 @@ export class IngestDurableObject extends DurableObject {
       updatedAt,
       record.siteId,
       record.visitId,
+      record.eventAt,
+      record.eventAt,
       record.eventAt,
       HIDDEN_LEAVE_GRACE_MS,
     );

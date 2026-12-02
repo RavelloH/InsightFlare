@@ -589,6 +589,70 @@ const { Miniflare, convertV4MiniflareOptions } = miniflare;
     }
     await runCapacityProbe();
 
+    // The accepted visibility watermark must survive both migration and
+    // ordinary V2 restart, including a later custom-event activity time.
+    const visibilityProbe = async (version, scope) => {
+      const at = Date.now() - 10_000;
+      const seed = await startReplayRuntime(version, scope, true);
+      try {
+        await seed.ingest("pageview", "visibility-visit", at);
+        await seed.ingest("visibility", "visibility-visit", at + 1000, {
+          visibilityState: "hidden",
+        });
+        await seed.ingest("visibility", "visibility-visit", at + 2000, {
+          visibilityState: "visible",
+        });
+        await seed.ingest("custom_event", "visibility-visit", at + 4000, {
+          eventId: "visibility-activity",
+          eventName: "click",
+          eventData: {},
+        });
+        await seed.flush();
+      } finally {
+        await seed.mf.dispose();
+      }
+      const runtime = await startReplayRuntime("v2", scope, false);
+      try {
+        await runtime.ingest("visibility", "visibility-visit", at + 1500, {
+          visibilityState: "hidden",
+        });
+        await runtime.flush();
+        const query = () =>
+          runtime.db
+            .prepare(
+              "SELECT status,last_activity_at FROM visits WHERE visit_id='visibility-visit'",
+            )
+            .first();
+        const stale = await query();
+        assert.equal(stale.status, "open");
+        assert.equal(stale.last_activity_at, at + 4000);
+        // An actual visibility transition may predate non-visibility
+        // activity. Do not use last_activity_at for known watermarks.
+        await runtime.ingest("visibility", "visibility-visit", at + 3000, {
+          visibilityState: "hidden",
+        });
+        await runtime.flush();
+        const valid = await query();
+        assert.equal(valid.status, "hidden_pending");
+        return { stale: stale.status, valid: valid.status };
+      } finally {
+        await runtime.mf.dispose();
+      }
+    };
+    const migratedVisibility = await visibilityProbe(
+      "v1",
+      "visibility-migrated",
+    );
+    const restartedVisibility = await visibilityProbe(
+      "v2",
+      "visibility-restarted",
+    );
+    assert.deepEqual(migratedVisibility, restartedVisibility);
+    console.log(
+      "REAL_WORKERD_VISIBILITY_WATERMARK_PASS",
+      JSON.stringify(migratedVisibility),
+    );
+
     // A real WebSocket upgrade must accelerate an already armed unattended
     // batch. Observe the natural alarm, never /flush or a synthetic callback.
     const demand = await startReplayRuntime("v2", "viewer-demand", true);

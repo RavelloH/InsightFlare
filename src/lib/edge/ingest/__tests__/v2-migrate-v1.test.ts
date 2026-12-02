@@ -904,3 +904,81 @@ describe("LogDO rollback receipt and admission boundaries", () => {
     }
   });
 });
+
+describe("LogDO V1 visibility watermarks", () => {
+  it("uses a conservative fallback for old V1 rows and preserves exact or absent watermarks through rollback and re-entry", async () => {
+    const f = fixture();
+    try {
+      f.seedVisit("legacy", 1);
+      f.seedVisit("exact", 1);
+      f.seedVisit("absent", 1);
+      f.seedVisit("hidden", 1, "hidden_pending");
+      f.storage.db.exec(
+        "UPDATE buffered_visits SET visibility_at=started_at+500 WHERE visit_id='exact'; UPDATE buffered_visits SET visibility_at=0 WHERE visit_id='absent'; UPDATE buffered_visits SET hidden_at=started_at+250 WHERE visit_id='hidden'",
+      );
+      importV1(f.storage, await f.prepare(), NOW);
+      const engine = new LogDoStorageEngine(f.storage, () => {});
+      const state = engine.state;
+      expect(state.visits.get("legacy")?.visibilityAt).toBe(NOW - 1000);
+      expect(state.visits.get("exact")?.visibilityAt).toBe(NOW - 1500);
+      expect(state.visits.get("absent")?.visibilityAt).toBeNull();
+      expect(state.visits.get("hidden")?.visibilityAt).toBe(NOW - 1000);
+      const hide = (visitId: string, eventAt: number) =>
+        engine.append({
+          k: "vis",
+          t: NOW,
+          r: {
+            kind: "visibility",
+            siteId: "site",
+            visitId,
+            visibilityState: "hidden",
+            eventAt,
+            receivedAt: NOW,
+          },
+        });
+      expect(hide("legacy", NOW - 1500).result.changed).toBe(false);
+      expect(state.visits.get("legacy")?.status).toBe("open");
+      // Known precise watermark must not be confused with more recent
+      // non-visibility activity.
+      expect(hide("exact", NOW - 1250).result.changed).toBe(true);
+      expect(state.visits.get("exact")?.visibilityAt).toBe(NOW - 1250);
+      expect(hide("absent", NOW - 1750).result.changed).toBe(true);
+      const back = await rollbackToV1({
+        storage: f.storage,
+        engine,
+        db: f.db,
+        siteId: "site",
+        sitePk: 1,
+        now: NOW,
+      });
+      expect(
+        f.storage.db
+          .prepare(
+            "SELECT visibility_at FROM buffered_visits WHERE visit_id='exact'",
+          )
+          .get(),
+      ).toEqual({ visibility_at: NOW - 1250 });
+      const prepared = await prepareV1Migration({
+        db: f.db,
+        siteId: "site",
+        sitePk: 1,
+        now: NOW + 1,
+        base: back,
+      });
+      importV1(f.storage, prepared, NOW + 1);
+      const recovered = new LogDoStorageEngine(f.storage.restart(), () => {});
+      expect(recovered.state.visits.get("legacy")?.visibilityAt).toBe(
+        NOW - 1000,
+      );
+      expect(recovered.state.visits.get("exact")).toMatchObject({
+        visibilityAt: NOW - 1250,
+        status: "hidden_pending",
+      });
+      expect(recovered.state.visits.get("absent")?.visibilityAt).toBe(
+        NOW - 1750,
+      );
+    } finally {
+      f.close();
+    }
+  });
+});

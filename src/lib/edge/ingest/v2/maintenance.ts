@@ -101,6 +101,9 @@ export class LogDoMaintenance {
   private gcRescan = false;
   private gcInProgress = false;
   private running = false;
+  // The D1 owner retains its single-flight receipt/cursor lock, but network
+  // waits must not monopolize local lifecycle deadlines.
+  private awaitingD1 = false;
   private readonly dependencyEffectKeys = new Set<string>();
   private alarmQueue: Promise<unknown> = Promise.resolve();
   private effectQueue: Promise<void> = Promise.resolve();
@@ -323,6 +326,13 @@ export class LogDoMaintenance {
       const due = coalesceLocalDeadline(at, now);
       return due === null ? null : Math.max(due, this.localResumeAt);
     };
+    // The in-flight owner will resume D1 and GC/retention after its
+    // network operation settles. Only schedule independent lifecycle work
+    // while it waits; never poll D1 at one-second intervals.
+    if (this.awaitingD1) {
+      const due = localAt(index.nextDeadline());
+      return due === null ? null : Math.max(due, now + CONTINUE_MS);
+    }
     const maintenanceAt = Math.min(
       localAt(this.retentionAt) ?? Infinity,
       this.gcAt ?? Infinity,
@@ -616,7 +626,18 @@ export class LogDoMaintenance {
     // before the single-flight guard so the current owner can re-arm it.
     this.alarmKnown = false;
     this.alarmGeneration++;
-    if (this.running) return;
+    if (this.running) {
+      if (this.awaitingD1) {
+        // Synchronous local append/reduce is safe alongside a fixed D1
+        // horizon; a later revision remains dirty after the older ACK.
+        // Never enter the consumer, demote, checkpoint or collect here.
+        const at = this.host.now();
+        this.localResumeAt = at + CONTINUE_MS;
+        await this.lifecycle(at);
+        await this.confirm();
+      }
+      return;
+    }
     this.running = true;
     try {
       const { engine, now } = this.host;
@@ -653,6 +674,10 @@ export class LogDoMaintenance {
         (mainDue || dependencyDue) &&
         (this.retryAt === null || this.retryAt <= at)
       ) {
+        this.awaitingD1 = true;
+        // Persist the next local lifecycle alarm BEFORE potentially
+        // unbounded D1 I/O. No ingress is required to rearm it.
+        await this.confirm();
         try {
           const { db, sitePk } = await this.host.resolveDatabase();
           await this.consumer.flush({
@@ -682,6 +707,8 @@ export class LogDoMaintenance {
         } catch (error) {
           this.recordFailure(now(), error);
           this.host.report("d1", error);
+        } finally {
+          this.awaitingD1 = false;
         }
       }
       const maintenanceAt = now();
@@ -756,6 +783,7 @@ export class LogDoMaintenance {
       }
     } finally {
       this.localResumeAt = this.host.now() + CONTINUE_MS;
+      this.awaitingD1 = false;
       this.running = false;
       await this.confirm();
     }

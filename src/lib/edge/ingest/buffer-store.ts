@@ -544,6 +544,7 @@ function insertBufferedVisitRowIfAbsent(
     row.startedAt,
     row.lastActivityAt,
     row.hiddenAt ?? null,
+    row.visibilityAt ?? null,
     row.endedAt,
     row.finalizedAt,
     row.durationMs,
@@ -602,7 +603,7 @@ function insertBufferedVisitRowIfAbsent(
     `
       INSERT INTO buffered_visits (
         visit_id, site_id, visitor_id, session_id, status, started_at, last_activity_at,
-        hidden_at, ended_at, finalized_at, duration_ms, duration_source, exit_reason,
+        hidden_at, visibility_at, ended_at, finalized_at, duration_ms, duration_source, exit_reason,
         pathname, query_string, hash_fragment, hostname, title, referrer_url, referrer_host,
         utm_source, utm_medium, utm_campaign, utm_term, utm_content,
         is_eu, country, region, region_code, city, continent, latitude, longitude,
@@ -640,6 +641,7 @@ export async function insertVisit(
     "open",
     record.startedAt,
     record.startedAt,
+    0, // Known new Visit, no visibility transition yet.
     record.pathname,
     record.queryString,
     record.hashFragment,
@@ -692,7 +694,7 @@ export async function insertVisit(
   const rowsWritten = context.sqlRun(
     `
       INSERT INTO buffered_visits (
-          visit_id, site_id, visitor_id, session_id, status, started_at, last_activity_at,
+          visit_id, site_id, visitor_id, session_id, status, started_at, last_activity_at, visibility_at,
           pathname, query_string, hash_fragment, hostname, title, referrer_url, referrer_host,
           utm_source, utm_medium, utm_campaign, utm_term, utm_content,
           is_eu, country, region, region_code, city, continent, latitude, longitude,
