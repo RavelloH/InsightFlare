@@ -48,12 +48,18 @@ import {
 import { toast } from "sonner";
 
 import {
+  ResourceEmptyPreview,
+  ResourceEmptyState,
+} from "@/components/dashboard/common/resource-empty-state";
+import {
   buildTimeZoneOptions,
   supportedTimeZones,
 } from "@/lib/analytics/time-zone";
 import { fetchGoals } from "@/lib/dashboard/client/data/goals";
 import { intlLocale } from "@/lib/dashboard/format";
+import { onboardingPreview } from "@/lib/dashboard/onboarding-preview";
 import { type Locale } from "@/lib/i18n/config";
+import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 import type {
   WidgetConfig,
   WidgetData,
@@ -98,7 +104,23 @@ interface WidgetsManagerProps {
   sites: WidgetSite[];
 }
 
-export function WidgetsManager({ locale, teamId, sites }: WidgetsManagerProps) {
+export function WidgetsManager(props: WidgetsManagerProps) {
+  const copy = widgetLabels(props.locale);
+  if (onboardingPreview("resources"))
+    return (
+      <ResourceEmptyPreview
+        pageTitle={copy.title}
+        pageDescription={copy.subtitle}
+        title={copy.noWidgets}
+        description={copy.subtitle}
+        icon={<RiLineChartLine className="size-6" />}
+        actionLabel={props.sites.length ? copy.create : undefined}
+        previewLabel={getRuntimeMessages(props.locale).onboarding.preview}
+      />
+    );
+  return <WidgetsManagerContent {...props} />;
+}
+function WidgetsManagerContent({ locale, teamId, sites }: WidgetsManagerProps) {
   const copy = useMemo(() => widgetLabels(locale), [locale]);
   const timeZones = useMemo(() => supportedTimeZones(), []);
   const timeZoneTimestamp = useMemo(() => Date.now(), []);
@@ -659,17 +681,17 @@ export function WidgetsManager({ locale, teamId, sites }: WidgetsManagerProps) {
                 </CardContent>
               </Card>
             ) : visibleRecords.length === 0 ? (
-              <Card>
-                <CardContent className="flex min-h-44 flex-col items-center justify-center gap-3 text-center">
-                  <RiLineChartLine
-                    className="size-8 text-muted-foreground/70"
-                    aria-hidden="true"
-                  />
-                  <p className="text-sm text-muted-foreground">
-                    {copy.noWidgets}
-                  </p>
-                </CardContent>
-              </Card>
+              <ResourceEmptyState
+                title={copy.noWidgets}
+                description={records.length === 0 ? copy.subtitle : undefined}
+                icon={<RiLineChartLine className="size-6" />}
+                actionLabel={copy.create}
+                onCreate={
+                  records.length === 0 && sites.length > 0
+                    ? () => openCreate()
+                    : undefined
+                }
+              />
             ) : (
               <>
                 <div className="grid auto-rows-[8px] grid-flow-row-dense grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))] gap-x-4">

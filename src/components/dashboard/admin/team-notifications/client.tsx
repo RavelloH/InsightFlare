@@ -49,9 +49,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import {
+  ResourceEmptyPreview,
+  ResourceEmptyState,
+} from "@/components/dashboard/common/resource-empty-state";
+import {
   managementQueryOptions,
   type TeamNotificationsInitialData,
 } from "@/lib/dashboard/management-data";
+import { onboardingPreview } from "@/lib/dashboard/onboarding-preview";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import {
   type MemberData,
@@ -134,7 +139,23 @@ export function teamNotificationsQueryOptions(
   );
 }
 
-export function TeamNotificationsClient({
+export function TeamNotificationsClient(props: TeamNotificationsClientProps) {
+  const copy = props.messages.teamManagement.notifications;
+  if (onboardingPreview("resources"))
+    return (
+      <ResourceEmptyPreview
+        pageTitle={copy.title}
+        pageDescription={copy.subtitle}
+        title={copy.empty}
+        description={copy.subtitle}
+        icon={<RiNotification3Line className="size-6" />}
+        actionLabel={copy.createRule}
+        previewLabel={props.messages.onboarding.preview}
+      />
+    );
+  return <TeamNotificationsClientContent {...props} />;
+}
+function TeamNotificationsClientContent({
   locale,
   messages,
   teamId,
@@ -469,13 +490,15 @@ export function TeamNotificationsClient({
                     {copy.loadRulesFailed}
                   </div>
                 ) : rules.length === 0 ? (
-                  <div
+                  <ResourceEmptyState
                     key="empty"
-                    className="flex flex-col items-center gap-3 py-12 text-center text-sm text-muted-foreground"
-                  >
-                    <RiNotification3Line className="size-8 text-muted-foreground/70" />
-                    <p>{copy.empty}</p>
-                  </div>
+                    embedded
+                    title={copy.empty}
+                    description={copy.subtitle}
+                    icon={<RiNotification3Line className="size-6" />}
+                    actionLabel={copy.createRule}
+                    onCreate={canCreateRule ? openCreate : undefined}
+                  />
                 ) : (
                   <Table key="data">
                     <TableHeader>

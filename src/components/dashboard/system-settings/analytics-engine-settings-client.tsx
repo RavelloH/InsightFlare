@@ -34,6 +34,11 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import {
+  AnalyticsEngineDeployAction,
+  analyticsEngineGuideLinks,
+  AnalyticsEngineManualSetup,
+} from "@/components/dashboard/common/analytics-engine-setup-actions";
+import {
   EVENT_ANALYTICS_DATASET,
   type PublicAnalyticsEngineConfig,
   REQUEST_ANALYTICS_DATASET,
@@ -44,11 +49,13 @@ import {
   type SystemSettingsInitialData,
 } from "@/lib/dashboard/management-data";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
+import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { cn } from "@/lib/utils";
 
 import { SystemSettingsGuideDialog } from "./system-settings-guide-dialog";
 interface AnalyticsEngineSettingsClientProps {
+  locale: Locale;
   messages: AppMessages;
   initialData?: SystemSettingsInitialData | null;
   userId?: string;
@@ -128,6 +135,7 @@ export function analyticsEngineSettingsQueryOptions(
   );
 }
 export function AnalyticsEngineSettingsClient({
+  locale,
   messages,
   initialData = null,
   userId = "",
@@ -161,6 +169,8 @@ export function AnalyticsEngineSettingsClient({
   const analyticsEngineDisabled = config.analyticsEngineDisabled;
   // Deployment-managed reader (INSIGHTFLARE_AE_* Worker variables): shown, not editable.
   const managedByEnvironment = config.managedByEnvironment;
+  const needsSetup =
+    analyticsEngineDisabled || !config.accountId || !config.apiTokenConfigured;
   const locked =
     lockedUntilReady || analyticsEngineDisabled || managedByEnvironment;
   const showSavedApiToken =
@@ -249,9 +259,7 @@ export function AnalyticsEngineSettingsClient({
   }
 
   return (
-    <Card
-      className={cn("overflow-hidden", analyticsEngineDisabled && "opacity-75")}
-    >
+    <Card id="analytics-engine" className={cn("overflow-hidden")}>
       <CardHeader>
         <div className="flex min-w-0 items-start justify-between gap-3">
           <div className="min-w-0">
@@ -293,148 +301,163 @@ export function AnalyticsEngineSettingsClient({
                 </Button>
               </div>
             ) : (
-              <div className="grid gap-5 lg:grid-cols-[1fr_1fr]">
-                {analyticsEngineDisabled ? (
-                  <div className="border border-dashed bg-muted/40 p-4 text-sm text-muted-foreground lg:col-span-2">
-                    <p className="font-medium text-foreground">
-                      {copy.analyticsEngineDisabledTitle}
-                    </p>
-                    <p className="mt-1">
-                      {copy.analyticsEngineDisabledDescription}
-                    </p>
-                    <Button asChild className="mt-3" variant="outline">
-                      <a
-                        href={config.analyticsEngineEnableUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        <RiExternalLinkLine data-icon="inline-start" />
-                        {copy.analyticsEngineOpenCloudflare}
-                      </a>
-                    </Button>
-                  </div>
-                ) : null}
-                {managedByEnvironment && !analyticsEngineDisabled ? (
-                  <div className="border border-dashed bg-muted/40 p-4 text-sm text-muted-foreground lg:col-span-2">
-                    <p className="font-medium text-foreground">
-                      {copy.analyticsEngineManagedTitle}
-                    </p>
-                    <p className="mt-1">
-                      {copy.analyticsEngineManagedDescription}
-                    </p>
-                  </div>
-                ) : null}
-                <div className="space-y-2">
-                  <Label htmlFor="analytics-engine-account-id">
-                    {copy.analyticsEngineAccountIdLabel}
-                  </Label>
-                  <Input
-                    id="analytics-engine-account-id"
-                    value={form.accountId}
-                    disabled={locked}
-                    onChange={(event) =>
-                      setForm((current) => ({
-                        ...current,
-                        accountId: event.target.value,
-                      }))
-                    }
+              <div className="space-y-4">
+                {needsSetup && (
+                  <AnalyticsEngineDeployAction
+                    locale={locale}
+                    messages={messages}
                   />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="analytics-engine-api-token">
-                    {copy.analyticsEngineApiTokenLabel}
-                  </Label>
-                  <Input
-                    id="analytics-engine-api-token"
-                    type={showSavedApiToken ? "text" : "password"}
-                    value={apiTokenDisplayValue}
-                    disabled={locked}
-                    placeholder={apiTokenPlaceholder}
-                    onFocus={() => {
-                      if (!showSavedApiToken) return;
-                      setApiTokenDirty(true);
-                      setApiToken("");
-                    }}
-                    onBlur={() => {
-                      if (!apiToken.trim()) setApiTokenDirty(false);
-                    }}
-                    onChange={(event) => {
-                      setApiTokenDirty(true);
-                      setApiToken(event.target.value);
-                    }}
-                  />
-                </div>
-                <div className="flex flex-wrap items-center gap-2 lg:col-span-2">
-                  <Button
-                    type="button"
-                    onClick={handleSave}
-                    disabled={locked || saving || deleting || !hasChanges}
-                  >
-                    {saving ? <Spinner /> : <RiSave3Line />}
-                    {saving ? copy.saving : copy.save}
-                  </Button>
-                  <AlertDialog
-                    open={deleteDialogOpen}
-                    onOpenChange={(open) => {
-                      if (deleting) return;
-                      setDeleteDialogOpen(open);
-                    }}
-                  >
-                    <AlertDialogTrigger asChild>
+                )}
+                <AnalyticsEngineManualSetup
+                  key={needsSetup ? "unconfigured" : "configured"}
+                  messages={messages}
+                  initialOpen={!needsSetup}
+                >
+                  <div className="grid gap-5 lg:grid-cols-[1fr_1fr]">
+                    {analyticsEngineDisabled ? (
+                      <div className="border border-dashed bg-muted/40 p-4 text-sm text-muted-foreground lg:col-span-2">
+                        <p className="font-medium text-foreground">
+                          {copy.analyticsEngineDisabledTitle}
+                        </p>
+                        <p className="mt-1">
+                          {copy.analyticsEngineDisabledDescription}
+                        </p>
+                        <Button asChild className="mt-3" variant="outline">
+                          <a
+                            href={config.analyticsEngineEnableUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            <RiExternalLinkLine data-icon="inline-start" />
+                            {copy.analyticsEngineOpenCloudflare}
+                          </a>
+                        </Button>
+                      </div>
+                    ) : null}
+                    {managedByEnvironment && !analyticsEngineDisabled ? (
+                      <div className="border border-dashed bg-muted/40 p-4 text-sm text-muted-foreground lg:col-span-2">
+                        <p className="font-medium text-foreground">
+                          {copy.analyticsEngineManagedTitle}
+                        </p>
+                        <p className="mt-1">
+                          {copy.analyticsEngineManagedDescription}
+                        </p>
+                      </div>
+                    ) : null}
+                    <div className="space-y-2">
+                      <Label htmlFor="analytics-engine-account-id">
+                        {copy.analyticsEngineAccountIdLabel}
+                      </Label>
+                      <Input
+                        id="analytics-engine-account-id"
+                        value={form.accountId}
+                        disabled={locked}
+                        onChange={(event) =>
+                          setForm((current) => ({
+                            ...current,
+                            accountId: event.target.value,
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="analytics-engine-api-token">
+                        {copy.analyticsEngineApiTokenLabel}
+                      </Label>
+                      <Input
+                        id="analytics-engine-api-token"
+                        type={showSavedApiToken ? "text" : "password"}
+                        value={apiTokenDisplayValue}
+                        disabled={locked}
+                        placeholder={apiTokenPlaceholder}
+                        onFocus={() => {
+                          if (!showSavedApiToken) return;
+                          setApiTokenDirty(true);
+                          setApiToken("");
+                        }}
+                        onBlur={() => {
+                          if (!apiToken.trim()) setApiTokenDirty(false);
+                        }}
+                        onChange={(event) => {
+                          setApiTokenDirty(true);
+                          setApiToken(event.target.value);
+                        }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 lg:col-span-2">
                       <Button
                         type="button"
-                        variant="destructive"
-                        disabled={
-                          locked ||
-                          loading ||
-                          saving ||
-                          deleting ||
-                          config.updatedAt === 0
-                        }
+                        onClick={handleSave}
+                        disabled={locked || saving || deleting || !hasChanges}
                       >
-                        {deleting ? <Spinner /> : <RiDeleteBinLine />}
-                        {deleting ? copy.deleting : copy.delete}
+                        {saving ? <Spinner /> : <RiSave3Line />}
+                        {saving ? copy.saving : copy.save}
                       </Button>
-                    </AlertDialogTrigger>
-                    <AlertDialogContent size="sm">
-                      <AlertDialogHeader>
-                        <AlertDialogTitle icon={RiDeleteBinLine}>
-                          {copy.analyticsEngineTitle}
-                        </AlertDialogTitle>
-                        <AlertDialogDescription>
-                          {copy.analyticsEngineDeleteConfirm}
-                        </AlertDialogDescription>
-                      </AlertDialogHeader>
-                      <AlertDialogFooter>
-                        <AlertDialogCancel disabled={deleting}>
-                          <RiCloseLine className="size-4" />
-                          <span>{copy.cancel}</span>
-                        </AlertDialogCancel>
-                        <AlertDialogAction
-                          variant="destructive"
-                          disabled={deleting}
-                          onClick={(event) => {
-                            event.preventDefault();
-                            void handleDelete();
-                          }}
-                        >
-                          {deleting ? (
-                            <Spinner className="size-4" />
-                          ) : (
-                            <RiDeleteBinLine className="size-4" />
-                          )}
-                          {deleting ? copy.deleting : copy.delete}
-                        </AlertDialogAction>
-                      </AlertDialogFooter>
-                    </AlertDialogContent>
-                  </AlertDialog>
-                  <SystemSettingsGuideDialog
-                    triggerLabel={copy.guide}
-                    title={copy.analyticsEngineGuideTitle}
-                    description={copy.analyticsEngineGuideDescription}
-                    steps={copy.analyticsEngineGuideSteps}
-                  />
-                </div>
+                      <AlertDialog
+                        open={deleteDialogOpen}
+                        onOpenChange={(open) => {
+                          if (deleting) return;
+                          setDeleteDialogOpen(open);
+                        }}
+                      >
+                        <AlertDialogTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="destructive"
+                            disabled={
+                              locked ||
+                              loading ||
+                              saving ||
+                              deleting ||
+                              config.updatedAt === 0
+                            }
+                          >
+                            {deleting ? <Spinner /> : <RiDeleteBinLine />}
+                            {deleting ? copy.deleting : copy.delete}
+                          </Button>
+                        </AlertDialogTrigger>
+                        <AlertDialogContent size="sm">
+                          <AlertDialogHeader>
+                            <AlertDialogTitle icon={RiDeleteBinLine}>
+                              {copy.analyticsEngineTitle}
+                            </AlertDialogTitle>
+                            <AlertDialogDescription>
+                              {copy.analyticsEngineDeleteConfirm}
+                            </AlertDialogDescription>
+                          </AlertDialogHeader>
+                          <AlertDialogFooter>
+                            <AlertDialogCancel disabled={deleting}>
+                              <RiCloseLine className="size-4" />
+                              <span>{copy.cancel}</span>
+                            </AlertDialogCancel>
+                            <AlertDialogAction
+                              variant="destructive"
+                              disabled={deleting}
+                              onClick={(event) => {
+                                event.preventDefault();
+                                void handleDelete();
+                              }}
+                            >
+                              {deleting ? (
+                                <Spinner className="size-4" />
+                              ) : (
+                                <RiDeleteBinLine className="size-4" />
+                              )}
+                              {deleting ? copy.deleting : copy.delete}
+                            </AlertDialogAction>
+                          </AlertDialogFooter>
+                        </AlertDialogContent>
+                      </AlertDialog>
+                      <SystemSettingsGuideDialog
+                        triggerLabel={copy.guide}
+                        title={copy.analyticsEngineGuideTitle}
+                        description={copy.analyticsEngineGuideDescription}
+                        steps={copy.analyticsEngineGuideSteps}
+                        links={analyticsEngineGuideLinks}
+                      />
+                    </div>
+                  </div>
+                </AnalyticsEngineManualSetup>
               </div>
             )}
           </AutoTransition>

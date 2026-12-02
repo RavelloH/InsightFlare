@@ -19,6 +19,11 @@ import {
   type TeamManagementInitialData,
   type TeamNotificationsInitialData,
 } from "@/lib/dashboard/management-data";
+import {
+  aeOnboardingPreview,
+  type AeSetupReason,
+} from "@/lib/dashboard/onboarding-preview";
+import { canManageTeam } from "@/lib/dashboard/permissions";
 import { resolveDashboardInitialWindow } from "@/lib/dashboard/query-preferences";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import {
@@ -347,14 +352,87 @@ async function readDashboardBootstrap(data: {
     : Promise.resolve(null);
   const [dashboardRoot, initialDashboardWindow, bootstrapTeamContext] =
     await Promise.all([root, initialWindow, team]);
+  const workspaceHasSites =
+    data.page === "workspace" && dashboardRoot
+      ? await (async (): Promise<boolean | null> => {
+          const { teams, user } = dashboardRoot;
+          if (teams.every((team) => team.siteCount === 0)) return false;
+          if (
+            teams.some(
+              (team) =>
+                team.siteCount > 0 &&
+                canManageTeam(team.membershipRole, user.systemRole),
+            )
+          )
+            return true;
+          const uncertain = teams.filter((team) => team.siteCount !== 0);
+          const results = await Promise.all(
+            uncertain.map((team) =>
+              readDashboardAdmin("sites", { teamId: team.id }).catch(
+                () => null,
+              ),
+            ),
+          );
+          if (results.some((sites) => sites && sites.length > 0)) return true;
+          return results.some((sites) => sites === null) ? null : false;
+        })()
+      : null;
   return {
     dashboardRoot,
     initialDashboardWindow,
     bootstrapTeamContext,
+    workspaceHasSites,
     workspaceSnapshots: null,
     teamDashboardSnapshot: null,
   };
 }
+
+/** Check only setup metadata before launching AE analytics. No token is serialized. */
+export const loadAeSetupState = createServerFn({ method: "GET" })
+  .validator((data: { feature: "requests" | "performance" }) => ({
+    feature:
+      data.feature === "performance"
+        ? ("performance" as const)
+        : ("requests" as const),
+  }))
+  .handler(
+    async ({
+      data,
+    }): Promise<{ reason: AeSetupReason; enableUrl: string } | null> => {
+      const profile = await getDashboardProfile();
+      if (profile?.user.systemRole !== "admin") return null;
+      const preview = aeOnboardingPreview();
+      if (preview) return { reason: preview, enableUrl: "" };
+      if (import.meta.env.VITE_DEMO_MODE === "1") return null;
+      try {
+        const { env } = await getDashboardRuntime();
+        const config = await readDashboardAdmin("analytics-engine-config");
+        if (!config) return null;
+        if (config.analyticsEngineDisabled)
+          return {
+            reason: "disabled",
+            enableUrl: config.analyticsEngineEnableUrl,
+          };
+        if (
+          data.feature === "performance"
+            ? !env.INVOCATION_METRICS
+            : !env.REQUEST_ANALYTICS
+        )
+          return {
+            reason: "writer_not_bound",
+            enableUrl: config.analyticsEngineEnableUrl,
+          };
+        if (!config.accountId || !config.apiTokenConfigured)
+          return {
+            reason: "reader_not_configured",
+            enableUrl: config.analyticsEngineEnableUrl,
+          };
+        return null;
+      } catch {
+        return null;
+      }
+    },
+  );
 
 function safeInvite(invite: {
   id: string;

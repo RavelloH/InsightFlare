@@ -12,6 +12,7 @@ import {
   teamNotificationsQueryOptions,
 } from "@/components/dashboard/admin/team-notifications/client";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
+import { onboardingPreview } from "@/lib/dashboard/onboarding-preview";
 import { canManageTeam } from "@/lib/dashboard/permissions";
 import { loadTeamNotificationsInitialData } from "@/lib/dashboard/route-data";
 import { dashboardPageTitle } from "@/lib/page-title";
@@ -21,6 +22,7 @@ export const Route = createFileRoute("/$locale/app/$teamSlug/notifications")({
     const c = context.teamContext;
     if (!canManageTeam(c.activeTeam.membershipRole, c.user.systemRole))
       return { deferred: null };
+    if (onboardingPreview("resources")) return { deferred: null };
     const teamId = c.activeTeam.id;
     if (typeof window === "undefined")
       return {

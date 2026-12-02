@@ -63,9 +63,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import {
+  ResourceEmptyPreview,
+  ResourceEmptyState,
+} from "@/components/dashboard/common/resource-empty-state";
+import {
   type ApiKeysInitialData,
   managementQueryOptions,
 } from "@/lib/dashboard/management-data";
+import { onboardingPreview } from "@/lib/dashboard/onboarding-preview";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import type {
   ApiKeyData,
@@ -168,7 +173,23 @@ export function apiKeysQueryOptions(
     retainInFlight,
   );
 }
-export function ApiKeysClient({
+export function ApiKeysClient(props: ApiKeysClientProps) {
+  const copy = props.messages.teamManagement.apiKeys;
+  if (onboardingPreview("resources"))
+    return (
+      <ResourceEmptyPreview
+        pageTitle={copy.title}
+        pageDescription={copy.subtitle}
+        title={copy.empty}
+        description={copy.subtitle}
+        icon={<RiKey2Line className="size-6" />}
+        actionLabel={copy.create}
+        previewLabel={props.messages.onboarding.preview}
+      />
+    );
+  return <ApiKeysClientContent {...props} />;
+}
+function ApiKeysClientContent({
   locale,
   messages,
   userId,
@@ -386,13 +407,15 @@ export function ApiKeysClient({
                   </Button>
                 </div>
               ) : keys.length === 0 ? (
-                <div
+                <ResourceEmptyState
                   key="empty"
-                  className="flex flex-col items-center gap-3 py-10 text-center text-sm text-muted-foreground"
-                >
-                  <RiKey2Line className="size-8 text-muted-foreground/70" />
-                  <p>{copy.empty}</p>
-                </div>
+                  embedded
+                  title={copy.empty}
+                  description={copy.subtitle}
+                  icon={<RiKey2Line className="size-6" />}
+                  actionLabel={copy.create}
+                  onCreate={() => setCreateOpen(true)}
+                />
               ) : (
                 <Table key="data">
                   <TableHeader>

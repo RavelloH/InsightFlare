@@ -16,7 +16,12 @@ import { Button } from "@insightflare/ui/button";
 import { Card, CardContent } from "@insightflare/ui/card";
 import { PageHeading } from "@insightflare/ui/page-heading";
 import { Spinner } from "@insightflare/ui/spinner";
-import { RiAddLine, RiCloseLine, RiDeleteBinLine } from "@remixicon/react";
+import {
+  RiAddLine,
+  RiCloseLine,
+  RiDeleteBinLine,
+  RiFilterLine,
+} from "@remixicon/react";
 import {
   useInfiniteQuery,
   useQuery,
@@ -24,6 +29,10 @@ import {
 } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import {
+  ResourceEmptyPreview,
+  ResourceEmptyState,
+} from "@/components/dashboard/common/resource-empty-state";
 import {
   dashboardComparisonLabel,
   useDashboardComparisonQuery,
@@ -45,6 +54,7 @@ import {
 import type { DashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
+import { onboardingPreview } from "@/lib/dashboard/onboarding-preview";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type {
   FunnelDefinition,
@@ -213,7 +223,23 @@ function FunnelDetailDrawer({
     />
   );
 }
-export function FunnelsClientPage({
+export function FunnelsClientPage(props: FunnelsClientPageProps) {
+  const labels = props.messages.funnels;
+  if (onboardingPreview("resources"))
+    return (
+      <ResourceEmptyPreview
+        pageTitle={labels.title}
+        pageDescription={labels.subtitle}
+        title={labels.empty}
+        description={labels.emptyHint}
+        icon={<RiFilterLine className="size-6" />}
+        actionLabel={props.canManage ? labels.create : undefined}
+        previewLabel={props.messages.onboarding.preview}
+      />
+    );
+  return <FunnelsClientPageContent {...props} />;
+}
+function FunnelsClientPageContent({
   locale,
   messages,
   siteId,
@@ -410,19 +436,13 @@ export function FunnelsClientPage({
             </CardContent>
           </Card>
         ) : funnels.length === 0 ? (
-          <Card>
-            <CardContent className="flex flex-col items-center gap-4 p-10 text-center">
-              <p className="font-medium">{labels.empty}</p>
-              <p className="text-sm text-muted-foreground">
-                {labels.emptyHint}
-              </p>
-              {canManage ? (
-                <Button type="button" onClick={openCreate}>
-                  <RiAddLine data-icon="inline-start" /> {labels.create}
-                </Button>
-              ) : null}
-            </CardContent>
-          </Card>
+          <ResourceEmptyState
+            title={labels.empty}
+            description={labels.emptyHint}
+            icon={<RiFilterLine className="size-6" />}
+            actionLabel={labels.create}
+            onCreate={canManage ? openCreate : undefined}
+          />
         ) : (
           <div className="grid min-w-0 items-stretch gap-4 md:grid-cols-2">
             {funnels.map((funnel) => (
