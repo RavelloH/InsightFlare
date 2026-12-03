@@ -47,6 +47,9 @@ interface BaseLine {
   s: number;
   t: number;
   fz?: FrozenVisit[];
+  /** New terminal records clamp a legacy hidden timestamp to Visit start.
+   * Missing on existing WAL: replay its original frozen facts exactly. */
+  clampHiddenAt?: true;
 }
 
 export type CoreLine = BaseLine &

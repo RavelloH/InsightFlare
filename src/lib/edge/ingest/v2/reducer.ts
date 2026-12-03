@@ -51,6 +51,16 @@ export interface ReducerResult {
   frozen: FrozenVisit[];
 }
 
+function performanceSnapshot(visit: VisitState) {
+  return {
+    perfTtfbMs: visit.perfTtfbMs,
+    perfFcpMs: visit.perfFcpMs,
+    perfLcpMs: visit.perfLcpMs,
+    perfCls: visit.perfCls,
+    perfInpMs: visit.perfInpMs,
+  };
+}
+
 function frozenVisit(visit: VisitState): FrozenVisit {
   if (visit.status !== "complete" && visit.status !== "timeout") {
     throw new Error(`Cannot freeze active Visit ${visit.pageview.visitId}`);
@@ -69,11 +79,7 @@ function frozenVisit(visit: VisitState): FrozenVisit {
     exitReason: visit.exitReason,
     userId: visit.userId,
     userName: visit.userName,
-    perfTtfbMs: visit.perfTtfbMs,
-    perfFcpMs: visit.perfFcpMs,
-    perfLcpMs: visit.perfLcpMs,
-    perfCls: visit.perfCls,
-    perfInpMs: visit.perfInpMs,
+    ...performanceSnapshot(visit),
   };
 }
 
@@ -153,6 +159,8 @@ function finalize(
     seq: number;
     receivedAt: number;
     presence: boolean;
+    /** AE uses the pre-leave metrics as fallback; D1 uses the new group. */
+    priorPerformance?: ReturnType<typeof performanceSnapshot>;
   },
   result: ReducerResult,
 ): void {
@@ -171,7 +179,9 @@ function finalize(
   result.frozen.push(frozen);
   result.effects.push({
     kind: "visit_finalized",
-    visit: frozen,
+    visit: input.priorPerformance
+      ? { ...frozen, ...input.priorPerformance }
+      : frozen,
     receivedAt: input.receivedAt,
   });
   if (input.durationMs !== null && input.durationMs > 0) {
@@ -372,6 +382,10 @@ export function applyCoreLine(
     case "leave": {
       const r = line.r;
       const perfVisit = state.visits.get(r.performanceVisitId);
+      const priorPerformance =
+        perfVisit && r.performance && r.performanceVisitId === r.visitId
+          ? performanceSnapshot(perfVisit)
+          : undefined;
       if (perfVisit) {
         result.changed =
           addPerformance(perfVisit, r.performance, line.s) || result.changed;
@@ -399,10 +413,13 @@ export function applyCoreLine(
       )
         break;
       const reported = Math.max(r.leaveAt, visit.pageview.startedAt);
+      const hiddenAt =
+        visit.hiddenAt !== null && line.clampHiddenAt
+          ? Math.max(visit.hiddenAt, visit.pageview.startedAt)
+          : visit.hiddenAt;
       const hiddenTimeout =
-        visit.hiddenAt !== null &&
-        reported - visit.hiddenAt > HIDDEN_LEAVE_GRACE_MS;
-      const at = hiddenTimeout ? visit.hiddenAt! : reported;
+        hiddenAt !== null && reported - hiddenAt > HIDDEN_LEAVE_GRACE_MS;
+      const at = hiddenTimeout ? hiddenAt : reported;
       finalize(
         state,
         visit,
@@ -415,6 +432,7 @@ export function applyCoreLine(
           seq: line.s,
           receivedAt: r.receivedAt,
           presence: true,
+          priorPerformance,
         },
         result,
       );
@@ -502,16 +520,16 @@ export function applyCoreLine(
           visit.hiddenAt !== null &&
           visit.hiddenAt + HIDDEN_LEAVE_GRACE_MS <= line.t
         ) {
+          const at = line.clampHiddenAt
+            ? Math.max(visit.hiddenAt, visit.pageview.startedAt)
+            : visit.hiddenAt;
           finalize(
             state,
             visit,
             {
               status: "complete",
-              at: visit.hiddenAt,
-              durationMs: Math.max(
-                0,
-                visit.hiddenAt - visit.pageview.startedAt,
-              ),
+              at,
+              durationMs: Math.max(0, at - visit.pageview.startedAt),
               source: "hidden",
               reason: "hidden_timeout",
               seq: line.s,

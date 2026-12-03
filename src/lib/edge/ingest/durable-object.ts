@@ -160,9 +160,19 @@ export class IngestDurableObject extends DurableObject {
    * blockConcurrencyWhile, this promise can await network preparation
    * without resetting the instance on the constructor gate's timeout. */
   private get schemaReady(): Promise<void> {
-    return (this.engineReady ??= this.initializeEngine().then(() => {
-      this.engineInitialized = true;
-    }));
+    return (this.engineReady ??= this.initializeEngine()
+      .then(() => {
+        this.engineInitialized = true;
+        if (this.engineRetryAt === null) this.engineRetryAttempts = 0;
+      })
+      .catch((error) => {
+        // Keep the rejected promise shared until all current callers have
+        // left. At the next eligible idle entry, reread authority and retry.
+        // Never serve a partially initialized engine or fall back on error.
+        this.engineInitialized = false;
+        this.deferEngineTransition();
+        throw error;
+      }));
   }
 
   /** Existing traffic can retry a deferred transition at an idle boundary. */
@@ -193,6 +203,9 @@ export class IngestDurableObject extends DurableObject {
   private async initializeEngine(): Promise<void> {
     const storage = instrumentLogDoStorage(this.doState.storage);
     const marker = readMigrationMarker(storage);
+    // An earlier attempt may have constructed V2 or committed a V1
+    // export before a later initialization step failed.
+    this.logdo = null;
     const name = this.doState.id?.name;
     if (name && marker && name !== marker.siteId)
       throw new Error("LogDO namespace site mismatch");

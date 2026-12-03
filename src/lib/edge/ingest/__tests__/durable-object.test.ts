@@ -738,6 +738,44 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 describe("IngestDurableObject", () => {
+  it("shares failed initialization, backs off, then retries at the idle boundary", async () => {
+    const ctx = createTestDo();
+    const initialize = vi.spyOn(
+      ctx.object as unknown as { initializeEngine(): Promise<void> },
+      "initializeEngine",
+    );
+    let reject!: (error: Error) => void;
+    const pending = new Promise<void>((_, r) => {
+      reject = r;
+    });
+    initialize.mockImplementationOnce(() => pending);
+    const request = () =>
+      ctx.object.fetch(new Request("https://ingest.internal/no-match"));
+    const a = request(),
+      b = request();
+    const settled = Promise.allSettled([a, b]);
+    reject(new Error("injected initialization failure"));
+    expect((await settled).map((r) => r.status)).toEqual([
+      "rejected",
+      "rejected",
+    ]);
+    expect(initialize).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(NOW + 59_999);
+    await expect(request()).rejects.toThrow("injected initialization failure");
+    expect(initialize).toHaveBeenCalledTimes(1);
+    initialize.mockRejectedValueOnce(new Error("second failure"));
+    vi.setSystemTime(NOW + 60_000);
+    await expect(request()).rejects.toThrow("second failure");
+    expect(initialize).toHaveBeenCalledTimes(2);
+    vi.setSystemTime(NOW + 179_999);
+    await expect(request()).rejects.toThrow("second failure");
+    expect(initialize).toHaveBeenCalledTimes(2);
+    vi.setSystemTime(NOW + 180_000);
+    expect((await request()).status).toBe(404);
+    expect((await request()).status).toBe(404);
+    expect(initialize).toHaveBeenCalledTimes(3);
+  });
+
   it("records exactly one invocation AE point for each real DO fetch, alarm and WS callback", async () => {
     const points: Array<{
       indexes: string[];

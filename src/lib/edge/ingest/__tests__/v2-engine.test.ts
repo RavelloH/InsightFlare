@@ -137,6 +137,59 @@ function fixture(viewed = true) {
 }
 
 describe("LogDO host engine", () => {
+  it("preserves prior metrics in explicit leave AE without changing the D1 replacement group", async () => {
+    const f = fixture();
+    try {
+      await f.engine.ingest(request(pv("one")));
+      f.setTime(now + 1000);
+      await f.engine.ingest(
+        request(
+          {
+            kind: "leave",
+            visitId: "missing",
+            performanceVisitId: "one",
+            performance: { ttfb: 11, fcp: 22, lcp: 33, cls: 0.1, inp: 55 },
+          },
+          Date.now(),
+        ),
+      );
+      f.setTime(now + 2000);
+      await f.engine.ingest(
+        request(
+          {
+            kind: "leave",
+            visitId: "one",
+            performanceVisitId: "one",
+            performance: { lcp: 123 },
+          },
+          Date.now(),
+        ),
+      );
+      const facts = f.writeDataPoint.mock.calls
+        .map(([point]) => point)
+        .filter((p) => p.doubles?.[0] === 2);
+      expect(facts).toHaveLength(1);
+      expect(facts[0].doubles.slice(12, 17)).toEqual([11, 22, 123, 0.1, 55]);
+      await f.engine.forceFlush();
+      expect(
+        f.d1.db
+          .prepare(
+            "SELECT perf_ttfb_ms,perf_fcp_ms,perf_lcp_ms,perf_cls,perf_inp_ms FROM visits WHERE visit_id='one'",
+          )
+          .get(),
+      ).toEqual({
+        perf_ttfb_ms: null,
+        perf_fcp_ms: null,
+        perf_lcp_ms: 123,
+        perf_cls: null,
+        perf_inp_ms: null,
+      });
+      expect(f.abort).not.toHaveBeenCalled();
+    } finally {
+      f.close();
+    }
+  });
+
   it("accepts normalized requests, retains ignored response semantics and resolves D1 only from maintenance", async () => {
     const f = fixture();
     try {

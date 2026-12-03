@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { HIDDEN_LEAVE_GRACE_MS } from "@/lib/edge/ingest/constants";
 import { LogDoStorageEngine } from "@/lib/edge/ingest/v2/engine-storage";
+import type { CoreLine } from "@/lib/edge/ingest/v2/lines";
+import { applyCoreLine } from "@/lib/edge/ingest/v2/reducer";
 import { serializeReducerState } from "@/lib/edge/ingest/v2/state";
+import { appendWalLine } from "@/lib/edge/ingest/v2/wal";
 import {
   initializeWalMeta,
   initializeWalSchema,
@@ -51,6 +55,73 @@ function setup() {
 }
 
 describe("LogDO durable storage engine", () => {
+  it.each(["fin", "leave"] as const)(
+    "clamps new %s terminal facts and replays old unmarked facts unchanged",
+    (kind) => {
+      const { storage, fatal, engine } = setup();
+      try {
+        // Use a historically accepted hidden event whose clock is earlier
+        // than pageview.startedAt. Keep its visibility watermark unchanged.
+        const early = now - 1000;
+        engine.append({ k: "pv", t: now, r: pv("old"), w: 30 * 60_000 });
+        engine.append({
+          k: "vis",
+          t: now,
+          r: { ...vis("old"), eventAt: early, receivedAt: now },
+        });
+        const at = now + HIDDEN_LEAVE_GRACE_MS + 1000;
+        const terminal = (id: string): CoreLine =>
+          kind === "fin"
+            ? { k: "fin", s: 0, t: at, ids: [id], cold: [], sess: [] }
+            : {
+                k: "leave",
+                s: 0,
+                t: at,
+                r: {
+                  kind: "leave",
+                  siteId: "site",
+                  visitId: id,
+                  performanceVisitId: id,
+                  receivedAt: at,
+                  leaveAt: at,
+                  durationMs: null,
+                  exitReason: "pagehide",
+                  performance: null,
+                },
+              };
+        const old = terminal("old");
+        old.s = engine.state.seq + 1;
+        applyCoreLine(engine.state, old);
+        appendWalLine(storage, old);
+        expect(old.fz?.[0]?.endedAt).toBe(early);
+        const recovered = new LogDoStorageEngine(storage.restart(), fatal);
+        expect(recovered.state.visits.get("old")?.endedAt).toBe(early);
+        recovered.append({ k: "pv", t: now, r: pv("new"), w: 30 * 60_000 });
+        recovered.append({
+          k: "vis",
+          t: now,
+          r: { ...vis("new"), eventAt: early, receivedAt: now },
+        });
+        const fresh = terminal("new");
+        const result = recovered.append(fresh);
+        expect(result.line.clampHiddenAt).toBe(true);
+        expect(result.result.frozen[0]).toMatchObject({
+          endedAt: now,
+          lastActivityAt: now,
+          finalizedAt: now,
+          durationMs: 0,
+          durationSource: "hidden",
+        });
+        const restarted = new LogDoStorageEngine(storage.restart(), fatal);
+        expect(restarted.state.visits.get("old")?.endedAt).toBe(early);
+        expect(restarted.state.visits.get("new")?.endedAt).toBe(now);
+        expect(fatal).not.toHaveBeenCalled();
+      } finally {
+        storage.close();
+      }
+    },
+  );
+
   it("recovers live transitions, epoch, demotion and promotion without effects", () => {
     const { storage, fatal, engine } = setup();
     try {

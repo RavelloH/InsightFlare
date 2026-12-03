@@ -173,6 +173,9 @@ export class LogDoStorageEngine {
     return this.mutate(() => {
       const line = {
         ...structuredClone(input),
+        ...(input.k === "leave" || input.k === "fin"
+          ? { clampHiddenAt: true }
+          : {}),
         s: this.state.seq + 1,
       } as CoreLine;
       prepareColdContext(
