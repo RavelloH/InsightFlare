@@ -23,8 +23,7 @@ interface CheckpointPart {
   p: string;
 }
 
-function splitUtf8(payload: string): string[] {
-  const bytes = encoder.encode(payload);
+function splitUtf8(bytes: Uint8Array): string[] {
   const parts: string[] = [];
   for (let start = 0; start < bytes.length;) {
     let end = Math.min(start + CHECKPOINT_PART_BYTES, bytes.length);
@@ -71,9 +70,6 @@ export function writeCheckpointInTransaction(
   storage: WalStorage,
   state: ReducerState,
 ): CheckpointWriteResult {
-  const payload = JSON.stringify(serializeReducerState(state));
-  const parts = splitUtf8(payload);
-  const bytes = encoder.encode(payload).byteLength;
   const meta = readWalMeta(storage);
   if (!meta || state.seq !== meta.seq) {
     throw new Error("LogDO checkpoint state is not at the durable WAL head");
@@ -83,9 +79,12 @@ export function writeCheckpointInTransaction(
       seq: state.seq,
       bank: meta.bank,
       parts: meta.parts,
-      bytes,
+      bytes: meta.checkpointBytes,
     };
   }
+  const encoded = encoder.encode(JSON.stringify(serializeReducerState(state)));
+  const bytes = encoded.byteLength;
+  const parts = splitUtf8(encoded);
   const bank: 0 | 1 = meta.bank === 0 ? 1 : 0;
   // The inactive bank may still contain the previous generation. Replace
   // retained part keys directly and delete only the obsolete suffix; the

@@ -284,7 +284,7 @@ export class IngestDurableObject extends DurableObject {
       return;
     }
     await this.doState.storage.sync();
-    this.logdo = createLogDoRuntime(this.doState, this.doEnv, siteId);
+    this.logdo = createLogDoRuntime(this.doState, this.doEnv, siteId, true);
     await this.logdo.reconcile();
   }
 
