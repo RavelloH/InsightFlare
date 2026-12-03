@@ -839,6 +839,39 @@ describe("LogDO visitor index", () => {
 });
 
 describe("LogDO memory indexes", () => {
+  it("promotes and collapses singleton visitor groups while preserving tie order and exclusion", () => {
+    const state = createReducerState();
+    const indexes = new MemoryIndexes(state);
+    indexes.apply(pvLine(1, pageview("one")));
+    const query = {
+      siteId: "site-1",
+      visitorId: "visitor-1",
+      visitId: "next",
+      startedAt: T + 1000,
+      sessionWindowMs: 30 * 60_000,
+    };
+    expect(indexes.findVisitor(query)?.candidate.visitId).toBe("one");
+    indexes.apply(pvLine(2, pageview("two")));
+    expect(indexes.diagnostics().visitorGroups).toBe(1);
+    expect(indexes.findVisitor(query)?.candidate.visitId).toBe("one");
+    expect(
+      indexes.findVisitor({ ...query, visitId: "one" })?.candidate.visitId,
+    ).toBe("two");
+    // Normal Visit removal leaves a detached candidate. Reclaim it through
+    // the same index method used by durable retention.
+    state.visits.delete("one");
+    indexes.syncVisit("one");
+    expect(indexes.findVisitor(query)?.candidate.visitId).toBe("two");
+    indexes.removeDetachedCandidate("one");
+    expect(indexes.diagnostics().visitorGroups).toBe(1);
+    expect(indexes.findVisitor(query)?.candidate.visitId).toBe("two");
+    state.visits.delete("two");
+    indexes.syncVisit("two");
+    indexes.removeDetachedCandidate("two");
+    expect(indexes.diagnostics().visitorGroups).toBe(0);
+    expect(indexes.findVisitor(query)).toBeNull();
+  });
+
   it("rebuilds stale lifecycle and idle heaps after repeated activity", () => {
     const state = createReducerState();
     const indexes = new MemoryIndexes(state);

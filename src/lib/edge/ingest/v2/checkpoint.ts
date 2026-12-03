@@ -2,7 +2,6 @@ import {
   type ReducerState,
   restoreReducerState,
   type SerializedReducerState,
-  serializeReducerState,
 } from "./state";
 import {
   readWalMeta,
@@ -16,29 +15,94 @@ const CHECKPOINT_PART_BYTES = 1024 * 1024;
 const MIN_TAIL_BYTES = 256 * 1024;
 const MAX_PARTS = 1000;
 const encoder = new TextEncoder();
-const decoder = new TextDecoder("utf-8", { fatal: true });
+// A BOM can occur inside a JSON string at a part boundary. Preserve it.
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 interface CheckpointPart {
   part: number;
   p: string;
 }
 
-function splitUtf8(bytes: Uint8Array): string[] {
-  const parts: string[] = [];
-  for (let start = 0; start < bytes.length;) {
-    let end = Math.min(start + CHECKPOINT_PART_BYTES, bytes.length);
-    if (end < bytes.length) {
-      while ((bytes[end]! & 0xc0) === 0x80) end -= 1;
+/** Keep the exact fmt=1 JSON shape and entry order, without spreading
+ * every Map into a second array or constructing the whole JSON string. */
+function* checkpointFragments(state: ReducerState): Generator<string> {
+  const fields: Pick<ReducerState, keyof SerializedReducerState> = {
+    seq: state.seq,
+    visits: state.visits,
+    coldDirectory: state.coldDirectory,
+    sessions: state.sessions,
+    events: state.events,
+    dependencies: state.dependencies,
+    dirtyWatermark: state.dirtyWatermark,
+    detachedVisitorCandidates: state.detachedVisitorCandidates,
+    pendingEventsByVisit: state.pendingEventsByVisit,
+    pendingIdentitiesByVisit: state.pendingIdentitiesByVisit,
+    pendingPerformanceByVisit: state.pendingPerformanceByVisit,
+    cursor: state.cursor,
+    epoch: state.epoch,
+    quarantined: state.quarantined,
+    frozen: state.frozen,
+  };
+  yield "{";
+  let firstField = true;
+  for (const [key, value] of Object.entries(fields)) {
+    yield (firstField ? "" : ",") + JSON.stringify(key) + ":";
+    firstField = false;
+    if (!(value instanceof Map)) {
+      yield JSON.stringify(value);
+      continue;
     }
-    if (end <= start)
-      throw new Error("Invalid LogDO checkpoint UTF-8 boundary");
-    parts.push(decoder.decode(bytes.subarray(start, end)));
-    start = end;
+    yield "[";
+    let firstEntry = true;
+    for (const entry of value) {
+      yield (firstEntry ? "" : ",") + JSON.stringify(entry);
+      firstEntry = false;
+    }
+    yield "]";
   }
-  if (parts.length === 0) parts.push("");
-  if (parts.length >= MAX_PARTS)
-    throw new Error("LogDO checkpoint exceeds bank capacity");
-  return parts;
+  yield "}";
+}
+
+/** At most one encoded part and one serialized entry at a time.
+ * encodeInto never cuts a UTF-8 code point. The inactive bank remains
+ * protected by the caller's existing transaction until the meta switch. */
+function streamCheckpoint(
+  state: ReducerState,
+  writePart: (index: number, payload: string) => void,
+): { parts: number; bytes: number } {
+  // Small sites should not allocate a full megabyte on every checkpoint.
+  let buffer = new Uint8Array(16 * 1024);
+  let used = 0,
+    parts = 0,
+    bytes = 0;
+  const flush = () => {
+    if (!used) return;
+    if (parts + 1 >= MAX_PARTS)
+      throw new Error("LogDO checkpoint exceeds bank capacity");
+    writePart(parts++, decoder.decode(buffer.subarray(0, used)));
+    bytes += used;
+    used = 0;
+  };
+  for (let fragment of checkpointFragments(state)) {
+    while (fragment.length) {
+      const { read, written } = encoder.encodeInto(
+        fragment,
+        buffer.subarray(used),
+      );
+      used += written;
+      if (read === fragment.length) break;
+      fragment = fragment.slice(read);
+      if (buffer.length < CHECKPOINT_PART_BYTES) {
+        const grown = new Uint8Array(
+          Math.min(CHECKPOINT_PART_BYTES, buffer.length * 2),
+        );
+        grown.set(buffer.subarray(0, used));
+        buffer = grown;
+      } else flush();
+    }
+  }
+  flush();
+  return { parts, bytes };
 }
 
 export interface CheckpointWriteResult {
@@ -82,34 +146,31 @@ export function writeCheckpointInTransaction(
       bytes: meta.checkpointBytes,
     };
   }
-  const encoded = encoder.encode(JSON.stringify(serializeReducerState(state)));
-  const bytes = encoded.byteLength;
-  const parts = splitUtf8(encoded);
   const bank: 0 | 1 = meta.bank === 0 ? 1 : 0;
+  const { parts, bytes } = streamCheckpoint(state, (index, payload) => {
+    storage.sql
+      .exec(
+        "INSERT INTO ckpt (part, p) VALUES (?, ?) ON CONFLICT(part) DO UPDATE SET p = excluded.p",
+        bank * MAX_PARTS + index,
+        payload,
+      )
+      .toArray();
+  });
   // The inactive bank may still contain the previous generation. Replace
   // retained part keys directly and delete only the obsolete suffix; the
   // bank switch remains atomic with these writes.
   storage.sql
     .exec(
       "DELETE FROM ckpt WHERE part >= ? AND part < ?",
-      bank * MAX_PARTS + parts.length,
+      bank * MAX_PARTS + parts,
       (bank + 1) * MAX_PARTS,
     )
     .toArray();
-  for (let i = 0; i < parts.length; i += 1) {
-    storage.sql
-      .exec(
-        "INSERT INTO ckpt (part, p) VALUES (?, ?) ON CONFLICT(part) DO UPDATE SET p = excluded.p",
-        bank * MAX_PARTS + i,
-        parts[i]!,
-      )
-      .toArray();
-  }
   const next: WalMeta = {
     ...meta,
     journaled: true,
     bank,
-    parts: parts.length,
+    parts,
     checkpointSeq: state.seq,
     headFirst: null,
     headBytes: 0,
@@ -117,7 +178,7 @@ export function writeCheckpointInTransaction(
     checkpointBytes: bytes,
   };
   updateWalMeta(storage, next);
-  return { seq: state.seq, bank, parts: parts.length, bytes };
+  return { seq: state.seq, bank, parts, bytes };
 }
 
 export function readCheckpoint(

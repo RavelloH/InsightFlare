@@ -101,7 +101,12 @@ export class MemoryIndexes {
   private readonly detachedVersions = new Map<string, number>();
   private readonly activeMinuteByVisit = new Map<string, number>();
   private readonly activeBuckets = new Map<number, Set<string>>();
-  private readonly visitors = new Map<string, Map<string, VisitorCandidate>>();
+  // Most anonymous visitors have a single candidate. Allocate an inner
+  // Map only for groups that actually contain multiple Visit IDs.
+  private readonly visitors = new Map<
+    string,
+    VisitorCandidate | Map<string, VisitorCandidate>
+  >();
   private readonly visitorKeyByVisit = new Map<string, string>();
 
   constructor(
@@ -109,7 +114,7 @@ export class MemoryIndexes {
     migratedCandidates: Iterable<VisitorCandidate> = [],
   ) {
     this.realtime = new RealtimeIndex(state);
-    for (const candidate of [...state.detachedVisitorCandidates.values()])
+    for (const candidate of state.detachedVisitorCandidates.values())
       this.putDetachedCandidate(candidate);
     for (const candidate of migratedCandidates)
       this.putDetachedCandidate(candidate);
@@ -120,9 +125,18 @@ export class MemoryIndexes {
 
   private setCandidate(candidate: VisitorCandidate): void {
     const key = `${candidate.siteId}\u0000${candidate.visitorId}`;
-    const group = this.visitors.get(key) ?? new Map<string, VisitorCandidate>();
-    group.set(candidate.visitId, candidate);
-    this.visitors.set(key, group);
+    const group = this.visitors.get(key);
+    if (group instanceof Map) group.set(candidate.visitId, candidate);
+    else if (!group || group.visitId === candidate.visitId)
+      this.visitors.set(key, candidate);
+    else
+      this.visitors.set(
+        key,
+        new Map([
+          [group.visitId, group],
+          [candidate.visitId, candidate],
+        ]),
+      );
     this.visitorKeyByVisit.set(candidate.visitId, key);
   }
 
@@ -130,8 +144,12 @@ export class MemoryIndexes {
     const key = this.visitorKeyByVisit.get(visitId);
     if (!key) return;
     const group = this.visitors.get(key);
-    group?.delete(visitId);
-    if (group?.size === 0) this.visitors.delete(key);
+    if (group instanceof Map) {
+      group.delete(visitId);
+      if (group.size === 0) this.visitors.delete(key);
+      else if (group.size === 1)
+        this.visitors.set(key, group.values().next().value!);
+    } else if (group?.visitId === visitId) this.visitors.delete(key);
     this.visitorKeyByVisit.delete(visitId);
   }
 
@@ -223,7 +241,13 @@ export class MemoryIndexes {
         return;
       }
       const key = this.visitorKeyByVisit.get(visitId);
-      const candidate = key && this.visitors.get(key)?.get(visitId);
+      const group = key ? this.visitors.get(key) : undefined;
+      const candidate =
+        group instanceof Map
+          ? group.get(visitId)
+          : group?.visitId === visitId
+            ? group
+            : undefined;
       if (candidate) {
         const detached = { ...candidate, source: "persisted" as const };
         if (!this.state.detachedVisitorCandidates.has(visitId))
@@ -499,6 +523,10 @@ export class MemoryIndexes {
 
   findVisitor(query: VisitorQuery): VisitorMatch | null {
     const key = `${query.siteId}\u0000${query.visitorId}`;
-    return findVisitorCandidate(this.visitors.get(key)?.values() ?? [], query);
+    const group = this.visitors.get(key);
+    return findVisitorCandidate(
+      group instanceof Map ? group.values() : group ? [group] : [],
+      query,
+    );
   }
 }
