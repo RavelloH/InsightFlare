@@ -100,7 +100,7 @@ export type ControlLine =
       k: "demote";
       b: Record<string, [segmentId: number, dseq: number]>;
     }
-  | { s: number; t: number; k: "q"; qs: number; err: string }
+  | { s: number; t: number; k: "q"; qs: number; err: string; eventId?: string }
   | { s: number; t: number; k: "mig"; data: unknown };
 
 export type LogLine = CoreLine | ControlLine;

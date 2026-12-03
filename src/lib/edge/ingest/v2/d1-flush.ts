@@ -1,7 +1,11 @@
 import type { DatabaseRuntime } from "@/lib/db";
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 
-import { applyAckLine, writeReceiptAck } from "./control";
+import {
+  applyAckLine,
+  quarantineInvalidEvent,
+  writeReceiptAck,
+} from "./control";
 import { D1CursorConsumer } from "./d1-consumer";
 import { hasPendingD1Work, planD1Flush } from "./d1-planner";
 import { consumeDependencies, nextDependencyAt } from "./dependency-consumer";
@@ -107,7 +111,7 @@ export class D1FlushCoordinator {
         this.needsSync = false;
       }
 
-      const plan =
+      const buildPlan = () =>
         input.main === false
           ? undefined
           : planD1Flush({
@@ -119,6 +123,24 @@ export class D1FlushCoordinator {
               lineBudget: input.lineBudget,
               retireControlTail: input.retireControlTail,
             });
+      let plan = buildPlan();
+      // Bound additional local work per invocation; a persistent invalid
+      // payload cannot turn one maintenance tick into an unbounded scan.
+      for (let i = 0; plan?.invalidEvent && i < 8; i++) {
+        const { seq, eventId } = plan.invalidEvent;
+        quarantineInvalidEvent(storage, state, seq, eventId, now());
+        engine.indexes.realtime.syncEvent(eventId);
+        currentInvocationLogger()?.warn("do.logdo.event_quarantined", { seq });
+        await input.confirmEpoch?.();
+        plan = buildPlan();
+      }
+      if (plan?.invalidEvent)
+        return {
+          batches: 0,
+          statements: 0,
+          cursor: state.cursor,
+          pending: true,
+        };
       let batches = 0;
       let statements = 0;
       for (const batch of plan?.batches ?? []) {
@@ -141,6 +163,7 @@ export class D1FlushCoordinator {
               allowOversized: statements === 0,
               forceKeys: input.forceKeys,
               onEventChange: (id) => engine.indexes.realtime.syncEvent(id),
+              confirmQuarantine: input.confirmEpoch,
               onPreparedEvents: input.onDependencyReady,
               onDependencyResolved: input.onDependencyResolved,
               onCandidateChange: input.onCandidateChange,

@@ -17,7 +17,11 @@ import {
 import { readRealtimeWidgetAggregate } from "@/lib/edge/ingest/realtime-widget";
 import { initializeIngestSqlSchema } from "@/lib/edge/ingest/schema";
 import type { SqlBinding } from "@/lib/edge/ingest/sql";
-import { applyAckLine, writeReceiptAck } from "@/lib/edge/ingest/v2/control";
+import {
+  applyAckLine,
+  quarantineInvalidEvent,
+  writeReceiptAck,
+} from "@/lib/edge/ingest/v2/control";
 import { D1FlushCoordinator } from "@/lib/edge/ingest/v2/d1-flush";
 import { hasPendingD1Work, planD1Flush } from "@/lib/edge/ingest/v2/d1-planner";
 import { consumeDependencies } from "@/lib/edge/ingest/v2/dependency-consumer";
@@ -29,6 +33,7 @@ import { planRetention } from "@/lib/edge/ingest/v2/retention";
 import {
   initializeWalMeta,
   initializeWalSchema,
+  readWalRange,
 } from "@/lib/edge/ingest/v2/wal";
 import type { NormalizedPageview } from "@/lib/edge/types";
 
@@ -443,6 +448,192 @@ describe("LogDO D1 flush coordinator", () => {
     }
   });
 
+  it("isolates only invalid event JSON before receipt advancement and survives restart", async () => {
+    const { storage, engine, pv, ev, plan } = setup();
+    const { d1, db } = database();
+    try {
+      pv("visit");
+      ev(event("good-before", "visit"));
+      const bad = ev(event("bad", "visit", "{")).line;
+      ev(event("good-after", "visit"));
+      const before = engine.state.seq;
+      expect(plan().invalidEvent).toEqual({ seq: bad.s, eventId: "bad" });
+      expect(engine.state.seq).toBe(before);
+      expect(engine.state.quarantined.size).toBe(0);
+      const coordinator = new D1FlushCoordinator();
+      const confirmEpoch = vi.fn(async () => {});
+      const input = {
+        db,
+        storage,
+        engine,
+        sitePk: 1,
+        now: () => 3000,
+        confirmEpoch,
+      };
+      const result = await coordinator.flush(input);
+      expect(result.pending).toBe(false);
+      expect(engine.state.cursor).toBeGreaterThanOrEqual(bad.s);
+      expect(engine.state.quarantined.has(bad.s)).toBe(true);
+      expect(
+        d1.db
+          .prepare("SELECT event_id FROM custom_events ORDER BY event_id")
+          .all(),
+      ).toEqual([{ event_id: "good-after" }, { event_id: "good-before" }]);
+      const row = storage.db
+        .prepare("SELECT p,err FROM quarantine WHERE s=?")
+        .get(bad.s);
+      expect(JSON.parse(String(row?.p))).toEqual(bad);
+      expect(row?.err).toBeTruthy();
+      expect(confirmEpoch).toHaveBeenCalledTimes(2);
+      const recovered = new LogDoStorageEngine(storage.restart(), () => {});
+      expect(recovered.state.quarantined).toEqual(engine.state.quarantined);
+      expect(recovered.state.cursor).toBe(engine.state.cursor);
+      expect(recovered.state.events.get("bad")?.waitingForVisit).toBe(false);
+      expect(
+        recovered.append({ k: "ev", t: 4000, r: event("bad", "visit", "{}") })
+          .line,
+      ).toMatchObject({ duplicate: true });
+      expect(
+        (
+          await new D1FlushCoordinator().flush({
+            ...input,
+            engine: recovered,
+            storage: recovered.walStorage,
+          })
+        ).pending,
+      ).toBe(false);
+      expect(
+        storage.db.prepare("SELECT COUNT(*) n FROM quarantine").get(),
+      ).toEqual({ n: 1 });
+      recovered.prune(31 * 60_000);
+      expect(recovered.state.events.has("bad")).toBe(false);
+      recovered.checkpoint();
+      recovered.collect({
+        realtimeSeqs: [],
+        inFlightRanges: [],
+        coldSegmentIds: [],
+        walAfter: 0,
+        coldAfter: 0,
+        limit: 32,
+      });
+      expect(
+        readWalRange(recovered.walStorage, bad.s, bad.s, 1).lines[0],
+      ).toEqual(bad);
+      const checkpointed = new LogDoStorageEngine(storage.restart(), () => {});
+      expect(checkpointed.state.quarantined.has(bad.s)).toBe(true);
+      expect(checkpointed.state.events.has("bad")).toBe(false);
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+
+  it("atomically rolls back isolation if its WAL append fails and rejects valid payloads", () => {
+    const { storage, engine, pv, ev } = setup();
+    try {
+      pv("visit");
+      const good = ev(event("good", "visit")).line;
+      const bad = ev(event("bad", "visit", "{")).line;
+      const before = engine.state.seq;
+      expect(() =>
+        quarantineInvalidEvent(storage, engine.state, good.s, "good", 3000),
+      ).toThrow("valid LogDO event");
+      storage.db.exec(
+        "CREATE TRIGGER fail_q BEFORE UPDATE ON wal BEGIN SELECT RAISE(ABORT,'quarantine WAL failure'); END",
+      );
+      expect(() =>
+        quarantineInvalidEvent(storage, engine.state, bad.s, "bad", 3000),
+      ).toThrow("quarantine WAL failure");
+      expect(
+        storage.db.prepare("SELECT COUNT(*) n FROM quarantine").get(),
+      ).toEqual({ n: 0 });
+      expect(engine.state.seq).toBe(before);
+      expect(engine.state.quarantined.size).toBe(0);
+      storage.db.exec("DROP TRIGGER fail_q");
+      const recovered = new LogDoStorageEngine(storage.restart(), () => {});
+      expect(
+        quarantineInvalidEvent(
+          recovered.walStorage,
+          recovered.state,
+          bad.s,
+          "bad",
+          3000,
+        ),
+      ).toBe(true);
+      expect(
+        quarantineInvalidEvent(
+          recovered.walStorage,
+          recovered.state,
+          bad.s,
+          "bad",
+          3001,
+        ),
+      ).toBe(false);
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("bounds local quarantine work per flush and resumes on the next tick", async () => {
+    const { storage, engine, pv, ev } = setup();
+    const { d1, db } = database();
+    try {
+      pv("visit");
+      for (let i = 0; i < 9; i++) ev(event("bad-" + i, "visit", "{"));
+      ev(event("good", "visit"));
+      const coordinator = new D1FlushCoordinator();
+      const input = { db, storage, engine, sitePk: 1, now: () => 3000 };
+      const first = await coordinator.flush(input);
+      expect(first.pending).toBe(true);
+      expect(first.batches).toBe(0);
+      expect(engine.state.quarantined.size).toBe(8);
+      expect(engine.state.cursor).toBe(0);
+      const second = await coordinator.flush(input);
+      expect(second.pending).toBe(false);
+      expect(engine.state.quarantined.size).toBe(9);
+      expect(d1.db.prepare("SELECT event_id FROM custom_events").all()).toEqual(
+        [{ event_id: "good" }],
+      );
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+
+  it("never quarantines a valid event after a database failure", async () => {
+    const { storage, engine, pv, ev } = setup();
+    const { d1, db } = database();
+    try {
+      pv("visit");
+      ev(event("valid", "visit"));
+      const coordinator = new D1FlushCoordinator();
+      const input = { db, storage, engine, sitePk: 1, now: () => 3000 };
+      d1.failBeforeBatch = true;
+      await expect(coordinator.flush(input)).rejects.toThrow(
+        "injected D1 outage",
+      );
+      expect(engine.state.quarantined.size).toBe(0);
+      expect(engine.state.cursor).toBe(0);
+      d1.failBeforeBatch = false;
+      d1.db.exec(
+        "CREATE TRIGGER fail_valid_event BEFORE INSERT ON custom_events BEGIN SELECT RAISE(ABORT,'injected SQL constraint'); END",
+      );
+      await expect(coordinator.flush(input)).rejects.toThrow(
+        "injected SQL constraint",
+      );
+      expect(engine.state.quarantined.size).toBe(0);
+      expect(engine.state.cursor).toBe(0);
+      d1.db.exec("DROP TRIGGER fail_valid_event");
+      await coordinator.flush(input);
+      expect(d1.db.prepare("SELECT event_id FROM custom_events").all()).toEqual(
+        [{ event_id: "valid" }],
+      );
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+
   it("commits actual Visit and Event rows and leaves control-only tails idle", async () => {
     const { storage, engine, pv, ev } = setup();
     const { d1, db } = database();
@@ -556,6 +747,48 @@ describe("LogDO dependency flush integration", () => {
         .run(id);
     return { d1, db: createDatabaseRuntime(d1 as unknown as D1Database), seed };
   }
+  it.each([true, false])(
+    "isolates invalid waiting payload without blocking a valid dependency (parent exists: %s)",
+    async (hasParent) => {
+      const { storage, engine, ev } = setup();
+      const { d1, db, seed } = database();
+      try {
+        if (hasParent) seed("bad-parent");
+        seed("good-parent");
+        const bad = ev(event("bad-waiting", "bad-parent", "{")).line;
+        ev(event("good-waiting", "good-parent"));
+        const coordinator = new D1FlushCoordinator();
+        const effect = vi.fn();
+        await coordinator.flush({
+          db,
+          storage,
+          engine,
+          sitePk: 1,
+          now: () => 70_000,
+          onDependencyReady: effect,
+        });
+        expect(engine.state.dependencies.size).toBe(0);
+        expect(engine.state.pendingEventsByVisit.size).toBe(0);
+        expect(engine.state.quarantined.has(bad.s)).toBe(true);
+        expect(
+          d1.db.prepare("SELECT event_id FROM custom_events").all(),
+        ).toEqual([{ event_id: "good-waiting" }]);
+        expect(
+          effect.mock.calls.flatMap(([events]) =>
+            events.map((e: { record: LegacyEventRecord }) => e.record.eventId),
+          ),
+        ).toEqual(["good-waiting"]);
+        const recovered = new LogDoStorageEngine(storage.restart(), () => {});
+        expect(recovered.state.dependencies.size).toBe(0);
+        expect(recovered.state.pendingEventsByVisit.size).toBe(0);
+        expect(recovered.state.quarantined.has(bad.s)).toBe(true);
+      } finally {
+        storage.close();
+        d1.close();
+      }
+    },
+  );
+
   it("flushes a waiting event when its local parent arrives, then recovers the durable outcome", async () => {
     const { storage, engine, pv, ev } = setup();
     const { d1, db } = database();

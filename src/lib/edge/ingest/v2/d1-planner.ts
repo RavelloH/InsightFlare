@@ -21,6 +21,7 @@ export interface D1FlushPlan {
   readonly batches: readonly StreamBatchPlan[];
   readonly nextSeq: number;
   readonly statements: number;
+  readonly invalidEvent?: { seq: number; eventId: string };
 }
 
 function affectedVisits(line: LogLine): readonly string[] {
@@ -99,12 +100,17 @@ export function planD1Flush(input: {
   const horizon = state.seq;
   const start = state.cursor + 1;
   const batches: StreamBatchPlan[] = [];
-  const result = (nextSeq: number, statements: number): D1FlushPlan =>
+  const result = (
+    nextSeq: number,
+    statements: number,
+    invalidEvent?: D1FlushPlan["invalidEvent"],
+  ): D1FlushPlan =>
     Object.freeze({
       horizon,
       batches: Object.freeze(batches),
       nextSeq,
       statements,
+      ...(invalidEvent ? { invalidEvent } : {}),
     });
   if (!hasPendingD1Work(state) && !input.retireControlTail)
     return result(start, 0);
@@ -185,9 +191,14 @@ export function planD1Flush(input: {
       visitIds.push(id);
     }
 
-    if (line.k === "ev" && !line.duplicate && !line.importedClean) {
+    if (
+      line.k === "ev" &&
+      !line.duplicate &&
+      !line.importedClean &&
+      !state.quarantined.has(line.s)
+    ) {
       const event = state.events.get(line.r.eventId);
-      if (!event && !state.quarantined.has(line.s))
+      if (!event)
         throw new Error("LogDO unconfirmed event lacks a retained reference");
       if (
         event?.seq === line.s &&
@@ -196,7 +207,17 @@ export function planD1Flush(input: {
         if (event.waitingForVisit)
           throw new Error("LogDO waiting event lacks a dependency reference");
         const expanded = expandCustomEventDataJson(line.r.eventDataJson);
-        if (!expanded.ok) throw new Error(expanded.error);
+        if (!expanded.ok) {
+          // Discard the uncommitted plan. The coordinator must durably
+          // isolate this exact revision before planning any skipped interval.
+          return Object.freeze({
+            horizon,
+            batches: Object.freeze([]),
+            nextSeq: start,
+            statements: 0,
+            invalidEvent: { seq: line.s, eventId: line.r.eventId },
+          });
+        }
         group.push(...writer.plan(line.r, { sitePk, expanded: expanded.data }));
       }
     }

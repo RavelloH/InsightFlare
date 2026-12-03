@@ -1,12 +1,108 @@
+import { expandCustomEventDataJson } from "@/lib/edge/ingest/custom-event-json";
 import type { ControlLine } from "@/lib/edge/ingest/v2/lines";
 import type { ReducerState } from "@/lib/edge/ingest/v2/state";
 import type { StreamReceipt } from "@/lib/edge/ingest/v2/stream-receipt";
 import {
   appendWalLineInTransaction,
   readWalMeta,
+  readWalRange,
   type WalStorage,
   walTransaction,
 } from "@/lib/edge/ingest/v2/wal";
+
+import { dependencyKey } from "./deps";
+
+/** Quarantine only an exactly identified event rejected by the deterministic
+ * local payload validator. Never infer quarantine eligibility from D1 errors. */
+export function applyQuarantineLine(
+  state: ReducerState,
+  line: Extract<ControlLine, { k: "q" }>,
+): void {
+  if (line.s !== state.seq + 1)
+    throw new Error("Invalid LogDO quarantine interval");
+  // Legacy q records can describe their own sequence. New event
+  // isolation always refers to an earlier, exactly identified record.
+  if (line.eventId !== undefined) {
+    if (!Number.isSafeInteger(line.qs) || line.qs < 1 || line.qs >= line.s)
+      throw new Error("Invalid LogDO quarantine interval");
+    const event = state.events.get(line.eventId);
+    if (!event || event.seq !== line.qs || event.importedClean)
+      throw new Error("LogDO quarantine event revision mismatch");
+    const key = dependencyKey("event", line.eventId);
+    const dep = state.dependencies.get(key);
+    if (dep && (dep.seq !== line.qs || dep.visitId !== event.visitId))
+      throw new Error("LogDO quarantine dependency revision mismatch");
+    state.dependencies.delete(key);
+    const pending = state.pendingEventsByVisit.get(event.visitId);
+    if (pending) {
+      const remaining = pending.filter((id) => id !== line.eventId);
+      if (remaining.length)
+        state.pendingEventsByVisit.set(event.visitId, remaining);
+      else state.pendingEventsByVisit.delete(event.visitId);
+    }
+    // Keep the original event ID for the ordinary dedup retention window.
+    event.waitingForVisit = false;
+  }
+  state.quarantined.set(line.qs, line.err);
+  state.seq = line.s;
+}
+
+export function quarantineInvalidEvent(
+  storage: WalStorage,
+  state: ReducerState,
+  seq: number,
+  eventId: string,
+  now: number,
+): boolean {
+  const event = state.events.get(eventId);
+  if (!event || event.seq !== seq || event.importedClean)
+    throw new Error("LogDO quarantine event reference mismatch");
+  if (state.quarantined.has(seq)) return false;
+  const dep = state.dependencies.get(dependencyKey("event", eventId));
+  if (dep && (dep.seq !== seq || dep.visitId !== event.visitId))
+    throw new Error("LogDO quarantine dependency revision mismatch");
+  if (
+    seq <= state.cursor &&
+    state.dependencies.get(dependencyKey("event", eventId))?.seq !== seq
+  )
+    throw new Error("Cannot quarantine a confirmed LogDO event");
+  const original = readWalRange(storage, seq, seq, 1).lines[0];
+  if (
+    original?.k !== "ev" ||
+    original.r.eventId !== eventId ||
+    original.r.visitId !== event.visitId ||
+    original.duplicate ||
+    original.importedClean
+  )
+    throw new Error("LogDO quarantine WAL reference mismatch");
+  const expanded = expandCustomEventDataJson(original.r.eventDataJson);
+  if (expanded.ok)
+    throw new Error("Cannot quarantine valid LogDO event payload");
+  const line: Extract<ControlLine, { k: "q" }> = {
+    s: state.seq + 1,
+    t: now,
+    k: "q",
+    qs: seq,
+    err: expanded.error,
+    eventId,
+  };
+  walTransaction(storage, () => {
+    const meta = readWalMeta(storage);
+    if (!meta || meta.seq !== state.seq || meta.epoch !== state.epoch)
+      throw new Error("LogDO quarantine has stale WAL head");
+    storage.sql
+      .exec(
+        "INSERT INTO quarantine(s,p,err) VALUES(?,?,?)",
+        seq,
+        JSON.stringify(original),
+        line.err,
+      )
+      .toArray();
+    appendWalLineInTransaction(storage, line);
+  });
+  applyQuarantineLine(state, line);
+  return true;
+}
 
 export function applyEpochLine(
   state: ReducerState,
