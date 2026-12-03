@@ -17,8 +17,14 @@ export interface D1RetryState {
 export function readD1RetryState(storage: WalStorage): D1RetryState | null {
   const row = storage.sql.exec("SELECT v FROM meta WHERE k = 2").toArray()[0];
   if (!row) return null;
-  const retry = JSON.parse(String(row.v)) as D1RetryState;
+  return parseD1RetryState(String(row.v));
+}
+
+function parseD1RetryState(raw: string): D1RetryState {
+  const retry = JSON.parse(raw) as D1RetryState;
   if (
+    !retry ||
+    typeof retry !== "object" ||
     !Number.isSafeInteger(retry.failures) ||
     retry.failures < 1 ||
     !Number.isSafeInteger(retry.retryAt) ||
@@ -27,6 +33,28 @@ export function readD1RetryState(storage: WalStorage): D1RetryState | null {
   )
     throw new Error("Invalid LogDO persisted D1 retry");
   return retry;
+}
+
+/** Retry metadata is derived scheduling state, not a receipt or WAL.
+ * Only recover malformed contents; storage I/O errors remain fatal. */
+export function recoverD1RetryState(
+  storage: WalStorage,
+  now: number,
+  jitterMs: () => number,
+  report: (error: unknown) => void,
+): D1RetryState | null {
+  const row = storage.sql.exec("SELECT v FROM meta WHERE k = 2").toArray()[0];
+  if (!row) return null;
+  try {
+    return parseD1RetryState(String(row.v));
+  } catch (error) {
+    const retry = { failures: 1, retryAt: d1RetryAt(now, 1, jitterMs()) };
+    storage.sql
+      .exec("UPDATE meta SET v=? WHERE k=2", JSON.stringify(retry))
+      .toArray();
+    report(error);
+    return retry;
+  }
 }
 
 export interface AlarmStorage {

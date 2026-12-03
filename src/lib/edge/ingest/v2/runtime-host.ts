@@ -73,6 +73,7 @@ export function createLogDoRuntime(
   state: DurableObjectState,
   env: Env,
   siteId: string,
+  resumeImmediately = false,
 ): LogDoEngine {
   const storage = instrumentLogDoStorage(state.storage);
   const sitePks = new Map<string, number>();
@@ -80,6 +81,7 @@ export function createLogDoRuntime(
     state.abort(error instanceof Error ? error.message : "LogDO fatal failure");
   return new LogDoEngine({
     siteId,
+    resumeImmediately,
     storage,
     env,
     now: Date.now,

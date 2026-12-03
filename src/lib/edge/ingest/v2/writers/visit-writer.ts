@@ -57,6 +57,31 @@ export function planLogDoVisit(
   if (row.status === "open" || row.status === "hidden_pending")
     return prepareVisitStatements(row, sitePk);
   return [
+    // A hidden timeout normally finalizes at the last persisted hidden
+    // activity timestamp. Do not touch the activity indexes in that case.
+    // The ordinary UPSERT still handles new rows and changed timestamps.
+    ...(row.durationSource === "hidden"
+      ? [
+          {
+            sql: `UPDATE visits
+            SET status=?,ended_at=?,finalized_at=?,duration_ms=?,duration_source=?,exit_reason=?,updated_at=?
+            WHERE visit_id=? AND last_activity_at IS ? AND status IS NOT ?`,
+            bindings: [
+              row.status,
+              row.endedAt,
+              row.finalizedAt,
+              row.durationMs,
+              row.durationSource || null,
+              row.exitReason || null,
+              row.updatedAt,
+              row.visitId,
+              row.lastActivityAt,
+              row.status,
+            ],
+            tag: "ingest.visits.update_status_only",
+          },
+        ]
+      : []),
     {
       sql: UPSERT_LOGDO_FINALIZED_VISIT_STATE_SQL,
       bindings: visitBindings(row, sitePk),

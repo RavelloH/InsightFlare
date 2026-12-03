@@ -137,6 +137,59 @@ function fixture(viewed = true) {
 }
 
 describe("LogDO host engine", () => {
+  it("preserves prior metrics in explicit leave AE without changing the D1 replacement group", async () => {
+    const f = fixture();
+    try {
+      await f.engine.ingest(request(pv("one")));
+      f.setTime(now + 1000);
+      await f.engine.ingest(
+        request(
+          {
+            kind: "leave",
+            visitId: "missing",
+            performanceVisitId: "one",
+            performance: { ttfb: 11, fcp: 22, lcp: 33, cls: 0.1, inp: 55 },
+          },
+          Date.now(),
+        ),
+      );
+      f.setTime(now + 2000);
+      await f.engine.ingest(
+        request(
+          {
+            kind: "leave",
+            visitId: "one",
+            performanceVisitId: "one",
+            performance: { lcp: 123 },
+          },
+          Date.now(),
+        ),
+      );
+      const facts = f.writeDataPoint.mock.calls
+        .map(([point]) => point)
+        .filter((p) => p.doubles?.[0] === 2);
+      expect(facts).toHaveLength(1);
+      expect(facts[0].doubles.slice(12, 17)).toEqual([11, 22, 123, 0.1, 55]);
+      await f.engine.forceFlush();
+      expect(
+        f.d1.db
+          .prepare(
+            "SELECT perf_ttfb_ms,perf_fcp_ms,perf_lcp_ms,perf_cls,perf_inp_ms FROM visits WHERE visit_id='one'",
+          )
+          .get(),
+      ).toEqual({
+        perf_ttfb_ms: null,
+        perf_fcp_ms: null,
+        perf_lcp_ms: 123,
+        perf_cls: null,
+        perf_inp_ms: null,
+      });
+      expect(f.abort).not.toHaveBeenCalled();
+    } finally {
+      f.close();
+    }
+  });
+
   it("accepts normalized requests, retains ignored response semantics and resolves D1 only from maintenance", async () => {
     const f = fixture();
     try {
@@ -1124,32 +1177,50 @@ describe("LogDO runtime failure and lifecycle boundaries", () => {
     }
   });
 
-  it("rejects corrupt GC metadata rather than allowing unverified collection", async () => {
-    const f = fixture();
-    try {
-      await f.engine.ingest(request(pv("visit")));
-      f.storage.db.prepare("INSERT INTO meta(k,v) VALUES(3,?)").run(
-        JSON.stringify({
-          targetSeq: 9999,
-          walAfter: 0,
-          coldAfter: 0,
-          walDone: false,
-          coldDone: false,
-        }),
-      );
-      expect(
-        () => new LogDoEngine({ ...f.host, storage: f.storage.restart() }),
-      ).toThrow("Invalid LogDO GC progress");
-      f.storage.db.exec("DELETE FROM meta WHERE k=3");
-      const recovered = new LogDoEngine({
-        ...f.host,
-        storage: f.storage.restart(),
-      });
-      expect(recovered.storageEngine.state.visits.has("visit")).toBe(true);
-    } finally {
-      f.close();
-    }
-  });
+  it.each([false, true])(
+    "rebuilds corrupt GC metadata without trusting its sweep cursor (sealed: %s)",
+    async (sealed) => {
+      const f = fixture();
+      try {
+        await f.engine.ingest(request(pv("visit")));
+        if (sealed) {
+          await f.engine.forceFlush();
+          f.engine.storageEngine.checkpoint();
+        }
+        f.storage.db
+          .prepare(
+            "INSERT INTO meta(k,v) VALUES(3,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+          )
+          .run(
+            JSON.stringify({
+              targetSeq: 9999,
+              walAfter: 0,
+              coldAfter: 0,
+              walDone: false,
+              coldDone: false,
+            }),
+          );
+        const recovered = new LogDoEngine({
+          ...f.host,
+          storage: f.storage.restart(),
+        });
+        expect(recovered.storageEngine.state.visits.has("visit")).toBe(true);
+        expect(
+          f.storage.db.prepare("SELECT v FROM meta WHERE k=3").get(),
+        ).toBeUndefined();
+        // Without a sealed confirmed prefix there is nothing collectible.
+        if (sealed)
+          expect(recovered.maintenance.diagnostics().gcAt).not.toBeNull();
+        else expect(recovered.maintenance.diagnostics().gcAt).toBeNull();
+        await recovered.forceFlush();
+        expect(f.d1.db.prepare("SELECT visit_id FROM visits").all()).toEqual([
+          { visit_id: "visit" },
+        ]);
+      } finally {
+        f.close();
+      }
+    },
+  );
 
   it("serializes two forced flush callers without duplicating D1 business writes", async () => {
     const f = fixture();
@@ -1982,11 +2053,14 @@ describe("LogDO demand-aware D1 deadlines", () => {
       const storage = f.storage.restart();
       const recovered = new LogDoEngine({ ...f.host, storage });
       await recovered.reconcile();
-      expect(storage.alarmAt).toBe(now);
+      expect(storage.alarmAt).toBe(now + 60_000);
+      f.setTime(now + 60_000);
       storage.alarmAt = null;
       await recovered.alarm();
-      await recovered.ingest(request({ ...pv("two"), visitorId: "two" }));
-      expect(recovered.maintenance.diagnostics().d1At).toBe(now + 60_000);
+      await recovered.ingest(
+        request({ ...pv("two"), visitorId: "two" }, Date.now()),
+      );
+      expect(recovered.maintenance.diagnostics().d1At).toBe(now + 120_000);
       expect(f.abort).not.toHaveBeenCalled();
     } finally {
       f.close();
@@ -2125,6 +2199,114 @@ describe("LogDO lifecycle during slow D1", () => {
         release();
         await running?.catch(() => {});
         spy.mockRestore();
+        f.close();
+      }
+    },
+  );
+});
+
+describe("LogDO production recovery scheduling", () => {
+  it("does not inherit a legacy alarm when first activating V2", async () => {
+    const f = fixture(false);
+    try {
+      await f.engine.ingest(request(pv("one")));
+      const storage = f.storage.restart();
+      const activated = new LogDoEngine({
+        ...f.host,
+        storage,
+        resumeImmediately: true,
+      });
+      await activated.reconcile();
+      expect(activated.maintenance.diagnostics().d1At).toBe(now);
+      expect(storage.alarmAt).toBe(now);
+      storage.alarmAt = null;
+      await activated.alarm();
+      expect(activated.storageEngine.state.dirtyWatermark.size).toBe(0);
+    } finally {
+      f.close();
+    }
+  });
+
+  it("preserves the unattended batch through repeated wakes without registering a consumer", async () => {
+    const f = fixture(false);
+    try {
+      await f.engine.ingest(request(pv("one")));
+      let storage = f.storage;
+      const deadline = now + 180_000;
+      const writes = storage.alarmWrites;
+      let recovered = f.engine;
+      for (const seconds of [15, 30, 60, 90, 120, 150]) {
+        f.setTime(now + seconds * 1000);
+        storage = storage.restart();
+        recovered = new LogDoEngine({ ...f.host, storage });
+        await recovered.reconcile();
+        expect(recovered.maintenance.diagnostics().d1At).toBe(deadline);
+        expect(storage.alarmAt).toBe(deadline);
+        expect(storage.alarmWrites).toBe(writes);
+        expect(f.resolveDatabase).not.toHaveBeenCalled();
+      }
+      f.setTime(deadline);
+      storage.alarmAt = null;
+      await recovered.alarm();
+      expect(f.resolveDatabase).toHaveBeenCalledTimes(1);
+      expect(f.d1.db.prepare("SELECT visit_id FROM visits").all()).toEqual([
+        { visit_id: "one" },
+      ]);
+      expect(recovered.storageEngine.state.dirtyWatermark.size).toBe(0);
+    } finally {
+      f.close();
+    }
+  });
+
+  it.each(["missing", "late"] as const)(
+    "recovers immediately when the physical alarm is %s and the window expired",
+    async (mode) => {
+      const f = fixture(false);
+      try {
+        await f.engine.ingest(request(pv("one")));
+        f.setTime(now + 181_000);
+        f.storage.alarmAt = mode === "missing" ? null : now + 360_000;
+        const storage = f.storage.restart();
+        const recovered = new LogDoEngine({ ...f.host, storage });
+        await recovered.reconcile();
+        expect(recovered.maintenance.diagnostics().d1At).toBe(Date.now());
+        expect(storage.alarmAt).toBe(Date.now());
+        storage.alarmAt = null;
+        await recovered.alarm();
+        expect(recovered.storageEngine.state.dirtyWatermark.size).toBe(0);
+      } finally {
+        f.close();
+      }
+    },
+  );
+
+  it.each(["{", "null", JSON.stringify({ failures: 0, retryAt: 1 })])(
+    "recovers malformed retry metadata %s with bounded backoff",
+    async (raw) => {
+      const f = fixture(false);
+      try {
+        await f.engine.ingest(request(pv("one")));
+        f.storage.db.prepare("INSERT INTO meta(k,v) VALUES(2,?)").run(raw);
+        const storage = f.storage.restart();
+        const recovered = new LogDoEngine({ ...f.host, storage });
+        await recovered.reconcile();
+        expect(recovered.maintenance.diagnostics()).toMatchObject({
+          failures: 1,
+          retryAt: now + 30_000,
+        });
+        expect(storage.alarmAt).toBe(now + 30_000);
+        expect(f.resolveDatabase).not.toHaveBeenCalled();
+        f.setTime(now + 30_000);
+        storage.alarmAt = null;
+        await recovered.alarm();
+        expect(f.d1.db.prepare("SELECT visit_id FROM visits").all()).toEqual([
+          { visit_id: "one" },
+        ]);
+        expect(
+          f.storage.db.prepare("SELECT v FROM meta WHERE k=2").get(),
+        ).toBeUndefined();
+        expect(f.abort).not.toHaveBeenCalled();
+      } finally {
         f.close();
       }
     },

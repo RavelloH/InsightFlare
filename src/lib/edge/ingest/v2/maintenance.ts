@@ -1,5 +1,6 @@
 import type { DatabaseRuntime } from "@/lib/db";
 import { D1_FLUSH_INTERVAL_MS } from "@/lib/edge/ingest/constants";
+import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 
 import { D1FlushCoordinator } from "./d1-flush";
 import { hasPendingD1Work } from "./d1-planner";
@@ -16,9 +17,9 @@ import {
   type AlarmStorage,
   d1RetryAt,
   nextLogAlarmAt,
-  readD1RetryState,
+  recoverD1RetryState,
 } from "./scheduler";
-import type { WalStorage } from "./wal";
+import { readWalRange, type WalStorage } from "./wal";
 
 const LIFECYCLE_BUDGET = 128;
 const SOFT_DELAY_MS = 15 * 60_000;
@@ -58,6 +59,8 @@ interface MaintenanceHost {
   jitterMs: () => number;
   /** Omitted by standalone maintenance hosts: preserve the 60s contract. */
   hasRealtimeViewer?: () => boolean;
+  /** A just-imported V1 alarm is not a V2 batching deadline. */
+  resumeImmediately?: boolean;
   /** Must confirm storage and the scheduled alarm before exposing effects. */
   durable: () => Promise<void>;
   prepareEffects?: (
@@ -86,6 +89,7 @@ interface MaintenanceHost {
 export class LogDoMaintenance {
   private readonly consumer = new D1FlushCoordinator();
   private d1At: number | null = null;
+  private recoveringDeadline = false;
   private retryAt: number | null = null;
   private failures = 0;
   private dependencyAt: number | null = null;
@@ -113,14 +117,21 @@ export class LogDoMaintenance {
 
   constructor(private readonly host: MaintenanceHost) {
     const now = host.now();
-    const retry = readD1RetryState(host.storage);
+    const retry = recoverD1RetryState(host.storage, now, host.jitterMs, () => {
+      currentInvocationLogger()?.warn("do.logdo.retry_metadata_rebuilt");
+    });
     if (retry) {
       this.failures = retry.failures;
       this.retryAt = retry.retryAt;
     }
-    // On recovery we may have missed an earlier flush deadline. Resume
-    // immediately rather than delaying confirmed ingress another minute.
-    if (hasPendingD1Work(host.engine.state)) this.d1At = now;
+    // A future durable physical alarm is evidence of an existing wakeup.
+    // On the first reconciliation only, preserve that bound if the
+    // unconfirmed WAL prefix also proves that the window has not expired.
+    // Missing/consumed alarms and persisted retries retain immediate recovery.
+    if (hasPendingD1Work(host.engine.state)) {
+      this.d1At = now;
+      this.recoveringDeadline = !retry && !host.resumeImmediately;
+    }
     this.refreshRetention();
     this.dependencyAt = nextDependencyAt(host.engine.state);
     this.softAt =
@@ -129,17 +140,30 @@ export class LogDoMaintenance {
       const row = host.storage.sql
         .exec("SELECT v FROM meta WHERE k = 3")
         .toArray()[0];
+      let progress: GcProgress | undefined;
       if (row) {
-        const progress = JSON.parse(String(row.v)) as GcProgress;
-        if (
-          ![progress.targetSeq, progress.walAfter, progress.coldAfter].every(
-            (n) => Number.isSafeInteger(n) && n >= 0,
-          ) ||
-          progress.targetSeq > host.engine.state.seq ||
-          typeof progress.walDone !== "boolean" ||
-          typeof progress.coldDone !== "boolean"
-        )
-          throw new Error("Invalid LogDO GC progress");
+        try {
+          const decoded = JSON.parse(String(row.v)) as GcProgress;
+          if (
+            !decoded ||
+            typeof decoded !== "object" ||
+            ![decoded.targetSeq, decoded.walAfter, decoded.coldAfter].every(
+              (n) => Number.isSafeInteger(n) && n >= 0,
+            ) ||
+            decoded.targetSeq > host.engine.state.seq ||
+            typeof decoded.walDone !== "boolean" ||
+            typeof decoded.coldDone !== "boolean"
+          )
+            throw new Error("Invalid LogDO GC progress");
+          progress = decoded;
+        } catch {
+          // This row is only a sweep cursor. Start from zero and rebuild
+          // all references from the authoritative checkpoint and WAL.
+          host.storage.sql.exec("DELETE FROM meta WHERE k=3").toArray();
+          currentInvocationLogger()?.warn("do.logdo.gc_metadata_rebuilt");
+        }
+      }
+      if (progress) {
         // A terminal one-page sweep may omit its completion marker. Verify
         // the storage itself before ignoring a stale but valid progress row.
         if (host.engine.isIdleCollectionComplete()) return;
@@ -242,6 +266,7 @@ export class LogDoMaintenance {
   async viewerConnected(): Promise<void> {
     const { engine, now } = this.host;
     if (!hasPendingD1Work(engine.state)) return;
+    this.recoveringDeadline = false;
     this.d1At = Math.min(this.d1At ?? Infinity, now());
     await this.confirm();
   }
@@ -352,6 +377,29 @@ export class LogDoMaintenance {
       : Math.max(next, now + CONTINUE_MS);
   }
 
+  private restoreDeadline(current: number | null): void {
+    if (!this.recoveringDeadline) return;
+    this.recoveringDeadline = false;
+    const now = this.host.now();
+    if (current === null || current <= now) return;
+    const { state } = this.host.engine;
+    if (!hasPendingD1Work(state) || state.cursor >= state.seq) return;
+    // At most one WAL block: even an older control record is a safe
+    // conservative lower bound on the age of the pending business prefix.
+    const first = readWalRange(
+      this.host.storage,
+      state.cursor + 1,
+      state.seq,
+      1,
+    ).lines[0];
+    if (!first || !Number.isSafeInteger(first.t) || first.t > now) return;
+    const interval =
+      this.host.hasRealtimeViewer?.() === false
+        ? UNOBSERVED_D1_FLUSH_INTERVAL_MS
+        : D1_FLUSH_INTERVAL_MS;
+    this.d1At = Math.max(now, Math.min(current, first.t + interval));
+  }
+
   /** Serialize alarm mutations; recompute after await, not from stale snapshots. */
   reconcile(): Promise<number | null> {
     const operation = this.alarmQueue.then(async () => {
@@ -364,6 +412,7 @@ export class LogDoMaintenance {
           this.alarmKnown = true;
         }
         const current = this.alarmAt;
+        this.restoreDeadline(current);
         const target = this.nextAlarm();
         const now = this.host.now();
         const next =
@@ -550,6 +599,7 @@ export class LogDoMaintenance {
   async forceFlush(): Promise<void> {
     if (this.running)
       throw new Error("LogDO force flush requires exclusive maintenance");
+    this.recoveringDeadline = false;
     this.running = true;
     const { engine, now, storage } = this.host;
     try {
@@ -624,6 +674,7 @@ export class LogDoMaintenance {
   async run(): Promise<void> {
     // Even an overlapping callback consumes the physical alarm. Invalidate
     // before the single-flight guard so the current owner can re-arm it.
+    this.recoveringDeadline = false;
     this.alarmKnown = false;
     this.alarmGeneration++;
     if (this.running) {

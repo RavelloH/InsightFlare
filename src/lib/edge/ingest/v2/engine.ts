@@ -32,6 +32,7 @@ export interface LogDoHost {
   env: Env;
   now: () => number;
   jitterMs: () => number;
+  resumeImmediately?: boolean;
   durable: () => Promise<void>;
   abort: (error: unknown) => void;
   resolveDatabase: () => Promise<{ db: DatabaseRuntime; sitePk: number }>;
@@ -75,6 +76,7 @@ export class LogDoEngine {
       engine: this.storageEngine,
       now: host.now,
       jitterMs: host.jitterMs,
+      resumeImmediately: host.resumeImmediately,
       hasRealtimeViewer: () =>
         hasAuthorizedRealtimeViewer(host.sockets(), host.now()),
       resolveDatabase: host.resolveDatabase,

@@ -9,7 +9,10 @@ import {
 import type { CoreLine } from "@/lib/edge/ingest/v2/lines";
 import { recoverCoreState } from "@/lib/edge/ingest/v2/recovery";
 import { applyCoreLine } from "@/lib/edge/ingest/v2/reducer";
-import { createReducerState } from "@/lib/edge/ingest/v2/state";
+import {
+  createReducerState,
+  serializeReducerState,
+} from "@/lib/edge/ingest/v2/state";
 import {
   appendWalLine,
   initializeWalMeta,
@@ -127,6 +130,62 @@ describe("LogDO checkpoint and core recovery", () => {
       expect(
         readCheckpoint(storage, readWalMeta(storage)!).quarantined.get(1),
       ).toBe("界".repeat(400_000));
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("streams the exact legacy JSON bytes for 36,000 candidates, including UTF-8 part boundaries", () => {
+    const storage = ready();
+    try {
+      const state = createReducerState();
+      for (let i = 0; i < 36_000; i++) {
+        const visitId = "visit-" + i;
+        state.detachedVisitorCandidates.set(visitId, {
+          siteId: "site-1",
+          visitorId: "visitor-" + i,
+          visitId,
+          sessionId: "session-" + i,
+          status: "complete",
+          lastActivityAt: 1000 + i,
+          startedAt: i,
+          hostname: "example.com",
+          pathname: "/界😀",
+          queryString: "?q=\uFEFF",
+          hashFragment: "",
+          source: "persisted",
+        });
+      }
+      const expected = JSON.stringify(serializeReducerState(state));
+      // A BOM exactly at the beginning of a decoded part must not be
+      // discarded by TextDecoder. Use an entry large enough to cross it.
+      state.quarantined.set(1, "X");
+      const prefix =
+        JSON.stringify(serializeReducerState(state)).indexOf('[1,"X"]') + 4;
+      const bytesBefore = new TextEncoder().encode(
+        JSON.stringify(serializeReducerState(state)).slice(0, prefix),
+      ).byteLength;
+      const padding =
+        (1024 * 1024 - (bytesBefore % (1024 * 1024))) % (1024 * 1024);
+      state.quarantined.set(1, "a".repeat(padding) + "\uFEFF😀界");
+      const full = JSON.stringify(serializeReducerState(state));
+      const result = writeCheckpoint(storage, state);
+      const payload = storage.db
+        .prepare("SELECT p FROM ckpt ORDER BY part")
+        .all() as { p: string }[];
+      expect(result.parts).toBeGreaterThan(1);
+      expect(result.bytes).toBe(new TextEncoder().encode(full).byteLength);
+      expect(payload.map((row) => row.p).join("")).toBe(full);
+      expect(
+        payload.every(
+          (row) => new TextEncoder().encode(row.p).byteLength <= 1024 * 1024,
+        ),
+      ).toBe(true);
+      expect(
+        readCheckpoint(storage, readWalMeta(storage)!)
+          .detachedVisitorCandidates,
+      ).toEqual(state.detachedVisitorCandidates);
+      expect(expected).toContain("visit-35999");
     } finally {
       storage.close();
     }

@@ -8,6 +8,7 @@ import {
   insertBufferedCustomEvent,
   insertVisit,
 } from "@/lib/edge/ingest/buffer-store";
+import { prepareDictionaryUpsertStatement } from "@/lib/edge/ingest/legacy-event-statement-builder";
 import {
   pushInitialRealtimeSnapshotFromSource,
   readActiveRealtimeVisits,
@@ -17,7 +18,11 @@ import {
 import { readRealtimeWidgetAggregate } from "@/lib/edge/ingest/realtime-widget";
 import { initializeIngestSqlSchema } from "@/lib/edge/ingest/schema";
 import type { SqlBinding } from "@/lib/edge/ingest/sql";
-import { applyAckLine, writeReceiptAck } from "@/lib/edge/ingest/v2/control";
+import {
+  applyAckLine,
+  quarantineInvalidEvent,
+  writeReceiptAck,
+} from "@/lib/edge/ingest/v2/control";
 import { D1FlushCoordinator } from "@/lib/edge/ingest/v2/d1-flush";
 import { hasPendingD1Work, planD1Flush } from "@/lib/edge/ingest/v2/d1-planner";
 import { consumeDependencies } from "@/lib/edge/ingest/v2/dependency-consumer";
@@ -29,7 +34,9 @@ import { planRetention } from "@/lib/edge/ingest/v2/retention";
 import {
   initializeWalMeta,
   initializeWalSchema,
+  readWalRange,
 } from "@/lib/edge/ingest/v2/wal";
+import { ConfirmedDictionaryCache } from "@/lib/edge/ingest/v2/writers/dictionary-batch";
 import type { NormalizedPageview } from "@/lib/edge/types";
 
 import { D1Harness, DurableSqlHarness } from "./v2-harness";
@@ -417,6 +424,191 @@ describe("LogDO D1 flush coordinator", () => {
     }
   });
 
+  it("bounds guard bindings and isolates site identities and cache capacity", async () => {
+    const { d1, db } = database();
+    const cache = new ConfirmedDictionaryCache();
+    try {
+      d1.db.exec(
+        "INSERT INTO site_identities (site_pk,site_id) VALUES (2,'other')",
+      );
+      const group = Array.from({ length: 205 }, (_, i) =>
+        prepareDictionaryUpsertStatement(
+          "key",
+          "site",
+          1,
+          "key-" + i + ' / "界😀',
+          100,
+        ),
+      );
+      expect(cache.prepare(1, group)).toBe(group);
+      await db.batch(group);
+      cache.confirm(group);
+      const guards = cache.prepare(1, group);
+      expect(guards).toHaveLength(3);
+      expect(
+        guards.every(
+          (s) =>
+            s.tag === "ingest.v2.dictionary.guard" && s.bindings!.length <= 96,
+        ),
+      ).toBe(true);
+      await db.batch(guards);
+      const other = prepareDictionaryUpsertStatement(
+        "key",
+        "other",
+        2,
+        String(group[0]!.bindings![2]),
+        100,
+      );
+      expect(cache.prepare(2, [other])).toEqual([other]);
+      d1.db
+        .prepare(
+          'DELETE FROM custom_event_json_keys WHERE site_pk=1 AND "key"=?',
+        )
+        .run(String(group[204]!.bindings![2]));
+      await expect(db.batch(guards)).rejects.toThrow();
+      // A bounded FIFO may evict even before the entry count cap, because
+      // the aggregate key character budget is independent of the count.
+      const many = Array.from({ length: 4100 }, (_, i) =>
+        prepareDictionaryUpsertStatement(
+          "path",
+          "site",
+          1,
+          "/large-" + i + "x".repeat(100),
+          100,
+        ),
+      );
+      cache.confirm(many);
+      expect(cache.prepare(1, [many[0]!])).toEqual([many[0]!]);
+      expect(cache.prepare(1, [many.at(-1)!])[0]?.tag).toBe(
+        "ingest.v2.dictionary.guard",
+      );
+      cache.clear();
+      expect(cache.prepare(1, group)).toBe(group);
+    } finally {
+      d1.close();
+    }
+  });
+
+  it("caches only confirmed dictionaries across batches, including recovered receipts, and starts cold on restart", async () => {
+    const f = setup();
+    const { d1, db } = database();
+    const calls = vi.spyOn(db, "batch");
+    try {
+      f.pv("visit");
+      f.ev({ ...event("first", "visit"), receivedAt: 50_000 });
+      const coordinator = new D1FlushCoordinator();
+      const input = {
+        db,
+        storage: f.storage,
+        engine: f.engine,
+        sitePk: 1,
+        now: () => 60_000,
+      };
+      d1.loseResponseAfterCommit = true;
+      await coordinator.flush(input);
+      const first = calls.mock.calls.at(-1)![0];
+      expect(
+        first.filter((s) => s.tag?.startsWith("ingest.dictionary.")).length,
+      ).toBe(4);
+      calls.mockClear();
+      f.ev({ ...event("second", "visit"), receivedAt: 60_000 });
+      await coordinator.flush(input);
+      const second = calls.mock.calls.at(-1)![0];
+      expect(
+        second.filter((s) => s.tag?.startsWith("ingest.dictionary.")).length,
+      ).toBe(0);
+      expect(
+        second.filter((s) => s.tag === "ingest.v2.dictionary.guard"),
+      ).toHaveLength(1);
+      expect(
+        d1.db
+          .prepare("SELECT created_at,last_seen_at FROM custom_event_names")
+          .get(),
+      ).toEqual({ created_at: 50, last_seen_at: 50 });
+      expect(
+        d1.db
+          .prepare("SELECT COUNT(*) AS n FROM custom_event_json_values")
+          .get(),
+      ).toEqual({ n: 2 });
+      const recovered = new LogDoStorageEngine(f.storage.restart(), () => {});
+      recovered.append({
+        k: "ev",
+        t: 70000,
+        r: { ...event("third", "visit"), receivedAt: 70_000 },
+      });
+      calls.mockClear();
+      await new D1FlushCoordinator().flush({
+        ...input,
+        engine: recovered,
+        storage: recovered.walStorage,
+      });
+      expect(
+        calls.mock.calls
+          .at(-1)![0]
+          .filter((s) => s.tag?.startsWith("ingest.dictionary.")),
+      ).toHaveLength(4);
+      expect(
+        d1.db.prepare("SELECT last_seen_at FROM custom_event_names").get(),
+      ).toEqual({ last_seen_at: 70 });
+    } finally {
+      f.storage.close();
+      d1.close();
+    }
+  });
+
+  it("rolls back a stale dictionary guard and clears hints before retrying", async () => {
+    const f = setup();
+    const { d1, db } = database();
+    const calls = vi.spyOn(db, "batch");
+    try {
+      f.pv("visit");
+      f.ev(event("first", "visit"));
+      const coordinator = new D1FlushCoordinator();
+      const input = {
+        db,
+        storage: f.storage,
+        engine: f.engine,
+        sitePk: 1,
+        now: () => 6000,
+      };
+      await coordinator.flush(input);
+      const cursor = f.engine.state.cursor;
+      // Simulate an external dictionary mutation without dangling FKs.
+      d1.db.exec(
+        "UPDATE custom_event_json_keys SET \"key\" = 'renamed' WHERE \"key\" = 'button'",
+      );
+      f.ev(event("second", "visit"));
+      await expect(coordinator.flush(input)).rejects.toThrow();
+      expect(f.engine.state.cursor).toBe(cursor);
+      expect(d1.db.prepare("SELECT to_seq FROM ingest_streams").get()).toEqual({
+        to_seq: cursor,
+      });
+      expect(
+        d1.db
+          .prepare("SELECT event_id FROM custom_events ORDER BY event_id")
+          .all(),
+      ).toEqual([{ event_id: "first" }]);
+      expect(f.engine.state.quarantined.size).toBe(0);
+      calls.mockClear();
+      await coordinator.flush(input);
+      expect(
+        calls.mock.calls
+          .at(-1)![0]
+          .filter((s) => s.tag?.startsWith("ingest.dictionary.")),
+      ).toHaveLength(4);
+      expect(
+        d1.db
+          .prepare(
+            "SELECT k.\"key\" AS key FROM custom_event_json_nodes n JOIN custom_events e USING(event_pk) JOIN custom_event_json_keys k ON k.id=n.key_id WHERE e.event_id='second'",
+          )
+          .all(),
+      ).toEqual([{ key: "button" }]);
+    } finally {
+      f.storage.close();
+      d1.close();
+    }
+  });
+
   it("never carries dictionary merges across a receipt boundary", () => {
     const f = setup();
     try {
@@ -440,6 +632,192 @@ describe("LogDO D1 flush coordinator", () => {
       ]);
     } finally {
       f.storage.close();
+    }
+  });
+
+  it("isolates only invalid event JSON before receipt advancement and survives restart", async () => {
+    const { storage, engine, pv, ev, plan } = setup();
+    const { d1, db } = database();
+    try {
+      pv("visit");
+      ev(event("good-before", "visit"));
+      const bad = ev(event("bad", "visit", "{")).line;
+      ev(event("good-after", "visit"));
+      const before = engine.state.seq;
+      expect(plan().invalidEvent).toEqual({ seq: bad.s, eventId: "bad" });
+      expect(engine.state.seq).toBe(before);
+      expect(engine.state.quarantined.size).toBe(0);
+      const coordinator = new D1FlushCoordinator();
+      const confirmEpoch = vi.fn(async () => {});
+      const input = {
+        db,
+        storage,
+        engine,
+        sitePk: 1,
+        now: () => 3000,
+        confirmEpoch,
+      };
+      const result = await coordinator.flush(input);
+      expect(result.pending).toBe(false);
+      expect(engine.state.cursor).toBeGreaterThanOrEqual(bad.s);
+      expect(engine.state.quarantined.has(bad.s)).toBe(true);
+      expect(
+        d1.db
+          .prepare("SELECT event_id FROM custom_events ORDER BY event_id")
+          .all(),
+      ).toEqual([{ event_id: "good-after" }, { event_id: "good-before" }]);
+      const row = storage.db
+        .prepare("SELECT p,err FROM quarantine WHERE s=?")
+        .get(bad.s);
+      expect(JSON.parse(String(row?.p))).toEqual(bad);
+      expect(row?.err).toBeTruthy();
+      expect(confirmEpoch).toHaveBeenCalledTimes(2);
+      const recovered = new LogDoStorageEngine(storage.restart(), () => {});
+      expect(recovered.state.quarantined).toEqual(engine.state.quarantined);
+      expect(recovered.state.cursor).toBe(engine.state.cursor);
+      expect(recovered.state.events.get("bad")?.waitingForVisit).toBe(false);
+      expect(
+        recovered.append({ k: "ev", t: 4000, r: event("bad", "visit", "{}") })
+          .line,
+      ).toMatchObject({ duplicate: true });
+      expect(
+        (
+          await new D1FlushCoordinator().flush({
+            ...input,
+            engine: recovered,
+            storage: recovered.walStorage,
+          })
+        ).pending,
+      ).toBe(false);
+      expect(
+        storage.db.prepare("SELECT COUNT(*) n FROM quarantine").get(),
+      ).toEqual({ n: 1 });
+      recovered.prune(31 * 60_000);
+      expect(recovered.state.events.has("bad")).toBe(false);
+      recovered.checkpoint();
+      recovered.collect({
+        realtimeSeqs: [],
+        inFlightRanges: [],
+        coldSegmentIds: [],
+        walAfter: 0,
+        coldAfter: 0,
+        limit: 32,
+      });
+      expect(
+        readWalRange(recovered.walStorage, bad.s, bad.s, 1).lines[0],
+      ).toEqual(bad);
+      const checkpointed = new LogDoStorageEngine(storage.restart(), () => {});
+      expect(checkpointed.state.quarantined.has(bad.s)).toBe(true);
+      expect(checkpointed.state.events.has("bad")).toBe(false);
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+
+  it("atomically rolls back isolation if its WAL append fails and rejects valid payloads", () => {
+    const { storage, engine, pv, ev } = setup();
+    try {
+      pv("visit");
+      const good = ev(event("good", "visit")).line;
+      const bad = ev(event("bad", "visit", "{")).line;
+      const before = engine.state.seq;
+      expect(() =>
+        quarantineInvalidEvent(storage, engine.state, good.s, "good", 3000),
+      ).toThrow("valid LogDO event");
+      storage.db.exec(
+        "CREATE TRIGGER fail_q BEFORE UPDATE ON wal BEGIN SELECT RAISE(ABORT,'quarantine WAL failure'); END",
+      );
+      expect(() =>
+        quarantineInvalidEvent(storage, engine.state, bad.s, "bad", 3000),
+      ).toThrow("quarantine WAL failure");
+      expect(
+        storage.db.prepare("SELECT COUNT(*) n FROM quarantine").get(),
+      ).toEqual({ n: 0 });
+      expect(engine.state.seq).toBe(before);
+      expect(engine.state.quarantined.size).toBe(0);
+      storage.db.exec("DROP TRIGGER fail_q");
+      const recovered = new LogDoStorageEngine(storage.restart(), () => {});
+      expect(
+        quarantineInvalidEvent(
+          recovered.walStorage,
+          recovered.state,
+          bad.s,
+          "bad",
+          3000,
+        ),
+      ).toBe(true);
+      expect(
+        quarantineInvalidEvent(
+          recovered.walStorage,
+          recovered.state,
+          bad.s,
+          "bad",
+          3001,
+        ),
+      ).toBe(false);
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("bounds local quarantine work per flush and resumes on the next tick", async () => {
+    const { storage, engine, pv, ev } = setup();
+    const { d1, db } = database();
+    try {
+      pv("visit");
+      for (let i = 0; i < 9; i++) ev(event("bad-" + i, "visit", "{"));
+      ev(event("good", "visit"));
+      const coordinator = new D1FlushCoordinator();
+      const input = { db, storage, engine, sitePk: 1, now: () => 3000 };
+      const first = await coordinator.flush(input);
+      expect(first.pending).toBe(true);
+      expect(first.batches).toBe(0);
+      expect(engine.state.quarantined.size).toBe(8);
+      expect(engine.state.cursor).toBe(0);
+      const second = await coordinator.flush(input);
+      expect(second.pending).toBe(false);
+      expect(engine.state.quarantined.size).toBe(9);
+      expect(d1.db.prepare("SELECT event_id FROM custom_events").all()).toEqual(
+        [{ event_id: "good" }],
+      );
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+
+  it("never quarantines a valid event after a database failure", async () => {
+    const { storage, engine, pv, ev } = setup();
+    const { d1, db } = database();
+    try {
+      pv("visit");
+      ev(event("valid", "visit"));
+      const coordinator = new D1FlushCoordinator();
+      const input = { db, storage, engine, sitePk: 1, now: () => 3000 };
+      d1.failBeforeBatch = true;
+      await expect(coordinator.flush(input)).rejects.toThrow(
+        "injected D1 outage",
+      );
+      expect(engine.state.quarantined.size).toBe(0);
+      expect(engine.state.cursor).toBe(0);
+      d1.failBeforeBatch = false;
+      d1.db.exec(
+        "CREATE TRIGGER fail_valid_event BEFORE INSERT ON custom_events BEGIN SELECT RAISE(ABORT,'injected SQL constraint'); END",
+      );
+      await expect(coordinator.flush(input)).rejects.toThrow(
+        "injected SQL constraint",
+      );
+      expect(engine.state.quarantined.size).toBe(0);
+      expect(engine.state.cursor).toBe(0);
+      d1.db.exec("DROP TRIGGER fail_valid_event");
+      await coordinator.flush(input);
+      expect(d1.db.prepare("SELECT event_id FROM custom_events").all()).toEqual(
+        [{ event_id: "valid" }],
+      );
+    } finally {
+      storage.close();
+      d1.close();
     }
   });
 
@@ -556,6 +934,48 @@ describe("LogDO dependency flush integration", () => {
         .run(id);
     return { d1, db: createDatabaseRuntime(d1 as unknown as D1Database), seed };
   }
+  it.each([true, false])(
+    "isolates invalid waiting payload without blocking a valid dependency (parent exists: %s)",
+    async (hasParent) => {
+      const { storage, engine, ev } = setup();
+      const { d1, db, seed } = database();
+      try {
+        if (hasParent) seed("bad-parent");
+        seed("good-parent");
+        const bad = ev(event("bad-waiting", "bad-parent", "{")).line;
+        ev(event("good-waiting", "good-parent"));
+        const coordinator = new D1FlushCoordinator();
+        const effect = vi.fn();
+        await coordinator.flush({
+          db,
+          storage,
+          engine,
+          sitePk: 1,
+          now: () => 70_000,
+          onDependencyReady: effect,
+        });
+        expect(engine.state.dependencies.size).toBe(0);
+        expect(engine.state.pendingEventsByVisit.size).toBe(0);
+        expect(engine.state.quarantined.has(bad.s)).toBe(true);
+        expect(
+          d1.db.prepare("SELECT event_id FROM custom_events").all(),
+        ).toEqual([{ event_id: "good-waiting" }]);
+        expect(
+          effect.mock.calls.flatMap(([events]) =>
+            events.map((e: { record: LegacyEventRecord }) => e.record.eventId),
+          ),
+        ).toEqual(["good-waiting"]);
+        const recovered = new LogDoStorageEngine(storage.restart(), () => {});
+        expect(recovered.state.dependencies.size).toBe(0);
+        expect(recovered.state.pendingEventsByVisit.size).toBe(0);
+        expect(recovered.state.quarantined.has(bad.s)).toBe(true);
+      } finally {
+        storage.close();
+        d1.close();
+      }
+    },
+  );
+
   it("flushes a waiting event when its local parent arrives, then recovers the durable outcome", async () => {
     const { storage, engine, pv, ev } = setup();
     const { d1, db } = database();
@@ -730,6 +1150,47 @@ describe("LogDO dependency flush integration", () => {
       d1.close();
     }
   });
+  it("shares confirmed dictionary hints between main and dependency consumers", async () => {
+    const f = setup();
+    const { d1, db, seed } = database();
+    const calls = vi.spyOn(db, "batch");
+    try {
+      f.pv("visit");
+      f.ev(event("first", "visit"));
+      const coordinator = new D1FlushCoordinator();
+      const input = {
+        db,
+        storage: f.storage,
+        engine: f.engine,
+        sitePk: 1,
+        now: () => 120_000,
+      };
+      await coordinator.flush(input);
+      seed("persisted");
+      f.ev(event("waiting", "persisted"));
+      calls.mockClear();
+      const result = await coordinator.flush(input);
+      expect(result.dependencies?.resolved).toBe(1);
+      const dependency = calls.mock.calls.find(([ss]) =>
+        ss.some((s) => s.tag === "ingest.v2.dependency.guard"),
+      )![0];
+      expect(
+        dependency.filter((s) => s.tag?.startsWith("ingest.dictionary.")),
+      ).toHaveLength(0);
+      expect(
+        dependency.filter((s) => s.tag === "ingest.v2.dictionary.guard"),
+      ).toHaveLength(1);
+      expect(
+        d1.db
+          .prepare("SELECT event_id FROM custom_events ORDER BY event_id")
+          .all(),
+      ).toEqual([{ event_id: "first" }, { event_id: "waiting" }]);
+    } finally {
+      f.storage.close();
+      d1.close();
+    }
+  });
+
   it("counts dependency probes against the D1 statement budget", async () => {
     const { storage, engine, ev } = setup();
     const { d1, db } = database();

@@ -87,25 +87,29 @@ export function findVisitorCandidate(
   candidates: Iterable<VisitorCandidate>,
   query: VisitorQuery,
 ): VisitorMatch | null {
-  const eligible = [...candidates].filter(
-    (candidate) =>
-      candidate.siteId === query.siteId &&
-      candidate.visitorId === query.visitorId &&
-      candidate.visitId !== query.visitId &&
-      candidate.sessionId !== "" &&
-      candidate.lastActivityAt >= query.startedAt - query.sessionWindowMs,
-  );
-  for (const source of ["local", "persisted"] as const) {
-    const matches = eligible
-      .filter((candidate) => candidate.source === source)
-      .map((candidate) => ({
-        candidate,
-        routeMatch: routeMatch(candidate, query),
-      }));
-    matches.sort(compareMatches);
-    if (matches.length > 0) return matches[0] ?? null;
+  let local: VisitorMatch | null = null;
+  let persisted: VisitorMatch | null = null;
+  const cutoff = query.startedAt - query.sessionWindowMs;
+  for (const candidate of candidates) {
+    if (
+      candidate.siteId !== query.siteId ||
+      candidate.visitorId !== query.visitorId ||
+      candidate.visitId === query.visitId ||
+      candidate.sessionId === "" ||
+      !(candidate.lastActivityAt >= cutoff)
+    )
+      continue;
+    const match = { candidate, routeMatch: routeMatch(candidate, query) };
+    // Strict comparison preserves the previous stable-sort tie order.
+    if (candidate.source === "local") {
+      if (!local || compareMatches(match, local) < 0) local = match;
+    } else if (
+      candidate.source === "persisted" &&
+      (!persisted || compareMatches(match, persisted) < 0)
+    )
+      persisted = match;
   }
-  return null;
+  return local ?? persisted;
 }
 
 export function pruneVisitorCandidates(

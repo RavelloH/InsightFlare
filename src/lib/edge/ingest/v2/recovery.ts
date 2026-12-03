@@ -4,7 +4,7 @@ import {
   ColdVisitReader,
   promoteColdVisit,
 } from "./cold-tier";
-import { applyAckLine, applyEpochLine } from "./control";
+import { applyAckLine, applyEpochLine, applyQuarantineLine } from "./control";
 import { applyDependencyLine } from "./deps";
 import { MemoryIndexes } from "./indexes";
 import type { CoreLine, LogLine } from "./lines";
@@ -98,8 +98,8 @@ function replayLine(
       applyEpochLine(state, line);
       return;
     case "q":
-      state.quarantined.set(line.qs, line.err);
-      state.seq = line.s;
+      applyQuarantineLine(state, line);
+      if (line.eventId !== undefined) indexes.realtime.syncEvent(line.eventId);
       return;
     case "mig":
       // Migration records are atomic with their initial checkpoint and
