@@ -224,6 +224,55 @@ describe("LogDO terminal Visit index-sensitive updates", () => {
         lastActivityAt: 3000,
         userId: "new",
       });
+      const hidden = {
+        ...base,
+        visitId: "hidden",
+        status: "hidden_pending",
+        lastActivityAt: 2000,
+        updatedAt: 2,
+      };
+      const hiddenFinal = {
+        ...hidden,
+        status: "complete",
+        endedAt: 2000,
+        finalizedAt: 2000,
+        durationMs: 1000,
+        durationSource: "hidden",
+        exitReason: "hidden_timeout",
+        updatedAt: 3,
+        perfLcpMs: 123,
+      };
+      await compare(hidden);
+      // If the subsequent details statement fails, the status-only update
+      // must roll back with the rest of the atomic group.
+      optimized.db.exec(
+        "CREATE TRIGGER hidden_details_failure BEFORE UPDATE OF perf_lcp_ms ON visits BEGIN SELECT RAISE(ABORT,'hidden detail failure'); END",
+      );
+      const beforeHidden = optimized.db.prepare("SELECT * FROM visits").all();
+      await expect(newDb.batch(planLogDoVisit(hiddenFinal, 1))).rejects.toThrow(
+        "hidden detail failure",
+      );
+      expect(optimized.db.prepare("SELECT * FROM visits").all()).toEqual(
+        beforeHidden,
+      );
+      optimized.db.exec("DROP TRIGGER hidden_details_failure");
+      optimized.db.exec(
+        "CREATE TRIGGER guard_activity BEFORE UPDATE OF last_activity_at ON visits BEGIN SELECT RAISE(ABORT,'unnecessary activity update'); END",
+      );
+      await compare(hiddenFinal);
+      await compare({ ...hiddenFinal, updatedAt: 4 });
+      await compare({ ...hiddenFinal, visitId: "first-terminal" });
+      optimized.db.exec("DROP TRIGGER guard_activity");
+      // A changed timestamp still requires the original upsert.
+      await compare({
+        ...hiddenFinal,
+        lastActivityAt: 2500,
+        endedAt: 2500,
+        finalizedAt: 2500,
+        durationMs: 1500,
+        updatedAt: 5,
+      });
+      await compare({ ...hidden, updatedAt: 6 });
     } finally {
       baseline.close();
       optimized.close();
