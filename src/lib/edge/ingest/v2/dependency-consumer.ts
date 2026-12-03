@@ -4,7 +4,10 @@ import { expandCustomEventDataJson } from "@/lib/edge/ingest/custom-event-json";
 import { toUnixSeconds } from "@/lib/edge/ingest/time";
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 
-import { LegacyDictionaryBatch } from "./writers/dictionary-batch";
+import {
+  type ConfirmedDictionaryCache,
+  LegacyDictionaryBatch,
+} from "./writers/dictionary-batch";
 import { LegacyEventWriter } from "./writers/event-writer";
 import { quarantineInvalidEvent } from "./control";
 import {
@@ -136,6 +139,7 @@ export async function consumeDependencies(input: {
   allowOversized?: boolean;
   onEventChange?: (id: string) => void;
   confirmQuarantine?: () => Promise<void>;
+  dictionaries?: ConfirmedDictionaryCache;
   /** Queue eligible AE/WS effects before attempting the dependency D1 batch. */
   onPreparedEvents?: (
     events: readonly ResolvedDependencyEvent[],
@@ -249,9 +253,12 @@ export async function consumeDependencies(input: {
     // disappear while preparing a batch.
     const business = new LegacyDictionaryBatch();
     for (const p of active) business.append(p.business);
+    const prepared =
+      input.dictionaries?.prepare(sitePk, business.statements) ??
+      business.statements;
     const statements = [
       guard(sitePk, epoch, cursor, present, absent),
-      ...business.statements,
+      ...prepared,
     ];
     const preparedEvents = active.flatMap((p) => (p.event ? [p.event] : []));
     if (preparedEvents.length) await input.onPreparedEvents?.(preparedEvents);
@@ -276,6 +283,7 @@ export async function consumeDependencies(input: {
       return outcome;
     });
     persistDependencyOutcomes(storage, state, outcomes, now);
+    input.dictionaries?.confirm(prepared);
     for (const outcome of outcomes)
       if (outcome.candidate)
         input.onCandidateChange?.(outcome.candidate.visitId);

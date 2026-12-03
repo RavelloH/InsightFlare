@@ -8,6 +8,7 @@ import {
   insertBufferedCustomEvent,
   insertVisit,
 } from "@/lib/edge/ingest/buffer-store";
+import { prepareDictionaryUpsertStatement } from "@/lib/edge/ingest/legacy-event-statement-builder";
 import {
   pushInitialRealtimeSnapshotFromSource,
   readActiveRealtimeVisits,
@@ -35,6 +36,7 @@ import {
   initializeWalSchema,
   readWalRange,
 } from "@/lib/edge/ingest/v2/wal";
+import { ConfirmedDictionaryCache } from "@/lib/edge/ingest/v2/writers/dictionary-batch";
 import type { NormalizedPageview } from "@/lib/edge/types";
 
 import { D1Harness, DurableSqlHarness } from "./v2-harness";
@@ -419,6 +421,191 @@ describe("LogDO D1 flush coordinator", () => {
       f.storage.close();
       merged.d1.close();
       baseline.d1.close();
+    }
+  });
+
+  it("bounds guard bindings and isolates site identities and cache capacity", async () => {
+    const { d1, db } = database();
+    const cache = new ConfirmedDictionaryCache();
+    try {
+      d1.db.exec(
+        "INSERT INTO site_identities (site_pk,site_id) VALUES (2,'other')",
+      );
+      const group = Array.from({ length: 205 }, (_, i) =>
+        prepareDictionaryUpsertStatement(
+          "key",
+          "site",
+          1,
+          "key-" + i + ' / "界😀',
+          100,
+        ),
+      );
+      expect(cache.prepare(1, group)).toBe(group);
+      await db.batch(group);
+      cache.confirm(group);
+      const guards = cache.prepare(1, group);
+      expect(guards).toHaveLength(3);
+      expect(
+        guards.every(
+          (s) =>
+            s.tag === "ingest.v2.dictionary.guard" && s.bindings!.length <= 96,
+        ),
+      ).toBe(true);
+      await db.batch(guards);
+      const other = prepareDictionaryUpsertStatement(
+        "key",
+        "other",
+        2,
+        String(group[0]!.bindings![2]),
+        100,
+      );
+      expect(cache.prepare(2, [other])).toEqual([other]);
+      d1.db
+        .prepare(
+          'DELETE FROM custom_event_json_keys WHERE site_pk=1 AND "key"=?',
+        )
+        .run(String(group[204]!.bindings![2]));
+      await expect(db.batch(guards)).rejects.toThrow();
+      // A bounded FIFO may evict even before the entry count cap, because
+      // the aggregate key character budget is independent of the count.
+      const many = Array.from({ length: 4100 }, (_, i) =>
+        prepareDictionaryUpsertStatement(
+          "path",
+          "site",
+          1,
+          "/large-" + i + "x".repeat(100),
+          100,
+        ),
+      );
+      cache.confirm(many);
+      expect(cache.prepare(1, [many[0]!])).toEqual([many[0]!]);
+      expect(cache.prepare(1, [many.at(-1)!])[0]?.tag).toBe(
+        "ingest.v2.dictionary.guard",
+      );
+      cache.clear();
+      expect(cache.prepare(1, group)).toBe(group);
+    } finally {
+      d1.close();
+    }
+  });
+
+  it("caches only confirmed dictionaries across batches, including recovered receipts, and starts cold on restart", async () => {
+    const f = setup();
+    const { d1, db } = database();
+    const calls = vi.spyOn(db, "batch");
+    try {
+      f.pv("visit");
+      f.ev({ ...event("first", "visit"), receivedAt: 50_000 });
+      const coordinator = new D1FlushCoordinator();
+      const input = {
+        db,
+        storage: f.storage,
+        engine: f.engine,
+        sitePk: 1,
+        now: () => 60_000,
+      };
+      d1.loseResponseAfterCommit = true;
+      await coordinator.flush(input);
+      const first = calls.mock.calls.at(-1)![0];
+      expect(
+        first.filter((s) => s.tag?.startsWith("ingest.dictionary.")).length,
+      ).toBe(4);
+      calls.mockClear();
+      f.ev({ ...event("second", "visit"), receivedAt: 60_000 });
+      await coordinator.flush(input);
+      const second = calls.mock.calls.at(-1)![0];
+      expect(
+        second.filter((s) => s.tag?.startsWith("ingest.dictionary.")).length,
+      ).toBe(0);
+      expect(
+        second.filter((s) => s.tag === "ingest.v2.dictionary.guard"),
+      ).toHaveLength(1);
+      expect(
+        d1.db
+          .prepare("SELECT created_at,last_seen_at FROM custom_event_names")
+          .get(),
+      ).toEqual({ created_at: 50, last_seen_at: 50 });
+      expect(
+        d1.db
+          .prepare("SELECT COUNT(*) AS n FROM custom_event_json_values")
+          .get(),
+      ).toEqual({ n: 2 });
+      const recovered = new LogDoStorageEngine(f.storage.restart(), () => {});
+      recovered.append({
+        k: "ev",
+        t: 70000,
+        r: { ...event("third", "visit"), receivedAt: 70_000 },
+      });
+      calls.mockClear();
+      await new D1FlushCoordinator().flush({
+        ...input,
+        engine: recovered,
+        storage: recovered.walStorage,
+      });
+      expect(
+        calls.mock.calls
+          .at(-1)![0]
+          .filter((s) => s.tag?.startsWith("ingest.dictionary.")),
+      ).toHaveLength(4);
+      expect(
+        d1.db.prepare("SELECT last_seen_at FROM custom_event_names").get(),
+      ).toEqual({ last_seen_at: 70 });
+    } finally {
+      f.storage.close();
+      d1.close();
+    }
+  });
+
+  it("rolls back a stale dictionary guard and clears hints before retrying", async () => {
+    const f = setup();
+    const { d1, db } = database();
+    const calls = vi.spyOn(db, "batch");
+    try {
+      f.pv("visit");
+      f.ev(event("first", "visit"));
+      const coordinator = new D1FlushCoordinator();
+      const input = {
+        db,
+        storage: f.storage,
+        engine: f.engine,
+        sitePk: 1,
+        now: () => 6000,
+      };
+      await coordinator.flush(input);
+      const cursor = f.engine.state.cursor;
+      // Simulate an external dictionary mutation without dangling FKs.
+      d1.db.exec(
+        "UPDATE custom_event_json_keys SET \"key\" = 'renamed' WHERE \"key\" = 'button'",
+      );
+      f.ev(event("second", "visit"));
+      await expect(coordinator.flush(input)).rejects.toThrow();
+      expect(f.engine.state.cursor).toBe(cursor);
+      expect(d1.db.prepare("SELECT to_seq FROM ingest_streams").get()).toEqual({
+        to_seq: cursor,
+      });
+      expect(
+        d1.db
+          .prepare("SELECT event_id FROM custom_events ORDER BY event_id")
+          .all(),
+      ).toEqual([{ event_id: "first" }]);
+      expect(f.engine.state.quarantined.size).toBe(0);
+      calls.mockClear();
+      await coordinator.flush(input);
+      expect(
+        calls.mock.calls
+          .at(-1)![0]
+          .filter((s) => s.tag?.startsWith("ingest.dictionary.")),
+      ).toHaveLength(4);
+      expect(
+        d1.db
+          .prepare(
+            "SELECT k.\"key\" AS key FROM custom_event_json_nodes n JOIN custom_events e USING(event_pk) JOIN custom_event_json_keys k ON k.id=n.key_id WHERE e.event_id='second'",
+          )
+          .all(),
+      ).toEqual([{ key: "button" }]);
+    } finally {
+      f.storage.close();
+      d1.close();
     }
   });
 
@@ -963,6 +1150,47 @@ describe("LogDO dependency flush integration", () => {
       d1.close();
     }
   });
+  it("shares confirmed dictionary hints between main and dependency consumers", async () => {
+    const f = setup();
+    const { d1, db, seed } = database();
+    const calls = vi.spyOn(db, "batch");
+    try {
+      f.pv("visit");
+      f.ev(event("first", "visit"));
+      const coordinator = new D1FlushCoordinator();
+      const input = {
+        db,
+        storage: f.storage,
+        engine: f.engine,
+        sitePk: 1,
+        now: () => 120_000,
+      };
+      await coordinator.flush(input);
+      seed("persisted");
+      f.ev(event("waiting", "persisted"));
+      calls.mockClear();
+      const result = await coordinator.flush(input);
+      expect(result.dependencies?.resolved).toBe(1);
+      const dependency = calls.mock.calls.find(([ss]) =>
+        ss.some((s) => s.tag === "ingest.v2.dependency.guard"),
+      )![0];
+      expect(
+        dependency.filter((s) => s.tag?.startsWith("ingest.dictionary.")),
+      ).toHaveLength(0);
+      expect(
+        dependency.filter((s) => s.tag === "ingest.v2.dictionary.guard"),
+      ).toHaveLength(1);
+      expect(
+        d1.db
+          .prepare("SELECT event_id FROM custom_events ORDER BY event_id")
+          .all(),
+      ).toEqual([{ event_id: "first" }, { event_id: "waiting" }]);
+    } finally {
+      f.storage.close();
+      d1.close();
+    }
+  });
+
   it("counts dependency probes against the D1 statement budget", async () => {
     const { storage, engine, ev } = setup();
     const { d1, db } = database();

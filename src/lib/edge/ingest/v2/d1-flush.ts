@@ -1,6 +1,7 @@
 import type { DatabaseRuntime } from "@/lib/db";
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 
+import { ConfirmedDictionaryCache } from "./writers/dictionary-batch";
 import {
   applyAckLine,
   quarantineInvalidEvent,
@@ -10,7 +11,11 @@ import { D1CursorConsumer } from "./d1-consumer";
 import { hasPendingD1Work, planD1Flush } from "./d1-planner";
 import { consumeDependencies, nextDependencyAt } from "./dependency-consumer";
 import type { LogDoStorageEngine } from "./engine-storage";
-import { readStreamReceipt, registerStreamEpoch } from "./stream-receipt";
+import {
+  makeStreamBatchPlan,
+  readStreamReceipt,
+  registerStreamEpoch,
+} from "./stream-receipt";
 import type { WalStorage } from "./wal";
 
 /** One instance owns one stream. Registration precedes all business writes. */
@@ -21,6 +26,7 @@ export class D1FlushCoordinator {
   private registered = false;
   private inFlight = false;
   private readonly consumer = new D1CursorConsumer();
+  private readonly dictionaries = new ConfirmedDictionaryCache();
 
   async flush(input: {
     db: DatabaseRuntime;
@@ -144,11 +150,22 @@ export class D1FlushCoordinator {
       let batches = 0;
       let statements = 0;
       for (const batch of plan?.batches ?? []) {
+        // The immutable WAL interval and its business revision stay fixed.
+        // Only omit confirmed dictionary upserts at the execution boundary.
+        // Planning budgets remain conservative; a guard replaces at least
+        // one omitted statement, so no batch gets larger.
+        const business = batch.statements.slice(2, -1);
+        const prepared = this.dictionaries.prepare(sitePk, business);
+        const actual =
+          prepared === business
+            ? batch
+            : makeStreamBatchPlan({ ...batch, business: prepared });
         this.needsSync = true;
-        await this.consumer.commit({ db, storage, state, plan: batch, now });
+        await this.consumer.commit({ db, storage, state, plan: actual, now });
+        this.dictionaries.confirm(prepared);
         this.needsSync = false;
         batches += 1;
-        statements += batch.statements.length;
+        statements += actual.statements.length;
       }
       const remaining = (input.flushStatements ?? 400) - statements;
       const dependencies =
@@ -164,6 +181,7 @@ export class D1FlushCoordinator {
               forceKeys: input.forceKeys,
               onEventChange: (id) => engine.indexes.realtime.syncEvent(id),
               confirmQuarantine: input.confirmEpoch,
+              dictionaries: this.dictionaries,
               onPreparedEvents: input.onDependencyReady,
               onDependencyResolved: input.onDependencyResolved,
               onCandidateChange: input.onCandidateChange,
@@ -182,6 +200,11 @@ export class D1FlushCoordinator {
         pending: hasPendingD1Work(state),
         dependencies,
       };
+    } catch (error) {
+      // Includes a stale dictionary guard, a lost/unproven response, and
+      // local acknowledgement failure. Rebuild from confirmed upserts.
+      this.dictionaries.clear();
+      throw error;
     } finally {
       this.inFlight = false;
     }
