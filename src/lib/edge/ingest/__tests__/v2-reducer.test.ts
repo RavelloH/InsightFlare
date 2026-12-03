@@ -868,8 +868,20 @@ describe("LogDO memory indexes", () => {
     state.visits.delete("two");
     indexes.syncVisit("two");
     indexes.removeDetachedCandidate("two");
-    expect(indexes.diagnostics().visitorGroups).toBe(0);
+    expect(indexes.diagnostics()).toMatchObject({
+      visitorGroups: 0,
+      detachedVersions: 0,
+      detachedHeap: 0,
+      visitVersions: 0,
+      visitHeap: 0,
+      idleHeap: 0,
+      overflowIdleHeap: 0,
+    });
     expect(indexes.findVisitor(query)).toBeNull();
+    // Reuse an ID after the last candidate was reclaimed.
+    indexes.apply(pvLine(3, pageview("one")));
+    expect(indexes.findVisitor(query)?.candidate.visitId).toBe("one");
+    expect(indexes.diagnostics().visitHeap).toBe(1);
   });
 
   it("rebuilds stale lifecycle and idle heaps after repeated activity", () => {

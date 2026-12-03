@@ -33,6 +33,10 @@ class DeadlineHeap {
     return this.items.length;
   }
 
+  clear(): void {
+    this.items.length = 0;
+  }
+
   peek(): Deadline | null {
     return this.items[0] ?? null;
   }
@@ -168,6 +172,7 @@ export class MemoryIndexes {
   private clearDetachedCandidate(visitId: string): void {
     this.state.detachedVisitorCandidates.delete(visitId);
     this.detachedVersions.delete(visitId);
+    if (!this.detachedVersions.size) this.detachedHeap.clear();
   }
 
   removeDetachedCandidate(id: string): void {
@@ -227,6 +232,14 @@ export class MemoryIndexes {
     const version = ++this.generation;
     if (visit || cold) this.visitVersions.set(visitId, version);
     else this.visitVersions.delete(visitId);
+    // Retention deletes outside apply(), so the usual lazy rebuild may
+    // never run again once the site becomes idle. Empty authoritative
+    // groups cannot have any valid entries in their derived heaps.
+    if (!this.state.visits.size) {
+      this.idleHeap.clear();
+      this.overflowIdleHeap.clear();
+    }
+    if (!this.visitVersions.size) this.visitHeap.clear();
     if (!visit) {
       if (cold) {
         this.clearDetachedCandidate(visitId);
@@ -304,7 +317,10 @@ export class MemoryIndexes {
       const version = ++this.generation;
       this.sessionVersions.set(sessionId, version);
       this.sessionHeap.push({ at: session.nextDueAt, id: sessionId, version });
-    } else this.sessionVersions.delete(sessionId);
+    } else {
+      this.sessionVersions.delete(sessionId);
+      if (!this.sessionVersions.size) this.sessionHeap.clear();
+    }
   }
 
   apply(line: CoreLine): ReducerResult {
