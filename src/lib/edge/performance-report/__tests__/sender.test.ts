@@ -443,6 +443,27 @@ describe("performance reporting sender", () => {
     });
     expect(JSON.stringify(report)).not.toContain("private");
   });
+  it("ends diagnostic collection at its deadline even with outstanding samples", async () => {
+    vi.useFakeTimers();
+    try {
+      const collector = new DoReportCollector(now);
+      collector.select(["a", "b"]);
+      collector.observe({
+        engine: "v2",
+        complete: true,
+        metrics: { cursorLag: 2 },
+      });
+      const result = collector.result();
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(await result).toMatchObject({
+        status: "partial",
+        coverage: { requested: 2, observed: 1 },
+      });
+      expect(collector.active).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("rejects arbitrary strings inside protocol and caps the JSON body without truncating text", () => {
     const report: PerformanceReportV1 = {
       schemaVersion: 1,
@@ -475,6 +496,11 @@ describe("performance reporting sender", () => {
         identity: { ...report.identity, mainSecret: "private" },
       }).success,
     ).toBe(false);
+    const oversized = structuredClone(report);
+    oversized.identity.version = "x".repeat(MAX_REPORT_BYTES);
+    expect(() => encodePerformanceReport(oversized)).toThrow(
+      "performance_report_size_exceeded",
+    );
     report.diagnostics.slowSamples.push({ huge: "x".repeat(MAX_REPORT_BYTES) });
     const body = encodePerformanceReport(report);
     expect(body.length).toBeLessThan(MAX_REPORT_BYTES);

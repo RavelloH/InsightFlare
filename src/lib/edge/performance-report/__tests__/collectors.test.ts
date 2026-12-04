@@ -61,6 +61,64 @@ describe("report configuration and task collector", () => {
       db.close();
     }
   });
+  it("rejects invalid aggregate rows and non-finite or negative durations", async () => {
+    const rows = [
+      {
+        taskKey: "other",
+        status: "success",
+        runs: 1,
+        durationSum: 1,
+        durationMax: 1,
+      },
+      {
+        taskKey: "notification_tick",
+        status: "unknown",
+        runs: 1,
+        durationSum: 1,
+        durationMax: 1,
+      },
+      {
+        taskKey: "notification_tick",
+        status: "success",
+        runs: -1,
+        durationSum: 1,
+        durationMax: 1,
+      },
+      {
+        taskKey: "notification_tick",
+        status: "success",
+        runs: 1.5,
+        durationSum: 1,
+        durationMax: 1,
+      },
+      {
+        taskKey: "notification_tick",
+        status: "success",
+        runs: 1,
+        durationSum: -1,
+        durationMax: Infinity,
+      },
+    ];
+    const env = {
+      DB: {
+        prepare: () => ({
+          bind: () => ({ all: async () => ({ results: rows }) }),
+        }),
+      },
+    } as unknown as Env;
+    expect(await collectScheduledTaskPerformance(env, now)).toEqual({
+      status: "ready",
+      items: [
+        {
+          taskKey: "notification_tick",
+          status: "success",
+          runs: 1,
+          durationSum: null,
+          durationMax: null,
+        },
+      ],
+    });
+  });
   it("aggregates only prior-day system task rows and preserves missing durations", async () => {
     const db = new DatabaseSync(":memory:");
     try {
