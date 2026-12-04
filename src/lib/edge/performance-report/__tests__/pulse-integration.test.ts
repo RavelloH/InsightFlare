@@ -117,7 +117,6 @@ suite("local Pulse receiver integration", () => {
     const env = {
       DB: createSqliteD1Database(db),
       MAIN_SECRET: secret,
-      INSIGHTFLARE_PERFORMANCE_REPORTING_RECEIVER_READY: "1",
     } as unknown as Env;
     const instance = await derivePerformanceInstanceId(secret);
     const definition = {

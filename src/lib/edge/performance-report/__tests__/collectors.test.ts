@@ -20,7 +20,6 @@ describe("report configuration and task collector", () => {
       );
       const env = {
         DB: createSqliteD1Database(db),
-        INSIGHTFLARE_PERFORMANCE_REPORTING_RECEIVER_READY: "1",
       } as unknown as Env;
       expect(await readPerformanceReportingConfig(env)).toMatchObject({
         effective: true,

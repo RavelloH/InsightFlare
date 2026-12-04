@@ -3273,7 +3273,6 @@ systemSettings:
     description: "分享假名化效能與錯誤診斷，協助改善 InsightFlare。"
     enabled: "啟用效能回報"
     frequency: "每天依排程執行，啟用時才回報。"
-    receiverNotReady: "接收端尚未就緒，不會傳送資料。"
     inactive: "目前部署未允許回報或回報不可用。"
     privacy: "回報內容與隱私"
     included: "包含衍生實例 UUID、軟體版本及 Git SHA、端點效能、去識別錯誤及 DO 診斷。"

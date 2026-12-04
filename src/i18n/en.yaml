@@ -3379,7 +3379,6 @@ systemSettings:
     description: "Share pseudonymous performance and error diagnostics to improve InsightFlare."
     enabled: "Enable performance reporting"
     frequency: "Runs daily when permitted."
-    receiverNotReady: "Reporting receiver is not ready; no data is sent."
     inactive: "Reporting is currently unavailable or disabled by deployment."
     privacy: "Reporting data and privacy"
     included: "Includes a derived instance UUID, software version and Git SHA, endpoint metrics, sanitized errors and DO diagnostics."

@@ -82,7 +82,6 @@ function fixture(
       })),
     },
     MAIN_SECRET: "a-local-secret-not-for-transfer",
-    INSIGHTFLARE_PERFORMANCE_REPORTING_RECEIVER_READY: "1",
   } as unknown as Env;
   const persistAudit = vi.fn(async () => ({ logId: "local-audit-id" }));
   const externalFetch = vi.fn(async () => new Response(null, { status: 201 }));
@@ -130,16 +129,29 @@ describe("performance reporting sender", () => {
     expect(persistAudit).not.toHaveBeenCalled();
     expect(externalFetch).not.toHaveBeenCalled();
   });
-  it("does not collect or send until the receiver is ready", async () => {
-    const { ctx, externalFetch } = fixture();
-    delete ctx.env.INSIGHTFLARE_PERFORMANCE_REPORTING_RECEIVER_READY;
+  it("reports by default without a receiver readiness binding", async () => {
+    const { ctx, externalFetch, persistAudit } = fixture();
     expect(await runPerformanceReport(ctx)).toMatchObject({
-      status: "skipped",
-      summary: { reason: "receiver_not_ready" },
+      status: "success",
+      summary: { httpStatus: 201 },
     });
-    expect(mocks.ae).not.toHaveBeenCalled();
-    expect(externalFetch).not.toHaveBeenCalled();
+    expect(persistAudit).toHaveBeenCalledOnce();
+    expect(externalFetch).toHaveBeenCalledOnce();
   });
+  it.each(["DISABLE_PERFORMANCE_REPORTING", "INSIGHTFLARE_E2E"] as const)(
+    "does not collect or deliver when %s is enabled",
+    async (key) => {
+      const { ctx, externalFetch, persistAudit } = fixture();
+      ctx.env[key] = "1";
+      expect(await runPerformanceReport(ctx)).toMatchObject({
+        status: "skipped",
+        summary: { reason: "environment_disabled" },
+      });
+      expect(mocks.ae).not.toHaveBeenCalled();
+      expect(persistAudit).not.toHaveBeenCalled();
+      expect(externalFetch).not.toHaveBeenCalled();
+    },
+  );
   it("audits the exact bytes before sending and works without AE", async () => {
     vi.stubEnv("VITE_COMMIT_SHA", "0123456789abcdef0123456789abcdef01234567");
     vi.stubEnv("VITE_APP_VERSION", "0.8.0");

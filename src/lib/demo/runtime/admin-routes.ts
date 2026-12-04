@@ -69,7 +69,6 @@ export function handleDemoAdminRoutes(
         enabled:
           typeof bodyRecord.enabled === "boolean" ? bodyRecord.enabled : true,
         effective: false,
-        receiverReady: false,
         reason: "demo",
       },
     };

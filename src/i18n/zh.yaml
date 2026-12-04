@@ -3270,7 +3270,6 @@ systemSettings:
     description: "分享假名化的性能与错误诊断，帮助改进 InsightFlare。"
     enabled: "启用性能上报"
     frequency: "每天按计划运行，开启时才上报。"
-    receiverNotReady: "接收端尚未就绪，不会发送数据。"
     inactive: "当前部署未允许上报或上报不可用。"
     privacy: "上报内容与隐私"
     included: "包含派生实例 UUID、软件版本及 Git SHA、端点性能、脱敏错误及 DO 诊断。"
