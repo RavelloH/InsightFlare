@@ -60,6 +60,11 @@ const taskData = {
 const now = Date.UTC(2026, 11, 3, 14, 30);
 function fixture(
   rows: Array<{ value_json: string } | null> = [null, null, null],
+  prior: {
+    data_json: string;
+    status: string;
+    summary_json: string | null;
+  } | null = null,
 ) {
   mocks.ae.mockResolvedValue(structuredClone(noAe));
   mocks.tasks.mockResolvedValue(structuredClone(taskData));
@@ -71,7 +76,7 @@ function fixture(
           first: async () =>
             sql.includes("previous_audit") ||
             sql.includes("scheduled_task_run_logs")
-              ? null
+              ? prior
               : rows[Math.min(index++, rows.length - 1)],
         }),
       })),
@@ -204,6 +209,153 @@ describe("performance reporting sender", () => {
     ).toBe(
       (externalFetch.mock.calls[1] as unknown as [string, RequestInit])[1].body,
     );
+  });
+
+  it("skips missing identity, no diagnostic data, and denies delivery without an audit writer", async () => {
+    const a = fixture();
+    delete a.ctx.env.MAIN_SECRET;
+    expect(await runPerformanceReport(a.ctx)).toMatchObject({
+      status: "skipped",
+      summary: { reason: "missing_secret" },
+    });
+    const b = fixture();
+    mocks.tasks.mockResolvedValueOnce({ status: "no_data", items: [] });
+    expect(await runPerformanceReport(b.ctx)).toMatchObject({
+      status: "skipped",
+      summary: { reason: "no_diagnostic_data" },
+    });
+    const c = fixture();
+    delete c.ctx.logger.persistAudit;
+    await expect(runPerformanceReport(c.ctx)).rejects.toThrow(
+      "performance_report_audit_unavailable",
+    );
+    expect(c.externalFetch).not.toHaveBeenCalled();
+  });
+  it.each([400, 409, 429])(
+    "does not retry permanent HTTP status %i",
+    async (status) => {
+      const { ctx, externalFetch } = fixture();
+      externalFetch.mockResolvedValueOnce(new Response(null, { status }));
+      await expect(runPerformanceReport(ctx)).rejects.toThrow(
+        "performance_report_delivery_failed",
+      );
+      expect(externalFetch).toHaveBeenCalledTimes(1);
+    },
+  );
+  it("retries a lost network response and preserves partial status", async () => {
+    const { ctx, externalFetch } = fixture();
+    externalFetch.mockRejectedValueOnce(new Error("synthetic timeout"));
+    mocks.ae.mockResolvedValueOnce({ ...noAe, status: "partial" });
+    expect(await runPerformanceReport(ctx)).toMatchObject({
+      status: "partial",
+      summary: { httpStatus: 201, attempts: 2 },
+    });
+    expect(ctx.logger.warn).toHaveBeenCalledWith(
+      "report.delivery",
+      "Performance report network failure",
+      expect.objectContaining({ attempt: 1, status: null }),
+    );
+    expect(externalFetch).toHaveBeenCalledTimes(2);
+  });
+  it("reuses the exact prior audited body, skips confirmed delivery and rejects a damaged audit", async () => {
+    const a = fixture();
+    const first = await runPerformanceReport(a.ctx);
+    const audit = (
+      a.persistAudit.mock.calls[0] as unknown as [
+        string,
+        string,
+        Record<string, unknown>,
+      ]
+    )[2];
+    const prior = {
+      data_json: JSON.stringify(audit),
+      status: "failed",
+      summary_json: "{}",
+    };
+    const b = fixture(undefined, prior);
+    mocks.ae.mockClear();
+    mocks.tasks.mockClear();
+    b.externalFetch.mockResolvedValueOnce(new Response(null, { status: 200 }));
+    expect(await runPerformanceReport(b.ctx)).toMatchObject({
+      status: "success",
+      summary: { httpStatus: 200 },
+    });
+    expect(mocks.ae).not.toHaveBeenCalled();
+    expect(mocks.tasks).not.toHaveBeenCalled();
+    expect(
+      (b.externalFetch.mock.calls[0] as unknown as [string, RequestInit])[1]
+        .body,
+    ).toBe(audit.body);
+    const c = fixture(undefined, {
+      ...prior,
+      status: "success",
+      summary_json: JSON.stringify(first.summary),
+    });
+    expect(await runPerformanceReport(c.ctx)).toMatchObject({
+      status: "skipped",
+      summary: { reason: "already_reported" },
+    });
+    expect(c.externalFetch).not.toHaveBeenCalled();
+    expect(c.persistAudit).not.toHaveBeenCalled();
+    const d = fixture(undefined, {
+      ...prior,
+      data_json: JSON.stringify({ ...audit, sha256: "invalid" }),
+    });
+    await expect(runPerformanceReport(d.ctx)).rejects.toThrow(
+      "performance_report_previous_audit_invalid",
+    );
+    const invalidBody = JSON.stringify({
+      ...JSON.parse(String(audit.body)),
+      reportDate: "2000-01-01",
+    });
+    const e = fixture(undefined, {
+      ...prior,
+      data_json: JSON.stringify({
+        ...audit,
+        body: invalidBody,
+        bytes: new TextEncoder().encode(invalidBody).length,
+        sha256: await sha256Report(invalidBody),
+      }),
+    });
+    await expect(runPerformanceReport(e.ctx)).rejects.toThrow(
+      "performance_report_previous_audit_invalid",
+    );
+    expect(e.externalFetch).not.toHaveBeenCalled();
+  });
+  it("tracks successful and failed DO samples and stops accepting samples after completion", async () => {
+    const collector = new DoReportCollector(now);
+    collector.select(["a", "b", "c"]);
+    collector.observe({
+      engine: "v1",
+      complete: true,
+      metrics: { cursorLag: 1 },
+    });
+    collector.observe({
+      engine: "v2",
+      complete: false,
+      metrics: { cursorLag: 5 },
+    });
+    collector.observe(null);
+    expect(collector.active).toBe(false);
+    collector.observe({
+      engine: "v2",
+      complete: true,
+      metrics: { cursorLag: 999 },
+    });
+    expect(collector.select(["d"])).toEqual({ selected: [], rest: ["d"] });
+    expect(await collector.result()).toMatchObject({
+      status: "partial",
+      coverage: { requested: 3, observed: 2, complete: 1, failed: 1 },
+      engines: { v1: 1, v2: 1 },
+      metrics: { cursorLag: { observed: 2, sum: 6, max: 5 } },
+    });
+    const failed = new DoReportCollector(now);
+    failed.fail();
+    expect(await failed.result()).toMatchObject({ status: "failed" });
+    const empty = new DoReportCollector(now);
+    empty.select([]);
+    empty.finish();
+    expect(await empty.result()).toMatchObject({ status: "no_data" });
   });
   it("rejects unexpected report fields before sending", async () => {
     const { ctx, externalFetch, persistAudit } = fixture();

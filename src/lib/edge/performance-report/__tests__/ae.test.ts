@@ -97,6 +97,81 @@ const sample = {
 };
 afterEach(() => vi.unstubAllEnvs());
 describe("AE reporting collector", () => {
+  it("returns unavailable without an AE binding or reader configuration", async () => {
+    const fakeFetch = vi.fn<typeof fetch>();
+    expect(await collectAePerformance({} as Env, now, fakeFetch)).toMatchObject(
+      { status: "unavailable" },
+    );
+    expect(
+      await collectAePerformance(
+        {
+          INVOCATION_METRICS: {},
+          DB: {
+            prepare: () => ({ bind: () => ({ first: async () => null }) }),
+          },
+        } as unknown as Env,
+        now,
+        fakeFetch,
+      ),
+    ).toMatchObject({ status: "unavailable" });
+    expect(fakeFetch).not.toHaveBeenCalled();
+  });
+  it("preserves healthy modules when a provider query fails and reports all-failed or no-data correctly", async () => {
+    const env = {
+      INVOCATION_METRICS: {},
+      INSIGHTFLARE_AE_ACCOUNT_ID: "a".repeat(32),
+      INSIGHTFLARE_AE_API_TOKEN: "synthetic-token",
+    } as unknown as Env;
+    const empty = await collectAePerformance(
+      env,
+      now,
+      async () => new Response(""),
+    );
+    expect(empty).toMatchObject({ status: "no_data", limited: [] });
+    const failed = await collectAePerformance(
+      env,
+      now,
+      async () => new Response("", { status: 422 }),
+    );
+    expect(failed.status).toBe("failed");
+    expect(failed.limited).toHaveLength(10);
+    const partial = await collectAePerformance(env, now, async (_url, init) => {
+      const sql = String(init?.body);
+      if (sql.includes("GROUP BY blob10"))
+        return new Response(
+          JSON.stringify({ ...metric, appVersion: dims.appVersion }),
+        );
+      if (sql.includes("AS weightedValue"))
+        return new Response(
+          JSON.stringify({
+            ...dims,
+            queryId: "analytics.overview",
+            variant: null,
+            retainedSamples: 20,
+            estimatedInvocations: 40,
+            maxSampleInterval: 2,
+            weightedValue: 42,
+          }),
+        );
+      if (sql.includes("AS timestampSeconds"))
+        return new Response(
+          [
+            sample,
+            sample,
+            { ...sample, routeKey: "api:/api/private/sites/private.example" },
+          ]
+            .map((r) => JSON.stringify(r))
+            .join("\n"),
+        );
+      return new Response("", { status: 422 });
+    });
+    expect(partial.status).toBe("partial");
+    expect(partial.overview).toHaveLength(1);
+    expect(partial.hotspots.length).toBeGreaterThan(0);
+    expect(partial.errorSamples).toHaveLength(1);
+    expect(partial.slowSamples).toHaveLength(1);
+    expect(partial.limited.length).toBeGreaterThan(0);
+  });
   it("uses the real SQL transport, preserves build attribution and removes malicious provider fields", async () => {
     const sqls: string[] = [];
     const fakeFetch = vi.fn(
