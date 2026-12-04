@@ -9,8 +9,6 @@ import {
 export async function readPerformanceReportingConfig(
   env: Env,
 ): Promise<PerformanceReportingConfig> {
-  const receiverReady =
-    env.INSIGHTFLARE_PERFORMANCE_REPORTING_RECEIVER_READY === "1";
   let enabled = true;
   let reason: PerformanceReportingConfig["reason"] = "enabled";
   try {
@@ -52,9 +50,8 @@ export async function readPerformanceReportingConfig(
       env.INSIGHTFLARE_E2E === "1"
     )
       reason = "environment_disabled";
-    else if (!receiverReady) reason = "receiver_not_ready";
   }
-  return { enabled, effective: reason === "enabled", receiverReady, reason };
+  return { enabled, effective: reason === "enabled", reason };
 }
 
 export async function writePerformanceReportingConfig(

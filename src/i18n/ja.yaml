@@ -3283,7 +3283,6 @@ systemSettings:
     description: "仮名化された性能・エラー診断を共有して InsightFlare の改善に役立てます。"
     enabled: "パフォーマンスレポートを有効にする"
     frequency: "毎日実行され、有効な場合のみ送信します。"
-    receiverNotReady: "受信サービスは未準備のため送信されません。"
     inactive: "現在のデプロイでは送信が許可されていないか、利用できません。"
     privacy: "送信内容とプライバシー"
     included: "派生インスタンス UUID、ソフトウェアバージョン、Git SHA、エンドポイント性能、匿名化エラー、DO 診断を含みます。"

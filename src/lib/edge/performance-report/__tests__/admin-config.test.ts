@@ -16,7 +16,6 @@ function fixture() {
   );
   const env = {
     DB: createSqliteD1Database(db),
-    INSIGHTFLARE_PERFORMANCE_REPORTING_RECEIVER_READY: "1",
   } as unknown as Env;
   return { db, env };
 }

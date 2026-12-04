@@ -14,7 +14,6 @@ export interface Env {
   DISABLE_CRON_TASKS?: string;
   DISABLE_PERFORMANCE_REPORTING?: string;
   /** Explicit rollout gate until the official receiver has been verified. */
-  INSIGHTFLARE_PERFORMANCE_REPORTING_RECEIVER_READY?: string;
   ADMIN_WS_TOKEN?: string;
   PARQUET_WASM_URL?: string;
   MAP_RELAY_BASE_URL?: string;

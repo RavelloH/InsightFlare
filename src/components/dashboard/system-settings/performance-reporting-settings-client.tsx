@@ -80,11 +80,7 @@ export function PerformanceReportingSettingsClient({
         {config.isError ? (
           <p className="text-xs text-destructive">{t.loadFailed}</p>
         ) : config.data?.enabled && !config.data.effective ? (
-          <p className="text-xs text-muted-foreground">
-            {config.data.reason === "receiver_not_ready"
-              ? t.receiverNotReady
-              : t.inactive}
-          </p>
+          <p className="text-xs text-muted-foreground">{t.inactive}</p>
         ) : null}
         <div className="border-t border-foreground/10 pt-3">
           <button
