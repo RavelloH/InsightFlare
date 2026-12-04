@@ -62,6 +62,18 @@ export function handleDemoAdminRoutes(
   const { path, method, params, body, bodyRecord, siteId, teamId, locale } =
     context;
   const options = { body };
+  if (path === "/api/private/admin/performance-reporting-config") {
+    return {
+      ok: true,
+      data: {
+        enabled:
+          typeof bodyRecord.enabled === "boolean" ? bodyRecord.enabled : true,
+        effective: false,
+        receiverReady: false,
+        reason: "demo",
+      },
+    };
+  }
   // Write operations → read-only stub
   if (
     method === "POST" ||
@@ -82,6 +94,7 @@ export function handleDemoAdminRoutes(
       updateDemoScheduledTasks({
         taskKey: bodyRecord.taskKey,
         enabled: bodyRecord.enabled,
+        dailyTime: bodyRecord.dailyTime,
         retention:
           Object.keys(retentionPatch).length > 0 ? retentionPatch : undefined,
         retentionDays: bodyRecord.retentionDays,

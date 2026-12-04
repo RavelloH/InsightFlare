@@ -265,6 +265,26 @@ export function ScheduledTasksClient({
     setSelectedRunId("");
     setDrawerOpen(false);
   };
+  async function updateDailyTime(
+    task: ScheduledTasksData["tasks"][number],
+    dailyTime: string | null,
+  ) {
+    setUpdatingTaskKey(task.key);
+    try {
+      await requestAdminService<ScheduledTasksData>("scheduled-tasks", {
+        method: "PATCH",
+        body: { taskKey: task.key, dailyTime },
+      });
+      await runsQuery.refetch();
+      toast.success(t.taskStateSaved);
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : t.taskStateSaveFailed,
+      );
+    } finally {
+      setUpdatingTaskKey(null);
+    }
+  }
   async function toggleTask(task: ScheduledTasksData["tasks"][number]) {
     setUpdatingTaskKey(task.key);
     try {
@@ -451,6 +471,10 @@ export function ScheduledTasksClient({
             }
             rows={(data?.tasks ?? []).map((task) => {
               const taskInfo = localizedTaskInfo(t, task);
+              const defaultTime =
+                task.defaultSchedule?.kind === "daily"
+                  ? task.defaultSchedule.time
+                  : undefined;
               return (
                 <TableRow key={task.key}>
                   <TableCell>
@@ -462,7 +486,48 @@ export function ScheduledTasksClient({
                     </div>
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
-                    {taskInfo.schedule}
+                    <div className="flex flex-col items-start gap-1.5">
+                      <span>{taskInfo.schedule}</span>
+                      {task.scheduleConfig?.kind === "daily" && defaultTime && (
+                        <Select
+                          value={
+                            task.scheduleConfig.time === defaultTime
+                              ? "default"
+                              : task.scheduleConfig.time
+                          }
+                          onValueChange={(value) =>
+                            void updateDailyTime(
+                              task,
+                              value === "default" ? null : value,
+                            )
+                          }
+                          disabled={
+                            updatingTaskKey === task.key || task.running > 0
+                          }
+                        >
+                          <SelectTrigger
+                            size="sm"
+                            className="w-auto min-w-28 gap-2 font-mono"
+                            aria-label={`${taskInfo.name}: ${t.dailyExecutionTime}`}
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="default">
+                              {t.defaultExecutionTime} · {defaultTime} UTC
+                            </SelectItem>
+                            {Array.from({ length: 48 }, (_, index) => {
+                              const time = `${String(Math.floor(index / 2)).padStart(2, "0")}:${index % 2 ? "30" : "00"}`;
+                              return time === defaultTime ? null : (
+                                <SelectItem key={time} value={time}>
+                                  {time} UTC
+                                </SelectItem>
+                              );
+                            })}
+                          </SelectContent>
+                        </Select>
+                      )}
+                    </div>
                   </TableCell>
                   <TableCell>
                     <button

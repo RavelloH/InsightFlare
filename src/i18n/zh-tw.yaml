@@ -2983,6 +2983,8 @@ managementPages:
     enabled: 狀態
     enabledYes: 已啟用
     enabledNo: 未啟用
+    dailyExecutionTime: 每日執行時間
+    defaultExecutionTime: 預設
     taskStateSaved: 任務狀態已更新。
     taskStateSaveFailed: 更新任務狀態失敗。
     lastStatus: 最近狀態
@@ -3030,6 +3032,10 @@ managementPages:
         name: 通知分發
         description: 檢查通知規則並分發訊息。
         schedule: 每 30 分鐘
+      performance_report:
+        name: "效能回報"
+        description: "系統設定允許時，傳送可稽核的假名化效能報告。"
+        schedule: "每天"
       database_maintenance:
         name: 資料庫最佳化
         description: 分批清理過期執行資料和通知，並最佳化 D1 查詢統計資訊。
@@ -3262,6 +3268,22 @@ requestObservation:
     receivedAt: 接收時間
     continent: 大洲
 systemSettings:
+  performanceReporting:
+    title: "效能回報"
+    description: "分享假名化效能與錯誤診斷，協助改善 InsightFlare。"
+    enabled: "啟用效能回報"
+    frequency: "每天依排程執行，啟用時才回報。"
+    receiverNotReady: "接收端尚未就緒，不會傳送資料。"
+    inactive: "目前部署未允許回報或回報不可用。"
+    privacy: "回報內容與隱私"
+    included: "包含衍生實例 UUID、軟體版本及 Git SHA、端點效能、去識別錯誤及 DO 診斷。"
+    excluded: "不包含網域、訪客或帳戶識別碼、憑證、原始 SQL 及未去識別錯誤。"
+    destination: "接收位址：pulse.insightflare.net；原始報告保留 14 天。"
+    audit: "實際請求內容保留於排程任務日誌。"
+    viewTasks: "查看排程任務"
+    saved: "設定已儲存"
+    saveFailed: "儲存設定失敗"
+    loadFailed: "讀取設定失敗"
   title: 系統設定
   subtitle: 管理目前 InsightFlare 例項的全站設定。
   guide: 教程

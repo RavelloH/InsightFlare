@@ -109,19 +109,20 @@ export function generateSchemaSql(
       (column) =>
         !column.generated &&
         column.hidden === 0 &&
-        column.sqlName !== "updated_at",
+        column.sqlName !== "updated_at" &&
+        column.sqlName !== "schedule_anchor_at",
     );
     const names = columns.map(
       (column) => '"' + column.sqlName.replaceAll('"', '""') + '"',
     );
     const rows = db
       .prepare(
-        `SELECT ${names.map((name, index) => `quote(${name}) AS v${index}`).join(", ")} FROM ${identifier} ORDER BY task_key`,
+        `SELECT task_key AS seed_key, ${names.map((name, index) => `quote(${name}) AS v${index}`).join(", ")} FROM ${identifier} ORDER BY task_key`,
       )
       .all();
     for (const row of rows) {
       sections.push(
-        `INSERT INTO ${identifier} (${names.join(", ")}) VALUES (${names.map((_, index) => row[`v${index}`]).join(", ")});`,
+        `INSERT INTO ${identifier} (${[...names, '"schedule_anchor_at"'].join(", ")}) VALUES (${[...names.map((name, index) => (row.seed_key === "performance_report" && name === '"next_run_at"' ? "((unixepoch() / 1800) + 1) * 1800" : row[`v${index}`])), "unixepoch()"].join(", ")});`,
       );
     }
   }

@@ -669,7 +669,7 @@ describe("mock — handleDemoRequest", () => {
       const tasks = response.tasks as Array<Record<string, unknown>>;
       const taskByKey = new Map(tasks.map((task) => [String(task.key), task]));
 
-      expect(tasks).toHaveLength(3);
+      expect(tasks).toHaveLength(4);
       expect(taskByKey.get("notification_tick")).toMatchObject({
         schedule: "Every 30 minutes",
         runs30d: 1440,

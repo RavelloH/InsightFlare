@@ -51,6 +51,7 @@ vi.mock("@/lib/edge/scheduled-tasks/registry", () => ({
       schedule: "0 0 * * *",
       trigger: "cron",
       enabled: false,
+      internalSchedule: { kind: "daily", timezone: "UTC", time: "instance" },
     },
   ],
 }));
@@ -227,7 +228,15 @@ describe("handleScheduledTasksAdmin", () => {
     const latestStmt = statement({ all: latestRows });
     const runsStmt = statement({ all: [] });
     const scheduleStatesStmt = statement({
-      all: [{ taskKey: "cleanup", enabled: 1, nextRunAt: 2000 }],
+      all: [
+        {
+          taskKey: "cleanup",
+          enabled: 1,
+          nextRunAt: 2000,
+          scheduleJson: "{}",
+          scheduleAnchorAt: Date.UTC(2026, 7, 31, 14, 12) / 1000,
+        },
+      ],
     });
 
     const env = { DB: { prepare: vi.fn(() => healthStmt) } } as unknown as Env;
@@ -268,7 +277,7 @@ describe("handleScheduledTasksAdmin", () => {
     });
   });
 
-  it("updates a known task through the admin PATCH path", async () => {
+  it("updates a known interval task through the admin PATCH path", async () => {
     const updateStmt = statement();
     const healthStmt = statement({ first: {} });
     const statsStmt = statement({ all: [] });
@@ -300,7 +309,7 @@ describe("handleScheduledTasksAdmin", () => {
       {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ taskKey: "cleanup", enabled: true }),
+        body: JSON.stringify({ taskKey: "hourly-rollup", enabled: true }),
       },
     );
     const response = await handleScheduledTasksAdmin(
@@ -312,7 +321,140 @@ describe("handleScheduledTasksAdmin", () => {
 
     expect(response.status).toBe(200);
     expect(updateStmt.run).toHaveBeenCalledOnce();
-    expect(updateStmt.bind).toHaveBeenCalledWith(1, "cleanup");
+    expect(updateStmt.bind).toHaveBeenCalledWith(1, "hourly-rollup");
+  });
+
+  it.each([
+    {
+      dailyTime: "09:30",
+      expected: "09:30",
+      stored: JSON.stringify({ kind: "daily", timezone: "UTC", time: "09:30" }),
+      enabled: undefined,
+    },
+    { dailyTime: null, expected: "14:30", stored: "{}", enabled: undefined },
+    { dailyTime: undefined, expected: "14:30", stored: "{}", enabled: true },
+  ])(
+    "updates daily schedule or enables it using a stable anchor ($dailyTime)",
+    async ({ dailyTime, expected, stored, enabled }) => {
+      const anchor = Date.UTC(2026, 7, 31, 14, 12) / 1000;
+      const now = Date.UTC(2026, 8, 1, 8, 0) / 1000;
+      const state = {
+        taskKey: "cleanup",
+        enabled: 0,
+        nextRunAt: 0,
+        scheduleJson: "{}",
+        scheduleAnchorAt: anchor,
+      };
+      const readStmt = statement({ first: state });
+      const updateStmt = statement({ run: { meta: { changes: 1 } } });
+      const env = createEnv({
+        prepare: vi.fn((sql: string) =>
+          sql.includes("WHERE task_key = ?") && sql.includes("SELECT")
+            ? readStmt
+            : sql.includes("SET schedule_json")
+              ? updateStmt
+              : statement(),
+        ),
+      });
+      const spy = vi.spyOn(Date, "now").mockReturnValue(now * 1000);
+      try {
+        const req = new Request(
+          "https://app.test/api/private/admin/scheduled-tasks",
+          {
+            method: "PATCH",
+            body: JSON.stringify({ taskKey: "cleanup", dailyTime, enabled }),
+          },
+        );
+        const response = await handleScheduledTasksAdmin(
+          req,
+          env,
+          new URL(req.url),
+          resolveAdmin,
+        );
+        expect(response.status).toBe(200);
+        expect(updateStmt.bind).toHaveBeenCalledWith(
+          stored,
+          Date.parse(`2026-09-01T${expected}:00Z`) / 1000,
+          enabled ? 1 : 0,
+          "cleanup",
+          0,
+          "{}",
+          0,
+          now,
+        );
+        expect(updateStmt.run).toHaveBeenCalledOnce();
+        expect(
+          vi
+            .mocked(env.DB.prepare)
+            .mock.calls.map((call) => call[0])
+            .find((sql) => sql.includes("SET schedule_json")),
+        ).toContain("claim_token = NULL");
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+
+  it.each([
+    { taskKey: "hourly-rollup", dailyTime: "12:00" },
+    { taskKey: "cleanup", dailyTime: "12:15" },
+    { taskKey: "cleanup", dailyTime: "24:00" },
+  ])(
+    "rejects unsupported daily schedule changes before touching the database",
+    async (body) => {
+      const env = createEnv();
+      const req = new Request(
+        "https://app.test/api/private/admin/scheduled-tasks",
+        { method: "PATCH", body: JSON.stringify(body) },
+      );
+      expect(
+        (
+          await handleScheduledTasksAdmin(
+            req,
+            env,
+            new URL(req.url),
+            resolveAdmin,
+          )
+        ).status,
+      ).toBe(400);
+      expect(env.DB.prepare).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects a daily update when the claim guard or snapshot comparison fails", async () => {
+    const readStmt = statement({
+      first: {
+        taskKey: "cleanup",
+        enabled: 1,
+        nextRunAt: 0,
+        scheduleJson: "{}",
+        scheduleAnchorAt: Date.UTC(2026, 7, 31, 14, 12) / 1000,
+      },
+    });
+    const updateStmt = statement({ run: { meta: { changes: 0 } } });
+    const env = createEnv({
+      prepare: vi.fn((sql: string) =>
+        sql.includes("SELECT") ? readStmt : updateStmt,
+      ),
+    });
+    const req = new Request(
+      "https://app.test/api/private/admin/scheduled-tasks",
+      {
+        method: "PATCH",
+        body: JSON.stringify({ taskKey: "cleanup", dailyTime: "15:30" }),
+      },
+    );
+    expect(
+      (
+        await handleScheduledTasksAdmin(
+          req,
+          env,
+          new URL(req.url),
+          resolveAdmin,
+        )
+      ).status,
+    ).toBe(400);
+    expect(updateStmt.run).toHaveBeenCalledOnce();
   });
 
   it("handles pagination with hasMoreRuns", async () => {

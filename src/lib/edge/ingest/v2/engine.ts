@@ -18,13 +18,13 @@ import {
 } from "@/lib/edge/utils";
 import type { RealtimeSnapshotProtocol } from "@/lib/realtime/snapshot-codec";
 
-import { handleLogDoDiagnostic } from "./diagnostic";
+import { handleLogDoDiagnostic, readLogDoDiagnostic } from "./diagnostic";
 import { LogDoEffects } from "./effects";
 import { type CoreInput, LogDoStorageEngine } from "./engine-storage";
 import { LogDoMaintenance } from "./maintenance";
 import { canApplyVisibility } from "./reducer";
 import type { AlarmStorage } from "./scheduler";
-import type { WalStorage } from "./wal";
+import { peekLiveWalMeta, type WalStorage } from "./wal";
 
 export interface LogDoHost {
   siteId: string;
@@ -379,13 +379,91 @@ export class LogDoEngine {
     return this.admitted(() => this.maintenance.viewerConnected());
   }
 
-  async reconcile(): Promise<Response> {
+  async reconcile(includeDiagnostic = false): Promise<Response> {
     try {
       await this.maintenance.reconcile();
       await this.host.durable();
     } catch (error) {
       this.host.abort(error);
       throw error;
+    }
+    if (includeDiagnostic) {
+      // Do not make diagnostic failure a fatal storage/reconcile failure.
+      try {
+        const engine = this.storageEngine;
+        const state = engine.state;
+        const schedule = this.maintenance.diagnostics();
+        const now = this.host.now();
+        const metrics: Record<string, number> = {
+          bufferedVisits: state.visits.size + state.coldDirectory.size,
+          dirtyVisits: state.dirtyWatermark.size,
+          bufferedCustomEvents: state.events.size,
+          flushAttempts: schedule.failures,
+          cursorLag: state.seq - state.cursor,
+          hotVisits: state.visits.size,
+          coldVisits: state.coldDirectory.size,
+          hotOverflow: Number(state.visits.size > 20000),
+          sessions: state.sessions.size,
+          dependencies: state.dependencies.size,
+          quarantined: state.quarantined.size,
+          backoffMs: Math.max(0, (schedule.retryAt ?? now) - now),
+          ...engine.recoveryMetrics,
+          ...engine.indexes.diagnostics(),
+        };
+        // The existing detailed diagnostic walks these collections; cap it
+        // strictly. Large DOs still contribute cheap size/health indicators.
+        const meta = peekLiveWalMeta(this.host.storage);
+        if (meta && meta.seq === state.seq)
+          Object.assign(metrics, {
+            checkpointBytes: meta.checkpointBytes,
+            tailBytes: meta.tailBytes,
+            headBytes: meta.headBytes,
+          });
+        let complete =
+          state.visits.size +
+            state.coldDirectory.size +
+            state.events.size +
+            state.sessions.size <=
+          256;
+        if (complete) {
+          try {
+            const d = await readLogDoDiagnostic(
+              this.host.storage,
+              engine,
+              this.maintenance,
+              now,
+              256,
+            );
+            Object.assign(metrics, {
+              openStale: d.visits.open.stale,
+              openTimedOut: d.visits.open.timedOut,
+              openHardAged: d.visits.open.hardAged,
+              openFutureSkewed: d.visits.open.futureSkewed,
+              stuckDirtyVisits: d.visits.dirty.stuck,
+              dirtyCustomEvents: d.customEvents.dirty,
+              stuckDirtyCustomEvents: d.customEvents.stuck,
+              checkpointBytes: d.logdo.checkpointBytes,
+              tailBytes: d.logdo.tailBytes,
+              headBytes: d.logdo.headBytes,
+              alarmMissing: Number(
+                d.alarm.nextDueAt !== null && d.alarm.scheduledAt === null,
+              ),
+              alarmOverdueMs:
+                d.alarm.scheduledAt === null
+                  ? 0
+                  : Math.max(0, now - d.alarm.scheduledAt),
+            });
+          } catch {
+            complete = false;
+          }
+        }
+        return jsonResponse({
+          ok: true,
+          diagnostic: { engine: "v2", complete, metrics },
+        });
+      } catch {
+        /* Reconcile already succeeded; omit the diagnostic. */
+      }
     }
     return jsonResponse({ ok: true });
   }

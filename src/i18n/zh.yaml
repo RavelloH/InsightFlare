@@ -2980,6 +2980,8 @@ managementPages:
     enabled: 状态
     enabledYes: 已启用
     enabledNo: 未启用
+    dailyExecutionTime: 每日执行时间
+    defaultExecutionTime: 默认
     taskStateSaved: 任务状态已更新。
     taskStateSaveFailed: 更新任务状态失败。
     lastStatus: 最近状态
@@ -3027,6 +3029,10 @@ managementPages:
         name: 通知分发
         description: 检查通知规则并分发消息。
         schedule: 每 30 分钟
+      performance_report:
+        name: "性能上报"
+        description: "系统设置允许时，发送可审计的假名化性能报告。"
+        schedule: "每天"
       database_maintenance:
         name: 数据库优化
         description: 分批清理过期运行数据和通知，并优化 D1 查询统计信息。
@@ -3259,6 +3265,22 @@ requestObservation:
     receivedAt: 接收时间
     continent: 大洲
 systemSettings:
+  performanceReporting:
+    title: "性能上报"
+    description: "分享假名化的性能与错误诊断，帮助改进 InsightFlare。"
+    enabled: "启用性能上报"
+    frequency: "每天按计划运行，开启时才上报。"
+    receiverNotReady: "接收端尚未就绪，不会发送数据。"
+    inactive: "当前部署未允许上报或上报不可用。"
+    privacy: "上报内容与隐私"
+    included: "包含派生实例 UUID、软件版本及 Git SHA、端点性能、脱敏错误及 DO 诊断。"
+    excluded: "不包含域名、访客或账户标识、凭据、原始 SQL 及未经脱敏的错误。"
+    destination: "接收地址：pulse.insightflare.net；原始报告保留 14 天。"
+    audit: "实际请求正文保留在计划任务日志中。"
+    viewTasks: "查看计划任务"
+    saved: "设置已保存"
+    saveFailed: "保存设置失败"
+    loadFailed: "读取设置失败"
   title: 系统设置
   subtitle: 管理当前 InsightFlare 实例的全站配置。
   guide: 教程

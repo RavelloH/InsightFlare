@@ -5,6 +5,12 @@ import {
   normalizeRetentionConfig,
 } from "@/lib/retention";
 import {
+  isDailyTaskTime,
+  nextTaskRunAt,
+  resolveDefaultTaskSchedule,
+  resolveTaskSchedule,
+} from "@/lib/scheduled-task-schedule";
+import {
   type ScheduledTaskRun,
   type ScheduledTaskRunGroup,
   type ScheduledTaskRunLog,
@@ -42,14 +48,34 @@ const DEMO_SCHEDULED_TASK_DEFINITIONS = [
     schedule: "Every day",
     trigger: "cron" as const,
     enabled: true,
-    internalSchedule: { kind: "daily" as const, timezone: "UTC" as const },
+    internalSchedule: {
+      kind: "daily" as const,
+      timezone: "UTC" as const,
+      time: "00:00" as const,
+    },
+  },
+  {
+    key: "performance_report",
+    name: "Performance reporting",
+    description:
+      "Shares a pseudonymous, audited performance report when permitted by system settings.",
+    schedule: "Every day",
+    trigger: "cron" as const,
+    enabled: true,
+    internalSchedule: {
+      kind: "daily" as const,
+      timezone: "UTC" as const,
+      time: "instance" as const,
+    },
   },
 ];
 let demoScheduledTaskRetention = { ...DEFAULT_RETENTION_CONFIG };
 const demoScheduledTaskEnabled = new Map<string, boolean>();
+const demoDailyTimes = new Map<string, string>();
 export function updateDemoScheduledTasks(input: {
   taskKey?: unknown;
   enabled?: unknown;
+  dailyTime?: unknown;
   retention?: Record<string, unknown>;
   retentionDays?: unknown;
 }): void {
@@ -60,6 +86,14 @@ export function updateDemoScheduledTasks(input: {
         : Number(input.enabled) !== 0;
     demoScheduledTaskEnabled.set(input.taskKey, enabled);
   }
+  const dailyTask = DEMO_SCHEDULED_TASK_DEFINITIONS.find(
+    (task) =>
+      task.key === input.taskKey && task.internalSchedule.kind === "daily",
+  );
+  if (dailyTask && input.dailyTime === null)
+    demoDailyTimes.delete(dailyTask.key);
+  else if (dailyTask && isDailyTaskTime(input.dailyTime))
+    demoDailyTimes.set(dailyTask.key, input.dailyTime);
   const retentionPatch = { ...(input.retention ?? {}) };
   if (input.retentionDays !== undefined) {
     retentionPatch.scheduledTaskLogsDays = input.retentionDays;
@@ -432,20 +466,23 @@ function countByStatus<T extends { status: ScheduledTaskStatus }>(
 ) {
   return runs.filter((run) => run.status === status).length;
 }
+function demoTaskSchedule(
+  definition: (typeof DEMO_SCHEDULED_TASK_DEFINITIONS)[number],
+) {
+  const time = demoDailyTimes.get(definition.key);
+  return resolveTaskSchedule(
+    definition.internalSchedule,
+    time ? { kind: "daily", timezone: "UTC", time } : {},
+    0,
+  );
+}
 function demoNextRunAt(
   definition: (typeof DEMO_SCHEDULED_TASK_DEFINITIONS)[number],
   now: number,
 ): number {
-  if (definition.internalSchedule.kind === "daily") {
-    const todayUtc = new Date(now);
-    return Date.UTC(
-      todayUtc.getUTCFullYear(),
-      todayUtc.getUTCMonth(),
-      todayUtc.getUTCDate() + 1,
-    );
-  }
-  const intervalMs = definition.internalSchedule.everyMinutes * 60 * 1000;
-  return (Math.floor(now / intervalMs) + 1) * intervalMs;
+  return (
+    nextTaskRunAt(demoTaskSchedule(definition), Math.floor(now / 1000)) * 1000
+  );
 }
 function demoTaskSummary(
   definition: (typeof DEMO_SCHEDULED_TASK_DEFINITIONS)[number],
@@ -461,6 +498,8 @@ function demoTaskSummary(
     demoScheduledTaskEnabled.get(definition.key) ?? definition.enabled;
   return {
     ...definition,
+    scheduleConfig: demoTaskSchedule(definition),
+    defaultSchedule: resolveDefaultTaskSchedule(definition.internalSchedule, 0),
     enabled,
     lastRun: taskRuns[0] ?? null,
     runs30d: taskRuns.length,

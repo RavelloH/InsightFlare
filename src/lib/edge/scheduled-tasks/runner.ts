@@ -24,6 +24,12 @@ type JsonValue =
   string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 type LogData = Record<string, JsonValue>;
 export interface ScheduledTaskLogger {
+  /** Critical logs are immediately committed or reject. */
+  persistAudit?(
+    event: string,
+    message: string,
+    data: LogData,
+  ): Promise<{ logId: string }>;
   debug(event: string, message: string, data?: LogData): Promise<void>;
   info(event: string, message: string, data?: LogData): Promise<void>;
   warn(event: string, message: string, data?: LogData): Promise<void>;
@@ -112,6 +118,7 @@ function createLogger(
   runId: string,
   taskKey: string,
   expiresAtSec: number,
+  runPersisted: boolean,
   observability?: InvocationLogger,
 ): BufferedTaskLogger {
   let sequence = 0;
@@ -159,6 +166,33 @@ function createLogger(
   };
   return {
     logger: {
+      async persistAudit(event, message, data) {
+        if (!runPersisted) throw new Error("scheduled_task_audit_run_missing");
+        const dataJson = JSON.stringify(data);
+        if (new TextEncoder().encode(dataJson).length > MAX_BUFFERED_LOG_BYTES)
+          throw new Error("scheduled_task_audit_too_large");
+        const logId = crypto.randomUUID();
+        const result = await database(env).run(
+          compileD1Mutation(
+            insert(schema.scheduled_task_run_logs, {
+              id: logId,
+              run_id: runId,
+              task_key: taskKey,
+              sequence: ++sequence,
+              level: "info",
+              event: event.slice(0, 120),
+              message: message.slice(0, 500),
+              data_json: dataJson,
+              created_at_ms: Date.now(),
+              expires_at: expiresAtSec,
+            }),
+            { tag: "scheduled_tasks.run_logs.audit" },
+          ),
+        );
+        if (Number(result.meta?.changes ?? 0) !== 1)
+          throw new Error("scheduled_task_audit_write_failed");
+        return { logId };
+      },
       debug: (event, message, data) => write("debug", event, message, data),
       info: (event, message, data) => write("info", event, message, data),
       warn: (event, message, data) => write("warn", event, message, data),
@@ -224,10 +258,11 @@ export async function runScheduledTask(
     Math.floor(startedAt / 1000) +
     retention.scheduledTaskLogsDays * 24 * 60 * 60;
 
+  let runPersisted = false;
   await bestEffortRun(
     "run-start",
     async () => {
-      await database(env).run(
+      const result = await database(env).run(
         compileD1Mutation(
           insert(schema.scheduled_task_runs, {
             id: runId,
@@ -247,6 +282,7 @@ export async function runScheduledTask(
           { tag: "scheduled_tasks.runs.insert" },
         ),
       );
+      runPersisted = Number(result?.meta?.changes ?? 0) === 1;
     },
     activeObservability,
   );
@@ -256,6 +292,7 @@ export async function runScheduledTask(
     runId,
     definition.key,
     expiresAtSec,
+    runPersisted,
     activeObservability,
   );
   const logger = buffered.logger;

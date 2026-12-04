@@ -137,6 +137,39 @@ function fixture(viewed = true) {
 }
 
 describe("LogDO host engine", () => {
+  it.each([1, 257])(
+    "keeps report reconciliation bounded and free of extra SQL for %i buffered visits",
+    async (count) => {
+      const f = fixture(false);
+      try {
+        for (let i = 0; i < count; i++)
+          await f.engine.ingest(request(pv("private-visit-" + i)));
+        await f.engine.reconcile();
+        const before = { ...f.storage.counters };
+        const alarmWrites = f.storage.alarmWrites;
+        const databaseCalls = f.resolveDatabase.mock.calls.length;
+        const response = await f.engine.reconcile(true);
+        expect(response.status).toBe(200);
+        const body = await response.json();
+        expect(body).toMatchObject({
+          ok: true,
+          diagnostic: {
+            engine: "v2",
+            complete: count === 1,
+            metrics: { bufferedVisits: count, hotVisits: count },
+          },
+        });
+        expect(JSON.stringify(body)).not.toContain("private-visit-");
+        expect(f.storage.counters).toEqual(before);
+        expect(f.storage.alarmWrites).toBe(alarmWrites);
+        expect(f.resolveDatabase).toHaveBeenCalledTimes(databaseCalls);
+        expect(f.abort).not.toHaveBeenCalled();
+      } finally {
+        f.close();
+      }
+    },
+  );
+
   it("preserves prior metrics in explicit leave AE without changing the D1 replacement group", async () => {
     const f = fixture();
     try {

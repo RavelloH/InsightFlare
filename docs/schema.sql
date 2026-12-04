@@ -443,7 +443,9 @@ CREATE TABLE scheduled_task_schedule_state (
   claim_token TEXT,
   claim_expires_at INTEGER,
   last_error TEXT,
-  updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+  updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  schedule_json TEXT NOT NULL DEFAULT '{}',
+  schedule_anchor_at INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX idx_scheduled_task_schedule_due
@@ -640,11 +642,13 @@ CREATE TABLE widgets (
 
 CREATE INDEX idx_widgets_site_type ON widgets(site_id, type);
 
-INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error") VALUES ('database_maintenance', 1, 0, NULL, NULL, NULL, NULL);
+INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error", "schedule_json", "schedule_anchor_at") VALUES ('database_maintenance', 1, 0, NULL, NULL, NULL, NULL, '{}', unixepoch());
 
-INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error") VALUES ('notification_tick', 1, 0, NULL, NULL, NULL, NULL);
+INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error", "schedule_json", "schedule_anchor_at") VALUES ('notification_tick', 1, 0, NULL, NULL, NULL, NULL, '{}', unixepoch());
 
-INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error") VALUES ('visit_hourly_rollup', 1, 0, NULL, NULL, NULL, NULL);
+INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error", "schedule_json", "schedule_anchor_at") VALUES ('performance_report', 1, ((unixepoch() / 1800) + 1) * 1800, NULL, NULL, NULL, NULL, '{}', unixepoch());
+
+INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error", "schedule_json", "schedule_anchor_at") VALUES ('visit_hourly_rollup', 1, 0, NULL, NULL, NULL, NULL, '{}', unixepoch());
 
 CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL);
 
@@ -696,4 +700,6 @@ INSERT INTO d1_migrations (name) VALUES
   ('0046_create_dashboards.sql'),
   ('0047_user_account_preferences.sql'),
   ('0048_create_annotations.sql'),
-  ('0049_create_ingest_streams.sql');
+  ('0049_create_ingest_streams.sql'),
+  ('0050_scheduled_task_schedule_config.sql'),
+  ('0051_performance_reporting_task.sql');

@@ -93,6 +93,38 @@ describe("runScheduledTask", () => {
     vi.restoreAllMocks();
   });
 
+  it("commits critical audit logs before the handler can send", async () => {
+    const audit = statement({ run: { meta: { changes: 1 } } });
+    const env = createEnv([
+      statement(),
+      statement({ run: { meta: { changes: 1 } } }),
+      audit,
+    ]);
+    await runScheduledTask(env, definition, 1000, async ({ logger }) => {
+      expect(
+        await logger.persistAudit?.("report.payload", "Audited", {
+          body: "exact",
+        }),
+      ).toMatchObject({ logId: expect.any(String) });
+      expect(audit.run).toHaveBeenCalledOnce();
+      return { status: "success" };
+    });
+    expect(audit.sql).toContain("scheduled_task_run_logs");
+  });
+  it("rejects critical audit if the run row could not be committed", async () => {
+    const env = createEnv([
+      statement(),
+      statement({ runReject: new Error("D1 offline") }),
+    ]);
+    await expect(
+      runScheduledTask(env, definition, 1000, async ({ logger }) => {
+        await logger.persistAudit?.("report.payload", "Audited", {
+          body: "exact",
+        });
+        return { status: "success" };
+      }),
+    ).rejects.toThrow("scheduled_task_audit_run_missing");
+  });
   it("runs handler to completion and updates run status to success", async () => {
     const configStmt = statement({ first: null });
     const insertStmt = statement({ run: undefined });

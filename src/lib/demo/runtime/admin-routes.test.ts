@@ -105,6 +105,44 @@ describe("demo admin route dispatch", () => {
         enabled: true,
       }),
     ).toMatchObject({ ok: true });
+    try {
+      const updated = call("/api/private/admin/scheduled-tasks", "PATCH", {
+        taskKey: "database_maintenance",
+        dailyTime: "16:30",
+      });
+      expect(updated).toMatchObject({
+        ok: true,
+        data: {
+          tasks: expect.arrayContaining([
+            expect.objectContaining({
+              key: "database_maintenance",
+              scheduleConfig: { kind: "daily", timezone: "UTC", time: "16:30" },
+              defaultSchedule: {
+                kind: "daily",
+                timezone: "UTC",
+                time: "00:00",
+              },
+            }),
+          ]),
+        },
+      });
+    } finally {
+      const restored = call("/api/private/admin/scheduled-tasks", "PATCH", {
+        taskKey: "database_maintenance",
+        dailyTime: null,
+      });
+      expect(restored).toMatchObject({
+        ok: true,
+        data: {
+          tasks: expect.arrayContaining([
+            expect.objectContaining({
+              key: "database_maintenance",
+              scheduleConfig: { kind: "daily", timezone: "UTC", time: "00:00" },
+            }),
+          ]),
+        },
+      });
+    }
     expect(
       call("/api/private/admin/analytics-engine-config", "POST", {
         accountId: " account ",

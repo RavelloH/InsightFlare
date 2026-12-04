@@ -2,9 +2,14 @@ import type { PageResult } from "@/lib/pagination";
 
 export const SCHEDULED_TASK_LOG_RETENTION_DAYS = 30;
 
+export type DailyTaskTime = `${number}:${"00" | "30"}`;
+
 export type InternalSchedule =
   | { kind: "interval"; everyMinutes: 30 | 60 }
-  | { kind: "daily"; timezone: "UTC" };
+  | { kind: "daily"; timezone: "UTC"; time: DailyTaskTime };
+
+export type DefaultInternalSchedule =
+  InternalSchedule | { kind: "daily"; timezone: "UTC"; time: "instance" };
 
 export interface ScheduledTaskRetentionConfig {
   scheduledTaskLogsDays: number;
@@ -25,7 +30,7 @@ export interface ScheduledTaskDefinitionInfo {
   schedule: string;
   trigger: "cron" | "manual" | "event";
   enabled: boolean;
-  internalSchedule: InternalSchedule;
+  internalSchedule: DefaultInternalSchedule;
 }
 
 export interface ScheduledTaskRun {
@@ -89,6 +94,8 @@ export interface ScheduledTaskSummary {
   trigger: "cron" | "manual" | "event";
   enabled: boolean;
   nextRunAt: number | null;
+  scheduleConfig?: InternalSchedule;
+  defaultSchedule?: InternalSchedule;
   lastRun: ScheduledTaskRun | null;
   runs30d: number;
   success30d: number;

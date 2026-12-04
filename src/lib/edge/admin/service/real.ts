@@ -33,6 +33,7 @@ import {
 } from "@/lib/edge/admin/sites/handler";
 import { handleDoDiagnosticScopedAdmin } from "@/lib/edge/admin/system/do-diagnostic-handler";
 import { handleE2eFlushAdmin } from "@/lib/edge/admin/system/handler";
+import { handlePerformanceReportingConfigAdmin } from "@/lib/edge/admin/system/performance-reporting-config";
 import {
   handleMembersAdmin,
   handleTeamsAdmin,
@@ -84,6 +85,8 @@ export async function executeRealAdminService(
       return handleLoginTurnstileConfigAdmin(request, env);
     case "login-turnstile/test":
       return handleLoginTurnstileTestAdmin(request, env);
+    case "performance-reporting-config":
+      return handlePerformanceReportingConfigAdmin(request, env);
     case "analytics-engine-config":
       return handleAnalyticsEngineConfigAdmin(request, env);
     case "request-observation":

@@ -18,6 +18,10 @@ function adminServiceRoute(route: AdminServiceRoute) {
       url: requestUrl(c),
     });
 }
+privateAdminRoutes.all(
+  "/performance-reporting-config",
+  adminServiceRoute("performance-reporting-config"),
+);
 privateAdminRoutes.all("/account-links", adminServiceRoute("account-links"));
 privateAdminRoutes.all("/users", adminServiceRoute("users"));
 privateAdminRoutes.all("/profile", adminServiceRoute("profile"));

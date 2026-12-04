@@ -150,7 +150,9 @@ export function localizedTaskInfo(
         ? labels.taskDefinitions.notification_tick
         : task.key === "database_maintenance"
           ? labels.taskDefinitions.database_maintenance
-          : null;
+          : task.key === "performance_report"
+            ? labels.taskDefinitions.performance_report
+            : null;
   return {
     name: definition?.name ?? task.name,
     description: definition?.description ?? task.description ?? "",

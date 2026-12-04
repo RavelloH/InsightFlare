@@ -37,7 +37,11 @@ interface ScheduledTaskRetentionSettingsClientProps {
 }
 const FIELDS: Array<{
   key: keyof ScheduledTaskRetentionConfig;
-  label: keyof AppMessages["systemSettings"];
+  label:
+    | "scheduledTaskLogsDaysLabel"
+    | "notificationTestDaysLabel"
+    | "notificationAttentionDaysLabel"
+    | "notificationDefaultDaysLabel";
 }> = [
   { key: "scheduledTaskLogsDays", label: "scheduledTaskLogsDaysLabel" },
   { key: "notificationTestDays", label: "notificationTestDaysLabel" },

@@ -19,6 +19,7 @@ export type AdminServiceRoute =
   | "notification-email/test"
   | "login-turnstile"
   | "login-turnstile/test"
+  | "performance-reporting-config"
   | "analytics-engine-config"
   | "request-observation"
   | "notification-email-preview"
@@ -50,6 +51,7 @@ const STATIC_ADMIN_SERVICE_ROUTES = new Set<AdminServiceRoute>([
   "notification-email/test",
   "login-turnstile",
   "login-turnstile/test",
+  "performance-reporting-config",
   "analytics-engine-config",
   "request-observation",
   "notification-email-preview",

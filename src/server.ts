@@ -216,14 +216,12 @@ export default {
     }
     ctx.waitUntil(
       runWithInvocationLogger(logger, () =>
-        Promise.all([
-          dispatchInternalScheduledTasks(
-            instrumentedEnv,
-            controller.scheduledTime,
-            logger,
-          ),
-          sweepIngestAlarms(instrumentedEnv, logger),
-        ])
+        dispatchInternalScheduledTasks(
+          instrumentedEnv,
+          controller.scheduledTime,
+          logger,
+          (collector) => sweepIngestAlarms(instrumentedEnv, logger, collector),
+        )
           .then(() => logger.info("scheduled.completed"))
           .catch((error) => {
             void error;
