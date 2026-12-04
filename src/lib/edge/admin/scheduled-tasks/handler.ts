@@ -22,6 +22,12 @@ import {
 } from "@/lib/pagination";
 import { mergeRetentionConfig } from "@/lib/retention";
 import {
+  isDailyTaskTime,
+  nextTaskRunAt,
+  resolveDefaultTaskSchedule,
+  resolveTaskSchedule,
+} from "@/lib/scheduled-task-schedule";
+import {
   type ScheduledTaskLogLevel,
   type ScheduledTaskRun,
   type ScheduledTaskRunGroup,
@@ -125,6 +131,8 @@ interface ScheduleStateRow {
   taskKey: string;
   enabled: number;
   nextRunAt: number;
+  scheduleJson: string;
+  scheduleAnchorAt: number;
 }
 async function loadScheduleStates(env: Env): Promise<ScheduleStateRow[]> {
   try {
@@ -133,7 +141,9 @@ async function loadScheduleStates(env: Env): Promise<ScheduleStateRow[]> {
         SELECT
           task_key AS taskKey,
           enabled,
-          next_run_at AS nextRunAt
+          next_run_at AS nextRunAt,
+          schedule_json AS scheduleJson,
+          schedule_anchor_at AS scheduleAnchorAt
         FROM scheduled_task_schedule_state
       `,
       bindings: [],
@@ -623,8 +633,93 @@ export async function handleScheduledTasksAdmin(
   if (req.method === "PATCH") {
     const body = await parseJson(req);
     const taskKey = typeof body.taskKey === "string" ? body.taskKey.trim() : "";
-    if (body.enabled !== undefined) {
-      const task = SCHEDULED_TASKS.find((item) => item.key === taskKey);
+    const task = SCHEDULED_TASKS.find((item) => item.key === taskKey);
+    const enabled =
+      body.enabled === undefined ? undefined : bool(body.enabled) ? 1 : 0;
+    const timeChanged = body.dailyTime !== undefined;
+    if (timeChanged && task?.internalSchedule?.kind !== "daily")
+      return badRequest(
+        "Only daily task execution times can be changed",
+        undefined,
+        req,
+      );
+    if (
+      timeChanged &&
+      body.dailyTime !== null &&
+      !isDailyTaskTime(body.dailyTime)
+    )
+      return badRequest(
+        "Expected HH:00 or HH:30 in UTC, or null to restore the default",
+        undefined,
+        req,
+      );
+    let scheduleUpdated = false;
+    if (
+      task?.internalSchedule?.kind === "daily" &&
+      (timeChanged || enabled === 1)
+    ) {
+      const db = createDatabaseRuntime(env.DB);
+      const state = await db.first<ScheduleStateRow>({
+        sql: "SELECT task_key AS taskKey, enabled, next_run_at AS nextRunAt, schedule_json AS scheduleJson, schedule_anchor_at AS scheduleAnchorAt FROM scheduled_task_schedule_state WHERE task_key = ?",
+        bindings: [task.key],
+        tag: "admin.scheduled_tasks.read_anchor",
+      });
+      if (!state)
+        return badRequest("Task schedule is unavailable", undefined, req);
+      if (timeChanged || state.enabled === 0) {
+        const now = Math.floor(Date.now() / 1000);
+        const defaultSchedule = resolveDefaultTaskSchedule(
+          task.internalSchedule,
+          state.scheduleAnchorAt,
+        );
+        const scheduleJson = !timeChanged
+          ? state.scheduleJson
+          : body.dailyTime === null ||
+              (defaultSchedule.kind === "daily" &&
+                body.dailyTime === defaultSchedule.time)
+            ? "{}"
+            : JSON.stringify({
+                kind: "daily",
+                timezone: "UTC",
+                time: body.dailyTime,
+              });
+        const schedule = resolveTaskSchedule(
+          task.internalSchedule,
+          scheduleJson,
+          state.scheduleAnchorAt,
+        );
+        // Compare the snapshot and guard the claim atomically; an expired
+        // owner must not later overwrite the newly configured schedule.
+        const result = await db.run({
+          sql: `UPDATE scheduled_task_schedule_state
+            SET schedule_json = ?, next_run_at = ?, enabled = ?, claim_token = NULL, claim_expires_at = NULL, updated_at = unixepoch()
+            WHERE task_key = ? AND enabled = ? AND schedule_json = ? AND next_run_at = ?
+              AND (claim_token IS NULL OR claim_expires_at IS NULL OR claim_expires_at < ?)`,
+          bindings: [
+            scheduleJson,
+            nextTaskRunAt(schedule, now),
+            enabled ?? state.enabled,
+            task.key,
+            state.enabled,
+            state.scheduleJson,
+            state.nextRunAt,
+            now,
+          ],
+          tag: "admin.scheduled_tasks.update_schedule",
+        });
+        if (Number(result.meta?.changes ?? 0) !== 1)
+          return badRequest(
+            "Task is running or its schedule has changed; refresh and retry",
+            undefined,
+            req,
+          );
+        scheduleUpdated = true;
+      } else {
+        // Re-enabling an already enabled daily task is a no-op.
+        scheduleUpdated = true;
+      }
+    }
+    if (enabled !== undefined && !scheduleUpdated) {
       if (!task) return badRequest("Unknown scheduled task", undefined, req);
       await createDatabaseRuntime(env.DB).run({
         sql: `
@@ -632,7 +727,7 @@ export async function handleScheduledTasksAdmin(
           SET enabled = ?, updated_at = unixepoch()
           WHERE task_key = ?
         `,
-        bindings: [bool(body.enabled) ? 1 : 0, task.key],
+        bindings: [enabled, task.key],
         tag: "admin.scheduled_tasks.update_enabled",
       });
     }
@@ -921,6 +1016,19 @@ export async function handleScheduledTasksAdmin(
       schedule: task.schedule,
       trigger: task.trigger,
       enabled: state ? state.enabled !== 0 : task.enabled,
+      ...(task.internalSchedule && state
+        ? {
+            scheduleConfig: resolveTaskSchedule(
+              task.internalSchedule,
+              state.scheduleJson,
+              state.scheduleAnchorAt,
+            ),
+            defaultSchedule: resolveDefaultTaskSchedule(
+              task.internalSchedule,
+              state.scheduleAnchorAt,
+            ),
+          }
+        : {}),
       nextRunAt:
         !state ||
         state.enabled === 0 ||

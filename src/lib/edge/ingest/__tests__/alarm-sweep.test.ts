@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { sweepIngestAlarms } from "@/lib/edge/ingest/alarm-sweep";
 import type { InvocationLogger } from "@/lib/edge/observability/logger";
+import { DoReportCollector } from "@/lib/edge/performance-report/do";
 import type { Env } from "@/lib/edge/types";
 
 function logger(): InvocationLogger {
@@ -60,6 +61,40 @@ describe("sweepIngestAlarms", () => {
     );
   });
 
+  it("reuses reconcile requests for a bounded diagnostic collection", async () => {
+    const { env, fetch } = createEnv(
+      ["site-a", "site-b"],
+      [
+        Response.json({
+          ok: true,
+          diagnostic: {
+            engine: "v2",
+            complete: true,
+            metrics: { cursorLag: 2 },
+          },
+        }),
+        Response.json({
+          ok: true,
+          diagnostic: {
+            engine: "v2",
+            complete: true,
+            metrics: { cursorLag: 5 },
+          },
+        }),
+      ],
+    );
+    const collector = new DoReportCollector(Date.UTC(2026, 11, 3));
+    await sweepIngestAlarms(env, logger(), collector);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledWith(
+      "https://ingest.internal/reconcile?diagnostic=summary",
+      { method: "POST" },
+    );
+    expect(await collector.result()).toMatchObject({
+      status: "ready",
+      metrics: { cursorLag: { observed: 2, sum: 7, max: 5 } },
+    });
+  });
   it("continues the sweep when one site cannot be reconciled", async () => {
     const { env, fetch } = createEnv(
       ["site-a", "site-b"],

@@ -14,13 +14,14 @@ import { dependencyKey } from "./deps";
 import type { LogDoStorageEngine } from "./engine-storage";
 import type { LogDoMaintenance } from "./maintenance";
 import type { AlarmStorage } from "./scheduler";
-import { readWalMeta, type WalStorage } from "./wal";
+import { peekLiveWalMeta, readWalMeta, type WalStorage } from "./wal";
 
 export async function readLogDoDiagnostic(
   storage: WalStorage & Pick<AlarmStorage, "getAlarm">,
   engine: LogDoStorageEngine,
   maintenance: LogDoMaintenance,
   now = Date.now(),
+  maxEntries?: number,
 ) {
   let scheduledAt: number | null = null;
   try {
@@ -29,7 +30,17 @@ export async function readLogDoDiagnostic(
     /* Match V1 diagnostic. */
   }
   const state = engine.state;
-  const meta = readWalMeta(storage);
+  if (
+    maxEntries !== undefined &&
+    state.visits.size +
+      state.coldDirectory.size +
+      state.events.size +
+      state.sessions.size >
+      maxEntries
+  )
+    throw new Error("LogDO diagnostic budget exceeded");
+  const meta =
+    maxEntries === undefined ? readWalMeta(storage) : peekLiveWalMeta(storage);
   if (!meta || meta.seq !== state.seq)
     throw new Error("LogDO diagnostic WAL head mismatch");
   const schedule = maintenance.diagnostics();

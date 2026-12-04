@@ -166,6 +166,26 @@ describe("SQLite schema introspection", () => {
                   expect(Math.abs(Date.now() / 1000 - seconds)).toBeLessThan(
                     60,
                   );
+                  if (table.name === "scheduled_task_schedule_state") {
+                    expect(
+                      Math.abs(
+                        Date.now() / 1000 - Number(row.schedule_anchor_at),
+                      ),
+                    ).toBeLessThan(60);
+                    return {
+                      ...row,
+                      [field]: "initialization time",
+                      schedule_anchor_at: "initialization time",
+                      ...(row.task_key === "performance_report"
+                        ? (expect(row.next_run_at).toBe(
+                            (Math.floor(Number(row.schedule_anchor_at) / 1800) +
+                              1) *
+                              1800,
+                          ),
+                          { next_run_at: "next half hour" })
+                        : {}),
+                    };
+                  }
                   return { ...row, [field]: "initialization time" };
                 }
                 return row;

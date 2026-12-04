@@ -14,6 +14,7 @@ import type {
   TeamData,
 } from "@/lib/dashboard-api/contract/types";
 import type { PublicNotificationEmailConfig } from "@/lib/notifications/email-config";
+import type { PerformanceReportingConfig } from "@/lib/performance-reporting-config";
 import type { ScheduledTasksData } from "@/lib/scheduled-tasks";
 import type { SiteSettingsConfig } from "@/lib/site-settings";
 import type { SystemPerformanceData } from "@/lib/system-performance";
@@ -63,6 +64,7 @@ export interface AdminServiceReadMap {
   "notification-rules": NotificationRuleData[];
   "notification-email": PublicNotificationEmailConfig;
   "login-turnstile": AdminPublicLoginTurnstileConfig;
+  "performance-reporting-config": PerformanceReportingConfig;
   "analytics-engine-config": PublicAnalyticsEngineConfig;
   "notifications/preferences": NotificationPreferencesData;
   "scheduled-tasks": ScheduledTasksData;

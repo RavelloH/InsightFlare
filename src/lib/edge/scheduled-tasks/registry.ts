@@ -1,6 +1,6 @@
 import type { ScheduledTaskDefinitionInfo } from "@/lib/scheduled-tasks";
 
-export const SCHEDULED_TASKS: ScheduledTaskDefinitionInfo[] = [
+export const SCHEDULED_TASKS = [
   {
     key: "visit_hourly_rollup",
     name: "Hourly visit aggregation",
@@ -28,9 +28,21 @@ export const SCHEDULED_TASKS: ScheduledTaskDefinitionInfo[] = [
     schedule: "Every day",
     trigger: "cron",
     enabled: true,
-    internalSchedule: { kind: "daily", timezone: "UTC" },
+    internalSchedule: { kind: "daily", timezone: "UTC", time: "00:00" },
   },
-];
+  {
+    key: "performance_report",
+    name: "Performance reporting",
+    description:
+      "Shares a pseudonymous, audited performance report when permitted by system settings.",
+    schedule: "Every day",
+    trigger: "cron",
+    enabled: true,
+    internalSchedule: { kind: "daily", timezone: "UTC", time: "instance" },
+  },
+] as const satisfies readonly ScheduledTaskDefinitionInfo[];
+
+export type ScheduledTaskKey = (typeof SCHEDULED_TASKS)[number]["key"];
 
 export function getScheduledTaskDefinition(
   key: string,

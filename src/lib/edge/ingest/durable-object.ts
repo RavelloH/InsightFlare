@@ -35,6 +35,7 @@ import {
   resolveSnapshotProtocol,
 } from "@/lib/realtime/snapshot-codec";
 import { REALTIME_REFRESH_SNAPSHOT } from "@/lib/realtime/types";
+import type { DoDiagnosticPayload } from "@/lib/system-performance";
 
 import type { LogDoEngine } from "./v2/engine";
 import {
@@ -441,10 +442,67 @@ export class IngestDurableObject extends DurableObject {
     }
 
     if (url.pathname === "/reconcile" && request.method === "POST") {
-      if (this.logdo) return this.logdo.reconcile();
+      const includeDiagnostic =
+        url.searchParams.get("diagnostic") === "summary";
+      if (this.logdo) return this.logdo.reconcile(includeDiagnostic);
       logger.info("do.alarm.reconcile_internal_started");
       await this.reconcileAlarm(logger);
       logger.info("do.alarm.reconcile_internal_completed");
+      if (includeDiagnostic) {
+        try {
+          // LIMIT inside the subquery bounds SQLite row reads even for large
+          // legacy buffers. Do not invoke the detailed diagnostic in that case.
+          const visits = this.sql.measuredSqlOne<{ c: number }>(
+            logger,
+            "SELECT COUNT(*) AS c FROM (SELECT 1 FROM buffered_visits LIMIT 257)",
+          )?.c;
+          const events = this.sql.measuredSqlOne<{ c: number }>(
+            logger,
+            "SELECT COUNT(*) AS c FROM (SELECT 1 FROM buffered_custom_events LIMIT 257)",
+          )?.c;
+          if (
+            typeof visits === "number" &&
+            typeof events === "number" &&
+            visits + events <= 256
+          ) {
+            const response = await this.handleDiagnostic(logger);
+            const d = (await response.json()) as DoDiagnosticPayload;
+            const metrics = {
+              bufferedVisits: d.visits.total,
+              dirtyVisits: d.visits.dirty.total,
+              bufferedCustomEvents: d.customEvents.total,
+              openStale: d.visits.open.stale,
+              openTimedOut: d.visits.open.timedOut,
+              openHardAged: d.visits.open.hardAged,
+              openFutureSkewed: d.visits.open.futureSkewed,
+              stuckDirtyVisits: d.visits.dirty.stuck,
+              dirtyCustomEvents: d.customEvents.dirty,
+              stuckDirtyCustomEvents: d.customEvents.stuck,
+              v1MaxRowFlushAttempts: Math.max(
+                d.visits.dirty.maxFlushAttempts,
+                d.customEvents.maxFlushAttempts,
+              ),
+              alarmMissing: Number(
+                d.alarm.nextDueAt !== null && d.alarm.scheduledAt === null,
+              ),
+              alarmOverdueMs:
+                d.alarm.scheduledAt === null
+                  ? 0
+                  : Math.max(0, d.snapshotAt - d.alarm.scheduledAt),
+            };
+            return jsonResponse({
+              ok: true,
+              diagnostic: { engine: "v1", complete: true, metrics },
+            });
+          }
+        } catch {
+          /* The ordinary reconcile has already succeeded. */
+        }
+        return jsonResponse({
+          ok: true,
+          diagnostic: { engine: "v1", complete: false, metrics: {} },
+        });
+      }
       return jsonResponse({ ok: true });
     }
 

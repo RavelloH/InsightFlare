@@ -97,6 +97,10 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Pulse protocol compatibility
+        run: |
+          git clone --depth 1 https://github.com/InsightFlare/Pulse.git "$RUNNER_TEMP/pulse-protocol-reference"
+          PULSE_PROTOCOL_CHECK_ROOT="$RUNNER_TEMP/pulse-protocol-reference" pnpm exec vitest run src/lib/edge/performance-report/__tests__/pulse-protocol.test.ts
       - name: Architecture
         run: pnpm run check:architecture
       - name: Layer contract

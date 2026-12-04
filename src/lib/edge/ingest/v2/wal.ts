@@ -131,6 +131,12 @@ function readStoredWalMeta(storage: WalStorage): WalMeta | null {
   return meta;
 }
 
+/** Read only an in-memory WAL head, without falling back to durable reads. */
+export function peekLiveWalMeta(storage: WalStorage): WalMeta | null {
+  const head = liveHeads.get(storage);
+  return head ? { ...head } : null;
+}
+
 /** Use the immutable committed head snapshot while this instance owns the WAL. */
 export function readWalMeta(storage: WalStorage): WalMeta | null {
   const live = liveHeads.get(storage);

@@ -3076,6 +3076,8 @@ managementPages:
     enabled: State
     enabledYes: Enabled
     enabledNo: Disabled
+    dailyExecutionTime: Daily execution time
+    defaultExecutionTime: Default
     taskStateSaved: Task state updated.
     taskStateSaveFailed: Failed to update task state.
     lastStatus: Last status
@@ -3125,6 +3127,10 @@ managementPages:
         name: Notification dispatch
         description: Evaluates notification rules and dispatches messages.
         schedule: Every 30 minutes
+      performance_report:
+        name: "Performance reporting"
+        description: "Shares an audited, pseudonymous performance report when permitted."
+        schedule: "Every day"
       database_maintenance:
         name: Database maintenance
         description:
@@ -3368,6 +3374,22 @@ requestObservation:
     receivedAt: Received at
     continent: Continent
 systemSettings:
+  performanceReporting:
+    title: "Performance reporting"
+    description: "Share pseudonymous performance and error diagnostics to improve InsightFlare."
+    enabled: "Enable performance reporting"
+    frequency: "Runs daily when permitted."
+    receiverNotReady: "Reporting receiver is not ready; no data is sent."
+    inactive: "Reporting is currently unavailable or disabled by deployment."
+    privacy: "Reporting data and privacy"
+    included: "Includes a derived instance UUID, software version and Git SHA, endpoint metrics, sanitized errors and DO diagnostics."
+    excluded: "Excludes domains, visitor and account identifiers, credentials, raw SQL and unsanitized errors."
+    destination: "Destination: pulse.insightflare.net; raw report retention is 14 days."
+    audit: "The exact request body is retained in scheduled task logs."
+    viewTasks: "View scheduled tasks"
+    saved: "Setting saved"
+    saveFailed: "Could not save setting"
+    loadFailed: "Could not read setting"
   title: System Settings
   subtitle: Manage instance-wide configuration for this InsightFlare deployment.
   guide: Guide

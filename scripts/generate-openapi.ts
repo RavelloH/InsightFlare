@@ -4909,6 +4909,7 @@ function mergeProjectOperations(spec: OpenAPISpec): void {
     "login-turnstile": ["get", "post", "patch", "delete"],
     "login-turnstile/test": ["post"],
     "analytics-engine-config": ["get", "post", "patch", "delete"],
+    "performance-reporting-config": ["get", "patch"],
     "request-observation": ["get"],
     "notification-email-preview": ["post"],
     "notification-rules": ["get", "post", "patch", "delete"],

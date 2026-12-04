@@ -35,6 +35,8 @@ class FakeD1Database {
         task_key TEXT PRIMARY KEY,
         enabled INTEGER NOT NULL DEFAULT 1,
         next_run_at INTEGER NOT NULL,
+        schedule_json TEXT NOT NULL DEFAULT '{}',
+        schedule_anchor_at INTEGER NOT NULL DEFAULT 0,
         last_run_at INTEGER,
         claim_token TEXT,
         claim_expires_at INTEGER,
@@ -103,6 +105,70 @@ describe("internal scheduled task dispatcher", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     runScheduledTask.mockResolvedValue(undefined);
+  });
+
+  it("starts sweep and releases its diagnostic decision even when the schedule read stalls", async () => {
+    const d1 = new FakeD1Database();
+    const original = d1.prepare.bind(d1);
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    d1.prepare = (sql: string) => {
+      const statement = original(sql);
+      return {
+        bind: (...bindings: Array<string | number | null>) => {
+          const bound = statement.bind(...bindings);
+          return {
+            ...bound,
+            all: async <T>() => {
+              await blocked;
+              return bound.all<T>();
+            },
+          };
+        },
+      };
+    };
+    const { sweepIngestAlarms } = await import("@/lib/edge/ingest/alarm-sweep");
+    const fetch = vi.fn(async () => new Response(null, { status: 200 }));
+    const sweepEnv = {
+      DB: {
+        prepare: vi.fn(() => ({
+          all: vi.fn(async () => ({
+            results: [{ id: "site-a" }, { id: "site-b" }],
+          })),
+        })),
+      },
+      INGEST_DO: {
+        idFromName: vi.fn((id: string) => id),
+        get: vi.fn(() => ({ fetch })),
+      },
+    } as never;
+    const sweep = vi.fn((decision?: Parameters<typeof sweepIngestAlarms>[2]) =>
+      sweepIngestAlarms(sweepEnv, observability(), decision),
+    );
+    const run = dispatchInternalScheduledTasks(
+      createEnv(d1),
+      Date.UTC(2026, 11, 4, 10, 30),
+      observability(),
+      sweep,
+    );
+    try {
+      expect(sweep).toHaveBeenCalledOnce();
+      await sweep.mock.results[0]!.value;
+      expect(fetch).toHaveBeenCalledTimes(2);
+      for (const call of fetch.mock.calls) {
+        expect(call).toEqual([
+          "https://ingest.internal/reconcile",
+          { method: "POST" },
+        ]);
+      }
+      expect(d1.calls).toHaveLength(0);
+    } finally {
+      release();
+      await run;
+      d1.close();
+    }
   });
 
   it("runs only notification dispatch on a 30-minute tick", async () => {
@@ -259,6 +325,80 @@ describe("internal scheduled task dispatcher", () => {
       last_run_at: null,
       next_run_at: 0,
     });
+    d1.close();
+  });
+
+  it("preserves the configured daily phase when a cron tick arrives late", async () => {
+    const d1 = new FakeD1Database();
+    const due = Date.UTC(2026, 7, 31, 14, 30) / 1000;
+    seed(d1, "database_maintenance", due);
+    d1.db
+      .prepare(
+        "UPDATE scheduled_task_schedule_state SET schedule_json = ? WHERE task_key = ?",
+      )
+      .run(
+        JSON.stringify({ kind: "daily", timezone: "UTC", time: "14:30" }),
+        "database_maintenance",
+      );
+    await dispatchInternalScheduledTasks(
+      createEnv(d1),
+      Date.UTC(2026, 7, 31, 17, 0),
+      observability(),
+    );
+    expect(runScheduledTask).toHaveBeenCalledTimes(1);
+    expect(
+      d1.db
+        .prepare("SELECT next_run_at FROM scheduled_task_schedule_state")
+        .get()?.next_run_at,
+    ).toBe(Date.UTC(2026, 8, 1, 14, 30) / 1000);
+    await dispatchInternalScheduledTasks(
+      createEnv(d1),
+      Date.UTC(2026, 8, 1, 0, 0),
+      observability(),
+    );
+    expect(runScheduledTask).toHaveBeenCalledTimes(1);
+    await dispatchInternalScheduledTasks(
+      createEnv(d1),
+      Date.UTC(2026, 8, 1, 14, 30),
+      observability(),
+    );
+    expect(runScheduledTask).toHaveBeenCalledTimes(2);
+    expect(
+      d1.db
+        .prepare("SELECT next_run_at FROM scheduled_task_schedule_state")
+        .get()?.next_run_at,
+    ).toBe(Date.UTC(2026, 8, 2, 14, 30) / 1000);
+    d1.close();
+  });
+
+  it("does not claim a stale due-state snapshot after another task changes the schedule", async () => {
+    const d1 = new FakeD1Database();
+    seed(d1, "notification_tick", 0);
+    seed(d1, "database_maintenance", 0);
+    runScheduledTask.mockImplementationOnce(async () => {
+      d1.db
+        .prepare(
+          "UPDATE scheduled_task_schedule_state SET schedule_json=?, next_run_at=? WHERE task_key=?",
+        )
+        .run(
+          JSON.stringify({ kind: "daily", timezone: "UTC", time: "15:30" }),
+          Date.UTC(2026, 7, 31, 15, 30) / 1000,
+          "database_maintenance",
+        );
+    });
+    await dispatchInternalScheduledTasks(
+      createEnv(d1),
+      Date.UTC(2026, 7, 31, 14, 30),
+      observability(),
+    );
+    expect(runScheduledTask).toHaveBeenCalledTimes(1);
+    expect(
+      d1.db
+        .prepare(
+          "SELECT next_run_at FROM scheduled_task_schedule_state WHERE task_key='database_maintenance'",
+        )
+        .get()?.next_run_at,
+    ).toBe(Date.UTC(2026, 7, 31, 15, 30) / 1000);
     d1.close();
   });
 

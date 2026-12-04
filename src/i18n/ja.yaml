@@ -2991,6 +2991,8 @@ managementPages:
     enabled: 状態
     enabledYes: 有効
     enabledNo: 無効
+    dailyExecutionTime: 毎日の実行時刻
+    defaultExecutionTime: 既定
     taskStateSaved: タスク状態を更新しました。
     taskStateSaveFailed: タスク状態を更新できません。
     lastStatus: 最終ステータス
@@ -3038,6 +3040,10 @@ managementPages:
         name: 通知配信
         description: 通知ルールを評価し、メッセージを配信します。
         schedule: 30分ごと
+      performance_report:
+        name: "パフォーマンスレポート"
+        description: "システム設定で許可された場合に監査可能な仮名化レポートを送信します。"
+        schedule: "毎日"
       database_maintenance:
         name: データベースメンテナンス
         description: 期限切れの実行データと通知を削除し、D1 の統計情報を最適化します。
@@ -3272,6 +3278,22 @@ requestObservation:
     receivedAt: 受信時刻
     continent: 大陸
 systemSettings:
+  performanceReporting:
+    title: "パフォーマンスレポート"
+    description: "仮名化された性能・エラー診断を共有して InsightFlare の改善に役立てます。"
+    enabled: "パフォーマンスレポートを有効にする"
+    frequency: "毎日実行され、有効な場合のみ送信します。"
+    receiverNotReady: "受信サービスは未準備のため送信されません。"
+    inactive: "現在のデプロイでは送信が許可されていないか、利用できません。"
+    privacy: "送信内容とプライバシー"
+    included: "派生インスタンス UUID、ソフトウェアバージョン、Git SHA、エンドポイント性能、匿名化エラー、DO 診断を含みます。"
+    excluded: "ドメイン、訪問者・アカウント識別子、認証情報、生 SQL、未処理エラーは含みません。"
+    destination: "送信先：pulse.insightflare.net。原本の保持期間は14日です。"
+    audit: "実際のリクエスト本文はスケジュールタスクのログに保存されます。"
+    viewTasks: "スケジュールタスクを見る"
+    saved: "設定を保存しました"
+    saveFailed: "設定の保存に失敗しました"
+    loadFailed: "設定の取得に失敗しました"
   title: システム設定
   subtitle: この InsightFlare デプロイ全体の設定を管理します。
   guide: ガイド
