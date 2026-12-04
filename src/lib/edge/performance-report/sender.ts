@@ -227,7 +227,8 @@ export async function runPerformanceReport(
     try {
       const response = await externalFetch(PERFORMANCE_REPORT_ENDPOINT, {
         method: "POST",
-        redirect: "error",
+        // Older Workers compatibility dates do not support redirect: "error".
+        redirect: "manual",
         headers: { "content-type": "application/json" },
         body,
         signal: AbortSignal.timeout(5000),
