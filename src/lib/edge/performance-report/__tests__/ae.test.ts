@@ -114,6 +114,26 @@ describe("AE reporting collector", () => {
         fakeFetch,
       ),
     ).toMatchObject({ status: "unavailable" });
+    expect(
+      await collectAePerformance(
+        { INVOCATION_METRICS: {} } as Env,
+        now,
+        fakeFetch,
+      ),
+    ).toMatchObject({ status: "failed" });
+    expect(
+      await collectAePerformance(
+        {
+          INVOCATION_METRICS: {},
+          INSIGHTFLARE_AE_ACCOUNT_ID: "a".repeat(32),
+          DB: {
+            prepare: () => ({ bind: () => ({ first: async () => null }) }),
+          },
+        } as unknown as Env,
+        now,
+        fakeFetch,
+      ),
+    ).toMatchObject({ status: "unavailable" });
     expect(fakeFetch).not.toHaveBeenCalled();
   });
   it("preserves healthy modules when a provider query fails and reports all-failed or no-data correctly", async () => {
@@ -171,6 +191,84 @@ describe("AE reporting collector", () => {
     expect(partial.errorSamples).toHaveLength(1);
     expect(partial.slowSamples).toHaveLength(1);
     expect(partial.limited.length).toBeGreaterThan(0);
+  });
+
+  it("isolates malformed provider rows and marks limited queries without exporting unknown dimensions", async () => {
+    const env = {
+      INVOCATION_METRICS: {},
+      INSIGHTFLARE_AE_ACCOUNT_ID: "a".repeat(32),
+      INSIGHTFLARE_AE_API_TOKEN: "synthetic-token",
+    } as unknown as Env;
+    const invalid = { ...dims, source: "not-a-source", ...metric };
+    const unknownRoute = {
+      ...dims,
+      routeKey: "api:/private/unregistered",
+      ...metric,
+    };
+    const ae = await collectAePerformance(env, now, async (_url, init) => {
+      const sql = String(init?.body);
+      let rows: Record<string, unknown>[] = [];
+      if (sql.includes("GROUP BY blob10"))
+        rows = [
+          { ...metric, appVersion: dims.appVersion },
+          { ...metric, appVersion: "private.example", retainedSamples: 0 },
+        ];
+      else if (sql.includes("AS workerD1Statements"))
+        rows = [
+          invalid,
+          unknownRoute,
+          ...Array.from({ length: 98 }, () => ({ ...dims, ...metric })),
+        ];
+      else if (sql.includes("AS weightedValue"))
+        rows = [
+          {
+            ...dims,
+            queryId: "private.example",
+            variant: null,
+            weightedValue: 10,
+            ...metric,
+          },
+          {
+            ...unknownRoute,
+            queryId: "analytics.overview",
+            variant: null,
+            weightedValue: 10,
+          },
+        ];
+      else if (sql.includes("AS timestampSeconds"))
+        rows = [
+          { ...sample, routeKey: "api:/private/unregistered" },
+          { ...sample, source: "invalid" },
+          sample,
+        ];
+      else if (sql.includes("AS resultClass"))
+        rows = [
+          {
+            ...unknownRoute,
+            resultClass: "failure",
+            category: "database",
+            code: "d1_operation_failed",
+            operation: "d1.all",
+          },
+          {
+            ...dims,
+            resultClass: "failure",
+            category: "database",
+            code: "private.example",
+            operation: "private.example",
+            ...metric,
+          },
+        ];
+      return new Response(rows.map((r) => JSON.stringify(r)).join("\n"));
+    });
+    expect(ae.status).toBe("partial");
+    expect(ae.overview).toHaveLength(1);
+    expect(ae.routes).toHaveLength(1);
+    expect(ae.limited).toContain("routes");
+    expect(ae.hotspots).toHaveLength(0);
+    expect(ae.errorSamples).toHaveLength(1);
+    expect(ae.slowSamples).toHaveLength(1);
+    expect(JSON.stringify(ae)).not.toContain("private.example");
   });
   it("uses the real SQL transport, preserves build attribution and removes malicious provider fields", async () => {
     const sqls: string[] = [];
