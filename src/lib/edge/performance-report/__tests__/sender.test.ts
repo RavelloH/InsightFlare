@@ -177,6 +177,7 @@ describe("performance reporting sender", () => {
       externalFetch.mock.invocationCallOrder[0]!,
     );
     expect(sent[0]).toBe(PERFORMANCE_REPORT_ENDPOINT);
+    expect(sent[1].redirect).toBe("manual");
     expect(sent[1].body).toBe(audit[2].body);
     expect(audit[2].sha256).toBe(await sha256Report(audit[2].body));
     expect(JSON.parse(audit[2].body)).toMatchObject({
@@ -263,7 +264,7 @@ describe("performance reporting sender", () => {
     );
     expect(c.externalFetch).not.toHaveBeenCalled();
   });
-  it.each([400, 409, 429])(
+  it.each([301, 302, 303, 307, 308, 400, 409, 429])(
     "does not retry permanent HTTP status %i",
     async (status) => {
       const { ctx, externalFetch } = fixture();
