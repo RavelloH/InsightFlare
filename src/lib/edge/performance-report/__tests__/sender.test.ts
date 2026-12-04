@@ -211,6 +211,26 @@ describe("performance reporting sender", () => {
     );
   });
 
+  it("supports legacy DAILY_SALT_SECRET without rotating the existing root identity", async () => {
+    const { ctx, persistAudit, externalFetch } = fixture();
+    delete ctx.env.MAIN_SECRET;
+    ctx.env.DAILY_SALT_SECRET = "existing-legacy-secret";
+    expect(await runPerformanceReport(ctx)).toMatchObject({
+      status: "success",
+    });
+    const audit = (
+      persistAudit.mock.calls[0] as unknown as [
+        string,
+        string,
+        { body: string },
+      ]
+    )[2];
+    expect(JSON.parse(audit.body).identity.instanceId).toBe(
+      await derivePerformanceInstanceId("existing-legacy-secret"),
+    );
+    expect(audit.body).not.toContain("existing-legacy-secret");
+    expect(externalFetch).toHaveBeenCalledOnce();
+  });
   it("skips missing identity, no diagnostic data, and denies delivery without an audit writer", async () => {
     const a = fixture();
     delete a.ctx.env.MAIN_SECRET;

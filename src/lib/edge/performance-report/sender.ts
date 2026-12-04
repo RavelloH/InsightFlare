@@ -3,6 +3,7 @@ import type {
   ScheduledTaskContext,
   ScheduledTaskOutcome,
 } from "@/lib/edge/scheduled-tasks/runner";
+import { rootSecret } from "@/lib/secrets";
 
 import { collectAePerformance, reportWindow } from "./ae";
 import { readPerformanceReportingConfig } from "./config";
@@ -78,11 +79,12 @@ export async function runPerformanceReport(
   const config = await readPerformanceReportingConfig(env);
   if (!config.effective)
     return { status: "skipped", summary: { reason: config.reason } };
-  if (!env.MAIN_SECRET?.trim())
+  const secret = rootSecret(env);
+  if (!secret)
     return { status: "skipped", summary: { reason: "missing_secret" } };
   const now = context.scheduledTime ?? context.startedAt;
   const window = reportWindow(now);
-  const instanceId = await derivePerformanceInstanceId(env.MAIN_SECRET);
+  const instanceId = await derivePerformanceInstanceId(secret);
   // The scheduler owns the task claim. Within that claim, look for the exact
   // report day and identity, using the existing persisted audit, not a new table.
   const prior = await createDatabaseRuntime(env.DB).first<{

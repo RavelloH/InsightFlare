@@ -29,6 +29,7 @@ import {
   nextTaskRunAt,
   resolveTaskSchedule,
 } from "@/lib/scheduled-task-schedule";
+import { rootSecret } from "@/lib/secrets";
 
 import { runDatabaseMaintenance } from "./database-maintenance";
 import { runHourlyAggregation } from "./hourly-rollup";
@@ -260,7 +261,7 @@ export async function dispatchInternalScheduledTasks(
       ) {
         prepared = { claimToken };
         const config = await readPerformanceReportingConfig(env);
-        if (decisionOpen && config.effective && env.MAIN_SECRET?.trim()) {
+        if (decisionOpen && config.effective && rootSecret(env)) {
           collector = new DoReportCollector(scheduledTime);
           prepared.diagnostics = collector.result();
         }
