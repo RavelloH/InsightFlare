@@ -12,6 +12,8 @@ export interface Env {
   DAILY_SALT_SECRET?: string;
   DEMO_MODE?: string;
   DISABLE_CRON_TASKS?: string;
+  DISABLE_AUTOMATIC_ISSUE_FEEDBACK?: string;
+  /** Legacy environment override, retained for existing deployments. */
   DISABLE_PERFORMANCE_REPORTING?: string;
   /** Explicit rollout gate until the official receiver has been verified. */
   ADMIN_WS_TOKEN?: string;

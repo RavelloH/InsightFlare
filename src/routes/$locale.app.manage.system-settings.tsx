@@ -5,6 +5,7 @@ import {
   AnalyticsEngineSettingsClient,
   analyticsEngineSettingsQueryOptions,
 } from "@/components/dashboard/system-settings/analytics-engine-settings-client";
+import { AutomaticIssueFeedbackSettingsClient } from "@/components/dashboard/system-settings/automatic-issue-feedback-settings-client";
 import {
   LoginTurnstileSettingsClient,
   turnstileSettingsQueryOptions,
@@ -13,7 +14,6 @@ import {
   emailSettingsQueryOptions,
   NotificationEmailSettingsClient,
 } from "@/components/dashboard/system-settings/notification-email-settings-client";
-import { PerformanceReportingSettingsClient } from "@/components/dashboard/system-settings/performance-reporting-settings-client";
 import {
   retentionSettingsQueryOptions,
   ScheduledTaskRetentionSettingsClient,
@@ -88,11 +88,6 @@ function Page() {
         userId={dashboardRoot.user.id}
         deferredData={data.analyticsEngine}
       />
-      <PerformanceReportingSettingsClient
-        locale={locale}
-        messages={messages}
-        userId={dashboardRoot.user.id}
-      />
       <LoginTurnstileSettingsClient
         messages={messages}
         userId={dashboardRoot.user.id}
@@ -110,6 +105,11 @@ function Page() {
         messages={messages}
         userId={dashboardRoot.user.id}
         deferredData={data.retention}
+      />
+      <AutomaticIssueFeedbackSettingsClient
+        locale={locale}
+        messages={messages}
+        userId={dashboardRoot.user.id}
       />
     </div>
   );

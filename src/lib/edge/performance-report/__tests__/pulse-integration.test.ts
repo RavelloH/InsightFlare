@@ -8,7 +8,7 @@ import { DoReportCollector } from "@/lib/edge/performance-report/do";
 import { derivePerformanceInstanceId } from "@/lib/edge/performance-report/identity";
 import {
   PERFORMANCE_REPORT_ENDPOINT,
-  runPerformanceReport,
+  runAutomaticIssueFeedback,
   sha256Report,
 } from "@/lib/edge/performance-report/sender";
 import { runScheduledTask } from "@/lib/edge/scheduled-tasks/runner";
@@ -121,7 +121,7 @@ suite("local Pulse receiver integration", () => {
     const instance = await derivePerformanceInstanceId(secret);
     const definition = {
       key: "performance_report",
-      name: "Performance reporting",
+      name: "Automatic issue feedback",
       triggerType: "cron" as const,
       scopeType: "system",
     };
@@ -222,7 +222,7 @@ suite("local Pulse receiver integration", () => {
         });
         collector.finish();
         await runScheduledTask(env, definition, now, (context) =>
-          runPerformanceReport(context, collector.result()),
+          runAutomaticIssueFeedback(context, collector.result()),
         );
       };
       await run();

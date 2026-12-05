@@ -1,22 +1,22 @@
+import {
+  AUTOMATIC_ISSUE_FEEDBACK_CONFIG_KEY,
+  type AutomaticIssueFeedbackConfig,
+} from "@/lib/automatic-issue-feedback-config";
 import { createDatabaseRuntime } from "@/lib/db";
 import { upsertConfig } from "@/lib/edge/system-config";
 import type { Env } from "@/lib/edge/types";
-import {
-  PERFORMANCE_REPORTING_CONFIG_KEY,
-  type PerformanceReportingConfig,
-} from "@/lib/performance-reporting-config";
 
-export async function readPerformanceReportingConfig(
+export async function readAutomaticIssueFeedbackConfig(
   env: Env,
-): Promise<PerformanceReportingConfig> {
+): Promise<AutomaticIssueFeedbackConfig> {
   let enabled = true;
-  let reason: PerformanceReportingConfig["reason"] = "enabled";
+  let reason: AutomaticIssueFeedbackConfig["reason"] = "enabled";
   try {
     const row = await createDatabaseRuntime(env.DB).first<{
       value_json: string;
     }>({
       sql: "SELECT value_json FROM configs WHERE config_key = ?",
-      bindings: [PERFORMANCE_REPORTING_CONFIG_KEY],
+      bindings: [AUTOMATIC_ISSUE_FEEDBACK_CONFIG_KEY],
       tag: "system.configs.performance_reporting",
     });
     if (row !== null && row !== undefined) {
@@ -46,6 +46,7 @@ export async function readPerformanceReportingConfig(
     else if (env.DEMO_MODE === "1" || import.meta.env.VITE_DEMO_MODE === "1")
       reason = "demo";
     else if (
+      env.DISABLE_AUTOMATIC_ISSUE_FEEDBACK === "1" ||
       env.DISABLE_PERFORMANCE_REPORTING === "1" ||
       env.INSIGHTFLARE_E2E === "1"
     )
@@ -54,10 +55,10 @@ export async function readPerformanceReportingConfig(
   return { enabled, effective: reason === "enabled", reason };
 }
 
-export async function writePerformanceReportingConfig(
+export async function writeAutomaticIssueFeedbackConfig(
   env: Env,
   enabled: boolean,
 ) {
-  await upsertConfig(env, PERFORMANCE_REPORTING_CONFIG_KEY, { enabled });
-  return readPerformanceReportingConfig(env);
+  await upsertConfig(env, AUTOMATIC_ISSUE_FEEDBACK_CONFIG_KEY, { enabled });
+  return readAutomaticIssueFeedbackConfig(env);
 }

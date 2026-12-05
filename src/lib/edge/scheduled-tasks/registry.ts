@@ -32,9 +32,9 @@ export const SCHEDULED_TASKS = [
   },
   {
     key: "performance_report",
-    name: "Performance reporting",
+    name: "Automatic issue feedback",
     description:
-      "Shares a pseudonymous, audited performance report when permitted by system settings.",
+      "Automatically shares anonymized instance performance and error diagnostics when enabled.",
     schedule: "Every day",
     trigger: "cron",
     enabled: true,

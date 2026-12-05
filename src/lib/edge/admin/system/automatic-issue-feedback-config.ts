@@ -7,12 +7,12 @@ import {
   parseJson,
 } from "@/lib/edge/admin/response";
 import {
-  readPerformanceReportingConfig,
-  writePerformanceReportingConfig,
+  readAutomaticIssueFeedbackConfig,
+  writeAutomaticIssueFeedbackConfig,
 } from "@/lib/edge/performance-report/config";
 import type { Env } from "@/lib/edge/types";
 
-export async function handlePerformanceReportingConfigAdmin(
+export async function handleAutomaticIssueFeedbackConfigAdmin(
   req: Request,
   env: Env,
 ): Promise<Response> {
@@ -20,14 +20,14 @@ export async function handlePerformanceReportingConfigAdmin(
   if (actor instanceof Response) return actor;
   if (!actor.isAdmin)
     return forb(
-      "Only system admins can manage performance reporting",
+      "Only system admins can manage automatic issue feedback",
       undefined,
       req,
     );
   if (req.method === "GET")
     return jsonResponseFor(req, {
       ok: true,
-      data: await readPerformanceReportingConfig(env),
+      data: await readAutomaticIssueFeedbackConfig(env),
     });
   if (req.method !== "PATCH") return na(req);
   const body = await parseJson(req);
@@ -39,6 +39,6 @@ export async function handlePerformanceReportingConfigAdmin(
     );
   return jsonResponseFor(req, {
     ok: true,
-    data: await writePerformanceReportingConfig(env, body.enabled),
+    data: await writeAutomaticIssueFeedbackConfig(env, body.enabled),
   });
 }

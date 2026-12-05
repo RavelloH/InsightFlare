@@ -6,7 +6,7 @@ import type {
 import { rootSecret } from "@/lib/secrets";
 
 import { collectAePerformance, reportWindow } from "./ae";
-import { readPerformanceReportingConfig } from "./config";
+import { readAutomaticIssueFeedbackConfig } from "./config";
 import { type DoReport, emptyDoReport } from "./do";
 import {
   derivePerformanceInstanceId,
@@ -71,12 +71,12 @@ export function encodePerformanceReport(report: PerformanceReportV1): string {
   return body;
 }
 
-export async function runPerformanceReport(
+export async function runAutomaticIssueFeedback(
   context: ScheduledTaskContext,
   doDiagnostics?: Promise<DoReport>,
 ): Promise<ScheduledTaskOutcome> {
   const { env, logger, externalFetch } = context;
-  const config = await readPerformanceReportingConfig(env);
+  const config = await readAutomaticIssueFeedbackConfig(env);
   if (!config.effective)
     return { status: "skipped", summary: { reason: config.reason } };
   const secret = rootSecret(env);
@@ -203,18 +203,22 @@ export async function runPerformanceReport(
   const sha256 = await sha256Report(body);
   if (!logger.persistAudit)
     throw new Error("performance_report_audit_unavailable");
-  await logger.persistAudit("report.payload", "Performance report payload", {
-    destination: PERFORMANCE_REPORT_ENDPOINT,
-    reportDate: window.reportDate,
-    instanceId,
-    body,
-    bytes,
-    sha256,
-  });
+  await logger.persistAudit(
+    "report.payload",
+    "Automatic issue feedback payload",
+    {
+      destination: PERFORMANCE_REPORT_ENDPOINT,
+      reportDate: window.reportDate,
+      instanceId,
+      body,
+      bytes,
+      sha256,
+    },
+  );
   // The same serialized bytes are reused for every attempt. No network call
   // may occur if the local permission or the audit write is unavailable.
   for (let attempt = 1; attempt <= 2; attempt++) {
-    if (!(await readPerformanceReportingConfig(env)).effective)
+    if (!(await readAutomaticIssueFeedbackConfig(env)).effective)
       return {
         status: "skipped",
         summary: {
@@ -236,11 +240,15 @@ export async function runPerformanceReport(
       status = response.status;
       // No response text is trusted or logged.
       void response.body?.cancel().catch(() => undefined);
-      await logger.info("report.delivery", "Performance report delivery", {
-        attempt,
-        status,
-        durationMs: Date.now() - started,
-      });
+      await logger.info(
+        "report.delivery",
+        "Automatic issue feedback delivery",
+        {
+          attempt,
+          status,
+          durationMs: Date.now() - started,
+        },
+      );
       if (status === 200 || status === 201) {
         const partial =
           report.truncated ||
@@ -265,7 +273,7 @@ export async function runPerformanceReport(
     } catch {
       await logger.warn(
         "report.delivery",
-        "Performance report network failure",
+        "Automatic issue feedback network failure",
         { attempt, status, durationMs: Date.now() - started },
       );
     }

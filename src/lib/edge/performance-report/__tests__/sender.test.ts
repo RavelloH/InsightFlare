@@ -20,7 +20,7 @@ import {
   MAX_REPORT_BYTES,
   PERFORMANCE_REPORT_ENDPOINT,
   type PerformanceReportV1,
-  runPerformanceReport,
+  runAutomaticIssueFeedback,
   sha256Report,
 } from "@/lib/edge/performance-report/sender";
 import type { ScheduledTaskContext } from "@/lib/edge/scheduled-tasks/runner";
@@ -123,7 +123,7 @@ describe("performance reporting sender", () => {
     { value_json: '{"enabled":"false"}' },
   ])("fails closed for disabled or invalid config", async (row) => {
     const { ctx, persistAudit, externalFetch } = fixture([row]);
-    expect((await runPerformanceReport(ctx)).status).toBe("skipped");
+    expect((await runAutomaticIssueFeedback(ctx)).status).toBe("skipped");
     expect(mocks.ae).not.toHaveBeenCalled();
     expect(mocks.tasks).not.toHaveBeenCalled();
     expect(persistAudit).not.toHaveBeenCalled();
@@ -131,27 +131,28 @@ describe("performance reporting sender", () => {
   });
   it("reports by default without a receiver readiness binding", async () => {
     const { ctx, externalFetch, persistAudit } = fixture();
-    expect(await runPerformanceReport(ctx)).toMatchObject({
+    expect(await runAutomaticIssueFeedback(ctx)).toMatchObject({
       status: "success",
       summary: { httpStatus: 201 },
     });
     expect(persistAudit).toHaveBeenCalledOnce();
     expect(externalFetch).toHaveBeenCalledOnce();
   });
-  it.each(["DISABLE_PERFORMANCE_REPORTING", "INSIGHTFLARE_E2E"] as const)(
-    "does not collect or deliver when %s is enabled",
-    async (key) => {
-      const { ctx, externalFetch, persistAudit } = fixture();
-      ctx.env[key] = "1";
-      expect(await runPerformanceReport(ctx)).toMatchObject({
-        status: "skipped",
-        summary: { reason: "environment_disabled" },
-      });
-      expect(mocks.ae).not.toHaveBeenCalled();
-      expect(persistAudit).not.toHaveBeenCalled();
-      expect(externalFetch).not.toHaveBeenCalled();
-    },
-  );
+  it.each([
+    "DISABLE_AUTOMATIC_ISSUE_FEEDBACK",
+    "DISABLE_PERFORMANCE_REPORTING",
+    "INSIGHTFLARE_E2E",
+  ] as const)("does not collect or deliver when %s is enabled", async (key) => {
+    const { ctx, externalFetch, persistAudit } = fixture();
+    ctx.env[key] = "1";
+    expect(await runAutomaticIssueFeedback(ctx)).toMatchObject({
+      status: "skipped",
+      summary: { reason: "environment_disabled" },
+    });
+    expect(mocks.ae).not.toHaveBeenCalled();
+    expect(persistAudit).not.toHaveBeenCalled();
+    expect(externalFetch).not.toHaveBeenCalled();
+  });
   it("audits the exact bytes before sending and works without AE", async () => {
     vi.stubEnv("VITE_COMMIT_SHA", "0123456789abcdef0123456789abcdef01234567");
     vi.stubEnv("VITE_APP_VERSION", "0.8.0");
@@ -160,7 +161,10 @@ describe("performance reporting sender", () => {
     diagnostic.coverage = { requested: 1, observed: 1, complete: 1, failed: 0 };
     diagnostic.engines.v2 = 1;
     diagnostic.metrics.cursorLag = { observed: 1, sum: 2, max: 2 };
-    const result = await runPerformanceReport(ctx, Promise.resolve(diagnostic));
+    const result = await runAutomaticIssueFeedback(
+      ctx,
+      Promise.resolve(diagnostic),
+    );
     expect(result.status).toBe("success");
     expect(persistAudit).toHaveBeenCalledOnce();
     expect(externalFetch).toHaveBeenCalledOnce();
@@ -197,7 +201,7 @@ describe("performance reporting sender", () => {
   it("never sends when durable audit fails", async () => {
     const { ctx, persistAudit, externalFetch } = fixture();
     persistAudit.mockRejectedValueOnce(new Error("D1 failed"));
-    await expect(runPerformanceReport(ctx)).rejects.toThrow("D1 failed");
+    await expect(runAutomaticIssueFeedback(ctx)).rejects.toThrow("D1 failed");
     expect(externalFetch).not.toHaveBeenCalled();
   });
   it("checks permission again after the audit", async () => {
@@ -205,7 +209,7 @@ describe("performance reporting sender", () => {
       null,
       { value_json: '{"enabled":false}' },
     ]);
-    expect(await runPerformanceReport(ctx)).toMatchObject({
+    expect(await runAutomaticIssueFeedback(ctx)).toMatchObject({
       status: "skipped",
       summary: { reason: "disabled_before_delivery" },
     });
@@ -215,7 +219,7 @@ describe("performance reporting sender", () => {
   it("reuses the same body for a bounded retry", async () => {
     const { ctx, externalFetch } = fixture();
     externalFetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
-    expect((await runPerformanceReport(ctx)).status).toBe("success");
+    expect((await runAutomaticIssueFeedback(ctx)).status).toBe("success");
     expect(externalFetch).toHaveBeenCalledTimes(2);
     expect(
       (externalFetch.mock.calls[0] as unknown as [string, RequestInit])[1].body,
@@ -228,7 +232,7 @@ describe("performance reporting sender", () => {
     const { ctx, persistAudit, externalFetch } = fixture();
     delete ctx.env.MAIN_SECRET;
     ctx.env.DAILY_SALT_SECRET = "existing-legacy-secret";
-    expect(await runPerformanceReport(ctx)).toMatchObject({
+    expect(await runAutomaticIssueFeedback(ctx)).toMatchObject({
       status: "success",
     });
     const audit = (
@@ -247,19 +251,19 @@ describe("performance reporting sender", () => {
   it("skips missing identity, no diagnostic data, and denies delivery without an audit writer", async () => {
     const a = fixture();
     delete a.ctx.env.MAIN_SECRET;
-    expect(await runPerformanceReport(a.ctx)).toMatchObject({
+    expect(await runAutomaticIssueFeedback(a.ctx)).toMatchObject({
       status: "skipped",
       summary: { reason: "missing_secret" },
     });
     const b = fixture();
     mocks.tasks.mockResolvedValueOnce({ status: "no_data", items: [] });
-    expect(await runPerformanceReport(b.ctx)).toMatchObject({
+    expect(await runAutomaticIssueFeedback(b.ctx)).toMatchObject({
       status: "skipped",
       summary: { reason: "no_diagnostic_data" },
     });
     const c = fixture();
     delete c.ctx.logger.persistAudit;
-    await expect(runPerformanceReport(c.ctx)).rejects.toThrow(
+    await expect(runAutomaticIssueFeedback(c.ctx)).rejects.toThrow(
       "performance_report_audit_unavailable",
     );
     expect(c.externalFetch).not.toHaveBeenCalled();
@@ -269,7 +273,7 @@ describe("performance reporting sender", () => {
     async (status) => {
       const { ctx, externalFetch } = fixture();
       externalFetch.mockResolvedValueOnce(new Response(null, { status }));
-      await expect(runPerformanceReport(ctx)).rejects.toThrow(
+      await expect(runAutomaticIssueFeedback(ctx)).rejects.toThrow(
         "performance_report_delivery_failed",
       );
       expect(externalFetch).toHaveBeenCalledTimes(1);
@@ -279,20 +283,20 @@ describe("performance reporting sender", () => {
     const { ctx, externalFetch } = fixture();
     externalFetch.mockRejectedValueOnce(new Error("synthetic timeout"));
     mocks.ae.mockResolvedValueOnce({ ...noAe, status: "partial" });
-    expect(await runPerformanceReport(ctx)).toMatchObject({
+    expect(await runAutomaticIssueFeedback(ctx)).toMatchObject({
       status: "partial",
       summary: { httpStatus: 201, attempts: 2 },
     });
     expect(ctx.logger.warn).toHaveBeenCalledWith(
       "report.delivery",
-      "Performance report network failure",
+      "Automatic issue feedback network failure",
       expect.objectContaining({ attempt: 1, status: null }),
     );
     expect(externalFetch).toHaveBeenCalledTimes(2);
   });
   it("reuses the exact prior audited body, skips confirmed delivery and rejects a damaged audit", async () => {
     const a = fixture();
-    const first = await runPerformanceReport(a.ctx);
+    const first = await runAutomaticIssueFeedback(a.ctx);
     const audit = (
       a.persistAudit.mock.calls[0] as unknown as [
         string,
@@ -309,7 +313,7 @@ describe("performance reporting sender", () => {
     mocks.ae.mockClear();
     mocks.tasks.mockClear();
     b.externalFetch.mockResolvedValueOnce(new Response(null, { status: 200 }));
-    expect(await runPerformanceReport(b.ctx)).toMatchObject({
+    expect(await runAutomaticIssueFeedback(b.ctx)).toMatchObject({
       status: "success",
       summary: { httpStatus: 200 },
     });
@@ -324,7 +328,7 @@ describe("performance reporting sender", () => {
       status: "success",
       summary_json: JSON.stringify(first.summary),
     });
-    expect(await runPerformanceReport(c.ctx)).toMatchObject({
+    expect(await runAutomaticIssueFeedback(c.ctx)).toMatchObject({
       status: "skipped",
       summary: { reason: "already_reported" },
     });
@@ -334,7 +338,7 @@ describe("performance reporting sender", () => {
       ...prior,
       data_json: JSON.stringify({ ...audit, sha256: "invalid" }),
     });
-    await expect(runPerformanceReport(d.ctx)).rejects.toThrow(
+    await expect(runAutomaticIssueFeedback(d.ctx)).rejects.toThrow(
       "performance_report_previous_audit_invalid",
     );
     const invalidBody = JSON.stringify({
@@ -350,7 +354,7 @@ describe("performance reporting sender", () => {
         sha256: await sha256Report(invalidBody),
       }),
     });
-    await expect(runPerformanceReport(e.ctx)).rejects.toThrow(
+    await expect(runAutomaticIssueFeedback(e.ctx)).rejects.toThrow(
       "performance_report_previous_audit_invalid",
     );
     expect(e.externalFetch).not.toHaveBeenCalled();
@@ -396,7 +400,7 @@ describe("performance reporting sender", () => {
       ...taskData,
       siteDomain: "private.example",
     });
-    await expect(runPerformanceReport(ctx)).rejects.toThrow(
+    await expect(runAutomaticIssueFeedback(ctx)).rejects.toThrow(
       "performance_report_validation_failed",
     );
     expect(persistAudit).not.toHaveBeenCalled();

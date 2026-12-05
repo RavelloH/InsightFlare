@@ -487,7 +487,9 @@ export function ScheduledTasksClient({
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
                     <div className="flex flex-col items-start gap-1.5">
-                      <span>{taskInfo.schedule}</span>
+                      {!(
+                        task.scheduleConfig?.kind === "daily" && defaultTime
+                      ) && <span>{taskInfo.schedule}</span>}
                       {task.scheduleConfig?.kind === "daily" && defaultTime && (
                         <Select
                           value={
