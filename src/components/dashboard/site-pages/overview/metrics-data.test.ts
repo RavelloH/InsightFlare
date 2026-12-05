@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { AppMessages } from "@/lib/i18n/messages";
 
@@ -10,6 +10,7 @@ import {
   overviewProjectionCapabilities,
   resolveOverviewMetricsLoading,
   selectOverviewRecoveryDisplay,
+  tryTakeFreshOverviewBaseline,
 } from "./metrics-data";
 
 const messages = {
@@ -70,6 +71,27 @@ describe("overview metric loading policy", () => {
   });
 });
 describe("overview metric data helpers", () => {
+  it("reuses only a fresh connected snapshot without claiming a stale generation", () => {
+    const intent = { tailFromMs: 1, isCurrent: () => true, consume: vi.fn() };
+    const take = vi.fn(() => intent);
+    const now = 100_000;
+    for (const [ready, at] of [
+      [false, now],
+      [true, null],
+      [true, now + 1],
+      [true, now - 30_000],
+      [true, NaN],
+    ] as const) {
+      expect(
+        tryTakeFreshOverviewBaseline(ready, at, take, now),
+      ).toBeUndefined();
+    }
+    expect(take).not.toHaveBeenCalled();
+    expect(tryTakeFreshOverviewBaseline(true, now - 29_999, take, now)).toBe(
+      intent,
+    );
+    expect(take).toHaveBeenCalledOnce();
+  });
   it("builds base metric series and only derives ratios for non-empty buckets", () => {
     expect(
       buildOverviewMetricSeries([
@@ -147,6 +169,76 @@ describe("overview metric data helpers", () => {
       applyOverviewLiveMetricSeries(base(), [[10, 20, 20]], null)
         .pagesPerSession,
     ).toEqual([{ timestampMs: 10, value: 3 }]);
+  });
+  it("preserves sparse count trends when a dense live baseline connects", () => {
+    const row = (
+      timestampMs: number,
+      views: number,
+      visitors: number,
+      sessions: number,
+    ) => ({
+      timestampMs,
+      views,
+      visitors,
+      sessions,
+      bounces: 0,
+      avgDurationMs: 0,
+    });
+    const historical = [row(30, 5, 4, 2), row(40, 0, 0, 0), row(50, 3, 2, 1)];
+    const ordinary = buildOverviewMetricSeries(historical as never);
+    const dense = [row(10, 0, 0, 0), row(20, 0, 0, 0), ...historical];
+    const projected = applyOverviewLiveMetricSeries(
+      buildOverviewMetricSeries(historical as never),
+      dense.map(({ timestampMs: at, views }) => [at, at + 10, views]),
+      dense.map(({ timestampMs: at, visitors, sessions }) => [
+        at,
+        at + 10,
+        visitors,
+        sessions,
+      ]),
+    );
+    for (const key of ["views", "visitors", "sessions"] as const) {
+      expect(projected[key]).toEqual(ordinary[key]);
+      expect(buildOverviewMetricSeries(dense as never)[key]).toEqual(
+        ordinary[key],
+      );
+      expect(projected[key][1]).toEqual({ timestampMs: 40, value: 0 });
+    }
+  });
+  it("keeps each count series empty until its first real activity, even across snapshots", () => {
+    const empty = buildOverviewMetricSeries([]);
+    expect(
+      applyOverviewLiveMetricSeries(
+        empty,
+        [
+          [10, 20, 0],
+          [20, 30, 0],
+        ],
+        [
+          [10, 20, 0, 0],
+          [20, 30, 0, 0],
+        ],
+      ),
+    ).toMatchObject({ views: [], visitors: [], sessions: [] });
+    const next = applyOverviewLiveMetricSeries(
+      empty,
+      [
+        [10, 20, 0],
+        [20, 30, 3],
+        [30, 40, 0],
+      ],
+      [
+        [10, 20, 0, 0],
+        [20, 30, 0, 0],
+        [30, 40, 2, 1],
+      ],
+    );
+    expect(next.views).toEqual([
+      { timestampMs: 20, value: 3 },
+      { timestampMs: 30, value: 0 },
+    ]);
+    expect(next.visitors).toEqual([{ timestampMs: 30, value: 2 }]);
+    expect(next.sessions).toEqual([{ timestampMs: 30, value: 1 }]);
   });
   it("updates bounce rates from coherent session counts and omits empty buckets", () => {
     const base = buildOverviewMetricSeries([

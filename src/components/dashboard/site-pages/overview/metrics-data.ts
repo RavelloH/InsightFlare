@@ -58,6 +58,13 @@ import {
   type OverviewDataSectionProps,
   type OverviewMetricSeries,
 } from "./types";
+// SQL detail trends are sparse. Live projections are dense, including empty
+// buckets before the site's first activity. Keep the same display semantics
+// for both sources without dropping real zeroes after activity has begun.
+function omitLeadingEmptyBuckets(points: MetricAreaPoint[]): MetricAreaPoint[] {
+  const first = points.findIndex((point) => point.value > 0);
+  return first < 0 ? [] : points.slice(first);
+}
 export function buildOverviewMetricSeries(
   detailSeries: TrendData["data"],
 ): OverviewMetricSeries {
@@ -91,9 +98,9 @@ export function buildOverviewMetricSeries(
   }
 
   return {
-    views,
-    visitors,
-    sessions,
+    views: omitLeadingEmptyBuckets(views),
+    visitors: omitLeadingEmptyBuckets(visitors),
+    sessions: omitLeadingEmptyBuckets(sessions),
     bounceRate,
     pagesPerSession,
     avgDuration,
@@ -107,19 +114,16 @@ export function applyOverviewLiveMetricSeries(
   identities: readonly RealtimeIdentityTrendBucket[] | null | undefined,
 ): OverviewMetricSeries {
   if (views)
-    series.views = views.map(([timestampMs, , value]) => ({
-      timestampMs,
-      value,
-    }));
+    series.views = omitLeadingEmptyBuckets(
+      views.map(([timestampMs, , value]) => ({ timestampMs, value })),
+    );
   if (identities) {
-    series.visitors = identities.map(([timestampMs, , value]) => ({
-      timestampMs,
-      value,
-    }));
-    series.sessions = identities.map(([timestampMs, , , value]) => ({
-      timestampMs,
-      value,
-    }));
+    series.visitors = omitLeadingEmptyBuckets(
+      identities.map(([timestampMs, , value]) => ({ timestampMs, value })),
+    );
+    series.sessions = omitLeadingEmptyBuckets(
+      identities.map(([timestampMs, , , value]) => ({ timestampMs, value })),
+    );
     if (identities.every((row) => row[5] !== undefined)) {
       series.avgDuration = identities.flatMap(
         ([timestampMs, , , sessions, , totalDuration]) =>
@@ -601,7 +605,6 @@ export function useOverviewRealtimeViews(
       token,
       take: (): OverviewBaselineIntent | undefined => {
         if (!active || claimed || owner.current !== generation) return;
-        claimed = true;
         const now = Date.now();
         if (
           document.visibilityState === "hidden" ||
@@ -614,6 +617,7 @@ export function useOverviewRealtimeViews(
               now - readiness.toMs! > REALTIME_BASELINE_SNAPSHOT_MAX_AGE_MS))
         )
           return;
+        claimed = true;
         const isCurrent = () => active && owner.current === generation;
         let lastResult: ObservedViewsResult | undefined;
         let lastTrend: readonly RealtimeViewsTrendBucket[] | null = null;
@@ -743,6 +747,7 @@ export function useOverviewRealtimeViews(
     ready:
       eligible && readiness.status === "connected" && readiness.snapshotReady,
     takeBaselineIntent,
+    snapshotAt: readiness.toMs,
   };
 }
 
@@ -860,6 +865,22 @@ export function createOverviewBudgetRecovery(cooldownMs = 5 * 60_000) {
 
 /** One automatic capture per authorized report generation, never per card
  * or per event. Ordinary query cache contains no identity-bearing state. */
+export function tryTakeFreshOverviewBaseline(
+  ready: boolean,
+  snapshotAt: number | null,
+  take: () => OverviewBaselineIntent | undefined,
+  now: number,
+): OverviewBaselineIntent | undefined {
+  if (
+    !ready ||
+    snapshotAt === null ||
+    !Number.isSafeInteger(snapshotAt) ||
+    now < snapshotAt ||
+    now - snapshotAt >= REALTIME_BASELINE_SNAPSHOT_MAX_AGE_MS
+  )
+    return;
+  return take();
+}
 export function useOverviewLiveReport(
   input: Parameters<typeof overviewSummaryQueryOptions>[0] & {
     authorizationScope?: string;
@@ -879,7 +900,6 @@ export function useOverviewLiveReport(
     return () => document.removeEventListener("visibilitychange", update);
   }, []);
   const enabled = input.enabled && visible && input.queryEnabled !== false;
-  const summary = useOverviewSummaryQuery(input);
   const live = useOverviewRealtimeViews(
     input.siteId,
     input.window,
@@ -897,6 +917,23 @@ export function useOverviewLiveReport(
     dimensions,
     takeBaselineIntent,
   } = live;
+  // If an independently needed read starts with an already-fresh shared WS
+  // snapshot, capture its baseline on that read instead of repeating the
+  // same summary query. Deferred SSR reads retain their original semantics.
+  const takeFreshBaselineIntent = useCallback(
+    () =>
+      tryTakeFreshOverviewBaseline(
+        ready,
+        live.snapshotAt,
+        takeBaselineIntent,
+        Date.now(),
+      ),
+    [ready, live.snapshotAt, takeBaselineIntent],
+  );
+  const summary = useOverviewSummaryQuery({
+    ...input,
+    takeBaselineIntent: takeFreshBaselineIntent,
+  });
   const { refreshWindow } = input;
   const attempt = useRef<typeof generationToken | null>(null);
   const [captureGeneration, setCaptureGeneration] = useState<

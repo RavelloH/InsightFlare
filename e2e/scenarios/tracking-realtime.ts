@@ -1064,6 +1064,8 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         await context.flushSite(page, id);
         const requests: string[] = [];
         let sockets = 0;
+        let socketCreatedAt = 0;
+        let baselineRequestedAt = 0;
         let snapshotReceivedAt = 0,
           snapshotCount = 0,
           refreshMessages = 0;
@@ -1072,12 +1074,19 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           { visitorId: string; sessionId: string }
         >();
         page.on("request", (request) => {
-          if (/\/api\/private\/(?:overview|trend)\?/.test(request.url()))
+          if (/\/api\/private\/(?:overview|trend)\?/.test(request.url())) {
             requests.push(request.url());
+            if (
+              request.url().includes("includeViewsBaseline=1") &&
+              !baselineRequestedAt
+            )
+              baselineRequestedAt = Date.now();
+          }
         });
         page.on("websocket", (ws) => {
           if (ws.url().includes("/api/private/realtime/ws")) {
             sockets++;
+            if (!socketCreatedAt) socketCreatedAt = Date.now();
             ws.on("framesent", ({ payload }) => {
               if (payload === "refresh-snapshot-v1") refreshMessages++;
             });
@@ -1106,10 +1115,12 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         const capture = page.waitForResponse((r) =>
           r.url().includes("includeViewsBaseline=1"),
         );
+        const navigationAt = Date.now();
         await page.goto("/zh/app/" + team.slug + "/preview-example-test", {
           waitUntil: "domcontentloaded",
         });
         const response = await capture;
+        const baselineResponseAt = Date.now();
         expect(response.status()).toBe(200);
         expect(response.headers()["cache-control"]).toContain("no-store");
         const payload = await response.json();
@@ -1164,6 +1175,19 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         const countBaselines = () =>
           requests.filter((x) => x.includes("includeViewsBaseline=1")).length;
         await assertLive(1, 1, 1, 1);
+        console.log(
+          "OVERVIEW_REALTIME_STARTUP",
+          JSON.stringify({
+            navigationToSocketMs: socketCreatedAt - navigationAt,
+            socketToSnapshotMs: snapshotReceivedAt - socketCreatedAt,
+            snapshotToBaselineRequestMs:
+              baselineRequestedAt - snapshotReceivedAt,
+            baselineResponseMs: baselineResponseAt - baselineRequestedAt,
+            navigationToLiveMs: Date.now() - navigationAt,
+            totalOverviewReads: requests.length,
+            baselineReads: countBaselines(),
+          }),
+        );
         expect(countBaselines()).toBe(1);
         expect(sockets).toBe(1);
         const before = requests.length;

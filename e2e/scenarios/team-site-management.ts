@@ -114,6 +114,16 @@ export function registerTeamSiteManagementScenarios(context: E2eContext) {
     expect(teamA).toBeDefined();
     expect(siteA).toBeDefined();
 
+    // The reserved fixture domain has no public DNS. Serve only its synthetic
+    // favicon locally; keep all other console and network errors observable.
+    await page.route(
+      /^https?:\/\/(?:[a-z0-9-]+\.)+example\.test\/favicon\.ico$/i,
+      (route) =>
+        route.fulfill({
+          contentType: "image/svg+xml",
+          body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="#555"/></svg>',
+        }),
+    );
     const errors: string[] = [];
     page.on("console", (message) => {
       if (message.type() === "error") errors.push(message.text());

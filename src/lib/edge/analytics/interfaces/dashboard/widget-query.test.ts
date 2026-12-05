@@ -109,7 +109,7 @@ describe("published widget aggregate adapters", () => {
     expect(mocks.execute).toHaveBeenCalledWith(
       "dimension",
       expect.objectContaining({
-        dimension: "device_type",
+        dimension: "client.deviceType",
         limit: 6,
       }),
     );
@@ -221,7 +221,7 @@ describe("public geographic widget data", () => {
       "dimension",
       expect.objectContaining({
         mode: "breakdown",
-        dimension: "country",
+        dimension: "geo.country",
         limit: 220,
         context: expect.objectContaining({
           policy: expect.objectContaining({ audience: "public-share" }),
@@ -572,7 +572,7 @@ describe("public widget data error and privacy boundary matrix", () => {
     });
     expect(mocks.execute).toHaveBeenCalledWith(
       "dimension",
-      expect.objectContaining({ dimension: "utm_source" }),
+      expect.objectContaining({ dimension: "utm.source" }),
     );
   });
 

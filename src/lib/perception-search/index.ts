@@ -38,7 +38,7 @@ export function isSafeField(field: string): field is SafeField {
   return SAFE_SET.has(field);
 }
 const ID_PATTERN =
-  /(?:[a-f0-9]{8}-[a-f0-9]{4}-[1-8a-f0-9]{4}-[89ab][a-f0-9]{3}-[a-f0-9]{12}|[a-f0-9]{24,}|(?:^|[/_-])[0-9]{10,}(?:$|[/_-]))/iu;
+  /(?:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[89ab][a-f0-9]{3}-[a-f0-9]{12}|[a-f0-9]{24,}|(?:^|[/_-])[0-9]{10,}(?:$|[/_-]))/iu;
 const SECRET_PATTERN =
   /(?:token|secret|password|passwd|apikey|api_key|bearer|authorization|sessionid|visitorid)/iu;
 const scopeKey = (scope: Required<SearchScope>) =>

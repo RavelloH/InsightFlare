@@ -12,7 +12,11 @@ env:
 
 jobs:
   e2e:
-    name: Full E2E
+    name: Full E2E (${{ matrix.engine }})
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [v1, v2]
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -38,13 +42,13 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
 
       - name: Run E2E
-        run: pnpm run test:e2e
+        run: pnpm run test:e2e --ingest-engine ${{ matrix.engine }}
 
       - name: Upload E2E diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-diagnostics
+          name: e2e-diagnostics-${{ matrix.engine }}
           path: |
             .tmp/e2e/
             logs/e2e.log

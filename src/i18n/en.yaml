@@ -3381,7 +3381,7 @@ systemSettings:
     frequency: "When enabled, we periodically collect and share performance and error information about this instance. You can turn it off at any time."
     inactive: "Automatic issue feedback is unavailable or disabled by this deployment."
     privacy: "Feedback data and privacy"
-    included: "Feedback contains only the instance UUID, software version and endpoint performance information, sanitized error records, and DO diagnostics. It does not contain any business data."
+    included: "Feedback contains only the instance UUID (to distinguish instances), software version and endpoint and SQL performance information, sanitized error records, DO diagnostics, and system scheduled task execution counts and durations. It does not contain any business data."
     audit: "We always respect your privacy. To ensure transparency, the exact request body is recorded in scheduled task logs."
     viewTasks: "View scheduled tasks"
     saved: "Setting saved"

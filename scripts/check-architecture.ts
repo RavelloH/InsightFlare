@@ -213,7 +213,7 @@ function resolveExportPath(
             .map(([pattern, value]) => ({
               pattern,
               value,
-              specificity: pattern.replace("*", "").length,
+              specificity: pattern.replaceAll("*", "").length,
             }))
             .filter(({ pattern }) => pattern.includes("*"))
             .sort((left, right) => right.specificity - left.specificity);
