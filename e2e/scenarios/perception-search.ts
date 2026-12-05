@@ -468,9 +468,15 @@ export function registerPerceptionScenarios(context: E2eContext) {
     await signIn(page, "owner-a", context.passwords.ownerA);
     await page.goto("/zh/app/" + team.slug, { waitUntil: "domcontentloaded" });
     const trigger = page.getByTestId("perception-search-trigger");
-    await expect(trigger).toHaveText(/搜索站点/u);
+    await expect(
+      page.locator("[data-page-transition]").first(),
+    ).toHaveAttribute("data-page-transition-ready", "true", {
+      timeout: 20_000,
+    });
+    await expect(trigger).toHaveAccessibleName("搜索");
     await trigger.click();
     const input = page.getByRole("combobox", { name: /搜索站点/u });
+    await expect(input).toBeVisible();
     await expect(page.getByRole("group", { name: "站点" })).toBeVisible();
     await expect(page.getByRole("group", { name: "指标" })).toHaveCount(0);
     await input.fill(site.domain);
@@ -483,11 +489,18 @@ export function registerPerceptionScenarios(context: E2eContext) {
       new RegExp("/zh/app/" + team.slug + "/" + slug + "(?:$|[?#])"),
     );
 
-    await expect(trigger).toHaveText(/搜索页面、指标或数据/u);
+    await expect(
+      page.locator("[data-page-transition]").first(),
+    ).toHaveAttribute("data-page-transition-ready", "true", {
+      timeout: 20_000,
+    });
+    await expect(trigger).toHaveAccessibleName("搜索");
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
     await trigger.click();
     const metricsInput = page.getByRole("combobox", {
       name: /搜索页面、指标或数据/u,
     });
+    await expect(metricsInput).toBeVisible();
     await expect(page.getByRole("group", { name: "指标" })).toBeVisible();
     await expect(page.getByRole("group", { name: "分析页面" })).toBeVisible();
     await metricsInput.fill("bounce rate");

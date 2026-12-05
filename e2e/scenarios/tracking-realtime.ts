@@ -1066,6 +1066,7 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         let sockets = 0;
         let socketCreatedAt = 0;
         let baselineRequestedAt = 0;
+        let firstSnapshotReceivedAt = 0;
         let snapshotReceivedAt = 0,
           snapshotCount = 0,
           refreshMessages = 0;
@@ -1096,6 +1097,8 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
                 const data = message.data;
                 if (message.type === "snapshot") {
                   snapshotReceivedAt = Date.now();
+                  if (!firstSnapshotReceivedAt)
+                    firstSnapshotReceivedAt = snapshotReceivedAt;
                   snapshotCount++;
                 }
                 if (message.type === "event" && data?.eventKind === "pageview")
@@ -1179,9 +1182,9 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           "OVERVIEW_REALTIME_STARTUP",
           JSON.stringify({
             navigationToSocketMs: socketCreatedAt - navigationAt,
-            socketToSnapshotMs: snapshotReceivedAt - socketCreatedAt,
+            socketToSnapshotMs: firstSnapshotReceivedAt - socketCreatedAt,
             snapshotToBaselineRequestMs:
-              baselineRequestedAt - snapshotReceivedAt,
+              baselineRequestedAt - firstSnapshotReceivedAt,
             baselineResponseMs: baselineResponseAt - baselineRequestedAt,
             navigationToLiveMs: Date.now() - navigationAt,
             totalOverviewReads: requests.length,

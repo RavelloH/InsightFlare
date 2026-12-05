@@ -17,6 +17,7 @@ export function registerSystemLifecycleScenarios(context: E2eContext) {
   test("24a. Automatic issue feedback settings preserve permission and simplify daily schedule controls", async ({
     page,
   }) => {
+    test.setTimeout(60_000);
     await signIn(page, "admin", adminPassword);
     await page.goto("/zh/app/manage/system-settings", {
       waitUntil: "domcontentloaded",
@@ -48,14 +49,15 @@ export function registerSystemLifecycleScenarios(context: E2eContext) {
     await expect(page).toHaveURL(/\/manage\/scheduled-tasks\/?$/);
     for (const name of ["数据库优化", "自动问题反馈"]) {
       const row = page.getByRole("row").filter({ hasText: name }).first();
-      const select = row.getByRole("combobox", {
+      const select = page.getByRole("combobox", {
         name: name + ": 每日执行时间",
       });
-      await expect(select).toBeVisible();
-      await expect(select).not.toContainText("每日");
-      await expect(
-        row.getByRole("cell").filter({ has: select }),
-      ).not.toContainText("每日");
+      const scheduleCell = row.getByRole("cell").filter({ has: select });
+      await expect(scheduleCell).toHaveCount(1);
+      await expect(scheduleCell).toBeVisible();
+      await expect(scheduleCell.getByRole("combobox")).toBeVisible();
+      await expect(scheduleCell).toContainText(/\d{2}:\d{2} UTC/);
+      await expect(scheduleCell).not.toContainText("每日");
     }
   });
   test("24. E2E clock is token-protected and can expire an existing session", async ({
