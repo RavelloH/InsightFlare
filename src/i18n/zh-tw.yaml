@@ -3032,9 +3032,9 @@ managementPages:
         name: 通知分發
         description: 檢查通知規則並分發訊息。
         schedule: 每 30 分鐘
-      performance_report:
-        name: "效能回報"
-        description: "系統設定允許時，傳送可稽核的假名化效能報告。"
+      automatic_issue_feedback:
+        name: "自動問題回饋"
+        description: "自動回饋匿名化的實例效能與錯誤診斷資訊。"
         schedule: "每天"
       database_maintenance:
         name: 資料庫最佳化
@@ -3268,17 +3268,15 @@ requestObservation:
     receivedAt: 接收時間
     continent: 大洲
 systemSettings:
-  performanceReporting:
-    title: "效能回報"
-    description: "分享假名化效能與錯誤診斷，協助改善 InsightFlare。"
-    enabled: "啟用效能回報"
-    frequency: "每天依排程執行，啟用時才回報。"
-    inactive: "目前部署未允許回報或回報不可用。"
-    privacy: "回報內容與隱私"
-    included: "包含衍生實例 UUID、軟體版本及 Git SHA、端點效能、去識別錯誤及 DO 診斷。"
-    excluded: "不包含網域、訪客或帳戶識別碼、憑證、原始 SQL 及未去識別錯誤。"
-    destination: "接收位址：pulse.insightflare.net；原始報告保留 14 天。"
-    audit: "實際請求內容保留於排程任務日誌。"
+  automaticIssueFeedback:
+    title: "自動問題回饋"
+    description: "自動回饋匿名化的實例效能與錯誤診斷資訊，協助我們改進 InsightFlare"
+    enabled: "啟用自動問題回饋"
+    frequency: "啟用後，我們會定期收集並回饋目前實例的效能與錯誤資訊，您可以隨時關閉"
+    inactive: "目前部署未允許自動問題回饋或回饋無法使用。"
+    privacy: "回饋內容與隱私"
+    included: "回饋的內容僅包含實例 UUID、軟體版本及端點效能資訊、去識別化的錯誤記錄、DO 診斷資訊。不會包含任何業務資料。"
+    audit: "我們始終重視您的隱私，實際請求內容將會記錄在排程任務日誌中，保持公開透明"
     viewTasks: "查看排程任務"
     saved: "設定已儲存"
     saveFailed: "儲存設定失敗"

@@ -1,5 +1,6 @@
 import type { PublicAnalyticsEngineConfig } from "@/lib/analytics-engine-config";
 import type { AdminPublicLoginTurnstileConfig } from "@/lib/auth/login-turnstile-config";
+import type { AutomaticIssueFeedbackConfig } from "@/lib/automatic-issue-feedback-config";
 import type { ScriptSnippetData } from "@/lib/dashboard/management-data";
 import type { TeamInviteData } from "@/lib/dashboard/management-data";
 import type { NotificationPreferencesData } from "@/lib/dashboard-api/client/edge";
@@ -14,7 +15,6 @@ import type {
   TeamData,
 } from "@/lib/dashboard-api/contract/types";
 import type { PublicNotificationEmailConfig } from "@/lib/notifications/email-config";
-import type { PerformanceReportingConfig } from "@/lib/performance-reporting-config";
 import type { ScheduledTasksData } from "@/lib/scheduled-tasks";
 import type { SiteSettingsConfig } from "@/lib/site-settings";
 import type { SystemPerformanceData } from "@/lib/system-performance";
@@ -64,7 +64,7 @@ export interface AdminServiceReadMap {
   "notification-rules": NotificationRuleData[];
   "notification-email": PublicNotificationEmailConfig;
   "login-turnstile": AdminPublicLoginTurnstileConfig;
-  "performance-reporting-config": PerformanceReportingConfig;
+  "performance-reporting-config": AutomaticIssueFeedbackConfig;
   "analytics-engine-config": PublicAnalyticsEngineConfig;
   "notifications/preferences": NotificationPreferencesData;
   "scheduled-tasks": ScheduledTasksData;

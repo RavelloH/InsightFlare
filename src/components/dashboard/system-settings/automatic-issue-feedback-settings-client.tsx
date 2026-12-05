@@ -15,11 +15,11 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 
+import type { AutomaticIssueFeedbackConfig } from "@/lib/automatic-issue-feedback-config";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
-import type { PerformanceReportingConfig } from "@/lib/performance-reporting-config";
-export function PerformanceReportingSettingsClient({
+export function AutomaticIssueFeedbackSettingsClient({
   messages,
   locale,
   userId,
@@ -28,13 +28,13 @@ export function PerformanceReportingSettingsClient({
   locale: Locale;
   userId: string;
 }) {
-  const t = messages.systemSettings.performanceReporting;
+  const t = messages.systemSettings.automaticIssueFeedback;
   const [expanded, setExpanded] = useState(false);
   const [saving, setSaving] = useState(false);
   const config = useQuery({
-    queryKey: ["dashboard", "performance-reporting-config", userId],
+    queryKey: ["dashboard", "automatic-issue-feedback-config", userId],
     queryFn: ({ signal }) =>
-      requestAdminService<PerformanceReportingConfig>(
+      requestAdminService<AutomaticIssueFeedbackConfig>(
         "performance-reporting-config",
         { signal },
       ),
@@ -42,7 +42,7 @@ export function PerformanceReportingSettingsClient({
   async function update(enabled: boolean) {
     setSaving(true);
     try {
-      await requestAdminService<PerformanceReportingConfig>(
+      await requestAdminService<AutomaticIssueFeedbackConfig>(
         "performance-reporting-config",
         { method: "PATCH", body: { enabled } },
       );
@@ -108,8 +108,6 @@ export function PerformanceReportingSettingsClient({
               {expanded ? (
                 <div className="space-y-2 pt-3 text-xs text-muted-foreground">
                   <p>{t.included}</p>
-                  <p>{t.excluded}</p>
-                  <p>{t.destination}</p>
                 </div>
               ) : null}
             </AutoTransition>

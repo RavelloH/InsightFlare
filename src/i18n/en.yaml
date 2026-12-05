@@ -3127,9 +3127,9 @@ managementPages:
         name: Notification dispatch
         description: Evaluates notification rules and dispatches messages.
         schedule: Every 30 minutes
-      performance_report:
-        name: "Performance reporting"
-        description: "Shares an audited, pseudonymous performance report when permitted."
+      automatic_issue_feedback:
+        name: "Automatic issue feedback"
+        description: "Automatically shares anonymized instance performance and error diagnostics."
         schedule: "Every day"
       database_maintenance:
         name: Database maintenance
@@ -3374,17 +3374,15 @@ requestObservation:
     receivedAt: Received at
     continent: Continent
 systemSettings:
-  performanceReporting:
-    title: "Performance reporting"
-    description: "Share pseudonymous performance and error diagnostics to improve InsightFlare."
-    enabled: "Enable performance reporting"
-    frequency: "Runs daily when permitted."
-    inactive: "Reporting is currently unavailable or disabled by deployment."
-    privacy: "Reporting data and privacy"
-    included: "Includes a derived instance UUID, software version and Git SHA, endpoint metrics, sanitized errors and DO diagnostics."
-    excluded: "Excludes domains, visitor and account identifiers, credentials, raw SQL and unsanitized errors."
-    destination: "Destination: pulse.insightflare.net; raw report retention is 14 days."
-    audit: "The exact request body is retained in scheduled task logs."
+  automaticIssueFeedback:
+    title: "Automatic issue feedback"
+    description: "Automatically share anonymized instance performance and error diagnostics to help us improve InsightFlare"
+    enabled: "Enable automatic issue feedback"
+    frequency: "When enabled, we periodically collect and share performance and error information about this instance. You can turn it off at any time."
+    inactive: "Automatic issue feedback is unavailable or disabled by this deployment."
+    privacy: "Feedback data and privacy"
+    included: "Feedback contains only the instance UUID, software version and endpoint performance information, sanitized error records, and DO diagnostics. It does not contain any business data."
+    audit: "We always respect your privacy. To ensure transparency, the exact request body is recorded in scheduled task logs."
     viewTasks: "View scheduled tasks"
     saved: "Setting saved"
     saveFailed: "Could not save setting"

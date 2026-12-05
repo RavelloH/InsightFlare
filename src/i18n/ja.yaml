@@ -3040,9 +3040,9 @@ managementPages:
         name: 通知配信
         description: 通知ルールを評価し、メッセージを配信します。
         schedule: 30分ごと
-      performance_report:
-        name: "パフォーマンスレポート"
-        description: "システム設定で許可された場合に監査可能な仮名化レポートを送信します。"
+      automatic_issue_feedback:
+        name: "問題の自動フィードバック"
+        description: "匿名化されたインスタンスの性能・エラー診断情報を自動送信します。"
         schedule: "毎日"
       database_maintenance:
         name: データベースメンテナンス
@@ -3278,17 +3278,15 @@ requestObservation:
     receivedAt: 受信時刻
     continent: 大陸
 systemSettings:
-  performanceReporting:
-    title: "パフォーマンスレポート"
-    description: "仮名化された性能・エラー診断を共有して InsightFlare の改善に役立てます。"
-    enabled: "パフォーマンスレポートを有効にする"
-    frequency: "毎日実行され、有効な場合のみ送信します。"
-    inactive: "現在のデプロイでは送信が許可されていないか、利用できません。"
-    privacy: "送信内容とプライバシー"
-    included: "派生インスタンス UUID、ソフトウェアバージョン、Git SHA、エンドポイント性能、匿名化エラー、DO 診断を含みます。"
-    excluded: "ドメイン、訪問者・アカウント識別子、認証情報、生 SQL、未処理エラーは含みません。"
-    destination: "送信先：pulse.insightflare.net。原本の保持期間は14日です。"
-    audit: "実際のリクエスト本文はスケジュールタスクのログに保存されます。"
+  automaticIssueFeedback:
+    title: "問題の自動フィードバック"
+    description: "匿名化されたインスタンスの性能・エラー診断情報を自動送信し、InsightFlare の改善に役立てます"
+    enabled: "問題の自動フィードバックを有効にする"
+    frequency: "有効にすると、このインスタンスの性能とエラー情報を定期的に収集して送信します。いつでも無効にできます。"
+    inactive: "現在のデプロイでは問題の自動フィードバックが無効、または利用できません。"
+    privacy: "フィードバック内容とプライバシー"
+    included: "フィードバックには、インスタンス UUID、ソフトウェアバージョンとエンドポイントの性能情報、匿名化されたエラー記録、DO の診断情報のみが含まれます。業務データは一切含まれません。"
+    audit: "私たちは常にお客様のプライバシーを尊重します。透明性を確保するため、実際のリクエスト本文はスケジュールタスクのログに記録されます。"
     viewTasks: "スケジュールタスクを見る"
     saved: "設定を保存しました"
     saveFailed: "設定の保存に失敗しました"

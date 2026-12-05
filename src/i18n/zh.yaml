@@ -3029,9 +3029,9 @@ managementPages:
         name: 通知分发
         description: 检查通知规则并分发消息。
         schedule: 每 30 分钟
-      performance_report:
-        name: "性能上报"
-        description: "系统设置允许时，发送可审计的假名化性能报告。"
+      automatic_issue_feedback:
+        name: "自动问题反馈"
+        description: "自动反馈匿名化的实例性能与错误诊断信息。"
         schedule: "每天"
       database_maintenance:
         name: 数据库优化
@@ -3265,17 +3265,15 @@ requestObservation:
     receivedAt: 接收时间
     continent: 大洲
 systemSettings:
-  performanceReporting:
-    title: "性能上报"
-    description: "分享假名化的性能与错误诊断，帮助改进 InsightFlare。"
-    enabled: "启用性能上报"
-    frequency: "每天按计划运行，开启时才上报。"
-    inactive: "当前部署未允许上报或上报不可用。"
-    privacy: "上报内容与隐私"
-    included: "包含派生实例 UUID、软件版本及 Git SHA、端点性能、脱敏错误及 DO 诊断。"
-    excluded: "不包含域名、访客或账户标识、凭据、原始 SQL 及未经脱敏的错误。"
-    destination: "接收地址：pulse.insightflare.net；原始报告保留 14 天。"
-    audit: "实际请求正文保留在计划任务日志中。"
+  automaticIssueFeedback:
+    title: "自动问题反馈"
+    description: "自动反馈匿名化的实例性能与错误诊断信息，帮助我们改进 InsightFlare"
+    enabled: "启用自动问题反馈"
+    frequency: "启用后，我们会定期收集并反馈当前实例的性能与错误信息，您可以随时关闭"
+    inactive: "当前部署未允许自动问题反馈或反馈不可用。"
+    privacy: "反馈内容与隐私"
+    included: "反馈的内容仅包含实例 UUID、软件版本及端点性能信息、脱敏的错误记录、DO 诊断信息。不会包含任何业务数据。"
+    audit: "我们始终重视您的隐私，实际请求正文将会记录在计划任务日志中，保持公开透明"
     viewTasks: "查看计划任务"
     saved: "设置已保存"
     saveFailed: "保存设置失败"

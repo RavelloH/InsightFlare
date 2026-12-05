@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
-import { handlePerformanceReportingConfigAdmin } from "@/lib/edge/admin/system/performance-reporting-config";
+import { handleAutomaticIssueFeedbackConfigAdmin } from "@/lib/edge/admin/system/automatic-issue-feedback-config";
 import type { Env } from "@/lib/edge/types";
 
 const requireActor = vi.hoisted(() => vi.fn());
@@ -30,12 +30,12 @@ describe("performance reporting administrator API", () => {
       const denied = new Response("unauthorized", { status: 401 });
       requireActor.mockResolvedValueOnce(denied);
       expect(
-        await handlePerformanceReportingConfigAdmin(new Request(url), env),
+        await handleAutomaticIssueFeedbackConfigAdmin(new Request(url), env),
       ).toBe(denied);
       requireActor.mockResolvedValueOnce({ isAdmin: false });
       expect(
         (
-          await handlePerformanceReportingConfigAdmin(
+          await handleAutomaticIssueFeedbackConfigAdmin(
             new Request(url, { method: "PATCH", body: '{"enabled":false}' }),
             env,
           )
@@ -50,9 +50,9 @@ describe("performance reporting administrator API", () => {
     const { db, env } = fixture();
     try {
       const get = async () =>
-        handlePerformanceReportingConfigAdmin(new Request(url), env);
+        handleAutomaticIssueFeedbackConfigAdmin(new Request(url), env);
       const patch = async (body: string) =>
-        handlePerformanceReportingConfigAdmin(
+        handleAutomaticIssueFeedbackConfigAdmin(
           new Request(url, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
@@ -66,7 +66,7 @@ describe("performance reporting administrator API", () => {
       });
       expect(
         (
-          await handlePerformanceReportingConfigAdmin(
+          await handleAutomaticIssueFeedbackConfigAdmin(
             new Request(url, { method: "POST" }),
             env,
           )

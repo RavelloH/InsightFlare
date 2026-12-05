@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import {
-  readPerformanceReportingConfig,
-  writePerformanceReportingConfig,
+  readAutomaticIssueFeedbackConfig,
+  writeAutomaticIssueFeedbackConfig,
 } from "@/lib/edge/performance-report/config";
 import { collectScheduledTaskPerformance } from "@/lib/edge/performance-report/tasks";
 import type { Env } from "@/lib/edge/types";
@@ -21,38 +21,43 @@ describe("report configuration and task collector", () => {
       const env = {
         DB: createSqliteD1Database(db),
       } as unknown as Env;
-      expect(await readPerformanceReportingConfig(env)).toMatchObject({
+      expect(await readAutomaticIssueFeedbackConfig(env)).toMatchObject({
         effective: true,
         enabled: true,
       });
-      expect(await writePerformanceReportingConfig(env, false)).toMatchObject({
-        effective: false,
-        enabled: false,
-        reason: "disabled",
-      });
-      expect(await writePerformanceReportingConfig(env, true)).toMatchObject({
+      expect(await writeAutomaticIssueFeedbackConfig(env, false)).toMatchObject(
+        {
+          effective: false,
+          enabled: false,
+          reason: "disabled",
+        },
+      );
+      expect(await writeAutomaticIssueFeedbackConfig(env, true)).toMatchObject({
         effective: true,
         enabled: true,
       });
       expect(
-        await readPerformanceReportingConfig({ ...env, DEMO_MODE: "1" }),
+        await readAutomaticIssueFeedbackConfig({ ...env, DEMO_MODE: "1" }),
       ).toMatchObject({ reason: "demo", effective: false });
       expect(
-        await readPerformanceReportingConfig({
+        await readAutomaticIssueFeedbackConfig({
           ...env,
           DISABLE_PERFORMANCE_REPORTING: "1",
         }),
       ).toMatchObject({ reason: "environment_disabled", effective: false });
       expect(
-        await readPerformanceReportingConfig({ ...env, INSIGHTFLARE_E2E: "1" }),
+        await readAutomaticIssueFeedbackConfig({
+          ...env,
+          INSIGHTFLARE_E2E: "1",
+        }),
       ).toMatchObject({ reason: "environment_disabled" });
       db.exec("UPDATE configs SET value_json='[]'");
-      expect(await readPerformanceReportingConfig(env)).toMatchObject({
+      expect(await readAutomaticIssueFeedbackConfig(env)).toMatchObject({
         reason: "invalid_config",
         enabled: false,
       });
       db.exec("DROP TABLE configs");
-      expect(await readPerformanceReportingConfig(env)).toMatchObject({
+      expect(await readAutomaticIssueFeedbackConfig(env)).toMatchObject({
         reason: "config_read_failed",
         enabled: false,
       });

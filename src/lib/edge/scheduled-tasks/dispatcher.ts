@@ -17,12 +17,12 @@ import {
 } from "@/lib/db";
 import { schema } from "@/lib/db/schema";
 import type { InvocationLogger } from "@/lib/edge/observability/logger";
-import { readPerformanceReportingConfig } from "@/lib/edge/performance-report/config";
+import { readAutomaticIssueFeedbackConfig } from "@/lib/edge/performance-report/config";
 import {
   type DoReport,
   DoReportCollector,
 } from "@/lib/edge/performance-report/do";
-import { runPerformanceReport } from "@/lib/edge/performance-report/sender";
+import { runAutomaticIssueFeedback } from "@/lib/edge/performance-report/sender";
 import type { Env } from "@/lib/edge/types";
 import { runNotificationTick } from "@/lib/notifications/edge/notification-task";
 import {
@@ -46,7 +46,7 @@ const TASK_HANDLERS = {
   visit_hourly_rollup: ({ env, scheduledTime, startedAt, logger }) =>
     runHourlyAggregation(env, scheduledTime ?? startedAt, { logger }),
   database_maintenance: runDatabaseMaintenance,
-  performance_report: runPerformanceReport,
+  performance_report: runAutomaticIssueFeedback,
 } satisfies Record<
   ScheduledTaskKey,
   (context: ScheduledTaskContext) => Promise<ScheduledTaskOutcome | undefined>
@@ -206,7 +206,7 @@ async function executeTask(
       taskDefinition,
       scheduledTime,
       taskKey === "performance_report"
-        ? (context) => runPerformanceReport(context, prepared?.diagnostics)
+        ? (context) => runAutomaticIssueFeedback(context, prepared?.diagnostics)
         : handler,
       observability,
     );
@@ -260,7 +260,7 @@ export async function dispatchInternalScheduledTasks(
         await claimTask(env, reportState, nowSeconds(scheduledTime), claimToken)
       ) {
         prepared = { claimToken };
-        const config = await readPerformanceReportingConfig(env);
+        const config = await readAutomaticIssueFeedbackConfig(env);
         if (decisionOpen && config.effective && rootSecret(env)) {
           collector = new DoReportCollector(scheduledTime);
           prepared.diagnostics = collector.result();
