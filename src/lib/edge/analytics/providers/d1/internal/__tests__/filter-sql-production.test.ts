@@ -23,6 +23,7 @@ import {
 import { siteQueryContext } from "@/lib/edge/analytics/contract";
 import { executePrivateQuery } from "@/lib/edge/analytics/interfaces/dashboard/private";
 import { executePublicQuery } from "@/lib/edge/analytics/interfaces/dashboard/public";
+import { queryWidgetData } from "@/lib/edge/analytics/interfaces/dashboard/widget-query";
 import { createComparisonProviders } from "@/lib/edge/analytics/providers/d1/comparison";
 import { queryChannelAggregate } from "@/lib/edge/analytics/providers/d1/internal/channels";
 import {
@@ -109,6 +110,7 @@ import {
 import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
 import { applyFiltersToUrl } from "@/lib/filter-contract/filter-codec";
 import { filterDocumentUsesAdvancedExpressions } from "@/lib/filter-contract/filter-types";
+import { widgetConfigSchema } from "@/lib/widgets/contract";
 
 const SITES = ["site-a", "site-b"];
 const WINDOW = {
@@ -5766,6 +5768,76 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
       expect(await privateOther.json()).toMatchObject({
         ok: true,
         data: { views: 0 },
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("published Widgets use real canonical dimension readers with session ordering and site isolation", async () => {
+    const db = sqliteFixture();
+    try {
+      db.exec(
+        "UPDATE visits SET country='JP',device_type='Desktop',browser='Chrome',utm_source='newsletter',referrer_host='example.org' WHERE site_pk=1",
+      );
+      db.exec(
+        "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,duration_ms) VALUES (1,'site-a','v-extra','s3','u3','/home',150,10)",
+      );
+      const env = { DB: createSqliteD1Database(db) } as never;
+      const config = widgetConfigSchema.parse({
+        title: "Test",
+        allowedOrigins: [],
+        comparison: false,
+        type: "ranking",
+        metric: "sessions",
+        range: "7d",
+        timeZone: "UTC",
+        locale: "en",
+        theme: "auto",
+        embedMode: "any",
+        dimension: "page.path",
+        limit: 5,
+      });
+      const ranking = await queryWidgetData(env, "site-a", config, WINDOW);
+      expect(ranking).toMatchObject({
+        type: "ranking",
+        rows: [
+          { label: "/home", value: 2 },
+          { label: "/docs", value: 1 },
+        ],
+      });
+      for (const dimension of ["source.domain", "geo.country"] as const) {
+        const result = await queryWidgetData(
+          env,
+          "site-a",
+          { ...config, dimension },
+          WINDOW,
+        );
+        expect(result.type).toBe("ranking");
+      }
+      for (const distributionDimension of [
+        "client.deviceType",
+        "client.browser",
+        "source.domain",
+        "utm.source",
+      ] as const) {
+        const result = await queryWidgetData(
+          env,
+          "site-a",
+          { ...config, type: "distribution", distributionDimension },
+          WINDOW,
+        );
+        expect(result.type).toBe("distribution");
+      }
+      const geo = await queryWidgetData(
+        env,
+        "site-a",
+        { ...config, type: "geo" },
+        WINDOW,
+      );
+      expect(geo).toMatchObject({
+        type: "geo",
+        points: [{ country: "JP", value: 2 }],
       });
     } finally {
       db.close();

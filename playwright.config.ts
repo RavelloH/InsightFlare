@@ -18,7 +18,10 @@ export default defineConfig({
   outputDir: process.env.INSIGHTFLARE_E2E_ARTIFACTS || "test-results",
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),
-  retries: process.env.CI ? 1 : 0,
+  // The ordered scenario graph mutates a shared isolated database. A
+  // retry must restart the whole E2E command with a fresh environment,
+  // not replay the same graph against already-created accounts and data.
+  retries: 0,
   reporter: [
     ["line"],
     [

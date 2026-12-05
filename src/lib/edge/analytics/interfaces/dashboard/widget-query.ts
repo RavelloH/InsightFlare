@@ -12,18 +12,18 @@ import type { WidgetConfig, WidgetData } from "@/lib/widgets/contract";
 import { GEO_COUNTRY_ANCHORS } from "@/lib/widgets/geo-data";
 
 const breakdownExpressions: Record<WidgetConfig["dimension"], string> = {
-  "page.path": "pathname",
-  "source.domain": "referrer_host",
-  "geo.country": "country",
+  "page.path": "page.path",
+  "source.domain": "referrer.domain",
+  "geo.country": "geo.country",
 };
 const distributionExpressions: Record<
   WidgetConfig["distributionDimension"],
   string
 > = {
-  "client.deviceType": "device_type",
-  "client.browser": "browser",
-  "source.domain": "referrer_host",
-  "utm.source": "utm_source",
+  "client.deviceType": "client.deviceType",
+  "client.browser": "client.browser",
+  "source.domain": "referrer.domain",
+  "utm.source": "utm.source",
 };
 
 function overviewValue(
@@ -321,7 +321,7 @@ export async function queryWidgetData(
     const result = await runtime.execute("dimension", {
       ...query,
       mode: "breakdown",
-      dimension: "country",
+      dimension: "geo.country",
       limit: 220,
       sort: {
         key: metric as "visitors" | "views" | "sessions",

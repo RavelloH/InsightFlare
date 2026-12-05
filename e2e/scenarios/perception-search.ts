@@ -370,18 +370,16 @@ export function registerPerceptionScenarios(context: E2eContext) {
       )
       .toBe(0);
     await tab.getByTestId("perception-search-trigger").click();
-    // The cross-tab clear discards local observations but preserves the live
-    // site grant. The site-scoped search must not expose stale local results.
-    const input = tab.getByRole("combobox", {
-      name: /搜索页面、指标或数据/u,
-    });
-    // Previously observed pages must disappear even if their IndexedDB
-    // deletion was still pending when the dialog opened.
+    // A full session clear revokes all search authorization, not merely the
+    // persisted observations. The stale tab must not offer a site lookup.
+    const input = tab.getByRole("combobox", { name: /搜索团队/u });
+    await expect(input).toBeVisible();
     await input.fill("/product");
     await expect(tab.getByRole("group", { name: "数据" })).toHaveCount(0);
+    await expect(tab.getByRole("option")).toHaveCount(0);
     await expect(
-      tab.getByRole("option", { name: /^在 .+ 中查找“\/product”页面/u }),
-    ).toBeVisible();
+      tab.getByRole("combobox", { name: /搜索页面、指标或数据/u }),
+    ).toHaveCount(0);
     await tab.close();
   });
 

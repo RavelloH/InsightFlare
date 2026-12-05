@@ -11,7 +11,6 @@ import {
 } from "@/lib/hono/routes/public/widgets";
 import type { AppEnv } from "@/lib/hono/types";
 import { widgetConfigSchema, type WidgetRecord } from "@/lib/widgets/contract";
-import { clearWidgetOwnershipMemo } from "@/lib/widgets/ownership-cache";
 import { readWidget, widgetSiteBelongsToTeam } from "@/lib/widgets/store";
 
 vi.mock("@/lib/widgets/store");
@@ -85,7 +84,6 @@ describe("published widgets", () => {
     vi.clearAllMocks();
     vi.mocked(readWidget).mockResolvedValue(widget);
     vi.mocked(widgetSiteBelongsToTeam).mockResolvedValue(true);
-    clearWidgetOwnershipMemo();
     vi.mocked(readSiteTrackingConfig).mockResolvedValue({
       siteId: "site",
       siteDomain: "site.test",
@@ -211,11 +209,25 @@ describe("published widgets", () => {
     expect((await request(`${dataPath}?revision=1`)).status).toBe(409);
     expect(withDashboardCache).not.toHaveBeenCalled();
     vi.mocked(widgetSiteBelongsToTeam).mockResolvedValue(false);
-    // The public path reuses a short-lived ownership result.
-    clearWidgetOwnershipMemo();
     expect((await request(dataPath)).status).toBe(404);
     expect((await request(documentPath)).status).toBe(404);
     expect(withDashboardCache).not.toHaveBeenCalled();
+  });
+
+  it("revokes both public entry points immediately after a previously authorized site is removed or transferred", async () => {
+    expect((await request(documentPath)).status).toBe(200);
+    expect((await request(dataPath)).status).toBe(200);
+    expect(widgetSiteBelongsToTeam).toHaveBeenCalledTimes(2);
+    expect(withDashboardCache).toHaveBeenCalledTimes(1);
+
+    // The KV publication and aggregate cache may still contain old data.
+    // Every public read must nevertheless consult authoritative ownership.
+    vi.mocked(widgetSiteBelongsToTeam).mockResolvedValue(false);
+    expect((await request(documentPath)).status).toBe(404);
+    expect((await request(dataPath)).status).toBe(404);
+    expect(widgetSiteBelongsToTeam).toHaveBeenCalledTimes(4);
+    expect(withDashboardCache).toHaveBeenCalledTimes(1);
+    expect(queryWidgetData).toHaveBeenCalledTimes(1);
   });
 
   it("checks publication state for both entry points before returning aggregates", async () => {
@@ -252,7 +264,6 @@ describe("public widget resilience, cache isolation and unsafe input handling", 
     vi.resetAllMocks();
     vi.mocked(readWidget).mockResolvedValue(widget);
     vi.mocked(widgetSiteBelongsToTeam).mockResolvedValue(true);
-    clearWidgetOwnershipMemo();
     vi.mocked(readSiteTrackingConfig).mockResolvedValue({
       siteId: "site",
       siteDomain: "site.test",
@@ -442,7 +453,6 @@ describe("widget static assets", () => {
     vi.clearAllMocks();
     vi.mocked(readWidget).mockResolvedValue(widget);
     vi.mocked(widgetSiteBelongsToTeam).mockResolvedValue(true);
-    clearWidgetOwnershipMemo();
   });
 
   async function assetPaths() {
