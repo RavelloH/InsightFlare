@@ -35,10 +35,26 @@ export function registerPlatformIntegrationScenarios(context: E2eContext) {
     await page.goto("/zh/app/manage/system-settings", {
       waitUntil: "networkidle",
     });
-    const analyticsEngineAccountId = page.locator(
+    const analyticsEngine = page.locator("#analytics-engine");
+    await expect(
+      analyticsEngine.getByRole("link", { name: "前往 Deploy 一键开启" }),
+    ).toBeVisible();
+    const manual = analyticsEngine.getByRole("button", {
+      name: "手动配置",
+      exact: true,
+    });
+    await expect(manual).toHaveAttribute("aria-expanded", "false");
+    await expect(
+      analyticsEngine.locator("#analytics-engine-account-id"),
+    ).toHaveCount(0);
+    await manual.click();
+    await expect(manual).toHaveAttribute("aria-expanded", "true");
+    const analyticsEngineAccountId = analyticsEngine.locator(
       "#analytics-engine-account-id",
     );
-    const analyticsEngineApiToken = page.locator("#analytics-engine-api-token");
+    const analyticsEngineApiToken = analyticsEngine.locator(
+      "#analytics-engine-api-token",
+    );
     await expect(analyticsEngineAccountId).toBeVisible();
     await analyticsEngineAccountId.fill("0123456789abcdef0123456789abcdef");
     await analyticsEngineApiToken.fill("e2e-cloudflare-token");
@@ -50,9 +66,8 @@ export function registerPlatformIntegrationScenarios(context: E2eContext) {
         response.url().endsWith("/api/private/admin/analytics-engine-config") &&
         response.request().method() === "PATCH",
     );
-    await page
+    await analyticsEngine
       .getByRole("button", { name: "保存配置", exact: true })
-      .first()
       .click();
     const configured = await configuredResponse;
     expect(configured.status()).toBe(200);
@@ -208,12 +223,19 @@ export function registerPlatformIntegrationScenarios(context: E2eContext) {
     expect(html).toContain("最新版本");
     expect(html).toContain("当前提交");
     expect(html).toContain("发布数");
-    expect(html).toContain("更新说明");
-    expect(html).toContain("查看详细变更");
+    // Release data is intentionally fetched on the client, while the
+    // authenticated SSR shell must not wait for an external release feed.
+    expect(html).not.toContain("E2E mock release notes");
 
     await page.goto("/zh/app/manage/version-updates", {
       waitUntil: "domcontentloaded",
     });
+    await expect(
+      page.getByText("更新说明", { exact: true }).first(),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "查看详细变更", exact: true }).first(),
+    ).toBeVisible();
     await expect(page.getByText("E2E mock release notes")).toBeVisible();
   });
 

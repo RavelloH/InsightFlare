@@ -1178,15 +1178,28 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         const countBaselines = () =>
           requests.filter((x) => x.includes("includeViewsBaseline=1")).length;
         await assertLive(1, 1, 1, 1);
+        const liveReadyAt = Date.now();
+        const navigationTiming = await page.evaluate(() => {
+          const navigation = performance.getEntriesByType("navigation")[0] as
+            PerformanceNavigationTiming | undefined;
+          if (!navigation) return null;
+          return {
+            responseStartMs: Math.round(navigation.responseStart),
+            responseEndMs: Math.round(navigation.responseEnd),
+            domInteractiveMs: Math.round(navigation.domInteractive),
+            domContentLoadedMs: Math.round(navigation.domContentLoadedEventEnd),
+          };
+        });
         console.log(
           "OVERVIEW_REALTIME_STARTUP",
           JSON.stringify({
+            navigationTiming,
             navigationToSocketMs: socketCreatedAt - navigationAt,
             socketToSnapshotMs: firstSnapshotReceivedAt - socketCreatedAt,
             snapshotToBaselineRequestMs:
               baselineRequestedAt - firstSnapshotReceivedAt,
             baselineResponseMs: baselineResponseAt - baselineRequestedAt,
-            navigationToLiveMs: Date.now() - navigationAt,
+            navigationToLiveMs: liveReadyAt - navigationAt,
             totalOverviewReads: requests.length,
             baselineReads: countBaselines(),
           }),
