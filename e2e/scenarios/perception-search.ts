@@ -548,7 +548,7 @@ export function registerPerceptionScenarios(context: E2eContext) {
     await expect(input).toBeFocused();
     await input.fill(uuid);
     await expect(
-      page.getByRole("option", { name: /^在 .+ 中查找“.+”访客/u }),
+      page.getByRole("option", { name: /^在 .+ 中查找“.+”\s*访客$/u }),
     ).toBeVisible();
     expect(requests).toHaveLength(0);
     await input.press("Enter");
