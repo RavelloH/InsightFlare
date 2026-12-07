@@ -187,12 +187,14 @@ async function executeTeamDashboardSnapshot(data: {
       env: runtime.env,
       teamId: data.teamId,
     }),
-    data.sidebar
+    data.sidebar || import.meta.env.VITE_DEMO_MODE === "1"
       ? Promise.resolve(null)
       : readDashboardAdmin("sites", { teamId: data.teamId }),
     readInitialWindow(),
   ]);
   if (resolved instanceof Response) return null;
+  // Demo team analytics are computed by the same browser Worker as site analytics.
+  if (import.meta.env.VITE_DEMO_MODE === "1") return null;
   if (data.sidebar) {
     const snapshot = await readCachedSidebarTeamDashboard(resolved, window);
     return snapshot

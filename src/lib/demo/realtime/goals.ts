@@ -392,3 +392,14 @@ export function deleteDemoGoal(
   if (index >= 0) demoGoals.splice(index, 1);
   return { ok: true };
 }
+
+export function snapshotDemoGoals() {
+  return structuredClone({ items: demoGoals, counter: customGoalCounter });
+}
+export function restoreDemoGoals(state: {
+  items: GoalDefinition[];
+  counter: number;
+}) {
+  demoGoals.splice(0, demoGoals.length, ...structuredClone(state.items));
+  customGoalCounter = state.counter;
+}

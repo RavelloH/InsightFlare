@@ -192,16 +192,26 @@ export async function fetchTeamDashboard(
   )) {
     if (value != null) params.set(key, String(value));
   }
-  const response = await fetch(`/api/private/team-dashboard?${params}`, {
-    method: "GET",
-    credentials: "include",
-    signal,
-  });
-  if (!response.ok) throw new Error("fetch_team_dashboard_failed");
-  const payload = (await response.json()) as {
-    ok: boolean;
-    data?: Partial<TeamDashboardData>;
-  };
+  const url = `/api/private/team-dashboard?${params}`;
+  type Payload = { ok: boolean; data?: Partial<TeamDashboardData> };
+  let payload: Payload;
+  if (
+    import.meta.env.VITE_DEMO_MODE === "1" &&
+    typeof window !== "undefined" &&
+    teamId.startsWith("demo-team-")
+  ) {
+    const { fetchDemoBrowserJson } =
+      await import("@/lib/demo/transport/client");
+    payload = await fetchDemoBrowserJson<Payload>(url, signal);
+  } else {
+    const response = await fetch(url, {
+      method: "GET",
+      credentials: "include",
+      signal,
+    });
+    if (!response.ok) throw new Error("fetch_team_dashboard_failed");
+    payload = (await response.json()) as Payload;
+  }
   if (!payload.ok || !payload.data)
     throw new Error("fetch_team_dashboard_failed");
   return {

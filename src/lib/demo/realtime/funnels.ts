@@ -295,3 +295,14 @@ export function deleteDemoFunnel(
   if (index >= 0) demoFunnels.splice(index, 1);
   return { ok: true };
 }
+
+export function snapshotDemoFunnels() {
+  return structuredClone({ items: demoFunnels, counter: customFunnelCounter });
+}
+export function restoreDemoFunnels(state: {
+  items: FunnelDefinition[];
+  counter: number;
+}) {
+  demoFunnels.splice(0, demoFunnels.length, ...structuredClone(state.items));
+  customFunnelCounter = state.counter;
+}

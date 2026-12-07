@@ -130,33 +130,28 @@ describe("dashboard client request helpers", () => {
     expect(String(fetchMock.mock.calls[0][0])).not.toContain("siteId=");
   });
 
-  it("uses fetch for public and private dashboard GET requests in demo mode", async () => {
+  it("uses local Worker for public analytics but keeps non-fixture private reads on fetch", async () => {
     process.env.VITE_DEMO_MODE = "1";
     const fetchMock = vi
       .fn()
-      .mockImplementationOnce(() =>
-        Promise.resolve(jsonResponse({ value: "private" })),
-      )
-      .mockImplementationOnce(() =>
-        Promise.resolve(jsonResponse({ value: "public" })),
-      );
+      .mockResolvedValue(jsonResponse({ value: "private" }));
     globalThis.fetch = fetchMock;
-
+    const transport = await import("@/lib/demo/transport/client");
+    const local = vi
+      .spyOn(transport, "fetchDemoBrowserJson")
+      .mockResolvedValue({ value: "public" });
     await expect(
       fetchPrivateJson("/api/private/overview", { siteId: "site-1" }),
     ).resolves.toEqual({ value: "private" });
     await expect(
       fetchPrivateJson("/api/private/overview", {
-        siteId: publicDashboardSiteId("site-1"),
+        siteId: publicDashboardSiteId("acme-corp-com"),
       }),
     ).resolves.toEqual({ value: "public" });
-
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock.mock.calls[0][0]).toBe(
-      "/api/private/overview?siteId=site-1",
-    );
-    expect(fetchMock.mock.calls[1][0]).toBe(
-      "/api/public/share/site-1/overview",
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(local).toHaveBeenCalledWith(
+      "/api/public/share/acme-corp-com/overview",
+      undefined,
     );
   });
 

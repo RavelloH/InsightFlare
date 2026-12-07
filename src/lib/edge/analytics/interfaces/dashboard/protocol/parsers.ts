@@ -5,6 +5,7 @@ import type {
   EventRecordSortKey,
   Interval,
   ListSort,
+  QueryContext,
   QueryWindow,
   SessionListSortKey,
   SortDirection,
@@ -15,6 +16,9 @@ import {
   DEFAULT_EVENT_RECORD_SORT,
   DEFAULT_SESSION_LIST_SORT,
   DEFAULT_VISITOR_LIST_SORT,
+  filterScopePreferenceFromDocument,
+  parseFilterUrlForAudience,
+  queryWindowToTime,
 } from "@/lib/edge/analytics/contract";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import { coerceNumber, ONE_DAY_MS } from "@/lib/edge/utils";
@@ -73,6 +77,28 @@ export function parseWindow(url: URL, nowMs = appNow()): QueryWindow | null {
     nowMs,
     timeZone,
   };
+}
+/** Build the canonical query used by both Demo transport boundaries. */
+export function parseMockDashboardQuery(url: URL, context: QueryContext) {
+  const window = parseWindow(url);
+  if (!window) return { ok: false, message: "Invalid time window" } as const;
+  try {
+    const filters = parseFilterUrlForAudience(context.policy.audience, url);
+    return {
+      ok: true,
+      query: {
+        context,
+        time: queryWindowToTime(window),
+        filters,
+        scopePreference: filterScopePreferenceFromDocument(filters),
+      },
+    } as const;
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof Error ? error.message : "Invalid filters",
+    } as const;
+  }
 }
 export function parseLimit(url: URL, fallback = 20, max = 500): number {
   const value = Math.floor(
