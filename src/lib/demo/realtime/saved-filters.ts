@@ -552,3 +552,19 @@ export function handleDemoSavedFilters(input: {
   }
   return demoNotFound("Saved filter not found");
 }
+
+export function snapshotDemoSavedFilters() {
+  return structuredClone({
+    entries: [...filtersBySite.entries()],
+    nextFilterId,
+  });
+}
+export function restoreDemoSavedFilters(state: {
+  entries: [string, SavedFilter[]][];
+  nextFilterId: number;
+}) {
+  filtersBySite.clear();
+  for (const [siteId, filters] of structuredClone(state.entries))
+    filtersBySite.set(siteId, filters);
+  nextFilterId = state.nextFilterId;
+}

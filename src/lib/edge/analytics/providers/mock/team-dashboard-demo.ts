@@ -5,7 +5,7 @@ import {
   getDemoTeams,
   getDemoUser,
 } from "@/lib/demo/admin/users";
-import { generateDemoTeamDashboard } from "@/lib/demo/realtime/team-dashboard";
+import { readDemoTeamDashboardData } from "@/lib/demo/runtime/team-query";
 import type { TeamDashboardQueryResult } from "@/lib/edge/analytics/providers/d1/internal/team";
 import type {
   ReadTeamDashboardInput,
@@ -13,10 +13,6 @@ import type {
   TeamDashboardScope,
 } from "@/lib/edge/analytics/providers/d1/operations/team-dashboard";
 import type { EdgeSessionClaims } from "@/lib/edge/auth/session-auth";
-type DemoTeamDashboardEnvelope = {
-  readonly ok: boolean;
-  readonly data?: TeamDashboardQueryResult["data"];
-};
 function demoSession(): EdgeSessionClaims {
   const user = getDemoUser();
   return {
@@ -51,33 +47,5 @@ export async function resolveDemoTeamDashboardScope(
 export async function readDemoTeamDashboard(
   input: ReadTeamDashboardInput,
 ): Promise<TeamDashboardQueryResult> {
-  const generated = generateDemoTeamDashboard(input.teamId, {
-    from: input.window.startMs,
-    to: input.window.endExclusiveMs,
-    interval: input.interval,
-    timeZone: input.window.timeZone,
-  }) as DemoTeamDashboardEnvelope;
-  if (!generated.ok || !generated.data) {
-    throw new Error("demo_team_dashboard_generation_failed");
-  }
-
-  const allowedSiteIds = input.allowedSiteIds
-    ? new Set(input.allowedSiteIds)
-    : null;
-  const sites = allowedSiteIds
-    ? generated.data.sites.filter((site) => allowedSiteIds.has(site.id))
-    : generated.data.sites;
-
-  return {
-    data: {
-      sites,
-      trend: generated.data.trend.map((bucket) => ({
-        ...bucket,
-        sites: allowedSiteIds
-          ? bucket.sites.filter((site) => allowedSiteIds.has(site.siteId))
-          : bucket.sites,
-      })),
-    },
-    source: "mock",
-  };
+  return readDemoTeamDashboardData(input);
 }

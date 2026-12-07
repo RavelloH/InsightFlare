@@ -3875,13 +3875,14 @@ describe("Dashboard Client Data Processing Utilities", () => {
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
-    it("should keep demo detail requests on the network path", async () => {
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValue(freshJsonResponse({ ok: true, data: null }));
+    it("routes demo detail requests through the local Worker transport", async () => {
+      const fetchMock = vi.fn();
       globalThis.fetch = fetchMock as any;
       const controller = new AbortController();
-
+      const transport = await import("@/lib/demo/transport/client");
+      const local = vi
+        .spyOn(transport, "fetchDemoBrowserJson")
+        .mockResolvedValue({ ok: true, data: null });
       process.env.VITE_DEMO_MODE = "1";
       try {
         await expect(
@@ -3890,20 +3891,20 @@ describe("Dashboard Client Data Processing Utilities", () => {
             "visitor-1",
             undefined,
             undefined,
-            {
-              signal: controller.signal,
-            },
+            { signal: controller.signal },
           ),
         ).resolves.toMatchObject({ ok: true, data: null });
+        expect(local).toHaveBeenCalledWith(
+          expect.stringContaining(
+            "/api/private/visitor-detail?siteId=demo-site-001",
+          ),
+          controller.signal,
+        );
+        expect(fetchMock).not.toHaveBeenCalled();
       } finally {
+        local.mockRestore();
         delete process.env.VITE_DEMO_MODE;
       }
-      expect(fetchMock).toHaveBeenCalledWith(
-        expect.stringContaining(
-          "/api/private/visitor-detail?siteId=demo-site-001",
-        ),
-        expect.objectContaining({ signal: controller.signal }),
-      );
     });
 
     it("should return empty field values when the field path is nullish", async () => {

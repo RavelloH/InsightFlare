@@ -77,6 +77,14 @@ export const DASHBOARD_QUERY_PATHS = [
   "team-dashboard",
 ] as const;
 
+const publicDashboardQueryPaths = new Set<string>([
+  ...PUBLIC_QUERY_PATHS,
+  "referrer-summary",
+]);
+export function isPublicDashboardQueryPath(pathname: string): boolean {
+  return publicDashboardQueryPaths.has(pathname);
+}
+
 const PUBLIC_HIDDEN_FILTER_PARAMS = new Set(["query", "sourceLink"]);
 const PUBLIC_HIDDEN_FILTER_OPTION_KEYS = new Set(["sourceLink"]);
 const PUBLIC_HIDDEN_CROSS_DIMENSIONS = new Set([

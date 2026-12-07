@@ -298,6 +298,10 @@ export async function startSiteAnalyticsStream(input: {
       reads,
     });
   }
+  // Demo analytics are computed in the browser Worker after hydration.
+  // Keep authorization, shell data and annotation reads on their existing
+  // server paths; do not duplicate the expensive fixture calculation here.
+  if (import.meta.env.VITE_DEMO_MODE === "1") return reads;
   const allowedPaths = new Set(
     page === "events"
       ? [

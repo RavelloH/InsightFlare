@@ -103,46 +103,48 @@ describe("mock/socket", () => {
     expect(onmessage.mock.calls).toHaveLength(count);
   });
 
-  it("loads the initial dataset through a worker before opening", async () => {
+  it("opens through the shared Worker and receives only realtime protocol messages", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(BASE_TIME);
-    vi.spyOn(Math, "random")
-      .mockReturnValueOnce(0)
-      .mockReturnValueOnce(0.5)
-      .mockReturnValue(1);
     vi.stubGlobal("window", {});
     vi.stubGlobal("Worker", FakeWorker);
-    buildDemoFactDatasetMock.mockReturnValue(makeDataset([]));
-
     const socket = createMockRealtimeSocket({ siteId: SITE_ID });
     const onmessage = vi.fn();
+    const onopen = vi.fn();
     socket.onmessage = onmessage;
-
-    const worker = FakeWorker.instances[0];
-    expect(worker).toBeDefined();
-    expect(worker?.postMessage).toHaveBeenCalledWith({
-      type: "build",
-      siteId: SITE_ID,
-      from: expect.any(Number),
-      to: expect.any(Number),
+    socket.onopen = onopen;
+    const worker = FakeWorker.instances[0]!;
+    const request = worker.postMessage.mock.calls[0]![0];
+    expect(request).toMatchObject({
+      action: "open",
+      options: { siteId: SITE_ID },
     });
-
-    await vi.advanceTimersByTimeAsync(120);
-    expect(onmessage).not.toHaveBeenCalled();
-
-    worker?.onmessage?.({
+    expect(buildDemoFactDatasetMock).not.toHaveBeenCalled();
+    expect(socket.readyState).toBe(0);
+    worker.onmessage?.({
+      data: { socketId: request.socketId, event: "open" },
+    } as MessageEvent);
+    worker.onmessage?.({
       data: {
-        type: "ready",
-        dataset: makeDataset([]),
+        socketId: request.socketId,
+        event: "message",
+        data: JSON.stringify({
+          type: "snapshot",
+          data: { activeNow: 0, events: [], visits: [] },
+        }),
       },
     } as MessageEvent);
-
-    expect(worker?.terminate).toHaveBeenCalledTimes(1);
+    expect(onopen).toHaveBeenCalledOnce();
+    expect(socket.readyState).toBe(1);
     expect(messagesFrom(onmessage)).toEqual([
       expect.objectContaining({ type: "snapshot" }),
     ]);
-
     socket.close();
+    expect(worker.postMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ socketId: request.socketId, action: "close" }),
+    );
+    expect(worker.terminate).not.toHaveBeenCalled();
+    expect(socket.readyState).toBe(3);
   });
 
   it("slides an empty future queue and stops when no new visits are available", async () => {
