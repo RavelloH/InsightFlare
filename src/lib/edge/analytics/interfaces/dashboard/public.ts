@@ -8,6 +8,7 @@ import {
 } from "@/lib/edge/analytics/interfaces/dashboard/protocol/responses";
 import {
   applyPublicQueryPolicy,
+  isPublicDashboardQueryPath,
   operationForQueryRoute,
 } from "@/lib/edge/analytics/interfaces/dashboard/protocol/router";
 import type { Env } from "@/lib/edge/types";
@@ -72,22 +73,6 @@ const OVERVIEW_TABS: Readonly<Record<string, OverviewTab>> = {
   "overview-geo-timezone": "geo.timezone",
   "overview-geo-organization": "geo.organization",
 };
-const PUBLIC_QUERY_PATHS = new Set([
-  "overview",
-  "trend",
-  "pages",
-  "referrers",
-  "referrer-summary",
-  "pages-dashboard",
-  "retention",
-  "performance",
-  "event-types",
-  "filter-values",
-  "overview-geo-points",
-  ...Object.keys(SIMPLE_DIMENSIONS),
-  ...Object.keys(TECHNOLOGY_HANDLERS),
-  ...Object.keys(OVERVIEW_TABS),
-]);
 function responseContext(
   input: PublicQueryAdapterInput,
 ): ResponseContext | undefined {
@@ -98,7 +83,7 @@ function responseContext(
 export function executePublicQuery(
   input: PublicQueryAdapterInput,
 ): Promise<Response> {
-  if (!PUBLIC_QUERY_PATHS.has(input.pathname)) {
+  if (!isPublicDashboardQueryPath(input.pathname)) {
     return Promise.resolve(notFound());
   }
   const policy = applyPublicQueryPolicy(input.url);

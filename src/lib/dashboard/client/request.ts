@@ -351,6 +351,21 @@ export async function fetchPrivateJson<T>(
     : undefined;
   if (existing) return existing;
   const single = async () => {
+    if (
+      import.meta.env.VITE_DEMO_MODE === "1" &&
+      typeof window !== "undefined"
+    ) {
+      const { isDemoLocalRead, demoPublicQueryRoute } =
+        await import("@/lib/demo/transport/protocol");
+      if (
+        isDemoLocalRead(requestPath, params?.siteId) ||
+        (publicSlug && demoPublicQueryRoute(requestPath))
+      ) {
+        const { fetchDemoBrowserJson } =
+          await import("@/lib/demo/transport/client");
+        return fetchDemoBrowserJson<T>(url, options?.signal);
+      }
+    }
     const res = await fetch(url, {
       method: "GET",
       credentials: publicSlug ? "omit" : "include",
@@ -384,6 +399,20 @@ export async function fetchPrivateJsonMutate<T>(
   body?: unknown,
 ): Promise<T> {
   const url = `${path}${toQueryString(params)}`;
+  if (
+    import.meta.env.VITE_DEMO_MODE === "1" &&
+    typeof window !== "undefined" &&
+    typeof params?.siteId === "string" &&
+    params.siteId.startsWith("demo-site-")
+  ) {
+    const { isDemoLocalMutationPath } =
+      await import("@/lib/demo/transport/protocol");
+    if (isDemoLocalMutationPath(path, method)) {
+      const { fetchDemoBrowserJson } =
+        await import("@/lib/demo/transport/client");
+      return fetchDemoBrowserJson<T>(url, undefined, { method, body });
+    }
+  }
   const res = await fetch(url, {
     method,
     credentials: "include",

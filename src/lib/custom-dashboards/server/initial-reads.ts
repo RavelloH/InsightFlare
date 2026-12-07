@@ -67,6 +67,9 @@ export async function startDashboardReads(
     }),
   );
   const reads: DeferredPrivateReads = {};
+  // The Demo's site card reads use the browser query Worker. Keep the
+  // authorization checks above, but avoid duplicating fixture generation.
+  if (import.meta.env.VITE_DEMO_MODE === "1") return reads;
   const transports = new Map(
     [...readable].map((siteId) => [
       siteId,

@@ -9,11 +9,8 @@ import {
 } from "@/lib/edge/analytics/composition";
 import { createTeamDashboardQueryRuntime } from "@/lib/edge/analytics/composition/ssr-query-runtime";
 import {
-  buildCalendarBucketPlan,
   createQueryTime,
-  createTimeRange,
   filterConditionCount,
-  normalizeReportingTimeZone,
   parseFilterUrlForAudience,
   parseGoalFilter,
   siteQueryContext,
@@ -36,6 +33,8 @@ import {
 import { notFound } from "@/lib/edge/analytics/interfaces/dashboard/protocol/responses";
 import { operationForQueryRoute } from "@/lib/edge/analytics/interfaces/dashboard/protocol/router";
 import type { Env } from "@/lib/edge/types";
+
+import { teamDashboardBucketError } from "./protocol/team-buckets";
 const isDemoBuild = import.meta.env.VITE_DEMO_MODE === "1";
 export interface PrivateQueryAdapterInput {
   readonly env: Env;
@@ -589,34 +588,6 @@ function teamResponseContext(
         deferJsonSerialization: input.deferJsonSerialization,
       }
     : undefined;
-}
-function teamDashboardBucketError(
-  window: ReturnType<typeof parseWindow> extends infer Window
-    ? Exclude<Window, null>
-    : never,
-  interval: ReturnType<typeof parseInterval>,
-): Response | null {
-  // Keep the HTTP boundary aligned with the D1 provider's 2,000-bucket
-  // calendar plan limit. The provider intentionally truncates plans for
-  // callers that need partial data, but a dashboard trend must reject before
-  // that truncated plan is interpolated into a large SQL CASE expression.
-  if (
-    !Number.isSafeInteger(window.startMs) ||
-    !Number.isSafeInteger(window.endExclusiveMs)
-  ) {
-    return badRequest("Invalid time window");
-  }
-  const plan = buildCalendarBucketPlan({
-    range: createTimeRange(window.startMs, window.endExclusiveMs),
-    granularity: interval,
-    reportingTimeZone: normalizeReportingTimeZone(window.timeZone),
-  });
-  return plan.truncated
-    ? queryErrorResponse({
-        kind: "range-not-supported",
-        reason: "too-many-buckets",
-      })
-    : null;
 }
 /** Private team-dashboard adapter after authentication has resolved its team
  * scope. Caching remains at the Hono boundary. */

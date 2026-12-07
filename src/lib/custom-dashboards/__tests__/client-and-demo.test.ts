@@ -25,7 +25,11 @@ import {
   handleDemoDashboards,
 } from "@/lib/custom-dashboards/demo/store";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 function stubFetch(status: number, body: unknown, text = false) {
   const fetchMock = vi
@@ -80,6 +84,41 @@ describe("dashboard client API", () => {
     stubFetch(502, "<html>", true);
     const generic = await getDashboard("d1").catch((error) => error);
     expect(generic).toMatchObject({ status: 502, code: "request_failed" });
+  });
+
+  it("uses the local Demo transport and preserves typed revision conflicts", async () => {
+    vi.stubEnv("VITE_DEMO_MODE", "1");
+    vi.stubGlobal("window", {});
+    const fetchMock = stubFetch(500, {});
+    const transport = await import("@/lib/demo/transport/client");
+    const local = vi
+      .spyOn(transport, "fetchDemoBrowserJson")
+      .mockResolvedValueOnce({ items: [] })
+      .mockRejectedValueOnce(
+        new transport.DemoQueryError(409, {
+          error: { code: "dashboard_revision_conflict", currentRevision: 7 },
+        }),
+      );
+    await expect(listDashboards(null)).resolves.toEqual({ items: [] });
+    await expect(
+      updateDashboard("d1", { expectedRevision: 2, name: "B" }),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: "dashboard_revision_conflict",
+      currentRevision: 7,
+    });
+    expect(local).toHaveBeenNthCalledWith(
+      1,
+      "/api/private/dashboards",
+      undefined,
+    );
+    expect(local).toHaveBeenNthCalledWith(
+      2,
+      "/api/private/dashboards/d1",
+      undefined,
+      { method: "PATCH", body: { expectedRevision: 2, name: "B" } },
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("fetches lists and details through query options", async () => {

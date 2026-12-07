@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
 import { startDashboardReads } from "@/lib/custom-dashboards/server/initial-reads";
@@ -59,6 +59,19 @@ describe("SSR dashboard card reads", () => {
     vi.mocked(resolveSsrPrivateSite).mockImplementation(async (_r, _e, id) =>
       id === "readable" ? { id } : null,
     );
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("skips Demo SSR calculations while preserving site checks", async () => {
+    vi.stubEnv("VITE_DEMO_MODE", "1");
+    const reads = await startDashboardReads(config, {
+      request: new Request("https://app.test/zh/app"),
+      env: {} as never,
+    });
+    expect(reads).toEqual({});
+    expect(resolveSsrPrivateSite).toHaveBeenCalledTimes(2);
+    expect(createSsrPrivateReadTransport).not.toHaveBeenCalled();
   });
 
   it("streams reads only for sites the viewer can read", async () => {

@@ -27,6 +27,36 @@ async function request<T>(
   path: string,
   init: RequestInit & { signal?: AbortSignal } = {},
 ): Promise<T> {
+  if (import.meta.env.VITE_DEMO_MODE === "1" && typeof window !== "undefined") {
+    const { fetchDemoBrowserJson, DemoQueryError } =
+      await import("@/lib/demo/transport/client");
+    const method = init.method ?? "GET";
+    try {
+      if (method === "GET")
+        return await fetchDemoBrowserJson<T>(path, init.signal);
+      if (method === "POST" || method === "PATCH" || method === "DELETE")
+        return await fetchDemoBrowserJson<T>(path, undefined, {
+          method,
+          body:
+            typeof init.body === "string" ? JSON.parse(init.body) : undefined,
+        });
+      throw new DashboardRequestError(405, "request_failed");
+    } catch (error) {
+      if (!(error instanceof DemoQueryError)) throw error;
+      const body = error.payload as {
+        error?: { code?: string; currentRevision?: number };
+      } | null;
+      throw new DashboardRequestError(
+        error.status,
+        typeof body?.error?.code === "string"
+          ? (body.error.code as DashboardErrorCode)
+          : "request_failed",
+        typeof body?.error?.currentRevision === "number"
+          ? body.error.currentRevision
+          : undefined,
+      );
+    }
+  }
   const response = await fetch(path, {
     credentials: "include",
     cache: "no-store",

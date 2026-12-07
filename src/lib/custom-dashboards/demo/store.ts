@@ -217,3 +217,15 @@ export function handleDemoDashboards(input: {
   }
   return error(405, "method_not_allowed");
 }
+
+/** The tab-local checkpoint shares the lifetime of referenced goal/funnel definitions. */
+export function snapshotDemoDashboards(): DashboardDetail[] {
+  seed();
+  return structuredClone([...store.values()].map((entry) => entry.detail));
+}
+
+export function restoreDemoDashboards(items: DashboardDetail[]): void {
+  seeded = true;
+  store.clear();
+  for (const detail of structuredClone(items)) store.set(detail.id, { detail });
+}
