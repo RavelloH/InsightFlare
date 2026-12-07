@@ -72,6 +72,7 @@ import {
   getUiGalleryCategoryLabel,
   getUiGalleryCopy,
 } from "@/components/ui-gallery/copy";
+import { useHydrated } from "@/hooks/use-hydrated";
 import { APP_WEBSITE_URL } from "@/lib/constants";
 import { resolveLocale } from "@/lib/i18n/config";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
@@ -145,6 +146,7 @@ export function UiGalleryShell() {
   const switchToZhTw = "/zh-tw" + localePath;
   const switchToJa = "/ja" + localePath;
   const messages = getRuntimeMessages(locale);
+  const hydrated = useHydrated();
   const [query, setQuery] = useState("");
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const categories = uiGalleryCategories;
@@ -196,6 +198,7 @@ export function UiGalleryShell() {
             <label className="group-data-[collapsible=icon]:hidden relative block w-full pb-2">
               <SidebarInput
                 aria-label={galleryMessages.searchLabel}
+                data-ui-search-ready={hydrated ? "true" : "false"}
                 placeholder={galleryMessages.searchPlaceholder}
                 value={query}
                 onChange={(event) => setQuery(event.currentTarget.value)}

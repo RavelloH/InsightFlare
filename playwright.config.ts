@@ -14,7 +14,18 @@ if (!baseURL) {
 
 export default defineConfig({
   testDir: "./e2e",
-  snapshotPathTemplate: "{testDir}/{testFileName}-snapshots/{arg}{ext}",
+  // Reference images are private test artifacts, not public source files.
+  // Supply an approved reference directory for the current host platform.
+  snapshotPathTemplate: process.env.INSIGHTFLARE_E2E_SNAPSHOT_DIR
+    ? path.resolve(
+        process.env.INSIGHTFLARE_E2E_SNAPSHOT_DIR,
+        "{platform}",
+        "{testFileName}-snapshots",
+        "{arg}{ext}",
+      )
+    : "{testDir}/{testFileName}-snapshots/{arg}{ext}",
+  // Only an explicit --update-snapshots run may generate reference images.
+  updateSnapshots: "none",
   outputDir: process.env.INSIGHTFLARE_E2E_ARTIFACTS || "test-results",
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),
