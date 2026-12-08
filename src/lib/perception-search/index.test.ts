@@ -44,6 +44,8 @@ describe("safe extraction whitelist", () => {
     ["session.id", "456"],
     ["page.path", "/checkout?email=test@example.com"],
     ["page.path", "/account/550e8400-e29b-41d4-a716-446655440000"],
+    ["page.path", "/account/550E8400-E29B-71D4-A716-446655440000"],
+    ["page.path", "/account/550e8400-e29b-81d4-b716-446655440000"],
     ["page.path", "/search%3Ftoken%3D1"],
     ["referrer.domain", "https://example.com/path?x=1"],
     ["event.name", "user@email.test"],

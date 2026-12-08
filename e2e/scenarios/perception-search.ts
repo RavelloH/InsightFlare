@@ -370,18 +370,16 @@ export function registerPerceptionScenarios(context: E2eContext) {
       )
       .toBe(0);
     await tab.getByTestId("perception-search-trigger").click();
-    // The cross-tab clear discards local observations but preserves the live
-    // site grant. The site-scoped search must not expose stale local results.
-    const input = tab.getByRole("combobox", {
-      name: /搜索页面、指标或数据/u,
-    });
-    // Previously observed pages must disappear even if their IndexedDB
-    // deletion was still pending when the dialog opened.
+    // A full session clear revokes all search authorization, not merely the
+    // persisted observations. The stale tab must not offer a site lookup.
+    const input = tab.getByRole("combobox", { name: /搜索团队/u });
+    await expect(input).toBeVisible();
     await input.fill("/product");
     await expect(tab.getByRole("group", { name: "数据" })).toHaveCount(0);
+    await expect(tab.getByRole("option")).toHaveCount(0);
     await expect(
-      tab.getByRole("option", { name: /^在 .+ 中查找“\/product”页面/u }),
-    ).toBeVisible();
+      tab.getByRole("combobox", { name: /搜索页面、指标或数据/u }),
+    ).toHaveCount(0);
     await tab.close();
   });
 
@@ -470,9 +468,15 @@ export function registerPerceptionScenarios(context: E2eContext) {
     await signIn(page, "owner-a", context.passwords.ownerA);
     await page.goto("/zh/app/" + team.slug, { waitUntil: "domcontentloaded" });
     const trigger = page.getByTestId("perception-search-trigger");
-    await expect(trigger).toHaveText(/搜索站点/u);
+    await expect(
+      page.locator("[data-page-transition]").first(),
+    ).toHaveAttribute("data-page-transition-ready", "true", {
+      timeout: 20_000,
+    });
+    await expect(trigger).toHaveAccessibleName("搜索");
     await trigger.click();
     const input = page.getByRole("combobox", { name: /搜索站点/u });
+    await expect(input).toBeVisible();
     await expect(page.getByRole("group", { name: "站点" })).toBeVisible();
     await expect(page.getByRole("group", { name: "指标" })).toHaveCount(0);
     await input.fill(site.domain);
@@ -485,11 +489,18 @@ export function registerPerceptionScenarios(context: E2eContext) {
       new RegExp("/zh/app/" + team.slug + "/" + slug + "(?:$|[?#])"),
     );
 
-    await expect(trigger).toHaveText(/搜索页面、指标或数据/u);
+    await expect(
+      page.locator("[data-page-transition]").first(),
+    ).toHaveAttribute("data-page-transition-ready", "true", {
+      timeout: 20_000,
+    });
+    await expect(trigger).toHaveAccessibleName("搜索");
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
     await trigger.click();
     const metricsInput = page.getByRole("combobox", {
       name: /搜索页面、指标或数据/u,
     });
+    await expect(metricsInput).toBeVisible();
     await expect(page.getByRole("group", { name: "指标" })).toBeVisible();
     await expect(page.getByRole("group", { name: "分析页面" })).toBeVisible();
     await metricsInput.fill("bounce rate");
@@ -537,7 +548,7 @@ export function registerPerceptionScenarios(context: E2eContext) {
     await expect(input).toBeFocused();
     await input.fill(uuid);
     await expect(
-      page.getByRole("option", { name: /^在 .+ 中查找“.+”访客/u }),
+      page.getByRole("option", { name: /^在 .+ 中查找“.+”\s*访客$/u }),
     ).toBeVisible();
     expect(requests).toHaveLength(0);
     await input.press("Enter");

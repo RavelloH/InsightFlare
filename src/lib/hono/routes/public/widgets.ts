@@ -24,8 +24,7 @@ import {
   renderWidgetPlaceholder,
   widgetDocumentCsp,
 } from "@/lib/widgets/embed";
-import { cachedWidgetSiteBelongsToTeam } from "@/lib/widgets/ownership-cache";
-import { readWidget } from "@/lib/widgets/store";
+import { readWidget, widgetSiteBelongsToTeam } from "@/lib/widgets/store";
 import { localeCookie, requestLocale } from "@/middleware";
 
 const isDemoBuild = import.meta.env.VITE_DEMO_MODE === "1";
@@ -41,11 +40,7 @@ publicWidgetDataRoutes.onError((error, c) => {
   return c.json({ error: "unavailable" }, 503, { "cache-control": "no-store" });
 });
 
-async function resolveWidget(
-  env: Env,
-  identifier: string,
-  ctx?: Pick<ExecutionContext, "waitUntil">,
-) {
+async function resolveWidget(env: Env, identifier: string) {
   const uuid = widgetUuidSchema.safeParse(identifier);
   if (!uuid.success) return { status: "not-found" } as const;
   const widget = isDemoBuild
@@ -60,12 +55,9 @@ async function resolveWidget(
           widget.teamId,
           widget.siteId,
         )
-      : await cachedWidgetSiteBelongsToTeam(
-          env,
-          widget.teamId,
-          widget.siteId,
-          ctx,
-        ))
+      : // A cached positive ownership result can outlive a deletion or team
+        // transfer. Verify against D1 before accessing any aggregate cache.
+        await widgetSiteBelongsToTeam(env, widget.teamId, widget.siteId))
   ) {
     return { status: "not-found" } as const;
   }
@@ -154,17 +146,15 @@ widgetPageRoutes.get("/:uuid", async (c) => {
       },
     });
   }
-  const resolved = await resolveWidget(
-    c.env,
-    c.req.param("uuid"),
-    executionContext(c),
-  ).catch((error: unknown) => {
-    c.get("observabilityLogger")?.error(
-      "widget.page.unavailable",
-      errorLogData(error),
-    );
-    return null;
-  });
+  const resolved = await resolveWidget(c.env, c.req.param("uuid")).catch(
+    (error: unknown) => {
+      c.get("observabilityLogger")?.error(
+        "widget.page.unavailable",
+        errorLogData(error),
+      );
+      return null;
+    },
+  );
   if (!resolved) return placeholderHtml("unavailable", 503, locale);
   if (resolved.status === "not-found") {
     return placeholderHtml("not-found", 404, locale);
@@ -216,11 +206,7 @@ publicWidgetDataRoutes.get("/assets/:file", async (c) => {
 });
 
 publicWidgetDataRoutes.get("/:uuid/data", async (c) => {
-  const resolved = await resolveWidget(
-    c.env,
-    c.req.param("uuid"),
-    executionContext(c),
-  );
+  const resolved = await resolveWidget(c.env, c.req.param("uuid"));
   if (resolved.status !== "published") {
     return c.json(
       { error: resolved.status },

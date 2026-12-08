@@ -248,7 +248,9 @@ export function registerWidgetScenarios(context: E2eContext) {
     const team = context.seed.teams.teamA!;
     await signIn(page, "owner-a", context.passwords.ownerA);
     await page.goto(`/en/app/${team.slug}/widgets`);
-    const create = page.getByRole("button", { name: "Create widget" });
+    const create = page
+      .getByRole("region", { name: "Your widgets" })
+      .getByRole("button", { name: "Create widget", exact: true });
     await expect(create).toBeEnabled({ timeout: 20_000 });
     await create.click();
     const editor = page.getByRole("dialog");
@@ -273,8 +275,13 @@ export function registerWidgetScenarios(context: E2eContext) {
     const embedDialog = page.getByRole("dialog", { name: "Embed code" });
     await expect(embedDialog).toBeVisible();
     // Embed code is now a syntax-highlighted read-only viewer.
-    await expect(embedDialog.locator("code")).toContainText(
+    const snippets = embedDialog.locator("code");
+    await expect(snippets).toHaveCount(2);
+    await expect(snippets.filter({ hasText: /<iframe src=/ })).toContainText(
       /<iframe src="[^"]+\/widget\/[\da-f-]+"/,
+    );
+    await expect(snippets.filter({ hasText: /<script src=/ })).toContainText(
+      /<script src="[^"]+"/,
     );
     await expect(
       embedDialog.getByRole("button", { name: "Copy embed code" }),

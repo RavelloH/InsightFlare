@@ -1,18 +1,38 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
+// The gallery renders canonical prop cards, not the old standalone fixture grid.
 export async function openUiFixture(
   page: Page,
   component: string,
-  fixtureId: string,
+  prop: string,
+  value: string,
 ): Promise<Locator> {
-  await page.goto("/zh/ui/" + component + "#" + fixtureId);
-  const fixture = getUiFixture(page, fixtureId);
+  await page.goto("/en/ui/" + component + "#" + encodeURIComponent(prop), {
+    waitUntil: "domcontentloaded",
+  });
+  const fixture = getUiFixture(page, prop, value);
+  await expect(fixture).toHaveCount(1);
   await expect(fixture).toBeVisible();
+  await expect(fixture.locator('[data-ui-preview-ready="true"]')).toHaveCount(
+    1,
+    { timeout: 30_000 },
+  );
   return fixture;
 }
 
-export function getUiFixture(page: Page, fixtureId: string): Locator {
-  return page.locator('[data-ui-fixture="' + fixtureId + '"]');
+export function getUiFixture(page: Page, prop: string, value: string): Locator {
+  return page
+    .locator("[data-ui-prop-card=" + JSON.stringify(prop) + "]")
+    .locator("[data-ui-prop-value=" + JSON.stringify(value) + "]");
+}
+
+async function expectRealtimePlotReady(fixture: Locator) {
+  const chart = fixture.locator("[data-slot='chart']");
+  await expect(chart).toHaveCSS("opacity", "1");
+  const curves = chart.locator("path.recharts-area-curve");
+  await expect(curves).toHaveCount(2);
+  await expect(curves.nth(0)).toBeVisible();
+  await expect(curves.nth(1)).toBeVisible();
 }
 
 export function registerUiGalleryScenarios(): void {
@@ -20,7 +40,16 @@ export function registerUiGalleryScenarios(): void {
     test("shows a searchable index and stable component fixtures", async ({
       page,
     }) => {
-      await page.goto("/zh/ui");
+      test.setTimeout(90_000);
+      // Check the localized shell before exercising the English fixtures.
+      await page.goto("/zh/ui", { waitUntil: "domcontentloaded" });
+      await expect(
+        page.getByRole("heading", { name: "UI 组件", exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("textbox", { name: "搜索 UI 组件" }),
+      ).toBeVisible();
+      await page.goto("/en/ui", { waitUntil: "domcontentloaded" });
       await expect(
         page.getByRole("heading", { name: "UI Components" }),
       ).toBeVisible();
@@ -34,6 +63,9 @@ export function registerUiGalleryScenarios(): void {
 
       const search = page.getByRole("textbox", {
         name: "Search UI components",
+      });
+      await expect(search).toHaveAttribute("data-ui-search-ready", "true", {
+        timeout: 30_000,
       });
       await search.fill("goal");
       await expect(
@@ -50,7 +82,7 @@ export function registerUiGalleryScenarios(): void {
     });
 
     test("returns 404 for an unknown component slug", async ({ page }) => {
-      const response = await page.goto("/zh/ui/not-a-component");
+      const response = await page.goto("/en/ui/not-a-component");
       expect(response?.status()).toBe(404);
     });
 
@@ -60,21 +92,23 @@ export function registerUiGalleryScenarios(): void {
       const buttonFixture = await openUiFixture(
         page,
         "button",
-        "button.variant.default",
+        "variant",
+        "default",
       );
       const saveButton = buttonFixture.getByRole("button", { name: "Save" });
       await saveButton.focus();
       await expect(saveButton).toBeFocused();
 
-      const disabledFixture = getUiFixture(page, "button.state.disabled");
+      const disabledFixture = getUiFixture(page, "disabled", "true");
       await expect(
-        disabledFixture.getByRole("button", { name: "Unavailable" }),
+        disabledFixture.getByRole("button", { name: "Save" }),
       ).toBeDisabled();
 
       const inputFixture = await openUiFixture(
         page,
         "input",
-        "input.state.invalid",
+        "aria-invalid",
+        "true",
       );
       await expect(inputFixture.locator("input")).toHaveAttribute(
         "aria-invalid",
@@ -86,7 +120,8 @@ export function registerUiGalleryScenarios(): void {
       const fixture = await openUiFixture(
         page,
         "select",
-        "select.state.weekly",
+        "defaultValue",
+        "weekly",
       );
       const trigger = fixture.getByRole("combobox", {
         name: "Reporting interval",
@@ -99,10 +134,12 @@ export function registerUiGalleryScenarios(): void {
     test("opens and dismisses the Dialog, Popover, Tooltip, and Drawer", async ({
       page,
     }) => {
+      test.setTimeout(90_000);
       const dialogFixture = await openUiFixture(
         page,
         "dialog",
-        "dialog.scenario.confirmation",
+        "defaultOpen",
+        "false",
       );
       await dialogFixture.getByRole("button", { name: "Open dialog" }).click();
       await expect(page.getByRole("dialog")).toContainText("Review changes");
@@ -112,19 +149,25 @@ export function registerUiGalleryScenarios(): void {
       const popoverFixture = await openUiFixture(
         page,
         "popover",
-        "popover.scenario.preview",
+        "defaultOpen",
+        "false",
       );
       await popoverFixture
         .getByRole("button", { name: "Open details" })
         .click();
-      await expect(page.getByText("Quick details")).toBeVisible();
+      const popoverHeading = page.getByRole("heading", {
+        name: "Quick details",
+        exact: true,
+      });
+      await expect(popoverHeading).toBeVisible();
       await page.keyboard.press("Escape");
-      await expect(page.getByText("Quick details")).toHaveCount(0);
+      await expect(popoverHeading).toHaveCount(0);
 
       const tooltipFixture = await openUiFixture(
         page,
         "tooltip",
-        "tooltip.scenario.help",
+        "defaultOpen",
+        "false",
       );
       await tooltipFixture
         .getByRole("button", { name: "What is this?" })
@@ -136,7 +179,8 @@ export function registerUiGalleryScenarios(): void {
       const drawerFixture = await openUiFixture(
         page,
         "drawer",
-        "drawer.scenario.details",
+        "defaultOpen",
+        "false",
       );
       await drawerFixture.getByRole("button", { name: "Open drawer" }).click();
       await expect(page.getByRole("dialog")).toContainText("Session details");
@@ -150,7 +194,8 @@ export function registerUiGalleryScenarios(): void {
       const calendar = await openUiFixture(
         page,
         "calendar",
-        "calendar.state.month",
+        "defaultMonth",
+        "september-2025",
       );
       await calendar.getByRole("button", { name: /next month/i }).click();
       await expect(calendar).toContainText("October 2025");
@@ -158,7 +203,8 @@ export function registerUiGalleryScenarios(): void {
       const switchFixture = await openUiFixture(
         page,
         "switch",
-        "switch.state.on",
+        "defaultChecked",
+        "true",
       );
       const notifications = switchFixture.getByRole("switch", {
         name: "Enable notifications",
@@ -167,26 +213,36 @@ export function registerUiGalleryScenarios(): void {
       await notifications.click();
       await expect(notifications).toHaveAttribute("data-state", "unchecked");
 
-      await openUiFixture(
+      const menuFixture = await openUiFixture(
         page,
         "dropdown-menu",
-        "dropdown-menu.scenario.actions",
+        "defaultOpen",
+        "false",
       );
+      await menuFixture.getByRole("button", { name: "Report actions" }).click();
       await page.getByRole("menuitem", { name: "Export CSV" }).click();
       await expect(page.getByRole("menu")).toHaveCount(0);
 
-      await openUiFixture(
+      const alertFixture = await openUiFixture(
         page,
         "alert-dialog",
-        "alert-dialog.scenario.confirmation",
+        "defaultOpen",
+        "false",
       );
+      await alertFixture.getByRole("button", { name: "Remove report" }).click();
       await expect(page.getByRole("alertdialog")).toContainText(
         "Remove saved report?",
       );
       await page.getByRole("button", { name: "Cancel" }).click();
       await expect(page.getByRole("alertdialog")).toHaveCount(0);
 
-      await openUiFixture(page, "sheet", "sheet.scenario.settings");
+      const sheetFixture = await openUiFixture(
+        page,
+        "sheet",
+        "defaultOpen",
+        "false",
+      );
+      await sheetFixture.getByRole("button", { name: "Open settings" }).click();
       await expect(page.getByRole("dialog")).toContainText("Display settings");
       await page.keyboard.press("Escape");
       await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -198,52 +254,65 @@ export function registerUiGalleryScenarios(): void {
       const table = await openUiFixture(
         page,
         "table",
-        "table.scenario.analytics",
+        "children",
+        "three-rows",
       );
       await expect(table).toContainText("/pricing");
 
-      const sidebar = await openUiFixture(
-        page,
-        "sidebar",
-        "sidebar.scenario.navigation",
-      );
+      const sidebar = await openUiFixture(page, "sidebar", "side", "left");
       await expect(
         sidebar.getByRole("button", { name: "Overview" }),
       ).toHaveAttribute("data-active", "true");
 
-      const card = await openUiFixture(page, "card", "card.scenario.metric");
+      const card = await openUiFixture(page, "card", "children", "metric-card");
       await expect(card).toContainText("1,284");
 
       const goal = await openUiFixture(
         page,
         "goal-visualization",
-        "goals.goal-visualization.with-comparison",
+        "visitors",
+        "with-comparison",
       );
       await expect(goal).toContainText("+25.0%");
-      await expect(goal.getByRole("progressbar")).toHaveCount(2);
+      const conversion = getUiFixture(
+        page,
+        "visitorConversion",
+        "with-comparison",
+      );
+      await expect(conversion.getByRole("progressbar")).toHaveCount(2);
+      await expect(
+        getUiFixture(page, "sessions", "with-comparison"),
+      ).toContainText("-8.0%");
     });
 
     test("renders Funnel and traffic share Product UI fixtures", async ({
       page,
     }) => {
-      const funnel = await openUiFixture(page, "funnel", "funnel.state.ready");
+      const funnel = await openUiFixture(page, "funnel", "state", "ready");
+      await expect(funnel).toContainText("Visited a landing page");
       await expect(funnel).toContainText("Viewed pricing");
-      await expect(funnel).toContainText("Sessions");
-      await expect(funnel).toContainText("Visitors");
+      await expect(funnel).toContainText("Started a trial");
+      await expect(funnel).toContainText("converted sessions");
+      await expect(funnel).toContainText("343/2,400");
+      await expect(funnel).toContainText("14.3%");
+      await expect(funnel).toContainText("61%");
+      await expect(funnel).toContainText("27.2%");
 
       const funnelComparison = await openUiFixture(
         page,
         "funnel",
-        "funnel.state.with-comparison",
+        "comparison",
+        "ready",
       );
       await expect(funnelComparison).toContainText("Overall conversion");
-      await expect(funnelComparison).toContainText("14%");
-      await expect(funnelComparison).toContainText("+16.7%");
+      await expect(funnelComparison).toContainText("14.3%");
+      await expect(funnelComparison).toContainText("+19.2%");
 
       const sharing = await openUiFixture(
         page,
         "sharing",
-        "sharing.share-breakdown.with-comparison",
+        "comparisonItems",
+        "previous period",
       );
       await expect(sharing).toContainText("Traffic sources");
       await expect(sharing).toContainText("Previous period");
@@ -262,46 +331,79 @@ export function registerUiGalleryScenarios(): void {
       const realtime = await openUiFixture(
         page,
         "realtime-traffic-trend",
-        "realtime-traffic-trend.state.ready",
+        "state",
+        "ready",
       );
       await expect(realtime).toContainText("Realtime traffic");
       await expect(realtime).toContainText("Visitors");
       await expect(realtime).toContainText("Views");
       await expect(realtime.locator("[data-slot='chart'] svg")).toBeVisible();
+      await expectRealtimePlotReady(realtime);
     });
 
     test("captures representative canonical visual states", async ({
       page,
     }) => {
       test.setTimeout(120_000);
-      await page.setViewportSize({ width: 1280, height: 720 });
-      await page.evaluate(async () => document.fonts.ready);
+      await page.setViewportSize({ width: 1280, height: 900 });
 
       const fixtures = [
-        ["button", "button.variant.default"],
-        ["button", "button.variant.outline"],
-        ["button", "button.variant.destructive"],
-        ["table", "table.scenario.analytics"],
-        ["goal-visualization", "goals.goal-visualization.with-comparison"],
-        ["funnel", "funnel.state.with-comparison"],
-        ["realtime-traffic-trend", "realtime-traffic-trend.state.ready"],
-        ["sharing", "sharing.share-breakdown.with-comparison"],
+        ["button", "variant", "default"],
+        ["button", "variant", "outline"],
+        ["button", "variant", "destructive"],
+        ["table", "children", "three-rows"],
+        ["goal-visualization", "visitors", "with-comparison"],
+        ["goal-visualization", "visitorConversion", "with-comparison"],
+        ["funnel", "comparison", "ready"],
+        ["realtime-traffic-trend", "state", "ready"],
+        ["sharing", "comparisonItems", "previous period"],
       ] as const;
 
-      for (const [component, fixtureId] of fixtures) {
-        const fixture = await openUiFixture(page, component, fixtureId);
-        await page.mouse.move(0, 0);
-        await expect(fixture).toHaveScreenshot(`${fixtureId}.png`, {
-          animations: "disabled",
-          caret: "hide",
-          maxDiffPixelRatio: 0.02,
+      for (const [component, prop, value] of fixtures) {
+        const fixture = await openUiFixture(page, component, prop, value);
+        await page.evaluate(async () => document.fonts.ready);
+        await fixture.evaluate((element) => {
+          element.scrollIntoView({
+            block: "center",
+            inline: "nearest",
+            behavior: "instant",
+          });
         });
+        await expect
+          .poll(() =>
+            fixture.evaluate((element) => {
+              const rect = element.getBoundingClientRect();
+              const inset = 8;
+              return [
+                [rect.left + inset, rect.top + inset],
+                [rect.right - inset, rect.top + inset],
+                [rect.left + inset, rect.bottom - inset],
+                [rect.right - inset, rect.bottom - inset],
+              ].every(([x, y]) =>
+                element.contains(document.elementFromPoint(x, y)),
+              );
+            }),
+          )
+          .toBe(true);
+        if (component === "realtime-traffic-trend") {
+          await expectRealtimePlotReady(fixture);
+        }
+        await page.mouse.move(0, 0);
+        await expect(fixture).toHaveScreenshot(
+          `${component}.${prop}.${value.replaceAll(" ", "-")}.png`,
+          {
+            animations: "disabled",
+            caret: "hide",
+            maxDiffPixelRatio: 0.02,
+          },
+        );
       }
 
       const dialogFixture = await openUiFixture(
         page,
         "dialog",
-        "dialog.scenario.confirmation",
+        "defaultOpen",
+        "false",
       );
       await dialogFixture.getByRole("button", { name: "Open dialog" }).click();
       await expect(page.getByRole("dialog")).toHaveScreenshot(

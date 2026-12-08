@@ -36,6 +36,11 @@ test.describe.serial("InsightFlare E2E", () => {
   registerNonFunnelCoverageScenarios(context);
   registerSystemLifecycleScenarios(context);
   registerLayerSystemScenarios(context);
+});
+
+// These cases create independent data or exercise public component fixtures.
+// A failing shared-data scenario must not prevent their diagnostics.
+test.describe("InsightFlare independent E2E", () => {
   registerUiGalleryScenarios();
   registerOverviewPreviewScenario(context);
   registerRealtimeRevocationScenario(context);

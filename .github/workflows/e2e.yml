@@ -9,16 +9,27 @@ permissions:
 
 env:
   CI: true
+  HUSKY: "0"
+  # A reviewed reference source, not the candidate under test. Keep the
+  # lightweight reference tag reachable even after a squash merge.
+  VISUAL_REFERENCE_REF: refs/tags/visual-reference-v0.8-rc1
+  VISUAL_REFERENCE_SHA: 6d56de68adc8454f66de824ec0f2477e233bd62b
 
 jobs:
   e2e:
-    name: Full E2E
+    name: Full E2E (${{ matrix.engine }})
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [v1, v2]
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -37,14 +48,51 @@ jobs:
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps chromium
 
+      # The repository policy excludes binary development artifacts. Recreate
+      # the Linux reference from its pinned source in a separate worktree.
+      # Never generate references from the candidate or publish the PNGs.
+      - name: Prepare pinned Linux visual reference
+        id: visual-reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          reference="$RUNNER_TEMP/insightflare-visual-reference"
+          snapshots="$RUNNER_TEMP/insightflare-visual-baselines"
+          test ! -e "$reference"
+          test ! -e "$snapshots"
+          git fetch --no-tags --depth=1 origin "$VISUAL_REFERENCE_REF"
+          test "$(git rev-parse FETCH_HEAD)" = "$VISUAL_REFERENCE_SHA"
+          git worktree add --detach "$reference" "$VISUAL_REFERENCE_SHA"
+          (
+            cd "$reference"
+            pnpm install --frozen-lockfile
+            pnpm exec playwright install chromium
+            INSIGHTFLARE_E2E_SNAPSHOT_DIR="$snapshots" pnpm run test:e2e --ingest-engine v2 --grep 'captures representative canonical visual states' --update-snapshots
+          )
+          cd "$snapshots"
+          test "$(find linux -type f -name '*.png' | wc -l)" -eq 10
+          find linux -type f -name '*.png' -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/insightflare-visual-reference.sha256"
+
       - name: Run E2E
-        run: pnpm run test:e2e
+        shell: bash
+        run: |
+          set -euo pipefail
+          INSIGHTFLARE_E2E_SNAPSHOT_DIR="$RUNNER_TEMP/insightflare-visual-baselines" pnpm run test:e2e --ingest-engine ${{ matrix.engine }}
+
+      - name: Verify visual reference unchanged
+        if: ${{ always() && steps.visual-reference.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/insightflare-visual-baselines"
+          test "$(find linux -type f -name '*.png' | wc -l)" -eq 10
+          sha256sum -c "$RUNNER_TEMP/insightflare-visual-reference.sha256"
 
       - name: Upload E2E diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-diagnostics
+          name: e2e-diagnostics-${{ matrix.engine }}
           path: |
             .tmp/e2e/
             logs/e2e.log

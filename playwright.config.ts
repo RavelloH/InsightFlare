@@ -14,11 +14,25 @@ if (!baseURL) {
 
 export default defineConfig({
   testDir: "./e2e",
-  snapshotPathTemplate: "{testDir}/{testFileName}-snapshots/{arg}{ext}",
+  // Reference images are private test artifacts, not public source files.
+  // Supply an approved reference directory for the current host platform.
+  snapshotPathTemplate: process.env.INSIGHTFLARE_E2E_SNAPSHOT_DIR
+    ? path.resolve(
+        process.env.INSIGHTFLARE_E2E_SNAPSHOT_DIR,
+        "{platform}",
+        "{testFileName}-snapshots",
+        "{arg}{ext}",
+      )
+    : "{testDir}/{testFileName}-snapshots/{arg}{ext}",
+  // Only an explicit --update-snapshots run may generate reference images.
+  updateSnapshots: "none",
   outputDir: process.env.INSIGHTFLARE_E2E_ARTIFACTS || "test-results",
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),
-  retries: process.env.CI ? 1 : 0,
+  // The ordered scenario graph mutates a shared isolated database. A
+  // retry must restart the whole E2E command with a fresh environment,
+  // not replay the same graph against already-created accounts and data.
+  retries: 0,
   reporter: [
     ["line"],
     [

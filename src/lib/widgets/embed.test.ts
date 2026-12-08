@@ -1,4 +1,4 @@
-// @vitest-environment node
+// @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 
 import type { WidgetConfig, WidgetData } from "@/lib/widgets/contract";
@@ -202,7 +202,16 @@ describe("geographic widget rendering and CSP isolation", () => {
     expect(html).not.toContain("widget__geo-summary");
     expect(html).not.toContain("widget__geo-note");
     expect(html).toContain("widget__geo-tooltip");
-    expect(html.match(/<script>/g)).toHaveLength(1);
+    const document = new DOMParser().parseFromString(html, "text/html");
+    const scripts = Array.from(document.querySelectorAll("script"));
+    expect(
+      scripts.filter((script) => script.type === "application/json"),
+    ).toHaveLength(2);
+    const executable = scripts.filter(
+      (script) => script.type !== "application/json",
+    );
+    expect(executable).toHaveLength(1);
+    expect(executable[0]?.hasAttribute("src")).toBe(false);
   });
 
   it("renders the globe mode with the same country data without external map scripts", () => {

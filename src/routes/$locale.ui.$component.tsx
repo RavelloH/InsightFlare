@@ -31,6 +31,7 @@ import {
   type UiGalleryEntry,
 } from "@/components/ui-gallery/registry";
 import { createUiGallerySource } from "@/components/ui-gallery/source-code";
+import { useHydrated } from "@/hooks/use-hydrated";
 import { resolveLocale } from "@/lib/i18n/config";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 import { dashboardPageTitle } from "@/lib/page-title";
@@ -717,6 +718,7 @@ function PropValuePreview({
   resetLabel: string;
   previewOverrides?: Record<string, unknown>;
 }) {
+  const hydrated = useHydrated();
   const [showDeferredPreview, setShowDeferredPreview] = useState(false);
   const scrollElementRef = useRef<HTMLDivElement>(null);
   const scrollAxis = cardId === "axis" ? valueId : "horizontal";
@@ -818,6 +820,7 @@ function PropValuePreview({
 
   return (
     <div
+      data-ui-preview-ready={hydrated ? "true" : "false"}
       className={`flex w-full min-w-0 flex-col gap-3 ${previewAlignment === "start" ? "items-start" : "items-center"}`}
     >
       <div className={previewContentClass}>
