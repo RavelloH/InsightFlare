@@ -54,10 +54,10 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3(react@19.3.1)
       '@insightflare/product-ui':
-        specifier: 0.7.1
+        specifier: 0.8.0
         version: link:packages/product-ui
       '@insightflare/ui':
-        specifier: 0.7.1
+        specifier: 0.8.0
         version: link:packages/ui
       '@noble/hashes':
         specifier: ^2.4.0
@@ -265,7 +265,7 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3(react@19.3.1)
       '@insightflare/ui':
-        specifier: 0.7.1
+        specifier: 0.8.0
         version: link:../ui
       '@remixicon/react':
         specifier: ^4.9.0
