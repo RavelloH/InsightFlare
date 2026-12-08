@@ -3,7 +3,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { resolveTimeWindow } from "@/lib/dashboard/query-state";
+import {
+  parseFilterDocumentFromSearchParams,
+  resolveTimeWindow,
+} from "@/lib/dashboard/query-state";
 import type { PostCutProjector } from "@/lib/realtime/post-cut-projection";
 import type { RealtimeChannelState } from "@/lib/realtime/types";
 
@@ -240,6 +243,7 @@ describe("overview live report capture and recovery", () => {
     comparisonQuery: null,
     authorizationScope: "auth",
     enabled: true,
+    queryEnabled: true,
     refreshWindow,
   };
   function Page(input: typeof props) {
@@ -369,6 +373,41 @@ describe("overview live report capture and recovery", () => {
     });
     expect(mocks.beginOverview).not.toHaveBeenCalled();
     expect(session.installBaseline).not.toHaveBeenCalled();
+  });
+  it("refreshes once when a live projection crosses the SQL window before applying a filter", async () => {
+    await render();
+    expect(container.textContent).toBe("observed");
+    vi.setSystemTime(now + 65_000);
+    await act(async () => {
+      state = { ...observed, endExclusiveMs: now + 65_001 };
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const filters = parseFilterDocumentFromSearchParams(
+      new URLSearchParams("filter[page.path]=/preview-next"),
+    );
+    expect(filters.root).not.toBeNull();
+    await render({ ...props, filters, queryEnabled: false });
+    expect(refreshWindow).not.toHaveBeenCalled();
+    await render({ ...props, filters });
+    expect(refreshWindow).toHaveBeenCalledTimes(1);
+    await render({ ...props, filters });
+    expect(refreshWindow).toHaveBeenCalledTimes(1);
+  });
+  it("preserves a static window within its bounds and never refreshes a different authorization scope", async () => {
+    await render();
+    const filters = parseFilterDocumentFromSearchParams(
+      new URLSearchParams("filter[page.path]=/preview-next"),
+    );
+    await render({ ...props, filters });
+    expect(refreshWindow).not.toHaveBeenCalled();
+    await render();
+    vi.setSystemTime(now + 65_000);
+    await act(async () => {
+      state = { ...observed, endExclusiveMs: now + 65_001 };
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    await render({ ...props, filters, authorizationScope: "next-auth" });
+    expect(refreshWindow).not.toHaveBeenCalled();
   });
   it("requests a new report window rather than capturing a stale cached cut", async () => {
     vi.setSystemTime(now + 120000);

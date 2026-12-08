@@ -935,6 +935,56 @@ export function useOverviewLiveReport(
     takeBaselineIntent: takeFreshBaselineIntent,
   });
   const { refreshWindow } = input;
+  // A growing live projection can include visits after the canonical SQL
+  // window. When the user switches to a filtered or comparison report,
+  // advance that same window once instead of silently dropping those visits.
+  // Ordinary reports, navigation, authorization changes and transient
+  // readiness changes must not cause an unrelated refresh.
+  const observedWindowScope = JSON.stringify([
+    input.authorizationScope,
+    input.siteId,
+    input.window.preset,
+    input.window.from,
+    input.window.to,
+    input.window.interval,
+    input.window.timeZone,
+  ]);
+  const lastObservedWindow = useRef<{
+    scope: string;
+    endExclusiveMs: number;
+  } | null>(null);
+  const staticSelection =
+    input.filters.root !== null || Boolean(input.comparisonQuery);
+  useEffect(() => {
+    const previous = lastObservedWindow.current;
+    if (!input.enabled || previous?.scope !== observedWindowScope) {
+      lastObservedWindow.current = null;
+    }
+    if (result?.phase === "observed") {
+      lastObservedWindow.current = {
+        scope: observedWindowScope,
+        endExclusiveMs: result.endExclusiveMs,
+      };
+      return;
+    }
+    if (!input.enabled || input.queryEnabled === false || !staticSelection)
+      return;
+    lastObservedWindow.current = null;
+    if (
+      previous?.scope === observedWindowScope &&
+      previous.endExclusiveMs > input.window.to + 1
+    ) {
+      refreshWindow();
+    }
+  }, [
+    input.enabled,
+    input.queryEnabled,
+    input.window.to,
+    observedWindowScope,
+    staticSelection,
+    result,
+    refreshWindow,
+  ]);
   const attempt = useRef<typeof generationToken | null>(null);
   const [captureGeneration, setCaptureGeneration] = useState<
     typeof generationToken | null

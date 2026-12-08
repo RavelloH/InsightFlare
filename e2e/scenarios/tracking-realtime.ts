@@ -1207,7 +1207,17 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         expect(countBaselines()).toBe(1);
         expect(sockets).toBe(1);
         const before = requests.length;
-        await ctl("clock/set", { nowMs: Date.now() });
+        // Force the real clock beyond the initial SQL cut. A fast runner
+        // must exercise the same live-to-static boundary as a slow runner.
+        const originalCut = Number(
+          new URL(response.url()).searchParams.get("to"),
+        );
+        expect(Number.isSafeInteger(originalCut) && originalCut > 0).toBe(true);
+        await expect
+          .poll(() => Date.now(), { timeout: 70_000 })
+          .toBeGreaterThan(originalCut + 1000);
+        const secondAt = Date.now();
+        await ctl("clock/set", { nowMs: secondAt });
         const second = await collect("/preview-next");
         expect(second.visitorId).toBe(first.visitorId);
         await expect
@@ -1255,7 +1265,26 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
             },
             { key, value },
           );
+        const filteredResponse = page.waitForResponse((r) => {
+          const url = new URL(r.url());
+          return (
+            url.pathname === "/api/private/overview" &&
+            url.searchParams.get("filter[page.path]") === "/preview-next" &&
+            Number(url.searchParams.get("to")) >= secondAt
+          );
+        });
         await changeSearch("filter[page.path]", "/preview-next");
+        const filtered = await filteredResponse;
+        expect(filtered.status()).toBe(200);
+        expect((await filtered.json()).data.views).toBe(1);
+        console.log(
+          "P2 live-to-static cut:",
+          JSON.stringify({
+            originalCut,
+            secondAt,
+            filteredTo: Number(new URL(filtered.url()).searchParams.get("to")),
+          }),
+        );
         await expect(metrics).toHaveAttribute("data-overview-live", "false");
         await expect(metrics).toHaveAttribute("data-overview-views", "1", {
           timeout: 15000,
