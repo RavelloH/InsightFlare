@@ -20,8 +20,21 @@ vi.mock("@/lib/edge/auth/secret-encryption", () => ({
 vi.mock("@/lib/edge/auth/turnstile-siteverify", () => ({
   verifyTurnstileToken: vi.fn(),
 }));
+// The issued token is bound to the account row read after login.
+const sessionUserRow = {
+  id: "user-1",
+  username: "admin",
+  name: "Admin",
+  systemRole: "admin",
+  passwordHash: "stored-hash",
+};
 const env = {
   MAIN_SECRET: "test-main-secret",
+  DB: {
+    prepare: () => ({
+      bind: () => ({ first: async () => sessionUserRow }),
+    }),
+  },
 };
 function jsonRequest(path: string, body: Record<string, unknown>): Request {
   return new Request(`https://app.test${path}`, {

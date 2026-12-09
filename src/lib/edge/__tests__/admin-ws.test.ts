@@ -6,6 +6,7 @@ import {
   type SqliteD1Trace,
 } from "@/lib/db/__tests__/sqlite-d1";
 import { handleAdminWs } from "@/lib/edge/admin/ws";
+import { sessionCredentialVersion } from "@/lib/edge/auth/session-auth";
 import {
   REALTIME_LEASE_HEADER,
   REALTIME_LEASE_MAX_MS,
@@ -64,7 +65,13 @@ async function sessionToken(
   claims: Record<string, unknown>,
   secret: string,
 ): Promise<string> {
-  const payload = base64UrlEncode(bytes(JSON.stringify(claims)));
+  // Accounts in these fixtures have no password hash.
+  const credentialVersion =
+    claims.credentialVersion ??
+    (await sessionCredentialVersion(String(claims.userId), null));
+  const payload = base64UrlEncode(
+    bytes(JSON.stringify({ ...claims, credentialVersion })),
+  );
   const signature = await hmacSha256(payload, secret);
   return `${payload}.${base64UrlEncode(signature)}`;
 }
@@ -74,14 +81,28 @@ async function dashboardSecret(root = "root-secret"): Promise<string> {
 }
 
 function dbWithRows(rows: Record<string, unknown>[]) {
+  // The first statement is always the session account lookup.
+  let prepared = 0;
   return {
     prepare: vi.fn(() => ({
-      bind: vi.fn(() => ({
-        first: vi.fn(async () => {
-          const row = rows.shift();
-          return row ? { systemRole: "user", ...row } : null;
-        }),
-      })),
+      bind: vi.fn((...bindings: unknown[]) =>
+        prepared++ === 0
+          ? {
+              first: vi.fn(async () => ({
+                id: bindings[0],
+                username: "admin",
+                name: null,
+                systemRole: "admin",
+                passwordHash: null,
+              })),
+            }
+          : {
+              first: vi.fn(async () => {
+                const row = rows.shift();
+                return row ? { systemRole: "user", ...row } : null;
+              }),
+            },
+      ),
     })),
   };
 }
@@ -199,7 +220,8 @@ describe("handleAdminWs", () => {
     );
 
     expect(response.status).toBe(403);
-    expect(db.prepare).toHaveBeenCalledTimes(1);
+    // Session account lookup plus one site authorization statement.
+    expect(db.prepare).toHaveBeenCalledTimes(2);
   });
 
   it("rejects missing and unauthorized site ids", async () => {
@@ -569,8 +591,10 @@ describe("handleAdminWs", () => {
         );
 
         expect(response.status === 200).toBe(legacyAllowed);
-        expect(trace.preparedSql).toHaveLength(1);
-        expect(trace.bindings[0]).toEqual([
+        // One indexed account lookup confirms the session, then one site check.
+        expect(trace.preparedSql).toHaveLength(2);
+        expect(trace.bindings[0]).toEqual([scenario.userId, 1]);
+        expect(trace.bindings[1]).toEqual([
           scenario.userId,
           scenario.userId,
           scenario.siteId,
@@ -613,7 +637,7 @@ describe("handleAdminWs", () => {
       expect((await handshake(adminToken)).status).toBe(403);
       expect((await handshake(memberToken)).status).toBe(403);
       database.prepare("DELETE FROM users WHERE id=?").run("system-admin");
-      expect((await handshake(adminToken)).status).toBe(403);
+      expect((await handshake(adminToken)).status).toBe(401);
     } finally {
       database.close();
     }

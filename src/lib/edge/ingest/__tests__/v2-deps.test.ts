@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { ORPHAN_VISIT_PATCH_TIMEOUT_MS } from "@/lib/edge/ingest/constants";
 import {
   dependencyKey,
   dueDependencies,
@@ -90,6 +91,21 @@ describe("LogDO dependency revision rejection", () => {
         }),
       ).toThrow("Cannot discard");
       expect(state.dependencies.has(key)).toBe(true);
+      state.pendingIdentitiesByVisit.set("visit", {
+        seq: 1,
+        userId: "u",
+        userName: "",
+      });
+      const expiredAt = 100 + ORPHAN_VISIT_PATCH_TIMEOUT_MS;
+      applyDependencyLine(state, {
+        k: "dep",
+        s: 1,
+        t: expiredAt,
+        outcomes: [{ key, seq: 1, action: "orphan" }],
+      });
+      expect(state.dependencies.has(key)).toBe(false);
+      expect(state.pendingIdentitiesByVisit.has("visit")).toBe(false);
+      enqueueDependency(state, "identify", "visit", "visit", 1, 100);
       state.seq = 2;
       expect(() =>
         persistDependencyOutcomes(

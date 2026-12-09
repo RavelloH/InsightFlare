@@ -23,6 +23,7 @@ import { ComparisonDomainError } from "@/lib/edge/analytics/contract/comparison"
 import { prepareScopedQuery } from "@/lib/edge/analytics/contract/scoped-filter";
 import { InvalidCursorError } from "@/lib/pagination";
 
+import { bucketPlanDomainError } from "./bucket-limit";
 import { AnalyticsProviderDomainError } from "./errors";
 import type { AnalyticsProviderRegistry } from "./provider-registry";
 import type { TypedQueryProviderResult } from "./provider-registry";
@@ -373,6 +374,12 @@ export class TypedQueryApplicationService {
     if (validationError) {
       emit(executionContext, "failure");
       return { ok: false, error: validationError };
+    }
+
+    const bucketError = bucketPlanDomainError(preparedQuery);
+    if (bucketError) {
+      emit(executionContext, "failure");
+      return { ok: false, error: bucketError };
     }
 
     const costInput = scopeAwareCostInput(executionContext.cost, preparedQuery);

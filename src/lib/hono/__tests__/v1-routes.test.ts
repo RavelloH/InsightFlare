@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   handlePlannedResourceRoute,
   handlePlannedSiteBreakdown,
+  handlePlannedSiteOverview,
 } from "@/lib/api-v1";
 import type * as SiteListHandlerModule from "@/lib/api-v1/analytics/site-list";
 import type * as ApiKeyAuthModule from "@/lib/edge/auth/api-key-auth";
@@ -337,6 +338,37 @@ describe("Hono API v1 routes", () => {
     await expect(response.json()).resolves.toMatchObject({
       error: { code: "resource_not_found" },
     });
+  });
+
+  it("hides sites owned by another team from full-access API keys", async () => {
+    vi.mocked(authenticateApiKey).mockResolvedValueOnce({
+      ...principal,
+      siteIds: [],
+    });
+    const bind = vi.fn(() => ({
+      first: vi.fn().mockResolvedValue(null),
+      all: vi.fn().mockResolvedValue({ results: [] }),
+    }));
+    const foreignEnv = { DB: { prepare: vi.fn(() => ({ bind })) } };
+
+    const response = await createApp().fetch(
+      request("/api/v1/sites/foreign-site/analytics/overview", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ from: 0, to: 1 }),
+      }),
+      foreignEnv as never,
+      ctx,
+    );
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: "site_not_found" },
+    });
+    expect((bind.mock.calls[0] as unknown[]).map(String)).toEqual(
+      expect.arrayContaining(["foreign-site", "team-1"]),
+    );
+    expect(handlePlannedSiteOverview).not.toHaveBeenCalled();
   });
 
   it("returns a typed validation error for an unsupported performance dimension", async () => {

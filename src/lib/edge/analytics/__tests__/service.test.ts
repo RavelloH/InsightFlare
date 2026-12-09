@@ -770,6 +770,40 @@ describe("TypedQueryApplicationService", () => {
     expect(overviewReader.readOverview).not.toHaveBeenCalled();
   });
 
+  it("rejects time series whose calendar plan would be truncated", async () => {
+    const trendReader = reader();
+    const service = new TypedQueryApplicationService();
+    const start = Date.UTC(2026, 0, 1);
+    const run = (hours: number) => {
+      const base = trendInvocation(trendReader);
+      return service.execute({
+        ...base,
+        query: {
+          ...base.query,
+          time: createQueryTime(
+            start,
+            start + hours * 3_600_000,
+            "UTC",
+            start + hours * 3_600_000,
+          ),
+        },
+      });
+    };
+    vi.mocked(trendReader.readTrend).mockResolvedValue({
+      value: [],
+      source: "raw",
+      approximateVisitors: false,
+    });
+
+    await expect(run(2001)).resolves.toEqual({
+      ok: false,
+      error: { kind: "range-not-supported", reason: "too-many-buckets" },
+    });
+    expect(trendReader.readTrend).not.toHaveBeenCalled();
+    await expect(run(2000)).resolves.toMatchObject({ ok: true });
+    expect(trendReader.readTrend).toHaveBeenCalledOnce();
+  });
+
   it("rejects a weighted cost at the policy ceiling", async () => {
     const overviewReader = reader();
     const service = new TypedQueryApplicationService(undefined, {
