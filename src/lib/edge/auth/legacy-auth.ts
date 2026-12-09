@@ -2,9 +2,13 @@ import { SESSION_COOKIE, SESSION_DURATION_SECONDS } from "@/lib/constants";
 import { handleAuthLoginAdmin } from "@/lib/edge/admin/users/handlers";
 import { readLoginTurnstileRuntimeConfig } from "@/lib/edge/auth/login-turnstile-runtime";
 import { decryptLoginTurnstileSecret } from "@/lib/edge/auth/secret-encryption";
+import {
+  createSessionToken,
+  readSessionUser,
+  sessionCookieHeader,
+} from "@/lib/edge/auth/session-auth";
 import { verifyTurnstileToken } from "@/lib/edge/auth/turnstile-siteverify";
 import { getInvocationLogger } from "@/lib/edge/observability/bindings";
-import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { Env } from "@/lib/edge/types";
 import {
   assertContentSize,
@@ -13,7 +17,6 @@ import {
   parseRequestBody,
 } from "@/lib/form-helpers";
 import { bad, errorResponse, jsonResponseFor, na, una } from "@/lib/response";
-import { dashboardSessionSecret } from "@/lib/secrets";
 interface LoginUser {
   id: string;
   username: string;
@@ -25,69 +28,6 @@ interface LoginPayload {
   data?: {
     user?: LoginUser;
   };
-}
-function bytes(input: string): Uint8Array {
-  const encoded = new TextEncoder().encode(input);
-  const out = new Uint8Array(encoded.length);
-  out.set(encoded);
-  return out;
-}
-function toArrayBuffer(input: Uint8Array): ArrayBuffer {
-  const out = new Uint8Array(input.length);
-  out.set(input);
-  return out.buffer;
-}
-function base64UrlEncode(input: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < input.length; i += 1) {
-    binary += String.fromCharCode(input[i]);
-  }
-  return btoa(binary)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/g, "");
-}
-async function hmacSha256(
-  message: string,
-  secret: string,
-): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    toArrayBuffer(bytes(secret)),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const sig = await crypto.subtle.sign(
-    "HMAC",
-    key,
-    toArrayBuffer(bytes(message)),
-  );
-  return new Uint8Array(sig);
-}
-async function createSessionTokenForEnv(
-  env: Env,
-  claims: {
-    userId: string;
-    username: string;
-    displayName: string;
-    systemRole: "admin" | "user";
-  },
-  maxAgeSeconds: number,
-): Promise<string> {
-  const secret = await dashboardSessionSecret(env);
-  if (!secret) {
-    throw new Error(
-      "MAIN_SECRET or DAILY_SALT_SECRET is required for sessions",
-    );
-  }
-  const payload = {
-    ...claims,
-    exp: Math.floor(appNow() / 1000) + maxAgeSeconds,
-  };
-  const encodedPayload = base64UrlEncode(bytes(JSON.stringify(payload)));
-  const signature = await hmacSha256(encodedPayload, secret);
-  return `${encodedPayload}.${base64UrlEncode(signature)}`;
 }
 function requestRemoteIp(request: Request): string {
   const cfIp = request.headers.get("cf-connecting-ip");
@@ -222,33 +162,26 @@ export async function handleLegacyAuthLogin(
     );
   }
 
-  const token = await createSessionTokenForEnv(
+  // Bind the token to the account's current credential fingerprint so a
+  // later password change revokes it (see requireSession).
+  const sessionUser = await readSessionUser(env, user.id);
+  if (!sessionUser) {
+    return una("Invalid credentials", "invalid_credentials", request);
+  }
+  const token = await createSessionToken(
     env,
-    {
-      userId: user.id,
-      username: user.username,
-      displayName: user.name || user.username,
-      systemRole: user.systemRole === "admin" ? "admin" : "user",
-    },
+    sessionUser,
     SESSION_DURATION_SECONDS,
   );
-
-  const cookieParts = [
-    `${SESSION_COOKIE}=${token}`,
-    "Path=/",
-    "HttpOnly",
-    "SameSite=Lax",
-    `Max-Age=${SESSION_DURATION_SECONDS}`,
-  ];
-  if (process.env.NODE_ENV === "production") {
-    cookieParts.push("Secure");
-  }
 
   const response = jsonResponseFor(request, {
     ok: true,
     data: { next: nextPath },
   });
-  response.headers.set("set-cookie", cookieParts.join("; "));
+  response.headers.set(
+    "set-cookie",
+    sessionCookieHeader(token, SESSION_DURATION_SECONDS),
+  );
   return response;
 }
 export function handleLegacyAuthLogout(request: Request): Response {

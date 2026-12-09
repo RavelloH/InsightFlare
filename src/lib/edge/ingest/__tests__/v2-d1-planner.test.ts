@@ -1006,7 +1006,7 @@ describe("LogDO dependency flush integration", () => {
       d1.close();
     }
   });
-  it("retries persistently, drops only an expired missing event, and retains unknown Visit patches", async () => {
+  it("retries persistently and drops expired missing events and Visit patches", async () => {
     const { storage, engine, ev } = setup();
     const { d1, db } = database();
     try {
@@ -1036,13 +1036,14 @@ describe("LogDO dependency flush integration", () => {
       ).toEqual([1, 1]);
       now = 13 * 60 * 60_000;
       const second = await coordinator.flush(input);
-      expect(second.dependencies?.orphaned).toBe(1);
-      expect(second.dependencies?.retried).toBe(1);
+      expect(second.dependencies?.orphaned).toBe(2);
+      expect(second.dependencies?.retried).toBe(0);
       expect(engine.state.events.has("missing")).toBe(false);
-      expect(engine.state.dependencies.size).toBe(1);
-      expect(engine.state.pendingIdentitiesByVisit.get("absent")?.userId).toBe(
-        "u",
-      );
+      expect(engine.state.dependencies.size).toBe(0);
+      expect(engine.state.pendingIdentitiesByVisit.size).toBe(0);
+      const afterOrphan = new LogDoStorageEngine(storage.restart(), () => {});
+      expect(afterOrphan.state.dependencies.size).toBe(0);
+      expect(afterOrphan.state.pendingIdentitiesByVisit.size).toBe(0);
     } finally {
       storage.close();
       d1.close();

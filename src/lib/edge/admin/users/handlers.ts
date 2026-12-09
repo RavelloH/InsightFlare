@@ -52,6 +52,10 @@ import {
   toRole,
   una,
 } from "@/lib/edge/admin/response";
+import {
+  createSessionToken,
+  sessionCookieHeader,
+} from "@/lib/edge/auth/session-auth";
 import type { Env } from "@/lib/edge/types";
 import { clampString } from "@/lib/edge/utils";
 
@@ -467,7 +471,20 @@ export async function handleProfileAdmin(
     );
     const u = await byId(env, a.user.id);
     if (!u) return bad("Failed to update profile", undefined, req);
-    return jsonResponseFor(req, { ok: true, data: toPublicUser(u) });
+    const response = jsonResponseFor(req, { ok: true, data: toPublicUser(u) });
+    if (password.length > 0) {
+      // The password change revoked every existing token, including this
+      // one; keep the current browser signed in with a fresh credential.
+      const token = await createSessionToken(env, {
+        id: u.id,
+        username: u.username,
+        name: u.name,
+        systemRole: u.system_role === "admin" ? "admin" : "user",
+        passwordHash: u.password_hash,
+      });
+      response.headers.set("set-cookie", sessionCookieHeader(token));
+    }
+    return response;
   }
   return na(req);
 }

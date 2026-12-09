@@ -4,6 +4,10 @@ export const RECENT_EVENT_QUERY_SCAN_LIMIT = 20_000;
 export const ACTIVE_NOW_WINDOW_MS = 5 * 60 * 1000;
 export const VISIT_TIMEOUT_MS = 12 * 60 * 60 * 1000;
 export const ORPHAN_CUSTOM_EVENT_TIMEOUT_MS = VISIT_TIMEOUT_MS;
+// identify/performance patches whose Visit never appears are dropped after the
+// same window; otherwise anonymous requests with random visit IDs could pin
+// dependency state, WAL ranges and checkpoints forever.
+export const ORPHAN_VISIT_PATCH_TIMEOUT_MS = VISIT_TIMEOUT_MS;
 export const WS_PRESENCE_LEAVE_EVENT = "__presence_leave";
 export const WRITE_BUDGET_PER_INVOCATION = 200;
 export const D1_FLUSH_INTERVAL_MS = 60 * 1000;

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { decodeUrlDisplayValue } from "@/lib/dashboard/url-display";
+import {
+  decodeUrlDisplayValue,
+  toAbsoluteHttpsUrl,
+} from "@/lib/dashboard/url-display";
 
 describe("Dashboard URL Display Decoder", () => {
   it("should return the original string if it contains no percentage sequences", () => {
@@ -29,5 +32,29 @@ describe("Dashboard URL Display Decoder", () => {
     expect(decodeUrlDisplayValue("   ")).toBe("   ");
     expect(decodeUrlDisplayValue(null as any)).toBe("");
     expect(decodeUrlDisplayValue(undefined as any)).toBe("");
+  });
+});
+
+describe("toAbsoluteHttpsUrl", () => {
+  it("normalizes hostnames and protocol-relative values to https", () => {
+    expect(toAbsoluteHttpsUrl("example.com")).toBe("https://example.com/");
+    expect(toAbsoluteHttpsUrl("//example.com/a")).toBe("https://example.com/a");
+    expect(toAbsoluteHttpsUrl("http://example.com/a")).toBe(
+      "http://example.com/a",
+    );
+    expect(toAbsoluteHttpsUrl("  ")).toBeNull();
+  });
+
+  it("never returns a non-http(s) link for visitor-controlled values", () => {
+    for (const value of [
+      "javascript://%0aalert(document.domain)",
+      "JavaScript://example.com/%0Aalert(1)",
+      "data://text/html,<script>alert(1)</script>",
+      "vbscript://msgbox(1)",
+      "file:///etc/passwd",
+      "ftp://example.com/file",
+    ]) {
+      expect(toAbsoluteHttpsUrl(value)).toBeNull();
+    }
   });
 });
