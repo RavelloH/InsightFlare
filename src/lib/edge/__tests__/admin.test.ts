@@ -9,6 +9,7 @@ import {
   uniqueTeamSlug,
 } from "@/lib/edge/admin/access";
 import { requireActor, verifyPassword } from "@/lib/edge/admin/auth";
+import type * as SessionAuthModule from "@/lib/edge/auth/session-auth";
 import {
   type EdgeSessionClaims,
   requireSession,
@@ -48,7 +49,8 @@ vi.mock("@noble/hashes/argon2.js", () => ({
     ) => deriveMockBytes(password, nonce, options.dkLen ?? 32),
   ),
 }));
-vi.mock("@/lib/edge/auth/session-auth", () => ({
+vi.mock("@/lib/edge/auth/session-auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof SessionAuthModule>()),
   requireSession: vi.fn(),
 }));
 vi.mock("@/lib/edge/sites/settings-store", () => ({
@@ -90,6 +92,10 @@ type ActualSessionAuth = {
     token: string,
     env: Env,
   ) => Promise<EdgeSessionClaims | null>;
+  sessionCredentialVersion: (
+    userId: string,
+    passwordHash: string | null,
+  ) => Promise<string>;
 };
 const requireSessionMock = vi.mocked(requireSession);
 const readSiteScriptSettingsMock = vi.mocked(readSiteScriptSettings);
@@ -201,6 +207,17 @@ function publicUser(row: UserRow) {
     updatedAt: row.updated_at,
   };
 }
+/** Row shape returned by the session account lookup after login. */
+function sessionUserRow(user: UserRow) {
+  return {
+    id: user.id,
+    username: user.username,
+    name: user.name,
+    systemRole: user.system_role,
+    passwordHash: user.password_hash,
+  };
+}
+
 function statement(
   input: {
     first?: unknown;
@@ -551,20 +568,36 @@ describe("private admin edge handler", () => {
       const {
         extractSessionToken,
         requireSession: requireActualSession,
+        sessionCredentialVersion,
         verifySessionToken,
       } = await vi.importActual<ActualSessionAuth>(
         "@/lib/edge/auth/session-auth",
       );
       vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
-      const env = createEnv([], {
-        env: { MAIN_SECRET: "main-secret" },
-      }).env;
+      const env = createEnv(
+        [
+          statement({
+            first: {
+              id: "user-1",
+              username: "User",
+              name: "User One",
+              systemRole: "admin",
+              passwordHash: "stored-hash",
+            },
+          }),
+        ],
+        { env: { MAIN_SECRET: "main-secret" } },
+      ).env;
       const claims = {
         userId: "user-1",
         username: "User",
         displayName: "User One",
         systemRole: "admin",
         exp: 1_800_000_100,
+        credentialVersion: await sessionCredentialVersion(
+          "user-1",
+          "stored-hash",
+        ),
       };
       const token = await derivedSessionToken(claims);
       const bearerRequest = edgeRequest("/admin", {
@@ -850,6 +883,7 @@ describe("private admin edge handler", () => {
           statement(),
           statement({ first: createdAdmin }),
           statement({ all: teamRows }),
+          statement({ first: sessionUserRow(createdAdmin) }),
         ],
         {
           env: {
@@ -894,6 +928,7 @@ describe("private admin edge handler", () => {
         bootstrapOwnerUpsert,
         statement({ first: existingUser }),
         teamsStatement,
+        statement({ first: sessionUserRow(existingUser) }),
       ]);
 
       const response = await dispatch(
@@ -918,7 +953,8 @@ describe("private admin edge handler", () => {
         0,
         "user-without-team",
       );
-      expect(prepare).toHaveBeenCalledTimes(5);
+      // Bootstrap admin, default team, owner upsert, login, teams, session user.
+      expect(prepare).toHaveBeenCalledTimes(6);
     });
 
     it("denies login when stored password hashes are malformed or credentials mismatch", async () => {
@@ -1719,13 +1755,16 @@ describe("private admin edge handler", () => {
         updated_at: 301,
       });
       const update = statement();
-      const { env } = createEnv([
-        statement({ first: actor }),
-        statement({ first: null }),
-        statement({ first: null }),
-        update,
-        statement({ first: updated }),
-      ]);
+      const { env } = createEnv(
+        [
+          statement({ first: actor }),
+          statement({ first: null }),
+          statement({ first: null }),
+          update,
+          statement({ first: updated }),
+        ],
+        { env: { MAIN_SECRET: "main-secret" } },
+      );
 
       const response = await dispatch(
         "/api/private/admin/profile",
@@ -1752,6 +1791,10 @@ describe("private admin edge handler", () => {
         expect.stringMatching(/^argon2id\$/),
         JSON.stringify({ timeZone: "Asia/Shanghai" }),
         "user-1",
+      );
+      // A password change revokes old tokens, so the caller gets a new one.
+      expect(response.headers.get("set-cookie")).toMatch(
+        /^if_session=[^;]+\.[^;]+; Path=\/; HttpOnly; SameSite=Lax; Max-Age=/,
       );
     });
 

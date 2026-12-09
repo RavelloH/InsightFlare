@@ -1,3 +1,4 @@
+import { ORPHAN_VISIT_PATCH_TIMEOUT_MS } from "@/lib/edge/ingest/constants";
 import type { DependencyState, ReducerState } from "@/lib/edge/ingest/v2/state";
 
 import type { ControlLine } from "./lines";
@@ -95,6 +96,17 @@ export type DependencyOutcome = Extract<
   { k: "dep" }
 >["outcomes"][number];
 
+/** A Visit patch may be discarded only after its parent can no longer appear. */
+export function isExpiredVisitPatch(
+  dependency: DependencyState,
+  now: number,
+): boolean {
+  return (
+    dependency.kind !== "event" &&
+    dependency.firstAt <= now - ORPHAN_VISIT_PATCH_TIMEOUT_MS
+  );
+}
+
 /** Apply only the exact revision captured before the asynchronous D1 work. */
 export function applyDependencyLine(
   state: ReducerState,
@@ -109,7 +121,11 @@ export function applyDependencyLine(
       markDependencyFailure(state, outcome.key, line.t);
       continue;
     }
-    if (outcome.action === "orphan" && current.kind !== "event")
+    if (
+      outcome.action === "orphan" &&
+      current.kind !== "event" &&
+      !isExpiredVisitPatch(current, line.t)
+    )
       throw new Error("Cannot discard a LogDO Visit patch as an orphan");
     if (outcome.candidate) {
       if (

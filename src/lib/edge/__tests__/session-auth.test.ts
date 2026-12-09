@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  createSessionToken,
   extractSessionToken,
   requireSession,
   verifySessionToken,
@@ -216,27 +217,100 @@ describe("edge session authentication", () => {
   });
 
   it("requires a session token from requests", async () => {
+    const row: Record<string, unknown> = {
+      id: "user-1",
+      username: "admin",
+      name: "Admin",
+      systemRole: "user",
+      passwordHash: "hash-1",
+    };
+    const env = {
+      MAIN_SECRET: "root-secret",
+      DB: {
+        prepare: () => ({ bind: () => ({ first: async () => row }) }),
+      },
+    } as unknown as Env;
+    const token = await createSessionToken(env, {
+      id: "user-1",
+      username: "admin",
+      name: "Admin",
+      systemRole: "user",
+      passwordHash: "hash-1",
+    });
+    const withCookie = (value: string) =>
+      requestWithHeaders({ cookie: `if_session=${encodeURIComponent(value)}` });
+
+    await expect(requireSession(withCookie(token), env)).resolves.toMatchObject(
+      { userId: "user-1", username: "admin", systemRole: "user" },
+    );
+    await expect(
+      requireSession(new Request("https://example.test"), env),
+    ).resolves.toBeNull();
+  });
+
+  it("revokes signed sessions when the account changes", async () => {
     const exp = Math.floor(Date.now() / 1000) + 60;
     const secret = await import("@/lib/secrets").then(
       ({ deriveSecret, SECRET_PURPOSES }) =>
         deriveSecret("root-secret", SECRET_PURPOSES.dashboardSession),
     );
-    const token = await createToken(
-      { userId: "user-1", username: "admin", exp },
-      secret,
-    );
-    const env = { MAIN_SECRET: "root-secret" } as Env;
-
-    await expect(
+    let row: Record<string, unknown> | null = {
+      id: "user-1",
+      username: "admin",
+      name: "Admin",
+      systemRole: "admin",
+      passwordHash: "hash-1",
+    };
+    const env = {
+      MAIN_SECRET: "root-secret",
+      DB: {
+        prepare: () => ({ bind: () => ({ first: async () => row }) }),
+      },
+    } as unknown as Env;
+    const token = await createSessionToken(env, {
+      id: "user-1",
+      username: "admin",
+      name: "Admin",
+      systemRole: "admin",
+      passwordHash: "hash-1",
+    });
+    const session = () =>
       requireSession(
         requestWithHeaders({
           cookie: `if_session=${encodeURIComponent(token)}`,
         }),
         env,
-      ),
-    ).resolves.toMatchObject({ userId: "user-1", username: "admin" });
+      );
+
+    await expect(session()).resolves.toMatchObject({ systemRole: "admin" });
+    // Demotion applies to tokens that still claim the admin role.
+    row = { ...row, systemRole: "user" };
+    await expect(session()).resolves.toMatchObject({ systemRole: "user" });
+    // A password change revokes tokens bound to the previous credential.
+    row = { ...row, passwordHash: "hash-2" };
+    await expect(session()).resolves.toBeNull();
+    // Deleted accounts lose every session.
+    row = null;
+    await expect(session()).resolves.toBeNull();
+    // Tokens issued before credential binding are no longer accepted.
+    row = {
+      id: "user-1",
+      username: "admin",
+      name: "Admin",
+      systemRole: "admin",
+      passwordHash: "hash-1",
+    };
+    const legacy = await createToken(
+      { userId: "user-1", username: "admin", systemRole: "admin", exp },
+      secret,
+    );
     await expect(
-      requireSession(new Request("https://example.test"), env),
+      requireSession(
+        requestWithHeaders({
+          cookie: `if_session=${encodeURIComponent(legacy)}`,
+        }),
+        env,
+      ),
     ).resolves.toBeNull();
   });
 

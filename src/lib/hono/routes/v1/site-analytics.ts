@@ -48,6 +48,7 @@ import {
 } from "@/lib/api-v1";
 import { createEdgeSiteAnalyticsRuntime } from "@/lib/edge/analytics/composition";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
+import { resolveApiSiteMiddleware } from "@/lib/hono/middleware/site";
 import { apiQueryCapturedAtMs } from "@/lib/hono/routes/v1/shared";
 import type { AppEnv } from "@/lib/hono/types";
 interface SiteAnalyticsRouteDependencies {
@@ -67,6 +68,10 @@ export function registerV1SiteAnalyticsRoutes(
   routes: Hono<AppEnv>,
   deps: SiteAnalyticsRouteDependencies,
 ): void {
+  // An API key's empty siteIds list means "all sites of the key's team", not
+  // all sites of the instance. Resolve ownership before any analytics reader
+  // runs so a full-access key cannot address another team's site by UUID.
+  routes.use("/sites/:siteId/analytics/*", resolveApiSiteMiddleware());
   routes.post("/sites/:siteId/analytics/comparison", (c) => {
     const siteId = c.req.param("siteId");
     if (!siteId) return deps.resourceNotFound(c);

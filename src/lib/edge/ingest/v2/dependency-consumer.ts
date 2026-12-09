@@ -13,6 +13,7 @@ import { quarantineInvalidEvent } from "./control";
 import {
   type DependencyOutcome,
   dueDependencies,
+  isExpiredVisitPatch,
   persistDependencyOutcomes,
 } from "./deps";
 import type { LegacyEventRecord } from "./lines";
@@ -441,6 +442,10 @@ export async function consumeDependencies(input: {
         ];
         outcome = "resolved";
       }
+    } else if (!parent && !local && isExpiredVisitPatch(dep, now)) {
+      // The Visit never reached the DO or D1 within its lifetime, so the
+      // patch can no longer apply. Release its WAL pin and pending payload.
+      outcome = "orphan";
     }
     // Batch ordinary work with one fence and one WAL outcome record.
     // An indivisible legal large event may exceed the normal budget only
