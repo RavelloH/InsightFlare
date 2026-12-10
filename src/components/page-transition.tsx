@@ -60,6 +60,7 @@ export function PageTransition({ children }: PageTransitionProps) {
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const enterTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRef = useRef<NavigateRequest | null>(null);
+  const exitOriginPathnameRef = useRef<string | null>(null);
   const previousPathnameRef = useRef(pathname);
   const [isReady, setIsReady] = useState(false);
   const [transitionState, setTransitionState] = useState<
@@ -110,6 +111,7 @@ export function PageTransition({ children }: PageTransitionProps) {
       if (exitingRef.current) return;
       exitingRef.current = true;
       pendingRef.current = request;
+      exitOriginPathnameRef.current = currentUrl.pathname;
       if (router.preload) {
         void router.preload(request.href).catch(() => undefined);
       }
@@ -151,6 +153,15 @@ export function PageTransition({ children }: PageTransitionProps) {
   useEffect(() => {
     if (!exitingRef.current) return;
 
+    // An earlier same-page search/hash update can resolve during the exit
+    // delay. It does not supersede the pending cross-page click.
+    if (
+      !navigationStartedRef.current &&
+      pathname === exitOriginPathnameRef.current
+    ) {
+      return;
+    }
+
     if (enterTimeoutRef.current) {
       clearTimeout(enterTimeoutRef.current);
       enterTimeoutRef.current = null;
@@ -163,6 +174,7 @@ export function PageTransition({ children }: PageTransitionProps) {
     exitingRef.current = false;
     navigationStartedRef.current = false;
     pendingRef.current = null;
+    exitOriginPathnameRef.current = null;
     if (shouldEnter) {
       setTransitionState("enter");
       enterTimeoutRef.current = setTimeout(() => {
@@ -173,7 +185,7 @@ export function PageTransition({ children }: PageTransitionProps) {
     }
 
     setTransitionState("idle");
-  }, [routeKey]);
+  }, [routeKey, pathname]);
 
   useEffect(() => {
     if (
@@ -186,6 +198,7 @@ export function PageTransition({ children }: PageTransitionProps) {
       exitingRef.current = false;
       navigationStartedRef.current = false;
       pendingRef.current = null;
+      exitOriginPathnameRef.current = null;
       setTransitionState("enter");
       enterTimeoutRef.current = setTimeout(() => {
         setTransitionState("idle");

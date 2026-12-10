@@ -53,7 +53,7 @@ const { Miniflare, convertV4MiniflareOptions } = miniflare;
       d1Databases: { DB: "logdo-smoke" },
       d1Persist: path.join(dir, scope, "d1"),
       bindings: {
-        INGEST_ENGINE: version,
+        ...(version === undefined ? {} : { INGEST_ENGINE: version }),
         DAILY_SALT_SECRET: "test-secret",
         SESSION_WINDOW_MINUTES: "30",
         INSIGHTFLARE_E2E: "1",
@@ -421,7 +421,7 @@ const { Miniflare, convertV4MiniflareOptions } = miniflare;
       assert.equal(before.customEvents.total, 2);
       // New isolate, same physical DO/D1 SQLite files. No prior flush.
       await mf.dispose();
-      mf = open("v2");
+      mf = open(undefined);
       const migrated = await get("/diagnostic");
       assert.equal(migrated.logdo.engine, "v2");
       assert.equal(migrated.visits.total, 2);
@@ -485,7 +485,7 @@ const { Miniflare, convertV4MiniflareOptions } = miniflare;
         "user-old",
       );
       await mf.dispose();
-      mf = open("v2");
+      mf = open(undefined);
       const restarted = await get("/diagnostic");
       assert.equal(restarted.visits.total, 4);
       assert.equal(restarted.visits.dirty.total, 0);
@@ -496,7 +496,7 @@ const { Miniflare, convertV4MiniflareOptions } = miniflare;
       assert.equal(rollback.visits.total, 4);
       await ingest("pageview", "after");
       await mf.dispose();
-      mf = open("v2");
+      mf = open(undefined);
       await flush();
       const db3 = await mf.getD1Database("DB");
       assert.deepEqual(

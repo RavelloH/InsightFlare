@@ -561,10 +561,24 @@ describe("LogDO formal Durable Object routing", () => {
     };
   }
 
-  it("keeps V1 default and honors the deployment allowlist", async () => {
+  it("defaults to V2 and honors explicit V1 and the deployment allowlist", async () => {
     const f = fixture();
     try {
-      expect(wantsLogDo({}, "site")).toBe(false);
+      expect(wantsLogDo({}, "site")).toBe(true);
+      expect(wantsLogDo({}, "")).toBe(false);
+      expect(wantsLogDo({ INGEST_ENGINE: "v1" }, "site")).toBe(false);
+      expect(wantsLogDo({ INGEST_ENGINE_V2_SITES: "site" }, "site")).toBe(true);
+      expect(wantsLogDo({ INGEST_ENGINE_V2_SITES: "other" }, "site")).toBe(
+        false,
+      );
+      expect(wantsLogDo({ INGEST_ENGINE_V2_SITES: "" }, "site")).toBe(false);
+      expect(wantsLogDo({ INGEST_ENGINE_V2_SITES: "*" }, "site")).toBe(true);
+      expect(
+        wantsLogDo(
+          { INGEST_ENGINE: "invalid" as Env["INGEST_ENGINE"] },
+          "site",
+        ),
+      ).toBe(false);
       expect(wantsLogDo({ INGEST_ENGINE: "v2" }, "site")).toBe(true);
       expect(
         wantsLogDo(
@@ -602,9 +616,9 @@ describe("LogDO formal Durable Object routing", () => {
   it("activates an unnamed legacy instance from its verified persisted site", async () => {
     const f = fixture();
     try {
-      const old = f.open();
+      const old = f.open({ INGEST_ENGINE: "v1" });
       await old.fetch(request(pv("old")));
-      const upgraded = f.open({ INGEST_ENGINE: "v2" }, null);
+      const upgraded = f.open({}, null);
       expect(await (await f.get(upgraded, "/diagnostic")).json()).toMatchObject(
         { visits: { total: 1, dirty: { total: 1 } }, logdo: { engine: "v2" } },
       );
@@ -624,7 +638,7 @@ describe("LogDO formal Durable Object routing", () => {
   it("routes actual V1 -> V2 -> V1 -> V2 requests, forces D1, and reconstructs from the durable marker", async () => {
     const f = fixture();
     try {
-      const v1 = f.open();
+      const v1 = f.open({ INGEST_ENGINE: "v1" });
       await v1.fetch(request(pv("old")));
       const v2 = f.open({
         INGEST_ENGINE: "v2",
@@ -657,14 +671,14 @@ describe("LogDO formal Durable Object routing", () => {
       expect(
         f.d1.db.prepare("SELECT visit_id FROM visits ORDER BY visit_id").all(),
       ).toEqual([{ visit_id: "new" }, { visit_id: "old" }]);
-      const reconstructed = f.open({ INGEST_ENGINE: "v2" });
+      const reconstructed = f.open();
       expect(
         await (await f.get(reconstructed, "/diagnostic")).json(),
       ).toMatchObject({ logdo: { dependencies: 1 } });
       f.clock.mockReturnValue(now + 60_000);
       f.storage.alarmAt = null;
       await reconstructed.alarm();
-      const rollback = f.open();
+      const rollback = f.open({ INGEST_ENGINE: "v1" });
       expect(
         await (await f.get(rollback, "/diagnostic")).json(),
       ).not.toHaveProperty("logdo");
@@ -714,7 +728,7 @@ describe("LogDO formal Durable Object routing", () => {
         const offline = vi.spyOn(f.d1, "prepare").mockImplementation(() => {
           throw new Error("D1 unavailable");
         });
-        const rollback = f.open();
+        const rollback = f.open({ INGEST_ENGINE: "v1" });
         expect(
           await (await f.get(rollback, "/diagnostic")).json(),
         ).toHaveProperty("logdo");
@@ -741,7 +755,7 @@ describe("LogDO formal Durable Object routing", () => {
   it("reports forced D1 errors instead of returning false success and preserves new ingress", async () => {
     const f = fixture();
     try {
-      const v2 = f.open({ INGEST_ENGINE: "v2" });
+      const v2 = f.open();
       await v2.fetch(request(pv("old")));
       f.d1.failBeforeBatch = true;
       await expect(f.post(v2, "/flush?force=1")).rejects.toThrow();

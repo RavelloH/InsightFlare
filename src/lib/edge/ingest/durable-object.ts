@@ -45,7 +45,7 @@ import {
 } from "./v2/migrate-v1";
 import { rollbackToV1 } from "./v2/rollback-v1";
 import { createLogDoRuntime, instrumentLogDoStorage } from "./v2/runtime-host";
-import { wantsLogDo } from "./v2/selection";
+import { isLogDoEnabled, wantsLogDo } from "./v2/selection";
 import {
   attachPerformanceToVisit as attachPerformanceToVisitInBufferStore,
   findRecentVisitorSession as findRecentVisitorSessionInBufferStore,
@@ -215,7 +215,7 @@ export class IngestDurableObject extends DurableObject {
     const siteId =
       marker?.siteId ??
       name ??
-      (this.doEnv.INGEST_ENGINE === "v2" ? this.readLegacySiteId() : undefined);
+      (isLogDoEnabled(this.doEnv) ? this.readLegacySiteId() : undefined);
     const desired = !!siteId && wantsLogDo(this.doEnv, siteId);
 
     if (marker?.phase === "v2") {

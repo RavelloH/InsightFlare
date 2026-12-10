@@ -638,6 +638,7 @@ function createTestDo(
     DB: d1 as unknown as D1Database,
     INGEST_DO: {} as DurableObjectNamespace,
     DAILY_SALT_SECRET: "test-secret-with-enough-entropy",
+    INGEST_ENGINE: "v1", // This fixture exercises the legacy engine.
     ...envOverrides,
   } as Env;
 
