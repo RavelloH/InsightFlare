@@ -5,6 +5,8 @@ workers_dev = true
 compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
 
 [vars]
+# LogDO V2 is the default. For a guarded rollback, set INGEST_ENGINE = "v1".
+# Optional INGEST_ENGINE_V2_SITES restricts V2 to a comma-separated site allowlist.
 SESSION_WINDOW_MINUTES = "30"
 SCRIPT_CACHE_TTL_SECONDS = "600"
 PARQUET_WASM_URL = "https://cdn.jsdelivr.net/npm/parquet-wasm@0.7.1/esm/parquet_wasm_bg.wasm"
