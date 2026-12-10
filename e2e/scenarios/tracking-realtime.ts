@@ -892,6 +892,48 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         console.log(
           "P4 native realtime: two same-site cards, one socket and snapshot per active generation, filter release/reacquire, no historical reads",
         );
+        // The auto-refresh control must not poll history or replace a live socket.
+        const refreshControl = page.locator("[data-auto-refresh]");
+        await expect(refreshControl).toHaveAttribute(
+          "data-auto-refresh",
+          "off",
+        );
+        await refreshControl.click();
+        await page
+          .getByRole("menuitemradio", { name: "30 秒", exact: true })
+          .click();
+        await expect(refreshControl).toHaveAttribute("data-auto-refresh", "on");
+        await expect(refreshControl.locator("svg").first()).toHaveClass(
+          /animate-spin/,
+        );
+        await expect(refreshControl).toHaveAttribute(
+          "aria-label",
+          /距离下次刷新 0:2[0-9]/,
+        );
+        await refreshControl.click();
+        await page
+          .getByRole("menuitem", { name: "立即刷新", exact: true })
+          .click();
+        await expect(refreshControl).toHaveAttribute(
+          "aria-label",
+          /距离下次刷新 0:(30|29)/,
+        );
+        for (const value of values) await expect(value).toHaveText("1");
+        expect(reads).toHaveLength(0);
+        expect(sockets).toHaveLength(2);
+        expect(sockets[1]!.snapshots).toBe(1);
+        await refreshControl.click();
+        await page
+          .getByRole("menuitemradio", { name: "关闭", exact: true })
+          .click();
+        await expect(refreshControl).toHaveAttribute(
+          "data-auto-refresh",
+          "off",
+        );
+        console.log(
+          "P4 auto refresh: countdown, manual refresh, live socket preserved, no historical reads",
+        );
+
         // Navigate via rendered application links, preserving the document
         // and the already established channel. The team page is a transit
         // route, not an independent realtime consumer.

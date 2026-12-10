@@ -18,6 +18,10 @@ import { FILTER_DOCUMENT_VERSION } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
+import {
+  useDashboardRefreshSnapshot,
+  withRefreshPlaceholder,
+} from "./auto-refresh-state";
 import { siteCategoryQueryOptions, useBindingContext } from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
 import {
@@ -85,6 +89,7 @@ export function CategoryBarCard({
   const dimension = slot?.type?.semanticParams.dimension;
   const measure = categoryMeasure(definitionId);
   const bindings = slot?.bindings ?? [];
+  const refresh = useDashboardRefreshSnapshot();
   const contextFor = useBindingContext(bindings[0]);
   const contexts = bindings.map((binding) => contextFor(binding));
   const supported =
@@ -94,16 +99,19 @@ export function CategoryBarCard({
     contexts.every((context) => context.siteId);
   const results = useQueries({
     queries: contexts.map((context) =>
-      siteCategoryQueryOptions(
-        context.siteId ?? "",
-        context.window,
-        context.effective.ok
-          ? context.effective.filters
-          : { version: FILTER_DOCUMENT_VERSION, root: null },
-        isCategoryDimension(dimension) ? dimension : "page.path",
-        measure ?? "views",
-        supported && context.queryReady && context.effective.ok,
-        context.transport,
+      withRefreshPlaceholder(
+        siteCategoryQueryOptions(
+          context.siteId ?? "",
+          context.window,
+          context.effective.ok
+            ? context.effective.filters
+            : { version: FILTER_DOCUMENT_VERSION, root: null },
+          isCategoryDimension(dimension) ? dimension : "page.path",
+          measure ?? "views",
+          supported && context.queryReady && context.effective.ok,
+          context.transport,
+        ),
+        refresh,
       ),
     ),
   });

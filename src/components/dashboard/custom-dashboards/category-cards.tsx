@@ -1,7 +1,6 @@
 import { type ReactNode, useMemo, useState } from "react";
 import { DonutChart } from "@insightflare/product-ui/charts";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
-import { useQuery } from "@tanstack/react-query";
 
 import type { DashboardCard } from "@/lib/custom-dashboards/contract/config";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
@@ -22,6 +21,7 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { cn } from "@/lib/utils";
 
+import { useDashboardCardQuery as useQuery } from "./auto-refresh-state";
 import {
   scheduleCardRead,
   siteCategoryQueryOptions,

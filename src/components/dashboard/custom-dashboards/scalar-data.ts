@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries } from "@tanstack/react-query";
 
 import { useDashboardComparisonQuery } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
 import { readRealtimeOnlineTrend } from "@/components/dashboard/realtime/realtime-trend-data";
@@ -42,6 +42,11 @@ import { selectRealtimeCoverage } from "@/lib/realtime/coverage";
 import type { RealtimeChannelState } from "@/lib/realtime/types";
 
 import {
+  useDashboardCardQuery as useQuery,
+  useDashboardRefreshSnapshot,
+  withRefreshPlaceholder,
+} from "./auto-refresh-state";
+import {
   scheduleCardRead,
   siteOverviewQueryOptions,
   useBindingContext,
@@ -83,6 +88,7 @@ export function useScalarSeries(
   type: SlotType | null | undefined,
   options: { readonly withSeries: boolean; readonly withReference: boolean },
 ): ScalarResult {
+  const refresh = useDashboardRefreshSnapshot();
   const definitionId = type?.definitionId ?? "";
   const context = useBindingContext(binding)();
   const { window, queryReady } = context;
@@ -159,12 +165,15 @@ export function useScalarSeries(
   // Explicit site sets query each site (filters apply) and sum the results.
   const sites = useQueries({
     queries: (siteIds ?? []).map((id) =>
-      siteOverviewQueryOptions(
-        id,
-        window,
-        filters,
-        ready && family === "sites",
-        context.transport,
+      withRefreshPlaceholder(
+        siteOverviewQueryOptions(
+          id,
+          window,
+          filters,
+          ready && family === "sites",
+          context.transport,
+        ),
+        refresh,
       ),
     ),
   });
@@ -190,12 +199,15 @@ export function useScalarSeries(
   );
   const sitesComparison = useQueries({
     queries: (siteIds ?? []).map((id) =>
-      siteOverviewQueryOptions(
-        id,
-        reference,
-        referenceFilters,
-        ready && family === "sites" && compared,
-        context.transport,
+      withRefreshPlaceholder(
+        siteOverviewQueryOptions(
+          id,
+          reference,
+          referenceFilters,
+          ready && family === "sites" && compared,
+          context.transport,
+        ),
+        refresh,
       ),
     ),
   });
