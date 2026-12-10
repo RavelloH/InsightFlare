@@ -136,7 +136,7 @@ function parseIngestEngine(argv: string[]): IngestEngine {
   if (explicitFlag && (!value || value.startsWith("--"))) {
     throw new Error("--ingest-engine requires v1 or v2.");
   }
-  const engine = value ?? "v1";
+  const engine = value ?? "v2";
   if (engine !== "v1" && engine !== "v2") {
     throw new Error("--ingest-engine must be v1 or v2.");
   }
@@ -198,7 +198,7 @@ binding = "ASSETS"
 DEMO_MODE = "0"
 DISABLE_CRON_TASKS = "1"
 INSIGHTFLARE_E2E = "1"
-INGEST_ENGINE = ${tomlString(input.ingestEngine)}
+${input.ingestEngine === "v1" ? 'INGEST_ENGINE = "v1"' : "# V2 is the application default."}
 INSIGHTFLARE_E2E_CONTROL_TOKEN = ${tomlString(input.controlToken)}
 INSIGHTFLARE_E2E_NOW = ${tomlString(String(input.nowMs))}
 INSIGHTFLARE_E2E_TEST_SITE_URL = ${tomlString(input.testSiteURL)}

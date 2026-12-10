@@ -1,6 +1,7 @@
 export interface Env {
   DB: D1Database;
   INGEST_DO: DurableObjectNamespace;
+  /** Defaults to V2; set v1 for a guarded rollback. */
   INGEST_ENGINE?: "v1" | "v2";
   INGEST_ENGINE_V2_SITES?: string;
   REQUEST_ANALYTICS?: AnalyticsEngineDataset;

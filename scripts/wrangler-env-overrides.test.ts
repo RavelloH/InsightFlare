@@ -81,6 +81,31 @@ describe("applyWranglerEnvOverrides", () => {
     expect(result.content).toContain('id = "kv-id"');
   });
 
+  it("passes through explicit engine rollback and empty site allowlists", () => {
+    const root = applyWranglerEnvOverrides(BASE_CONFIG, {
+      INGEST_ENGINE: "v1",
+      INGEST_ENGINE_V2_SITES: "",
+    });
+    expect(root.content).toContain('INGEST_ENGINE = "v1"');
+    expect(root.content).toContain('INGEST_ENGINE_V2_SITES = ""');
+
+    const scoped = applyWranglerEnvOverrides(
+      BASE_CONFIG,
+      {
+        INGEST_ENGINE_V2_SITES: "*",
+        INSIGHTFLARE_PRODUCTION_INGEST_ENGINE_V2_SITES: "",
+      },
+      "production",
+    );
+    expect(scoped.content).toContain('INGEST_ENGINE_V2_SITES = ""');
+    expect(scoped.content).not.toContain('INGEST_ENGINE_V2_SITES = "*"');
+
+    const prefixed = applyWranglerEnvOverrides(BASE_CONFIG, {
+      INSIGHTFLARE_VAR_INGEST_ENGINE_V2_SITES: "",
+    });
+    expect(prefixed.content).toContain('INGEST_ENGINE_V2_SITES = ""');
+  });
+
   it("replaces an existing CRLF variable without duplicating it", () => {
     const config = `[vars]\r\nDEMO_MODE = "1"\r\n[[migrations]]\r\ntag = "v1"\r\n`;
     const result = applyWranglerEnvOverrides(config, { DEMO_MODE: "1" });
