@@ -60,7 +60,7 @@ describe("PageTransition pending navigation", () => {
     previousUrl = window.location.href;
     window.history.replaceState(null, "", "/dashboard");
     host = document.createElement("div");
-    document.body.append(host);
+    document.body.appendChild(host);
     root = createRoot(host);
     await act(async () => render());
   });
