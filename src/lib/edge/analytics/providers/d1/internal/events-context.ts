@@ -252,7 +252,7 @@ export async function queryEventAnalyticsContextCardsFromD1(
   const cardGroupCtes = cardSourceChunks.map(
     (sources, index) => `
 card_group_${index} AS (
-${sources.map(({ sql }) => sql).join("\nUNION ALL")}
+${sources.map(({ sql }) => sql).join("\nUNION ALL\n")}
 )`,
   );
   const needsSessionEdges =

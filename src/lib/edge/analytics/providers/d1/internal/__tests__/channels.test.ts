@@ -12,6 +12,10 @@ import {
 } from "@/lib/edge/analytics/providers/d1/internal/channels";
 import { sessionEntryRollupSql } from "@/lib/edge/analytics/providers/d1/internal/core-dimensions";
 import { compileFilterDocument } from "@/lib/edge/analytics/providers/d1/internal/filter-compiler";
+import {
+  analyticsFilterRegistry,
+  normalizeFilterDocument,
+} from "@/lib/filter-contract";
 
 describe("channel aggregate query", () => {
   it("attributes filtered observations to the earliest site session visit, preserving visitor identities", () => {
@@ -67,15 +71,18 @@ describe("channel aggregate query", () => {
         ]),
       );
       const filter = compileFilterDocument(
-        {
-          version: 1,
-          root: {
-            kind: "condition",
-            target: { kind: "field", field: "referrer.domain" },
-            operator: "eq",
-            value: "google.com",
+        normalizeFilterDocument(
+          {
+            version: 1,
+            root: {
+              kind: "condition",
+              target: { kind: "field", field: "referrer.domain" },
+              operator: "eq",
+              value: "google.com",
+            },
           },
-        },
+          analyticsFilterRegistry,
+        ),
         { alias: "v", sessionAttribution: true },
       );
       expect(

@@ -466,11 +466,17 @@ function commonQueryMatches(): SqlMatch[] {
       ],
     ),
     allMatch(
-      ["COALESCE(referrer_host, '') AS referrer"],
+      [
+        "SELECT referrer_host FROM visits attribution_entry",
+        "entry_label AS referrer",
+      ],
       [{ referrer: "news.example", views: 6, sessions: 4, visitors: 3 }],
     ),
     allMatch(
-      ["COALESCE(referrer_url, '') AS referrer"],
+      [
+        "SELECT referrer_url FROM visits attribution_entry",
+        "entry_label AS referrer",
+      ],
       [
         {
           referrer: "https://news.example/post",
@@ -1281,7 +1287,7 @@ describe("edge query handlers", () => {
     expect(aggregateStatement?.sql).toContain("scope_matching_visits AS");
     expect(aggregateStatement?.sql).toContain("scope_matching_events AS");
     expect(aggregateStatement?.sql).toContain(
-      "LOWER(TRIM(COALESCE(v.referrer_host, ''))) = ''",
+      "SELECT attribution_entry.referrer_host FROM visits attribution_entry",
     );
   });
 
