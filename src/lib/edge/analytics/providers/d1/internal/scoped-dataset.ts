@@ -582,6 +582,7 @@ function compileMembershipCondition(
       alias: "v",
       eventAlias: "v",
       sessionSource: "scope_raw_visits",
+      sessionAttribution: true,
     });
     branches.push(`
   SELECT DISTINCT v.site_pk, v.${"SESSION_COLUMN"} AS entity_id
@@ -596,6 +597,7 @@ function compileMembershipCondition(
       alias: "e",
       eventAlias: "e",
       sessionSource: "scope_raw_visits",
+      sessionAttribution: true,
     });
     branches.push(`
   SELECT DISTINCT e.site_pk, e.${"SESSION_COLUMN"} AS entity_id
@@ -676,7 +678,12 @@ export function compileMarkedObservationSource(
     else if (predicate.kind === "expression") {
       const compiled = compileFilterDocument(
         { version: 1, root: predicate.expression },
-        { alias, eventAlias: alias, sessionSource: visitSource },
+        {
+          alias,
+          eventAlias: alias,
+          sessionSource: visitSource,
+          sessionAttribution: true,
+        },
       );
       // FilterSql.clause is either empty or starts with the compiler's WHERE.
       const condition = compiled.clause
@@ -739,6 +746,7 @@ function scopedObservationRelation(
       alias,
       eventAlias: alias,
       sessionSource,
+      sessionAttribution: true,
     },
   );
   return {
@@ -870,6 +878,7 @@ function compileObservationRelation(
       alias,
       eventAlias: alias,
       sessionSource: "scope_raw_visits",
+      sessionAttribution: true,
     },
   );
   return boundCte(
@@ -923,6 +932,7 @@ function compileSharedEntityMembership(
         alias,
         eventAlias: alias,
         sessionSource: "scope_raw_visits",
+        sessionAttribution: true,
       });
       bindings.push(...compiled.bindings);
       return `SELECT ${alias}.site_pk, ${alias}.${column} AS entity_id
@@ -945,6 +955,7 @@ function compileSharedEntityMembership(
         alias,
         eventAlias: alias,
         sessionSource: "scope_raw_visits",
+        sessionAttribution: true,
       });
       bindings.push(...compiled.bindings);
       return `MAX(CASE WHEN ${compiled.clause.slice("WHERE ".length)} THEN 1 ELSE 0 END) AS evidence_${index}`;

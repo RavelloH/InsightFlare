@@ -186,7 +186,10 @@ describe("edge query dimensions low-level coverage", () => {
     ).resolves.toEqual([{ referrer: "", views: 0, sessions: 0, visitors: 0 }]);
 
     expect(calls[0].bindings).toEqual([...visitBindings(), 2]);
-    expect(calls[1].sql).toContain("COALESCE(referrer_host, '') AS referrer");
+    expect(calls[1].sql).toContain(
+      "SELECT referrer_host FROM visits attribution_entry",
+    );
+    expect(calls[1].sql).toContain("entry_label AS referrer");
     expect(calls[1].bindings).toEqual([...visitBindings(), 3]);
   });
 

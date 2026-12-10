@@ -634,6 +634,7 @@ class SqlCollectionCompiler {
         alias: frame.currentAlias,
         eventAlias: frame.currentAlias,
         sessionSource: "scope_raw_visits",
+        sessionAttribution: true,
       },
     );
     const clause = compiled.clause.replace(/^\s*WHERE\s+/i, "").trim();

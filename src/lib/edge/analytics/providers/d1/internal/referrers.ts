@@ -13,6 +13,10 @@ import {
   queryD1All,
   visitSourceBindings,
 } from "./core";
+import {
+  sessionAttributedLabelSql,
+  sessionEntryRollupSql,
+} from "./core-dimensions";
 import type { D1ReadDiagnostics } from "./diagnostics";
 import { queryReferrersFromD1 } from "./dimensions";
 import { pageCursorBinding } from "./pages";
@@ -112,18 +116,27 @@ export async function queryReferrerSummaryFromD1(
     `
 WITH
 ${ctes},
-filtered_visits AS MATERIALIZED (
-  SELECT referrer_host, referrer_url
+source_groups AS (
+  SELECT site_pk, session_id, count(*) AS pv,
+    CASE WHEN COALESCE(session_id, '') = '' THEN referrer_host ELSE '' END AS referrer_host,
+    CASE WHEN COALESCE(session_id, '') = '' THEN referrer_url ELSE '' END AS referrer_url
   FROM ${source}
   ${filter?.clause ?? ""}
+  GROUP BY site_pk, session_id, 4, 5
+),
+filtered_visits AS MATERIALIZED (
+  SELECT g.pv,
+    ${sessionAttributedLabelSql("g", "referrer_host")} AS referrer_host,
+    ${sessionAttributedLabelSql("g", "referrer_url")} AS referrer_url
+  FROM source_groups g
 ),
 summary_row AS (
   SELECT
     'summary' AS rowType,
     '' AS referrer,
-    count(*) AS totalViews,
-    SUM(CASE WHEN TRIM(COALESCE(referrer_host, '')) = '' THEN 1 ELSE 0 END) AS directViews,
-    SUM(CASE WHEN TRIM(COALESCE(referrer_host, '')) != '' THEN 1 ELSE 0 END) AS externalViews,
+    SUM(pv) AS totalViews,
+    SUM(CASE WHEN TRIM(COALESCE(referrer_host, '')) = '' THEN pv ELSE 0 END) AS directViews,
+    SUM(CASE WHEN TRIM(COALESCE(referrer_host, '')) != '' THEN pv ELSE 0 END) AS externalViews,
     count(DISTINCT NULLIF(TRIM(COALESCE(referrer_host, '')), '')) AS uniqueDomains,
     count(DISTINCT NULLIF(TRIM(COALESCE(referrer_url, '')), '')) AS uniqueLinks,
     0 AS views,
@@ -133,7 +146,7 @@ summary_row AS (
 top_rollup AS (
   SELECT
     TRIM(COALESCE(referrer_host, '')) AS referrer,
-    count(*) AS views
+    SUM(pv) AS views
   FROM filtered_visits
   WHERE TRIM(COALESCE(referrer_host, '')) != ''
   GROUP BY referrer
@@ -217,14 +230,10 @@ filtered_visits AS (
   ${filter?.clause ?? ""}
 ),
 rollup AS (
-  SELECT
-    COALESCE(${keyExpr}, '') AS referrer,
-    count(*) AS views,
-    count(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS sessions,
-    count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors
-  FROM filtered_visits
-  GROUP BY referrer
-  ${search ? "HAVING LOWER(referrer) LIKE ? ESCAPE '\\'" : ""}
+  SELECT * FROM (
+    ${sessionEntryRollupSql("filtered_visits", keyExpr, "referrer")}
+  )
+  ${search ? "WHERE LOWER(referrer) LIKE ? ESCAPE '\\'" : ""}
 )
 SELECT referrer, views, sessions, visitors
 FROM rollup

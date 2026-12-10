@@ -356,7 +356,11 @@ describe("edge query events summary coverage", () => {
     const [, sql, bindings] = queryD1AllMock.mock.calls[0];
     expect(sql).not.toContain("LEFT JOIN visit_source vs");
     expect(sql).toContain("FROM event_rollup");
-    expect(sql).toContain("LOWER(TRIM(COALESCE(es.referrer_host, ''))) = ?");
+    expect(sql).toContain(
+      "SELECT attribution_entry.referrer_host FROM visits attribution_entry",
+    );
+    expect(sql).toContain("attribution_entry.session_id = es.session_id");
+    expect(sql).toContain("END, ''))) = ?");
     expect(sql).toContain("LOWER(TRIM(COALESCE(es.device_type, ''))) = ?");
     expect(bindings).toEqual([
       siteId,

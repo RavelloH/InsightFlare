@@ -760,7 +760,7 @@ describe("event detail D1 SQL", () => {
     }
   });
 
-  it("returns the same event context and payload data as the event records query", async () => {
+  it("preserves raw event records while attributing source cards to the session entry", async () => {
     const { env, d1 } = createSqliteEventEnv();
 
     try {
@@ -811,9 +811,9 @@ describe("event detail D1 SQL", () => {
       expect(cards.page.path).toMatchObject([
         { value: "/posts/minecraft-meteor-guide", views: 1 },
       ]);
-      expect(cards.source.domain).toMatchObject([
-        { value: "www.google.com", views: 1 },
-      ]);
+      expect(records.rows[0]?.referrerHost).toBe("www.google.com");
+      expect(cards.source.domain).toMatchObject([{ value: "", views: 1 }]);
+      expect(cards.source.link).toMatchObject([{ value: "", views: 1 }]);
       expect(cards.client.browser).toMatchObject([{ value: "Edge", views: 1 }]);
       expect(cards.geo.country).toMatchObject([{ value: "CN", views: 1 }]);
       expect(cards.page.entry).toMatchObject([{ value: "/entry", views: 1 }]);
@@ -983,7 +983,7 @@ describe("event detail D1 SQL", () => {
         window,
         filterFixture({
           query: "",
-          sourceLink: "https://www.google.com/",
+          sourceLink: "__direct__",
           clientLanguage: "zh-CN",
           clientScreenSize: "1920x1080",
           geoContinent: "Asia",

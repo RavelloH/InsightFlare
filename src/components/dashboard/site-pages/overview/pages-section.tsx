@@ -722,20 +722,6 @@ export function OverviewPagesSection({
           ? attach(buildPageCardExportRows(tab, rows, messages), rows)
           : undefined;
       },
-      sources: (tab: SourceCardTab) => {
-        const rows = items(tab);
-        return rows
-          ? attach(
-              buildSourceCardExportRows(
-                tab,
-                rows,
-                messages.overview.direct,
-                messages.overview.channelLabels,
-              ),
-              rows,
-            )
-          : undefined;
-      },
       client: (tab: ClientDimensionCardTab) => {
         const rows = items(tab);
         return rows
@@ -1932,10 +1918,8 @@ export function OverviewPagesSection({
             <TabbedDataTableCard<SourceCardTab, SourceCardRow, PageCardSortKey>
               tabs={sourceCardTableTabs}
               loader={sourceCardLoader}
-              liveDeltaRows={deltaRows?.sources}
-              mergeLiveDeltaRows={mergeOverviewDimensionDeltaRows}
-              liveSortKey="views"
-              liveDeltaSortKeys={["views", "visitors"]}
+              // Source attribution needs the persisted session entry. Use the
+              // rotating SQL snapshot instead of raw per-visit live deltas.
               queryEnabled={queryEnabled}
               contentTransitionKey={tableContentTransitionKey}
               defaultSort={

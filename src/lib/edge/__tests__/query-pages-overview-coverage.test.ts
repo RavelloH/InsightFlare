@@ -1286,7 +1286,7 @@ describe("edge paginated page and referrer readers", () => {
       nextCursor: expect.any(String),
     });
     expect(first.calls[0].sql).toContain("referrer_url");
-    expect(first.calls[0].sql).toContain("HAVING LOWER(referrer) LIKE");
+    expect(first.calls[0].sql).toContain("WHERE LOWER(referrer) LIKE");
 
     const cursor = await decodeReferrersCursor(
       first.env,
@@ -2326,7 +2326,7 @@ describe("edge pages handlers", () => {
         },
       },
     });
-    expect(calls[0].sql).toContain("COALESCE(referrer_url, '') AS referrer");
+    expect(calls[0].sql).toContain("entry_label AS referrer");
     expect(calls[0].bindings.slice(-2)).toEqual(["Chrome", 8]);
   });
 

@@ -11,6 +11,7 @@ import {
   queryD1All,
   visitSourceBindings,
 } from "./core";
+import { sessionEntryRollupSql } from "./core-dimensions";
 import { scopedDatasetFor } from "./scoped-dataset";
 
 export interface ChannelAggregateRow {
@@ -51,13 +52,7 @@ filtered_visits AS (
   ${filter?.clause ?? ""}
 ),
 channel_rollup AS (
-  SELECT
-    ${channelExpression} AS channel,
-    count(*) AS views,
-    count(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS sessions,
-    count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors
-  FROM filtered_visits
-  GROUP BY channel
+${sessionEntryRollupSql("filtered_visits", channelExpression, "channel")}
 )
 SELECT channel, views, sessions, visitors
 FROM channel_rollup

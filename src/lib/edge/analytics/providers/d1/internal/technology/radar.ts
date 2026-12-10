@@ -3,7 +3,10 @@ import type {
   QueryWindow,
   ReferrerRadarRow,
 } from "@/lib/edge/analytics/providers/d1/internal/core";
-import { queryD1All } from "@/lib/edge/analytics/providers/d1/internal/core";
+import {
+  queryD1All,
+  sessionAttributedLabelSql,
+} from "@/lib/edge/analytics/providers/d1/internal/core";
 import type { Env } from "@/lib/edge/types";
 
 import { technologyVisitSource } from "./scoped-source";
@@ -154,7 +157,7 @@ filtered_visits AS MATERIALIZED (
     visit_id,
     visitor_id,
     session_id,
-    TRIM(COALESCE(referrer_host, '')) AS referrer,
+    ${sessionAttributedLabelSql(source.relation, "TRIM(COALESCE(referrer_host, ''))")} AS referrer,
     CASE WHEN duration_ms IS NOT NULL AND duration_ms >= 0
          THEN duration_ms ELSE 0 END AS safe_duration_ms
   FROM ${source.relation}

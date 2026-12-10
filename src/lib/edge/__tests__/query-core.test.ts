@@ -1073,10 +1073,10 @@ describe("edge query core SQL helpers", () => {
 
     expect(filter.clause).toContain("LOWER(TRIM(COALESCE(v.country, ''))) = ?");
     expect(filter.clause).toContain(
-      "LOWER(TRIM(COALESCE(v.referrer_host, ''))) = ''",
+      "SELECT attribution_entry.referrer_host FROM visits attribution_entry",
     );
     expect(filter.clause).toContain(
-      "LOWER(TRIM(COALESCE(v.referrer_url, ''))) = ?",
+      "SELECT attribution_entry.referrer_url FROM visits attribution_entry",
     );
     expect(filter.clause).toContain("v.os || ' ' || v.os_version");
     expect(filter.clause).toContain(
@@ -1135,10 +1135,10 @@ describe("edge query core SQL helpers", () => {
       "ORDER BY edge.started_at DESC, edge.visit_id DESC",
     );
     expect(filter.clause).toContain(
-      "LOWER(TRIM(COALESCE(visit_source.referrer_host, ''))) = ?",
+      "SELECT attribution_entry.referrer_host FROM visits attribution_entry",
     );
     expect(filter.clause).toContain(
-      "LOWER(TRIM(COALESCE(visit_source.referrer_url, ''))) = ''",
+      "SELECT attribution_entry.referrer_url FROM visits attribution_entry",
     );
     expect(filter.clause).toContain(
       "TRIM(COALESCE(visit_source.language, '')) = ?",

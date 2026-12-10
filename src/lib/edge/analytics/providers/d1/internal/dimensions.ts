@@ -33,6 +33,10 @@ import {
   regionValueExpr,
   visitSourceBindings,
 } from "./core";
+import {
+  sessionEntryRollupSql,
+  usesSessionEntryAttribution,
+} from "./core-dimensions";
 import type { D1ReadDiagnostics } from "./diagnostics";
 import {
   decodePageCursor,
@@ -192,13 +196,17 @@ filtered_visits AS (
   ${filter?.clause ?? ""}
 ),
 dimension_rollup AS (
-  SELECT
+${
+  usesSessionEntryAttribution(selectExpr)
+    ? sessionEntryRollupSql("filtered_visits", selectExpr)
+    : `  SELECT
     COALESCE(${selectExpr}, '') AS value,
     count(*) AS views,
     count(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS sessions,
     count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors
   FROM filtered_visits
-  GROUP BY value
+  GROUP BY value`
+}
 )
 SELECT value, views, sessions, visitors
 FROM dimension_rollup
@@ -348,13 +356,17 @@ filtered_visits AS ${shared ? "NOT MATERIALIZED " : ""}(
 
 function dimensionPageRollup(plan: DimensionPagePlan, name: string): string {
   return `${name} AS (
-  SELECT
+${
+  usesSessionEntryAttribution(plan.selectExpr)
+    ? sessionEntryRollupSql("filtered_visits", plan.selectExpr)
+    : `  SELECT
     COALESCE(${plan.selectExpr}, '') AS value,
     count(*) AS views,
     count(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS sessions,
     count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors
   FROM filtered_visits
-  GROUP BY value
+  GROUP BY value`
+}
 )`;
 }
 
@@ -1287,14 +1299,11 @@ filtered_visits AS (
   FROM ${scopedDataset?.visitRelation ?? "visit_source"}
   ${filter?.clause ?? ""}
 )
-SELECT
-  COALESCE(${keyExpr}, '') AS referrer,
-  count(*) AS views,
-  count(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS sessions,
-  count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors
-FROM filtered_visits
-GROUP BY referrer
-${search ? "HAVING LOWER(referrer) LIKE ? ESCAPE '\\'" : ""}
+, source_rollup AS (
+${sessionEntryRollupSql("filtered_visits", keyExpr, "referrer")}
+)
+SELECT * FROM source_rollup
+${search ? "WHERE LOWER(referrer) LIKE ? ESCAPE '\\'" : ""}
 ORDER BY views DESC, sessions DESC, referrer ASC
 LIMIT ?
 `;
