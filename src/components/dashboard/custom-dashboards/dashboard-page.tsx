@@ -114,8 +114,12 @@ import {
   isAutomaticLayout,
 } from "@/lib/custom-dashboards/layout/solver";
 import { fetchFunnels } from "@/lib/dashboard/client/data";
-import { replaceUrlWithoutNavigation } from "@/lib/dashboard/client/history";
+import {
+  replaceUrlWithoutNavigation,
+  useLiveSearchParams,
+} from "@/lib/dashboard/client/history";
 import type { DeferredPrivateReads } from "@/lib/dashboard/client/request";
+import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import {
   DASHBOARD_FILTER_CONTROL_KEYS,
   serializeDashboardSearchParams,
@@ -134,6 +138,14 @@ import { navigateWithTransition } from "@/lib/page-transition";
 import { useRouter, useSearchParams } from "@/lib/router";
 import { cn } from "@/lib/utils";
 
+import { DashboardAutoRefreshControl } from "./auto-refresh-control";
+import {
+  activeDashboardRefreshQueries,
+  DashboardRefreshContext,
+  refetchUnchangedDashboardQueries,
+  refreshSelection,
+  type RefreshSnapshot,
+} from "./auto-refresh-state";
 import { scheduleCardRead, siteGoalsQueryOptions } from "./card-data";
 import { CardEditorDialog } from "./card-editor-dialog";
 import { CardRenderer } from "./card-renderer";
@@ -522,10 +534,12 @@ function DashboardBody({
   const defaultRange = dashboard.config.defaults.range.preset;
   const {
     range: currentRange,
+    window: currentWindow,
+    queryReady,
     filters: currentFilters,
     scopePreference: currentScope,
   } = useDashboardQuery();
-  const { setRange, setUiFilters, setScopePreference } =
+  const { setRange, setUiFilters, setScopePreference, refreshWindow } =
     useDashboardQueryControls();
   const [rangeApplied, setRangeApplied] = useState(
     () => appliedDefaults.current === dashboard.id,
@@ -565,6 +579,68 @@ function DashboardBody({
     setRange,
     setScopePreference,
     setUiFilters,
+  ]);
+
+  const liveSearch = useLiveSearchParams().toString();
+  const selection = refreshSelection(
+    currentWindow,
+    JSON.stringify([liveSearch, filterQueryKey(currentFilters), currentScope]),
+  );
+  const [refreshSnapshot, setRefreshSnapshot] =
+    useState<RefreshSnapshot | null>(null);
+  const [hasRefreshed, setHasRefreshed] = useState(false);
+  const refreshPending = useRef(false);
+  const activeRefreshSnapshot =
+    refreshSnapshot?.selection === selection ? refreshSnapshot : null;
+  useEffect(() => {
+    if (refreshSnapshot && !activeRefreshSnapshot) setRefreshSnapshot(null);
+  }, [refreshSnapshot, activeRefreshSnapshot]);
+  const refresh = useCallback(() => {
+    if (editing || !queryReady || !rangeApplied || refreshPending.current)
+      return false;
+    const previous = activeDashboardRefreshQueries(queryClient);
+    if (previous.some((query) => query.state.fetchStatus !== "idle"))
+      return false;
+    const at = Date.now();
+    refreshPending.current = true;
+    setHasRefreshed(true);
+    setRefreshSnapshot({
+      at,
+      selection,
+      previous: new Map(previous.map((query) => [query.queryHash, query])),
+    });
+    refreshWindow(at);
+    return true;
+  }, [
+    editing,
+    queryReady,
+    rangeApplied,
+    queryClient,
+    selection,
+    refreshWindow,
+  ]);
+  useEffect(() => {
+    if (!refreshSnapshot) return;
+    // Wait for the committed query observers to adopt their new time keys.
+    // Only keys that did not move need an explicit refetch.
+    const timer = window.setTimeout(() => {
+      refreshPending.current = false;
+      if (activeRefreshSnapshot && !editing && queryReady)
+        void refetchUnchangedDashboardQueries(
+          queryClient,
+          activeRefreshSnapshot,
+        );
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      refreshPending.current = false;
+    };
+  }, [
+    refreshSnapshot,
+    activeRefreshSnapshot,
+    editing,
+    queryReady,
+    queryClient,
   ]);
 
   // ?edit=1 only opens the editor once (after creation); drop it so a reload
@@ -869,8 +945,15 @@ function DashboardBody({
     </>
   );
 
-  return (
+  const content = (
     <div className="space-y-4">
+      <DashboardAutoRefreshControl
+        dashboardId={dashboard.id}
+        userId={userId}
+        messages={messages}
+        paused={editing || !queryReady || !rangeApplied}
+        onRefresh={refresh}
+      />
       <PageHeading
         title={dashboard.name}
         subtitle={meta.join(" · ")}
@@ -979,7 +1062,11 @@ function DashboardBody({
           // once that range is applied so the first render matches them.
           <DashboardReadTransportProvider
             ready={rangeApplied}
-            reads={rangeApplied && currentRange === defaultRange ? reads : null}
+            reads={
+              !hasRefreshed && rangeApplied && currentRange === defaultRange
+                ? reads
+                : null
+            }
           >
             <DashboardGrid
               layout={config.layout}
@@ -1328,6 +1415,11 @@ function DashboardBody({
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+  return (
+    <DashboardRefreshContext.Provider value={activeRefreshSnapshot}>
+      {content}
+    </DashboardRefreshContext.Provider>
   );
 }
 

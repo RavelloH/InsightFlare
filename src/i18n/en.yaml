@@ -3810,6 +3810,16 @@ workspace:
   github: GitHub
   feedback: Send feedback
 customDashboards:
+  autoRefresh:
+    title: "Auto-refresh"
+    off: "Off"
+    thirtySeconds: "30 seconds"
+    oneMinute: "1 minute"
+    fiveMinutes: "5 minutes"
+    fifteenMinutes: "15 minutes"
+    thirtyMinutes: "30 minutes"
+    now: "Refresh now"
+    countdown: "Next refresh in {time}"
   showMore: "Show {count} more"
   showLess: Show less
   shared: Shared with team

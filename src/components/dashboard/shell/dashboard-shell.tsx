@@ -1196,6 +1196,14 @@ export function DashboardShell({
                   </Breadcrumb>
                 </div>
                 <div className="ml-auto flex min-w-0 items-center gap-1">
+                  {isCustomDashboardRoute && !isNewDashboardRoute ? (
+                    <div
+                      id={
+                        "dashboard-auto-refresh-" + routeState.activeDashboardId
+                      }
+                      className="flex shrink-0 items-center"
+                    />
+                  ) : null}
                   <DashboardHeaderControls
                     locale={locale}
                     messages={messages}

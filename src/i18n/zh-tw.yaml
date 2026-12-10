@@ -3685,6 +3685,16 @@ workspace:
   github: GitHub
   feedback: 問題回饋
 customDashboards:
+  autoRefresh:
+    title: "自動重新整理"
+    off: "關閉"
+    thirtySeconds: "30 秒"
+    oneMinute: "1 分鐘"
+    fiveMinutes: "5 分鐘"
+    fifteenMinutes: "15 分鐘"
+    thirtyMinutes: "30 分鐘"
+    now: "立即重新整理"
+    countdown: "距離下次重新整理 {time}"
   showMore: "展開另外 {count} 個"
   showLess: 收合
   shared: 已共享給團隊
