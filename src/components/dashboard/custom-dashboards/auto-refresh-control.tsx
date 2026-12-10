@@ -17,6 +17,7 @@ import { RiArrowDownSLine, RiRefreshLine } from "@remixicon/react";
 import { useIsFetching } from "@tanstack/react-query";
 
 import type { AppMessages } from "@/lib/i18n/messages";
+import { formatI18nTemplate } from "@/lib/i18n/template";
 import { cn } from "@/lib/utils";
 
 import {
@@ -151,10 +152,9 @@ export function DashboardAutoRefreshControl({
   const seconds = remaining % 60;
   const minutes = Math.floor(remaining / 60);
   const label = active
-    ? copy.countdown.replace(
-        "{time}",
-        minutes + ":" + String(seconds).padStart(2, "0"),
-      )
+    ? formatI18nTemplate(copy.countdown, {
+        time: minutes + ":" + String(seconds).padStart(2, "0"),
+      })
     : copy.title;
   const labels = [
     copy.off,
