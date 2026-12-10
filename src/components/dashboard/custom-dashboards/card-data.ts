@@ -21,6 +21,7 @@ import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { FilterDocument } from "@/lib/filter-contract";
 
+import { useDashboardRefreshSnapshot } from "./auto-refresh-state";
 import { useCardReadState } from "./read-transport";
 
 export { CATEGORY_LIMIT } from "@/lib/custom-dashboards/query/site-reads";
@@ -187,14 +188,15 @@ export interface BindingQueryContext {
 export function useBindingContext(binding: Binding | undefined) {
   const { window, filters, scopePreference, queryReady } = useDashboardQuery();
   const { ready, transport } = useCardReadState();
-  const now = Date.now();
+  const refresh = useDashboardRefreshSnapshot();
+  const now = refresh?.at ?? Date.now();
   return (target: Binding | undefined = binding): BindingQueryContext => {
     const valid =
       !target?.context.range ||
       bindingRangeSchema.safeParse(target.context.range).success;
     return {
       window: valid
-        ? bindingWindow(window, target?.context.range, now)
+        ? bindingWindow(window, target?.context.range, now, !refresh)
         : window,
       queryReady: queryReady && ready && valid,
       effective: !valid

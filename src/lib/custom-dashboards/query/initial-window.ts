@@ -17,11 +17,13 @@ export function bindingWindow(
   global: TimeWindow,
   range?: BindingRange,
   now = Date.now(),
+  alignPresetNow = true,
 ): TimeWindow {
   if (!range) return global;
   return resolveTimeWindow(range.preset, now, {
     timeZone: global.timeZone,
     interval: global.interval,
+    alignPresetNow,
     ...(range.preset === "custom"
       ? { customRange: { from: range.from, to: range.to } }
       : {}),

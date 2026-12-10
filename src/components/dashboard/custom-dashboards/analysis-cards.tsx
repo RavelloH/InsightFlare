@@ -5,7 +5,6 @@ import {
 } from "@insightflare/product-ui/analytics-tooltip";
 import { RetentionMatrix } from "@insightflare/product-ui/retention";
 import { ChartContainer } from "@insightflare/ui/chart";
-import { useQuery } from "@tanstack/react-query";
 import { PolarAngleAxis, PolarGrid, Radar, RadarChart } from "recharts";
 
 import { GeoPointsMapIsland } from "@/components/dashboard/geo/geo-points-map-island";
@@ -31,6 +30,7 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { buildRetentionLabels } from "@/lib/product-ui-labels/retention";
 
+import { useDashboardCardQuery as useQuery } from "./auto-refresh-state";
 import {
   scheduleCardRead,
   siteOverviewQueryOptions,

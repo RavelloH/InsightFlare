@@ -59,7 +59,7 @@ interface DashboardQueryContextValue {
   scopePreference: FilterScopePreference;
   customRange: CustomTimeRange | null;
   setRange: (range: RangePreset) => void;
-  refreshWindow: () => void;
+  refreshWindow: (explicitNow?: number) => void;
   setCustomRange: (range: CustomTimeRange | null) => void;
   setInterval: (interval: DashboardInterval) => void;
   setUiFilters: (filters: FilterDocument, rawDsl?: string) => void;
@@ -392,35 +392,40 @@ export function DashboardQueryProvider({
   const activeRefresh =
     refreshed?.token === refreshToken ? refreshed.window : null;
   const windowState = activeRefresh ?? canonicalWindow;
-  const refreshWindow = useCallback(() => {
-    if (
-      !queryReady ||
-      canonicalWindow.preset === "custom" ||
-      canonicalWindow.preset === "yesterday"
-    )
-      return;
-    const now = Date.now();
-    if (
-      !Number.isSafeInteger(now) ||
-      now < windowState.to - 60_000 ||
-      (activeRefresh && now <= activeRefresh.to)
-    )
-      return;
-    const next = resolveTimeWindow(canonicalWindow.preset, now, {
-      interval: canonicalWindow.interval,
-      timeZone: canonicalWindow.timeZone,
-      alignPresetNow: false,
-    });
-    if (next.to === windowState.to && next.from === windowState.from) return;
-    setRefreshed({ token: refreshToken, window: next });
-  }, [
-    queryReady,
-    canonicalWindow,
-    windowState.to,
-    windowState.from,
-    activeRefresh,
-    refreshToken,
-  ]);
+  const refreshWindow = useCallback(
+    (explicitNow?: number) => {
+      if (
+        !queryReady ||
+        canonicalWindow.preset === "custom" ||
+        (canonicalWindow.preset === "yesterday" && explicitNow === undefined)
+      )
+        return;
+      const now = explicitNow ?? Date.now();
+      if (
+        !Number.isSafeInteger(now) ||
+        (explicitNow === undefined && now < windowState.to - 60_000) ||
+        (activeRefresh &&
+          now <= activeRefresh.to &&
+          canonicalWindow.preset !== "yesterday")
+      )
+        return;
+      const next = resolveTimeWindow(canonicalWindow.preset, now, {
+        interval: canonicalWindow.interval,
+        timeZone: canonicalWindow.timeZone,
+        alignPresetNow: false,
+      });
+      if (next.to === windowState.to && next.from === windowState.from) return;
+      setRefreshed({ token: refreshToken, window: next });
+    },
+    [
+      queryReady,
+      canonicalWindow,
+      windowState.to,
+      windowState.from,
+      activeRefresh,
+      refreshToken,
+    ],
+  );
   useEffect(() => {
     const clamped = clampIntervalForRange(
       interval,

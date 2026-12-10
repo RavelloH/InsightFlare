@@ -3698,6 +3698,16 @@ workspace:
   github: GitHub
   feedback: フィードバック
 customDashboards:
+  autoRefresh:
+    title: "自動更新"
+    off: "オフ"
+    thirtySeconds: "30 秒"
+    oneMinute: "1 分"
+    fiveMinutes: "5 分"
+    fifteenMinutes: "15 分"
+    thirtyMinutes: "30 分"
+    now: "今すぐ更新"
+    countdown: "次の更新まで {time}"
   showMore: "さらに {count} 件を表示"
   showLess: 折りたたむ
   shared: チームと共有中
