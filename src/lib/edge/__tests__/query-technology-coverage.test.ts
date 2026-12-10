@@ -1155,8 +1155,8 @@ describe("edge technology query coverage", () => {
 
     expect(calls).toHaveLength(1);
     expect(calls[0].bindings).toEqual([...visitBindings(), 5, 5]);
-    expect(calls[0].sql).toContain("sourceGlobalLabel");
-    expect(calls[0].sql).toContain("channelGlobalLabel");
+    expect(calls[0].sql).toContain("sourceAttributedLabel");
+    expect(calls[0].sql).toContain("channelAttributedLabel");
     expect(calls[0].sql).toContain("sourceBucketLabel");
     expect(calls[0].sql).toContain("channelBucketLabel");
     expect(calls[0].sql).toContain("source_top_rows");
