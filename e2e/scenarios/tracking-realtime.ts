@@ -892,6 +892,14 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         console.log(
           "P4 native realtime: two same-site cards, one socket and snapshot per active generation, filter release/reacquire, no historical reads",
         );
+        // The visitor has its own tab. Exercise auto-refresh on the visible
+        // dashboard, just as a user would switch back to the dashboard.
+        await page.bringToFront();
+        await expect
+          .poll(() => page.evaluate(() => document.visibilityState), {
+            timeout: 10000,
+          })
+          .toBe("visible");
         // The auto-refresh control must not poll history or replace a live socket.
         const refreshControl = page.locator("[data-auto-refresh]");
         await expect(refreshControl).toHaveAttribute(
