@@ -1,5 +1,18 @@
 [
   {
+    "tagName": "v0.8.0",
+    "name": "Release v0.8.0",
+    "htmlUrl": "https://github.com/RavelloH/InsightFlare/releases/tag/v0.8.0",
+    "changelogPath": "changelog/v0.8.0.md",
+    "publishedAt": "2026-12-10T17:30:53+08:00",
+    "createdAt": "2026-12-10T17:30:53+08:00",
+    "updatedAt": "2026-12-10T17:30:53+08:00",
+    "targetCommitish": "504e275b868a9332fe9b701aab2b97adee8b5bce",
+    "authorLogin": "RavelloH",
+    "draft": false,
+    "prerelease": false
+  },
+  {
     "tagName": "v0.7.1",
     "name": "Release v0.7.1",
     "htmlUrl": "https://github.com/RavelloH/InsightFlare/releases/tag/v0.7.1",

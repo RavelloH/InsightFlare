@@ -892,16 +892,39 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         console.log(
           "P4 native realtime: two same-site cards, one socket and snapshot per active generation, filter release/reacquire, no historical reads",
         );
+        // The visitor has its own tab. Exercise auto-refresh on the visible
+        // dashboard, just as a user would switch back to the dashboard.
+        await page.bringToFront();
+        await expect
+          .poll(() => page.evaluate(() => document.visibilityState), {
+            timeout: 10000,
+          })
+          .toBe("visible");
         // The auto-refresh control must not poll history or replace a live socket.
         const refreshControl = page.locator("[data-auto-refresh]");
+        // Radix retains the old menu during its exit animation. Wait for
+        // actual DOM removal, not just aria-expanded=false, before reopening.
+        const refreshMenu = page
+          .locator('[data-slot="dropdown-menu-content"]')
+          .filter({ hasText: "自动刷新" });
+        const openRefreshMenu = async () => {
+          await expect(refreshMenu).toHaveCount(0, { timeout: 10000 });
+          await refreshControl.click({ timeout: 10000 });
+          await expect(refreshControl).toHaveAttribute(
+            "aria-expanded",
+            "true",
+            { timeout: 10000 },
+          );
+          await expect(refreshMenu).toBeVisible({ timeout: 10000 });
+        };
         await expect(refreshControl).toHaveAttribute(
           "data-auto-refresh",
           "off",
         );
-        await refreshControl.click();
+        await openRefreshMenu();
         await page
           .getByRole("menuitemradio", { name: "30 秒", exact: true })
-          .click();
+          .click({ timeout: 10000 });
         await expect(refreshControl).toHaveAttribute("data-auto-refresh", "on");
         await expect(refreshControl.locator("svg").first()).toHaveClass(
           /animate-spin/,
@@ -910,10 +933,10 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           "aria-label",
           /距离下次刷新 0:2[0-9]/,
         );
-        await refreshControl.click();
+        await openRefreshMenu();
         await page
           .getByRole("menuitem", { name: "立即刷新", exact: true })
-          .click();
+          .click({ timeout: 10000 });
         await expect(refreshControl).toHaveAttribute(
           "aria-label",
           /距离下次刷新 0:(30|29)/,
@@ -922,14 +945,15 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         expect(reads).toHaveLength(0);
         expect(sockets).toHaveLength(2);
         expect(sockets[1]!.snapshots).toBe(1);
-        await refreshControl.click();
+        await openRefreshMenu();
         await page
           .getByRole("menuitemradio", { name: "关闭", exact: true })
-          .click();
+          .click({ timeout: 10000 });
         await expect(refreshControl).toHaveAttribute(
           "data-auto-refresh",
           "off",
         );
+        await expect(refreshMenu).toHaveCount(0, { timeout: 10000 });
         console.log(
           "P4 auto refresh: countdown, manual refresh, live socket preserved, no historical reads",
         );

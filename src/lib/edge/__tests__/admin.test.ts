@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import {
   canAdministerTeam,
@@ -358,6 +366,11 @@ function mockUuid(...ids: string[]) {
   return spy;
 }
 describe("private admin edge handler", () => {
+  // Load the real service graph before request tests so a slow cold transform
+  // cannot outlive a timed-out test and pollute the next test's mocks.
+  beforeAll(async () => {
+    await import("@/lib/edge/admin/service/real");
+  });
   beforeEach(() => {
     requireSessionMock.mockReset();
     readSiteTrackingConfigMock.mockReset();
