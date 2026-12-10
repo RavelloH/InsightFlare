@@ -269,3 +269,63 @@ export function resolveCrossBreakdownDimension(
   // ── event (requires events table join, not supported) ─────────────────
   return null;
 }
+
+// Acquisition dimensions belong to the first persisted visit in a session.
+// Filters and time windows constrain contributing observations, not the entry.
+export function usesSessionEntryAttribution(expression: string): boolean {
+  return /\b(?:referrer_host|referrer_url|utm_source|utm_medium|utm_campaign|utm_term|utm_content)\b/.test(
+    expression,
+  );
+}
+
+export function sessionEntryValueSql(
+  alias: string,
+  entryExpression: string,
+  fallbackExpression: string,
+): string {
+  return `CASE WHEN COALESCE(${alias}.session_id, '') = '' THEN ${fallbackExpression}
+    ELSE (SELECT ${entryExpression} FROM visits attribution_entry
+      WHERE attribution_entry.site_pk = ${alias}.site_pk
+        AND attribution_entry.session_id = ${alias}.session_id
+      ORDER BY attribution_entry.started_at, attribution_entry.rowid LIMIT 1) END`;
+}
+
+/** The expressions are internal dimension-registry SQL, not user input. */
+export function sessionAttributedLabelSql(
+  alias: string,
+  expression: string,
+): string {
+  if (!usesSessionEntryAttribution(expression)) return expression;
+  return sessionEntryValueSql(alias, expression, expression);
+}
+
+/** Aggregate before looking up the entry. Preserve all contributing visitor
+ * identities, including legacy sessions shared by multiple visitor IDs.
+ * Blank session IDs retain their observation's original dimension value.
+ */
+export function sessionEntryRollupSql(
+  source: string,
+  expression: string,
+  label = "value",
+  views = "views",
+  sessions = "sessions",
+  visitors = "visitors",
+  where = "",
+): string {
+  return `WITH attribution_grouped AS (
+    SELECT site_pk, session_id, visitor_id, count(*) AS pv,
+      CASE WHEN COALESCE(session_id, '') = '' THEN COALESCE(${expression}, '') ELSE '' END AS raw_label
+    FROM ${source}
+    ${where}
+    GROUP BY site_pk, session_id, visitor_id, raw_label
+  ), attribution_values AS (
+    SELECT g.session_id, g.visitor_id, g.pv,
+      COALESCE(${sessionEntryValueSql("g", expression, "g.raw_label")}, '') AS entry_label
+    FROM attribution_grouped g
+  )
+  SELECT entry_label AS ${label}, SUM(pv) AS ${views},
+    count(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS ${sessions},
+    count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS ${visitors}
+  FROM attribution_values
+  GROUP BY entry_label`;
+}

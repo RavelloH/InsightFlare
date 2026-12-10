@@ -15,6 +15,8 @@ import {
   clientDimensionDefinition,
   queryD1All,
   regionValueExpr,
+  sessionEntryRollupSql,
+  usesSessionEntryAttribution,
   visitSourceBindings,
 } from "./core";
 export const EVENT_CONTEXT_CARD_KEYS = [
@@ -196,7 +198,10 @@ export async function queryEventAnalyticsContextCardsFromD1(
   const cardSources: Array<{ key: EventContextCardKey; sql: string }> = [
     ...dimensions.map(({ key, expr, includeEmpty }) => ({
       key: key as EventContextCardKey,
-      sql: `
+      sql: usesSessionEntryAttribution(expr)
+        ? `SELECT '${key}' AS cardType, value, NULL AS label, views, sessions, visitors
+  FROM (${sessionEntryRollupSql("filtered_events", expr)})`
+        : `
   SELECT
     '${key}' AS cardType,
     ${expr} AS value,

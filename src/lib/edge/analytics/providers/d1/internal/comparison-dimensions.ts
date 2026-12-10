@@ -19,6 +19,10 @@ import {
   queryD1All,
   visitSourceBindings,
 } from "./core";
+import {
+  sessionEntryRollupSql,
+  usesSessionEntryAttribution,
+} from "./core-dimensions";
 import type { DimensionRow, QueryWindow } from "./core-types";
 import type { D1ReadDiagnostics } from "./diagnostics";
 import {
@@ -354,22 +358,46 @@ WITH
 ${currentSide.ctes},
 ${referenceSide.ctes},
 current_rollup AS (
-  SELECT COALESCE(${expression}, '') AS key,
+${
+  usesSessionEntryAttribution(expression)
+    ? sessionEntryRollupSql(
+        currentSide.relation,
+        expression,
+        "key",
+        "current_views",
+        "current_sessions",
+        "current_visitors",
+        currentSide.filterClause,
+      )
+    : `  SELECT COALESCE(${expression}, '') AS key,
     count(*) AS current_views,
     count(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS current_sessions,
     count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS current_visitors
   FROM ${currentSide.relation}
   ${currentSide.filterClause}
-  GROUP BY key
+  GROUP BY key`
+}
 ),
 reference_rollup AS (
-  SELECT COALESCE(${expression}, '') AS key,
+${
+  usesSessionEntryAttribution(expression)
+    ? sessionEntryRollupSql(
+        referenceSide.relation,
+        expression,
+        "key",
+        "reference_views",
+        "reference_sessions",
+        "reference_visitors",
+        referenceSide.filterClause,
+      )
+    : `  SELECT COALESCE(${expression}, '') AS key,
     count(*) AS reference_views,
     count(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS reference_sessions,
     count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS reference_visitors
   FROM ${referenceSide.relation}
   ${referenceSide.filterClause}
-  GROUP BY key
+  GROUP BY key`
+}
 ),
 joined AS (
   SELECT

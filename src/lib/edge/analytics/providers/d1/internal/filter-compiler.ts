@@ -18,6 +18,10 @@ import {
   normalizeFilterDocument,
 } from "@/lib/filter-contract/filters";
 
+import {
+  sessionEntryValueSql,
+  usesSessionEntryAttribution,
+} from "./core-dimensions";
 import { compileExactJsonPointerPredicate } from "./filter-json-pointer";
 import { JSON_EACH_SET_THRESHOLD } from "./filter-sql-set";
 
@@ -33,12 +37,14 @@ export interface FilterCompilerOptions {
   readonly alias?: string;
   readonly sessionSource?: string;
   readonly eventAlias?: string;
+  readonly sessionAttribution?: boolean;
 }
 
 type Compiler = {
   readonly alias: string;
   readonly sessionSource: string;
   readonly eventAlias: string;
+  readonly sessionAttribution: boolean;
   readonly bindings: FilterSqlBinding[];
   payloadIndex: number;
   orLikeIndex: number;
@@ -117,6 +123,20 @@ function directColumn(
 ): string {
   if (strategy === "event.name") return `${compiler.eventAlias}.event_name`;
   if (strategy === "derived.trafficChannel") {
+    if (compiler.sessionAttribution) {
+      const channel = (alias: string) =>
+        buildTrafficChannelSqlExpression({
+          referrerHost: `${alias}.referrer_host`,
+          utmSource: `${alias}.utm_source`,
+          utmMedium: `${alias}.utm_medium`,
+          utmCampaign: `${alias}.utm_campaign`,
+        });
+      return sessionEntryValueSql(
+        compiler.alias,
+        channel("attribution_entry"),
+        channel(compiler.alias),
+      );
+    }
     return buildTrafficChannelSqlExpression({
       referrerHost: column(compiler, "referrer_host"),
       utmSource: column(compiler, "utm_source"),
@@ -139,6 +159,13 @@ function directColumn(
   const name = COLUMN_STRATEGY_COLUMNS[strategy as FilterColumnStrategy];
   if (!name)
     throw new TypeError(`No SQL column strategy registered for ${strategy}.`);
+  if (compiler.sessionAttribution && usesSessionEntryAttribution(name)) {
+    return sessionEntryValueSql(
+      compiler.alias,
+      `attribution_entry.${name}`,
+      column(compiler, name),
+    );
+  }
   return column(compiler, name);
 }
 
@@ -535,6 +562,7 @@ export function compileRegisteredFieldScalar(
     alias: valid,
     eventAlias: valid,
     sessionSource: "scope_raw_visits",
+    sessionAttribution: true,
     bindings: [],
     payloadIndex: 0,
     orLikeIndex: 0,
@@ -550,6 +578,7 @@ export function compileFilterDocument(
     options.alias ?? "visit_source",
     options.sessionSource ?? "visit_source",
     options.eventAlias ?? options.alias ?? "event_source",
+    options.sessionAttribution ? "session-entry" : "raw",
   ].join("\u0000");
   const cachedByOptions = FILTER_SQL_CACHE.get(document);
   const cached = cachedByOptions?.get(cacheKey);
@@ -573,6 +602,7 @@ export function compileFilterDocument(
       options.eventAlias ?? options.alias ?? "event_source",
       "event alias",
     ),
+    sessionAttribution: options.sessionAttribution === true,
     bindings: [],
     payloadIndex: 0,
     orLikeIndex: 0,

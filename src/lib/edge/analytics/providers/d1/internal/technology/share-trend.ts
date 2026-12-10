@@ -15,6 +15,7 @@ import {
   clientDimensionDefinition,
   queryD1All,
   referrerDomainDimensionDefinition,
+  sessionAttributedLabelSql,
   SHARE_TREND_OTHER_KEY,
   SHARE_TREND_OTHER_LABEL,
   SHARE_TREND_OTHER_TOKEN,
@@ -297,7 +298,7 @@ filtered_visits AS NOT MATERIALIZED (
     ${bucket.sql} AS bucket,
     visit_id AS visitId,
     started_at AS startedAt,
-    ${labelExpr} AS labelValue,
+    ${sessionAttributedLabelSql(source.relation, labelExpr)} AS labelValue,
     visitor_id AS visitorId,
     session_id AS sessionId
   FROM ${source.relation}
@@ -521,8 +522,8 @@ filtered_visits AS NOT MATERIALIZED (
     ${bucket.sql} AS bucket,
     visit_id AS visitId,
     started_at AS startedAt,
-    ${first.labelExpr} AS sourceLabelValue,
-    ${second.labelExpr} AS channelLabelValue,
+    ${sessionAttributedLabelSql(source.relation, first.labelExpr)} AS sourceLabelValue,
+    ${sessionAttributedLabelSql(source.relation, second.labelExpr)} AS channelLabelValue,
     visitor_id AS visitorId,
     session_id AS sessionId
   FROM ${source.relation}

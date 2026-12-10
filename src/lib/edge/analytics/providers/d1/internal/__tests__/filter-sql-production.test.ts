@@ -2280,7 +2280,9 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
         ready("share-trend"),
         10,
       );
-      expect(JSON.stringify(trends)).toContain("example.com");
+      // The selected visit is not the session entry. Its source remains direct.
+      expect(JSON.stringify(trends)).toContain("__direct__");
+      expect(JSON.stringify(trends)).not.toContain("example.com");
       expect(JSON.stringify(trends)).not.toContain("other.example");
       const radar = await queryBrowserRadarFromD1(
         env,

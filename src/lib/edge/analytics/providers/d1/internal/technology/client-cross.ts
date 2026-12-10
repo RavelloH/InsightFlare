@@ -12,6 +12,7 @@ import {
   CLIENT_CROSS_OTHER_SECONDARY_TOKEN,
   CLIENT_CROSS_UNKNOWN_TOKEN,
   queryD1All,
+  sessionAttributedLabelSql,
   SHARE_TREND_OTHER_LABEL,
   shareTrendSeriesKey,
 } from "@/lib/edge/analytics/providers/d1/internal/core";
@@ -37,8 +38,15 @@ export async function queryCrossDimensionFromD1(
   const source = technologyVisitSource(siteId, window, filters);
   const normalizedPrimaryLimit = Math.min(Math.max(1, primaryLimit), 12);
   const normalizedSecondaryLimit = Math.min(Math.max(1, secondaryLimit), 8);
-  const primaryExpr = primaryDimension.labelExpr;
-  const normalizedSecondaryExpr = `CASE WHEN ${secondaryDimension.labelExpr} != '' THEN ${secondaryDimension.labelExpr} ELSE '${CLIENT_CROSS_UNKNOWN_TOKEN}' END`;
+  const primaryExpr = sessionAttributedLabelSql(
+    source.relation,
+    primaryDimension.labelExpr,
+  );
+  const secondaryExpr = sessionAttributedLabelSql(
+    source.relation,
+    secondaryDimension.labelExpr,
+  );
+  const normalizedSecondaryExpr = `CASE WHEN ${secondaryExpr} != '' THEN ${secondaryExpr} ELSE '${CLIENT_CROSS_UNKNOWN_TOKEN}' END`;
 
   // Every aggregate excludes an empty primary label. Apply that predicate
   // before materializing the shared observations, particularly for sparse UTM
