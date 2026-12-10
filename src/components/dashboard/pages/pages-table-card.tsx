@@ -275,6 +275,7 @@ function metricValue(
   metric: PagesDashboardMetric,
 ): string {
   const value = row.metrics[metric];
+  if (value === null) return "—";
   if (metric === "bounceRate") return percentFormat(locale, value);
   if (metric === "pagesPerSession") {
     let formatter = PAGES_PER_SESSION_FORMATTERS.get(locale);
@@ -563,7 +564,7 @@ export function PagesTableCard({
           const change = row.change?.[metric];
           const points = metric === "bounceRate";
           const value = points
-            ? change
+            ? change && change.absolute !== null
               ? change.absolute * 100
               : null
             : (change?.relative ?? null);

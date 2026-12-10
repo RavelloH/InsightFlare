@@ -13,7 +13,8 @@ export interface PageDashboardMetrics {
   readonly views: number;
   readonly visitors: number;
   readonly sessions: number;
-  readonly bounceRate: number;
+  readonly entrances?: number;
+  readonly bounceRate: number | null;
   readonly pagesPerSession: number;
   readonly avgDurationMs: number;
 }
@@ -51,7 +52,7 @@ export interface PageDashboardItem {
       | "bounceRate"
       | "pagesPerSession"
       | "avgDurationMs",
-      { readonly absolute: number; readonly relative: number | null }
+      { readonly absolute: number | null; readonly relative: number | null }
     >
   >;
 }

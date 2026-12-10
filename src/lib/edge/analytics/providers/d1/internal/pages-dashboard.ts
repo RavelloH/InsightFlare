@@ -30,6 +30,7 @@ import {
 } from "./core";
 import {
   pageCursorBinding,
+  pageEntryKindSql,
   queryPageCardDetailsFromD1,
   queryPageCardMetricsAndDetailsFromD1,
   queryPageCardMetricsFromD1,
@@ -254,8 +255,8 @@ async function queryPageDashboardComparisonPageFromD1(
     options.metric,
     "reference",
   );
-  const relative = `CASE WHEN ${referenceMetric} = 0 THEN CASE WHEN ${currentMetric} = 0 THEN 0.0 ELSE NULL END ELSE (${currentMetric} - ${referenceMetric}) * 1.0 / ${referenceMetric} END`;
-  const changeClass = `CASE WHEN ${referenceMetric} = 0 AND ${currentMetric} > 0 THEN 1 ELSE 0 END`;
+  const relative = `CASE WHEN ${currentMetric} < 0 OR ${referenceMetric} < 0 THEN 0.0 WHEN ${referenceMetric} = 0 THEN CASE WHEN ${currentMetric} = 0 THEN 0.0 ELSE 0.0 END ELSE (${currentMetric} - ${referenceMetric}) * 1.0 / ${referenceMetric} END`;
+  const changeClass = `CASE WHEN ${currentMetric} < 0 OR ${referenceMetric} < 0 THEN -1 WHEN ${referenceMetric} = 0 AND ${currentMetric} > 0 THEN 1 ELSE 0 END`;
   const ordering = pageDashboardSortColumns(options.metric, options.sortBy);
   const direction = options.direction;
   const operator = direction === "asc" ? ">" : "<";
@@ -284,7 +285,7 @@ async function queryPageDashboardComparisonPageFromD1(
   const sideSql = (side: PageDashboardComparisonSide, prefix: string) => `
 ${prefix}_visits AS MATERIALIZED (
   SELECT pathname, session_id AS sessionId, visitor_id AS visitorId,
-    duration_ms AS durationMs
+    duration_ms AS durationMs, ${pageEntryKindSql(side.relation)} AS entryKind
   FROM ${side.relation}
   ${side.filterClause || "WHERE 1 = 1"}
   AND TRIM(COALESCE(pathname, '')) != ''
@@ -293,22 +294,12 @@ ${prefix}_visits AS MATERIALIZED (
 ${prefix}_path_rollup AS (
   SELECT pathname,
     count(*) AS ${prefix}_views,
+    sum(entryKind > 0) AS ${prefix}_entrances,
+    sum(entryKind = 2) AS ${prefix}_bounces,
     count(DISTINCT CASE WHEN sessionId != '' THEN sessionId ELSE NULL END) AS ${prefix}_sessions,
     count(DISTINCT CASE WHEN visitorId != '' THEN visitorId ELSE NULL END) AS ${prefix}_visitors,
     COALESCE(sum(CASE WHEN durationMs IS NOT NULL AND durationMs >= 0 THEN durationMs ELSE 0 END), 0) AS ${prefix}_total_duration
   FROM ${prefix}_visits
-  GROUP BY pathname
-),
-${prefix}_path_sessions AS (
-  SELECT pathname, sessionId, count(*) AS visitCount
-  FROM ${prefix}_visits
-  WHERE sessionId != ''
-  GROUP BY pathname, sessionId
-),
-${prefix}_path_bounces AS (
-  SELECT pathname, count(*) AS ${prefix}_bounces
-  FROM ${prefix}_path_sessions
-  WHERE visitCount = 1
   GROUP BY pathname
 ),
 ${prefix}_metrics AS (
@@ -317,14 +308,14 @@ ${prefix}_metrics AS (
     pr.${prefix}_views AS ${prefix}_views,
     pr.${prefix}_sessions AS ${prefix}_sessions,
     pr.${prefix}_visitors AS ${prefix}_visitors,
-    COALESCE(pb.${prefix}_bounces, 0) AS ${prefix}_bounces,
+    pr.${prefix}_entrances AS ${prefix}_entrances,
+    pr.${prefix}_bounces AS ${prefix}_bounces,
     pr.${prefix}_total_duration AS ${prefix}_total_duration,
     0 AS ${prefix}_duration_views,
-    CASE WHEN pr.${prefix}_sessions <= 0 THEN 0.0 ELSE COALESCE(pb.${prefix}_bounces, 0) * 1.0 / pr.${prefix}_sessions END AS ${prefix}_bounce_rate,
+    CASE WHEN pr.${prefix}_entrances <= 0 THEN -1.0 ELSE pr.${prefix}_bounces * 1.0 / pr.${prefix}_entrances END AS ${prefix}_bounce_rate,
     CASE WHEN pr.${prefix}_sessions <= 0 THEN 0.0 ELSE pr.${prefix}_views * 1.0 / pr.${prefix}_sessions END AS ${prefix}_pages_per_session,
     CASE WHEN pr.${prefix}_sessions <= 0 THEN 0.0 ELSE pr.${prefix}_total_duration * 1.0 / pr.${prefix}_sessions END AS ${prefix}_avg_duration_ms
   FROM ${prefix}_path_rollup pr
-  LEFT JOIN ${prefix}_path_bounces pb ON pb.pathname = pr.pathname
 )`;
   const sql = `
 WITH
@@ -337,19 +328,21 @@ joined AS (
     COALESCE(c.current_views, 0) AS current_views,
     COALESCE(c.current_sessions, 0) AS current_sessions,
     COALESCE(c.current_visitors, 0) AS current_visitors,
+    COALESCE(c.current_entrances, 0) AS current_entrances,
     COALESCE(c.current_bounces, 0) AS current_bounces,
     COALESCE(c.current_total_duration, 0) AS current_total_duration,
     COALESCE(c.current_duration_views, 0) AS current_duration_views,
-    COALESCE(c.current_bounce_rate, 0) AS current_bounce_rate,
+    COALESCE(c.current_bounce_rate, -1) AS current_bounce_rate,
     COALESCE(c.current_pages_per_session, 0) AS current_pages_per_session,
     COALESCE(c.current_avg_duration_ms, 0) AS current_avg_duration_ms,
     COALESCE(r.reference_views, 0) AS reference_views,
     COALESCE(r.reference_sessions, 0) AS reference_sessions,
     COALESCE(r.reference_visitors, 0) AS reference_visitors,
+    COALESCE(r.reference_entrances, 0) AS reference_entrances,
     COALESCE(r.reference_bounces, 0) AS reference_bounces,
     COALESCE(r.reference_total_duration, 0) AS reference_total_duration,
     COALESCE(r.reference_duration_views, 0) AS reference_duration_views,
-    COALESCE(r.reference_bounce_rate, 0) AS reference_bounce_rate,
+    COALESCE(r.reference_bounce_rate, -1) AS reference_bounce_rate,
     COALESCE(r.reference_pages_per_session, 0) AS reference_pages_per_session,
     COALESCE(r.reference_avg_duration_ms, 0) AS reference_avg_duration_ms
   FROM (
@@ -416,6 +409,7 @@ LIMIT ?
       views: number(row, "current_views"),
       sessions: number(row, "current_sessions"),
       visitors: number(row, "current_visitors"),
+      entrances: number(row, "current_entrances"),
       bounces: number(row, "current_bounces"),
       totalDuration: number(row, "current_total_duration"),
       durationViews: number(row, "current_duration_views"),
@@ -425,6 +419,7 @@ LIMIT ?
       views: number(row, "reference_views"),
       sessions: number(row, "reference_sessions"),
       visitors: number(row, "reference_visitors"),
+      entrances: number(row, "reference_entrances"),
       bounces: number(row, "reference_bounces"),
       totalDuration: number(row, "reference_total_duration"),
       durationViews: number(row, "reference_duration_views"),
@@ -513,16 +508,23 @@ export async function queryPagesDashboard(
             (() => {
               const currentMetrics = mapPageCardMetrics(lastPair.current);
               const referenceMetrics = mapPageCardMetrics(lastPair.reference);
-              const currentValue = currentMetrics[comparison.metric];
-              const referenceValue = referenceMetrics[comparison.metric];
+              const currentValue = currentMetrics[comparison.metric] ?? -1;
+              const referenceValue = referenceMetrics[comparison.metric] ?? -1;
               const relative =
-                referenceValue <= 0
-                  ? currentValue <= 0
-                    ? 0
-                    : null
-                  : (currentValue - referenceValue) / referenceValue;
+                currentValue < 0 || referenceValue < 0
+                  ? null
+                  : referenceValue <= 0
+                    ? currentValue <= 0
+                      ? 0
+                      : null
+                    : (currentValue - referenceValue) / referenceValue;
               return {
-                sortClass: referenceValue === 0 && currentValue > 0 ? 1 : 0,
+                sortClass:
+                  currentValue < 0 || referenceValue < 0
+                    ? -1
+                    : referenceValue === 0 && currentValue > 0
+                      ? 1
+                      : 0,
                 primary:
                   comparison.sortBy === "reference"
                     ? referenceValue
@@ -604,9 +606,9 @@ export async function queryPagesDashboard(
                   : input.sort?.key === "sessions"
                     ? lastRow.sessions
                     : input.sort?.key === "bounceRate"
-                      ? lastRow.sessions > 0
-                        ? lastRow.bounces / lastRow.sessions
-                        : 0
+                      ? lastRow.entrances > 0
+                        ? lastRow.bounces / lastRow.entrances
+                        : -1
                       : input.sort?.key === "pagesPerSession"
                         ? lastRow.sessions > 0
                           ? lastRow.views / lastRow.sessions
@@ -737,11 +739,14 @@ export async function queryPagesDashboard(
           relative: percentChange(metrics.sessions, previousMetrics.sessions),
         },
         bounceRate: {
-          absolute: metrics.bounceRate - previousMetrics.bounceRate,
-          relative: percentChange(
-            metrics.bounceRate,
-            previousMetrics.bounceRate,
-          ),
+          absolute:
+            metrics.bounceRate === null || previousMetrics.bounceRate === null
+              ? null
+              : metrics.bounceRate - previousMetrics.bounceRate,
+          relative:
+            metrics.bounceRate === null || previousMetrics.bounceRate === null
+              ? null
+              : percentChange(metrics.bounceRate, previousMetrics.bounceRate),
         },
         pagesPerSession: {
           absolute: metrics.pagesPerSession - previousMetrics.pagesPerSession,

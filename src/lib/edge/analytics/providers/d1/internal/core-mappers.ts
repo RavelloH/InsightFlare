@@ -43,13 +43,16 @@ export function emptyOverviewAggregateRow(): OverviewAggregateRow {
     durationViews: 0,
   };
 }
-export function mapPageCardMetrics(row: OverviewAggregateRow) {
+export function mapPageCardMetrics(
+  row: OverviewAggregateRow & { entrances?: number },
+) {
   const overview = mapOverviewAggregate(row);
   return {
     views: overview.views,
     visitors: overview.visitors,
     sessions: overview.sessions,
-    bounceRate: overview.bounceRate,
+    entrances: row.entrances ?? 0,
+    bounceRate: row.entrances ? row.bounces / row.entrances : null,
     pagesPerSession:
       overview.sessions > 0 ? overview.views / overview.sessions : 0,
     avgDurationMs: overview.avgDurationMs,
