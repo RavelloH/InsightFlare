@@ -2624,8 +2624,6 @@ teamManagement:
     openAnalytics: Open analytics
   widgets:
     title: Widgets
-    subtitle: Widget functionality is being built.
-    underConstruction: Under construction
   notifications:
     title: Notification Rules
     subtitle: Manage notification rules for this team.

@@ -2541,9 +2541,7 @@ teamManagement:
     noSites: 目前團隊還沒有站點。
     openAnalytics: 檢視分析
   widgets:
-    title: 小元件
-    subtitle: 小元件功能正在開發中。
-    underConstruction: 正在開發中
+    title: 小工具
   notifications:
     title: 通知規則
     subtitle: 管理目前團隊的通知規則。

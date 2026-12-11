@@ -2550,8 +2550,6 @@ teamManagement:
     openAnalytics: アナリティクスを開く
   widgets:
     title: ウィジェット
-    subtitle: ウィジェット機能を開発中です。
-    underConstruction: 準備中
   notifications:
     title: 通知ルール
     subtitle: このチームの通知ルールを管理します。
