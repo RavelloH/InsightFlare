@@ -841,6 +841,65 @@ describe("edge pages D1 queries", () => {
       expect(
         rest.items.map((row) => [row.pathname, row.metrics.bounceRate]),
       ).toEqual([["/inside", null]]);
+      // Compare with a previous window that contains the true entrance of a
+      // session continuing into the current window. An absent entrance is not 0%.
+      const comparison = {
+        current: {
+          time: createQueryTime(
+            window.startMs,
+            window.endExclusiveMs,
+            window.timeZone,
+            window.nowMs,
+          ),
+          filters: EMPTY_FILTER_DOCUMENT,
+        },
+        reference: {
+          time: createQueryTime(
+            window.startMs - 60_000,
+            window.startMs,
+            window.timeZone,
+            window.nowMs,
+          ),
+          filters: EMPTY_FILTER_DOCUMENT,
+        },
+        metric: "bounceRate" as const,
+        sortBy: "change" as const,
+        direction: "desc" as const,
+      };
+      const firstComparison = await queryPagesDashboard(env, siteId, {
+        ...input,
+        comparison,
+        page: { limit: 1, cursor: null },
+      });
+      expect(firstComparison.items[0]).toMatchObject({
+        pathname: "/landing",
+        metrics: { entrances: 2, bounceRate: 0.5 },
+        reference: { entrances: 1, bounceRate: 0 },
+        change: { bounceRate: { absolute: 0.5, relative: null } },
+      });
+      const remainingComparison = await queryPagesDashboard(env, siteId, {
+        ...input,
+        comparison,
+        page: { limit: 10, cursor: firstComparison.pagination.nextCursor },
+      });
+      expect(
+        remainingComparison.items.map((row) => ({
+          path: row.pathname,
+          reference: row.reference?.bounceRate,
+          change: row.change?.bounceRate,
+        })),
+      ).toEqual([
+        {
+          path: "/elsewhere",
+          reference: null,
+          change: { absolute: null, relative: null },
+        },
+        {
+          path: "/inside",
+          reference: null,
+          change: { absolute: null, relative: null },
+        },
+      ]);
     } finally {
       sqlite.close();
     }

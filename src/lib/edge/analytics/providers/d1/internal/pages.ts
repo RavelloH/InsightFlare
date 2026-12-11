@@ -632,10 +632,12 @@ type PageCardMetricsOptions = {
 /** Entry membership is determined from the complete stored session, not
  * the report's selected pageviews. A second index row is enough to rule out a bounce.
  */
-export function pageEntryKindSql(relation: string): string {
+export function pageEntryKindSql(relation: string, hasRowId = false): string {
+  const identity = hasRowId ? "visit_rowid" : "visit_id";
+  const entryIdentity = hasRowId ? "rowid" : "visit_id";
   return `CASE WHEN ${relation}.session_id != ''
-    AND ${relation}.visit_id = (
-      SELECT e.visit_id FROM visits e
+    AND ${relation}.${identity} = (
+      SELECT e.${entryIdentity} FROM visits e
       WHERE e.site_pk = ${relation}.site_pk AND e.session_id = ${relation}.session_id
       ORDER BY e.started_at, e.rowid LIMIT 1
     )
@@ -699,13 +701,13 @@ function buildPageCardMetricsQuery(
     : "";
   const ctes = `
 WITH
-${scopedDataset?.ctes ?? buildVisitSourceCte()},
+${scopedDataset?.ctes ?? buildVisitSourceCte(true)},
 filtered_visits AS MATERIALIZED (
   SELECT
     pathname,
     session_id AS sessionId,
     visitor_id AS visitorId,
-    ${pageEntryKindSql(scopedDataset?.visitRelation ?? "visit_source")} AS entryKind,
+    ${pageEntryKindSql(scopedDataset?.visitRelation ?? "visit_source", !scopedDataset)} AS entryKind,
     duration_ms AS durationMs${includeDetailFacts ? ", title, started_at AS startedAt" : ""}
   FROM ${scopedDataset?.visitRelation ?? "visit_source"}
   ${filteredClause}

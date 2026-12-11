@@ -96,6 +96,7 @@ function queryWindowFromTime(time: {
 interface PageDashboardComparisonSide {
   readonly ctes: string;
   readonly relation: string;
+  readonly hasRowId: boolean;
   readonly filterClause: string;
   readonly sourceBindings: readonly (string | number | null)[];
   readonly filterBindings: readonly (string | number | null)[];
@@ -112,6 +113,7 @@ function renamedPageDashboardScopedDataset(
   return {
     ctes: rename(dataset.ctes),
     relation: rename(dataset.visitRelation),
+    hasRowId: false,
     filterClause: "",
     sourceBindings: dataset.bindings.map((binding) => binding.value),
     filterBindings: [],
@@ -131,8 +133,9 @@ function pageDashboardComparisonSide(
   const relation = `${prefix}_visit_source`;
   const filter = buildVisitFilterSql(filters, relation, { window });
   return {
-    ctes: buildVisitSourceCte().replace(/\bvisit_source\b/g, relation),
+    ctes: buildVisitSourceCte(true).replace(/\bvisit_source\b/g, relation),
     relation,
+    hasRowId: true,
     filterClause: filter.clause,
     sourceBindings: visitSourceBindings(siteId, window),
     filterBindings: filter.bindings,
@@ -255,7 +258,7 @@ async function queryPageDashboardComparisonPageFromD1(
     options.metric,
     "reference",
   );
-  const relative = `CASE WHEN ${currentMetric} < 0 OR ${referenceMetric} < 0 THEN 0.0 WHEN ${referenceMetric} = 0 THEN CASE WHEN ${currentMetric} = 0 THEN 0.0 ELSE 0.0 END ELSE (${currentMetric} - ${referenceMetric}) * 1.0 / ${referenceMetric} END`;
+  const relative = `CASE WHEN ${currentMetric} < 0 OR ${referenceMetric} < 0 THEN 0.0 WHEN ${referenceMetric} = 0 THEN 0.0 ELSE (${currentMetric} - ${referenceMetric}) * 1.0 / ${referenceMetric} END`;
   const changeClass = `CASE WHEN ${currentMetric} < 0 OR ${referenceMetric} < 0 THEN -1 WHEN ${referenceMetric} = 0 AND ${currentMetric} > 0 THEN 1 ELSE 0 END`;
   const ordering = pageDashboardSortColumns(options.metric, options.sortBy);
   const direction = options.direction;
@@ -285,7 +288,7 @@ async function queryPageDashboardComparisonPageFromD1(
   const sideSql = (side: PageDashboardComparisonSide, prefix: string) => `
 ${prefix}_visits AS MATERIALIZED (
   SELECT pathname, session_id AS sessionId, visitor_id AS visitorId,
-    duration_ms AS durationMs, ${pageEntryKindSql(side.relation)} AS entryKind
+    duration_ms AS durationMs, ${pageEntryKindSql(side.relation, side.hasRowId)} AS entryKind
   FROM ${side.relation}
   ${side.filterClause || "WHERE 1 = 1"}
   AND TRIM(COALESCE(pathname, '')) != ''

@@ -31,10 +31,10 @@ export const VISIT_SOURCE_COLUMNS = `
     perf_ttfb_ms, perf_fcp_ms, perf_lcp_ms, perf_cls, perf_inp_ms,
     ae_synced_at
   `;
-export function buildVisitSourceCte(): string {
+export function buildVisitSourceCte(includeRowId = false): string {
   return `
 visit_source AS (
-  SELECT ${VISIT_SOURCE_COLUMNS}
+  SELECT ${VISIT_SOURCE_COLUMNS}${includeRowId ? ", rowid AS visit_rowid" : ""}
   FROM visits
   WHERE site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
     AND started_at >= ? AND started_at < ?
