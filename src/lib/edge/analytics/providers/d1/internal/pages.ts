@@ -629,6 +629,25 @@ type PageCardMetricsOptions = {
   sort?: PagesDashboardMetric;
   direction?: SortDirection;
 };
+/** Entry membership is determined from the complete stored session, not
+ * the report's selected pageviews. A second index row is enough to rule out a bounce.
+ */
+export function pageEntryKindSql(relation: string, hasRowId = false): string {
+  const identity = hasRowId ? "visit_rowid" : "visit_id";
+  const entryIdentity = hasRowId ? "rowid" : "visit_id";
+  return `CASE WHEN ${relation}.session_id != ''
+    AND ${relation}.${identity} = (
+      SELECT e.${entryIdentity} FROM visits e
+      WHERE e.site_pk = ${relation}.site_pk AND e.session_id = ${relation}.session_id
+      ORDER BY e.started_at, e.rowid LIMIT 1
+    )
+    THEN CASE WHEN EXISTS (
+      SELECT 1 FROM visits x
+      WHERE x.site_pk = ${relation}.site_pk AND x.session_id = ${relation}.session_id
+      LIMIT 1 OFFSET 1
+    ) THEN 1 ELSE 2 END
+    ELSE 0 END`;
+}
 function buildPageCardMetricsQuery(
   siteId: string,
   window: QueryWindow,
@@ -682,12 +701,13 @@ function buildPageCardMetricsQuery(
     : "";
   const ctes = `
 WITH
-${scopedDataset?.ctes ?? buildVisitSourceCte()},
+${scopedDataset?.ctes ?? buildVisitSourceCte(true)},
 filtered_visits AS MATERIALIZED (
   SELECT
     pathname,
     session_id AS sessionId,
     visitor_id AS visitorId,
+    ${pageEntryKindSql(scopedDataset?.visitRelation ?? "visit_source", !scopedDataset)} AS entryKind,
     duration_ms AS durationMs${includeDetailFacts ? ", title, started_at AS startedAt" : ""}
   FROM ${scopedDataset?.visitRelation ?? "visit_source"}
   ${filteredClause}
@@ -696,27 +716,12 @@ path_rollup AS (
   SELECT
     pathname,
     count(*) AS views,
+    sum(entryKind > 0) AS entrances,
+    sum(entryKind = 2) AS bounces,
     count(DISTINCT CASE WHEN sessionId != '' THEN sessionId ELSE NULL END) AS sessions,
     count(DISTINCT CASE WHEN visitorId != '' THEN visitorId ELSE NULL END) AS visitors,
     COALESCE(sum(CASE WHEN durationMs IS NOT NULL AND durationMs >= 0 THEN durationMs ELSE 0 END), 0) AS totalDuration
   FROM filtered_visits
-  GROUP BY pathname
-),
-path_session_rollup AS (
-  SELECT
-    pathname,
-    sessionId,
-    count(*) AS visitCount
-  FROM filtered_visits
-  WHERE sessionId != ''
-  GROUP BY pathname, sessionId
-),
-path_bounce_rollup AS (
-  SELECT
-    pathname,
-    count(*) AS bounces
-  FROM path_session_rollup
-  WHERE visitCount = 1
   GROUP BY pathname
 ),
 path_metrics AS (
@@ -725,17 +730,17 @@ path_metrics AS (
     pr.views AS views,
     pr.sessions AS sessions,
     pr.visitors AS visitors,
-    COALESCE(pb.bounces, 0) AS bounces,
+    pr.entrances AS entrances,
+    pr.bounces AS bounces,
     pr.totalDuration AS totalDuration,
     0 AS durationViews,
-    CASE WHEN pr.sessions <= 0 THEN 0.0
-      ELSE COALESCE(pb.bounces, 0) * 1.0 / pr.sessions END AS bounceRate,
+    CASE WHEN pr.entrances <= 0 THEN -1.0
+      ELSE pr.bounces * 1.0 / pr.entrances END AS bounceRate,
     CASE WHEN pr.sessions <= 0 THEN 0.0
       ELSE pr.views * 1.0 / pr.sessions END AS pagesPerSession,
     CASE WHEN pr.sessions <= 0 THEN 0.0
       ELSE pr.totalDuration * 1.0 / pr.sessions END AS avgDurationMs
   FROM path_rollup pr
-  LEFT JOIN path_bounce_rollup pb ON pb.pathname = pr.pathname
 )`;
   const selection = `
 SELECT
@@ -743,6 +748,7 @@ SELECT
   pr.views AS views,
   pr.sessions AS sessions,
   pr.visitors AS visitors,
+  pr.entrances AS entrances,
   pr.bounces AS bounces,
   pr.totalDuration AS totalDuration,
   pr.durationViews AS durationViews
@@ -796,6 +802,7 @@ function mapPageCardAggregate(
     views: Number(row.views ?? 0),
     sessions: Number(row.sessions ?? 0),
     visitors: Number(row.visitors ?? 0),
+    entrances: Number(row.entrances ?? 0),
     bounces: Number(row.bounces ?? 0),
     totalDuration: Number(row.totalDuration ?? 0),
     durationViews: Number(row.durationViews ?? 0),
@@ -873,15 +880,15 @@ trend_rollup AS (
   GROUP BY pathname, bucket
 ),
 tagged AS (
-  SELECT 'metric' AS rowKind, pathname, views, sessions, visitors, bounces,
+  SELECT 'metric' AS rowKind, pathname, views, sessions, visitors, entrances, bounces,
     totalDuration, durationViews, NULL AS title, NULL AS bucket,
     ROW_NUMBER() OVER (ORDER BY views DESC, sessions DESC, pathname ASC) AS rowOrder
   FROM page_rows
   UNION ALL
-  SELECT 'title', pathname, views, NULL, NULL, NULL, NULL, NULL, title, NULL, titleRank
+  SELECT 'title', pathname, views, NULL, NULL, NULL, NULL, NULL, NULL, title, NULL, titleRank
   FROM ranked_titles WHERE titleRank <= ?
   UNION ALL
-  SELECT 'trend', pathname, views, NULL, visitors, NULL, NULL, NULL, NULL, bucket, bucket
+  SELECT 'trend', pathname, views, NULL, visitors, NULL, NULL, NULL, NULL, NULL, bucket, bucket
   FROM trend_rollup
 )
 SELECT * FROM tagged

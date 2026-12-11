@@ -175,6 +175,7 @@ export interface PageRow {
 }
 export interface PageCardAggregateRow extends OverviewAggregateRow {
   pathname: string;
+  entrances: number;
 }
 export interface PageCardTitleRow {
   pathname: string;

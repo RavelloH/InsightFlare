@@ -44,7 +44,8 @@ export interface PagesDashboardMetrics {
   views: number;
   visitors: number;
   sessions: number;
-  bounceRate: number;
+  entrances?: number;
+  bounceRate: number | null;
   pagesPerSession: number;
   avgDurationMs: number;
 }
@@ -58,13 +59,16 @@ export interface PagesDashboardChangeRates {
   avgDurationMs: number | null;
 }
 
-export type PagesDashboardMetric = keyof PagesDashboardMetrics;
+export type PagesDashboardMetric = Exclude<
+  keyof PagesDashboardMetrics,
+  "entrances"
+>;
 
 export interface PagesDashboardChange {
   views: { absolute: number; relative: number | null };
   visitors: { absolute: number; relative: number | null };
   sessions: { absolute: number; relative: number | null };
-  bounceRate: { absolute: number; relative: number | null };
+  bounceRate: { absolute: number | null; relative: number | null };
   pagesPerSession: { absolute: number; relative: number | null };
   avgDurationMs: { absolute: number; relative: number | null };
 }

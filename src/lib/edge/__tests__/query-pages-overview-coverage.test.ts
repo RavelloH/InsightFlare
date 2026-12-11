@@ -688,6 +688,7 @@ describe("edge pages D1 queries", () => {
           views: "8",
           sessions: "4",
           visitors: "3",
+          entrances: "3",
           bounces: "1",
           totalDuration: "120000",
         },
@@ -712,16 +713,17 @@ describe("edge pages D1 queries", () => {
         views: 8,
         sessions: 4,
         visitors: 3,
+        entrances: 3,
         bounces: 1,
         totalDuration: 120000,
         durationViews: 0,
       },
     ]);
 
-    expect(calls[0].sql).toContain("path_bounce_rollup AS");
+    expect(calls[0].sql).toContain("sum(entryKind = 2) AS bounces");
     expect(calls[0].sql).toContain("TRIM(COALESCE(pathname, '')) IN (?, ?)");
     expect(calls[0].sql).toContain("LIMIT ?");
-    expect(calls[0].sql).not.toContain("OFFSET");
+    expect(calls[0].sql).toContain("LIMIT 1 OFFSET 1");
     expect(calls[0].bindings).toEqual([
       ...visitBindings(),
       "Chrome",
@@ -763,6 +765,7 @@ describe("edge pages D1 queries", () => {
         views: 0,
         sessions: 0,
         visitors: 0,
+        entrances: 0,
         bounces: 0,
         totalDuration: 0,
         durationViews: 0,
@@ -772,7 +775,137 @@ describe("edge pages D1 queries", () => {
     expect(calls[0].bindings).toEqual(visitBindings());
   });
 
-  it("materializes page-card visits once while preserving path-level bounces", async () => {
+  it("counts only actual entrances and full-session bounces across window and filter boundaries", async () => {
+    const sqlite = createScopedOverviewSqliteEnv();
+    const env = { ...sqlite.env, DAILY_SALT_SECRET: "test-secret" };
+    const insert = sqlite.database.prepare(`
+      INSERT INTO visits (visit_id, site_id, visitor_id, session_id, status,
+        started_at, last_activity_at, pathname, hostname, duration_ms)
+      VALUES (?, ?, ?, ?, 'closed', ?, ?, ?, 'example.test', 1)
+    `);
+    try {
+      const add = (id: string, session: string, at: number, path: string) =>
+        insert.run(id, siteId, session, session, at, at, path);
+      add("outside-entry", "a", window.startMs - 1000, "/landing");
+      add("inside-followup", "a", window.startMs + 1000, "/inside");
+      add("inside-entry", "b", window.startMs + 2000, "/landing");
+      add("after-window", "b", window.endExclusiveMs, "/inside");
+      add("bounce", "c", window.startMs + 3000, "/landing");
+      add("other-entry", "d", window.startMs + 4000, "/elsewhere");
+      add("other-followup", "d", window.startMs + 5000, "/inside");
+      const rows = await queryPageCardMetricsFromD1(
+        env,
+        siteId,
+        window,
+        EMPTY_FILTER_DOCUMENT,
+        { pathnames: ["/inside", "/landing"] },
+      );
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            pathname: "/landing",
+            views: 2,
+            sessions: 2,
+            entrances: 2,
+            bounces: 1,
+          }),
+          expect.objectContaining({
+            pathname: "/inside",
+            views: 2,
+            sessions: 2,
+            entrances: 0,
+            bounces: 0,
+          }),
+        ]),
+      );
+      const input = {
+        window,
+        filters: EMPTY_FILTER_DOCUMENT,
+        interval: "hour" as const,
+        sort: { key: "bounceRate" as const, direction: "desc" as const },
+      };
+      const result = await queryPagesDashboard(env, siteId, {
+        ...input,
+        page: { limit: 2, cursor: null },
+      });
+      expect(
+        result.items.map((row) => [row.pathname, row.metrics.bounceRate]),
+      ).toEqual([
+        ["/landing", 0.5],
+        ["/elsewhere", 0],
+      ]);
+      const rest = await queryPagesDashboard(env, siteId, {
+        ...input,
+        page: { limit: 2, cursor: result.pagination.nextCursor },
+      });
+      expect(
+        rest.items.map((row) => [row.pathname, row.metrics.bounceRate]),
+      ).toEqual([["/inside", null]]);
+      // Compare with a previous window that contains the true entrance of a
+      // session continuing into the current window. An absent entrance is not 0%.
+      const comparison = {
+        current: {
+          time: createQueryTime(
+            window.startMs,
+            window.endExclusiveMs,
+            window.timeZone,
+            window.nowMs,
+          ),
+          filters: EMPTY_FILTER_DOCUMENT,
+        },
+        reference: {
+          time: createQueryTime(
+            window.startMs - 60_000,
+            window.startMs,
+            window.timeZone,
+            window.nowMs,
+          ),
+          filters: EMPTY_FILTER_DOCUMENT,
+        },
+        metric: "bounceRate" as const,
+        sortBy: "change" as const,
+        direction: "desc" as const,
+      };
+      const firstComparison = await queryPagesDashboard(env, siteId, {
+        ...input,
+        comparison,
+        page: { limit: 1, cursor: null },
+      });
+      expect(firstComparison.items[0]).toMatchObject({
+        pathname: "/landing",
+        metrics: { entrances: 2, bounceRate: 0.5 },
+        reference: { entrances: 1, bounceRate: 0 },
+        change: { bounceRate: { absolute: 0.5, relative: null } },
+      });
+      const remainingComparison = await queryPagesDashboard(env, siteId, {
+        ...input,
+        comparison,
+        page: { limit: 10, cursor: firstComparison.pagination.nextCursor },
+      });
+      expect(
+        remainingComparison.items.map((row) => ({
+          path: row.pathname,
+          reference: row.reference?.bounceRate,
+          change: row.change?.bounceRate,
+        })),
+      ).toEqual([
+        {
+          path: "/elsewhere",
+          reference: null,
+          change: { absolute: null, relative: null },
+        },
+        {
+          path: "/inside",
+          reference: null,
+          change: { absolute: null, relative: null },
+        },
+      ]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("materializes page-card visits once while counting complete session entrances and bounces", async () => {
     const database = new DatabaseSync(":memory:");
     for (const migration of [
       "migrations/0008_rebuild_analytics.sql",
@@ -872,6 +1005,7 @@ describe("edge pages D1 queries", () => {
           views: 2,
           sessions: 2,
           visitors: 2,
+          entrances: 2,
           bounces: 2,
           totalDuration: 50,
           durationViews: 0,
@@ -881,6 +1015,7 @@ describe("edge pages D1 queries", () => {
           views: 2,
           sessions: 1,
           visitors: 1,
+          entrances: 1,
           bounces: 0,
           totalDuration: 300,
           durationViews: 0,
@@ -2514,6 +2649,7 @@ describe("edge pages handlers", () => {
         views: 10,
         sessions: 5,
         visitors: 4,
+        entrances: 5,
         bounces: 1,
         totalDuration: 50000,
       },
@@ -2522,6 +2658,7 @@ describe("edge pages handlers", () => {
         views: 4,
         sessions: 2,
         visitors: 2,
+        entrances: 2,
         bounces: 2,
         totalDuration: 20000,
       },
@@ -2530,6 +2667,7 @@ describe("edge pages handlers", () => {
         views: 1,
         sessions: 1,
         visitors: 1,
+        entrances: 1,
         bounces: 1,
         totalDuration: 1000,
       },
@@ -2542,6 +2680,7 @@ describe("edge pages handlers", () => {
           views: 5,
           sessions: 5,
           visitors: 2,
+          entrances: 5,
           bounces: 2,
           totalDuration: 25000,
         },

@@ -9,6 +9,7 @@ import {
   buildDemoFactDataset,
   collectPageDataAndTabs,
   collectReferrerRows,
+  weightedSessionCount,
 } from "@/lib/demo/realtime/fact-builder";
 import {
   parseDemoBoolean,
@@ -28,6 +29,7 @@ import {
 } from "@/lib/demo/realtime/shared";
 import type {
   DemoDimensionRow,
+  DemoFactDataset,
   DemoFilteredFacts,
 } from "@/lib/demo/realtime/types";
 import {
@@ -128,6 +130,27 @@ const EMPTY_DEMO_PAGE: DemoFilteredFacts = {
   visitors: new Set(),
   visitsBySession: new Map(),
 };
+function demoPageBounceMetrics(dataset: DemoFactDataset) {
+  const first = new Map<string, string>();
+  const pageCounts = new Map<string, number>();
+  for (const visit of dataset.visits) {
+    if (!first.has(visit.sessionId)) first.set(visit.sessionId, visit.visitId);
+    pageCounts.set(visit.sessionId, (pageCounts.get(visit.sessionId) ?? 0) + 1);
+  }
+  return (page: DemoFilteredFacts) => {
+    const entrances = new Set<string>();
+    const bounces = new Set<string>();
+    for (const visit of page.visits) {
+      if (!visit.sessionId || first.get(visit.sessionId) !== visit.visitId)
+        continue;
+      entrances.add(visit.sessionId);
+      if (pageCounts.get(visit.sessionId) === 1) bounces.add(visit.sessionId);
+    }
+    const count = Math.round(weightedSessionCount(dataset, entrances));
+    const bounced = Math.round(weightedSessionCount(dataset, bounces));
+    return { entrances: count, bounceRate: count ? bounced / count : null };
+  };
+}
 export function generateDemoPagesDashboard(
   siteId: string,
   params: Record<string, string | number>,
@@ -165,8 +188,17 @@ export function generateDemoPagesDashboard(
     ...new Set([...currentPages.keys(), ...referencePages.keys()]),
   ];
 
-  const percentDelta = (current: number, previous: number) =>
-    previous <= 0 ? null : ((current - previous) / previous) * 100;
+  const currentBounce = demoPageBounceMetrics(dataset);
+  const referenceBounce = referenceDataset
+    ? demoPageBounceMetrics(referenceDataset)
+    : null;
+  const previousBounce = previousDataset
+    ? demoPageBounceMetrics(previousDataset)
+    : null;
+  const percentDelta = (current: number | null, previous: number | null) =>
+    current === null || previous === null || previous <= 0
+      ? null
+      : ((current - previous) / previous) * 100;
 
   const pageRows = pathnames.map((pathname) => {
     const currentMetrics = aggregateOverviewMetrics(
@@ -192,7 +224,7 @@ export function generateDemoPagesDashboard(
       views: currentMetrics.views,
       visitors: currentMetrics.visitors,
       sessions: currentMetrics.sessions,
-      bounceRate: currentMetrics.bounceRate,
+      ...currentBounce(currentPages.get(pathname) ?? EMPTY_DEMO_PAGE),
       pagesPerSession: currentPagesPerSession,
       avgDurationMs: currentMetrics.avgDurationMs,
     };
@@ -201,7 +233,7 @@ export function generateDemoPagesDashboard(
           views: referenceMetrics.views,
           visitors: referenceMetrics.visitors,
           sessions: referenceMetrics.sessions,
-          bounceRate: referenceMetrics.bounceRate,
+          ...referenceBounce!(referencePages.get(pathname) ?? EMPTY_DEMO_PAGE),
           pagesPerSession: referencePagesPerSession,
           avgDurationMs: referenceMetrics.avgDurationMs,
         }
@@ -218,7 +250,7 @@ export function generateDemoPagesDashboard(
           views: previousMetrics.views,
           visitors: previousMetrics.visitors,
           sessions: previousMetrics.sessions,
-          bounceRate: previousMetrics.bounceRate,
+          ...previousBounce!(previousPages.get(pathname) ?? EMPTY_DEMO_PAGE),
           pagesPerSession:
             previousMetrics.sessions > 0
               ? previousMetrics.views / previousMetrics.sessions
@@ -229,18 +261,23 @@ export function generateDemoPagesDashboard(
     const changeReferenceValues = referenceValues ?? previousValues;
     const change = changeReferenceValues
       ? Object.fromEntries(
-          Object.keys(metricValues).map((key) => {
-            const metric = key as keyof typeof metricValues;
-            const current = metricValues[metric];
-            const reference = changeReferenceValues[metric];
-            return [
-              metric,
-              {
-                absolute: current - reference,
-                relative: percentDelta(current, reference),
-              },
-            ];
-          }),
+          Object.keys(metricValues)
+            .filter((key) => key !== "entrances")
+            .map((key) => {
+              const metric = key as keyof typeof metricValues;
+              const current = metricValues[metric];
+              const reference = changeReferenceValues[metric];
+              return [
+                metric,
+                {
+                  absolute:
+                    current === null || reference === null
+                      ? null
+                      : current - reference,
+                  relative: percentDelta(current, reference),
+                },
+              ];
+            }),
         )
       : undefined;
     return {
@@ -284,12 +321,16 @@ export function generateDemoPagesDashboard(
         const sortBy = String(params.sortBy ?? "current");
         const value = (row: typeof left) => {
           if (sortBy === "reference") {
-            return Number(row.reference?.[metric] ?? 0);
+            return Number(
+              row.reference?.[metric] ?? (metric === "bounceRate" ? -1 : 0),
+            );
           }
           if (sortBy === "change") {
             return Number(row.change?.[metric]?.relative ?? 0);
           }
-          return Number(row.metrics[metric] ?? 0);
+          return Number(
+            row.metrics[metric] ?? (metric === "bounceRate" ? -1 : 0),
+          );
         };
         const leftValue = value(left);
         const rightValue = value(right);
@@ -349,6 +390,7 @@ export function generateDemoPagesDashboard(
         views: currentMetrics.views,
         visitors: currentMetrics.visitors,
         sessions: currentMetrics.sessions,
+        entrances: currentMetrics.entrances,
         bounceRate: currentMetrics.bounceRate,
         pagesPerSession: currentPagesPerSession,
         avgDurationMs: currentMetrics.avgDurationMs,
