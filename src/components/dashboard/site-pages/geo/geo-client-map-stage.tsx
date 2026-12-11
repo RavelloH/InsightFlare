@@ -478,6 +478,11 @@ export const GeoClientMapStage = memo(function GeoClientMapStage({
     viewState.longitude,
     viewState.zoom,
   ].join(":");
+  // The map is created from the first render's view state (initialViewState).
+  // The target can change before the map finishes loading, for example when
+  // focus data arrives, so onLoad records the view the map actually starts
+  // from and the transition effect below still moves to the latest target.
+  const initialTransitionKeyRef = useRef(transitionKey);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -713,7 +718,7 @@ export const GeoClientMapStage = memo(function GeoClientMapStage({
         onLoad={(event) => {
           applyVectorBasemapColorOverrides(event.target, effectiveMapTheme);
           event.target.setPadding(resolveGeoMapPadding(isMobile));
-          transitionKeyRef.current = transitionKey;
+          transitionKeyRef.current = initialTransitionKeyRef.current;
           setCurrentZoom(
             normalizeClusterZoom(
               event.target.getZoom() ?? DEFAULT_VIEW_STATE.zoom,
