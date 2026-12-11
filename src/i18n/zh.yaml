@@ -2539,8 +2539,6 @@ teamManagement:
     openAnalytics: 查看分析
   widgets:
     title: 小组件
-    subtitle: 小组件功能正在开发中。
-    underConstruction: 正在开发中
   notifications:
     title: 通知规则
     subtitle: 管理当前团队的通知规则。
