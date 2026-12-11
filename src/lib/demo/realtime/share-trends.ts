@@ -32,6 +32,7 @@ function generateDemoShareTrend(
     fallbackKeyBase: string;
     getLabel: (visit: DemoVisitFact) => string;
     maxLimit?: number;
+    acquisition?: boolean;
   },
 ): Record<string, unknown> {
   const from = parseDemoNumber(params.from, 0);
@@ -65,7 +66,9 @@ function generateDemoShareTrend(
     { views: number; visitors: Set<string>; sessions: Set<string> }
   >();
   for (const visit of filtered.visits) {
-    const label = visitorLabels.get(visit.visitorId) ?? "";
+    const label = options.acquisition
+      ? labelForVisit(visit)
+      : (visitorLabels.get(visit.visitorId) ?? "");
     if (!label) continue;
 
     const bucket = overallBuckets.get(label) ?? {
@@ -131,7 +134,9 @@ function generateDemoShareTrend(
   const otherVisitors = new Set<string>();
   let otherViews = 0;
   for (const visit of filtered.visits) {
-    const label = visitorLabels.get(visit.visitorId) ?? "";
+    const label = options.acquisition
+      ? labelForVisit(visit)
+      : (visitorLabels.get(visit.visitorId) ?? "");
     if (label && topLabelSet.has(label)) continue;
     otherViews += dataset.viewWeight;
     otherSessions.add(visit.sessionId);
@@ -314,6 +319,7 @@ export function generateDemoReferrerTrend(
 ): Record<string, unknown> {
   return generateDemoShareTrend(siteId, params, {
     fallbackKeyBase: "referrer-domain",
+    acquisition: true,
     getLabel: (visit) =>
       visit.referrerHost.trim() || DEMO_DIRECT_REFERRER_FILTER_VALUE,
     maxLimit: options.maxLimit ?? 8,
@@ -326,6 +332,7 @@ export function generateDemoChannelTrend(
 ): Record<string, unknown> {
   return generateDemoShareTrend(siteId, params, {
     fallbackKeyBase: "traffic-channel",
+    acquisition: true,
     getLabel: (visit) =>
       classifyTrafficChannel({
         referrerHost: visit.referrerHost,

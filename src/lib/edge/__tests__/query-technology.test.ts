@@ -580,6 +580,62 @@ describe("edge query technology D1 mapping", () => {
     }
   });
 
+  it("preserves acquisition PV and sessions while assigning chart visitors once", async () => {
+    const { env, d1 } = createSqliteTrendEnv();
+    const window = queryWindow();
+    const insert = d1.database.prepare(
+      "INSERT INTO visits(visit_id,site_id,visitor_id,session_id,started_at,referrer_host) VALUES(?,'site-1',?,?,?,?)",
+    );
+    const at = (minute: number) => Date.UTC(2026, 0, 1, 0, minute);
+    try {
+      insert.run("entry-a", "a", "a-google", at(5), "www.google.com");
+      insert.run("inside-a", "a", "a-google", at(15), "");
+      insert.run("return-a", "a", "a-bing", at(20), "www.bing.com");
+      insert.run("entry-b", "b", "b-google", at(25), "www.google.com");
+      insert.run("other-a", "a", "a-other", at(30), "news.example.com");
+      insert.run("other-b", "a", "a-other2", at(35), "other.example.com");
+      const { source, channel } = await queryReferrerAndChannelTrendFromD1(
+        env,
+        "site-1",
+        window,
+        "hour",
+        EMPTY_FILTER_DOCUMENT,
+        2,
+      );
+      expect(source.series).toEqual([
+        expect.objectContaining({
+          label: "www.google.com",
+          views: 2,
+          sessions: 2,
+          visitors: 2,
+        }),
+        expect.objectContaining({
+          label: "news.example.com",
+          views: 1,
+          sessions: 1,
+          visitors: 1,
+        }),
+        expect.objectContaining({
+          isOther: true,
+          views: 2,
+          sessions: 2,
+          visitors: 1,
+        }),
+      ]);
+      expect(source.data.reduce((n, p) => n + p.totalVisitors, 0)).toBe(2);
+      expect(
+        channel.series.find((s) => s.label === "organic_search"),
+      ).toMatchObject({ views: 3, sessions: 3, visitors: 2 });
+      expect(channel.series.find((s) => s.label === "referral")).toMatchObject({
+        views: 2,
+        sessions: 2,
+        visitors: 1,
+      });
+    } finally {
+      d1.close();
+    }
+  });
+
   it("executes source and channel trends from one SQLite visit scan", async () => {
     const { env, d1 } = createSqliteTrendEnv();
     const window = queryWindow();
@@ -779,7 +835,7 @@ describe("edge query technology D1 mapping", () => {
     }
   });
 
-  it("uses bucket-first labels only when the calendar covers the report window", async () => {
+  it("keeps acquisition labels independent of calendar coverage", async () => {
     const { env, d1 } = createSqliteTrendEnv();
     const definition = referrerDomainDimensionDefinition();
     try {
@@ -818,7 +874,7 @@ describe("edge query technology D1 mapping", () => {
         start + 2000 * 60000 + 1000,
         "outside.example.com",
       );
-      for (const [window, interval, covered] of [
+      for (const [window, interval] of [
         [dstWindow, "day", true],
         [truncatedWindow, "minute", false],
       ] as const) {
@@ -831,7 +887,7 @@ describe("edge query technology D1 mapping", () => {
           3,
         );
         expect(d1.calls.at(-1)?.sql.includes("bucket_identity AS (")).toBe(
-          covered,
+          false,
         );
         const standalone = await queryReferrerTrendFromD1(
           env,
@@ -842,7 +898,7 @@ describe("edge query technology D1 mapping", () => {
           3,
         );
         expect(d1.calls.at(-1)?.sql.includes("bucket_identity AS (")).toBe(
-          covered,
+          false,
         );
         expect(d1.calls.at(-1)?.sql).toContain("SUM(visitCount) AS views");
         expect(standalone).toEqual(
@@ -972,7 +1028,7 @@ describe("edge query technology D1 mapping", () => {
             ),
           ).toEqual(oldReferrer);
           expect(d1.calls.at(-1)?.sql).toContain("SUM(visitCount) AS views");
-          expect(d1.calls.at(-1)?.sql).toContain("bucket_identity AS (");
+          expect(d1.calls.at(-1)?.sql).toContain("attributedLabel");
         }
       }
       await queryClientDimensionTrendFromD1(
@@ -994,7 +1050,7 @@ describe("edge query technology D1 mapping", () => {
         "source",
         3,
       );
-      expect(d1.calls.at(-1)?.sql).not.toContain("visitCount");
+      expect(d1.calls.at(-1)?.sql).toContain("attributedLabel");
     } finally {
       d1.close();
     }
