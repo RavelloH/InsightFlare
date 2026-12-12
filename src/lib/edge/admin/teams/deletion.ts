@@ -3,28 +3,14 @@ import {
   type CompiledMutation,
   D1_MAX_BOUND_PARAMETERS,
   deleteFrom,
-  filter,
   inList,
   inSubquery,
-  project,
-  scan,
   schema,
 } from "@/lib/db";
+import { eventDeletionMutations } from "@/lib/edge/events/deletion";
 import { sitePksForSiteIds } from "@/lib/edge/sites/identity-query";
 
 export const MAX_SITE_IDS_PER_D1_QUERY = D1_MAX_BOUND_PARAMETERS;
-
-function eventPksForSiteIds(siteIds: readonly string[]) {
-  const sitePks = sitePksForSiteIds(siteIds);
-  const events = scan(schema.custom_events);
-  const matchingEvents = filter(
-    events,
-    inSubquery(events.columns.site_pk, sitePks),
-  );
-  return project(matchingEvents, {
-    event_pk: matchingEvents.columns.event_pk,
-  });
-}
 
 export function teamDeletionMutations(
   siteIds: readonly string[],
@@ -38,48 +24,6 @@ export function teamDeletionMutations(
     chunks.push(siteIds.slice(index, index + MAX_SITE_IDS_PER_D1_QUERY));
 
   const buildForChunk: Array<(chunk: string[]) => CompiledMutation> = [
-    (chunk) =>
-      compileD1Mutation(
-        deleteFrom(schema.custom_event_json_values, (columns) =>
-          inSubquery(columns.site_pk, sitePksForSiteIds(chunk)),
-        ),
-        { tag: "admin.teams.delete_site_settings" },
-      ),
-    (chunk) =>
-      compileD1Mutation(
-        deleteFrom(schema.custom_event_json_nodes, (columns) =>
-          inSubquery(columns.event_pk, eventPksForSiteIds(chunk)),
-        ),
-        { tag: "admin.teams.delete_site_settings" },
-      ),
-    (chunk) =>
-      compileD1Mutation(
-        deleteFrom(schema.custom_events, (columns) =>
-          inSubquery(columns.site_pk, sitePksForSiteIds(chunk)),
-        ),
-        { tag: "admin.teams.delete_site_settings" },
-      ),
-    (chunk) =>
-      compileD1Mutation(
-        deleteFrom(schema.custom_event_names, (columns) =>
-          inSubquery(columns.site_pk, sitePksForSiteIds(chunk)),
-        ),
-        { tag: "admin.teams.delete_site_settings" },
-      ),
-    (chunk) =>
-      compileD1Mutation(
-        deleteFrom(schema.custom_event_json_keys, (columns) =>
-          inSubquery(columns.site_pk, sitePksForSiteIds(chunk)),
-        ),
-        { tag: "admin.teams.delete_site_settings" },
-      ),
-    (chunk) =>
-      compileD1Mutation(
-        deleteFrom(schema.custom_event_json_paths, (columns) =>
-          inSubquery(columns.site_pk, sitePksForSiteIds(chunk)),
-        ),
-        { tag: "admin.teams.delete_site_settings" },
-      ),
     (chunk) =>
       compileD1Mutation(
         deleteFrom(schema.visits, (columns) =>
@@ -113,5 +57,15 @@ export function teamDeletionMutations(
       ),
   ];
 
-  return buildForChunk.flatMap((build) => chunks.map(build));
+  // Category-outer like the other tables: every chunk of one table before the next.
+  const eventByChunk = chunks.map((chunk) =>
+    eventDeletionMutations(chunk, "admin.teams.delete_events"),
+  );
+  const eventMutations = (eventByChunk[0] ?? []).flatMap((_, index) =>
+    eventByChunk.map((mutations) => mutations[index]!),
+  );
+  return [
+    ...eventMutations,
+    ...buildForChunk.flatMap((build) => chunks.map(build)),
+  ];
 }

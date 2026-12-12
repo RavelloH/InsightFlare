@@ -66,12 +66,15 @@ vi.mock("@/lib/edge/sites/settings-store", () => ({
 
 const FIXED_TIME = 1_800_000_000;
 const teamDeletionTableOrder = [
-  "custom_event_json_values",
-  "custom_event_json_nodes",
-  "custom_events",
-  "custom_event_names",
-  "custom_event_json_keys",
-  "custom_event_json_paths",
+  "event_property_value_catalog",
+  "event_property_definitions",
+  "event_property_paths",
+  "event_hourly_rollups",
+  "event_dirty_hours",
+  "event_hourly_aggregation_state",
+  "event_payload_indexes",
+  "events",
+  "event_names",
   "visits",
   "visit_hourly_rollups",
   "visit_hourly_aggregation_state",
@@ -269,57 +272,104 @@ function seedSiteDeletionRows(database: DatabaseSync): void {
   );
 
   const insertEventName = database.prepare(
-    "INSERT INTO custom_event_names (id,site_id,name,last_seen_at,site_pk) VALUES (?,?,?,?,?)",
+    "INSERT INTO event_names (id,site_pk,name,created_at) VALUES (?,?,?,?)",
   );
-  insertEventName.run(301, "site-1", "target", 100, targetPk);
-  insertEventName.run(302, "site-2", "control", 200, controlPk);
+  insertEventName.run(301, targetPk, "target", 100);
+  insertEventName.run(302, controlPk, "control", 200);
   const insertEvent = database.prepare(
-    "INSERT INTO custom_events (event_pk,event_id,site_id,visit_id,event_name_id,occurred_at,received_at,node_count,value_count,site_pk) VALUES (?,?,?,?,?,?,?,?,?,?)",
+    "INSERT INTO events (event_pk,site_pk,event_id,event_name_id,occurred_at,received_at,source,visit_id,user_id,properties_json,node_count,payload_bytes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
   );
   insertEvent.run(
     401,
+    targetPk,
     "event-site-1",
-    "site-1",
-    "visit-site-1",
     301,
     100,
     100,
-    1,
-    1,
-    targetPk,
+    "browser",
+    "visit-site-1",
+    null,
+    '{"k":"target"}',
+    2,
+    14,
   );
   insertEvent.run(
     402,
+    controlPk,
     "event-site-2",
-    "site-2",
-    "visit-site-2",
     302,
     200,
     200,
-    1,
-    1,
+    "browser",
+    "visit-site-2",
+    null,
+    '{"k":"control"}',
+    2,
+    15,
+  );
+  insertEvent.run(
+    403,
+    targetPk,
+    "purchase-site-1",
+    -1,
+    150,
+    150,
+    "server",
+    null,
+    "u1",
+    '{"orderId":"o1","amountMinor":100,"currency":"USD"}',
+    4,
+    50,
+  );
+  insertEvent.run(
+    404,
     controlPk,
+    "purchase-site-2",
+    -1,
+    250,
+    250,
+    "server",
+    null,
+    "u2",
+    '{"orderId":"o1","amountMinor":200,"currency":"USD"}',
+    4,
+    50,
   );
-  const insertKey = database.prepare(
-    "INSERT INTO custom_event_json_keys (id,site_id,key,last_seen_at,site_pk) VALUES (?,?,?,?,?)",
-  );
-  insertKey.run(501, "site-1", "target-key", 100, targetPk);
-  insertKey.run(502, "site-2", "control-key", 200, controlPk);
   const insertPath = database.prepare(
-    "INSERT INTO custom_event_json_paths (id,site_id,path,last_seen_at,site_pk) VALUES (?,?,?,?,?)",
+    "INSERT INTO event_property_paths (id,site_pk,path) VALUES (?,?,?)",
   );
-  insertPath.run(601, "site-1", "$.target", 100, targetPk);
-  insertPath.run(602, "site-2", "$.control", 200, controlPk);
-  const insertNode = database.prepare(
-    "INSERT INTO custom_event_json_nodes (event_pk,node_id,key_id,path_id,value_type,depth) VALUES (?,?,?,?,?,?)",
+  insertPath.run(601, targetPk, "/k");
+  insertPath.run(602, controlPk, "/k");
+  const insertDefinition = database.prepare(
+    "INSERT INTO event_property_definitions (site_pk,event_name_id,path_id,value_type) VALUES (?,?,?,1)",
   );
-  insertNode.run(401, 1, 501, 601, 1, 1);
-  insertNode.run(402, 1, 502, 602, 1, 1);
-  const insertValue = database.prepare(
-    "INSERT INTO custom_event_json_values (event_pk,node_id,site_id,event_name_id,path_id,occurred_at,value_type,string_value,site_pk) VALUES (?,?,?,?,?,?,?,?,?)",
+  insertDefinition.run(targetPk, 301, 601);
+  insertDefinition.run(controlPk, 302, 602);
+  const insertCatalog = database.prepare(
+    "INSERT INTO event_property_value_catalog (site_pk,event_name_id,path_id,value_type,value_json) VALUES (?,?,?,1,?)",
   );
-  insertValue.run(401, 1, "site-1", 301, 601, 100, 1, "target", targetPk);
-  insertValue.run(402, 1, "site-2", 302, 602, 200, 1, "control", controlPk);
+  insertCatalog.run(targetPk, 301, 601, '"target"');
+  insertCatalog.run(controlPk, 302, 602, '"control"');
+  const insertEventRollup = database.prepare(
+    "INSERT INTO event_hourly_rollups (site_pk,event_name_id,hour_bucket,event_count,input_cutoff_ms) VALUES (?,?,0,1,1000)",
+  );
+  insertEventRollup.run(targetPk, -1);
+  insertEventRollup.run(controlPk, -1);
+  const insertDirty = database.prepare(
+    "INSERT INTO event_dirty_hours (site_pk,hour_bucket) VALUES (?,0)",
+  );
+  insertDirty.run(targetPk);
+  insertDirty.run(controlPk);
+  const insertEventState = database.prepare(
+    "INSERT INTO event_hourly_aggregation_state (site_pk) VALUES (?)",
+  );
+  insertEventState.run(targetPk);
+  insertEventState.run(controlPk);
+  const insertPayloadIndex = database.prepare(
+    "INSERT INTO event_payload_indexes (site_pk,event_name_id,path,value_type) VALUES (?,?,'/k',1)",
+  );
+  insertPayloadIndex.run(targetPk, 301);
+  insertPayloadIndex.run(controlPk, 302);
   const insertRollup = database.prepare(
     "INSERT INTO visit_hourly_rollups (site_id,hour_bucket,input_cutoff_ms,site_pk) VALUES (?,?,?,?)",
   );
@@ -334,12 +384,15 @@ function seedSiteDeletionRows(database: DatabaseSync): void {
 
 const siteDeletionSnapshotTables = [
   "configs",
-  "custom_event_json_values",
-  "custom_event_json_nodes",
-  "custom_events",
-  "custom_event_names",
-  "custom_event_json_keys",
-  "custom_event_json_paths",
+  "event_property_value_catalog",
+  "event_property_definitions",
+  "event_property_paths",
+  "event_hourly_rollups",
+  "event_dirty_hours",
+  "event_hourly_aggregation_state",
+  "event_payload_indexes",
+  "events",
+  "event_names",
   "visits",
   "visit_hourly_rollups",
   "visit_hourly_aggregation_state",
@@ -353,7 +406,12 @@ function siteDeletionSnapshot(database: DatabaseSync): Record<string, unknown> {
   return Object.fromEntries(
     siteDeletionSnapshotTables.map((table) => [
       table,
-      database.prepare(`SELECT * FROM "${table}" ORDER BY rowid`).all(),
+      // Some Event tables are WITHOUT ROWID; compare a stable sorted form.
+      database
+        .prepare(`SELECT * FROM "${table}"`)
+        .all()
+        .map((row) => JSON.stringify(row))
+        .sort(),
     ]),
   );
 }
@@ -363,26 +421,20 @@ function applyLegacySiteDeletion(database: DatabaseSync, siteId: string): void {
   database
     .prepare("DELETE FROM configs WHERE config_key=?")
     .run(`site:${siteId}`);
-  database
-    .prepare(`DELETE FROM custom_event_json_values WHERE site_pk=${sitePk}`)
-    .run(siteId);
-  database
-    .prepare(
-      `DELETE FROM custom_event_json_nodes WHERE event_pk IN (SELECT event_pk FROM custom_events WHERE site_pk=${sitePk})`,
-    )
-    .run(siteId);
-  database
-    .prepare(`DELETE FROM custom_events WHERE site_pk=${sitePk}`)
-    .run(siteId);
-  database
-    .prepare(`DELETE FROM custom_event_names WHERE site_pk=${sitePk}`)
-    .run(siteId);
-  database
-    .prepare(`DELETE FROM custom_event_json_keys WHERE site_pk=${sitePk}`)
-    .run(siteId);
-  database
-    .prepare(`DELETE FROM custom_event_json_paths WHERE site_pk=${sitePk}`)
-    .run(siteId);
+  for (const table of [
+    "event_property_value_catalog",
+    "event_property_definitions",
+    "event_property_paths",
+    "event_hourly_rollups",
+    "event_dirty_hours",
+    "event_hourly_aggregation_state",
+    "event_payload_indexes",
+    "events",
+    "event_names",
+  ])
+    database
+      .prepare(`DELETE FROM ${table} WHERE site_pk=${sitePk}`)
+      .run(siteId);
   database.prepare(`DELETE FROM visits WHERE site_pk=${sitePk}`).run(siteId);
   database
     .prepare(`DELETE FROM visit_hourly_rollups WHERE site_pk=${sitePk}`)
@@ -403,17 +455,23 @@ function applyLegacyTeamDeletion(database: DatabaseSync, teamId: string): void {
   ).map(({ id }) => id);
   const siteStatements = [
     (placeholders: string) =>
-      `DELETE FROM custom_event_json_values WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders}))`,
+      `DELETE FROM event_property_value_catalog WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders}))`,
     (placeholders: string) =>
-      `DELETE FROM custom_event_json_nodes WHERE event_pk IN (SELECT event_pk FROM custom_events WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders})))`,
+      `DELETE FROM event_property_definitions WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders}))`,
     (placeholders: string) =>
-      `DELETE FROM custom_events WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders}))`,
+      `DELETE FROM event_property_paths WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders}))`,
     (placeholders: string) =>
-      `DELETE FROM custom_event_names WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders}))`,
+      `DELETE FROM event_hourly_rollups WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders}))`,
     (placeholders: string) =>
-      `DELETE FROM custom_event_json_keys WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders}))`,
+      `DELETE FROM event_dirty_hours WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders}))`,
     (placeholders: string) =>
-      `DELETE FROM custom_event_json_paths WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders}))`,
+      `DELETE FROM event_hourly_aggregation_state WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders}))`,
+    (placeholders: string) =>
+      `DELETE FROM event_payload_indexes WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders}))`,
+    (placeholders: string) =>
+      `DELETE FROM events WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders}))`,
+    (placeholders: string) =>
+      `DELETE FROM event_names WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders}))`,
     (placeholders: string) =>
       `DELETE FROM visits WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders}))`,
     (placeholders: string) =>
@@ -427,7 +485,7 @@ function applyLegacyTeamDeletion(database: DatabaseSync, teamId: string): void {
     for (let offset = 0; offset < siteIds.length; offset += 100) {
       const chunk = siteIds.slice(offset, offset + 100);
       const bindings =
-        statement === siteStatements[9]
+        statement === siteStatements[12]
           ? chunk.map((siteId) => `site:${siteId}`)
           : chunk;
       database
@@ -485,7 +543,7 @@ describe("Teams and Sites admin Typed DAL differential checks", () => {
     seedSiteDeletionRows(actual.database);
     seedSiteDeletionRows(legacy.database);
 
-    const typedVisitDelete = siteDeletionMutations("site-1")[7]!;
+    const typedVisitDelete = siteDeletionMutations("site-1")[10]!;
     const legacyVisitSql =
       "DELETE FROM visits WHERE site_pk=(SELECT site_pk FROM site_identities WHERE site_id=?)";
     const typedVisitPlan = actual.database
@@ -503,9 +561,9 @@ describe("Teams and Sites admin Typed DAL differential checks", () => {
       "idx_visits_site_pk_started_at",
     );
 
-    const typedNodeDelete = siteDeletionMutations("site-1")[2]!;
+    const typedNodeDelete = siteDeletionMutations("site-1")[8]!;
     const legacyNodeSql =
-      "DELETE FROM custom_event_json_nodes WHERE event_pk IN (SELECT event_pk FROM custom_events WHERE site_pk=(SELECT site_pk FROM site_identities WHERE site_id=?))";
+      "DELETE FROM events WHERE site_pk=(SELECT site_pk FROM site_identities WHERE site_id=?)";
     const typedNodePlan = actual.database
       .prepare(`EXPLAIN QUERY PLAN ${typedNodeDelete.sql}`)
       .all(...(typedNodeDelete.bindings as SQLInputValue[])) as Array<{
@@ -515,17 +573,17 @@ describe("Teams and Sites admin Typed DAL differential checks", () => {
       .prepare(`EXPLAIN QUERY PLAN ${legacyNodeSql}`)
       .all("site-1") as Array<{ detail: string }>;
     expect(typedNodePlan.map(({ detail }) => detail).join(" ")).toContain(
-      "sqlite_autoindex_custom_event_json_nodes_1",
+      "idx_events_site_",
     );
     expect(legacyNodePlan.map(({ detail }) => detail).join(" ")).toContain(
-      "sqlite_autoindex_custom_event_json_nodes_1",
+      "idx_events_site_",
     );
 
     applyLegacySiteDeletion(legacy.database, "site-1");
     actual.trace.preparedSql.length = 0;
     mocks.deleteSiteScriptSettings.mockImplementation(async (_env, siteId) => {
       expect(siteId).toBe("site-1");
-      expect(actual.trace.preparedSql).toHaveLength(12);
+      expect(actual.trace.preparedSql).toHaveLength(16);
       expect(
         actual.database.prepare("SELECT id FROM sites WHERE id=?").get(siteId),
       ).toBeUndefined();
@@ -541,17 +599,20 @@ describe("Teams and Sites admin Typed DAL differential checks", () => {
 
     expect(response.status).toBe(200);
     expect(actual.trace.batchStatements).toEqual([]);
-    const deletionSql = actual.trace.preparedSql.slice(-11);
+    const deletionSql = actual.trace.preparedSql.slice(-14);
     expect(
       deletionSql.map((sql) => sql.match(/DELETE FROM "([^"]+)"/)?.[1]),
     ).toEqual([
       "configs",
-      "custom_event_json_values",
-      "custom_event_json_nodes",
-      "custom_events",
-      "custom_event_names",
-      "custom_event_json_keys",
-      "custom_event_json_paths",
+      "event_property_value_catalog",
+      "event_property_definitions",
+      "event_property_paths",
+      "event_hourly_rollups",
+      "event_dirty_hours",
+      "event_hourly_aggregation_state",
+      "event_payload_indexes",
+      "events",
+      "event_names",
       "visits",
       "visit_hourly_rollups",
       "visit_hourly_aggregation_state",
@@ -602,10 +663,10 @@ describe("Teams and Sites admin Typed DAL differential checks", () => {
     );
 
     const typedNodeDelete = typedMutations.find((mutation) =>
-      mutation.sql.startsWith('DELETE FROM "custom_event_json_nodes"'),
+      mutation.sql.startsWith('DELETE FROM "events"'),
     )!;
     const legacyNodeSql =
-      "DELETE FROM custom_event_json_nodes WHERE event_pk IN (SELECT event_pk FROM custom_events WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (?,?)))";
+      "DELETE FROM events WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (?,?))";
     const typedNodePlan = actual.database
       .prepare(`EXPLAIN QUERY PLAN ${typedNodeDelete.sql}`)
       .all(...(typedNodeDelete.bindings as SQLInputValue[])) as Array<{
@@ -615,10 +676,10 @@ describe("Teams and Sites admin Typed DAL differential checks", () => {
       .prepare(`EXPLAIN QUERY PLAN ${legacyNodeSql}`)
       .all("site-1", "site-2") as Array<{ detail: string }>;
     expect(typedNodePlan.map(({ detail }) => detail).join(" ")).toContain(
-      "sqlite_autoindex_custom_event_json_nodes_1",
+      "idx_events_site_",
     );
     expect(legacyNodePlan.map(({ detail }) => detail).join(" ")).toContain(
-      "sqlite_autoindex_custom_event_json_nodes_1",
+      "idx_events_site_",
     );
 
     applyLegacyTeamDeletion(legacy.database, "team-1");
@@ -685,7 +746,7 @@ describe("Teams and Sites admin Typed DAL differential checks", () => {
     const failingDatabase = {
       prepare(sql: string) {
         const prepared = delegate.prepare(sql);
-        if (!sql.startsWith('DELETE FROM "custom_event_json_nodes"'))
+        if (!sql.startsWith('DELETE FROM "event_property_definitions"'))
           return prepared;
         return new Proxy(prepared, {
           get(target, property, receiver) {
@@ -731,22 +792,20 @@ describe("Teams and Sites admin Typed DAL differential checks", () => {
     );
     expect(
       attemptedDeletes.map((sql) => sql.match(/DELETE FROM "([^"]+)"/)?.[1]),
-    ).toEqual(["custom_event_json_values", "custom_event_json_nodes"]);
+    ).toEqual(["event_property_value_catalog", "event_property_definitions"]);
     expect(actual.trace.batchStatements).toEqual([]);
     expect(
       actual.database
-        .prepare("SELECT 1 FROM custom_event_json_values WHERE event_pk=401")
+        .prepare("SELECT 1 FROM event_property_value_catalog WHERE path_id=601")
         .get(),
     ).toBeUndefined();
     expect(
       actual.database
-        .prepare("SELECT 1 FROM custom_event_json_nodes WHERE event_pk=401")
+        .prepare("SELECT 1 FROM event_property_definitions WHERE path_id=601")
         .get(),
     ).toBeDefined();
     expect(
-      actual.database
-        .prepare("SELECT 1 FROM custom_events WHERE event_pk=401")
-        .get(),
+      actual.database.prepare("SELECT 1 FROM events WHERE event_pk=401").get(),
     ).toBeDefined();
     expect(
       actual.database.prepare("SELECT 1 FROM teams WHERE id=?").get("team-1"),

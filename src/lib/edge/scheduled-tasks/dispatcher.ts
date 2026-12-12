@@ -15,7 +15,9 @@ import {
   unixepoch,
   update,
 } from "@/lib/db";
+import { createDatabaseRuntime } from "@/lib/db";
 import { schema } from "@/lib/db/schema";
+import { runLegacyEventCleanup } from "@/lib/edge/events/legacy-cleanup";
 import type { InvocationLogger } from "@/lib/edge/observability/logger";
 import { readAutomaticIssueFeedbackConfig } from "@/lib/edge/performance-report/config";
 import {
@@ -221,6 +223,35 @@ async function executeTask(
   }
 }
 
+/**
+ * Post-deploy schema cleanups run by the live Worker itself, so every install
+ * channel converges without an extra upgrade step. Failures never block tasks.
+ */
+async function runPostDeployCleanups(
+  env: Env,
+  scheduledTime: number,
+  observability: InvocationLogger,
+): Promise<void> {
+  try {
+    const outcome = await runLegacyEventCleanup(
+      createDatabaseRuntime(env.DB),
+      scheduledTime,
+    );
+    if (outcome.status === "dropped") {
+      observability.info("scheduled.event_legacy_cleanup_dropped", {
+        tables: outcome.tables,
+      });
+    } else if (outcome.status === "blocked") {
+      observability.warn("scheduled.event_legacy_cleanup_blocked", {
+        reason: outcome.reason,
+        ...(outcome.detail === undefined ? {} : { detail: outcome.detail }),
+      });
+    }
+  } catch {
+    observability.warn("scheduled.event_legacy_cleanup_failed");
+  }
+}
+
 export async function dispatchInternalScheduledTasks(
   env: Env,
   scheduledTime: number,
@@ -248,6 +279,7 @@ export async function dispatchInternalScheduledTasks(
     collector?.finish();
   });
   try {
+    await runPostDeployCleanups(env, scheduledTime, observability);
     const dueStates = await loadDueStates(env, nowSeconds(scheduledTime));
     const reportState = dueStates.find(
       (state) => state.taskKey === "performance_report",

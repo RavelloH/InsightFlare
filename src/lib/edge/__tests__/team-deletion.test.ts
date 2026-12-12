@@ -6,12 +6,15 @@ import {
 } from "@/lib/edge/admin/teams/deletion";
 
 const tableOrder = [
-  "custom_event_json_values",
-  "custom_event_json_nodes",
-  "custom_events",
-  "custom_event_names",
-  "custom_event_json_keys",
-  "custom_event_json_paths",
+  "event_property_value_catalog",
+  "event_property_definitions",
+  "event_property_paths",
+  "event_hourly_rollups",
+  "event_dirty_hours",
+  "event_hourly_aggregation_state",
+  "event_payload_indexes",
+  "events",
+  "event_names",
   "visits",
   "visit_hourly_rollups",
   "visit_hourly_aggregation_state",
@@ -26,23 +29,15 @@ describe("typed team deletion statements", () => {
   it("keeps category-outer order, tags, bindings, and legacy input order", () => {
     const mutations = teamDeletionMutations(["site-b", "site-a"]);
 
-    expect(mutations.map(({ tag }) => tag)).toEqual(
-      Array.from(
-        { length: tableOrder.length },
-        () => "admin.teams.delete_site_settings",
-      ),
-    );
+    expect(mutations.map(({ tag }) => tag)).toEqual([
+      ...tableOrder
+        .slice(0, 9)
+        .map((table) => `admin.teams.delete_events.${table}`),
+      ...Array.from({ length: 4 }, () => "admin.teams.delete_site_settings"),
+    ]);
     expect(mutations.map(({ sql }) => targetTable(sql))).toEqual(tableOrder);
     expect(mutations.map(({ bindings }) => bindings ?? [])).toEqual([
-      ["site-b", "site-a"],
-      ["site-b", "site-a"],
-      ["site-b", "site-a"],
-      ["site-b", "site-a"],
-      ["site-b", "site-a"],
-      ["site-b", "site-a"],
-      ["site-b", "site-a"],
-      ["site-b", "site-a"],
-      ["site-b", "site-a"],
+      ...Array.from({ length: 12 }, () => ["site-b", "site-a"]),
       ["site:site-b", "site:site-a"],
     ]);
     expect(mutations[1]?.sql).toContain(" IN (SELECT ");
@@ -62,7 +57,9 @@ describe("typed team deletion statements", () => {
       expect(mutations).toHaveLength(tableOrder.length * chunkCount);
       expect(
         mutations.every(
-          ({ tag }) => tag === "admin.teams.delete_site_settings",
+          ({ tag }) =>
+            tag === "admin.teams.delete_site_settings" ||
+            tag?.startsWith("admin.teams.delete_events."),
         ),
       ).toBe(true);
       expect(

@@ -6,6 +6,7 @@ import {
   compileD1Query,
   count,
   createD1DatabaseClient,
+  createDatabaseRuntime,
   deleteFrom,
   eq,
   excluded,
@@ -59,6 +60,7 @@ import {
   parseMemberSiteIdsJson,
   serializeMemberSiteIds,
 } from "@/lib/edge/auth/member-site-access";
+import { deleteLegacyEventCopies } from "@/lib/edge/events/deletion";
 import { REALTIME_USER_HEADER } from "@/lib/edge/ingest/websocket-support";
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 import { deleteSiteScriptSettings } from "@/lib/edge/sites/settings-store";
@@ -406,6 +408,7 @@ export async function handleTeamsAdmin(
 
       if (siteIds.length > 0) {
         const client = database(env);
+        await deleteLegacyEventCopies(createDatabaseRuntime(env.DB), siteIds);
         for (const mutation of teamDeletionMutations(siteIds))
           await client.run(mutation);
 

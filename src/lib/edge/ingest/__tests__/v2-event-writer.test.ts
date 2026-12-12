@@ -206,14 +206,9 @@ describe("M3EventWriter", () => {
   it("persists independently, preserves first receipt, and atomically invalidates only new facts", async () => {
     const d1 = new D1Harness();
     try {
-      d1.db.exec(
-        "CREATE TABLE site_identities(site_pk INTEGER PRIMARY KEY, site_id TEXT NOT NULL UNIQUE); INSERT INTO site_identities VALUES(1,'site'),(2,'other');",
-      );
-      d1.db.exec(
-        readFileSync("migrations/0052_event_m3_foundation.sql", "utf8"),
-      );
+      d1.db.exec(readFileSync("docs/schema.sql", "utf8"));
       d1.db.exec(`
-        CREATE TABLE ingest_streams(site_pk INTEGER PRIMARY KEY,epoch INTEGER,to_seq INTEGER);
+        INSERT INTO site_identities VALUES(1,'site'),(2,'other');
         INSERT INTO ingest_streams VALUES(1,1,0),(2,1,0);
         INSERT INTO event_hourly_aggregation_state(site_pk,aggregated_until_hour,claim_hour,claim_mode,claim_token,lease_expires_at,phase,step,checkpoint_json)
         VALUES(1,1,1,'repair','claim',9999999999,'catalog',4,'{"stale":true}');
@@ -355,14 +350,9 @@ describe("M3EventWriter", () => {
   it("coalesces a 64-record WAL batch across SQL chunks and rejects conflicts atomically", async () => {
     const d1 = new D1Harness();
     try {
-      d1.db.exec(
-        "CREATE TABLE site_identities(site_pk INTEGER PRIMARY KEY,site_id TEXT NOT NULL UNIQUE); INSERT INTO site_identities VALUES(1,'site');",
-      );
-      d1.db.exec(
-        readFileSync("migrations/0052_event_m3_foundation.sql", "utf8"),
-      );
+      d1.db.exec(readFileSync("docs/schema.sql", "utf8"));
       d1.db.exec(`
-        CREATE TABLE ingest_streams(site_pk INTEGER PRIMARY KEY,epoch INTEGER,to_seq INTEGER);
+        INSERT INTO site_identities VALUES(1,'site');
         INSERT INTO ingest_streams VALUES(1,1,0);
         INSERT INTO event_hourly_aggregation_state(site_pk,aggregated_until_hour,claim_hour,claim_mode,claim_token,lease_expires_at,phase,step,checkpoint_json)
         VALUES(1,2,1,'repair','claim',1,'catalog',4,'{"stale":true}');
