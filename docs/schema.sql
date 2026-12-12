@@ -439,6 +439,16 @@ CREATE TABLE oauth_limits (
 
 CREATE INDEX oauth_limits_expiry ON oauth_limits(expires_at);
 
+CREATE TABLE oauth_login_requests (
+  hash TEXT PRIMARY KEY NOT NULL,
+  client_id TEXT NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
+  request_params TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
+CREATE INDEX oauth_login_client ON oauth_login_requests(client_id);
+CREATE INDEX oauth_login_expiry ON oauth_login_requests(expires_at);
+
 CREATE TABLE saved_filters (
   id TEXT PRIMARY KEY,
   site_id TEXT NOT NULL,
@@ -783,4 +793,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0049_create_ingest_streams.sql'),
   ('0050_scheduled_task_schedule_config.sql'),
   ('0051_performance_reporting_task.sql'),
-  ('0052_oauth.sql');
+  ('0052_oauth.sql'),
+  ('0053_oauth_login_requests.sql');

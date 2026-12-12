@@ -50,8 +50,8 @@ export async function consent(
   issuer: string,
 ) {
   const url = new URL(request.url),
-    params = url.searchParams,
     db = store.db;
+  let params = url.searchParams;
   if (
     request.headers.has("authorization") ||
     url.search.length > 4096 ||
@@ -64,19 +64,28 @@ export async function consent(
   if (!post && request.method !== "GET") return error();
   const session = await requireSession(request, env);
   const zh = request.headers.get("accept-language")?.startsWith("zh");
-  if (!session) {
-    if (post) return error("access_denied", 403);
-    return Response.redirect(
-      issuer +
-        "/" +
-        (zh ? "zh" : "en") +
-        "/login?next=" +
-        encodeURIComponent("/authorize" + url.search),
-      303,
-    );
+
+  const browser = request.headers
+    .get("cookie")
+    ?.match(/(?:^|;\s*)__Host-if_oauth=([\w-]{43})(?:;|$)/)?.[1];
+  if (post && !session) return error("access_denied", 403);
+  if (!post && params.has("resume")) {
+    const resume = params.get("resume") ?? "";
+    if (
+      !session ||
+      !browser ||
+      params.size !== 1 ||
+      !challengePattern.test(resume)
+    )
+      return error("access_denied", 403);
+    const pending = await db.first<{ request_params: string }>({
+      sql: "DELETE FROM oauth_login_requests WHERE hash=? AND expires_at>unixepoch() RETURNING request_params",
+      bindings: [digest(resume + "." + browser)],
+    });
+    if (!pending) return error("access_denied", 403);
+    params = new URLSearchParams(pending.request_params);
   }
-  const user = session.userId,
-    sessionHash = digest(extractSessionToken(request));
+  const sessionHash = digest(extractSessionToken(request));
   if (!post) {
     const id = params.get("client_id") || "",
       redirect = params.get("redirect_uri") || "",
@@ -102,6 +111,38 @@ export async function consent(
       return error();
     if (!(await allow(store, request, "consent", 30)))
       return error("temporarily_unavailable", 429);
+
+    if (!session) {
+      const nonce = browser ?? opaque(),
+        resume = opaque();
+      const resumeParams = new URLSearchParams({
+        client_id: id,
+        redirect_uri: redirect,
+        code_challenge: challenge,
+        resource,
+        code_challenge_method: "S256",
+        response_type: "code",
+        scope: params.get("scope") ?? scope,
+      });
+      if (params.has("state")) resumeParams.set("state", params.get("state")!);
+      await db.run({
+        sql: "INSERT INTO oauth_login_requests(hash,client_id,request_params,expires_at) VALUES(?,?,?,unixepoch()+600)",
+        bindings: [digest(resume + "." + nonce), id, resumeParams.toString()],
+      });
+      const login = new URL(zh ? "/zh/login" : "/en/login", issuer);
+      login.searchParams.set("next", "/authorize?resume=" + resume);
+      return new Response(null, {
+        status: 303,
+        headers: {
+          Location: login.href,
+          "Set-Cookie":
+            "__Host-if_oauth=" +
+            nonce +
+            "; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=600",
+        },
+      });
+    }
+    const user = session.userId;
     const sites = await db.all<{
       id: string;
       name: string;
@@ -144,6 +185,8 @@ export async function consent(
    .join("")}
  <button name="decision" value="deny" formnovalidate>${zh ? "拒绝" : "Deny"}</button><button name="decision" value="approve">${zh ? "允许" : "Allow"}</button></form>`);
   }
+  if (!session) return error("access_denied", 403);
+  const user = session.userId;
   const form = new URLSearchParams((await body(request)) ?? "");
   const decision = form.get("decision"),
     site = form.get("site") || "",

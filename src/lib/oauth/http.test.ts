@@ -119,8 +119,23 @@ for (const method of ["none", "client_secret_post"]) {
             code_challenge_method: "S256",
             code_challenge: digest(verifier),
           });
-        expect((await send(url)).status).toBe(303);
-        const page = await send(url, { headers: { cookie } });
+        const login = await send(url + "&ignored=ignored-value");
+        expect(
+          db.prepare("SELECT request_params FROM oauth_login_requests").get()
+            ?.request_params,
+        ).not.toContain("ignored-value");
+        expect(login.status).toBe(303);
+        const next = new URL(login.headers.get("location")!).searchParams.get(
+          "next",
+        )!;
+        expect(next).toMatch(/^\/authorize\?resume=[\w-]{43}$/);
+        expect((await send(next, { headers: { cookie } })).status).toBe(403);
+        const browserCookie =
+          cookie + "; " + login.headers.get("set-cookie")!.split(";")[0];
+        const page = await send(next, { headers: { cookie: browserCookie } });
+        expect(
+          (await send(next, { headers: { cookie: browserCookie } })).status,
+        ).toBe(403);
         expect(page.status).toBe(200);
         expect(page.headers.get("referrer-policy")).toBe("strict-origin");
         const html = await page.text();

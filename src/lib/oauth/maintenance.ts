@@ -5,6 +5,7 @@ export async function cleanupOAuth(db: DatabaseRuntime, budget = 10000) {
   let deleted = 0;
   for (const [table, expiry, guard] of [
     ["oauth_limits", "expires_at", ""],
+    ["oauth_login_requests", "expires_at", ""],
     ["oauth_consents", "expires_at", ""],
     ["oauth_credentials", "purge_at", ""],
     [
@@ -15,7 +16,7 @@ export async function cleanupOAuth(db: DatabaseRuntime, budget = 10000) {
     [
       "oauth_clients",
       "expires_at",
-      "AND NOT EXISTS (SELECT 1 FROM oauth_grants WHERE client_id=oauth_clients.id) AND NOT EXISTS (SELECT 1 FROM oauth_consents WHERE client_id=oauth_clients.id)",
+      "AND NOT EXISTS (SELECT 1 FROM oauth_grants WHERE client_id=oauth_clients.id) AND NOT EXISTS (SELECT 1 FROM oauth_consents WHERE client_id=oauth_clients.id) AND NOT EXISTS (SELECT 1 FROM oauth_login_requests WHERE client_id=oauth_clients.id)",
     ],
   ] as const) {
     const quota = Math.min(2000, budget - deleted);
