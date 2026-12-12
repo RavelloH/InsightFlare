@@ -186,6 +186,27 @@ for (const method of ["none", "client_secret_post"]) {
           (await rpc("tools/call", { name, arguments: args })).text();
         expect(await tool("get_context", {})).toContain("teamId");
         const subject = { type: "site", id: "s" };
+        for (const type of [
+          "channels",
+          "retention",
+          "performance",
+          "events",
+          "breakdown",
+          "cross_breakdown",
+        ]) {
+          const params =
+            type === "breakdown"
+              ? { dimension: "geo.country" }
+              : type === "cross_breakdown"
+                ? {
+                    primaryDimension: "geo.country",
+                    secondaryDimension: "client.browser",
+                  }
+                : {};
+          expect
+            .soft(await tool("query", { type, subject, params }), type)
+            .toContain("resolvedRange");
+        }
         expect(await tool("query", { type: "overview", subject })).toContain(
           "resolvedRange",
         );

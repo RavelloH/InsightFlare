@@ -31,13 +31,56 @@ export interface Principal {
   siteIds: string[];
   scopes: readonly string[];
 }
-const fields = ["geo.country", "client.browser", "client.deviceType"];
+const dimension = z.enum([
+  "geo.country",
+  "client.browser",
+  "client.deviceType",
+]);
+const fields = dimension.options;
+const operations = {
+  overview: "overview",
+  timeseries: "trend",
+  channels: "channels",
+  retention: "retention",
+  performance: "performance",
+  events: "event-summary",
+  breakdown: "dimension",
+  cross_breakdown: "cross-dimension",
+} as const;
+const queryTypes = z.enum(
+  Object.keys(operations) as [
+    keyof typeof operations,
+    ...(keyof typeof operations)[],
+  ],
+);
+const pageLimit = z.number().int().min(1).max(100).default(20);
+const options = {
+  overview: z.strictObject({}),
+  timeseries: z.strictObject({
+    interval: z.enum(["hour", "day", "week", "month"]).default("day"),
+  }),
+  channels: z.strictObject({ limit: pageLimit }),
+  retention: z.strictObject({
+    granularity: z.enum(["day", "week", "month"]).default("day"),
+  }),
+  performance: z.strictObject({
+    mode: z.enum(["summary", "timeseries"]).default("summary"),
+  }),
+  events: z.strictObject({}),
+  breakdown: z.strictObject({ dimension, limit: pageLimit }),
+  cross_breakdown: z.strictObject({
+    primaryDimension: dimension,
+    secondaryDimension: dimension,
+    primaryLimit: z.number().int().min(1).max(20).default(10),
+    secondaryLimit: z.number().int().min(1).max(10).default(5),
+  }),
+};
 function safe(node: FilterExpression): boolean {
   if (node.kind === "not") return safe(node.child);
   if (node.kind !== "condition") return node.children.every(safe);
   return (
     node.target.kind === "field" &&
-    fields.includes(node.target.field) &&
+    dimension.safeParse(node.target.field).success &&
     (node.value === null ||
       typeof node.value !== "object" ||
       (Array.isArray(node.value) &&
@@ -49,7 +92,8 @@ const subject = z.strictObject({
   id: z.string().min(1).max(120),
 });
 const query = z.strictObject({
-  type: z.enum(["overview", "timeseries"]),
+  type: queryTypes,
+  params: z.record(z.string(), z.unknown()).optional(),
   subject,
   mode: z.enum(["execute", "validate", "explain"]).default("execute"),
   timeRange: AnalyticsTimeRangeInputDtoSchema.default({
@@ -97,7 +141,7 @@ export const help = {
   discover:
     "List permitted site IDs, available queries or aggregate filter fields.",
   query:
-    "Read site overview or daily timeseries. Default last_7_days UTC. Use subject {type:'site',id}. Validate or explain before execution.",
+    "Read aggregate site analytics. Discover capabilities for supported query types. Default last_7_days UTC. Use subject {type:'site',id}. Validate or explain before execution.",
   query_batch:
     "Run up to eight independent queries with unique IDs and one captured clock.",
   process_filter:
@@ -152,31 +196,110 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
       range.timeZone,
       now,
     );
-    const op = input.type === "overview" ? "overview" : "trend";
+    const op = operations[input.type];
+    const params = input.params ?? {};
+    const validated = options[input.type].parse(params);
+    const days = (Date.parse(range.to) - Date.parse(range.from)) / 86400000;
+    if (
+      (op === "retention" && days > 90) ||
+      (op === "trend" && params.interval === "hour" && days > 31)
+    )
+      throw Error("invalid_range");
+    if (
+      op === "cross-dimension" &&
+      params.primaryDimension === params.secondaryDimension
+    )
+      throw Error("invalid_dimensions");
     const scopePreference = reconcileFilterScopePreferences(
       input.scope ?? "auto",
       savedFilterScopePreferenceFromDocument(document) ?? "auto",
     );
     const plan = createScopedFilterPlan(op, document, scopePreference);
     if (input.mode !== "execute")
-      return { operation: op, range, scope: plan?.scope, executed: false };
+      return {
+        operation: op,
+        range,
+        scope: plan?.scope,
+        params: validated,
+        executed: false,
+      };
     const base = siteQueryContext(siteId, "api-v1");
     const context = {
       ...base,
       policy: {
         ...base.policy,
         revision: base.policy.revision + ":mcp-read-v1",
-        allowedOperations: new Set(["overview", "trend"] as const),
+        allowedOperations: new Set(Object.values(operations)),
+        allowedDimensions: new Set(fields),
         allowedDetails: new Set<never>(),
         allowedFilters: new Set(fields),
       },
     };
     const runtime = createEdgeSiteAnalyticsRuntime({ env, siteId });
-    const result = await runtime.execute(
-      op,
-      { context, time, filters: document, scopePreference, interval: "day" },
-      { signal: abort, capturedAtMs: now },
-    );
+    const baseQuery = { context, time, filters: document, scopePreference };
+    const execution = { signal: abort, capturedAtMs: now };
+    async function dispatch() {
+      switch (op) {
+        case "overview":
+          return runtime.execute(op, baseQuery, execution);
+        case "trend":
+          return runtime.execute(
+            op,
+            { ...baseQuery, ...options.timeseries.parse(params) },
+            execution,
+          );
+        case "channels":
+          return runtime.execute(
+            op,
+            { ...baseQuery, mode: "list", ...options.channels.parse(params) },
+            execution,
+          );
+        case "retention":
+          return runtime.execute(
+            op,
+            { ...baseQuery, ...options.retention.parse(params) },
+            execution,
+          );
+        case "performance":
+          return runtime.execute(
+            op,
+            params.mode === "timeseries"
+              ? { ...baseQuery, mode: "timeseries", interval: "day" }
+              : { ...baseQuery, mode: "summary" },
+            execution,
+          );
+        case "dimension":
+          return runtime.execute(
+            op,
+            {
+              ...baseQuery,
+              mode: "breakdown",
+              ...options.breakdown.parse(params),
+            },
+            execution,
+          );
+        case "cross-dimension":
+          return runtime.execute(
+            op,
+            { ...baseQuery, ...options.cross_breakdown.parse(params) },
+            execution,
+          );
+        case "event-summary": {
+          const event = await runtime.execute(
+            op,
+            {
+              ...baseQuery,
+              siteId,
+              includeContext: false,
+              includeBreakdowns: false,
+            },
+            execution,
+          );
+          return event.ok ? { ...event, data: event.data.summary } : event;
+        }
+      }
+    }
+    const result = await dispatch();
     if (!result.ok) throw Error("query_failed");
     return {
       data: result.data,
@@ -193,7 +316,19 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
           fields,
           savedFilters: principal.scopes.includes("analysis:read"),
           ...(detail === "schema"
-            ? { schema: z.toJSONSchema(schemas[topic], { io: "input" }) }
+            ? {
+                schema: z.toJSONSchema(schemas[topic], { io: "input" }),
+                ...(topic === "query"
+                  ? {
+                      params: Object.fromEntries(
+                        Object.entries(options).map(([key, value]) => [
+                          key,
+                          z.toJSONSchema(value, { io: "input" }),
+                        ]),
+                      ),
+                    }
+                  : {}),
+              }
             : {}),
         };
       }
@@ -207,8 +342,7 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
       case "discover": {
         const { type, cursor, limit } = schemas.discover.parse(args);
         if (type === "filter_field") return { fields };
-        if (type === "capability")
-          return { queries: ["overview", "timeseries"] };
+        if (type === "capability") return { queries: queryTypes.options };
         const rows = await db.all<{ id: string }>({
           sql: "SELECT id FROM sites WHERE team_id=? AND id>? AND (?=1 OR id IN (SELECT value FROM json_each(?))) ORDER BY id LIMIT ?",
           bindings: [
@@ -246,7 +380,12 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
           executeBoundedBatch(
             queries.map((q) => ({
               id: q.id,
-              weight: q.type === "timeseries" ? 2 : 1,
+              weight:
+                q.type === "overview"
+                  ? 1
+                  : q.type === "retention" || q.type === "cross_breakdown"
+                    ? 4
+                    : 2,
               run: (abort: AbortSignal) => run(q, abort),
             })),
             {
