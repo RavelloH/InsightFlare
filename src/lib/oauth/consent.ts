@@ -86,7 +86,11 @@ export async function consent(
       params.get("response_type") !== "code" ||
       params.get("code_challenge_method") !== "S256" ||
       !challengePattern.test(challenge) ||
-      resource !== issuer + "/mcp" ||
+      ![issuer + "/mcp", issuer + "/api/v1"].includes(resource) ||
+      (resource === issuer + "/api/v1" &&
+        (params.get("scope") ?? scope)
+          .split(" ")
+          .some((s) => s !== scope && s !== "analysis:read")) ||
       !validScopes(params.get("scope") ?? scope)
     )
       return error();
@@ -121,7 +125,7 @@ export async function consent(
     });
     const host = new URL(redirect);
     return documentResponse(`<strong>InsightFlare</strong><h1>${zh ? "授权访问" : "Authorize access"}</h1>
- <p>${escape(session.displayName || session.username)} · ${escape(issuer)}</p>
+ <p>${escape(session.displayName || session.username)} · ${escape(resource)}</p>
  <p><bdi>${escape(client.name)}</bdi> (${zh ? "未经验证" : "unverified"})</p>
  <p>${zh ? "回调地址" : "Callback"} · <bdi>${escape(host.host)}</bdi> ${host.protocol === "http:" ? "(loopback)" : ""}</p>
  <p>${zh ? "基础权限为读取所选站点的汇总分析数据。" : "Base permission: read aggregate analytics for one site."} <code>${scope}</code></p>
@@ -152,7 +156,8 @@ export async function consent(
   });
   if (!pending) return error();
   const saved = JSON.parse(pending.request_json) as Consent;
-  if (saved.resource !== issuer + "/mcp") return error();
+  if (![issuer + "/mcp", issuer + "/api/v1"].includes(saved.resource))
+    return error();
   const id = opaque(),
     code = opaque(),
     approve = decision === "approve";

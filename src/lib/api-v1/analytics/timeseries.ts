@@ -21,10 +21,11 @@ import type {
   TrendResult,
 } from "@/lib/edge/analytics/contract";
 import { filterConditionCount } from "@/lib/edge/analytics/contract";
-import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
+import type { AnalyticsPrincipal } from "@/lib/edge/auth/principal";
+import { aggregateFilter } from "@/lib/edge/auth/principal";
 export async function executeApiV1SiteTimeseries(
   input: unknown,
-  principal: ApiKeyPrincipal,
+  principal: AnalyticsPrincipal,
   siteId: string,
   executor: AnalyticsQueryExecutor,
   executionContext: QueryExecutionContext,
@@ -73,6 +74,12 @@ export async function executeApiV1SiteTimeseries(
     executionContext.signal,
   );
   if (!filter.ok) return filter;
+  if (
+    "kind" in principal &&
+    filter.value.root &&
+    !aggregateFilter(filter.value.root)
+  )
+    return { ok: false, error: { kind: "missing_scope" } };
   return {
     ok: true,
     value: await createApiV1AnalyticsResultAdapter(aggregateCache).execute(

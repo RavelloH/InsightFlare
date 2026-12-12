@@ -19,6 +19,7 @@ import {
 } from "@/lib/api-v1";
 import { runWithDimensionPageBatch } from "@/lib/edge/analytics/composition";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
+import { extractApiKeyToken } from "@/lib/edge/auth/api-key-auth";
 import { authenticateApiKeyMiddleware } from "@/lib/hono/middleware/api-key";
 import { registerV1CoreRoutes } from "@/lib/hono/routes/v1/core";
 import {
@@ -73,6 +74,11 @@ v1Routes.use("/*", async (c, next) => {
     c.set("apiBatchCapturedAtMs", internalPrincipal.capturedAtMs);
     await next();
     return;
+  }
+  const bearer = extractApiKeyToken(c.req.raw);
+  if (/^[A-Za-z0-9_-]{43}$/.test(bearer) && c.env.OAUTH_ISSUER) {
+    const { oauthApi } = await import("./oauth");
+    return oauthApi(c.req.raw, c.env, bearer);
   }
   return authenticateApiKeyMiddleware()(c, next);
 });

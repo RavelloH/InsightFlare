@@ -44,6 +44,7 @@ export function matches(raw: string, hash: string) {
 export type Exchange = {
   clientId: string;
   resource?: string;
+  allowedResources?: readonly string[];
   scope?: string;
   token: string;
 } & (
@@ -71,6 +72,8 @@ export async function exchange(store: ExchangeStore, input: Exchange) {
   const binding = await store.lookup(input);
   if (
     !binding ||
+    (input.allowedResources &&
+      !input.allowedResources.includes(binding.resource)) ||
     (input.resource !== undefined && input.resource !== binding.resource) ||
     (input.scope !== undefined && input.scope !== binding.scope)
   )

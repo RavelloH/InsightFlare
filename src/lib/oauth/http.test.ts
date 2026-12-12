@@ -2,12 +2,18 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
+import { Hono } from "hono";
 import { expect, it } from "vitest";
 
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import {
+  generateApiKeySecret,
+  hashApiKeySecret,
+} from "@/lib/edge/auth/api-key-store";
 import { createSessionToken } from "@/lib/edge/auth/session-auth";
 import type { Env } from "@/lib/edge/types";
 import { integrations } from "@/lib/hono/routes/integrations";
+import { v1Routes } from "@/lib/hono/routes/v1";
 
 import { digest, opaque } from "./core";
 import { callback, registered } from "./http";
@@ -163,11 +169,88 @@ for (const method of ["none", "client_secret_post"]) {
         const { access_token } = (await tokens.json()) as {
           access_token: string;
         };
+
+        const api = new Hono().route("/api/v1", v1Routes);
+        const invokeApi = (token: string, site = "s", extra: object = {}) =>
+          api.request(
+            origin + "/api/v1/sites/" + site + "/analytics/overview",
+            {
+              method: "POST",
+              headers: {
+                authorization: "Bearer " + token,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({
+                timeRange: { kind: "preset", preset: "last_7_days" },
+                ...extra,
+              }),
+            },
+            env,
+          );
+        expect((await invokeApi(access_token)).status).toBe(401);
+        const apiUrl = new URL(origin + url);
+        apiUrl.searchParams.set("resource", origin + "/api/v1");
+        apiUrl.searchParams.set("scope", "analytics:read");
+        const apiPage = await send(apiUrl.pathname + apiUrl.search, {
+          headers: { cookie },
+        });
+        const apiHandle =
+          (await apiPage.text()).match(/name="handle" value="([^"]+)"/)?.[1] ??
+          "";
+        const response = await post(
+          "/authorize",
+          { handle: apiHandle, site: "s", decision: "approve" },
+          { cookie, origin },
+        );
+        const apiCode =
+          (await response.text()).match(/code=([\w-]+)/)?.[1] ?? "";
+        expect(
+          (
+            await post("/oauth/token", {
+              ...fields,
+              code: apiCode,
+              resource: origin + "/mcp",
+            })
+          ).status,
+        ).toBe(400);
+        const apiTokens = await post("/oauth/token", {
+          ...fields,
+          code: apiCode,
+        });
+        expect(apiTokens.status).toBe(200);
+        const apiToken = ((await apiTokens.json()) as { access_token: string })
+          .access_token;
+        expect((await invokeApi(apiToken)).status).toBe(200);
+        expect((await invokeApi(apiToken, "other")).status).toBe(404);
+        expect(
+          (
+            await invokeApi(apiToken, "s", {
+              filter: { type: "dsl", expression: 'page.query eq "test"' },
+            })
+          ).status,
+        ).not.toBe(200);
+        expect(
+          (
+            await send("/mcp", {
+              method: "POST",
+              headers: { authorization: "Bearer " + apiToken },
+            })
+          ).status,
+        ).toBe(401);
+        const key = generateApiKeySecret();
+        db.prepare(
+          "INSERT INTO api_keys(id,team_id,name,key_prefix,key_hash,scopes_json) VALUES('k','t','Test',?,?,?)",
+        ).run(
+          key.prefix,
+          await hashApiKeySecret(env, key.apiKey),
+          JSON.stringify(["analytics:read"]),
+        );
         const rpc = (
           method: string,
           params: Record<string, unknown>,
           version = "2026-07-28",
           header = method,
+          bearer = access_token,
         ) =>
           send("/mcp", {
             method: "POST",
@@ -176,7 +259,7 @@ for (const method of ["none", "client_secret_post"]) {
               accept: "application/json, text/event-stream",
               "Mcp-Method": header,
               "Mcp-Protocol-Version": version,
-              authorization: "Bearer " + access_token,
+              authorization: "Bearer " + bearer,
               ...(params.name ? { "Mcp-Name": String(params.name) } : {}),
             },
             body: JSON.stringify({
@@ -199,6 +282,14 @@ for (const method of ["none", "client_secret_post"]) {
                   : params,
             }),
           });
+        const keyList = await rpc(
+          "tools/list",
+          {},
+          "2026-07-28",
+          "tools/list",
+          key.apiKey,
+        );
+        expect(JSON.parse(await keyList.text()).result.tools.length).toBe(6);
         const list = await rpc("tools/list", {});
         const names = await list.text();
         expect(names).toContain("query_batch");
@@ -370,7 +461,7 @@ for (const method of ["none", "client_secret_post"]) {
             .status,
         ).toBe(204);
         expect((await grants(cookie)).grants[0].active).toBe(1);
-        expect((await grants(cookie)).grants).toHaveLength(1);
+        expect((await grants(cookie)).grants).toHaveLength(2);
         expect(await tool("discover", { type: "site" })).toContain("sites");
         expect(
           await tool("query", {

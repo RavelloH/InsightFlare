@@ -2,7 +2,8 @@ import {
   type QueryContext,
   siteQueryContext,
 } from "@/lib/edge/analytics/contract";
-import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
+import type { AnalyticsPrincipal } from "@/lib/edge/auth/principal";
+import { aggregateFields, siteAccess } from "@/lib/edge/auth/principal";
 export type ApiV1QueryContextResult =
   | { readonly ok: true; readonly context: QueryContext }
   | {
@@ -10,22 +11,40 @@ export type ApiV1QueryContextResult =
       readonly error: "missing_scope" | "site_not_found" | "token_inactive";
     };
 /**
- * Converts an authenticated API-key principal to a trusted query context.
+ * Converts an authenticated analytics principal to a trusted query context.
  * Untrusted request bodies never participate in subject or policy selection.
  */
 export function createApiV1SiteQueryContext(
-  principal: ApiKeyPrincipal,
+  principal: AnalyticsPrincipal,
   siteId: string,
 ): ApiV1QueryContextResult {
-  if ((principal.status ?? "active") !== "active") {
+  if (!("kind" in principal) && (principal.status ?? "active") !== "active") {
     return { ok: false, error: "token_inactive" };
   }
   if (!principal.scopes.includes("analytics:read")) {
     return { ok: false, error: "missing_scope" };
   }
-  if (principal.siteIds.length > 0 && !principal.siteIds.includes(siteId)) {
+  const access = siteAccess(principal);
+  if (
+    access.kind === "none" ||
+    (access.kind === "restricted" && !access.ids.includes(siteId))
+  ) {
     // Site access intentionally uses not-found semantics for API-key callers.
     return { ok: false, error: "site_not_found" };
   }
-  return { ok: true, context: siteQueryContext(siteId, "api-v1") };
+  const context = siteQueryContext(siteId, "api-v1");
+  if (!("kind" in principal)) return { ok: true, context };
+  return {
+    ok: true,
+    context: {
+      ...context,
+      policy: {
+        ...context.policy,
+        revision: context.policy.revision + ":oauth-aggregate-v1",
+        allowedOperations: new Set(["overview", "trend"]),
+        allowedFilters: new Set(aggregateFields),
+        allowedDetails: new Set(),
+      },
+    },
+  };
 }

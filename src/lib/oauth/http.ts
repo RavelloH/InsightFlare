@@ -127,7 +127,8 @@ export async function oauthEndpoint(
   issuer: string,
 ) {
   const { pathname } = new URL(request.url);
-  const resource = issuer + "/mcp";
+  const api = pathname === "/.well-known/oauth-protected-resource/api/v1";
+  const resource = issuer + (api ? "/api/v1" : "/mcp");
   if (
     request.method === "GET" &&
     pathname === "/.well-known/oauth-authorization-server"
@@ -150,13 +151,13 @@ export async function oauthEndpoint(
     });
   if (
     request.method === "GET" &&
-    pathname === "/.well-known/oauth-protected-resource/mcp"
+    (api || pathname === "/.well-known/oauth-protected-resource/mcp")
   )
     return Response.json({
       resource,
       authorization_servers: [issuer],
       bearer_methods_supported: ["header"],
-      scopes_supported: supported,
+      scopes_supported: api ? [scope, "analysis:read"] : supported,
     });
   if (request.method !== "POST" || request.headers.has("authorization"))
     return error();
@@ -229,7 +230,8 @@ export async function oauthEndpoint(
   if (pathname !== "/oauth/token") return error();
   const common = {
     clientId,
-    resource: form.get("resource") ?? resource,
+    resource: form.get("resource") ?? undefined,
+    allowedResources: [issuer + "/mcp", issuer + "/api/v1"],
     scope: form.get("scope") ?? undefined,
   };
   const grant = form.get("grant_type");

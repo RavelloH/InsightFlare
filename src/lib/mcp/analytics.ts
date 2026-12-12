@@ -17,11 +17,11 @@ import {
 import {
   createQueryTime,
   createScopedFilterPlan,
-  type FilterExpression,
   reconcileFilterScopePreferences,
   savedFilterScopePreferenceFromDocument,
   siteQueryContext,
 } from "@/lib/edge/analytics/contract";
+import { aggregateFields, aggregateFilter } from "@/lib/edge/auth/principal";
 import type { Env } from "@/lib/edge/types";
 import { formatFilterDsl } from "@/lib/filter-contract/filter-dsl";
 
@@ -33,11 +33,7 @@ export interface Principal {
   siteIds: string[];
   scopes: readonly string[];
 }
-const dimension = z.enum([
-  "geo.country",
-  "client.browser",
-  "client.deviceType",
-]);
+const dimension = z.enum(aggregateFields);
 const fields = dimension.options;
 const operations = {
   overview: "overview",
@@ -77,18 +73,6 @@ const options = {
     secondaryLimit: z.number().int().min(1).max(10).default(5),
   }),
 };
-function safe(node: FilterExpression): boolean {
-  if (node.kind === "not") return safe(node.child);
-  if (node.kind !== "condition") return node.children.every(safe);
-  return (
-    node.target.kind === "field" &&
-    dimension.safeParse(node.target.field).success &&
-    (node.value === null ||
-      typeof node.value !== "object" ||
-      (Array.isArray(node.value) &&
-        node.value.every((v) => typeof v !== "object")))
-  );
-}
 
 const query = z.strictObject({
   type: queryTypes,
@@ -179,7 +163,10 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
     if (filter?.type === "saved" && !principal.scopes.includes("analysis:read"))
       throw Error("denied");
     const result = await resolveApiV1Filter(id, filter, definitions, abort);
-    if (!result.ok || (result.value.root && !safe(result.value.root)))
+    if (
+      !result.ok ||
+      (result.value.root && !aggregateFilter(result.value.root))
+    )
       throw Error("invalid_filter");
     return result.value;
   }

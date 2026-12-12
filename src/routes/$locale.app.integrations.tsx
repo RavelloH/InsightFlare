@@ -24,6 +24,7 @@ export const Route = createFileRoute("/$locale/app/integrations")({
   component: Page,
 });
 interface Grant {
+  resource: string;
   id: string;
   name: string;
   team: string;
@@ -123,7 +124,7 @@ function Page() {
               {g.team} / {g.site ?? "—"} · <code>{g.scope}</code>
             </p>
             <p className="break-all text-muted-foreground">
-              {g.host} → {data.url}
+              {g.host} → {g.resource}
             </p>
             <p>
               {t.created} {date(g.created_at)} · {t.used}{" "}

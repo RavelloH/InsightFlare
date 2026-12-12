@@ -14,6 +14,7 @@ for (const path of [
   "/oauth/revoke",
   "/.well-known/oauth-authorization-server",
   "/.well-known/oauth-protected-resource/mcp",
+  "/.well-known/oauth-protected-resource/api/v1",
 ]) {
   integrations.all(path, async (c) => {
     const request = c.req.raw;
