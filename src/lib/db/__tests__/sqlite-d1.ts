@@ -32,6 +32,14 @@ export function createSqliteD1Database(
           } as D1Result<Row>;
         },
         async run() {
+          if (statement.columns().length) {
+            const results = statement.all(...bindings);
+            return {
+              success: true,
+              results,
+              meta: { changes: results.length },
+            } as D1Result;
+          }
           const result = statement.run(...bindings);
           return {
             success: true,

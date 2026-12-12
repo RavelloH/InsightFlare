@@ -259,6 +259,10 @@ export function LoginForm({
       }
       setRedirecting(true);
       loginSucceeded = true;
+      if (payload.data.next?.startsWith("/authorize?")) {
+        window.location.assign(payload.data.next);
+        return;
+      }
       navigateWithTransition(router, payload.data.next || `/${locale}/app`);
     } catch (error) {
       const message = error instanceof Error ? error.message : failedLabel;

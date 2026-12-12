@@ -87,7 +87,9 @@ export class OAuthStore implements ExchangeStore {
       bindings: [binding.grant_id, input.clientId, hash, stamp],
     });
     const results = await this.db.batch(statements);
-    return Number(results[1]?.results[0]?.ttl ?? 0);
+    return Number(
+      (results[1]?.results[0] as { ttl: number } | undefined)?.ttl ?? 0,
+    );
   }
   async authenticate(token: string, resource: string) {
     const row = await this.db.first<{

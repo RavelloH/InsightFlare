@@ -7,6 +7,9 @@ export function shouldUseHono(pathname: string): boolean {
         pathname === `/${locale}/widget` ||
         pathname.startsWith(`/${locale}/widget/`),
     ) ||
+    pathname === "/mcp" ||
+    pathname === "/authorize" ||
+    pathname.startsWith("/oauth/") ||
     pathname === "/api" ||
     pathname.startsWith("/api/") ||
     pathname === "/widget" ||
