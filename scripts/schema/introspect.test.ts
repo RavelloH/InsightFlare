@@ -248,3 +248,160 @@ describe("SQLite schema introspection", () => {
     }
   });
 });
+
+describe("Event M3 foundation migration", () => {
+  it("keeps system names shared and isolates ordinary names and paths", () => {
+    const db = createMigratedDatabase();
+    try {
+      db.exec(
+        "INSERT INTO site_identities(site_pk, site_id) VALUES (101, 'm3-one'), (102, 'm3-two')",
+      );
+      const name = db.prepare(
+        "INSERT INTO event_names(site_pk,name) VALUES (?,?)",
+      );
+      const a = Number(name.run(101, "click").lastInsertRowid);
+      const b = Number(name.run(102, "click").lastInsertRowid);
+      expect(a).toBeGreaterThan(0);
+      expect(b).toBeGreaterThan(a);
+      expect(() => name.run(101, "click")).toThrow();
+      const insert = db.prepare(`
+        INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,
+          source,visit_id,session_id,properties_json,node_count,payload_bytes)
+        VALUES (?,?,?,1000,1001,'browser',?,?,?,1,2)
+      `);
+      insert.run(101, "same", a, "not-yet-persisted", null, "{}");
+      insert.run(102, "same", b, null, "session", "{}");
+      insert.run(
+        101,
+        "purchase",
+        -1,
+        null,
+        null,
+        '{"orderId":"o","currency":"USD","amountMinor":123}',
+      );
+      insert.run(102, "purchase", -1, null, null, "{}");
+      expect(() => insert.run(101, "same", a, null, null, "{}")).toThrow();
+      expect(() => insert.run(101, "wrong", b, null, null, "{}")).toThrow();
+      expect(() => insert.run(101, "unknown", -99, null, null, "{}")).toThrow();
+      expect(() => insert.run(101, "zero", 0, null, null, "{}")).toThrow();
+      expect(() =>
+        insert.run(101, "mixed", a, "visit", "session", "{}"),
+      ).toThrow();
+      expect(() => insert.run(101, "bad", a, null, null, "[]")).toThrow();
+      expect(
+        db
+          .prepare(
+            "SELECT purchase_amount_minor_gen AS amount FROM events WHERE site_pk=101 AND event_name_id=-1",
+          )
+          .get(),
+      ).toEqual({ amount: 123 });
+      db.exec(
+        "INSERT INTO event_property_paths(id,site_pk,path) VALUES (1001,101,'/status'),(1002,102,'/status')",
+      );
+      const def = db.prepare(
+        "INSERT INTO event_property_definitions(site_pk,event_name_id,path_id,value_type) VALUES (?,?,?,1)",
+      );
+      def.run(101, a, 1001);
+      expect(() => def.run(101, b, 1001)).toThrow();
+      expect(() => def.run(101, a, 1002)).toThrow();
+      const value = db.prepare(
+        "INSERT INTO event_property_value_catalog(site_pk,event_name_id,path_id,value_type,value_json) VALUES (?,?,?,1,?)",
+      );
+      value.run(101, a, 1001, '"ok"');
+      expect(() => value.run(102, b, 1001, '"ok"')).toThrow();
+      expect(() => value.run(101, a, 1001, "12")).toThrow();
+      expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("supports stable timestamp keysets and preserves coverage independence", () => {
+    const db = createMigratedDatabase();
+    try {
+      db.exec(`
+        INSERT INTO site_identities(site_pk,site_id) VALUES(101,'m3-one');
+        INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,properties_json,node_count,payload_bytes)
+        VALUES (101,'one',-1,1000,1001,'server','{}',1,2),
+               (101,'two',-1,1000,1002,'server','{}',1,2),
+               (101,'three',-1,1001,1002,'server','{}',1,2);
+        INSERT INTO event_hourly_rollups(site_pk,event_name_id,hour_bucket,event_count,count_complete,input_cutoff_ms)
+        VALUES (101,-1,0,3,1,1002);
+        INSERT INTO event_hourly_aggregation_state(site_pk) VALUES(101);
+        INSERT INTO event_dirty_hours(site_pk,hour_bucket) VALUES(101,0);
+      `);
+      const query =
+        "SELECT event_pk FROM events WHERE site_pk=101 AND event_name_id=-1 AND (occurred_at,event_pk)>(?,?) ORDER BY occurred_at,event_pk LIMIT 2";
+      expect(db.prepare(query).all(1000, 1)).toEqual([
+        { event_pk: 2 },
+        { event_pk: 3 },
+      ]);
+      const plan = db.prepare("EXPLAIN QUERY PLAN " + query).all(1000, 1);
+      expect(plan).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            detail: expect.stringContaining("idx_events_site_name_time"),
+          }),
+        ]),
+      );
+      expect(
+        plan.some((row) => String(row.detail).includes("TEMP B-TREE")),
+      ).toBe(false);
+      expect(
+        db
+          .prepare(
+            "SELECT count_complete,field_stats_complete FROM event_hourly_rollups",
+          )
+          .get(),
+      ).toEqual({ count_complete: 1, field_stats_complete: 0 });
+      expect(() =>
+        db.exec(
+          "UPDATE event_hourly_aggregation_state SET claim_token='incomplete' WHERE site_pk=101",
+        ),
+      ).toThrow();
+      expect(() =>
+        db.exec(
+          "INSERT INTO event_dirty_hours(site_pk,hour_bucket) VALUES(101,0)",
+        ),
+      ).toThrow();
+      expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("adds the new tables without dropping the legacy schema on upgrade", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      const migrations = loadMigrations();
+      const m3 = migrations.find(
+        (m) => m.file === "0052_event_m3_foundation.sql",
+      )!;
+      for (const migration of migrations.filter((m) => m.file !== m3.file))
+        db.exec(migration.sql);
+      const before = db
+        .prepare(
+          "SELECT name,sql FROM sqlite_master WHERE name LIKE 'custom_event%' ORDER BY name",
+        )
+        .all();
+      expect(before.length).toBeGreaterThan(0);
+      db.exec(m3.sql);
+      expect(
+        db
+          .prepare(
+            "SELECT name,sql FROM sqlite_master WHERE name LIKE 'custom_event%' ORDER BY name",
+          )
+          .all(),
+      ).toEqual(before);
+      expect(
+        db.prepare("SELECT id,name FROM event_names ORDER BY id").all(),
+      ).toEqual([
+        { id: -2, name: "@refund" },
+        { id: -1, name: "@purchase" },
+      ]);
+      expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+});
