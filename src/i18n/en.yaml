@@ -2908,6 +2908,8 @@ teamManagement:
       siteWrite: Site write
       siteConfigRead: Config read
       siteConfigWrite: Config write
+      eventsWrite: Event write
+      eventsSystemWrite: System event write
     scopeDescriptions:
       analyticsRead: View visits, visitors, page views, and other analytics data
       analysisRead: View shared saved filters and funnel definitions
@@ -2916,11 +2918,14 @@ teamManagement:
       siteWrite: Create, update, or delete sites
       siteConfigRead: View site settings like tracking code and domain whitelist
       siteConfigWrite: Modify site settings like tracking strength and path blacklist
+      eventsWrite: Send custom server-side events to the event ingestion API
+      eventsSystemWrite: Send trusted system events such as purchases and refunds (revenue)
     scopeGroups:
       analytics: Analytics
       analysis: Analysis definitions
       site: Site
       siteConfig: Site Configuration
+      events: Events
     columns:
       name: Name
       scopes: Permissions

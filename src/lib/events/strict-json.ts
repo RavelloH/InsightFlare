@@ -3,8 +3,8 @@
  *
  * `JSON.parse` silently keeps the last duplicate key and rounds numbers, so
  * the raw request text is scanned once: duplicate keys are rejected and the
- * original token of every root-level number is retained for contracts that
- * need lossless integers (system amounts).
+ * original token of every object member number is retained for contracts
+ * that need lossless integers (system amounts).
  */
 
 export interface StrictJsonLimits {
@@ -18,8 +18,8 @@ export type StrictJsonResult =
       ok: true;
       value: Record<string, unknown>;
       nodeCount: number;
-      /** Raw source token of each root member whose value is a number. */
-      rootNumberTokens: ReadonlyMap<string, string>;
+      /** Raw source token of a number member of any parsed object. */
+      numberToken(owner: object, key: string): string | undefined;
     }
   | { ok: false; error: StrictJsonError };
 
@@ -62,7 +62,7 @@ export function parseStrictJsonObject(
   }
   let index = 0;
   let nodes = 0;
-  const rootNumberTokens = new Map<string, string>();
+  const tokens = new WeakMap<object, Map<string, string>>();
 
   const fail = (code: StrictJsonError): never => {
     throw new StrictJsonFailure(code);
@@ -91,7 +91,11 @@ export function parseStrictJsonObject(
     }
     return fail("event_payload_invalid_json");
   };
-  const parseValue = (depth: number, rootKey: string | null): unknown => {
+  const parseValue = (
+    depth: number,
+    owner: Record<string, unknown> | null,
+    memberKey: string | null,
+  ): unknown => {
     nodes += 1;
     if (nodes > limits.maxNodes || depth > limits.maxDepth) {
       fail("event_payload_complexity");
@@ -116,11 +120,7 @@ export function parseStrictJsonObject(
         skipWhitespace();
         if (text[index] !== ":") fail("event_payload_invalid_json");
         index += 1;
-        defineMember(
-          object,
-          key,
-          parseValue(depth + 1, depth === 0 ? key : null),
-        );
+        defineMember(object, key, parseValue(depth + 1, object, key));
         skipWhitespace();
         if (text[index] === ",") {
           index += 1;
@@ -142,7 +142,7 @@ export function parseStrictJsonObject(
         return array;
       }
       for (;;) {
-        array.push(parseValue(depth + 1, null));
+        array.push(parseValue(depth + 1, null, null));
         skipWhitespace();
         if (text[index] === ",") {
           index += 1;
@@ -174,7 +174,11 @@ export function parseStrictJsonObject(
     index += match[0].length;
     const value = Number(match[0]);
     if (!Number.isFinite(value)) fail("event_payload_number");
-    if (rootKey !== null) rootNumberTokens.set(rootKey, match[0]);
+    if (owner !== null && memberKey !== null) {
+      let members = tokens.get(owner);
+      if (!members) tokens.set(owner, (members = new Map()));
+      members.set(memberKey, match[0]);
+    }
     return value;
   };
 
@@ -189,10 +193,15 @@ export function parseStrictJsonObject(
             : "event_payload_invalid_json",
       };
     }
-    const value = parseValue(0, null) as Record<string, unknown>;
+    const value = parseValue(0, null, null) as Record<string, unknown>;
     skipWhitespace();
     if (index !== text.length) fail("event_payload_invalid_json");
-    return { ok: true, value, nodeCount: nodes, rootNumberTokens };
+    return {
+      ok: true,
+      value,
+      nodeCount: nodes,
+      numberToken: (owner, key) => tokens.get(owner)?.get(key),
+    };
   } catch (error) {
     if (error instanceof StrictJsonFailure) {
       return { ok: false, error: error.code };

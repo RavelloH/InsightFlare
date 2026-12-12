@@ -3023,11 +3023,19 @@ export const schema = {
       },
       {
         name: "idx_events_purchase_order",
-        unique: false,
-        columns: ["site_pk", null, "occurred_at"],
+        unique: true,
+        columns: ["site_pk", null],
         partial: true,
         rawExpressionSql:
-          "CREATE INDEX idx_events_purchase_order ON events(site_pk, json_extract(properties_json, '$.orderId'), occurred_at) WHERE event_name_id = -1",
+          "CREATE UNIQUE INDEX idx_events_purchase_order ON events(site_pk, json_extract(properties_json, '$.orderId')) WHERE event_name_id = -1",
+      },
+      {
+        name: "idx_events_refund_id",
+        unique: true,
+        columns: ["site_pk", null],
+        partial: true,
+        rawExpressionSql:
+          "CREATE UNIQUE INDEX idx_events_refund_id ON events(site_pk, json_extract(properties_json, '$.refundId')) WHERE event_name_id = -2",
       },
       {
         name: "idx_events_site_name_time",

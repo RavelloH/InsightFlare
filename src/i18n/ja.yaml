@@ -2829,6 +2829,8 @@ teamManagement:
       siteWrite: サイトの書き込み
       siteConfigRead: 設定の読み取り
       siteConfigWrite: 設定の書き込み
+      eventsWrite: イベントの書き込み
+      eventsSystemWrite: システムイベントの書き込み
     scopeDescriptions:
       analyticsRead: 訪問、訪問者、ページビュー、その他の分析データを表示
       analysisRead: 共有保存フィルターとファネル定義を表示
@@ -2837,11 +2839,14 @@ teamManagement:
       siteWrite: サイトを作成、更新、削除
       siteConfigRead: トラッキングコードやドメイン許可リストなどのサイト設定を表示
       siteConfigWrite: トラッキング強度やパスブロックリストなどのサイト設定を変更
+      eventsWrite: イベント取り込み API でサーバー側のカスタムイベントを送信
+      eventsSystemWrite: 購入や返金などの信頼されたシステムイベント（収益データ）を送信
     scopeGroups:
       analytics: 分析
       analysis: 分析定義
       site: サイト
       siteConfig: サイト設定
+      events: イベント
     columns:
       name: 名前
       scopes: 権限

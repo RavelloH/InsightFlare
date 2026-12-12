@@ -17,6 +17,7 @@ import {
   TypedBatchRequestSchema,
   TypedBatchValidationError,
 } from "@/lib/api-v1";
+import { handleServerEventIngest } from "@/lib/api-v1/events/ingest";
 import { runWithDimensionPageBatch } from "@/lib/edge/analytics/composition";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
 import { authenticateApiKeyMiddleware } from "@/lib/hono/middleware/api-key";
@@ -81,6 +82,13 @@ registerV1TeamAnalyticsRoutes(v1Routes, {
   resolvePrincipal: principal,
   resourceNotFound,
 });
+v1Routes.post("/events", (c) =>
+  handleServerEventIngest({
+    request: c.req.raw,
+    env: c.env,
+    principal: principal(c),
+  }),
+);
 v1Routes.post("/batch", async (c) => {
   const denied = requireScope(principal(c).scopes, "analytics:read", c.req.raw);
   if (denied) return denied;

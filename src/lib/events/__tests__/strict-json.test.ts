@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   isLosslessSafeIntegerToken,
   parseStrictJsonObject,
-} from "@/lib/edge/ingest/event-json-strict";
+} from "@/lib/events/strict-json";
 
 const limits = { maxBytes: 1024, maxNodes: 50, maxDepth: 6 };
 
@@ -21,7 +21,10 @@ describe("parseStrictJsonObject", () => {
       '{"b":1,"a":[true,false,null,"xA"],"__proto__":{"k":-5},"":{}}',
     );
     expect(result.nodeCount).toBe(10);
-    expect([...result.rootNumberTokens]).toEqual([["b", "1"]]);
+    expect(result.numberToken(result.value, "b")).toBe("1");
+    expect(result.numberToken(result.value, "a")).toBeUndefined();
+    const proto = result.value.__proto__ as object;
+    expect(result.numberToken(proto, "k")).toBe("-0.5e1");
   });
 
   it("rejects duplicate keys at any depth", () => {
@@ -35,15 +38,17 @@ describe("parseStrictJsonObject", () => {
     });
   });
 
-  it("keeps raw number tokens only for root members", () => {
+  it("keeps raw number tokens of nested object members", () => {
     const result = parseStrictJsonObject(
       '{"amountMinor":9007199254740993,"n":{"deep":1.50}}',
       limits,
     );
-    expect(result.ok && result.rootNumberTokens.get("amountMinor")).toBe(
+    if (!result.ok) throw new Error(result.error);
+    expect(result.numberToken(result.value, "amountMinor")).toBe(
       "9007199254740993",
     );
-    expect(result.ok && result.rootNumberTokens.has("deep")).toBe(false);
+    expect(result.numberToken(result.value.n as object, "deep")).toBe("1.50");
+    expect(result.numberToken(result.value, "deep")).toBeUndefined();
   });
 
   it.each([

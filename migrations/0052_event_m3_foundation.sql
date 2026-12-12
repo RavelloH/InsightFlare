@@ -37,7 +37,17 @@ CREATE TABLE events (
       THEN json_extract(properties_json, '$.amountMinor') END) VIRTUAL,
   UNIQUE (site_pk, event_id),
   FOREIGN KEY (name_owner_scope, event_name_id) REFERENCES event_names(owner_scope, id),
-  CHECK (visit_id IS NULL OR (session_id IS NULL AND visitor_id IS NULL AND user_id IS NULL))
+  CHECK (visit_id IS NULL OR (session_id IS NULL AND visitor_id IS NULL AND user_id IS NULL)),
+  -- System facts always carry typed business keys so the partial UNIQUE
+  -- indexes below can never be bypassed by NULL keys.
+  CHECK (event_name_id >= 0
+    OR (event_name_id = -1 AND json_type(properties_json, '$.orderId') IS 'text'
+      AND json_type(properties_json, '$.amountMinor') IS 'integer'
+      AND json_type(properties_json, '$.currency') IS 'text')
+    OR (event_name_id = -2 AND json_type(properties_json, '$.refundId') IS 'text'
+      AND json_type(properties_json, '$.orderId') IS 'text'
+      AND json_type(properties_json, '$.amountMinor') IS 'integer'
+      AND json_type(properties_json, '$.currency') IS 'text'))
 );
 CREATE INDEX idx_events_site_time ON events(site_pk, occurred_at);
 CREATE INDEX idx_events_site_name_time ON events(site_pk, event_name_id, occurred_at);
@@ -45,7 +55,8 @@ CREATE INDEX idx_events_site_visit_time ON events(site_pk, visit_id, occurred_at
 CREATE INDEX idx_events_direct_session_time ON events(site_pk, session_id, occurred_at) WHERE visit_id IS NULL AND session_id IS NOT NULL;
 CREATE INDEX idx_events_direct_visitor_time ON events(site_pk, visitor_id, occurred_at) WHERE visit_id IS NULL AND visitor_id IS NOT NULL;
 CREATE INDEX idx_events_direct_user_time ON events(site_pk, user_id, occurred_at) WHERE visit_id IS NULL AND user_id IS NOT NULL;
-CREATE INDEX idx_events_purchase_order ON events(site_pk, json_extract(properties_json, '$.orderId'), occurred_at) WHERE event_name_id = -1;
+CREATE UNIQUE INDEX idx_events_purchase_order ON events(site_pk, json_extract(properties_json, '$.orderId')) WHERE event_name_id = -1;
+CREATE UNIQUE INDEX idx_events_refund_id ON events(site_pk, json_extract(properties_json, '$.refundId')) WHERE event_name_id = -2;
 CREATE INDEX idx_events_purchase_currency ON events(site_pk, json_extract(properties_json, '$.currency'), occurred_at, purchase_amount_minor_gen) WHERE event_name_id = -1;
 CREATE TABLE event_property_paths (
   id INTEGER PRIMARY KEY,

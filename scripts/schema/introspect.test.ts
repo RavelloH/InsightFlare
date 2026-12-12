@@ -279,7 +279,38 @@ describe("Event M3 foundation migration", () => {
         null,
         '{"orderId":"o","currency":"USD","amountMinor":123}',
       );
-      insert.run(102, "purchase", -1, null, null, "{}");
+      insert.run(
+        102,
+        "purchase",
+        -1,
+        null,
+        null,
+        '{"orderId":"o","currency":"USD","amountMinor":5}',
+      );
+      // System facts need typed business keys; one order per site.
+      expect(() => insert.run(102, "untyped", -1, null, null, "{}")).toThrow(
+        /CHECK constraint failed/,
+      );
+      expect(() =>
+        insert.run(
+          102,
+          "same-order",
+          -1,
+          null,
+          null,
+          '{"orderId":"o","currency":"USD","amountMinor":5}',
+        ),
+      ).toThrow(/idx_events_purchase_order/);
+      expect(() =>
+        insert.run(
+          102,
+          "refund-without-id",
+          -2,
+          null,
+          null,
+          '{"orderId":"o","currency":"USD","amountMinor":5}',
+        ),
+      ).toThrow(/CHECK constraint failed/);
       expect(() => insert.run(101, "same", a, null, null, "{}")).toThrow();
       expect(() => insert.run(101, "wrong", b, null, null, "{}")).toThrow();
       expect(() => insert.run(101, "unknown", -99, null, null, "{}")).toThrow();
@@ -322,9 +353,9 @@ describe("Event M3 foundation migration", () => {
       db.exec(`
         INSERT INTO site_identities(site_pk,site_id) VALUES(101,'m3-one');
         INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,properties_json,node_count,payload_bytes)
-        VALUES (101,'one',-1,1000,1001,'server','{}',1,2),
-               (101,'two',-1,1000,1002,'server','{}',1,2),
-               (101,'three',-1,1001,1002,'server','{}',1,2);
+        VALUES (101,'one',-1,1000,1001,'server','{"orderId":"o1","amountMinor":1,"currency":"USD"}',4,2),
+               (101,'two',-1,1000,1002,'server','{"orderId":"o2","amountMinor":1,"currency":"USD"}',4,2),
+               (101,'three',-1,1001,1002,'server','{"orderId":"o3","amountMinor":1,"currency":"USD"}',4,2);
         INSERT INTO event_hourly_rollups(site_pk,event_name_id,hour_bucket,event_count,count_complete,input_cutoff_ms)
         VALUES (101,-1,0,3,1,1002);
         INSERT INTO event_hourly_aggregation_state(site_pk) VALUES(101);

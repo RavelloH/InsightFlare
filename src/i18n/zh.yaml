@@ -2818,6 +2818,8 @@ teamManagement:
       siteWrite: 写入站点
       siteConfigRead: 读取配置
       siteConfigWrite: 写入配置
+      eventsWrite: 写入事件
+      eventsSystemWrite: 写入系统事件
     scopeDescriptions:
       analyticsRead: 查看访问量、访客、页面浏览等分析数据
       analysisRead: 查看团队共享的已保存筛选器和漏斗定义
@@ -2826,11 +2828,14 @@ teamManagement:
       siteWrite: 创建、更新或删除站点
       siteConfigRead: 查看站点配置，如跟踪代码、域名白名单等
       siteConfigWrite: 修改站点配置，如跟踪强度、路径黑名单等
+      eventsWrite: 通过事件摄入 API 发送服务端自定义事件
+      eventsSystemWrite: 发送购买、退款等可信系统事件（收入数据）
     scopeGroups:
       analytics: 分析
       analysis: 分析定义
       site: 站点
       siteConfig: 站点配置
+      events: 事件
     columns:
       name: 名称
       scopes: 权限

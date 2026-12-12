@@ -206,7 +206,7 @@ describe("Event M3 standard history migration", () => {
         db
           .prepare(
             `INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,
-              properties_json,node_count,payload_bytes) VALUES (1,'new',-1,1,1,'server','{}',1,2)`,
+              properties_json,node_count,payload_bytes) VALUES (1,'new',-1,1,1,'server','{"orderId":"o","amountMinor":0,"currency":"JPY"}',4,2)`,
           )
           .run().lastInsertRowid,
       );
