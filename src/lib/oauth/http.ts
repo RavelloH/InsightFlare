@@ -6,9 +6,8 @@ import {
 } from "@/lib/api-v1/application/request-budget";
 
 import { digest, exchange, matches, opaque } from "./core";
+import { scope, supported, validScopes } from "./scopes";
 import type { OAuthStore } from "./store";
-
-export const scope = "analytics:read";
 export function error(code = "invalid_request", status = 400) {
   return Response.json({ error: code }, { status });
 }
@@ -97,7 +96,7 @@ const registration = z.strictObject({
     .refine((v) => v.includes("authorization_code"))
     .optional(),
   response_types: z.tuple([z.literal("code")]).optional(),
-  scope: z.literal(scope).optional(),
+  scope: z.string().refine(validScopes).optional(),
   client_uri: z.string().max(1024).optional(),
   logo_uri: z.string().max(1024).optional(),
 });
@@ -147,7 +146,7 @@ export async function oauthEndpoint(
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
-      scopes_supported: [scope],
+      scopes_supported: supported,
     });
   if (
     request.method === "GET" &&
@@ -157,7 +156,7 @@ export async function oauthEndpoint(
       resource,
       authorization_servers: [issuer],
       bearer_methods_supported: ["header"],
-      scopes_supported: [scope],
+      scopes_supported: supported,
     });
   if (request.method !== "POST" || request.headers.has("authorization"))
     return error();
@@ -202,7 +201,7 @@ export async function oauthEndpoint(
         client_secret_expires_at: client_secret ? expires : undefined,
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
-        scope,
+        scope: parsed.data.scope ?? scope,
       },
       { status: 201 },
     );

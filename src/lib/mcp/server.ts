@@ -18,6 +18,7 @@ import {
   schemas,
   type Tool,
   toolsFor,
+  visible,
 } from "./analytics";
 
 const limit = 65536;
@@ -78,12 +79,18 @@ export async function mcp(
         },
       );
       for (const name of Object.keys(schemas) as Tool[]) {
+        if (!visible(name, principal)) continue;
         server.registerTool(
           name,
           {
             description: help[name],
             inputSchema: schemas[name],
-            annotations: { readOnlyHint: true, destructiveHint: false },
+            annotations: {
+              readOnlyHint:
+                name !== "save_resource" && name !== "delete_resource",
+              destructiveHint:
+                name === "save_resource" || name === "delete_resource",
+            },
           },
           async (args: unknown) => {
             try {

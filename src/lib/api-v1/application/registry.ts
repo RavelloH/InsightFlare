@@ -166,6 +166,7 @@ export interface ApiV1ApplicationOperationMap {
 }
 export type ApiV1ApplicationOperationId = keyof ApiV1ApplicationOperationMap;
 export interface ApiV1ApplicationContext {
+  readonly expectedGoalVersion?: string;
   readonly actorId?: string;
   readonly teamId: string;
   readonly siteIds: readonly string[];

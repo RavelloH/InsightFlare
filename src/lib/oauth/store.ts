@@ -7,6 +7,7 @@ import {
   type ExchangeStore,
   opaque,
 } from "./core";
+import { permitted } from "./scopes";
 
 // All lookups are primary reads (the default D1 binding, no replica sessions).
 // Missing grant sites never translate to the legacy unrestricted [].
@@ -99,8 +100,10 @@ export class OAuthStore implements ExchangeStore {
       scope: string;
       last_used_at: number | null;
       ids: string;
+      role: string;
+      system_role: string;
     }>({
-      sql: `SELECT g.id,g.user_id,g.team_id,g.scope,g.last_used_at,(SELECT json_group_array(s.id) ${sites}) AS ids
+      sql: `SELECT g.id,g.user_id,g.team_id,g.scope,m.role,u.system_role,g.last_used_at,(SELECT json_group_array(s.id) ${sites}) AS ids
  ${live} AND g.resource=? AND EXISTS(SELECT 1 FROM oauth_credentials t WHERE t.hash=? AND t.kind='access' AND ${credential})
  AND g.id=(SELECT grant_id FROM oauth_credentials WHERE hash=?)`,
       bindings: [resource, digest(token), digest(token)],
@@ -119,7 +122,7 @@ export class OAuthStore implements ExchangeStore {
       grantId: row.id,
       userId: row.user_id,
       teamId: row.team_id,
-      scopes: row.scope.split(" "),
+      scopes: permitted(row.scope, row.role, row.system_role),
       siteIds: ids,
     };
   }

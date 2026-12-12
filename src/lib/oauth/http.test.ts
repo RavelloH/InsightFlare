@@ -45,6 +45,18 @@ for (const method of ["none", "client_secret_post"]) {
           MAIN_SECRET: opaque(),
           OAUTH_ISSUER: origin,
         } as Env;
+        const elevated = method === "client_secret_post";
+        const optional = [
+          "analysis:read",
+          "analytics_detail:read",
+          "system:read",
+          "analysis:write",
+          "analysis:delete",
+        ];
+        if (elevated)
+          db.exec(
+            "UPDATE users SET system_role='admin';UPDATE team_members SET role='owner'",
+          );
         const cookie =
           "if_session=" +
           (await createSessionToken(env, {
@@ -95,6 +107,9 @@ for (const method of ["none", "client_secret_post"]) {
             response_type: "code",
             redirect_uri,
             state: "state",
+            ...(elevated
+              ? { scope: ["analytics:read", ...optional].join(" ") }
+              : {}),
             code_challenge_method: "S256",
             code_challenge: digest(verifier),
           });
@@ -104,7 +119,24 @@ for (const method of ["none", "client_secret_post"]) {
         const html = await page.text();
         expect(html).toContain("&lt;test&gt;");
         const handle = html.match(/name="handle" value="([^"]+)"/)?.[1] ?? "";
-        const approval = { handle, site: "s", decision: "approve" };
+        const approval = {
+          handle,
+          site: "s",
+          decision: "approve",
+          ...(elevated
+            ? Object.fromEntries(optional.map((s) => [s, "yes"]))
+            : {}),
+        };
+        if (!elevated)
+          expect(
+            (
+              await post(
+                "/authorize",
+                { ...approval, "analysis:read": "yes" },
+                { cookie, origin },
+              )
+            ).status,
+          ).toBe(400);
         expect((await post("/authorize", approval, { cookie })).status).toBe(
           403,
         );
@@ -168,7 +200,9 @@ for (const method of ["none", "client_secret_post"]) {
             }),
           });
         const list = await rpc("tools/list", {});
-        expect(await list.text()).toContain("query_batch");
+        const names = await list.text();
+        expect(names).toContain("query_batch");
+        expect(JSON.parse(names).result.tools.length).toBe(elevated ? 13 : 6);
         expect(
           await (
             await rpc(
@@ -186,6 +220,74 @@ for (const method of ["none", "client_secret_post"]) {
           (await rpc("tools/call", { name, arguments: args })).text();
         expect(await tool("get_context", {})).toContain("teamId");
         const subject = { type: "site", id: "s" };
+        if (elevated) {
+          const call = async (name: string, args: object) =>
+            JSON.parse(await tool(name, args)).result;
+          const goal = { subject, type: "goal" };
+          const create = {
+            ...goal,
+            action: "create",
+            data: { name: "test", filterDsl: 'geo.country eq "US"' },
+          };
+          expect(
+            (await call("save_resource", create)).structuredContent,
+          ).toMatchObject({ executed: false });
+          const created = await call("save_resource", {
+            ...create,
+            dryRun: false,
+          });
+          expect(created.isError).not.toBe(true);
+          const item = { ...goal, id: created.structuredContent.data.id };
+          const read = await call("get_resource", item);
+          const version = read.structuredContent.version;
+          const update = {
+            ...item,
+            action: "update",
+            dryRun: false,
+            data: { name: "updated" },
+            expectedVersion: version,
+          };
+          expect(
+            (await call("save_resource", update)).structuredContent.data.name,
+          ).toBe("updated");
+          expect((await call("save_resource", update)).isError).toBe(true);
+          const preview = await call("delete_resource", item);
+          expect(preview.structuredContent.preview).toBe(true);
+          expect(
+            (
+              await call("delete_resource", {
+                ...item,
+                confirmId: item.id,
+                expectedVersion: preview.structuredContent.version,
+              })
+            ).structuredContent.archived,
+          ).toBe(true);
+          expect((await call("get_resource", item)).isError).toBe(true);
+          expect(
+            (await call("query_system", { type: "tasks" })).structuredContent
+              .data.status,
+          ).toBe("no_data");
+          const event = {
+            type: "event",
+            subject,
+            timeRange: { kind: "preset", preset: "today" },
+          };
+          expect(
+            (await call("search_records", event)).structuredContent.data,
+          ).toEqual([]);
+          expect(
+            (await call("get_record", { ...event, id: "missing" })).isError,
+          ).toBe(true);
+          db.exec(
+            "UPDATE users SET system_role='user';UPDATE team_members SET role='member'",
+          );
+          const reduced = JSON.parse(
+            await (await rpc("tools/list", {})).text(),
+          ).result.tools.map((v: { name: string }) => v.name);
+          expect(reduced).not.toContain("query_system");
+          expect(reduced).not.toContain("save_resource");
+          expect(reduced).not.toContain("search_records");
+        }
         for (const type of [
           "channels",
           "retention",

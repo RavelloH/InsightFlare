@@ -5,7 +5,8 @@ import {
 import type { Env } from "@/lib/edge/types";
 
 import { challengePattern, digest, opaque } from "./core";
-import { allow, body, error, registered, scope, unique } from "./http";
+import { allow, body, error, registered, unique } from "./http";
+import { optionalScopes, permitted, scope, validScopes } from "./scopes";
 import type { OAuthStore } from "./store";
 
 function escape(value: string) {
@@ -19,6 +20,7 @@ const eligible = `FROM sites s JOIN team_members m ON m.team_id=s.team_id JOIN t
  WHERE m.user_id=? AND json_type(m.site_ids_json)='array' AND
  (json_array_length(m.site_ids_json)=0 OR s.id IN (SELECT value FROM json_each(m.site_ids_json)))`;
 type Consent = {
+  requested: string;
   redirect: string;
   challenge: string;
   resource: string;
@@ -85,7 +87,7 @@ export async function consent(
       params.get("code_challenge_method") !== "S256" ||
       !challengePattern.test(challenge) ||
       resource !== issuer + "/mcp" ||
-      (params.get("scope") ?? scope) !== scope
+      !validScopes(params.get("scope") ?? scope)
     )
       return error();
     const client = await db.first<{ name: string; redirects: string }>({
@@ -107,6 +109,7 @@ export async function consent(
     });
     const handle = opaque();
     const saved: Consent = {
+      requested: params.get("scope") ?? scope,
       redirect,
       resource,
       challenge,
@@ -121,9 +124,20 @@ export async function consent(
  <p>${escape(session.displayName || session.username)} · ${escape(issuer)}</p>
  <p><bdi>${escape(client.name)}</bdi> (${zh ? "未经验证" : "unverified"})</p>
  <p>${zh ? "回调地址" : "Callback"} · <bdi>${escape(host.host)}</bdi> ${host.protocol === "http:" ? "(loopback)" : ""}</p>
- <p>${zh ? "仅允许读取所选站点的汇总分析数据。" : "Allow read-only access to aggregate analytics for one site."} <code>${scope}</code></p>
+ <p>${zh ? "基础权限为读取所选站点的汇总分析数据。" : "Base permission: read aggregate analytics for one site."} <code>${scope}</code></p>
  <form method="post" action="/authorize"><input type="hidden" name="handle" value="${handle}">
  <label>${zh ? "选择站点" : "Choose a site"}<select required name="site"><option value="">—</option>${sites.results.map((s) => `<option value="${escape(s.id)}">${escape(s.team + " / " + s.name + " · " + s.domain)}</option>`).join("")}</select></label>
+ ${Object.entries(optionalScopes)
+   .filter(
+     ([key]) =>
+       saved.requested.split(" ").includes(key) &&
+       (key !== "system:read" || session.systemRole === "admin"),
+   )
+   .map(
+     ([key, labels]) =>
+       `<p><label><input type="checkbox" name="${key}" value="yes"> ${labels[zh ? 1 : 0]} <code>${key}</code></label></p>`,
+   )
+   .join("")}
  <button name="decision" value="deny" formnovalidate>${zh ? "拒绝" : "Deny"}</button><button name="decision" value="approve">${zh ? "允许" : "Allow"}</button></form>`);
   }
   const form = new URLSearchParams((await body(request)) ?? "");
@@ -142,6 +156,20 @@ export async function consent(
   const id = opaque(),
     code = opaque(),
     approve = decision === "approve";
+  const selected = [
+    scope,
+    ...Object.keys(optionalScopes).filter((key) => form.get(key) === "yes"),
+  ];
+  if (
+    approve &&
+    (!validScopes(selected.join(" ")) ||
+      selected.some((key) => !saved.requested.split(" ").includes(key)))
+  )
+    return error("invalid_scope");
+  const privileged = selected.some(
+    (key) => !permitted(key, "member", "admin").includes(key),
+  );
+  const system = selected.includes("system:read");
   const statements = [
     {
       sql: `UPDATE oauth_consents SET decision_id=? WHERE hash=? AND user_id=? AND session_hash=? AND expires_at>unixepoch() AND decision_id IS NULL
@@ -153,15 +181,17 @@ export async function consent(
     statements.push(
       {
         sql: `INSERT INTO oauth_grants(id,client_id,user_id,team_id,resource,redirect_uri,scope,expires_at)
- SELECT ?,?,m.user_id,m.team_id,?,?,?,unixepoch()+7776000 ${eligible} AND s.id=? AND EXISTS(SELECT 1 FROM oauth_consents WHERE decision_id=?)`,
+ SELECT ?,?,m.user_id,m.team_id,?,?,?,unixepoch()+7776000 ${eligible} AND s.id=? AND (?='no' OR m.role IN ('owner','admin')) AND (?='no' OR EXISTS(SELECT 1 FROM users WHERE id=m.user_id AND system_role='admin')) AND EXISTS(SELECT 1 FROM oauth_consents WHERE decision_id=?)`,
         bindings: [
           id,
           pending.client_id,
           saved.resource,
           saved.redirect,
-          scope,
+          selected.join(" "),
           user,
           site,
+          privileged ? "yes" : "no",
+          system ? "yes" : "no",
           id,
         ],
       },

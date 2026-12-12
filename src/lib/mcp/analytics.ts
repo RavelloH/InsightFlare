@@ -25,6 +25,8 @@ import {
 import type { Env } from "@/lib/edge/types";
 import { formatFilterDsl } from "@/lib/filter-contract/filter-dsl";
 
+import { canUse, type Extra, extra, runExtra, subject } from "./operations";
+
 export interface Principal {
   kind: "oauth" | "apiKey";
   teamId: string;
@@ -87,10 +89,7 @@ function safe(node: FilterExpression): boolean {
         node.value.every((v) => typeof v !== "object")))
   );
 }
-const subject = z.strictObject({
-  type: z.literal("site"),
-  id: z.string().min(1).max(120),
-});
+
 const query = z.strictObject({
   type: queryTypes,
   params: z.record(z.string(), z.unknown()).optional(),
@@ -104,6 +103,9 @@ const query = z.strictObject({
   scope: FilterScopePreferenceDtoSchema,
 });
 export const schemas = {
+  ...(Object.fromEntries(
+    Object.entries(extra).map(([key, v]) => [key, v.schema]),
+  ) as { [K in Extra]: (typeof extra)[K]["schema"] }),
   get_context: z.strictObject({}),
   discover: z.strictObject({
     type: z.enum(["site", "filter_field", "capability"]),
@@ -123,20 +125,14 @@ export const schemas = {
     filter: SiteQueryFilterDtoSchema,
   }),
   get_help: z.strictObject({
-    topic: z
-      .enum([
-        "query",
-        "query_batch",
-        "process_filter",
-        "discover",
-        "get_context",
-        "get_help",
-      ])
-      .optional(),
+    topic: z.string().max(64).optional(),
     detail: z.enum(["brief", "full", "schema"]).optional(),
   }),
 };
 export const help = {
+  ...(Object.fromEntries(
+    Object.entries(extra).map(([key, v]) => [key, v.description]),
+  ) as Record<Extra, string>),
   get_context: "Read the current team and access mode.",
   discover:
     "List permitted site IDs, available queries or aggregate filter fields.",
@@ -149,6 +145,12 @@ export const help = {
   get_help: "List tools or request a tool schema by topic.",
 };
 export type Tool = keyof typeof schemas;
+export function visible(name: Tool, principal: Principal) {
+  return (
+    principal.scopes.includes("analytics:read") &&
+    (!Object.hasOwn(extra, name) || canUse(name as Extra, principal))
+  );
+}
 export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
   const { teamId, siteIds } = principal;
   const all = principal.kind === "apiKey" && siteIds.length === 0;
@@ -307,10 +309,24 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
     };
   }
   return async (name: Tool, args: unknown) => {
+    if (!visible(name, principal)) throw Error("denied");
     switch (name) {
+      default:
+        return runExtra(name, args, env, teamId, authorize, signal, now);
       case "get_help": {
-        const { topic, detail } = schemas.get_help.parse(args);
-        if (!topic) return { tools: help };
+        const { topic: requested, detail } = schemas.get_help.parse(args);
+        if (requested !== undefined && !Object.hasOwn(schemas, requested))
+          throw Error("invalid_topic");
+        const topic = requested as Tool | undefined;
+        if (!topic)
+          return {
+            tools: Object.fromEntries(
+              Object.entries(help).filter(([key]) =>
+                visible(key as Tool, principal),
+              ),
+            ),
+          };
+        if (!visible(topic, principal)) throw Error("denied");
         return {
           description: help[topic],
           fields,
@@ -337,7 +353,7 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
           teamId,
           authentication: principal.kind,
           siteAccess: all ? "team" : "restricted",
-          scope: "analytics:read",
+          scopes: principal.scopes,
         };
       case "discover": {
         const { type, cursor, limit } = schemas.discover.parse(args);

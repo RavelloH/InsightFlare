@@ -63,12 +63,12 @@ try {
     assert.equal(r.status, 200);
     return r.json();
   };
-  const sql = `CREATE TABLE users(id TEXT PRIMARY KEY);
+  const sql = `CREATE TABLE users(id TEXT PRIMARY KEY,system_role TEXT);
 CREATE TABLE sites(id TEXT PRIMARY KEY,team_id TEXT);
-CREATE TABLE team_members(team_id TEXT,user_id TEXT,site_ids_json TEXT,PRIMARY KEY(team_id,user_id));
-INSERT INTO users VALUES('u');
+CREATE TABLE team_members(team_id TEXT,user_id TEXT,site_ids_json TEXT,role TEXT,PRIMARY KEY(team_id,user_id));
+INSERT INTO users VALUES('u','user');
 INSERT INTO sites VALUES('s','t');
-INSERT INTO team_members VALUES('t','u','[]');
+INSERT INTO team_members VALUES('t','u','[]','member');
 ${readFileSync("migrations/0052_oauth.sql", "utf8")}
 INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('c','Client','[]','manual',unixepoch()+10000);`;
   await db.batch(
