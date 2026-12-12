@@ -13,9 +13,10 @@ import {
   type StageResult,
   targetEnv,
 } from "./shared/deploy-runtime";
+import { EVENT_M3_AUDIT_SQL } from "./schema/event-m3-audit";
 import { ROOT_DIR } from "./shared/paths";
 
-type DbAction = "create" | "migrate" | "migration:create";
+type DbAction = "create" | "migrate" | "migration:create" | "audit:events";
 
 interface DbOptions extends CommonOptions {
   action: DbAction;
@@ -29,7 +30,8 @@ function parseAction(value: string | undefined): DbAction {
   if (
     normalized === "create" ||
     normalized === "migrate" ||
-    normalized === "migration:create"
+    normalized === "migration:create" ||
+    normalized === "audit:events"
   ) {
     return normalized;
   }
@@ -59,6 +61,20 @@ function wranglerArgs(options: DbOptions): string[] {
   const base = ["d1"];
   if (options.action === "create") {
     return [...base, "create", options.name, "--config", options.config];
+  }
+  if (options.action === "audit:events") {
+    // Read-only: a single SELECT describing the legacy event migration.
+    return [
+      ...base,
+      "execute",
+      options.name,
+      "--config",
+      options.config,
+      migrationTargetFlag(options.target),
+      "--json",
+      "--command",
+      EVENT_M3_AUDIT_SQL.replace(/\s+/g, " "),
+    ];
   }
   if (options.action === "migration:create") {
     return [

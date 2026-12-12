@@ -6,6 +6,7 @@ import { expandCustomEventDataJson } from "@/lib/edge/ingest/custom-event-json";
 import { prepareAtomicCustomEventStatements } from "@/lib/edge/ingest/legacy-event-statement-builder";
 
 import { loadMigrations } from "./database";
+import { EVENT_M3_AUDIT_SQL } from "./event-m3-audit";
 
 type Binding = string | number | null;
 
@@ -358,4 +359,58 @@ describe("Event M3 standard history migration", () => {
       }
     },
   );
+
+  it("audits identity snapshots, reserved names and cost before upgrading", () => {
+    const db = legacyDatabase();
+    try {
+      db.exec("UPDATE visits SET user_id = 'current' WHERE visit_id = 'v1'");
+      const base = {
+        sitePk: 1,
+        siteId: "one",
+        visitId: "v1",
+        eventName: "click",
+        json: '{"a":1}',
+        occurredAt: 10,
+      };
+      writeLegacyEvent(db, { ...base, eventId: "same", userId: "current" });
+      writeLegacyEvent(db, {
+        ...base,
+        eventId: "old-user",
+        userId: "previous",
+      });
+      writeLegacyEvent(db, { ...base, eventId: "anon" });
+      writeLegacyEvent(db, {
+        ...base,
+        visitId: "v2",
+        sitePk: 2,
+        siteId: "two",
+        eventId: "orphan-user",
+        userId: "only-snapshot",
+      });
+      writeLegacyEvent(db, {
+        ...base,
+        eventId: "legacy-purchase",
+        eventName: "@purchase",
+        sequence: 3,
+      });
+      writeLegacyEvent(db, { ...base, eventId: "at-name", eventName: "@x" });
+      expect(db.prepare(EVENT_M3_AUDIT_SQL).get()).toEqual({
+        events: 6,
+        nodes: 12,
+        userSnapshotMismatches: 2,
+        userSnapshotOnly: 1,
+        missingVisit: 0,
+        reservedNameEvents: 2,
+        systemNameEvents: 1,
+        nonZeroSequence: 1,
+        aeSynced: 0,
+        invalidNames: 0,
+        invalidRows: 0,
+        exceedsStandardMigration: 0,
+        estimatedRowsRead: 6 * 150 + 12 * 20,
+      });
+    } finally {
+      db.close();
+    }
+  });
 });

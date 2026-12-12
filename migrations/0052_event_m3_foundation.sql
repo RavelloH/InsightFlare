@@ -2559,3 +2559,6 @@ CREATE TRIGGER event_m3_fence_custom_event_json_values_insert BEFORE INSERT ON c
 BEGIN SELECT RAISE(ABORT, 'event_m3_legacy_writer_fenced'); END;
 CREATE TRIGGER event_m3_fence_custom_event_json_values_update BEFORE UPDATE ON custom_event_json_values
 BEGIN SELECT RAISE(ABORT, 'event_m3_legacy_writer_fenced'); END;
+-- Hourly Event aggregation runs through the shared scheduled task lifecycle.
+INSERT INTO scheduled_task_schedule_state (task_key, enabled, next_run_at, schedule_anchor_at)
+VALUES ('event_hourly_rollup', 1, 0, unixepoch());

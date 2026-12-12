@@ -722,6 +722,8 @@ INSERT INTO event_names (id, site_pk, name, created_at) VALUES (-2, NULL, '@refu
 
 INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error", "schedule_json", "schedule_anchor_at") VALUES ('database_maintenance', 1, 0, NULL, NULL, NULL, NULL, '{}', unixepoch());
 
+INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error", "schedule_json", "schedule_anchor_at") VALUES ('event_hourly_rollup', 1, 0, NULL, NULL, NULL, NULL, '{}', unixepoch());
+
 INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error", "schedule_json", "schedule_anchor_at") VALUES ('notification_tick', 1, 0, NULL, NULL, NULL, NULL, '{}', unixepoch());
 
 INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error", "schedule_json", "schedule_anchor_at") VALUES ('performance_report', 1, ((unixepoch() / 1800) + 1) * 1800, NULL, NULL, NULL, NULL, '{}', unixepoch());
