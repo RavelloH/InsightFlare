@@ -185,6 +185,69 @@ for (const method of ["none", "client_secret_post"]) {
         const tool = async (name: string, args: object) =>
           (await rpc("tools/call", { name, arguments: args })).text();
         expect(await tool("get_context", {})).toContain("teamId");
+        const subject = { type: "site", id: "s" };
+        expect(await tool("query", { type: "overview", subject })).toContain(
+          "resolvedRange",
+        );
+        expect(await tool("query", { type: "timeseries", subject })).toContain(
+          "resolvedRange",
+        );
+        expect(
+          await tool("get_help", { topic: "query", detail: "schema" }),
+        ).toContain("schema");
+        expect(
+          await tool("query_batch", {
+            queries: [
+              { id: "a", type: "overview", subject },
+              {
+                id: "b",
+                type: "overview",
+                subject: { type: "site", id: "other" },
+              },
+            ],
+          }),
+        ).toContain("partial");
+        expect(
+          await tool("process_filter", {
+            action: "normalize",
+            subject,
+            filter: {
+              type: "inline",
+              expression: {
+                kind: "condition",
+                target: { kind: "field", field: "geo.country" },
+                operator: "eq",
+                value: "US",
+              },
+            },
+          }),
+        ).toContain("geo.country");
+        const grants = async (cookie: string) =>
+          (await (
+            await send("/oauth/grants", { headers: { cookie } })
+          ).json()) as { grants: { id: string; active: number }[] };
+        const owner = await grants(cookie);
+        expect(owner.grants[0].active).toBe(1);
+        db.exec(
+          "INSERT INTO users(id,email,username) VALUES ('v','other@example.org','other')",
+        );
+        const other =
+          "if_session=" +
+          (await createSessionToken(env, {
+            id: "v",
+            name: null,
+            username: "other",
+            passwordHash: null,
+            systemRole: "user",
+          }));
+        expect((await grants(other)).grants).toHaveLength(0);
+        const revoke = { mode: "client", id: owner.grants[0].id };
+        expect(
+          (await post("/oauth/grants", revoke, { cookie: other, origin }))
+            .status,
+        ).toBe(204);
+        expect((await grants(cookie)).grants[0].active).toBe(1);
+        expect((await grants(cookie)).grants).toHaveLength(1);
         expect(await tool("discover", { type: "site" })).toContain("sites");
         expect(
           await tool("query", {
@@ -204,6 +267,12 @@ for (const method of ["none", "client_secret_post"]) {
             await rpc("tools/list", {}, "2026-07-28", "tools/call")
           ).text(),
         ).not.toContain("query_batch");
+        if (method === "none") {
+          expect(
+            (await post("/oauth/grants", revoke, { cookie, origin })).status,
+          ).toBe(204);
+          expect((await rpc("tools/list", {})).status).toBe(401);
+        }
         expect(
           (await post("/oauth/revoke", { ...credentials, token: access_token }))
             .status,

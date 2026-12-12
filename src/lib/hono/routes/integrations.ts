@@ -9,6 +9,7 @@ for (const path of [
   "/mcp",
   "/authorize",
   "/oauth/register",
+  "/oauth/grants",
   "/oauth/token",
   "/oauth/revoke",
   "/.well-known/oauth-authorization-server",
@@ -29,7 +30,10 @@ for (const path of [
     try {
       const store = new OAuthStore(createDatabaseRuntime(c.env.DB));
       let response: Response;
-      if (path === "/mcp") {
+      if (path === "/oauth/grants") {
+        const { manage } = await import("@/lib/oauth/manage");
+        response = await manage(request, c.env, store, issuer);
+      } else if (path === "/mcp") {
         const { mcp } = await import("@/lib/mcp/server");
         response = await mcp(request, c.env, store, issuer, () =>
           c.get("observabilityLogger")?.warn("mcp.failed"),
