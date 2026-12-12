@@ -43,6 +43,7 @@ export function countryFilterOptions(
   }
   const codes = new Set([
     ...COUNTRY_CODES,
+    "T1",
     ...counts.keys(),
     ...selected.filter(Boolean),
   ]);
