@@ -108,16 +108,12 @@ export async function allow(
 ) {
   const now = Math.floor(Date.now() / 60000);
   const key = digest(
-    action +
-      "|" +
-      now +
-      "|" +
-      (request.headers.get("cf-connecting-ip") || "local"),
+    action + "|" + (request.headers.get("cf-connecting-ip") || "local"),
   );
   const result = await store.db.run({
-    sql: `INSERT INTO oauth_limits(bucket,hits,expires_at) VALUES(?,1,unixepoch()+120)
- ON CONFLICT(bucket) DO UPDATE SET hits=hits+1 WHERE hits<?`,
-    bindings: [key, max],
+    sql: `INSERT INTO oauth_limits(bucket,hits,expires_at) VALUES(?,1,?)
+ ON CONFLICT(bucket) DO UPDATE SET hits=CASE WHEN expires_at<=unixepoch() THEN 1 ELSE hits+1 END,expires_at=excluded.expires_at WHERE expires_at<=unixepoch() OR hits<?`,
+    bindings: [key, (now + 1) * 60, max],
   });
   return result.meta.changes === 1;
 }

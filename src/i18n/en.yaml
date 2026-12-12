@@ -4175,6 +4175,9 @@ siteAnnotations:
   truncated: "Some annotations are not shown. Open annotations to browse all history."
   ambiguousTime: "This local time occurs twice. Choose the UTC offset."
 integrations:
+  restrict: Limit to analytics
+  restrictConfirm: Remove all permissions except aggregate analytics read access?
+  restricted: Access limited to aggregate analytics
   title: "Integrations"
   copy: "Copy URL"
   copied: "URL copied"

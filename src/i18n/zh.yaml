@@ -4047,6 +4047,9 @@ siteAnnotations:
   truncated: "部分标注未显示，请打开标注管理查看完整历史。"
   ambiguousTime: "该本地时间出现两次，请选择对应的 UTC 偏移。"
 integrations:
+  restrict: 仅保留汇总读取
+  restrictConfirm: 移除此授权的所有附加权限，仅保留汇总分析读取？
+  restricted: 已限制为仅读取汇总分析
   title: "集成与授权"
   copy: "复制地址"
   copied: "地址已复制"

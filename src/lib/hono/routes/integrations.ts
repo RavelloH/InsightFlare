@@ -48,7 +48,16 @@ for (const path of [
       }
       const headers = new Headers(response.headers);
       headers.set("Cache-Control", "no-store");
-      headers.set("Referrer-Policy", "no-referrer");
+      // Chromium sends Origin: null on a form POST from a no-referrer document.
+      // Send only the issuer origin on the consent page. The callback stays private.
+      headers.set(
+        "Referrer-Policy",
+        path === "/authorize" &&
+          request.method === "GET" &&
+          response.status === 200
+          ? "strict-origin"
+          : "no-referrer",
+      );
       return new Response(response.body, { status: response.status, headers });
     } catch {
       return Response.json(

@@ -39,8 +39,19 @@ export async function manage(
   const params = new URLSearchParams((await body(request)) ?? "");
   const mode = params.get("mode"),
     id = params.get("id");
-  if (!unique(params) || !id || (mode !== "client" && mode !== "grant"))
+  if (
+    !unique(params) ||
+    !id ||
+    (mode !== "client" && mode !== "grant" && mode !== "restrict")
+  )
     return error();
+  if (mode === "restrict") {
+    await store.db.run({
+      sql: "UPDATE oauth_grants SET scope='analytics:read' WHERE user_id=? AND id=? AND revoked_at IS NULL AND instr(' '||scope||' ',' analytics:read ')>0",
+      bindings: [user, id],
+    });
+    return new Response(null, { status: 204 });
+  }
   await store.db.run({
     sql: `UPDATE oauth_grants SET revoked_at=unixepoch() WHERE user_id=? AND revoked_at IS NULL AND
  (id=? OR (?='client' AND client_id=(SELECT client_id FROM oauth_grants WHERE user_id=? AND id=?)))`,

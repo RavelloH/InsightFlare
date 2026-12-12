@@ -52,17 +52,29 @@ function Page() {
     staleTime: 0,
   });
   if (!dashboardRoot) throw notFound();
-  async function revoke(id: string, all: boolean) {
-    if (!window.confirm(all ? t.confirmAll : t.confirm)) return;
+  async function updateGrant(
+    id: string,
+    mode: "client" | "grant" | "restrict",
+  ) {
+    if (
+      !window.confirm(
+        mode === "restrict"
+          ? t.restrictConfirm
+          : mode === "client"
+            ? t.confirmAll
+            : t.confirm,
+      )
+    )
+      return;
     setPending(true);
     try {
       const response = await fetch(endpoint, {
         method: "POST",
-        body: new URLSearchParams({ id, mode: all ? "client" : "grant" }),
+        body: new URLSearchParams({ id, mode }),
       });
       if (!response.ok) throw Error();
       await grants.refetch();
-      setNotice(t.revoked);
+      setNotice(mode === "restrict" ? t.restricted : t.revoked);
     } catch {
       setNotice(t.failed);
     } finally {
@@ -132,11 +144,21 @@ function Page() {
             </p>
             {g.active ? (
               <div className="flex flex-wrap gap-2">
+                {g.scope !== "analytics:read" ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={pending}
+                    onClick={() => void updateGrant(g.id, "restrict")}
+                  >
+                    {t.restrict}
+                  </Button>
+                ) : null}
                 <Button
                   size="sm"
                   variant="outline"
                   disabled={pending}
-                  onClick={() => void revoke(g.id, false)}
+                  onClick={() => void updateGrant(g.id, "grant")}
                 >
                   {t.revoke}
                 </Button>
@@ -144,7 +166,7 @@ function Page() {
                   size="sm"
                   variant="ghost"
                   disabled={pending}
-                  onClick={() => void revoke(g.id, true)}
+                  onClick={() => void updateGrant(g.id, "client")}
                 >
                   {t.revokeAll}
                 </Button>

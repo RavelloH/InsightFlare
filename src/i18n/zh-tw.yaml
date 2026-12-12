@@ -4050,6 +4050,9 @@ siteAnnotations:
   truncated: "部分標註未顯示，請開啟標註管理查看完整歷史。"
   ambiguousTime: "此本地時間出現兩次，請選擇對應的 UTC 偏移。"
 integrations:
+  restrict: 僅保留彙總讀取
+  restrictConfirm: 移除此授權的所有附加權限，僅保留彙總分析讀取？
+  restricted: 已限制為僅讀取彙總分析
   title: "整合與授權"
   copy: "複製網址"
   copied: "網址已複製"

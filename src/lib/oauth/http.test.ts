@@ -122,6 +122,7 @@ for (const method of ["none", "client_secret_post"]) {
         expect((await send(url)).status).toBe(303);
         const page = await send(url, { headers: { cookie } });
         expect(page.status).toBe(200);
+        expect(page.headers.get("referrer-policy")).toBe("strict-origin");
         const html = await page.text();
         expect(html).toContain("&lt;test&gt;");
         const handle = html.match(/name="handle" value="([^"]+)"/)?.[1] ?? "";
@@ -148,6 +149,7 @@ for (const method of ["none", "client_secret_post"]) {
         );
         const result = await post("/authorize", approval, { cookie, origin });
         expect(result.status).toBe(200);
+        expect(result.headers.get("referrer-policy")).toBe("no-referrer");
         expect(
           (await post("/authorize", approval, { cookie, origin })).status,
         ).toBe(400);
@@ -439,8 +441,30 @@ for (const method of ["none", "client_secret_post"]) {
         const grants = async (cookie: string) =>
           (await (
             await send("/oauth/grants", { headers: { cookie } })
-          ).json()) as { grants: { id: string; active: number }[] };
+          ).json()) as {
+            grants: { id: string; resource: string; active: number }[];
+          };
         const owner = await grants(cookie);
+        if (elevated) {
+          const grant = owner.grants.find(
+            (g) => g.resource === origin + "/mcp",
+          )!;
+          expect(
+            (
+              await post(
+                "/oauth/grants",
+                { id: grant.id, mode: "restrict" },
+                { cookie, origin },
+              )
+            ).status,
+          ).toBe(204);
+          db.exec(
+            "UPDATE users SET system_role='admin'; UPDATE team_members SET role='owner'",
+          );
+          expect(
+            JSON.parse(await (await rpc("tools/list", {})).text()).result.tools,
+          ).toHaveLength(6);
+        }
         expect(owner.grants[0].active).toBe(1);
         db.exec(
           "INSERT INTO users(id,email,username) VALUES ('v','other@example.org','other')",
