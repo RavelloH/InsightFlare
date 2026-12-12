@@ -316,6 +316,63 @@ for (const method of ["none", "client_secret_post"]) {
         if (elevated) {
           const call = async (name: string, args: object) =>
             JSON.parse(await tool(name, args)).result;
+          db.prepare(
+            "INSERT INTO saved_filters(id,site_id,owner_user_id,visibility,name,filter_dsl) VALUES('us','s','u','team','US',?)",
+          ).run('geo.country eq "US"');
+          const saved = { type: "saved", id: "us" };
+          const dsl = { type: "dsl", expression: 'geo.country eq "US"' };
+          const inline = {
+            type: "inline",
+            expression: {
+              kind: "condition",
+              target: { kind: "field", field: "geo.country" },
+              operator: "eq",
+              value: "US",
+            },
+          };
+          const normalized = await Promise.all(
+            [saved, dsl, inline].map((filter) =>
+              call("process_filter", { subject, action: "normalize", filter }),
+            ),
+          );
+          expect(normalized[0].structuredContent.fingerprint).toBeTruthy();
+          for (const result of normalized)
+            expect(result.structuredContent.expression).toEqual(
+              normalized[0].structuredContent.expression,
+            );
+          expect(
+            (
+              await call("process_filter", {
+                subject,
+                action: "combine",
+                filter: saved,
+                other: {
+                  type: "dsl",
+                  expression: 'client.browser eq "Firefox"',
+                },
+                operator: "and",
+              })
+            ).structuredContent.expression.kind,
+          ).toBe("and");
+          expect(
+            (
+              await call("process_filter", {
+                subject,
+                action: "explain",
+                filter: dsl,
+              })
+            ).structuredContent.executed,
+          ).toBe(false);
+          db.exec("UPDATE saved_filters SET visibility='private'");
+          expect(
+            (
+              await call("process_filter", {
+                subject,
+                action: "normalize",
+                filter: saved,
+              })
+            ).isError,
+          ).toBe(true);
           const goal = { subject, type: "goal" };
           const create = {
             ...goal,

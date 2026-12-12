@@ -20,9 +20,16 @@ import {exchange} from "./src/lib/oauth/core";
 import {OAuthStore} from "./src/lib/oauth/store";
 import {createDatabaseRuntime} from "./src/lib/db/d1-runtime";
 export default {async fetch(request,env){
-const store=new OAuthStore(createDatabaseRuntime(env.DB));
+const db=createDatabaseRuntime(env.DB);
+const store=new OAuthStore(db);
 const input=await request.json();
 try {
+if(input.kind==="measure"){
+ let reads=0,writes=0,queries=0;
+ const measured=new OAuthStore({...db,first:async statement=>{const r=await db.all(statement);queries++;reads+=r.meta.rows_read;writes+=r.meta.rows_written;return r.results[0]??null},run:async statement=>{const r=await db.run(statement);queries++;reads+=r.meta.rows_read;writes+=r.meta.rows_written;return r}});
+ const user=await measured.authenticate(input.token,input.resource);
+ return Response.json({queries,reads,writes,valid:!!user});
+}
 return Response.json(input.kind==="access"?await store.authenticate(input.token,input.resource):await exchange(store,input));
 }catch{return new Response(null,{status:500})}
 }}`,
@@ -153,6 +160,58 @@ INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('c',
   await run("UPDATE team_members SET site_ids_json='[\"other\"]'");
   assert.equal(await invoke(input), null);
   await run("UPDATE team_members SET site_ids_json='[]'");
+  const bad = await issue();
+  for (let n = 0; n < 5; n++)
+    assert.equal(await invoke({ ...bad, verifier: random() }), null);
+  assert.equal(await invoke(bad), null);
+  const pair = await invoke(await issue());
+  assert.ok(pair.expires_in > 0 && pair.expires_in <= 3600);
+  const measure = { ...access(pair), kind: "measure" };
+  const cold = await invoke(measure);
+  const samples = [];
+  for (let n = 0; n < 40; n++) {
+    const start = performance.now();
+    const sample = await invoke(measure);
+    samples.push(performance.now() - start);
+    assert.ok(sample.valid);
+    assert.equal(sample.writes, 0);
+    assert.equal(sample.queries, 1);
+  }
+  samples.sort((a, b) => a - b);
+  console.log(
+    "local auth first use",
+    cold,
+    "steady",
+    await invoke(measure),
+    "wall ms n=40 p50",
+    samples[19].toFixed(2),
+    "p95",
+    samples[37].toFixed(2),
+  );
+  const rotate = refresh(pair);
+  for (const change of [
+    { resource: resource + "/other" },
+    { scope: "analysis:write" },
+    { clientId: "other" },
+  ]) {
+    assert.equal(await invoke({ ...rotate, ...change }), null);
+  }
+  const [rotated] = await Promise.all([
+    invoke(rotate),
+    run("UPDATE oauth_grants SET revoked_at=unixepoch()"),
+  ]);
+  if (rotated) assert.equal(await invoke(access(rotated)), null);
+  assert.equal(await invoke(access(pair)), null);
+  const versioned = await invoke(await issue());
+  const [raced] = await Promise.all([
+    invoke(refresh(versioned)),
+    run("UPDATE oauth_grants SET version=version+1 WHERE revoked_at IS NULL"),
+  ]);
+  if (raced) assert.equal(await invoke(access(raced)), null);
+  assert.equal(await invoke(access(versioned)), null);
+  console.log(
+    "verifier limit, refresh binding, concurrent revocation and version change passed",
+  );
   await run("UPDATE oauth_grants SET revoked_at=unixepoch()");
   assert.equal(await invoke(input), null);
   console.log("membership and revocation passed");

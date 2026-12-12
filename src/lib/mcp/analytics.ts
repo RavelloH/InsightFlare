@@ -17,6 +17,7 @@ import {
 import {
   createQueryTime,
   createScopedFilterPlan,
+  parseApiV1FilterDocument,
   reconcileFilterScopePreferences,
   savedFilterScopePreferenceFromDocument,
   siteQueryContext,
@@ -104,7 +105,9 @@ export const schemas = {
       .max(8),
   }),
   process_filter: z.strictObject({
-    action: z.enum(["validate", "normalize", "convert"]),
+    action: z.enum(["validate", "normalize", "convert", "combine", "explain"]),
+    other: SiteQueryFilterDtoSchema.optional(),
+    operator: z.enum(["and", "or"]).optional(),
     subject,
     filter: SiteQueryFilterDtoSchema,
   }),
@@ -125,7 +128,7 @@ export const help = {
   query_batch:
     "Run up to eight independent queries with unique IDs and one captured clock.",
   process_filter:
-    "Validate, normalize or convert site filters. DSL, inline and team-visible saved references are accepted for permitted fields.",
+    "Validate, normalize, explain, combine or convert site filters. DSL, inline and team-visible saved references are accepted for permitted fields.",
   get_help: "List tools or request a tool schema by topic.",
 };
 export type Tool = keyof typeof schemas;
@@ -141,6 +144,7 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
   const db = createDatabaseRuntime(env.DB);
   const now = Date.now();
   const definitions = createAnalysisDefinitionReader(env, principal);
+  const fingerprints = new WeakMap<object, string>();
   const sites = new Map<string, Promise<unknown>>();
   async function authorize(id: string) {
     if (!all && !siteIds.includes(id)) throw Error("denied");
@@ -162,6 +166,20 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
     await authorize(id);
     if (filter?.type === "saved" && !principal.scopes.includes("analysis:read"))
       throw Error("denied");
+    if (filter?.type === "saved") {
+      const saved = await definitions.resolveTeamVisibleSavedFilter({
+        siteId: id,
+        id: filter.id,
+        signal: abort,
+      });
+      if (
+        !saved ||
+        (saved.document.root && !aggregateFilter(saved.document.root))
+      )
+        throw Error("invalid_filter");
+      fingerprints.set(saved.document, saved.fingerprint);
+      return saved.document;
+    }
     const result = await resolveApiV1Filter(id, filter, definitions, abort);
     if (
       !result.ok ||
@@ -292,7 +310,11 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
     if (!result.ok) throw Error("query_failed");
     return {
       data: result.data,
-      meta: { ...result.meta, resolvedRange: range },
+      meta: {
+        ...result.meta,
+        resolvedRange: range,
+        savedFilterFingerprint: fingerprints.get(document),
+      },
     };
   }
   return async (name: Tool, args: unknown) => {
@@ -316,6 +338,35 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
         if (!visible(topic, principal)) throw Error("denied");
         return {
           description: help[topic],
+          ...(detail === "full"
+            ? {
+                limits: {
+                  queries: 8,
+                  rangeDays: 366,
+                  retentionDays: 90,
+                  hourlyDays: 31,
+                  responseBytes: 65536,
+                },
+                workflow: [
+                  "Discover site IDs",
+                  "Validate the scope and filter",
+                  "Execute with an explicit reporting time zone",
+                ],
+                example: {
+                  type: "overview",
+                  subject: { type: "site", id: "<site id>" },
+                  timeRange: {
+                    kind: "preset",
+                    preset: "last_7_days",
+                    timeZone: "UTC",
+                  },
+                  filter: { type: "dsl", expression: 'geo.country eq "US"' },
+                },
+                time: "Absolute end is exclusive. A batch shares a clock, not a database snapshot.",
+                filter:
+                  "Combine two filters with other and operator (and/or). Keep scope with converted expressions. Saved filters require analysis:read and team visibility.",
+              }
+            : {}),
           fields,
           savedFilters: principal.scopes.includes("analysis:read"),
           ...(detail === "schema"
@@ -364,11 +415,40 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
       }
       case "process_filter": {
         const input = schemas.process_filter.parse(args);
-        const document = await filters(input.subject.id, input.filter, signal);
+        let document = await filters(input.subject.id, input.filter, signal);
+        let scope = savedFilterScopePreferenceFromDocument(document) ?? "auto";
+        if (input.action === "combine") {
+          if (!input.other || !input.operator || !document.root)
+            throw Error("invalid_input");
+          const other = await filters(input.subject.id, input.other, signal);
+          if (!other.root) throw Error("invalid_input");
+          scope = reconcileFilterScopePreferences(
+            scope,
+            savedFilterScopePreferenceFromDocument(other) ?? "auto",
+          );
+          document = parseApiV1FilterDocument({
+            version: 1,
+            root: {
+              kind: input.operator,
+              children: [document.root, other.root],
+            },
+          });
+        } else if (input.other || input.operator) throw Error("invalid_input");
+        if (input.action === "explain") {
+          const plan = createScopedFilterPlan("overview", document, scope);
+          return {
+            scope: plan?.scope,
+            expansion: plan?.expansion,
+            requiresRawSource: plan?.requiresRawSource,
+            operation: "overview",
+            executed: false,
+          };
+        }
         if (input.action === "validate") return { valid: true };
         return {
           expression: document.root,
-          scope: savedFilterScopePreferenceFromDocument(document) ?? "auto",
+          scope,
+          fingerprint: fingerprints.get(document),
           dsl:
             input.action === "convert" ? formatFilterDsl(document) : undefined,
         };
