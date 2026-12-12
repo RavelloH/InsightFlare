@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
@@ -49,7 +50,10 @@ describe("database maintenance", () => {
   it("deletes expired records in batches and preserves null/future records", async () => {
     const d1 = new FakeD1Database();
     d1.db.exec(`
-      CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
+      CREATE TABLE users(id TEXT PRIMARY KEY);
+CREATE TABLE team_members(team_id TEXT,user_id TEXT, PRIMARY KEY(team_id,user_id));
+CREATE TABLE sites(id TEXT PRIMARY KEY);
+CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
       CREATE TABLE scheduled_task_runs (
         id TEXT PRIMARY KEY,
         expires_at INTEGER,
@@ -62,6 +66,8 @@ describe("database maintenance", () => {
       );
       CREATE TABLE notification_messages (id TEXT PRIMARY KEY, expires_at INTEGER);
     `);
+    d1.db.exec(readFileSync("migrations/0052_oauth.sql", "utf8"));
+    d1.db.exec("INSERT INTO oauth_limits VALUES ('expired',1,0)");
     const now = Math.floor(Date.now() / 1000);
     for (let index = 0; index < 105; index += 1) {
       d1.db
@@ -99,6 +105,7 @@ describe("database maintenance", () => {
         logsDeleted: 105,
         runsDeleted: 0,
         notificationsDeleted: 1,
+        oauthDeleted: 1,
         staleRunsMarkedFailed: 1,
       },
     });
