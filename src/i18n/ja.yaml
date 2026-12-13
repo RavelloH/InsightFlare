@@ -1396,6 +1396,23 @@ sessionDetail:
   performanceTitle: 現在のセッションパフォーマンス
   range: 範囲
 events:
+  revenue:
+    title: "収益"
+    subtitle: "サーバーから報告された確定済みの購入と返金を通貨別に集計します。会計帳簿ではなく分析用の値です。"
+    empty: "この期間に購入または返金イベントはありません。サーバーから @purchase と @refund イベントを送信すると収益が表示されます。"
+    filtersIgnored: "収益にはダッシュボードのフィルターは適用されません。"
+    currency: "通貨"
+    gross: "購入総額"
+    refunds: "返金"
+    net: "純収益"
+    orders: "注文数"
+    averageOrderValue: "平均注文額"
+    refundRate: "返金率（同期間）"
+    diagnosticsTitle: "データチェック"
+    unmatchedRefunds: "対応する購入がない返金"
+    currencyMismatchedRefunds: "購入と異なる通貨の返金"
+    overRefundedOrders: "購入額を超えて返金された注文"
+    loadFailed: "収益を読み込めませんでした。"
   title: カスタムイベント
   subtitle: イベント数、コンテキスト、ペイロードフィールド、元の発火記録を確認します。
   detailTitle: イベント詳細

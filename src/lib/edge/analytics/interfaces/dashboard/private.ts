@@ -251,6 +251,18 @@ export function executePrivateQuery(
       ),
     );
   }
+  if (input.pathname === "revenue-summary") {
+    return import("./protocol/revenue").then(
+      ({ handleRevenueSummaryContract }) =>
+        handleRevenueSummaryContract(
+          input.env,
+          input.siteId,
+          input.url,
+          ctx,
+          queryContext,
+        ),
+    );
+  }
   if (input.pathname === "events-summary") {
     return import("./protocol/events").then(({ handleEventsSummaryContract }) =>
       handleEventsSummaryContract(

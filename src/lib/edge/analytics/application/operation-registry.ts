@@ -321,6 +321,17 @@ export const analyticsOperationRegistry = [
       undefined,
   }),
   operation({
+    id: "site.analytics.revenueSummary",
+    subjectKinds: ["site"],
+    audiences: ["api-v1", "private-dashboard"],
+    cache: "aggregate",
+    operationRevision: "1",
+    schema: { metrics: ANALYTICS_METRICS, dimensions: ANALYTICS_DIMENSIONS },
+    result: (
+      _result: AnalyticsResult<{ currencies: unknown; diagnostics: unknown }>,
+    ) => undefined,
+  }),
+  operation({
     id: "site.analytics.eventsTimeseries",
     subjectKinds: ["site"],
     audiences: ["api-v1", "private-dashboard"],

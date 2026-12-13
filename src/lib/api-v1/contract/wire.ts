@@ -741,6 +741,38 @@ const AnalyticsEventSummaryTabItemSchema = z
     visitors: z.number(),
   })
   .strict();
+/** Exact decimal string of an integer amount in minor currency units. */
+const MinorAmountStringSchema = z.string().regex(/^-?(?:0|[1-9][0-9]*)$/);
+export const AnalyticsRevenueSummaryDataSchema = z
+  .object({
+    currencies: z.array(
+      z
+        .object({
+          currency: z.string().length(3),
+          exponent: z.number().int().nonnegative().nullable(),
+          grossMinor: MinorAmountStringSchema,
+          refundsMinor: MinorAmountStringSchema,
+          netMinor: MinorAmountStringSchema,
+          orders: z.number().int().nonnegative(),
+          refunds: z.number().int().nonnegative(),
+          averageOrderValueMinor: MinorAmountStringSchema.nullable(),
+          refundRateSameWindow: z.number().nonnegative().nullable(),
+        })
+        .strict(),
+    ),
+    diagnostics: z
+      .object({
+        unmatchedRefunds: z.number().int().nonnegative(),
+        currencyMismatchedRefunds: z.number().int().nonnegative(),
+        overRefundedOrders: z.number().int().nonnegative(),
+      })
+      .strict(),
+  })
+  .strict();
+export const AnalyticsRevenueSummaryResponseSchema = apiV1SuccessEnvelopeSchema(
+  AnalyticsRevenueSummaryDataSchema,
+  ApiV1AnalyticsResponseMetaSchema,
+);
 export const AnalyticsEventsSummaryDataSchema = z
   .object({
     summary: z

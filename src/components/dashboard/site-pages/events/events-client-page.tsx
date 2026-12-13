@@ -17,6 +17,7 @@ import {
 } from "@/components/dashboard/site-pages/events/metrics-components";
 import { EventPageHeader } from "@/components/dashboard/site-pages/events/page-header";
 import { EventRecordsSection } from "@/components/dashboard/site-pages/events/records-section";
+import { RevenueSection } from "@/components/dashboard/site-pages/events/revenue-section";
 import { parseOverviewCardFilters } from "@/components/dashboard/site-pages/overview/overview-filter-model";
 import { OverviewPagesSection } from "@/components/dashboard/site-pages/overview/pages-section";
 import { type OverviewPagesSectionCardData } from "@/components/dashboard/site-pages/overview/types";
@@ -492,6 +493,15 @@ export function EventsClientPage({
           sectionClassName="xl:grid-cols-1"
         />
       </div>
+
+      <RevenueSection
+        locale={locale}
+        labels={messages.events.revenue}
+        siteId={siteId}
+        window={timeWindow}
+        transport={transport}
+        enabled={queryReady}
+      />
 
       <EventRecordsSection
         locale={locale}

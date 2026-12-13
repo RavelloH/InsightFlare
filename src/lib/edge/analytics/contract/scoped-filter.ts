@@ -118,6 +118,8 @@ export const FILTER_SCOPE_CAPABILITIES: Readonly<
   performance: scoped("event"),
   realtime: none,
   "event-summary": scoped("event"),
+  // Revenue reads trusted system facts only; filters are not supported yet.
+  "revenue-summary": none,
   "event-trend": scoped("event"),
   "event-types": scoped("event"),
   "event-type-detail": scoped("event"),

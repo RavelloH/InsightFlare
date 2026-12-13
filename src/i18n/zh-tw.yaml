@@ -1398,6 +1398,23 @@ sessionDetail:
   performanceTitle: 目前工作階段效能
   range: 範圍
 events:
+  revenue:
+    title: "收入"
+    subtitle: "依幣別統計伺服器回報的已確認購買與退款。為分析口徑，並非會計帳目。"
+    empty: "此時間範圍內沒有購買或退款事件。從伺服器傳送 @purchase 與 @refund 事件即可檢視收入。"
+    filtersIgnored: "收入不受儀表板篩選條件影響。"
+    currency: "幣別"
+    gross: "購買總額"
+    refunds: "退款"
+    net: "淨收入"
+    orders: "訂單數"
+    averageOrderValue: "平均訂單價值"
+    refundRate: "退款率（同時間範圍）"
+    diagnosticsTitle: "資料檢查"
+    unmatchedRefunds: "找不到對應購買的退款"
+    currencyMismatchedRefunds: "幣別與原購買不同的退款"
+    overRefundedOrders: "退款超過購買金額的訂單"
+    loadFailed: "無法載入收入資料。"
   title: 自訂事件
   subtitle: 檢視事件規模、上下文、事件載荷欄位與原始觸發記錄。
   detailTitle: 事件詳情

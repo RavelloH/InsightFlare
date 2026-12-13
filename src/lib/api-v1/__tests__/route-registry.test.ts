@@ -28,6 +28,7 @@ import {
   apiV1AnalyticsPerformanceRouteRegistry,
   apiV1AnalyticsRealtimeRouteRegistry,
   apiV1AnalyticsRetentionRouteRegistry,
+  apiV1AnalyticsRevenueRouteRegistry,
   apiV1AnalyticsRouteRegistry,
   apiV1AnalyticsSchemaRouteRegistry,
   apiV1AnalyticsTeamBreakdownRouteRegistry,
@@ -446,6 +447,7 @@ describe("target API v1 route registry", () => {
         ...apiV1AnalyticsGoalRouteRegistry,
         ...apiV1AnalyticsPerformanceRouteRegistry,
         ...apiV1AnalyticsEventsRouteRegistry,
+        ...apiV1AnalyticsRevenueRouteRegistry,
         ...apiV1AnalyticsEventRecordsRouteRegistry,
         ...apiV1AnalyticsEventTypesRouteRegistry,
         ...apiV1AnalyticsJourneyDetailsRouteRegistry,
@@ -476,7 +478,7 @@ describe("target API v1 route registry", () => {
 
   it("includes planned saved-filter collection and item contracts", () => {
     expect(apiV1ApplicationRouteRegistry).toHaveLength(29);
-    expect(apiV1RouteRegistry).toHaveLength(81);
+    expect(apiV1RouteRegistry).toHaveLength(82);
     expect(
       apiV1ApplicationRouteRegistry
         .filter((route) => route.id.startsWith("site.saved-filters."))

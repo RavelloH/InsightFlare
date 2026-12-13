@@ -2291,7 +2291,10 @@ describe("private admin edge handler", () => {
       });
       expect(deleteStatements[1].bind).toHaveBeenCalledWith("site-1", "site-2");
       expect(deleteStatements[8].bind).toHaveBeenCalledWith("site-1", "site-2");
-      expect(deleteStatements[10].bind).toHaveBeenCalledWith("site-1", "site-2");
+      expect(deleteStatements[10].bind).toHaveBeenCalledWith(
+        "site-1",
+        "site-2",
+      );
       expect(deleteStatements[13].bind).toHaveBeenCalledWith(
         "site:site-1",
         "site:site-2",

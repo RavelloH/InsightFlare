@@ -96,9 +96,13 @@ describe("P5 35 scoped QueryOperation SQL integration contract", () => {
     ([, value]) => value.kind === "none",
   );
 
-  it("enumerates exactly 35 scoped and five intentionally unsupported operations", () => {
+  it("enumerates exactly 35 scoped and six intentionally unsupported operations", () => {
     expect(scopedOperations).toHaveLength(35);
-    expect(unscopedOperations).toHaveLength(5);
+    // revenue-summary reads trusted system facts and rejects filters.
+    expect(unscopedOperations).toHaveLength(6);
+    expect(unscopedOperations.map(([operation]) => operation)).toContain(
+      "revenue-summary",
+    );
     const advanced = parseFilterDsl(
       'count(EVENT { $.name eq "purchase" }) gte 1',
       analyticsFilterRegistry,

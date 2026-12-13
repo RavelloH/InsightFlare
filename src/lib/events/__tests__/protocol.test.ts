@@ -93,7 +93,10 @@ describe("event protocol v1", () => {
     ['{"eventId":"e","name":""}', "invalid_event_name"],
     ['{"eventId":"e","name":" padded"}', "invalid_event_name"],
     ['{"eventId":"e","name":"@custom"}', "reserved_event_name"],
-    ['{"eventId":"e","name":"x","visitId":"v","userId":"u"}', "invalid_identity"],
+    [
+      '{"eventId":"e","name":"x","visitId":"v","userId":"u"}',
+      "invalid_identity",
+    ],
     ['{"eventId":"e","name":"x","sessionId":""}', "invalid_identity"],
     ['{"eventId":"e","name":"x","properties":[]}', "invalid_properties"],
     ['{"eventId":"e","name":"x","properties":null}', "invalid_properties"],
@@ -115,10 +118,10 @@ describe("event protocol v1", () => {
   it("bounds property size and depth", () => {
     const wide = JSON.stringify(
       Object.fromEntries(
-        Array.from({ length: SERVER_EVENT_LIMITS.maxPropertiesNodes }, (_, i) => [
-          `k${i}`,
-          i,
-        ]),
+        Array.from(
+          { length: SERVER_EVENT_LIMITS.maxPropertiesNodes },
+          (_, i) => [`k${i}`, i],
+        ),
       ),
     );
     expect(validate(`{"eventId":"e","name":"x","properties":${wide}}`)).toEqual(
@@ -128,7 +131,9 @@ describe("event protocol v1", () => {
     expect(validate(`{"eventId":"e","name":"x","properties":${deep}}`)).toEqual(
       { ok: false, error: "properties_too_large" },
     );
-    const big = JSON.stringify({ s: "x".repeat(SERVER_EVENT_LIMITS.maxPropertiesBytes) });
+    const big = JSON.stringify({
+      s: "x".repeat(SERVER_EVENT_LIMITS.maxPropertiesBytes),
+    });
     expect(validate(`{"eventId":"e","name":"x","properties":${big}}`)).toEqual({
       ok: false,
       error: "properties_too_large",
@@ -137,10 +142,16 @@ describe("event protocol v1", () => {
 
   it("validates purchase and refund contracts on the original amount token", () => {
     const purchase = (props: string, allowed = true) =>
-      validate(`{"eventId":"p","name":"@purchase","properties":${props}}`, allowed);
+      validate(
+        `{"eventId":"p","name":"@purchase","properties":${props}}`,
+        allowed,
+      );
     expect(
       purchase('{"orderId":"o1","amountMinor":19900,"currency":"CNY"}'),
-    ).toMatchObject({ ok: true, envelope: { systemId: -1, name: "@purchase" } });
+    ).toMatchObject({
+      ok: true,
+      envelope: { systemId: -1, name: "@purchase" },
+    });
     expect(
       purchase('{"orderId":"o1","amountMinor":0,"currency":"JPY"}'),
     ).toMatchObject({ ok: true });
@@ -165,14 +176,18 @@ describe("event protocol v1", () => {
     const refund = (props: string) =>
       validate(`{"eventId":"r","name":"@refund","properties":${props}}`);
     expect(
-      refund('{"refundId":"r1","orderId":"o1","amountMinor":500,"currency":"KWD"}'),
+      refund(
+        '{"refundId":"r1","orderId":"o1","amountMinor":500,"currency":"KWD"}',
+      ),
     ).toMatchObject({ ok: true, envelope: { systemId: -2 } });
     expect(
-      refund('{"refundId":"r1","orderId":"o1","amountMinor":0,"currency":"USD"}'),
+      refund(
+        '{"refundId":"r1","orderId":"o1","amountMinor":0,"currency":"USD"}',
+      ),
     ).toEqual({ ok: false, error: "invalid_system_properties" });
-    expect(
-      refund('{"orderId":"o1","amountMinor":5,"currency":"USD"}'),
-    ).toEqual({ ok: false, error: "invalid_system_properties" });
+    expect(refund('{"orderId":"o1","amountMinor":5,"currency":"USD"}')).toEqual(
+      { ok: false, error: "invalid_system_properties" },
+    );
   });
 
   it("derives business identity and immutable fingerprints", () => {
@@ -205,7 +220,9 @@ describe("event protocol v1", () => {
       nodeCount: 4,
       payloadBytes: 12,
     });
-    expect(() => canonicalEventPayload("[]")).toThrow("event_payload_not_object");
+    expect(() => canonicalEventPayload("[]")).toThrow(
+      "event_payload_not_object",
+    );
     expect(isRevenueCurrency("EUR")).toBe(true);
     expect(isRevenueCurrency("XAU")).toBe(false);
     expect(isRevenueCurrency(1)).toBe(false);

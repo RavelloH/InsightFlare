@@ -36,6 +36,7 @@ import {
   SiteRealtimeSnapshotQueryDtoSchema,
   SiteReferrersQueryDtoSchema,
   SiteRetentionCohortsQueryDtoSchema,
+  SiteRevenueSummaryQueryDtoSchema,
   SiteSessionDetailQueryDtoSchema,
   SiteSessionEventsQueryDtoSchema,
   SiteSessionsSearchQueryDtoSchema,
@@ -123,6 +124,7 @@ import {
   AnalyticsRealtimeSnapshotResponseSchema,
   AnalyticsReferrersResponseSchema,
   AnalyticsRetentionCohortsResponseSchema,
+  AnalyticsRevenueSummaryResponseSchema,
   AnalyticsSchemaResponseSchema,
   AnalyticsSessionDetailResponseSchema,
   AnalyticsSessionsSearchResponseSchema,
@@ -810,6 +812,30 @@ export const apiV1AnalyticsPerformanceRouteRegistry = [
     ],
   },
 ] as const satisfies readonly ApiV1AnalyticsPerformanceRouteDescriptor<string>[];
+/** Revenue from trusted system events; filters are not supported. */
+export const apiV1AnalyticsRevenueRouteRegistry = [
+  {
+    id: "site.analytics.revenueSummary",
+    lifecycle: "exposed",
+    method: "POST",
+    path: "/api/v1/sites/{siteId}/analytics/revenue/summary",
+    operationId: "site.analytics.revenueSummary",
+    scopes: ["analytics:read"],
+    requestSchema: SiteRevenueSummaryQueryDtoSchema,
+    responseSchema: AnalyticsRevenueSummaryResponseSchema,
+    declaredErrors: [
+      "validation_failed",
+      "missing_scope",
+      "resource_not_found",
+      "deadline_exceeded",
+      "data_unavailable",
+      "internal_error",
+      "method_not_allowed",
+      "not_acceptable",
+      "unsupported_media_type",
+    ],
+  },
+] as const satisfies readonly ApiV1AnalyticsEventsRouteDescriptor<string>[];
 export const apiV1AnalyticsEventsRouteRegistry = [
   {
     id: "site.analytics.eventsSummary",
@@ -1828,6 +1854,7 @@ export const apiV1RouteRegistry = [
   ...apiV1AnalyticsGoalRouteRegistry,
   ...apiV1AnalyticsPerformanceRouteRegistry,
   ...apiV1AnalyticsEventsRouteRegistry,
+  ...apiV1AnalyticsRevenueRouteRegistry,
   ...apiV1AnalyticsEventRecordsRouteRegistry,
   ...apiV1AnalyticsEventTypesRouteRegistry,
   ...apiV1AnalyticsJourneyDetailsRouteRegistry,

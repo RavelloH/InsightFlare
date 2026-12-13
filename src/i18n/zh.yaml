@@ -1395,6 +1395,23 @@ sessionDetail:
   performanceTitle: 当前会话性能
   range: 范围
 events:
+  revenue:
+    title: "收入"
+    subtitle: "按币种统计服务端上报的已确认购买与退款。为分析口径，并非会计账目。"
+    empty: "此时间范围内没有购买或退款事件。从服务端发送 @purchase 与 @refund 事件即可查看收入。"
+    filtersIgnored: "收入不受仪表盘筛选条件影响。"
+    currency: "币种"
+    gross: "购买总额"
+    refunds: "退款"
+    net: "净收入"
+    orders: "订单数"
+    averageOrderValue: "平均订单价值"
+    refundRate: "退款率（同时间范围）"
+    diagnosticsTitle: "数据检查"
+    unmatchedRefunds: "找不到对应购买的退款"
+    currencyMismatchedRefunds: "币种与原购买不同的退款"
+    overRefundedOrders: "退款超过购买金额的订单"
+    loadFailed: "无法加载收入数据。"
   title: 自定义事件
   subtitle: 查看事件规模、上下文、事件载荷字段与原始触发记录。
   detailTitle: 事件详情

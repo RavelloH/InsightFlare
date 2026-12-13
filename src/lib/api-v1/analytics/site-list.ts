@@ -53,6 +53,7 @@ import {
   SiteReferrersQueryDtoSchema,
   type SiteRetentionCohortsQueryDto,
   SiteRetentionCohortsQueryDtoSchema,
+  SiteRevenueSummaryQueryDtoSchema,
   type SiteSessionDetailQueryDto,
   SiteSessionDetailQueryDtoSchema,
   type SiteSessionEventsQueryDto,
@@ -764,6 +765,24 @@ export function handlePlannedSitePerformanceBreakdown(
     definitions,
     {},
     dimension ? { dimension } : {},
+  );
+}
+/** Revenue summary from trusted system facts (no filters, optional currency). */
+export function handlePlannedSiteRevenueSummary(
+  request: Request,
+  principal: ApiKeyPrincipal,
+  siteId: string,
+  executor: AnalyticsQueryExecutor,
+  execution?: ExecutionContext,
+): Promise<Response> {
+  return handlePlannedSiteList(
+    request,
+    principal,
+    siteId,
+    SiteRevenueSummaryQueryDtoSchema,
+    "site.analytics.revenueSummary",
+    executor,
+    execution,
   );
 }
 /** Planned event summary adapter; Hono registration remains rollout-gated. */

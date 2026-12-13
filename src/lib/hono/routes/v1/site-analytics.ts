@@ -33,6 +33,7 @@ import {
   handlePlannedSiteRealtimeSnapshot,
   handlePlannedSiteReferrers,
   handlePlannedSiteRetention,
+  handlePlannedSiteRevenueSummary,
   handlePlannedSiteSessionDetail,
   handlePlannedSiteSessionEvents,
   handlePlannedSiteSessionsSearch,
@@ -341,6 +342,17 @@ export function registerV1SiteAnalyticsRoutes(
       );
     },
   );
+  routes.post("/sites/:siteId/analytics/revenue/summary", (c) => {
+    const siteId = c.req.param("siteId");
+    if (!siteId) return deps.resourceNotFound(c);
+    return handlePlannedSiteRevenueSummary(
+      c.req.raw,
+      deps.resolvePrincipal(c),
+      siteId,
+      queryExecutor(c, siteId),
+      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+    );
+  });
   routes.post("/sites/:siteId/analytics/events/summary", (c) => {
     const siteId = c.req.param("siteId");
     if (!siteId) return deps.resourceNotFound(c);

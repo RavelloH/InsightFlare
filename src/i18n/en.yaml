@@ -1401,6 +1401,23 @@ sessionDetail:
   performanceTitle: Current session performance
   range: Range
 events:
+  revenue:
+    title: "Revenue"
+    subtitle: "Confirmed purchases and refunds reported by your server, per currency. Analytics totals, not an accounting ledger."
+    empty: "No purchase or refund events in this range. Send @purchase and @refund events from your server to see revenue."
+    filtersIgnored: "Revenue does not apply dashboard filters."
+    currency: "Currency"
+    gross: "Gross"
+    refunds: "Refunds"
+    net: "Net"
+    orders: "Orders"
+    averageOrderValue: "Avg. order value"
+    refundRate: "Refund rate (same range)"
+    diagnosticsTitle: "Data checks"
+    unmatchedRefunds: "Refunds without a matching purchase"
+    currencyMismatchedRefunds: "Refunds in a different currency than their purchase"
+    overRefundedOrders: "Orders refunded more than their purchase amount"
+    loadFailed: "Revenue could not be loaded."
   title: Custom Events
   subtitle: Review event volume, context, payload fields, and raw trigger records.
   detailTitle: Event Detail

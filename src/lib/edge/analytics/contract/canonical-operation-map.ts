@@ -17,6 +17,7 @@ import type {
   CanonicalJourneyEventPage,
   CanonicalJourneySessionPage,
   CanonicalJourneyVisitorPage,
+  CanonicalRevenueSummaryResult,
   CanonicalSessionDetailResult,
   CanonicalVisitorDetailResult,
 } from "./operation-results";
@@ -199,6 +200,11 @@ export type CanonicalReferrersResult = ReferrersResult | ReferrerSummaryResult;
 
 export interface RetentionQuery extends BaseQuery {
   readonly granularity?: Interval;
+}
+
+/** Revenue summary: a site time window and an optional ISO 4217 currency. */
+export interface RevenueSummaryQuery extends BaseQuery {
+  readonly currency?: string;
 }
 
 export type LegacyEventQuery = BaseQuery & {
@@ -452,6 +458,10 @@ export interface CanonicalOperationMap {
   readonly "event-summary": {
     readonly query: LegacyEventQuery;
     readonly result: CanonicalEventSummaryResult;
+  };
+  readonly "revenue-summary": {
+    readonly query: RevenueSummaryQuery;
+    readonly result: CanonicalRevenueSummaryResult;
   };
   readonly "event-trend": {
     readonly query: LegacyEventQuery;

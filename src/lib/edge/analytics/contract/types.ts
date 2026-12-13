@@ -124,6 +124,7 @@ export type QueryOperation =
   | "performance"
   | "realtime"
   | "event-summary"
+  | "revenue-summary"
   | "event-trend"
   | "event-types"
   | "event-type-detail"
