@@ -83,6 +83,7 @@ for (const method of ["none", "client_secret_post"]) {
         const optional = [
           "analysis:read",
           "analytics_detail:read",
+          "event_schema:read",
           "journey:read",
           "system:read",
           "analysis:write",
@@ -646,6 +647,23 @@ for (const method of ["none", "client_secret_post"]) {
             params: { field: "geo.country" },
           }),
         ).toContain("resolvedRange");
+        const fieldsQuery = { type: "event_fields", subject };
+        if (elevated) {
+          const response = await tool("query", fieldsQuery);
+          expect(response).toContain("resolvedRange");
+          expect(response).not.toContain("exampleValue");
+        } else {
+          for (const [name, args] of [
+            ["query", fieldsQuery],
+            ["query_batch", { queries: [{ ...fieldsQuery, id: "a" }] }],
+          ] as const) {
+            const denied = await rpc("tools/call", { name, arguments: args });
+            expect(denied.status).toBe(403);
+            expect(denied.headers.get("www-authenticate")).toContain(
+              "event_schema:read",
+            );
+          }
+        }
         if (!elevated) {
           for (const [name, data] of [
             ["query_batch", { queries: [{ type: "goal_summary" }] }],
@@ -789,6 +807,15 @@ for (const method of ["none", "client_secret_post"]) {
                 type,
               )
               .toContain("resolvedRange");
+          for (const view of ["data", "both"]) {
+            const result = await tool("get_resource", {
+              ...item,
+              view,
+              timeRange: { kind: "preset", preset: "last_30_days" },
+            });
+            expect(result).toContain("resolvedRange");
+            if (view === "both") expect(result).toContain("definition");
+          }
           const read = await call("get_resource", item);
           const version = read.structuredContent.version;
           const update = {
@@ -880,6 +907,31 @@ for (const method of ["none", "client_secret_post"]) {
         expect(await tool("query", { subject, type: "realtime" })).toContain(
           "activeNow",
         );
+        expect(await tool("discover", { type: "metric" })).toContain("ttfb");
+        for (const [type, params] of [
+          [
+            "performance_breakdown",
+            { metric: "lcp", dimension: "geo.country" },
+          ],
+          [
+            "comparison_breakdown",
+            {
+              dimension: "geo.country",
+              reference: { kind: "preset", preset: "last_30_days" },
+            },
+          ],
+        ] as const) {
+          expect
+            .soft(await tool("query", { subject, type, params }), type)
+            .toContain("resolvedRange");
+          expect(
+            await tool("query", {
+              subject,
+              type,
+              params: { ...params, dimension: "page.path" },
+            }),
+          ).toContain("isError");
+        }
         const team = { type: "team", id: "t" };
         for (const type of [
           "overview",

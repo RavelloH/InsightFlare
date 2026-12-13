@@ -78,6 +78,7 @@ export async function mcp(
     );
   }
   const call = parsed as {
+    id?: unknown;
     method?: unknown;
     params?: {
       name?: unknown;
@@ -90,6 +91,19 @@ export async function mcp(
       };
     };
   } | null;
+  const requestId =
+    typeof call?.id === "string" || typeof call?.id === "number"
+      ? call.id
+      : null;
+  if (serializedUtf8ByteLength(requestId) > 512)
+    return Response.json(
+      {
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32600, message: "Request ID too large" },
+      },
+      { status: 400 },
+    );
   const tool = call?.params?.name;
   if (
     principal.kind === "oauth" &&
@@ -106,24 +120,33 @@ export async function mcp(
         input?.filter?.type === "saved"
       );
     };
+    const needsFields =
+      (tool === "query" && type === "event_fields") ||
+      (tool === "query_batch" &&
+        Array.isArray(args?.queries) &&
+        args.queries.some(
+          (q) => (q as { type?: unknown } | null)?.type === "event_fields",
+        ));
     const missing =
-      (tool === "get_record" || tool === "search_records") &&
-      (type === "session" ||
-        type === "visitor" ||
-        !!call.params?.arguments?.relatedTo)
-        ? "journey:read"
-        : Object.hasOwn(extra, tool)
-          ? extra[tool as Extra].scope
-          : (tool === "query" && definition(args)) ||
-              (tool === "process_filter" &&
-                (args?.filter?.type === "saved" ||
-                  args?.other?.type === "saved")) ||
-              (tool === "query_batch" &&
-                Array.isArray(args?.queries) &&
-                args.queries.some(definition)) ||
-              (tool === "discover" && type === "resource")
-            ? "analysis:read"
-            : null;
+      needsFields && !principal.scopes.includes("event_schema:read")
+        ? "event_schema:read"
+        : (tool === "get_record" || tool === "search_records") &&
+            (type === "session" ||
+              type === "visitor" ||
+              !!call.params?.arguments?.relatedTo)
+          ? "journey:read"
+          : Object.hasOwn(extra, tool)
+            ? extra[tool as Extra].scope
+            : (tool === "query" && definition(args)) ||
+                (tool === "process_filter" &&
+                  (args?.filter?.type === "saved" ||
+                    args?.other?.type === "saved")) ||
+                (tool === "query_batch" &&
+                  Array.isArray(args?.queries) &&
+                  args.queries.some(definition)) ||
+                (tool === "discover" && type === "resource")
+              ? "analysis:read"
+              : null;
     if (missing && !principal.scopes.includes(missing)) {
       failed();
       const scopes = Array.from(
@@ -232,7 +255,21 @@ export async function mcp(
         headers: response.headers,
       });
     failed();
-    return new Response(null, { status: 413 });
+    return Response.json(
+      {
+        jsonrpc: "2.0",
+        id: requestId,
+        error: {
+          code: -32000,
+          message: "Response too large",
+          data: {
+            code: "response_too_large",
+            retry: "Reduce page size or split the request.",
+          },
+        },
+      },
+      { status: 413 },
+    );
   }
   const bytes = new Uint8Array(result.bytes);
   try {

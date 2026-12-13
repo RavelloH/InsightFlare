@@ -6,6 +6,12 @@ export const optionalScopes = {
     "讀取團隊共用篩選器、漏斗及目標定義",
     "共有フィルター、ファネル、目標の定義を読み取る",
   ],
+  "event_schema:read": [
+    "Read custom event field names, types and counts. Excludes values.",
+    "读取自定义事件字段名、类型和计数，不含字段值。",
+    "讀取自訂事件欄位名稱、類型與計數，不含欄位值。",
+    "カスタムイベントのフィールド名、型、件数を読み取ります。値は含みません。",
+  ],
   "journey:read": [
     "Read pseudonymous visitor and session IDs, activity and event timelines (requires event details)",
     "读取访客和会话标识、活动及事件时间线（需同时授权事件明细）",
@@ -58,6 +64,7 @@ export function permitted(value: string, role: string, systemRole: string) {
         "analysis:write",
         "analysis:delete",
         "journey:read",
+        "event_schema:read",
         "analytics_detail:read",
       ].includes(s)
     )

@@ -32,12 +32,13 @@ export const extra = {
   get_resource: {
     scope: "analysis:read",
     description:
-      "Read a goal, funnel or shared filter definition for an authorized site.",
+      "Read a definition, data or both. Data returns goal summary, funnel analysis or overview with the shared filter applied.",
     schema: z.strictObject({
       subject,
       type: z.enum(["goal", "funnel", "saved_filter"]),
       id,
-      view: z.literal("definition").optional(),
+      view: z.enum(["definition", "data", "both"]).default("definition"),
+      timeRange: AnalyticsTimeRangeInputDtoSchema.optional(),
     }),
   },
   save_resource: {
@@ -149,7 +150,7 @@ export async function runExtra(
   const parsed = extra[name].schema.parse(args);
   const siteId = parsed.subject.id;
   await authorize(siteId);
-  if ("timeRange" in parsed) {
+  if ("timeRange" in parsed && !("view" in parsed)) {
     const range = resolveApiV1TimeRange(parsed.timeRange, now);
     if (!range || Date.parse(range.to) - Date.parse(range.from) > 7 * 86400000)
       throw Error("invalid_range");

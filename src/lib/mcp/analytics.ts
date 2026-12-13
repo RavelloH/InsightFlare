@@ -55,6 +55,8 @@ const fields = dimension.options;
 const operations = {
   team_sites: "team-sites",
   comparison: "comparison",
+  comparison_breakdown: "comparison-breakdown",
+  performance_breakdown: "performance",
   overview: "overview",
   timeseries: "trend",
   pages: "pages",
@@ -62,6 +64,7 @@ const operations = {
   filter_values: "filter-values",
   event_trend: "event-trend",
   event_types: "event-types",
+  event_fields: "event-fields",
   realtime: "realtime",
   goal_summary: "goal-summary",
   goal_timeseries: "goal-timeseries",
@@ -83,24 +86,35 @@ const pageLimit = z.number().int().min(1).max(100).default(20);
 const list = { limit: pageLimit, cursor: z.string().max(12288).optional() };
 const interval = z.enum(["hour", "day", "week", "month"]).default("day");
 const resourceId = z.string().min(1).max(120);
+const comparisonParams = z.strictObject({
+  reference: AnalyticsTimeRangeInputDtoSchema,
+  metrics: z
+    .array(
+      z.enum([
+        "views",
+        "visitors",
+        "sessions",
+        "events",
+        "bounceRate",
+        "avgDurationMs",
+      ]),
+    )
+    .min(1)
+    .max(6)
+    .default(["views", "sessions", "visitors"]),
+});
+const performanceMetric = z.enum(["ttfb", "fcp", "lcp", "cls", "inp"]);
 const options = {
   team_sites: z.strictObject({ ...list, interval }),
-  comparison: z.strictObject({
-    reference: AnalyticsTimeRangeInputDtoSchema,
-    metrics: z
-      .array(
-        z.enum([
-          "views",
-          "visitors",
-          "sessions",
-          "events",
-          "bounceRate",
-          "avgDurationMs",
-        ]),
-      )
-      .min(1)
-      .max(6)
-      .default(["views", "sessions", "visitors"]),
+  comparison: comparisonParams,
+  comparison_breakdown: comparisonParams.extend({
+    dimension,
+    limit: pageLimit,
+  }),
+  performance_breakdown: z.strictObject({
+    dimension: z.literal("geo.country"),
+    metric: performanceMetric,
+    limit: pageLimit,
   }),
   pages: z.strictObject(list),
   referrers: z.strictObject({
@@ -116,6 +130,7 @@ const options = {
   }),
   event_trend: z.strictObject({ interval }),
   event_types: z.strictObject(list),
+  event_fields: z.strictObject({ ...list, eventName: resourceId.optional() }),
   realtime: z.strictObject({}),
   goal_summary: z.strictObject({ goalId: resourceId }),
   goal_timeseries: z.strictObject({ goalId: resourceId, interval }),
@@ -168,6 +183,7 @@ export const schemas = {
       "dimension",
       "resource",
       "filter_field",
+      "metric",
       "capability",
     ]),
     search: z.string().max(96).default(""),
@@ -203,7 +219,7 @@ export const help = {
   get_context:
     "Read the current team, access mode and scopes for requesting explicit reauthorization.",
   discover:
-    "Search permitted sites by name/domain or discover team, dimensions, queries and resources. Resource discovery requires subject and resourceType.",
+    "Search permitted sites by name/domain or discover team, metrics, dimensions, queries and resources. Resource discovery requires subject and resourceType.",
   query:
     "Read aggregate analytics. Use discover capability for site and team queries. Default last_7_days UTC. Use subject {type:'site' or 'team',id}. Get parameters via get_help topic=query and item.",
   query_batch:
@@ -224,10 +240,12 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
   const access = siteAccess(principal);
   const all = access.kind === "all";
   const canReadDefinitions = principal.scopes.includes("analysis:read");
-  const allowedTypes = queryTypes.options.filter(
-    (t) =>
-      canReadDefinitions ||
-      !["goal_summary", "goal_timeseries", "funnel"].includes(t),
+  const allowedTypes = queryTypes.options.filter((t) =>
+    t === "event_fields"
+      ? principal.kind === "oauth" &&
+        principal.scopes.includes("event_schema:read")
+      : canReadDefinitions ||
+        !["goal_summary", "goal_timeseries", "funnel"].includes(t),
   );
   const db = createDatabaseRuntime(env.DB);
   const now = Date.now();
@@ -332,7 +350,11 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
       savedFilterScopePreferenceFromDocument(document) ?? "auto",
     );
     const comparison =
-      op === "comparison" ? options.comparison.parse(params) : null;
+      op === "comparison-breakdown"
+        ? options.comparison_breakdown.parse(params)
+        : op === "comparison"
+          ? options.comparison.parse(params)
+          : null;
     const reference = comparison
       ? resolveApiV1TimeRange(comparison.reference, now)
       : null;
@@ -383,27 +405,39 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
     const execution = { signal: abort, capturedAtMs: now };
     async function dispatch() {
       switch (op) {
+        case "comparison-breakdown":
         case "comparison": {
           if (!reference || !comparison) throw Error("invalid_range");
-          return runtime.execute(
-            op,
-            {
-              context,
-              scopePreference,
-              current: { time, filters: document },
-              reference: {
-                time: createQueryTime(
-                  Date.parse(reference.from),
-                  Date.parse(reference.to),
-                  reference.timeZone,
-                  now,
-                ),
-                filters: document,
-              },
-              metrics: comparison.metrics,
+          const baseComparison = {
+            context,
+            scopePreference,
+            current: { time, filters: document },
+            reference: {
+              time: createQueryTime(
+                Date.parse(reference.from),
+                Date.parse(reference.to),
+                reference.timeZone,
+                now,
+              ),
+              filters: document,
             },
-            execution,
-          );
+            metrics: comparison.metrics,
+          };
+          if (op === "comparison-breakdown") {
+            const { dimension, limit } =
+              options.comparison_breakdown.parse(params);
+            return runtime.execute(
+              op,
+              {
+                ...baseComparison,
+                dimension,
+                limit,
+                sort: { by: "current.views", direction: "desc" },
+              },
+              execution,
+            );
+          }
+          return runtime.execute(op, baseComparison, execution);
         }
         case "team-sites": {
           const { interval, limit, cursor } = options.team_sites.parse(params);
@@ -456,6 +490,27 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
             { ...baseQuery, ...other, page: { limit, cursor }, limit },
             execution,
           );
+        }
+        case "event-fields": {
+          const result = await runtime.execute(
+            op,
+            { ...baseQuery, siteId, ...options.event_fields.parse(params) },
+            execution,
+          );
+          if (!result.ok) return result;
+          const { items, pagination } = result.data.data;
+          return {
+            ...result,
+            data: {
+              items: items.map(({ path, valueType, events, occurrences }) => ({
+                path,
+                valueType,
+                events,
+                occurrences,
+              })),
+              pagination,
+            },
+          };
         }
         case "event-types":
           return runtime.execute(
@@ -521,6 +576,16 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
             execution,
           );
         case "performance":
+          if (input.type === "performance_breakdown")
+            return runtime.execute(
+              op,
+              {
+                ...baseQuery,
+                mode: "breakdown",
+                ...options.performance_breakdown.parse(params),
+              },
+              execution,
+            );
           return runtime.execute(
             op,
             params.mode === "timeseries"
@@ -574,6 +639,36 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
   return async (name: Tool, args: unknown) => {
     if (!visible(name, principal)) throw Error("denied");
     switch (name) {
+      case "get_resource": {
+        const { subject, type, id, view, timeRange } =
+          extra.get_resource.schema.parse(args);
+        if (view === "definition" && timeRange) throw Error("invalid_input");
+        const definition = await runExtra(
+          name,
+          args,
+          env,
+          teamId,
+          authorize,
+          signal,
+          now,
+          principal.grantId,
+          principal.scopes,
+        );
+        if (view === "definition") return definition;
+        const data = await run(
+          query.parse({
+            subject,
+            timeRange,
+            ...(type === "goal"
+              ? { type: "goal_summary", params: { goalId: id } }
+              : type === "funnel"
+                ? { type: "funnel", params: { funnelId: id } }
+                : { type: "overview", filter: { type: "saved", id } }),
+          }),
+          signal,
+        );
+        return view === "both" ? { definition, ...data } : data;
+      }
       default:
         return runExtra(
           name,
@@ -683,6 +778,7 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
                 reauthorization: {
                   method:
                     "Register requested scopes if necessary, then start a new PKCE authorization with explicit consent.",
+                  eventFieldScopes: requiredScopes("event_schema:read"),
                   journeyScopes: requiredScopes("journey:read"),
                   scopesByTool: Object.fromEntries(
                     Object.entries(extra).map(([tool, entry]) => [
@@ -735,6 +831,11 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
               rows.results.length > limit ? rows.results[limit - 1].id : null,
           };
         }
+        if (type === "metric")
+          return {
+            comparison: comparisonParams.shape.metrics.unwrap().element.options,
+            performance: performanceMetric.options,
+          };
         if (type === "filter_field") return { fields };
         if (type === "capability")
           return {
@@ -831,6 +932,7 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
                         "cross_breakdown",
                         "funnel",
                         "comparison",
+                        "comparison_breakdown",
                         "team_sites",
                       ].includes(q.type)
                     ? 4
@@ -845,22 +947,36 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
             },
           ),
         );
-        const bounded = results.map((r) =>
-          serializedUtf8ByteLength(r) > Math.floor(27000 / queries.length)
-            ? {
-                id: r.id,
-                ok: false,
-                error: {
-                  code: "response_too_large",
-                  retry: "Reduce page size or query separately.",
-                },
-              }
-            : r,
+        // Account for both the structured object and the JSON escaped in SDK text.
+        // Reserve space for every error first, then admit smaller results first.
+        const size = (r: unknown) =>
+          serializedUtf8ByteLength(r) +
+          serializedUtf8ByteLength(JSON.stringify(r));
+        const bounded = results.map((r) => ({
+          id: r.id,
+          ok: false as const,
+          error: {
+            code: "response_too_large",
+            retry: "Reduce page size or query separately.",
+          },
+        }));
+        let remaining =
+          60000 - bounded.reduce((total, r) => total + size(r), 0);
+        const included = new Set<number>();
+        for (const { index, cost } of results
+          .map((r, index) => ({ index, cost: size(r) - size(bounded[index]) }))
+          .sort((a, b) => a.cost - b.cost)) {
+          if (cost > remaining) break;
+          included.add(index);
+          remaining -= cost;
+        }
+        const output = results.map((r, index) =>
+          included.has(index) ? r : bounded[index],
         );
         return {
           asOf: now,
-          results: bounded,
-          partial: bounded.some((r) => !r.ok),
+          results: output,
+          partial: output.some((r) => !r.ok),
         };
       }
     }
