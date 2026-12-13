@@ -957,6 +957,60 @@ for (const method of ["none", "client_secret_post"]) {
           expect(
             (await call("get_record", { ...event, id: "missing" })).isError,
           ).toBe(true);
+          const stamp = Date.now() - 2000;
+          for (const [pk, site] of [
+            [101, "s"],
+            [102, "outside"],
+          ] as const) {
+            db.exec(`INSERT INTO site_identities(site_pk,site_id) VALUES(${pk},'${site}');
+              INSERT INTO visits(visit_id,site_id,visitor_id,session_id,status,started_at,last_activity_at,pathname,query_string,hostname,site_pk) VALUES('v${pk}','${site}','person${pk}','session${pk}','complete',${stamp},${stamp},'/shop','private-query','example.org',${pk});
+              INSERT INTO custom_event_names(id,site_id,name,last_seen_at,site_pk) VALUES(${pk},'${site}','signup',${stamp},${pk});
+              INSERT INTO custom_events(event_pk,event_id,site_id,visit_id,event_name_id,occurred_at,received_at,node_count,value_count,site_pk) VALUES(${pk},'event${pk}','${site}','v${pk}',${pk},${stamp},${stamp},1,1,${pk});
+              INSERT INTO custom_event_json_paths(id,site_id,path,last_seen_at,site_pk) VALUES(${pk},'${site}','/tier${pk}',${stamp},${pk});
+              INSERT INTO custom_event_json_nodes(event_pk,node_id,path_id,value_type,depth) VALUES(${pk},1,${pk},1,1);
+              INSERT INTO custom_event_json_values(event_pk,node_id,site_id,event_name_id,path_id,occurred_at,value_type,string_value,site_pk) VALUES(${pk},1,'${site}',${pk},${pk},${stamp},1,'private-value',${pk});`);
+          }
+          const populated = await callResult("query", {
+            subject,
+            type: "event_detail",
+            params: { eventName: "signup" },
+          });
+          expect(populated.data.summary.events).toBe(1);
+          const schemaPage = await callResult("query", fieldsQuery);
+          expect(schemaPage.data.items).toEqual([
+            {
+              path: "/tier101",
+              valueType: "string",
+              events: 1,
+              occurrences: 1,
+            },
+          ]);
+          expect(JSON.stringify(schemaPage)).not.toContain("private-value");
+          const outside = { type: "site", id: "outside" };
+          expect(
+            await tool("query", { ...fieldsQuery, subject: outside }),
+          ).toContain("isError");
+          for (const [type, key, expected] of [
+            ["event", "eventId", "event101"],
+            ["session", "sessionId", "session101"],
+            ["visitor", "visitorId", "person101"],
+          ] as const) {
+            const request = {
+              subject,
+              type,
+              timeRange: { kind: "preset", preset: "last_7_days" },
+            };
+            const page = await callResult("search_records", request);
+            expect(
+              page.data.map((row: Record<string, string>) => row[key]),
+            ).toEqual([expected]);
+            expect(JSON.stringify(page)).not.toMatch(
+              /private-query|private-value|person102|session102|event102/,
+            );
+            expect(
+              await tool("search_records", { ...request, subject: outside }),
+            ).toContain("isError");
+          }
           db.exec(
             "UPDATE users SET system_role='user';UPDATE team_members SET role='member'",
           );
