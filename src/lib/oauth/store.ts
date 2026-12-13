@@ -1,5 +1,6 @@
 import type { DatabaseRuntime } from "@/lib/db";
 
+import { currentBinding } from "./cimd";
 import {
   type Binding,
   digest,
@@ -111,17 +112,20 @@ export class OAuthStore implements ExchangeStore {
       last_used_at: number | null;
       ids: string;
       client_id: string;
+      redirects: string;
+      cimd_revision: number;
+      cimd_binding: string | null;
       issued_scope: string;
       allowed_scope: string;
       role: string;
       system_role: string;
     }>({
-      sql: `SELECT g.id,g.client_id,g.user_id,g.team_id,g.scope,c.allowed_scope,(SELECT issued_scope FROM oauth_credentials WHERE hash=?) AS issued_scope,m.role,u.system_role,g.last_used_at,(SELECT json_group_array(s.id) ${sites}) AS ids
+      sql: `SELECT g.id,g.client_id,c.redirects,c.cimd_revision,c.cimd_binding,g.user_id,g.team_id,g.scope,c.allowed_scope,(SELECT issued_scope FROM oauth_credentials WHERE hash=?) AS issued_scope,m.role,u.system_role,g.last_used_at,(SELECT json_group_array(s.id) ${sites}) AS ids
  ${live} AND g.resource=? AND EXISTS(SELECT 1 FROM oauth_credentials t WHERE t.hash=? AND t.kind='access' AND ${credential})
  AND g.id=(SELECT grant_id FROM oauth_credentials WHERE hash=?)`,
       bindings: [digest(token), resource, digest(token), digest(token)],
     });
-    if (!row) return null;
+    if (!row || !currentBinding(row)) return null;
     const ids = JSON.parse(row.ids) as string[];
     const scopes = permitted(row.scope, row.role, row.system_role).filter(
       (s) =>

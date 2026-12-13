@@ -4050,6 +4050,8 @@ siteAnnotations:
   truncated: "部分標註未顯示，請開啟標註管理查看完整歷史。"
   ambiguousTime: "此本地時間出現兩次，請選擇對應的 UTC 偏移。"
 integrations:
+  resetDocument: "允許重新註冊"
+  resetDocumentConfirm: "允許已停用的文件用戶端重新註冊？原授權不會恢復。"
   futureSites: "所有可存取網站，包含未來新增的網站"
   remove: "移除"
   updated: "已更新存取權限"

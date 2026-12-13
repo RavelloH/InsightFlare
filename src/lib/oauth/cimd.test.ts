@@ -7,12 +7,18 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { createDatabaseRuntime } from "@/lib/db";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import { createSessionToken } from "@/lib/edge/auth/session-auth";
+import type { Env } from "@/lib/edge/types";
+import { integrations } from "@/lib/hono/routes/integrations";
 
+import { loadMigrations } from "../../../scripts/schema/database";
 import {
   authenticateDocumentClient,
   ensureDocumentClient,
   verifiedClient,
 } from "./cimd";
+import { digest, opaque } from "./core";
+import { supported } from "./scopes";
 import { OAuthStore } from "./store";
 afterEach(() => vi.unstubAllGlobals());
 const id = "https://chatgpt.com/oauth/codex/client.json";
@@ -94,12 +100,154 @@ it("honors a short cache lifetime and pins registration to the instance epoch", 
     db.close();
   }
 });
+it("upgrades pre-0056 client capabilities concurrently without changing old tokens or trusting drift", async () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const migrations = loadMigrations();
+    for (const m of migrations) if (m.file < "0056") db.exec(m.sql);
+    const origin = "https://instance.example.org",
+      token = opaque(),
+      resource = origin + "/mcp";
+    db.exec(`PRAGMA foreign_keys=ON;
+ INSERT INTO configs(config_key,value_json) VALUES('instance','{"epoch":"current","publicOrigin":"https://instance.example.org"}');
+ INSERT INTO users(id,email,username,system_role) VALUES('u','u@example.org','test','admin');
+ INSERT INTO teams(id,name,slug,owner_user_id) VALUES('t','Team','team','u');
+ INSERT INTO team_members(team_id,user_id,role) VALUES('t','u','owner');
+ INSERT INTO sites(id,team_id,name,domain) VALUES('s','t','Site','a.example.org');
+ INSERT INTO oauth_clients(id,name,redirects,registration,expires_at,allowed_scope) VALUES('${id}','Codex','${JSON.stringify([...doc.redirect_uris].reverse())}','manual',253402300799,'analysis:read analytics:read obsolete:read');
+ INSERT INTO oauth_grants(id,client_id,user_id,team_id,resource,redirect_uri,scope,expires_at) VALUES('g','${id}','u','t','${resource}','http://localhost/callback','analytics:read',unixepoch()+600);
+ INSERT INTO oauth_grant_sites VALUES('g','s');
+ INSERT INTO oauth_credentials(hash,grant_id,version,kind,issued_scope,expires_at,purge_at) VALUES('${digest(token)}','g',1,'access','analytics:read',unixepoch()+600,unixepoch()+600);`);
+    for (const m of migrations) if (m.file >= "0056") db.exec(m.sql);
+    const env = {
+      DB: createSqliteD1Database(db),
+      MAIN_SECRET: opaque(),
+    } as Env;
+    const store = new OAuthStore(createDatabaseRuntime(env.DB), "current");
+    vi.stubGlobal("fetch", async () => Response.json(doc));
+    const sync = () => ensureDocumentClient(store, id);
+    expect((await store.authenticate(token, resource))?.scopes).toEqual([
+      "analytics:read",
+    ]);
+    expect(await Promise.all(Array.from({ length: 8 }, sync))).toEqual(
+      Array(8).fill(true),
+    );
+    expect(
+      db.prepare("SELECT allowed_scope,cimd_revision FROM oauth_clients").get(),
+    ).toEqual({
+      allowed_scope: [...supported].sort().join(" "),
+      cimd_revision: 1,
+    });
+    expect((await store.authenticate(token, resource))?.scopes).toEqual([
+      "analytics:read",
+    ]);
+    const cookie =
+      "if_session=" +
+      (await createSessionToken(env, {
+        id: "u",
+        name: null,
+        username: "test",
+        passwordHash: null,
+        systemRole: "admin",
+      }));
+    const headers = { cookie, origin };
+    const verifier = opaque(),
+      redirect_uri = "http://localhost:1234/callback";
+    const params = new URLSearchParams({
+      client_id: id,
+      redirect_uri,
+      response_type: "code",
+      scope: "analytics:read event_schema:read",
+      code_challenge_method: "S256",
+      code_challenge: digest(verifier),
+    });
+    const page = await integrations.request(
+      origin + "/authorize?" + params,
+      { headers },
+      env,
+    );
+    const handle =
+      (await page.text()).match(/name="handle" value="([^"]+)"/)?.[1] ?? "";
+    const callback = await integrations.request(
+      origin + "/authorize",
+      {
+        method: "POST",
+        headers,
+        body: new URLSearchParams({
+          handle,
+          decision: "approve",
+          site: "s",
+          "event_schema:read": "yes",
+        }),
+      },
+      env,
+    );
+    const code = (await callback.text()).match(/code=([\w-]+)/)?.[1] ?? "";
+    const exchanged = await integrations.request(
+      origin + "/oauth/token",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          client_id: id,
+          grant_type: "authorization_code",
+          code,
+          redirect_uri,
+          code_verifier: verifier,
+          resource,
+        }),
+      },
+      env,
+    );
+    expect(await exchanged.json()).toMatchObject({
+      scope: "analytics:read event_schema:read",
+    });
+    expect((await store.authenticate(token, resource))?.scopes).toEqual([
+      "analytics:read",
+    ]);
+    db.exec("UPDATE oauth_clients SET cimd_binding='stale'");
+    expect(await sync()).toBe(false);
+    expect(await store.authenticate(token, resource)).toBeNull();
+    const admin = (action: string) =>
+      integrations.request(
+        origin + "/oauth/instance",
+        {
+          method: "POST",
+          headers: {
+            ...headers,
+            "x-insightflare-action": "instance",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ id, action, confirm: true }),
+        },
+        env,
+      );
+    expect((await admin("reset_document")).status).toBe(409);
+    expect((await admin("disable")).status).toBe(200);
+    expect(await sync()).toBe(false);
+    expect((await admin("reset_document")).status).toBe(200);
+    expect(await sync()).toBe(true);
+    expect(await store.authenticate(token, resource)).toBeNull();
+    db.exec(
+      `UPDATE oauth_clients SET redirects='["https://old.example.org/callback"]'`,
+    );
+    expect(await sync()).toBe(false);
+    expect(
+      await ensureDocumentClient(new OAuthStore(store.db, "old"), id),
+    ).toBe(false);
+  } finally {
+    db.close();
+  }
+});
 it("validates signed client assertions and atomically rejects replay, missing assertion and wrong audience", async () => {
   const db = new DatabaseSync(":memory:");
   try {
     db.exec(readFileSync("docs/schema.sql", "utf8"));
+    db.exec(
+      `INSERT INTO configs(config_key,value_json) VALUES('instance','{"epoch":"current"}')`,
+    );
     const store = new OAuthStore(
       createDatabaseRuntime(createSqliteD1Database(db)),
+      "current",
     );
     const chat = "https://chatgpt.com/oauth/client.json",
       jwks = "https://chatgpt.com/oauth/jwks.json",

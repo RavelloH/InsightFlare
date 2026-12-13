@@ -370,7 +370,9 @@ CREATE TABLE oauth_clients (
   registration TEXT NOT NULL CHECK(registration IN ('manual','dynamic')),
   disabled INTEGER NOT NULL DEFAULT 0,
   expires_at INTEGER NOT NULL,
-  created_at INTEGER NOT NULL DEFAULT (unixepoch())
+  created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  cimd_revision INTEGER NOT NULL DEFAULT 0,
+  cimd_binding TEXT
 );
 
 CREATE INDEX oauth_clients_expiry ON oauth_clients(expires_at);
@@ -800,4 +802,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0051_performance_reporting_task.sql'),
   ('0053_oauth.sql'),
   ('0054_oauth_login_requests.sql'),
-  ('0055_oauth_team_scope.sql');
+  ('0055_oauth_team_scope.sql'),
+  ('0056_oauth_client_bindings.sql');

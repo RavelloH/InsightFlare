@@ -4063,6 +4063,8 @@ siteAnnotations:
   truncated: "一部の注釈が表示されていません。注釈管理ですべての履歴を確認できます。"
   ambiguousTime: "このローカル時刻は2回発生します。UTC オフセットを選択してください。"
 integrations:
+  resetDocument: "再登録を許可"
+  resetDocumentConfirm: "無効にしたクライアントの再登録を許可しますか？以前の許可は復元されません。"
   futureSites: "今後追加されるサイトを含むアクセス可能な全サイト"
   remove: "削除"
   updated: "アクセス権を更新しました"

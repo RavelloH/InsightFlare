@@ -105,6 +105,7 @@ function InstanceSettings() {
           name: string;
           redirects: string;
           allowed_scope: string;
+          disabled: number;
         }[];
       };
     },
@@ -181,15 +182,25 @@ function InstanceSettings() {
                       size="sm"
                       disabled={busy}
                       onClick={() => {
-                        if (window.confirm(t.disableConfirm + "\n" + client.id))
+                        if (
+                          window.confirm(
+                            (client.disabled
+                              ? t.resetDocumentConfirm
+                              : t.disableConfirm) +
+                              "\n" +
+                              client.id,
+                          )
+                        )
                           void submit({
-                            action: "disable",
+                            action: client.disabled
+                              ? "reset_document"
+                              : "disable",
                             id: client.id,
                             confirm: true,
                           });
                       }}
                     >
-                      {t.disable}
+                      {client.disabled ? t.resetDocument : t.disable}
                     </Button>
                   </div>
                 ))}

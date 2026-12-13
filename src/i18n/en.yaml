@@ -4175,6 +4175,8 @@ siteAnnotations:
   truncated: "Some annotations are not shown. Open annotations to browse all history."
   ambiguousTime: "This local time occurs twice. Choose the UTC offset."
 integrations:
+  resetDocument: "Allow new registration"
+  resetDocumentConfirm: "Allow this disabled document client to register again? Previous access stays revoked."
   futureSites: "All accessible sites, including future sites"
   remove: "Remove"
   updated: "Access updated"

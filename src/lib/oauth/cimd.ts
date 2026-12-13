@@ -108,32 +108,102 @@ export async function verifiedClient(id: string) {
     return null;
   return pin;
 }
+// Increment for a reviewed capability change. Authentication/redirect changes
+// require explicit revocation and re-registration, never an in-place upgrade.
+const revision = 1;
+export const documentClients = Array.from(trusted, ([id, { name }]) => ({
+  id,
+  name,
+}));
+const scope = [...supported].sort().join(" ");
+function binding(id: string, redirects: string[]) {
+  return digest(
+    JSON.stringify([
+      id,
+      [...redirects].sort(),
+      id === chat ? ["private_key_jwt", "RS256", keys] : ["none"],
+    ]),
+  );
+}
+type Registration = {
+  client_id: string;
+  redirects: string;
+  cimd_binding: string | null;
+  cimd_revision: number;
+};
+export function currentBinding(row: Registration) {
+  const id = row.client_id;
+  if (!id.startsWith("https://")) return true;
+  const pin = trusted.get(id);
+  if (!pin || row.cimd_revision > revision) return false;
+  const stored = z.array(z.string()).safeParse(JSON.parse(row.redirects));
+  if (
+    !stored.success ||
+    JSON.stringify(stored.data.sort()) !==
+      JSON.stringify([...pin.redirects].sort())
+  )
+    return false;
+  // Pre-0056 registrations were public except for the ChatGPT RS256 client.
+  const active = binding(id, pin.redirects);
+  return row.cimd_revision === 0
+    ? row.cimd_binding === null && legacyBindings.has(active)
+    : row.cimd_binding === active;
+}
+const legacyBindings = new Set([
+  "JKCholSJ7UDCOsGhR2Yg5BWSlCtAuKncIsxAHaj_IWs", // Claude Code
+  "iVEhmyrfRvn3T15sOaNffP7gawUKh89OjPiZpvALdK0", // Claude
+  "PdSC-qyFADU_RWSz3EwoNWsbs5L-bVxZj2GkuLKnq2M", // Codex
+  "6rVRTqh6bgMn_zfRP7_7DIuhhvByD1fy3GpUsc-0EcU", // ChatGPT
+]);
+async function synchronize(
+  store: OAuthStore,
+  id: string,
+  pin: { name: string; redirects: string[] },
+) {
+  const fingerprint = binding(id, pin.redirects);
+  const read = () =>
+    store.db.first<Registration & { allowed_scope: string; disabled: number }>({
+      sql: "SELECT id AS client_id,redirects,cimd_revision,cimd_binding,allowed_scope,disabled FROM oauth_clients WHERE id=? AND registration='manual' AND secret_hash IS NULL AND expires_at>unixepoch() AND EXISTS(SELECT 1 FROM configs WHERE config_key='instance' AND json_extract(value_json,'$.epoch')=?)",
+      bindings: [id, store.epoch],
+    });
+  const found = await read();
+  if (found && (found.disabled || !currentBinding(found))) return false;
+  if (found?.cimd_revision === revision && found.allowed_scope === scope)
+    return true;
+  // CAS includes the previous binding and instance epoch. Never touch grants,
+  // issued_scope or the disabled flag, even on concurrent first registration.
+  await store.db.run({
+    sql: `INSERT INTO oauth_clients(id,name,redirects,registration,expires_at,allowed_scope,cimd_revision,cimd_binding)
+ SELECT ?,?,?,'manual',253402300799,?,?,? WHERE EXISTS(SELECT 1 FROM configs WHERE config_key='instance' AND json_extract(value_json,'$.epoch')=?)
+ ON CONFLICT(id) DO UPDATE SET allowed_scope=excluded.allowed_scope,cimd_revision=excluded.cimd_revision,cimd_binding=excluded.cimd_binding
+ WHERE registration='manual' AND disabled=0 AND secret_hash IS NULL AND cimd_revision=? AND cimd_binding IS ? AND redirects=? AND allowed_scope=?`,
+    bindings: [
+      id,
+      pin.name,
+      JSON.stringify(pin.redirects),
+      scope,
+      revision,
+      fingerprint,
+      store.epoch,
+      found?.cimd_revision ?? -1,
+      found?.cimd_binding ?? null,
+      found?.redirects ?? "",
+      found?.allowed_scope ?? "",
+    ],
+  });
+  const actual = await read();
+  return (
+    !!actual &&
+    !actual.disabled &&
+    currentBinding(actual) &&
+    actual.cimd_revision === revision &&
+    actual.allowed_scope === scope
+  );
+}
 export async function ensureDocumentClient(store: OAuthStore, id: string) {
   try {
     const pin = await verifiedClient(id);
-    if (!pin) return false;
-    const redirects = JSON.stringify(pin.redirects);
-    // D1 stores only reviewed local registration data, never a fetched document.
-    const scope = supported.join(" ");
-    const found = await store.db.first<{
-      redirects: string;
-      disabled: number;
-      allowed_scope: string;
-    }>({
-      sql: "SELECT redirects,disabled,allowed_scope FROM oauth_clients WHERE id=?",
-      bindings: [id],
-    });
-    if (found)
-      return (
-        !found.disabled &&
-        found.redirects === redirects &&
-        found.allowed_scope === scope
-      );
-    await store.db.run({
-      sql: "INSERT INTO oauth_clients(id,name,redirects,registration,expires_at,allowed_scope) SELECT ?,?,?,'manual',253402300799,? WHERE EXISTS(SELECT 1 FROM configs WHERE config_key='instance' AND json_extract(value_json,'$.epoch')=?) ON CONFLICT(id) DO NOTHING",
-      bindings: [id, pin.name, redirects, scope, store.epoch],
-    });
-    return true;
+    return !!pin && (await synchronize(store, id, pin));
   } catch {
     return false;
   }
@@ -154,7 +224,8 @@ export async function authenticateDocumentClient(
   endpoint: string,
 ) {
   try {
-    if (!(await verifiedClient(id)) || form.has("client_secret")) return false;
+    if (form.has("client_secret") || !(await ensureDocumentClient(store, id)))
+      return false;
     if (id !== chat)
       return (
         !form.has("client_assertion") && !form.has("client_assertion_type")

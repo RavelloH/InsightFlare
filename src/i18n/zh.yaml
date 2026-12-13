@@ -4047,6 +4047,8 @@ siteAnnotations:
   truncated: "部分标注未显示，请打开标注管理查看完整历史。"
   ambiguousTime: "该本地时间出现两次，请选择对应的 UTC 偏移。"
 integrations:
+  resetDocument: "允许重新注册"
+  resetDocumentConfirm: "允许已禁用的文档客户端重新注册？原授权不会恢复。"
   futureSites: "全部可访问站点，包括未来新增站点"
   remove: "移除"
   updated: "已更新访问权限"

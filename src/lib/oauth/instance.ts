@@ -5,6 +5,7 @@ import { readConfig } from "@/lib/edge/system-config";
 import type { Env } from "@/lib/edge/types";
 import { canonicalOrigin } from "@/lib/instance-origin";
 
+import { documentClients } from "./cimd";
 import { opaque } from "./core";
 import { body, error, registration } from "./http";
 import { parseProtocolJson } from "./json";
@@ -42,7 +43,18 @@ const change = z.discriminatedUnion("action", [
   }),
   z.strictObject({
     action: z.literal("disable"),
-    id: z.string().regex(/^manual:[a-z0-9_-]{1,64}$/),
+    id: z
+      .string()
+      .refine(
+        (id) =>
+          /^manual:[a-z0-9_-]{1,64}$/.test(id) ||
+          documentClients.some((c) => c.id === id),
+      ),
+    confirm: z.literal(true),
+  }),
+  z.strictObject({
+    action: z.literal("reset_document"),
+    id: z.string().refine((id) => documentClients.some((c) => c.id === id)),
     confirm: z.literal(true),
   }),
 ]);
@@ -60,8 +72,8 @@ export async function instanceSettings(
   const db = store.db;
   if (request.method === "GET") {
     const clients = await db.all({
-      sql: "SELECT id,name,redirects,allowed_scope FROM oauth_clients WHERE registration='manual' AND disabled=0 AND id LIKE 'manual:%' ORDER BY id LIMIT 100",
-      bindings: [],
+      sql: "SELECT id,name,redirects,allowed_scope,disabled FROM oauth_clients WHERE registration='manual' AND ((disabled=0 AND id LIKE 'manual:%') OR id IN(SELECT value FROM json_each(?))) ORDER BY id LIMIT 104",
+      bindings: [JSON.stringify(documentClients.map((c) => c.id))],
     });
     return Response.json({
       candidate: origin,
@@ -132,7 +144,15 @@ export async function instanceSettings(
   } else {
     if (!instance || instance.publicOrigin !== origin)
       return error("invalid_origin", 409);
-    if (input.action === "register") {
+    if (input.action === "reset_document") {
+      // Only after explicit disable (including revocation). The next consent
+      // must fetch and verify the reviewed document from scratch.
+      const result = await db.run({
+        sql: `DELETE FROM oauth_clients WHERE registration='manual' AND id=? AND disabled=1 AND ${admin} AND ${currentEpoch}`,
+        bindings: [input.id, actor, instance.epoch],
+      });
+      if (result.meta.changes !== 1) return error("registration_conflict", 409);
+    } else if (input.action === "register") {
       const c = input.client;
       const insert = await db.run({
         sql: `INSERT INTO oauth_clients(id,name,redirects,registration,expires_at,application_type,allow_refresh,allowed_scope) SELECT ?,?,?,'manual',253402300799,?,?,? WHERE ${admin} AND ${currentEpoch} AND (SELECT count(*) FROM oauth_clients WHERE registration='manual' AND disabled=0 AND id LIKE 'manual:%')<100 ON CONFLICT(id) DO NOTHING`,
