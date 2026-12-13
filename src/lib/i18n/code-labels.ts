@@ -11,6 +11,16 @@ const COUNTRY_LABEL_OVERRIDES: Partial<Record<Locale, Record<string, string>>> =
     },
   };
 
+// Cloudflare uses T1 for Tor and XX for an unknown country. ZZ is a
+// legacy unknown-region sentinel. Neither represents a geographic country.
+const SPECIAL_COUNTRY_LABELS: Record<Locale, { tor: string; unknown: string }> =
+  {
+    en: { tor: "Tor Anonymous Network", unknown: "Unknown" },
+    zh: { tor: "Tor 匿名网络", unknown: "未知" },
+    "zh-tw": { tor: "Tor 匿名網路", unknown: "未知" },
+    ja: { tor: "Tor 匿名ネットワーク", unknown: "不明" },
+  };
+
 export const COUNTRY_PRIMARY_LANGUAGE_CODE: Record<string, string> = {
   CN: "zh",
   HK: "zh-tw",
@@ -192,6 +202,13 @@ export function resolveCountryLabel(
   unknownLabel: string,
 ): { label: string; code: string | null } {
   const value = raw.trim();
+  const special = value.toUpperCase();
+  if (special === "T1") {
+    return { label: SPECIAL_COUNTRY_LABELS[locale].tor, code: "T1" };
+  }
+  if (special === "XX" || special === "ZZ") {
+    return { label: SPECIAL_COUNTRY_LABELS[locale].unknown, code: null };
+  }
   const code = normalizeCountryCode(value);
   if (!code) {
     return {
@@ -260,7 +277,7 @@ export function resolveCountryFlagCode(
   countryCode: string | null,
   locale: Locale,
 ): string | null {
-  if (!countryCode) return null;
+  if (!countryCode || /^(T1|XX|ZZ)$/i.test(countryCode.trim())) return null;
   if (locale === "zh" && countryCode === "TW") return "CN";
   if (countryCode === "GB") return "GB-UKM";
   return countryCode;

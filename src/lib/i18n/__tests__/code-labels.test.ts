@@ -41,15 +41,47 @@ describe("Regional Code and Language Translation Resolvers", () => {
 
     it("should fall back to raw input as label for non-empty invalid region codes, and use unknownLabel for empty/whitespace", () => {
       // Non-empty invalid code retains the raw value as label
-      const invalidCode = resolveCountryLabel("ZZ", "en", "Default Unknown");
+      const invalidCode = resolveCountryLabel(
+        "invalid",
+        "en",
+        "Default Unknown",
+      );
       expect(invalidCode.code).toBeNull();
-      expect(invalidCode.label).toBe("ZZ");
+      expect(invalidCode.label).toBe("invalid");
 
       // Empty/whitespace code uses unknownLabel
       const emptyCode = resolveCountryLabel("   ", "zh", "未知");
       expect(emptyCode.code).toBeNull();
       expect(emptyCode.label).toBe("未知");
     });
+  });
+
+  describe("special country codes", () => {
+    it.each([
+      ["en", "Tor Anonymous Network", "Unknown"],
+      ["zh", "Tor 匿名网络", "未知"],
+      ["zh-tw", "Tor 匿名網路", "未知"],
+      ["ja", "Tor 匿名ネットワーク", "不明"],
+    ] as const)(
+      "localizes Tor and unknown in %s without flags",
+      (locale, tor, unknown) => {
+        for (const value of ["T1", " t1 "]) {
+          expect(resolveCountryLabel(value, locale, unknown)).toEqual({
+            label: tor,
+            code: "T1",
+          });
+        }
+        for (const value of ["XX", " xx ", "ZZ", " zz ", "", "  "]) {
+          expect(resolveCountryLabel(value, locale, unknown)).toEqual({
+            label: unknown,
+            code: null,
+          });
+        }
+        for (const code of ["T1", "XX", "ZZ", "t1"]) {
+          expect(resolveCountryFlagCode(code, locale)).toBeNull();
+        }
+      },
+    );
   });
 
   describe("resolveLanguageLabel", () => {

@@ -36,6 +36,12 @@ describe("country filter presentation", () => {
         ?.value,
     ).toBe("US");
   });
+  it("searches localized Tor labels while preserving provider codes", () => {
+    const options = countryFilterOptions("zh", [], [], "Tor 匿名网络");
+    expect(countryFilterSelection(options, "Tor 匿名网络")?.value).toBe("T1");
+    expect(countryFilterLabel("XX", "ja")).toBe("不明");
+    expect(countryFilterLabel("ZZ", "zh")).toBe("未知");
+  });
   it("prioritizes observed traffic and keeps unknown/legacy selected codes", () => {
     const options = countryFilterOptions(
       "en",
@@ -50,7 +56,9 @@ describe("country filter presentation", () => {
       "JP",
       "US",
     ]);
-    expect(options.find((option) => option.value === "ZZ")?.label).toBe("ZZ");
+    expect(options.find((option) => option.value === "ZZ")?.label).toBe(
+      "Unknown",
+    );
     expect(options.find((option) => option.value === "UK")?.value).toBe("UK");
     expect(
       options.find((option) => option.value === "CN")?.occurrences,
