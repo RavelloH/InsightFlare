@@ -14,6 +14,7 @@ import { opaque } from "./core";
 import { readInstance } from "./instance";
 it("requires exact HTTPS origins", () => {
   for (const value of [
+    "https://[",
     "https://EXAMPLE.org",
     "https://a.org/",
     "https://a.org:443",
@@ -25,6 +26,20 @@ it("requires exact HTTPS origins", () => {
   ])
     expect(canonicalOrigin(value)).toBe(false);
   expect(canonicalOrigin("https://example.workers.dev:8443")).toBe(true);
+});
+it("fails closed when an existing instance has no epoch", async () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(readFileSync("docs/schema.sql", "utf8"));
+    db.prepare(
+      "INSERT INTO configs(config_key,value_json) VALUES('instance',?)",
+    ).run(JSON.stringify({ publicOrigin: "https://primary.example.org" }));
+    await expect(
+      readInstance({ DB: createSqliteD1Database(db) } as Env),
+    ).rejects.toThrow("invalid_instance");
+  } finally {
+    db.close();
+  }
 });
 it("requires admin confirmation, serializes initialization and invalidates old authority across ABA", async () => {
   const db = new DatabaseSync(":memory:");
@@ -74,7 +89,14 @@ it("requires admin confirmation, serializes initialization and invalidates old a
       previous,
       confirm: true,
     });
+    const settings = (origin: string) =>
+      integrations.request(
+        origin + "/oauth/instance",
+        { headers: { cookie } },
+        env,
+      );
     const first = change(a, null);
+    expect((await settings(a)).status).toBe(403);
     expect((await post(a, first)).status).toBe(403);
     db.exec("UPDATE users SET system_role='admin'");
     expect((await post(a, first, { cookie: "" })).status).toBe(403);
@@ -86,7 +108,20 @@ it("requires admin confirmation, serializes initialization and invalidates old a
         })
       ).status,
     ).toBe(409);
+    expect(
+      (await post(a, first, { authorization: "Bearer other" })).status,
+    ).toBe(403);
+    expect(
+      (await post(a, first, { "content-type": "text/plain" })).status,
+    ).toBe(400);
+    expect((await post(a, { ...first, confirm: false })).status).toBe(400);
     expect(await readInstance(env)).toBeNull();
+    expect(await (await settings(a)).json()).toEqual({
+      candidate: a,
+      publicOrigin: null,
+      epoch: null,
+      clients: [],
+    });
     expect(
       (await Promise.all([post(a, first), post(a, first)]))
         .map((r) => r.status)
@@ -98,7 +133,16 @@ it("requires admin confirmation, serializes initialization and invalidates old a
       client_name: "test",
       redirect_uris: ["https://app.example.org/cb"],
     };
+    expect((await post(b, { action: "register", client })).status).toBe(409);
     expect((await post(a, { action: "register", client })).status).toBe(200);
+    const snapshot = await settings(b);
+    expect(snapshot.headers.get("cache-control")).toBe("no-store");
+    expect(await snapshot.json()).toMatchObject({
+      candidate: b,
+      publicOrigin: a,
+      epoch: initial.epoch,
+      clients: [{ id: client.client_id, name: client.client_name }],
+    });
     expect((await post(a, { action: "register", client })).status).toBe(409);
     db.exec(`INSERT INTO teams(id,name,slug,owner_user_id) VALUES('t','T','team','u');
  INSERT INTO team_members(team_id,user_id) VALUES('t','u');

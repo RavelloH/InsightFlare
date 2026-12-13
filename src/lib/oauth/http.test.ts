@@ -41,6 +41,7 @@ it("keeps integrations disabled on unconfigured or secondary origins", async () 
   }
 });
 it("checks exact HTTPS and loopback registrations", () => {
+  expect(registered("https://[", ["https://["])).toBe(false);
   expect(registered("http://127.0.0.1:456/cb", ["http://127.0.0.1/cb"])).toBe(
     true,
   );
@@ -55,6 +56,85 @@ it("checks exact HTTPS and loopback registrations", () => {
     "https://example.org/?code=bad",
   ])
     expect(callback(value)).toBeNull();
+});
+it("rejects malformed protocol bodies and prevents a code-only client from refreshing", async () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(readFileSync("docs/schema.sql", "utf8"));
+    const origin = "https://app.example.org";
+    db.prepare(
+      "INSERT INTO configs(config_key,value_json) VALUES('instance',?)",
+    ).run(JSON.stringify({ publicOrigin: origin, epoch: opaque() }));
+    const env = {
+      DB: createSqliteD1Database(db),
+      MAIN_SECRET: opaque(),
+    } as Env;
+    const send = (path: string, init?: RequestInit) =>
+      integrations.request(origin + path, init, env);
+    const form = (path: string, body: string) =>
+      send(path, {
+        method: "POST",
+        body: new URLSearchParams(body),
+        headers: { origin },
+      });
+    expect(
+      await (await send("/.well-known/oauth-protected-resource/mcp")).json(),
+    ).toMatchObject({
+      resource: origin + "/mcp",
+      authorization_servers: [origin],
+    });
+    expect((await send("/mcp")).status).toBe(405);
+    expect((await send("/oauth/token")).status).toBe(400);
+    expect((await send("/authorize?state=1&state=2")).status).toBe(400);
+    expect((await send("/authorize", { method: "PUT" })).status).toBe(400);
+    expect((await form("/authorize", "decision=approve")).status).toBe(403);
+    expect((await send("/oauth/grants")).status).toBe(401);
+    expect(
+      (
+        await send("/oauth/grants", {
+          headers: { authorization: "Bearer other" },
+        })
+      ).status,
+    ).toBe(403);
+    for (const body of ["{", " ".repeat(16385), new Uint8Array([255])]) {
+      const result = await send("/oauth/register", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      });
+      expect(result.status).toBe(400);
+    }
+    expect(
+      (await send("/oauth/register", { method: "POST", body: "{}" })).status,
+    ).toBe(400);
+    const registration = await send("/oauth/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        redirect_uris: ["https://client.example.org/cb"],
+        grant_types: ["authorization_code"],
+      }),
+    });
+    expect(registration.status).toBe(201);
+    const { client_id } = (await registration.json()) as { client_id: string };
+    for (const [suffix, reason] of [
+      ["grant_type=password", "unsupported_grant_type"],
+      ["grant_type=refresh_token", "unauthorized_client"],
+      ["client_assertion=unexpected", "invalid_client"],
+      ["client_id=another", "invalid_request"],
+    ]) {
+      const result = await form(
+        "/oauth/token",
+        "client_id=" + client_id + "&" + suffix,
+      );
+      expect(await result.json()).toEqual({ error: reason });
+    }
+    expect((await form("/oauth/revoke", "client_id=" + client_id)).status).toBe(
+      400,
+    );
+  } finally {
+    db.close();
+  }
 });
 for (const method of ["none", "client_secret_post"]) {
   it(
@@ -160,6 +240,34 @@ for (const method of ["none", "client_secret_post"]) {
           code_challenge_method: "S256",
           code_challenge: digest("x".repeat(43)),
         });
+        for (const [key, value, error] of [
+          ["response_type", "token", "unsupported_response_type"],
+          ["code_challenge_method", "plain", "invalid_request"],
+          ["resource", origin + "/other", "invalid_target"],
+        ]) {
+          const invalid = new URLSearchParams(authParams);
+          invalid.set(key, value);
+          const response = await send("/authorize?" + invalid);
+          expect(response.status).toBe(303);
+          expect(
+            new URL(response.headers.get("location")!).searchParams.get(
+              "error",
+            ),
+          ).toBe(error);
+        }
+        expect(
+          (await post("/authorize", { decision: "other" }, { cookie, origin }))
+            .status,
+        ).toBe(400);
+        expect(
+          (
+            await post(
+              "/authorize",
+              { decision: "approve", site: "" },
+              { cookie, origin },
+            )
+          ).status,
+        ).toBe(400);
         const rejected = await send(
           "/authorize?" + authParams + "&scope=analytics:read+analysis:read",
         );
@@ -563,6 +671,28 @@ for (const method of ["none", "client_secret_post"]) {
           await hashApiKeySecret(env, key.apiKey),
           JSON.stringify(["analytics:read"]),
         );
+        const malformed = (body: string, type = "application/json") =>
+          send("/mcp", {
+            method: "POST",
+            headers: {
+              authorization: "Bearer " + access_token,
+              "content-type": type,
+            },
+            body,
+          });
+        expect((await malformed("{}", "text/plain")).status).toBe(415);
+        for (const [body, status, code] of [
+          ["{", 400, -32700],
+          ["x".repeat(65537), 413, -32700],
+          [JSON.stringify({ id: "界".repeat(200) }), 400, -32600],
+        ] as const) {
+          const response = await malformed(body);
+          expect(response.status).toBe(status);
+          expect(await response.json()).toMatchObject({
+            id: null,
+            error: { code },
+          });
+        }
         const rpc = (
           method: string,
           params: Record<string, unknown>,
@@ -848,6 +978,12 @@ for (const method of ["none", "client_secret_post"]) {
               })
             ).isError,
           ).toBe(true);
+          for (const type of ["funnel", "saved_filter"]) {
+            expect(
+              (await call("get_resource", { subject, type, id: "missing" }))
+                .isError,
+            ).toBe(true);
+          }
           const goal = { subject, type: "goal" };
           const create = {
             ...goal,
@@ -858,6 +994,19 @@ for (const method of ["none", "client_secret_post"]) {
           expect(
             (await call("save_resource", create)).structuredContent,
           ).toMatchObject({ executed: false });
+          expect(
+            (await call("save_resource", { ...create, id: "already-set" }))
+              .isError,
+          ).toBe(true);
+          expect(
+            (
+              await call("save_resource", {
+                ...create,
+                dryRun: false,
+                idempotencyKey: undefined,
+              })
+            ).isError,
+          ).toBe(true);
           const created = await call("save_resource", {
             ...create,
             dryRun: false,
@@ -914,9 +1063,22 @@ for (const method of ["none", "client_secret_post"]) {
             expectedVersion: version,
           };
           expect(
+            (await call("save_resource", { ...update, dryRun: true }))
+              .structuredContent,
+          ).toMatchObject({ executed: false });
+          expect(
             (await call("save_resource", update)).structuredContent.data.name,
           ).toBe("updated");
           expect((await call("save_resource", update)).isError).toBe(true);
+          expect(
+            (
+              await call("delete_resource", {
+                ...item,
+                confirmId: item.id,
+                expectedVersion: version,
+              })
+            ).isError,
+          ).toBe(true);
           const preview = await call("delete_resource", item);
           expect(preview.structuredContent.preview).toBe(true);
           expect(
@@ -933,6 +1095,24 @@ for (const method of ["none", "client_secret_post"]) {
             (await call("query_system", { type: "tasks" })).structuredContent
               .data.status,
           ).toBe("no_data");
+          db.exec(
+            "INSERT INTO scheduled_task_runs(id,invocation_id,task_key,task_name,trigger_type,status,started_at_ms,error_message,expires_at) VALUES('run','i','cleanup','Cleanup','cron','failed',1,'private-error',unixepoch()+60)",
+          );
+          const task = { type: "task_run", id: "run" };
+          expect(
+            (await call("get_system_detail", task)).structuredContent.data,
+          ).toEqual({
+            id: "run",
+            task_key: "cleanup",
+            status: "failed",
+            started_at_ms: 1,
+            finished_at_ms: null,
+            duration_ms: null,
+          });
+          db.exec(
+            "UPDATE scheduled_task_runs SET scope_type='team',scope_id='t'",
+          );
+          expect((await call("get_system_detail", task)).isError).toBe(true);
           const event = {
             type: "event",
             subject,
@@ -1000,6 +1180,25 @@ for (const method of ["none", "client_secret_post"]) {
               type,
               timeRange: { kind: "preset", preset: "last_7_days" },
             };
+            const detail = await callResult("get_record", {
+              ...request,
+              id: expected,
+            });
+            expect(detail.data[key]).toBe(expected);
+            expect(JSON.stringify(detail)).not.toMatch(
+              /private-query|private-value/,
+            );
+            if (type !== "event") {
+              const related = await callResult("search_records", {
+                ...request,
+                type: "event",
+                relatedTo: { type, id: expected },
+              });
+              expect(related.data.length).toBeGreaterThan(0);
+              expect(JSON.stringify(related)).not.toMatch(
+                /private-query|private-value|event102/,
+              );
+            }
             const page = await callResult("search_records", request);
             expect(
               page.data.map((row: Record<string, string>) => row[key]),
@@ -1150,6 +1349,25 @@ for (const method of ["none", "client_secret_post"]) {
           ).json()) as {
             grants: { id: string; resource: string; active: number }[];
           };
+        expect(
+          (await send("/oauth/grants?offset=-1", { headers: { cookie } }))
+            .status,
+        ).toBe(400);
+        expect(
+          (await post("/oauth/grants", { mode: "grant" }, { cookie })).status,
+        ).toBe(403);
+        expect(
+          (await post("/oauth/grants", { mode: "grant" }, { cookie, origin }))
+            .status,
+        ).toBe(400);
+        for (const scope of ["unknown", "analytics:read"]) {
+          const response = await post(
+            "/oauth/grants",
+            { mode: "restrict", id: "missing", scope },
+            { cookie, origin },
+          );
+          expect(await response.json()).toEqual({ error: "invalid_scope" });
+        }
         const owner = await grants(cookie);
         const mcpGrant = owner.grants.find(
           (g) => g.resource === origin + "/mcp",
