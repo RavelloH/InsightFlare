@@ -22997,32 +22997,32 @@ paths:
               example:
                 data:
                   currencies:
-                    - currency: a1a
+                    - currency: USD
                       exponent: 0
-                      grossMinor: grossMinor_1
-                      refundsMinor: refundsMinor_1
-                      netMinor: netMinor_1
+                      grossMinor: "1299000"
+                      refundsMinor: "45900"
+                      netMinor: "1253100"
                       orders: 0
                       refunds: 0
-                      averageOrderValueMinor: averageOrderValueMinor_1
+                      averageOrderValueMinor: "8660"
                       refundRateSameWindow: 0
-                    - currency: a1a
+                    - currency: EUR
                       exponent: 0
-                      grossMinor: grossMinor_1
-                      refundsMinor: refundsMinor_1
-                      netMinor: netMinor_1
+                      grossMinor: "468500"
+                      refundsMinor: "0"
+                      netMinor: "468500"
                       orders: 0
                       refunds: 0
-                      averageOrderValueMinor: averageOrderValueMinor_1
+                      averageOrderValueMinor: "5206"
                       refundRateSameWindow: 0
-                    - currency: a1a
+                    - currency: JPY
                       exponent: 0
-                      grossMinor: grossMinor_1
-                      refundsMinor: refundsMinor_1
-                      netMinor: netMinor_1
+                      grossMinor: "2400000"
+                      refundsMinor: "120000"
+                      netMinor: "2280000"
                       orders: 0
                       refunds: 0
-                      averageOrderValueMinor: averageOrderValueMinor_1
+                      averageOrderValueMinor: "15000"
                       refundRateSameWindow: 0
                   diagnostics:
                     unmatchedRefunds: 0

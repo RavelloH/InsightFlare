@@ -247,7 +247,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -305,7 +305,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -363,7 +363,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -421,7 +421,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -479,7 +479,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -537,7 +537,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -595,7 +595,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -653,7 +653,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -711,7 +711,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -769,7 +769,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -827,7 +827,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -885,7 +885,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -943,7 +943,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -1001,7 +1001,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -1059,7 +1059,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -1117,7 +1117,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -1175,7 +1175,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -1233,7 +1233,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -1291,7 +1291,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -1349,7 +1349,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -1407,7 +1407,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -1465,7 +1465,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -1523,7 +1523,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -1581,7 +1581,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -1639,7 +1639,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -1697,7 +1697,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -1755,7 +1755,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -1813,7 +1813,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -1871,7 +1871,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -1929,7 +1929,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -1987,7 +1987,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -2045,7 +2045,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -2103,7 +2103,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -2161,7 +2161,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -2219,7 +2219,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -2277,7 +2277,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -2335,7 +2335,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -2393,7 +2393,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -2451,7 +2451,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
@@ -2509,7 +2509,7 @@ rebuilt AS MATERIALIZED (
     AND (SELECT count(*) FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk) = e.node_count
     AND (SELECT count(*) FROM custom_event_json_values v WHERE v.event_pk = e.event_pk) = e.value_count
     AND NOT EXISTS (SELECT 1 FROM custom_event_json_nodes n WHERE n.event_pk = e.event_pk AND n.key_id IS NOT NULL GROUP BY n.parent_node_id, n.key_id HAVING count(*) > 1)
-    AND json_valid(payload || closes) AND json_type(payload || closes) = 'object'
+    AND CASE WHEN json_valid(payload || closes) THEN json_type(payload || closes) END = 'object'
     THEN payload || closes END FROM last) AS payload
   FROM chosen e
 )
