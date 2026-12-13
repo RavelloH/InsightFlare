@@ -76,7 +76,7 @@ CREATE TABLE team_members(team_id TEXT,user_id TEXT,site_ids_json TEXT,role TEXT
 INSERT INTO users VALUES('u','user');
 INSERT INTO sites VALUES('s','t');
 INSERT INTO team_members VALUES('t','u','[]','member');
-${readFileSync("migrations/0052_oauth.sql", "utf8")}
+${readFileSync("migrations/0053_oauth.sql", "utf8")}
 INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('c','Client','[]','manual',unixepoch()+10000);`;
   await db.batch(
     sql

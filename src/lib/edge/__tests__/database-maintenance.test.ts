@@ -66,9 +66,9 @@ CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
       );
       CREATE TABLE notification_messages (id TEXT PRIMARY KEY, expires_at INTEGER);
     `);
-    d1.db.exec(readFileSync("migrations/0052_oauth.sql", "utf8"));
+    d1.db.exec(readFileSync("migrations/0053_oauth.sql", "utf8"));
     d1.db.exec(
-      readFileSync("migrations/0053_oauth_login_requests.sql", "utf8"),
+      readFileSync("migrations/0054_oauth_login_requests.sql", "utf8"),
     );
     d1.db.exec("INSERT INTO oauth_limits VALUES ('expired',1,0)");
     const now = Math.floor(Date.now() / 1000);
