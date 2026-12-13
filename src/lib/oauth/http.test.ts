@@ -86,11 +86,118 @@ for (const method of ["none", "client_secret_post"]) {
           });
         expect((await send("/mcp", { method: "POST" })).status).toBe(401);
         const redirect_uri = "https://client.example.org/callback";
+        const meta = await send("/.well-known/oauth-authorization-server");
+        expect(await meta.json()).toMatchObject({
+          authorization_response_iss_parameter_supported: true,
+        });
+        const register = (data: object) =>
+          send("/oauth/register", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(data),
+          });
+        const native = {
+          application_type: "native",
+          redirect_uris: ["http://127.0.0.1/cb"],
+          grant_types: ["authorization_code"],
+          ignored_extension: true,
+        };
+        expect(
+          (await register({ ...native, application_type: "web" })).status,
+        ).toBe(400);
+        expect(
+          (
+            await register({
+              ...native,
+              grant_types: ["authorization_code", "authorization_code"],
+            })
+          ).status,
+        ).toBe(400);
+        const publicClient = (await (await register(native)).json()) as {
+          client_id: string;
+        };
+        expect(publicClient).toMatchObject({
+          application_type: "native",
+          grant_types: ["authorization_code"],
+          scope: "analytics:read",
+        });
+        expect(publicClient).not.toHaveProperty("ignored_extension");
+        const authParams = new URLSearchParams({
+          client_id: publicClient.client_id,
+          redirect_uri: "http://127.0.0.1:4000/cb",
+          state: "ok",
+          response_type: "code",
+          code_challenge_method: "S256",
+          code_challenge: digest("x".repeat(43)),
+        });
+        const rejected = await send(
+          "/authorize?" + authParams + "&scope=analytics:read+analysis:read",
+        );
+        expect(rejected.status).toBe(303);
+        const location = new URL(rejected.headers.get("location")!);
+        expect(Object.fromEntries(location.searchParams)).toEqual({
+          state: "ok",
+          iss: origin,
+          error: "invalid_scope",
+        });
+        env.OAUTH_PUBLIC_CLIENTS = JSON.stringify([
+          { ...native, client_id: "manual:test" },
+        ]);
+        authParams.set("client_id", "manual:test");
+        const manual = () =>
+          send("/authorize?" + authParams, { headers: { cookie } });
+        const manualPage = await manual();
+        expect(manualPage.status).toBe(200);
+        const manualHandle =
+          (await manualPage.text()).match(
+            /name="handle" value="([^"]+)"/,
+          )?.[1] ?? "";
+        const denied = await post(
+          "/authorize",
+          { handle: manualHandle, decision: "deny" },
+          { cookie, origin },
+        );
+        const denial = await denied.text();
+        expect(denial).toContain("error=access_denied");
+        expect(denial).toContain("iss=" + encodeURIComponent(origin));
+        delete env.OAUTH_PUBLIC_CLIENTS;
+        expect((await manual()).status).toBe(400);
+        authParams.set("client_id", publicClient.client_id);
+        const codeOnlyPage = await send("/authorize?" + authParams, {
+          headers: { cookie },
+        });
+        const codeOnlyHandle =
+          (await codeOnlyPage.text()).match(
+            /name="handle" value="([^"]+)"/,
+          )?.[1] ?? "";
+        const codeOnlyResponse = await post(
+          "/authorize",
+          { handle: codeOnlyHandle, decision: "approve", site: "s" },
+          { cookie, origin },
+        );
+        const codeOnly =
+          (await codeOnlyResponse.text()).match(/code=([\w-]+)/)?.[1] ?? "";
+        const accessOnly = await post("/oauth/token", {
+          grant_type: "authorization_code",
+          client_id: publicClient.client_id,
+          redirect_uri: authParams.get("redirect_uri")!,
+          code_verifier: "x".repeat(43),
+          code: codeOnly,
+        });
+        expect(accessOnly.status).toBe(200);
+        expect(await accessOnly.json()).not.toHaveProperty("refresh_token");
+        db.prepare("DELETE FROM oauth_clients WHERE id=?").run(
+          publicClient.client_id,
+        );
         const registration = await send("/oauth/register", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             client_name: "<test>",
+            application_type: "web",
+            ...(elevated
+              ? { scope: ["analytics:read", ...optional].join(" ") }
+              : {}),
             redirect_uris: [redirect_uri],
             token_endpoint_auth_method: method,
           }),
@@ -162,13 +269,24 @@ for (const method of ["none", "client_secret_post"]) {
         expect((await post("/authorize", approval, { cookie })).status).toBe(
           403,
         );
-        const result = await post("/authorize", approval, { cookie, origin });
+        db.exec(
+          "INSERT INTO sites(id,team_id,name,domain) VALUES('s2','t','Second','second.org')",
+        );
+        const multi = new URLSearchParams(approval);
+        multi.append("site", "s2");
+        const result = await send("/authorize", {
+          method: "POST",
+          body: multi,
+          headers: { cookie, origin },
+        });
         expect(result.status).toBe(200);
         expect(result.headers.get("referrer-policy")).toBe("no-referrer");
         expect(
           (await post("/authorize", approval, { cookie, origin })).status,
         ).toBe(400);
-        const code = (await result.text()).match(/code=([\w-]+)/)?.[1] ?? "";
+        const callbackHtml = await result.text();
+        expect(callbackHtml).toContain("iss=" + encodeURIComponent(origin));
+        const code = callbackHtml.match(/code=([\w-]+)/)?.[1] ?? "";
         expect(code).toHaveLength(43);
         const fields = {
           ...credentials,
@@ -183,7 +301,11 @@ for (const method of ["none", "client_secret_post"]) {
         ).toBe(401);
         const tokens = await post("/oauth/token", fields);
         expect(tokens.status).toBe(200);
-        const { access_token } = (await tokens.json()) as {
+        const tokenBody = (await tokens.json()) as {
+          refresh_token: string;
+          access_token: string;
+        };
+        const { access_token } = tokenBody as {
           access_token: string;
         };
 
@@ -517,6 +639,65 @@ for (const method of ["none", "client_secret_post"]) {
             grants: { id: string; resource: string; active: number }[];
           };
         const owner = await grants(cookie);
+        const mcpGrant = owner.grants.find(
+          (g) => g.resource === origin + "/mcp",
+        )!;
+        expect(await tool("discover", { type: "site" })).toContain(
+          "second.org",
+        );
+        expect(
+          (
+            await post(
+              "/oauth/grants",
+              { mode: "remove_site", id: mcpGrant.id, site: "s2" },
+              { cookie, origin },
+            )
+          ).status,
+        ).toBe(204);
+        expect(
+          (
+            await post(
+              "/oauth/grants",
+              { mode: "remove_site", id: mcpGrant.id, site: "s" },
+              { cookie, origin },
+            )
+          ).status,
+        ).toBe(400);
+        expect(await tool("discover", { type: "site" })).not.toContain(
+          "second.org",
+        );
+        const refresh = {
+          ...credentials,
+          grant_type: "refresh_token",
+          refresh_token: tokenBody.refresh_token,
+        };
+        for (const scope of [
+          "",
+          "analytics:read analytics:read",
+          "analytics:read unknown",
+        ]) {
+          expect(
+            await (await post("/oauth/token", { ...refresh, scope })).json(),
+          ).toMatchObject({ error: "invalid_scope" });
+        }
+        const rotated = (await (
+          await post("/oauth/token", {
+            ...refresh,
+            scope: elevated ? "analysis:read analytics:read" : "analytics:read",
+          })
+        ).json()) as { scope: string; refresh_token: string };
+        expect(rotated.scope).toBe(
+          elevated ? "analytics:read analysis:read" : "analytics:read",
+        );
+        expect(
+          (
+            await post("/oauth/token", {
+              ...refresh,
+              refresh_token: rotated.refresh_token,
+              scope: "analytics:read analysis:read analysis:write",
+            })
+          ).status,
+        ).toBe(400);
         if (elevated) {
           const grant = owner.grants.find(
             (g) => g.resource === origin + "/mcp",

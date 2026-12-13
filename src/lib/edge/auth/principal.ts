@@ -18,12 +18,21 @@ export interface OAuthPrincipal {
 export type AnalyticsPrincipal = ApiKeyPrincipal | OAuthPrincipal;
 export type AuthenticatedPrincipal =
   AnalyticsPrincipal | ({ kind: "session" } & EdgeSessionClaims);
-export function siteAccess(principal: AnalyticsPrincipal): SiteAccess {
+export function siteAccess(principal: {
+  kind?: "oauth" | "apiKey";
+  siteIds: readonly string[];
+}): SiteAccess {
   const [first, ...rest] = principal.siteIds;
   if (first) return { kind: "restricted", ids: [first, ...rest] };
-  if ("kind" in principal || principal.siteIds.length > 0)
+  if (principal.kind === "oauth" || principal.siteIds.length > 0)
     return { kind: "none" };
   return { kind: "all" };
+}
+export function includesSite(access: SiteAccess, id: string) {
+  return (
+    access.kind === "all" ||
+    (access.kind === "restricted" && access.ids.includes(id))
+  );
 }
 export const aggregateFields = [
   "geo.country",

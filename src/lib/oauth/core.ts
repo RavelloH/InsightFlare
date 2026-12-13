@@ -24,6 +24,8 @@ SOFTWARE.
 */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
+import { permitted, validScopes } from "./scopes";
+
 // S256 validation adapted from wille/mcp-oauth-server 1.1.0 c3c3a1b
 // https://github.com/wille/mcp-oauth-server/blob/c3c3a1b/src/pkce.ts
 // Review upstream security fixes against these validators before updating.
@@ -46,12 +48,18 @@ export type Exchange = {
   resource?: string;
   allowedResources?: readonly string[];
   scope?: string;
+  onInvalidScope?: () => void;
   token: string;
 } & (
   { kind: "code"; verifier: string; redirect: string } | { kind: "refresh" }
 );
 export interface Binding {
   grant_id: string;
+  allow_refresh: number;
+  issued_scope: string | null;
+  role: string;
+  system_role: string;
+  allowed_scope: string;
   version: number;
   resource: string;
   scope: string;
@@ -66,6 +74,7 @@ export interface ExchangeStore {
     binding: Binding,
     accessHash: string,
     refreshHash: string,
+    issuedScope: string,
   ): Promise<number>;
 }
 export async function exchange(store: ExchangeStore, input: Exchange) {
@@ -75,7 +84,7 @@ export async function exchange(store: ExchangeStore, input: Exchange) {
     (input.allowedResources &&
       !input.allowedResources.includes(binding.resource)) ||
     (input.resource !== undefined && input.resource !== binding.resource) ||
-    (input.scope !== undefined && input.scope !== binding.scope)
+    (input.kind === "refresh" && !binding.allow_refresh)
   )
     return null;
   if (input.kind === "code") {
@@ -89,6 +98,26 @@ export async function exchange(store: ExchangeStore, input: Exchange) {
       return null;
     }
   }
+  const effective = permitted(
+    binding.scope,
+    binding.role,
+    binding.system_role,
+  ).filter(
+    (s) =>
+      binding.allowed_scope.split(" ").includes(s) &&
+      (!binding.issued_scope || binding.issued_scope.split(" ").includes(s)),
+  );
+  const requested = input.scope ?? effective.join(" ");
+  if (
+    !validScopes(requested) ||
+    requested.split(" ").some((s) => !effective.includes(s))
+  ) {
+    input.onInvalidScope?.();
+    return null;
+  }
+  const issuedScope = effective
+    .filter((s) => requested.split(" ").includes(s))
+    .join(" ");
   const access = opaque(),
     refresh = opaque();
   const ttl = await store.consume(
@@ -96,13 +125,14 @@ export async function exchange(store: ExchangeStore, input: Exchange) {
     binding,
     digest(access),
     digest(refresh),
+    issuedScope,
   );
   if (!ttl) return null;
   return {
     access_token: access,
-    refresh_token: refresh,
+    refresh_token: binding.allow_refresh ? refresh : undefined,
     token_type: "Bearer",
     expires_in: ttl,
-    scope: binding.scope,
+    scope: issuedScope,
   };
 }

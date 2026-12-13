@@ -24,11 +24,14 @@ const credential = `t.grant_id=g.id AND t.version=g.version AND t.expires_at>uni
  AND t.attempts<5 AND EXISTS(SELECT 1 ${sites})`;
 
 export class OAuthStore implements ExchangeStore {
-  constructor(readonly db: DatabaseRuntime) {}
+  constructor(
+    readonly db: DatabaseRuntime,
+    readonly pinnedIds: readonly string[] = [],
+  ) {}
   async lookup(input: Exchange) {
     return this.db.first<Binding>({
-      sql: `SELECT g.id AS grant_id,g.version,g.scope,g.resource,g.redirect_uri,t.challenge
- FROM oauth_credentials t JOIN (SELECT g.* ${live} AND g.client_id=? AND EXISTS(SELECT 1 ${sites})) g ON g.id=t.grant_id
+      sql: `SELECT g.id AS grant_id,g.version,g.scope,g.resource,g.redirect_uri,t.challenge,t.issued_scope,g.role,g.system_role,g.allow_refresh,g.allowed_scope
+ FROM oauth_credentials t JOIN (SELECT g.*,m.role,u.system_role,c.allow_refresh,c.allowed_scope ${live} AND g.client_id=? AND EXISTS(SELECT 1 ${sites})) g ON g.id=t.grant_id
  WHERE t.hash=? AND t.kind=? AND t.version=g.version AND t.expires_at>unixepoch() AND t.attempts<5`,
       bindings: [input.clientId, digest(input.token), input.kind],
     });
@@ -44,6 +47,7 @@ export class OAuthStore implements ExchangeStore {
     binding: Binding,
     accessHash: string,
     refreshHash: string,
+    issuedScope: string,
   ) {
     const hash = digest(input.token),
       stamp = opaque();
@@ -52,7 +56,7 @@ export class OAuthStore implements ExchangeStore {
         sql: `UPDATE oauth_credentials AS t SET consumed_by=?
  WHERE hash=? AND kind=? AND consumed_by IS NULL AND challenge IS ?
  AND EXISTS(SELECT 1 ${live} AND ${credential} AND g.id=? AND g.version=?
- AND g.client_id=? AND g.scope=? AND g.resource=? AND g.redirect_uri=?)`,
+ AND m.role=? AND u.system_role=? AND c.allow_refresh=? AND c.allowed_scope=? AND g.client_id=? AND g.scope=? AND g.resource=? AND g.redirect_uri=?)`,
         bindings: [
           stamp,
           hash,
@@ -60,6 +64,10 @@ export class OAuthStore implements ExchangeStore {
           binding.challenge,
           binding.grant_id,
           binding.version,
+          binding.role,
+          binding.system_role,
+          binding.allow_refresh,
+          binding.allowed_scope,
           input.clientId,
           binding.scope,
           binding.resource,
@@ -71,14 +79,15 @@ export class OAuthStore implements ExchangeStore {
       ["access", accessHash, 3600],
       ["refresh", refreshHash, 2592000],
     ] as const) {
+      if (kind === "refresh" && !binding.allow_refresh) continue;
       statements.push({
-        sql: `INSERT INTO oauth_credentials(hash,grant_id,version,kind,expires_at,purge_at)
- SELECT ?,g.id,g.version,?,min(unixepoch()+?,g.expires_at,c.expires_at),
+        sql: `INSERT INTO oauth_credentials(hash,grant_id,version,kind,issued_scope,expires_at,purge_at)
+ SELECT ?,g.id,g.version,?,?,min(unixepoch()+?,g.expires_at,c.expires_at),
  CASE WHEN ?='access' THEN unixepoch()+3600 ELSE g.expires_at END
  FROM oauth_credentials t JOIN oauth_grants g ON t.grant_id=g.id JOIN oauth_clients c ON c.id=g.client_id
  WHERE t.hash=? AND t.consumed_by=?
  RETURNING expires_at-unixepoch() AS ttl`,
-        bindings: [value, kind, ttl, kind, hash, stamp],
+        bindings: [value, kind, issuedScope, ttl, kind, hash, stamp],
       });
     }
     // A valid replay, including a concurrent loser, invalidates descendants.
@@ -100,17 +109,30 @@ export class OAuthStore implements ExchangeStore {
       scope: string;
       last_used_at: number | null;
       ids: string;
+      client_id: string;
+      issued_scope: string;
+      allowed_scope: string;
       role: string;
       system_role: string;
     }>({
-      sql: `SELECT g.id,g.user_id,g.team_id,g.scope,m.role,u.system_role,g.last_used_at,(SELECT json_group_array(s.id) ${sites}) AS ids
+      sql: `SELECT g.id,g.client_id,g.user_id,g.team_id,g.scope,c.allowed_scope,(SELECT issued_scope FROM oauth_credentials WHERE hash=?) AS issued_scope,m.role,u.system_role,g.last_used_at,(SELECT json_group_array(s.id) ${sites}) AS ids
  ${live} AND g.resource=? AND EXISTS(SELECT 1 FROM oauth_credentials t WHERE t.hash=? AND t.kind='access' AND ${credential})
  AND g.id=(SELECT grant_id FROM oauth_credentials WHERE hash=?)`,
-      bindings: [resource, digest(token), digest(token)],
+      bindings: [digest(token), resource, digest(token), digest(token)],
     });
-    if (!row) return null;
+    if (
+      !row ||
+      (row.client_id.startsWith("manual:") &&
+        !this.pinnedIds.includes(row.client_id))
+    )
+      return null;
     const ids = JSON.parse(row.ids) as string[];
-    if (!ids.length) return null;
+    const scopes = permitted(row.scope, row.role, row.system_role).filter(
+      (s) =>
+        row.issued_scope?.split(" ").includes(s) &&
+        row.allowed_scope.split(" ").includes(s),
+    );
+    if (!ids.length || !scopes.includes("analytics:read")) return null;
     if (!row.last_used_at || row.last_used_at <= Date.now() / 1000 - 300) {
       await this.db.run({
         sql: "UPDATE oauth_grants SET last_used_at=unixepoch() WHERE id=? AND (last_used_at IS NULL OR last_used_at<=unixepoch()-300)",
@@ -122,7 +144,7 @@ export class OAuthStore implements ExchangeStore {
       grantId: row.id,
       userId: row.user_id,
       teamId: row.team_id,
-      scopes: permitted(row.scope, row.role, row.system_role),
+      scopes,
       siteIds: ids,
     };
   }

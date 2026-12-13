@@ -5,6 +5,12 @@ workers_dev = true
 compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
 
 [vars]
+# Optional for new installs and upgrades. Use one canonical HTTPS origin
+# (custom domain or workers.dev, no trailing slash). Other origins return 404.
+# Keep this stable. Revoke grants before switching domains and reconnect clients.
+# OAUTH_ISSUER = "https://analytics.example.org"
+# Public PKCE pre-registration. Use a new manual: ID to change registration.
+# OAUTH_PUBLIC_CLIENTS = '[{"client_id":"manual:desktop","client_name":"Desktop","application_type":"native","redirect_uris":["http://127.0.0.1/callback"]}]'
 # LogDO V2 is the default. For a guarded rollback, set INGEST_ENGINE = "v1".
 # Optional INGEST_ENGINE_V2_SITES restricts V2 to a comma-separated site allowlist.
 SESSION_WINDOW_MINUTES = "30"

@@ -2,6 +2,7 @@ import { Hono } from "hono";
 
 import { createDatabaseRuntime } from "@/lib/db";
 import type { AppEnv } from "@/lib/hono/types";
+import { pinnedClients } from "@/lib/oauth/http";
 import { OAuthStore } from "@/lib/oauth/store";
 
 export const integrations = new Hono<AppEnv>();
@@ -29,7 +30,10 @@ for (const path of [
     if (request.method === "POST" && origin !== null && origin !== issuer)
       return new Response(null, { status: 403 });
     try {
-      const store = new OAuthStore(createDatabaseRuntime(c.env.DB));
+      const store = new OAuthStore(
+        createDatabaseRuntime(c.env.DB),
+        pinnedClients(c.env.OAUTH_PUBLIC_CLIENTS).map((c) => c.client_id),
+      );
       let response: Response;
       if (path === "/oauth/grants") {
         const { manage } = await import("@/lib/oauth/manage");
@@ -44,7 +48,12 @@ for (const path of [
         response = await consent(request, c.env, store, issuer);
       } else {
         const { oauthEndpoint } = await import("@/lib/oauth/http");
-        response = await oauthEndpoint(request, store, issuer);
+        response = await oauthEndpoint(
+          request,
+          store,
+          issuer,
+          c.env.OAUTH_PUBLIC_CLIENTS,
+        );
       }
       const headers = new Headers(response.headers);
       headers.set("Cache-Control", "no-store");

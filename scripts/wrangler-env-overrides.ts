@@ -11,6 +11,8 @@ interface DisableAnalyticsEngineResult {
 }
 
 const KNOWN_VAR_KEYS = [
+  "OAUTH_ISSUER",
+  "OAUTH_PUBLIC_CLIENTS",
   "SESSION_WINDOW_MINUTES",
   "SCRIPT_CACHE_TTL_SECONDS",
   "PARQUET_WASM_URL",
@@ -248,10 +250,18 @@ function collectVarOverrides(
     const names = candidateNames(wranglerEnv, [key]);
     // An explicitly empty site allowlist disables V2 for every site.
     const value =
-      key === "INGEST_ENGINE_V2_SITES"
+      key === "INGEST_ENGINE_V2_SITES" ||
+      key === "OAUTH_ISSUER" ||
+      key === "OAUTH_PUBLIC_CLIENTS"
         ? names.map((name) => env[name]).find((value) => value !== undefined)
         : envValue(env, names);
     if (value !== undefined) {
+      if (
+        key === "OAUTH_ISSUER" &&
+        value &&
+        (!value.startsWith("https://") || new URL(value).origin !== value)
+      )
+        throw Error("OAUTH_ISSUER must be a canonical HTTPS origin");
       overrides.set(key, value);
     }
   }

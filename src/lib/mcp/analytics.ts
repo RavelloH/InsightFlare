@@ -22,7 +22,12 @@ import {
   savedFilterScopePreferenceFromDocument,
   siteQueryContext,
 } from "@/lib/edge/analytics/contract";
-import { aggregateFields, aggregateFilter } from "@/lib/edge/auth/principal";
+import {
+  aggregateFields,
+  aggregateFilter,
+  includesSite,
+  siteAccess,
+} from "@/lib/edge/auth/principal";
 import type { Env } from "@/lib/edge/types";
 import { formatFilterDsl } from "@/lib/filter-contract/filter-dsl";
 
@@ -140,14 +145,15 @@ export function visible(name: Tool, principal: Principal) {
 }
 export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
   const { teamId, siteIds } = principal;
-  const all = principal.kind === "apiKey" && siteIds.length === 0;
+  const access = siteAccess(principal);
+  const all = access.kind === "all";
   const db = createDatabaseRuntime(env.DB);
   const now = Date.now();
   const definitions = createAnalysisDefinitionReader(env, principal);
   const fingerprints = new WeakMap<object, string>();
   const sites = new Map<string, Promise<unknown>>();
   async function authorize(id: string) {
-    if (!all && !siteIds.includes(id)) throw Error("denied");
+    if (!includesSite(access, id)) throw Error("denied");
     if (!sites.has(id))
       sites.set(
         id,
@@ -398,7 +404,7 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
         if (type === "filter_field") return { fields };
         if (type === "capability") return { queries: queryTypes.options };
         const rows = await db.all<{ id: string }>({
-          sql: "SELECT id FROM sites WHERE team_id=? AND id>? AND (?=1 OR id IN (SELECT value FROM json_each(?))) ORDER BY id LIMIT ?",
+          sql: "SELECT id,name,domain FROM sites WHERE team_id=? AND id>? AND (?=1 OR id IN (SELECT value FROM json_each(?))) ORDER BY id LIMIT ?",
           bindings: [
             teamId,
             cursor ?? "",
