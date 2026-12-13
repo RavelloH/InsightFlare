@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { readBoundedBody } from "@/lib/api-v1/application/request-budget";
 
+import { authenticateDocumentClient } from "./cimd";
 import { digest, exchange, matches, opaque } from "./core";
 import { parseProtocolJson } from "./json";
 import { scope, supported, validScopes } from "./scopes";
@@ -147,15 +148,22 @@ export async function oauthEndpoint(
   )
     return Response.json({
       issuer,
+      client_id_metadata_document_supported: true,
+      token_endpoint_auth_signing_alg_values_supported: ["RS256"],
       authorization_response_iss_parameter_supported: true,
       authorization_endpoint: issuer + "/authorize",
       registration_endpoint: issuer + "/oauth/register",
       token_endpoint: issuer + "/oauth/token",
       revocation_endpoint: issuer + "/oauth/revoke",
-      token_endpoint_auth_methods_supported: ["none", "client_secret_post"],
+      token_endpoint_auth_methods_supported: [
+        "none",
+        "client_secret_post",
+        "private_key_jwt",
+      ],
       revocation_endpoint_auth_methods_supported: [
         "none",
         "client_secret_post",
+        "private_key_jwt",
       ],
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "refresh_token"],
@@ -247,6 +255,19 @@ export async function oauthEndpoint(
       ? !matches(form.get("client_secret") || "", client.secret_hash)
       : form.has("client_secret"))
   )
+    return error("invalid_client", 401);
+  if (clientId.startsWith("https://")) {
+    if (
+      !(await authenticateDocumentClient(
+        store,
+        clientId,
+        form,
+        issuer,
+        issuer + pathname,
+      ))
+    )
+      return error("invalid_client", 401);
+  } else if (form.has("client_assertion") || form.has("client_assertion_type"))
     return error("invalid_client", 401);
   if (pathname === "/oauth/revoke") {
     const token = form.get("token");

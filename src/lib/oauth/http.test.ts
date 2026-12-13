@@ -571,6 +571,17 @@ for (const method of ["none", "client_secret_post"]) {
           }),
         ).toContain("resolvedRange");
         if (!elevated) {
+          for (const [name, data] of [
+            ["query_batch", { queries: [{ type: "goal_summary" }] }],
+            ["query", { filter: { type: "saved", id: "unknown" } }],
+            ["process_filter", { other: { type: "saved", id: "unknown" } }],
+          ]) {
+            const missing = await rpc("tools/call", { name, arguments: data });
+            expect(missing.status).toBe(403);
+            expect(missing.headers.get("www-authenticate")).toContain(
+              'scope="analytics:read analysis:read"',
+            );
+          }
           const step = await rpc("tools/call", {
             name: "save_resource",
             arguments: {},

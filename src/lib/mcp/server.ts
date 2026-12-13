@@ -81,7 +81,13 @@ export async function mcp(
     method?: unknown;
     params?: {
       name?: unknown;
-      arguments?: { type?: unknown; relatedTo?: unknown };
+      arguments?: {
+        type?: unknown;
+        relatedTo?: unknown;
+        filter?: { type?: unknown };
+        other?: { type?: unknown };
+        queries?: unknown;
+      };
     };
   } | null;
   const tool = call?.params?.name;
@@ -91,6 +97,15 @@ export async function mcp(
     typeof tool === "string"
   ) {
     const type = call.params?.arguments?.type;
+    const args = call.params?.arguments;
+    const definition = (q: unknown) => {
+      const input = q as { type?: unknown; filter?: { type?: unknown } } | null;
+      return (
+        (typeof input?.type === "string" &&
+          ["goal_summary", "goal_timeseries", "funnel"].includes(input.type)) ||
+        input?.filter?.type === "saved"
+      );
+    };
     const missing =
       (tool === "get_record" || tool === "search_records") &&
       (type === "session" ||
@@ -99,9 +114,13 @@ export async function mcp(
         ? "journey:read"
         : Object.hasOwn(extra, tool)
           ? extra[tool as Extra].scope
-          : (tool === "query" &&
-                typeof type === "string" &&
-                ["goal_summary", "goal_timeseries", "funnel"].includes(type)) ||
+          : (tool === "query" && definition(args)) ||
+              (tool === "process_filter" &&
+                (args?.filter?.type === "saved" ||
+                  args?.other?.type === "saved")) ||
+              (tool === "query_batch" &&
+                Array.isArray(args?.queries) &&
+                args.queries.some(definition)) ||
               (tool === "discover" && type === "resource")
             ? "analysis:read"
             : null;

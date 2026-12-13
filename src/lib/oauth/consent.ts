@@ -4,6 +4,7 @@ import {
 } from "@/lib/edge/auth/session-auth";
 import type { Env } from "@/lib/edge/types";
 
+import { ensureDocumentClient } from "./cimd";
 import { challengePattern, digest, opaque } from "./core";
 import { allow, body, error, registered, unique } from "./http";
 import { optionalScopes, permitted, scope, validScopes } from "./scopes";
@@ -106,6 +107,10 @@ export async function consent(
       redirect = params.get("redirect_uri") || "",
       challenge = params.get("code_challenge") || "",
       resource = params.get("resource") ?? issuer + "/mcp";
+    if (!(await allow(store, request, "consent", 30)))
+      return error("temporarily_unavailable", 429);
+    if (id.startsWith("https://") && !(await ensureDocumentClient(store, id)))
+      return error("invalid_client", 403);
     const client = await db.first<{
       name: string;
       redirects: string;
@@ -150,8 +155,6 @@ export async function consent(
         )
     )
       return reject("invalid_scope");
-    if (!(await allow(store, request, "consent", 30)))
-      return error("temporarily_unavailable", 429);
 
     if (!session) {
       const nonce = browser ?? opaque(),
@@ -243,7 +246,7 @@ export async function consent(
     paging.set("site_after", sites.results[99]?.id ?? "");
     return documentResponse(`<strong>InsightFlare</strong><h1>${label("Authorize access", "授权访问", "授權存取", "アクセスを許可")}</h1>
  <p>${escape(session.displayName || session.username)} · ${escape(resource)}</p>
- <p><bdi>${escape(client.name)}</bdi> (${label("unverified", "未经验证", "未經驗證", "未確認")})</p>
+ <p><bdi>${escape(client.name)}</bdi> (${id.startsWith("https://") ? escape(new URL(id).host) : label("unverified", "未经验证", "未經驗證", "未確認")})</p>
  <p>${label("Callback", "回调地址", "回呼網址", "コールバック")} · <bdi>${escape(host.host)}</bdi> ${host.protocol === "http:" ? "(loopback)" : ""}</p>
  <p>${label("Base permission: read aggregate analytics for selected sites.", "基础权限为读取所选站点的汇总分析数据。", "基本權限為讀取所選網站的彙總分析資料。", "選択したサイトの集計データの読み取りを許可します。")} <code>${scope}</code></p>
  <form method="get" action="/authorize">${hidden}<label>${label("Search team, site or domain", "搜索团队、站点或域名", "搜尋團隊、網站或網域", "チーム、サイト、ドメインを検索")} <input name="site_search" maxlength="96" value="${escape(search)}"></label><button>${label("Search", "搜索", "搜尋", "検索")}</button></form>
