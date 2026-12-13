@@ -1,11 +1,9 @@
 import { z } from "zod";
 
-import {
-  inspectJsonBudget,
-  readBoundedBody,
-} from "@/lib/api-v1/application/request-budget";
+import { readBoundedBody } from "@/lib/api-v1/application/request-budget";
 
 import { digest, exchange, matches, opaque } from "./core";
+import { parseProtocolJson } from "./json";
 import { scope, supported, validScopes } from "./scopes";
 import type { OAuthStore } from "./store";
 export function error(code = "invalid_request", status = 400) {
@@ -165,11 +163,11 @@ export async function oauthEndpoint(
   if (register) {
     let input: unknown;
     try {
-      input = JSON.parse(raw);
+      input = parseProtocolJson(raw);
     } catch {
       return error("invalid_client_metadata");
     }
-    if (!inspectJsonBudget(input).ok) return error();
+
     const parsed = registration.safeParse(input);
     if (!parsed.success) return error("invalid_client_metadata");
     const { client_name, redirect_uris, token_endpoint_auth_method } =

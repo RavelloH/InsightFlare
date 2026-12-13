@@ -1,7 +1,7 @@
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 
 import {
-  readBoundedJson,
+  readBoundedBody,
   serializedUtf8ByteLength,
 } from "@/lib/api-v1/application/request-budget";
 import {
@@ -10,6 +10,7 @@ import {
 } from "@/lib/edge/auth/api-key-auth";
 import { parseApiKey } from "@/lib/edge/auth/api-key-store";
 import type { Env } from "@/lib/edge/types";
+import { parseProtocolJson } from "@/lib/oauth/json";
 import type { OAuthStore } from "@/lib/oauth/store";
 
 import {
@@ -52,8 +53,15 @@ export async function mcp(
   )
     return new Response(null, { status: 415 });
   let parsed: unknown;
+  let raw: string;
   try {
-    parsed = await readBoundedJson(request, limit);
+    const input = await readBoundedBody(request, limit);
+    if (!input.ok)
+      throw Error(
+        input.reason === "too_large" ? "body_too_large" : "invalid_request",
+      );
+    raw = new TextDecoder("utf-8", { fatal: true }).decode(input.bytes);
+    parsed = parseProtocolJson(raw);
   } catch (e) {
     return Response.json(
       {
@@ -130,13 +138,22 @@ export async function mcp(
         new Request(request.url, {
           method: "POST",
           headers: request.headers,
-          body: JSON.stringify(parsed),
+          body: raw,
           signal: request.signal,
         }),
       );
   if (!response.body) return response;
-  const bytes = await response.arrayBuffer();
-  if (bytes.byteLength > limit) return new Response(null, { status: 413 });
+  const result = await readBoundedBody(response, limit);
+  if (!result.ok) {
+    if (result.reason === "empty")
+      return new Response(null, {
+        status: response.status,
+        headers: response.headers,
+      });
+    failed();
+    return new Response(null, { status: 413 });
+  }
+  const bytes = new Uint8Array(result.bytes);
   if (
     /"(?:error|isError)"\s*:\s*(?:\{|true)/.test(
       new TextDecoder().decode(bytes),
