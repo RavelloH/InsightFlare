@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -185,6 +186,25 @@ class FakeD1Statement {
   }
 }
 type FakeBatchHook = (statements: FakeD1Statement[]) => void | Promise<void>;
+const M3_EVENT_TABLES = new Set([
+  "event_names",
+  "events",
+  "event_dirty_hours",
+  "event_hourly_aggregation_state",
+]);
+const M3_EVENT_DDL = readFileSync("docs/schema.sql", "utf8")
+  .split(/;\s*\n/)
+  .map((statement) => statement.replace(/^--.*\n/gm, "").trim())
+  .filter((statement) => {
+    const match =
+      /^(?:CREATE TABLE|CREATE (?:UNIQUE )?INDEX \S+ ON|INSERT INTO) (\w+)/.exec(
+        statement,
+      );
+    return match !== null && M3_EVENT_TABLES.has(match[1]!);
+  })
+  .map((statement) => statement + ";")
+  .join("\n");
+
 class FakeD1Database {
   readonly db = new DatabaseSync(":memory:");
   failBatchCalls = 0;
@@ -272,81 +292,11 @@ class FakeD1Database {
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
-      CREATE TABLE custom_event_names (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        site_id TEXT NOT NULL,
-        site_pk INTEGER NOT NULL,
-        name TEXT NOT NULL,
-        created_at INTEGER NOT NULL,
-        last_seen_at INTEGER NOT NULL,
-        UNIQUE(site_pk, name)
-      );
-      CREATE TABLE custom_event_json_keys (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        site_id TEXT NOT NULL,
-        site_pk INTEGER NOT NULL,
-        "key" TEXT NOT NULL,
-        created_at INTEGER NOT NULL,
-        last_seen_at INTEGER NOT NULL,
-        UNIQUE(site_pk, "key")
-      );
-      CREATE TABLE custom_event_json_paths (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        site_id TEXT NOT NULL,
-        site_pk INTEGER NOT NULL,
-        path TEXT NOT NULL,
-        created_at INTEGER NOT NULL,
-        last_seen_at INTEGER NOT NULL,
-        UNIQUE(site_pk, path)
-      );
-      CREATE TABLE custom_events (
-        event_pk INTEGER PRIMARY KEY AUTOINCREMENT,
-        event_id TEXT NOT NULL UNIQUE,
-        site_id TEXT NOT NULL,
-        site_pk INTEGER NOT NULL,
-        visit_id TEXT NOT NULL,
-        event_name_id INTEGER NOT NULL,
-        occurred_at INTEGER NOT NULL,
-        received_at INTEGER NOT NULL,
-        sequence INTEGER NOT NULL,
-        node_count INTEGER NOT NULL,
-        value_count INTEGER NOT NULL,
-        user_id TEXT,
-        ae_synced_at INTEGER,
-        created_at INTEGER NOT NULL
-      );
-      CREATE TABLE custom_event_json_nodes (
-        event_pk INTEGER NOT NULL,
-        node_id INTEGER NOT NULL,
-        parent_node_id INTEGER,
-        key_id INTEGER,
-        path_id INTEGER NOT NULL,
-        value_type INTEGER NOT NULL,
-        member_order INTEGER,
-        array_index INTEGER,
-        depth INTEGER NOT NULL,
-        UNIQUE(event_pk, node_id)
-      );
-      CREATE TABLE custom_event_json_values (
-        event_pk INTEGER NOT NULL,
-        node_id INTEGER NOT NULL,
-        site_id TEXT NOT NULL,
-        site_pk INTEGER NOT NULL,
-        event_name_id INTEGER NOT NULL,
-        path_id INTEGER NOT NULL,
-        occurred_at INTEGER NOT NULL,
-        scope_node_id INTEGER,
-        value_type INTEGER NOT NULL,
-        string_value TEXT,
-        string_hash TEXT,
-        number_value REAL,
-        boolean_value INTEGER,
-        UNIQUE(event_pk, node_id, path_id)
-      );
-
       INSERT INTO site_identities (site_pk, site_id) VALUES (1, 'site-1');
 
     `);
+    // The M3 Event tables exactly as a new install creates them.
+    this.db.exec(M3_EVENT_DDL);
   }
 
   insertVisit(overrides: Partial<VisitRecord> = {}): VisitRecord {
@@ -2302,21 +2252,20 @@ describe("IngestDurableObject", () => {
     expect(ctx.d1.batch).toHaveBeenCalled();
     expect(
       ctx.d1.all<{ event_id: string }>(
-        "SELECT event_id FROM custom_events ORDER BY event_id",
+        "SELECT event_id FROM events ORDER BY event_id",
       ),
     ).toEqual([{ event_id: "event-live" }, { event_id: "event-waiting" }]);
     expect(
       ctx.d1.all<{ name: string }>(
-        "SELECT name FROM custom_event_names ORDER BY name",
+        "SELECT name FROM event_names WHERE id > 0 ORDER BY name",
       ),
     ).toEqual([{ name: "Checkout Finished" }, { name: "Checkout Started" }]);
+    // JSON-first facts: the payload is stored as one canonical object.
     expect(
-      ctx.d1
-        .all<{
-          path: string;
-        }>("SELECT path FROM custom_event_json_paths ORDER BY path")
-        .map((row) => row.path),
-    ).toEqual(expect.arrayContaining(["/", "/cart/total", "/nested/valid"]));
+      ctx.d1.all<{ total: number }>(
+        "SELECT json_extract(properties_json, '$.cart.total') AS total FROM events WHERE json_extract(properties_json, '$.cart.total') IS NOT NULL",
+      ),
+    ).toEqual([{ total: 42 }]);
     expect(
       localRows<{ dirty: number }>(
         ctx.sql,
@@ -2411,7 +2360,7 @@ describe("IngestDurableObject", () => {
     ).toEqual([{ visit_id: "visit-1" }]);
     expect(
       e2e.d1.all<{ event_id: string }>(
-        "SELECT event_id FROM custom_events WHERE event_id = ?",
+        "SELECT event_id FROM events WHERE event_id = ?",
         "event-force",
       ),
     ).toEqual([{ event_id: "event-force" }]);
@@ -2561,7 +2510,7 @@ describe("IngestDurableObject", () => {
     ).toMatchObject({ dirty: 1, user_id: "updated-during-flush" });
   });
 
-  it("backs off custom events that still have no persisted visit during flush", async () => {
+  it("flushes custom events without waiting for a persisted visit", async () => {
     const ctx = createTestDo();
     await postIngest(
       ctx.object,
@@ -2596,15 +2545,15 @@ describe("IngestDurableObject", () => {
         "event-orphan",
       )[0],
     ).toEqual({
-      dirty: 1,
-      flush_attempts: 1,
-      last_flush_error: "waiting_for_visit",
+      dirty: 0,
+      flush_attempts: 0,
+      last_flush_error: null,
     });
     expect(
-      ctx.d1.all<{ count: number }>(
-        "SELECT COUNT(*) AS count FROM custom_events",
-      )[0]?.count,
-    ).toBe(0);
+      ctx.d1.all<{ visit_id: string }>(
+        "SELECT visit_id FROM events WHERE event_id = 'event-orphan'",
+      ),
+    ).toEqual([{ visit_id: "visit-1" }]);
   });
 
   it("cleans old flushed rows during manual flush", async () => {
@@ -3473,11 +3422,12 @@ describe("IngestDurableObject", () => {
         "SELECT COUNT(*) AS events FROM buffered_custom_events",
       )[0]?.events,
     ).toBe(1);
+    // An M3 fact does not depend on its Visit row still existing.
     expect(
       missingInsertCtx.d1.all<{ events: number }>(
-        "SELECT COUNT(*) AS events FROM custom_events",
+        "SELECT COUNT(*) AS events FROM events",
       )[0]?.events,
-    ).toBe(0);
+    ).toBe(1);
   });
 
   it("hydrates persisted orphan custom event visits and deletes old unresolved orphans during cleanup", async () => {
@@ -3924,7 +3874,7 @@ describe("IngestDurableObject", () => {
     expect(flush.status).toBe(200);
     expect(
       ctx.d1.all<{ event_id: string }>(
-        "SELECT event_id FROM custom_events WHERE event_id = ?",
+        "SELECT event_id FROM events WHERE event_id = ?",
         "old-flushed-event",
       ),
     ).toEqual([{ event_id: "old-flushed-event" }]);

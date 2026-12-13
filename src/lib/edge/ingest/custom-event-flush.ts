@@ -5,22 +5,14 @@ import {
 } from "@/lib/edge/analytics-engine/query-registry";
 import { clampString } from "@/lib/edge/utils";
 
+import { M3EventWriter, m3RecordFromWal } from "./v2/writers/event-writer";
 import { FLUSHED_BUFFER_RETENTION_MS } from "./constants";
-import {
-  expandCustomEventDataJson,
-  type ExpandedCustomEventData,
-} from "./custom-event-json";
 import {
   type IngestFlushContext,
   recordFlushCounter,
   resolveSitePk,
 } from "./flush-types";
-import {
-  prepareCustomEventStatements,
-  prepareDictionaryLookupStatement,
-  prepareDictionaryUpsertStatement,
-} from "./legacy-event-statement-builder";
-import type { BufferedCustomEventRow, DictionaryKind } from "./types";
+import type { BufferedCustomEventRow } from "./types";
 interface FlushBufferFields {
   bufferRevision: number;
   flushDueAt: number | null;
@@ -35,38 +27,41 @@ const FLUSH_RETRY_DELAYS_MS = [
   8 * 60 * 1000,
   15 * 60 * 1000,
 ] as const;
+/**
+ * V1 engine flush of one buffered browser event into the M3 `events` table.
+ * M3 facts do not need a persisted parent Visit; the buffered row keeps the
+ * pre-M3 semantics (event-time userId snapshot not persisted, sequence 0 is
+ * absent, a historical "@" name stays an ordinary site event).
+ */
 export async function flushCustomEventRowIndividually(
   context: IngestFlushContext,
   row: BufferedCustomEventFlushRow,
 ): Promise<boolean> {
   try {
     const sitePk = await resolveSitePk(context, row.siteId);
-    if (!(await hasPersistedVisit(context, sitePk, row.visitId))) {
-      context.observability?.warn("do.flush.custom_event_waiting_for_visit");
-      markCustomEventRowsWaitingForVisit(context, [row]);
-      return false;
-    }
-    const expanded = expandCustomEventDataJson(row.eventDataJson);
-    if (!expanded.ok) {
-      throw new Error(expanded.error);
-    }
-    const ids = await resolveCustomEventDictionaryIds(
-      context,
-      row,
-      expanded.data,
+    const converted = m3RecordFromWal({
+      siteId: row.siteId,
+      visitId: row.visitId,
+      eventId: row.eventId,
+      eventName: row.eventName,
+      eventDataJson: row.eventDataJson,
+      occurredAt: row.occurredAt,
+      receivedAt: row.receivedAt,
+      sequence: row.sequence,
+      userId: row.userId ?? "",
+      source: "browser",
+      sessionId: null,
+      visitorId: null,
+    });
+    if (!converted.ok) throw new Error(converted.error);
+    const statements = new M3EventWriter().planBatch([converted.record], {
       sitePk,
-    );
-    const statements = prepareCustomEventStatements(
-      row,
-      expanded.data,
-      ids,
-      sitePk,
-    );
+    });
     await runWithQueryIdentity(
       { id: "ingest.flush.custom_events", variant: "batch" },
       () => createDatabaseRuntime(context.env.DB).batch(statements),
     );
-    if (!(await hasPersistedCustomEvent(context, row.eventId))) {
+    if (!(await hasPersistedCustomEvent(context, sitePk, row.eventId))) {
       context.observability?.warn("do.flush.custom_event_insert_not_confirmed");
       markCustomEventRowsFailed(context, [row], "insert_did_not_create_event");
       return false;
@@ -124,27 +119,6 @@ function markCustomEventRowsFailed(
     void updated;
   }
 }
-function markCustomEventRowsWaitingForVisit(
-  context: IngestFlushContext,
-  rows: BufferedCustomEventFlushRow[],
-): void {
-  if (rows.length === 0) return;
-  const now = Date.now();
-  for (const row of rows) {
-    const retryAt = now + retryDelayFor(row.flushAttempts);
-    const updated = context.sqlRun(
-      `UPDATE buffered_custom_events SET flush_attempts = ?, last_flush_error = 'waiting_for_visit', flush_due_at = ?, next_due_at = ? WHERE event_id = ? AND buffer_revision = ? AND flush_attempts = ? AND last_flush_error IS ?`,
-      row.flushAttempts + 1,
-      retryAt,
-      nextDueAtAfterRetry(row, retryAt),
-      row.eventId,
-      bufferRevisionOf(row),
-      row.flushAttempts,
-      row.lastFlushError ?? null,
-    );
-    void updated;
-  }
-}
 function bufferRevisionOf(row: Partial<FlushBufferFields>): number {
   return row.bufferRevision ?? 0;
 }
@@ -171,118 +145,9 @@ function nextDueAtAfterRetry(
   }
   return Math.min(row.nextDueAt, retryAt);
 }
-async function resolveDictionaryId(
-  context: IngestFlushContext,
-  kind: DictionaryKind,
-  siteId: string,
-  sitePk: number,
-  value: string,
-  seenAt: number,
-): Promise<number> {
-  const cacheKey = `${kind}:${siteId}:${value}`;
-  const cached = context.dictionaryIds.get(cacheKey);
-  if (cached !== undefined) return cached;
-
-  const upsert = prepareDictionaryUpsertStatement(
-    kind,
-    siteId,
-    sitePk,
-    value,
-    seenAt,
-  );
-  await runWithStaticSqlTemplate(
-    { id: `ingest.dictionary.${kind}.upsert`, variant: "raw.unfiltered" },
-    () => createDatabaseRuntime(context.env.DB).run(upsert),
-  );
-
-  // Bounded lookup: all() exposes D1 meta without another SQL round trip.
-  const lookup = prepareDictionaryLookupStatement(kind, sitePk, value);
-  const result = await runWithStaticSqlTemplate(
-    { id: `ingest.dictionary.${kind}.lookup`, variant: "raw.unfiltered" },
-    () =>
-      createDatabaseRuntime(context.env.DB).all<{ id: number }>({
-        ...lookup,
-      }),
-  );
-  const id = Number(result.results[0]?.id ?? 0);
-  if (!Number.isFinite(id) || id <= 0) {
-    throw new Error(`Failed to resolve custom event ${kind} dictionary id`);
-  }
-  context.dictionaryIds.set(cacheKey, id);
-  return id;
-}
-async function resolveCustomEventDictionaryIds(
-  context: IngestFlushContext,
-  row: BufferedCustomEventRow,
-  expanded: ExpandedCustomEventData,
-  sitePk: number,
-): Promise<{
-  eventNameId: number;
-  keyIds: Map<string, number>;
-  pathIds: Map<string, number>;
-}> {
-  const seenAt = row.createdAt;
-  const eventNameId = await resolveDictionaryId(
-    context,
-    "name",
-    row.siteId,
-    sitePk,
-    row.eventName,
-    seenAt,
-  );
-  const keyIds = new Map<string, number>();
-  for (const key of expanded.keys) {
-    keyIds.set(
-      key,
-      await resolveDictionaryId(
-        context,
-        "key",
-        row.siteId,
-        sitePk,
-        key,
-        seenAt,
-      ),
-    );
-  }
-  const pathIds = new Map<string, number>();
-  for (const path of expanded.paths) {
-    pathIds.set(
-      path,
-      await resolveDictionaryId(
-        context,
-        "path",
-        row.siteId,
-        sitePk,
-        path,
-        seenAt,
-      ),
-    );
-  }
-  return { eventNameId, keyIds, pathIds };
-}
-async function hasPersistedVisit(
-  context: IngestFlushContext,
-  sitePk: number,
-  visitId: string,
-): Promise<boolean> {
-  const result = await runWithStaticSqlTemplate(
-    { id: "ingest.visits.confirm_persisted", variant: "raw.unfiltered" },
-    () =>
-      createDatabaseRuntime(context.env.DB).all<{ ok: number }>({
-        sql: `
-      SELECT 1 AS ok
-      FROM visits
-      WHERE site_pk = ? AND visit_id = ?
-      LIMIT 1
-    `,
-        bindings: [sitePk, visitId],
-        tag: "ingest.visits.confirm_persisted",
-      }),
-  );
-  return result.results.length > 0;
-}
 async function hasPersistedCustomEvent(
   context: IngestFlushContext,
+  sitePk: number,
   eventId: string,
 ): Promise<boolean> {
   const result = await runWithStaticSqlTemplate(
@@ -291,11 +156,11 @@ async function hasPersistedCustomEvent(
       createDatabaseRuntime(context.env.DB).all<{ ok: number }>({
         sql: `
       SELECT 1 AS ok
-      FROM custom_events
-      WHERE event_id = ?
+      FROM events
+      WHERE site_pk = ? AND event_id = ?
       LIMIT 1
     `,
-        bindings: [eventId],
+        bindings: [sitePk, eventId],
         tag: "ingest.custom_events.confirm_persisted",
       }),
   );

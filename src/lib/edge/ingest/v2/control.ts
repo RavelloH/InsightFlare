@@ -12,8 +12,9 @@ import {
 
 import { dependencyKey } from "./deps";
 
-/** Quarantine only an exactly identified event rejected by the deterministic
- * local payload validator. Never infer quarantine eligibility from D1 errors. */
+/** Quarantine only an exactly identified event rejected by a deterministic
+ * validator: the local payload/M3 record checks, or a conflict proven by
+ * reading the immutable existing D1 fact. Never infer it from D1 errors. */
 export function applyQuarantineLine(
   state: ReducerState,
   line: Extract<ControlLine, { k: "q" }>,
@@ -53,6 +54,8 @@ export function quarantineInvalidEvent(
   seq: number,
   eventId: string,
   now: number,
+  /** A proven M3 rejection; omitted for the legacy payload validator. */
+  proven?: string,
 ): boolean {
   const event = state.events.get(eventId);
   if (!event || event.seq !== seq || event.importedClean)
@@ -70,20 +73,24 @@ export function quarantineInvalidEvent(
   if (
     original?.k !== "ev" ||
     original.r.eventId !== eventId ||
-    original.r.visitId !== event.visitId ||
+    (original.r.visitId ?? "") !== event.visitId ||
     original.duplicate ||
     original.importedClean
   )
     throw new Error("LogDO quarantine WAL reference mismatch");
-  const expanded = expandCustomEventDataJson(original.r.eventDataJson);
-  if (expanded.ok)
-    throw new Error("Cannot quarantine valid LogDO event payload");
+  let err = proven;
+  if (err === undefined) {
+    const expanded = expandCustomEventDataJson(original.r.eventDataJson);
+    if (expanded.ok)
+      throw new Error("Cannot quarantine valid LogDO event payload");
+    err = expanded.error;
+  }
   const line: Extract<ControlLine, { k: "q" }> = {
     s: state.seq + 1,
     t: now,
     k: "q",
     qs: seq,
-    err: expanded.error,
+    err,
     eventId,
   };
   walTransaction(storage, () => {
@@ -150,8 +157,11 @@ export function applyAckLine(
     line.upto >= line.s ||
     line.deps.length > 0 ||
     line.dd.length > 0 ||
-    line.ew.name !== "legacy" ||
-    line.ew.version !== 1
+    // Pre-M3 acks name the legacy writer; new acks name the M3 writer.
+    !(
+      (line.ew.name === "legacy" && line.ew.version === 1) ||
+      (line.ew.name === "m3" && line.ew.version === 4)
+    )
   ) {
     throw new Error("Invalid LogDO receipt ack");
   }
@@ -192,7 +202,7 @@ export function writeReceiptAck(
       upto,
       deps: [],
       dd: [],
-      ew: { name: "legacy", version: 1 },
+      ew: { name: "m3", version: 4 },
     };
     appendWalLineInTransaction(storage, line);
     return line;

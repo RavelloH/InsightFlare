@@ -8,7 +8,7 @@ import {
   type ConfirmedDictionaryCache,
   LegacyDictionaryBatch,
 } from "./writers/dictionary-batch";
-import { LegacyEventWriter } from "./writers/event-writer";
+import { M3EventWriter, m3RecordFromWal } from "./writers/event-writer";
 import { quarantineInvalidEvent } from "./control";
 import {
   type DependencyOutcome,
@@ -198,7 +198,7 @@ export async function consumeDependencies(input: {
   const existing = new Set<string>();
   if (eventIds.length) {
     const rows = await db.all<{ event_id: string }>({
-      sql: `SELECT event_id FROM custom_events WHERE site_pk = ? AND event_id IN (${eventIds.map(() => "?").join(",")})`,
+      sql: `SELECT event_id FROM events WHERE site_pk = ? AND event_id IN (${eventIds.map(() => "?").join(",")})`,
       bindings: [sitePk, ...eventIds],
       tag: "ingest.v2.dependency.events",
     });
@@ -206,7 +206,7 @@ export async function consumeDependencies(input: {
   }
   result.statements = probeStatements;
 
-  const writer = new LegacyEventWriter();
+  const writer = new M3EventWriter();
   type Pending = {
     outcome: DependencyOutcome;
     visitId: string;
@@ -344,6 +344,17 @@ export async function consumeDependencies(input: {
         await input.confirmQuarantine?.();
         continue;
       }
+      // A pre-M3 event waiting for its Visit: the M3 fact never needs the
+      // parent, so persist it on the first attempt. The dependency only
+      // remains to enrich effects once the parent is known.
+      if (!existing.has(id)) {
+        if (!expanded?.ok)
+          throw new Error("LogDO missing validated dependency payload");
+        const converted = m3RecordFromWal(record);
+        if (!converted.ok)
+          throw new Error("LogDO missing validated dependency payload");
+        business = writer.planBatch([converted.record], { sitePk });
+      }
       if (parent) {
         if (!local && parent.status === "open") {
           const lastActivityAt = integerParentValue(parent, "last_activity_at");
@@ -356,9 +367,6 @@ export async function consumeDependencies(input: {
             );
         }
         if (!existing.has(id)) {
-          if (!expanded?.ok)
-            throw new Error("LogDO missing validated dependency payload");
-          business = writer.plan(record, { sitePk, expanded: expanded.data });
           // A D1-only parent is the V1 fallback path. A late event waiting
           // for a newly created local parent does not extend its activity.
           if (!local)

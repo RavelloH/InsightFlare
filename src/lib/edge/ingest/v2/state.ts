@@ -55,6 +55,8 @@ export interface EventState {
   /** V1 snapshot ordering gives this custom event the special-event rank. */
   presenceLeave?: boolean;
   importedClean?: true;
+  /** Trusted system fact (Revenue): no realtime or AE side effects. */
+  system?: true;
 }
 
 export interface DependencyState {

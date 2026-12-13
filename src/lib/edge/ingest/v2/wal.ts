@@ -1,7 +1,12 @@
 import type { SqlBinding } from "@/lib/edge/ingest/sql";
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 
-import type { LegacyEventRecord, LogLine } from "./lines";
+import {
+  type EventRecord,
+  isEventRecordV4,
+  type LegacyEventRecord,
+  type LogLine,
+} from "./lines";
 
 export const WAL_TARGET_BYTES = 64 * 1024;
 
@@ -500,14 +505,31 @@ export function readWalRange(
   return result;
 }
 
-/** Resolve a checkpointed dependency from its pinned WAL sequence. */
+/** Resolve any retained event (pre-M3 or M3) from its pinned WAL sequence. */
+export function readEventRecord(
+  storage: WalStorage,
+  seq: number,
+  eventId: string,
+): EventRecord {
+  const line = readWalRange(storage, seq, seq, 1).lines[0];
+  if (line?.k !== "ev" || line.r.eventId !== eventId)
+    throw new Error(`Invalid LogDO event reference ${eventId} at ${seq}`);
+  return line.r;
+}
+
+/** Resolve a checkpointed dependency from its pinned WAL sequence. Only
+ * pre-M3 records carry Visit dependencies. */
 export function readLegacyEventRecord(
   storage: WalStorage,
   seq: number,
   eventId: string,
 ): LegacyEventRecord {
   const line = readWalRange(storage, seq, seq, 1).lines[0];
-  if (line?.k !== "ev" || line.r.eventId !== eventId) {
+  if (
+    line?.k !== "ev" ||
+    line.r.eventId !== eventId ||
+    isEventRecordV4(line.r)
+  ) {
     throw new Error(`Invalid LogDO event reference ${eventId} at ${seq}`);
   }
   return line.r;

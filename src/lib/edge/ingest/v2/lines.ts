@@ -25,6 +25,8 @@ export interface FrozenVisit {
   perfInpMs: number | null;
 }
 
+/** Pre-M3 WAL event (no `v`). Always browser, always Visit-linked; its userId
+ * is an event-time snapshot that M3 does not persist for linked events. */
 export interface LegacyEventRecord {
   traceId?: string;
   /** V1 already delivered or may have delivered this retained event. */
@@ -43,6 +45,38 @@ export interface LegacyEventRecord {
   visitorId: null;
 }
 
+/**
+ * M3 WAL event (`v: 4`): a validated, canonical Event independent of any
+ * parent Visit. Built only by the LogDO from the browser collector or the
+ * authorized server ingestion API; `systemId` is set only by the latter.
+ */
+export interface EventRecordV4 {
+  v: 4;
+  traceId?: string;
+  siteId: string;
+  eventId: string;
+  eventName: string;
+  /** Canonical properties JSON object text. */
+  eventDataJson: string;
+  nodeCount: number;
+  payloadBytes: number;
+  occurredAt: number;
+  receivedAt: number;
+  sequence: number | null;
+  source: "browser" | "server";
+  systemId: number | null;
+  visitId: string | null;
+  sessionId: string | null;
+  visitorId: string | null;
+  userId: string | null;
+}
+
+export type EventRecord = LegacyEventRecord | EventRecordV4;
+
+export function isEventRecordV4(record: EventRecord): record is EventRecordV4 {
+  return (record as Partial<EventRecordV4>).v === 4;
+}
+
 interface BaseLine {
   s: number;
   t: number;
@@ -58,7 +92,7 @@ export type CoreLine = BaseLine &
     | { k: "vis"; r: NormalizedVisibility }
     | { k: "leave"; r: NormalizedLeave }
     | { k: "id"; r: NormalizedIdentify }
-    | { k: "ev"; r: LegacyEventRecord; duplicate?: true; importedClean?: true }
+    | { k: "ev"; r: EventRecord; duplicate?: true; importedClean?: true }
     | { k: "fin"; ids: string[]; cold: string[]; sess: string[] }
   );
 

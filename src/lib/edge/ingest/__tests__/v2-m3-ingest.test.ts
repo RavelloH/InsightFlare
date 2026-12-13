@@ -1,0 +1,663 @@
+import { readFileSync } from "node:fs";
+
+import { describe, expect, it, vi } from "vitest";
+
+import { createDatabaseRuntime } from "@/lib/db";
+import { initializeIngestSqlSchema } from "@/lib/edge/ingest/schema";
+import { quarantineInvalidEvent } from "@/lib/edge/ingest/v2/control";
+import { D1FlushCoordinator } from "@/lib/edge/ingest/v2/d1-flush";
+import type { PlannedEvent } from "@/lib/edge/ingest/v2/d1-planner";
+import { LogDoEngine, type LogDoHost } from "@/lib/edge/ingest/v2/engine";
+import { LogDoStorageEngine } from "@/lib/edge/ingest/v2/engine-storage";
+import {
+  jsonSemanticEqual,
+  preflightEvents,
+} from "@/lib/edge/ingest/v2/event-preflight";
+import type { EventRecordV4 } from "@/lib/edge/ingest/v2/lines";
+import { importV1, prepareV1Migration } from "@/lib/edge/ingest/v2/migrate-v1";
+import { rollbackToV1 } from "@/lib/edge/ingest/v2/rollback-v1";
+import {
+  initializeWalMeta,
+  initializeWalSchema,
+  readWalRange,
+} from "@/lib/edge/ingest/v2/wal";
+import type { M3EventRecord } from "@/lib/edge/ingest/v2/writers/event-writer";
+import type { Env, NormalizedPageview } from "@/lib/edge/types";
+import type { EventEnvelopeV1 } from "@/lib/events/protocol";
+
+import { D1Harness, DurableSqlHarness } from "./v2-harness";
+
+function database() {
+  const d1 = new D1Harness();
+  d1.db.exec(readFileSync("docs/schema.sql", "utf8"));
+  d1.db.exec(
+    "INSERT INTO site_identities (site_pk, site_id) VALUES (1, 'site'), (2, 'other')",
+  );
+  return { d1, db: createDatabaseRuntime(d1 as unknown as D1Database) };
+}
+
+function fact(overrides: Partial<M3EventRecord> = {}): M3EventRecord {
+  const eventDataJson = overrides.eventDataJson ?? '{"b":1,"a":0.5}';
+  return {
+    eventId: "e",
+    eventName: "click",
+    systemId: null,
+    eventDataJson,
+    nodeCount: 3,
+    payloadBytes: new TextEncoder().encode(eventDataJson).byteLength,
+    occurredAt: 1_000,
+    receivedAt: 2_000,
+    sequence: null,
+    source: "browser",
+    visitId: "visit",
+    sessionId: null,
+    visitorId: null,
+    userId: null,
+    ...overrides,
+  };
+}
+
+const purchase = (eventId: string, orderId: string, amount = 100) =>
+  fact({
+    eventId,
+    eventName: "@purchase",
+    systemId: -1,
+    source: "server",
+    visitId: null,
+    userId: "u",
+    eventDataJson: JSON.stringify({
+      orderId,
+      amountMinor: amount,
+      currency: "USD",
+    }),
+  });
+
+const refund = (eventId: string, refundId: string, amount = 10) =>
+  fact({
+    eventId,
+    eventName: "@refund",
+    systemId: -2,
+    source: "server",
+    visitId: null,
+    eventDataJson: JSON.stringify({
+      refundId,
+      orderId: "o1",
+      amountMinor: amount,
+      currency: "USD",
+    }),
+  });
+
+function insertFact(d1: D1Harness, record: M3EventRecord, source?: string) {
+  if (record.systemId === null)
+    d1.db
+      .prepare(
+        "INSERT INTO event_names(site_pk,name,created_at) VALUES (1,?,1) ON CONFLICT DO NOTHING",
+      )
+      .run(record.eventName);
+  d1.db
+    .prepare(
+      `INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,sequence,source,
+        visit_id,session_id,visitor_id,user_id,properties_json,node_count,payload_bytes)
+      VALUES (1,?,(SELECT id FROM event_names WHERE owner_scope=? AND name=?),?,?,?,?,?,?,?,?,?,?,?)`,
+    )
+    .run(
+      record.eventId,
+      record.systemId === null ? 1 : 0,
+      record.eventName,
+      record.occurredAt,
+      record.receivedAt,
+      record.sequence,
+      source ?? record.source,
+      record.visitId,
+      record.sessionId,
+      record.visitorId,
+      record.userId,
+      record.eventDataJson,
+      record.nodeCount,
+      record.payloadBytes,
+    );
+}
+
+const planned = (...records: M3EventRecord[]): PlannedEvent[] =>
+  records.map((record, index) => ({ seq: index + 1, record }));
+
+describe("M3 D1 pre-flight classification", () => {
+  it("compares JSON semantically, ignoring key order and number spelling", () => {
+    expect(
+      jsonSemanticEqual({ a: [1, { b: null }] }, { a: [1, { b: null }] }),
+    ).toBe(true);
+    expect(
+      jsonSemanticEqual(
+        JSON.parse('{"x":1.0,"y":2}'),
+        JSON.parse('{"y":2,"x":1}'),
+      ),
+    ).toBe(true);
+    expect(jsonSemanticEqual({ a: 1 }, { a: 1, b: 2 })).toBe(false);
+    expect(jsonSemanticEqual({ a: 1 }, { b: 1 })).toBe(false);
+    expect(jsonSemanticEqual([1], { 0: 1 })).toBe(false);
+    expect(jsonSemanticEqual([1, 2], [1])).toBe(false);
+    expect(jsonSemanticEqual(null, {})).toBe(false);
+    expect(jsonSemanticEqual("1", 1)).toBe(false);
+  });
+
+  it("classifies transport duplicates (incl. migrated history) and conflicts", async () => {
+    const { d1, db } = database();
+    try {
+      // SQL-migrated history: different member order and number text.
+      insertFact(
+        d1,
+        fact({ eventId: "migrated", eventDataJson: '{"a":0.50,"b":1}' }),
+        "unknown",
+      );
+      insertFact(d1, fact({ eventId: "live" }));
+      insertFact(d1, fact({ eventId: "changed" }));
+      const result = await preflightEvents(
+        db,
+        1,
+        planned(
+          fact({ eventId: "migrated" }),
+          fact({ eventId: "live" }),
+          fact({ eventId: "changed", eventDataJson: '{"b":2,"a":0.5}' }),
+          fact({ eventId: "fresh" }),
+          fact({ eventId: "live", occurredAt: 9 }),
+        ),
+      );
+      expect(result.duplicates).toEqual([1, 2]);
+      expect(result.conflicts).toEqual([
+        { seq: 3, eventId: "changed", error: "conflicting_event_id" },
+        { seq: 5, eventId: "live", error: "conflicting_event_id" },
+      ]);
+      expect(await preflightEvents(db, 1, [])).toEqual({
+        duplicates: [],
+        conflicts: [],
+      });
+      // Site-scoped: the same id on another site is a new fact.
+      expect(
+        (await preflightEvents(db, 2, planned(fact({ eventId: "live" }))))
+          .duplicates,
+      ).toEqual([]);
+    } finally {
+      d1.close();
+    }
+  });
+
+  it("enforces business idempotency for purchases and refunds", async () => {
+    const { d1, db } = database();
+    try {
+      insertFact(d1, purchase("p1", "o1"));
+      insertFact(d1, refund("r1", "ref-1"));
+      const result = await preflightEvents(
+        db,
+        1,
+        planned(
+          purchase("p2", "o1"), // same business fact, new eventId
+          purchase("p3", "o1", 999), // same order, different amount
+          purchase("p4", "o2"), // new order in this plan
+          purchase("p5", "o2"), // within-plan duplicate
+          purchase("p6", "o2", 1), // within-plan conflict
+          refund("r2", "ref-1"), // duplicate partial refund
+          refund("r3", "ref-1", 11), // conflicting refund
+          refund("r4", "ref-2"), // a second partial refund is new
+        ),
+      );
+      expect(result.duplicates).toEqual([1, 4, 6]);
+      expect(result.conflicts).toEqual([
+        { seq: 2, eventId: "p3", error: "conflicting_business_event" },
+        { seq: 5, eventId: "p6", error: "conflicting_business_event" },
+        { seq: 7, eventId: "r3", error: "conflicting_business_event" },
+      ]);
+      // An existing eventId is decided by transport identity alone.
+      expect(
+        (await preflightEvents(db, 1, planned(purchase("p1", "o1"))))
+          .duplicates,
+      ).toEqual([1]);
+    } finally {
+      d1.close();
+    }
+  });
+});
+
+function pageview(id: string): NormalizedPageview {
+  return {
+    kind: "pageview",
+    siteId: "site",
+    visitId: id,
+    visitorId: "visitor",
+    sessionId: "session",
+    previousVisitId: "",
+    previousVisitStartedAt: null,
+    startedAt: 1_000,
+    receivedAt: 1_050,
+    pathname: "/page",
+    queryString: "",
+    hashFragment: "",
+    hostname: "example.com",
+    title: "",
+    referrerUrl: "",
+    referrerHost: "",
+    utmSource: "",
+    utmMedium: "",
+    utmCampaign: "",
+    utmTerm: "",
+    utmContent: "",
+    isEU: false,
+    country: "US",
+    region: "",
+    regionCode: "",
+    city: "",
+    continent: "",
+    latitude: null,
+    longitude: null,
+    postalCode: "",
+    metroCode: "",
+    timezone: "",
+    asOrganization: "",
+    uaRaw: "",
+    browser: "",
+    browserVersion: "",
+    os: "",
+    osVersion: "",
+    deviceType: "desktop",
+    screenWidth: null,
+    screenHeight: null,
+    language: "en",
+    userId: "",
+    userName: "",
+  } as NormalizedPageview;
+}
+
+function v4(id: string, overrides: Partial<EventRecordV4> = {}): EventRecordV4 {
+  const eventDataJson = overrides.eventDataJson ?? '{"k":1}';
+  return {
+    v: 4,
+    siteId: "site",
+    eventId: id,
+    eventName: "click",
+    eventDataJson,
+    nodeCount: 2,
+    payloadBytes: new TextEncoder().encode(eventDataJson).byteLength,
+    occurredAt: 2_000,
+    receivedAt: 2_345,
+    sequence: null,
+    source: "browser",
+    systemId: null,
+    visitId: null,
+    sessionId: "s",
+    visitorId: null,
+    userId: null,
+    ...overrides,
+  };
+}
+
+const serverPurchase = (id: string, orderId: string, amount = 100) =>
+  v4(id, {
+    eventName: "@purchase",
+    systemId: -1,
+    source: "server",
+    sessionId: null,
+    eventDataJson: JSON.stringify({
+      orderId,
+      amountMinor: amount,
+      currency: "USD",
+    }),
+  });
+
+function storageFixture() {
+  const storage = new DurableSqlHarness();
+  initializeWalSchema(storage);
+  initializeWalMeta(storage);
+  const engine = new LogDoStorageEngine(storage, () => {});
+  return { storage, engine };
+}
+
+describe("M3 flush pre-flight loop", () => {
+  it("skips proven duplicates without dirty hours and quarantines conflicts without stalling", async () => {
+    const { storage, engine } = storageFixture();
+    const { d1, db } = database();
+    try {
+      d1.db.exec(
+        "INSERT INTO event_hourly_aggregation_state(site_pk,aggregated_until_hour) VALUES (1,100)",
+      );
+      insertFact(d1, purchase("seen", "o1"));
+      engine.append({
+        k: "pv",
+        t: 1_050,
+        r: pageview("visit"),
+        w: 30 * 60_000,
+      });
+      engine.append({ k: "ev", t: 2_000, r: serverPurchase("retry", "o1") });
+      const conflict = engine.append({
+        k: "ev",
+        t: 2_000,
+        r: serverPurchase("other", "o1", 7),
+      }).line;
+      engine.append({
+        k: "ev",
+        t: 2_000,
+        r: v4("linked", { visitId: "visit", sessionId: null }),
+      });
+      engine.append({ k: "ev", t: 2_000, r: serverPurchase("new", "o2") });
+      const confirmEpoch = vi.fn(async () => {});
+      const result = await new D1FlushCoordinator().flush({
+        db,
+        storage,
+        engine,
+        sitePk: 1,
+        now: () => 3_000,
+        confirmEpoch,
+      });
+      expect(result.pending).toBe(false);
+      expect(engine.state.cursor).toBeGreaterThan(conflict.s + 2);
+      expect(engine.state.quarantined.get(conflict.s)).toBe(
+        "conflicting_business_event",
+      );
+      expect(
+        d1.db.prepare("SELECT event_id FROM events ORDER BY event_id").all(),
+      ).toEqual([
+        { event_id: "linked" },
+        { event_id: "new" },
+        { event_id: "seen" },
+      ]);
+      // Only the hour of genuinely new facts is invalidated (hour 0).
+      expect(
+        d1.db.prepare("SELECT hour_bucket FROM event_dirty_hours").all(),
+      ).toEqual([{ hour_bucket: 0 }]);
+      expect(d1.db.prepare("SELECT visit_id FROM visits").all()).toEqual([
+        { visit_id: "visit" },
+      ]);
+      const row = storage.db
+        .prepare("SELECT err FROM quarantine WHERE s=?")
+        .get(conflict.s);
+      expect(row).toEqual({ err: "conflicting_business_event" });
+      // The conflicting fact survives a restart as quarantined.
+      const recovered = new LogDoStorageEngine(storage.restart(), () => {});
+      expect(recovered.state.quarantined.has(conflict.s)).toBe(true);
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+
+  it("isolates a deterministically invalid M3 record with its proven reason", async () => {
+    const { storage, engine } = storageFixture();
+    const { d1, db } = database();
+    try {
+      const bad = engine.append({
+        k: "ev",
+        t: 2_000,
+        r: v4("bad", { systemId: -1, eventName: "@purchase" }),
+      }).line;
+      engine.append({ k: "ev", t: 2_000, r: v4("good") });
+      await new D1FlushCoordinator().flush({
+        db,
+        storage,
+        engine,
+        sitePk: 1,
+        now: () => 3_000,
+      });
+      expect(engine.state.quarantined.get(bad.s)).toBe(
+        "unauthorized_system_event",
+      );
+      expect(d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
+        { event_id: "good" },
+      ]);
+      // A valid M3 record still cannot be quarantined without a proof.
+      const good = engine.append({ k: "ev", t: 2_000, r: v4("valid") }).line;
+      expect(() =>
+        quarantineInvalidEvent(storage, engine.state, good.s, "valid", 4_000),
+      ).toThrow();
+      expect(
+        quarantineInvalidEvent(
+          storage,
+          engine.state,
+          good.s,
+          "valid",
+          4_000,
+          "conflicting_event_id",
+        ),
+      ).toBe(true);
+      expect(engine.state.quarantined.get(good.s)).toBe("conflicting_event_id");
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+});
+
+const now = 1_800_000_000_000;
+
+function engineFixture() {
+  const storage = new DurableSqlHarness();
+  initializeWalSchema(storage);
+  initializeWalMeta(storage);
+  const { d1, db } = database();
+  const writeDataPoint = vi.fn();
+  const sockets: WebSocket[] = [];
+  const env = {
+    DAILY_SALT_SECRET: "test-secret",
+    TRAFFIC_ANALYTICS: { writeDataPoint },
+    EVENT_ANALYTICS: { writeDataPoint },
+    DB: d1 as unknown as D1Database,
+  } as unknown as Env;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const host: LogDoHost = {
+    siteId: "site",
+    storage,
+    env,
+    now: Date.now,
+    jitterMs: () => 0,
+    durable: vi.fn(async () => {}),
+    abort: vi.fn(),
+    report: vi.fn(),
+    resolveDatabase: vi.fn(async () => ({ db, sitePk: 1 })),
+    sockets: () => sockets,
+  };
+  return {
+    storage,
+    d1,
+    db,
+    writeDataPoint,
+    engine: new LogDoEngine(host),
+    close() {
+      clock.mockRestore();
+      storage.close();
+      d1.close();
+    },
+  };
+}
+
+function envelope(overrides: Partial<EventEnvelopeV1> = {}): EventEnvelopeV1 {
+  const properties = overrides.properties ?? '{"plan":"pro"}';
+  return {
+    v: 1,
+    eventId: "srv-1",
+    name: "subscription_started",
+    systemId: null,
+    properties,
+    nodeCount: 2,
+    payloadBytes: new TextEncoder().encode(properties).byteLength,
+    occurredAt: now - 1_000,
+    receivedAt: now,
+    sequence: null,
+    source: "server",
+    visitId: null,
+    sessionId: null,
+    visitorId: null,
+    userId: "user-1",
+    ...overrides,
+  };
+}
+
+const events = (body: unknown) =>
+  new Request("https://ingest.internal/events", {
+    method: "POST",
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+
+describe("LogDO authorized server events", () => {
+  it("validates the internal request and persists server facts once", async () => {
+    const f = engineFixture();
+    try {
+      for (const body of [
+        "{",
+        { siteId: "other", events: [envelope()] },
+        { siteId: "site", events: [] },
+        { siteId: "site", events: [{ ...envelope(), v: 2 }] },
+        { siteId: "site", events: [envelope({ name: "@forged" })] },
+        {
+          siteId: "site",
+          events: [envelope({ name: "@purchase", systemId: -2 })],
+        },
+        {
+          siteId: "site",
+          events: [envelope({ visitId: "v", userId: "u" })],
+        },
+      ])
+        expect((await f.engine.ingestEvents(events(body))).status).toBe(400);
+      expect(f.engine.storageEngine.state.seq).toBe(0);
+
+      const system = envelope({
+        eventId: "pay-1",
+        name: "@purchase",
+        systemId: -1,
+        properties: '{"orderId":"o1","amountMinor":19900,"currency":"CNY"}',
+        nodeCount: 4,
+      });
+      const accepted = await f.engine.ingestEvents(
+        events({ siteId: "site", events: [envelope(), system] }),
+      );
+      expect(accepted.status).toBe(202);
+      expect(await accepted.json()).toEqual({
+        ok: true,
+        results: [
+          { eventId: "srv-1", durable: "wal" },
+          { eventId: "pay-1", durable: "wal" },
+        ],
+      });
+      const seq = f.engine.storageEngine.state.seq;
+      // A retry with the same eventIds is a durable no-op.
+      expect(
+        (
+          await f.engine.ingestEvents(
+            events({ siteId: "site", events: [envelope(), system] }),
+          )
+        ).status,
+      ).toBe(202);
+      expect(f.engine.storageEngine.state.seq).toBe(seq);
+      const lines = readWalRange(f.storage, 1, seq, 16).lines;
+      expect(lines.filter((line) => line.k === "ev")).toHaveLength(2);
+      expect(f.engine.storageEngine.state.events.get("pay-1")?.system).toBe(
+        true,
+      );
+      // Only the ordinary server event reaches AE; system facts never do.
+      expect(f.writeDataPoint).toHaveBeenCalledTimes(1);
+      const snapshot = (await f.engine
+        .snapshot(new URL("https://internal/snapshot"))
+        .json()) as { events: Array<{ eventId?: string }> };
+      expect(snapshot.events.map((event) => event.eventId)).not.toContain(
+        "pay-1",
+      );
+
+      await f.engine.forceFlush();
+      expect(
+        f.d1.db
+          .prepare(
+            "SELECT event_id,event_name_id,source,visit_id,user_id,purchase_amount_minor_gen AS amount FROM events ORDER BY event_id",
+          )
+          .all(),
+      ).toEqual([
+        {
+          event_id: "pay-1",
+          event_name_id: -1,
+          source: "server",
+          visit_id: null,
+          user_id: "user-1",
+          amount: 19900,
+        },
+        {
+          event_id: "srv-1",
+          event_name_id: expect.any(Number),
+          source: "server",
+          visit_id: null,
+          user_id: "user-1",
+          amount: null,
+        },
+      ]);
+    } finally {
+      f.close();
+    }
+  });
+});
+
+describe("LogDO rollback with M3 events", () => {
+  async function migrated() {
+    const storage = new DurableSqlHarness();
+    initializeIngestSqlSchema(storage.sql);
+    const { d1, db } = database();
+    const prepared = await prepareV1Migration({
+      db,
+      siteId: "site",
+      sitePk: 1,
+      now: 10_000,
+    });
+    importV1(storage, prepared, 10_000);
+    const engine = new LogDoStorageEngine(storage, () => {});
+    return { storage, d1, db, engine };
+  }
+
+  it("exports linked browser M3 events and defers on unflushed standalone facts", async () => {
+    const f = await migrated();
+    try {
+      f.engine.append({
+        k: "pv",
+        t: 10_050,
+        r: pageview("visit"),
+        w: 30 * 60_000,
+      });
+      f.engine.append({
+        k: "ev",
+        t: 10_100,
+        r: v4("linked", { visitId: "visit", sessionId: null }),
+      });
+      f.engine.append({ k: "ev", t: 10_100, r: v4("standalone") });
+      const input = {
+        storage: f.storage,
+        engine: f.engine,
+        db: f.db,
+        siteId: "site",
+        sitePk: 1,
+        now: 20_000,
+      };
+      await expect(rollbackToV1(input)).rejects.toThrow(
+        "unflushed standalone M3 events",
+      );
+      await new D1FlushCoordinator().flush({
+        db: f.db,
+        storage: f.storage,
+        engine: f.engine,
+        sitePk: 1,
+        now: () => 20_000,
+      });
+      const marker = await rollbackToV1({ ...input, now: 21_000 });
+      expect(marker.phase).toBe("v1");
+      expect(
+        f.storage.db
+          .prepare(
+            "SELECT event_id,visit_id,sequence,user_id,event_data_json FROM buffered_custom_events ORDER BY event_id",
+          )
+          .all(),
+      ).toEqual([
+        {
+          event_id: "linked",
+          visit_id: "visit",
+          sequence: 0,
+          user_id: "",
+          event_data_json: '{"k":1}',
+        },
+      ]);
+    } finally {
+      f.storage.close();
+      f.d1.close();
+    }
+  });
+});

@@ -10,7 +10,12 @@ import type {
 } from "@/lib/edge/types";
 
 import { enqueueDependency, wakeVisitDependencies } from "./deps";
-import type { CoreLine, FrozenVisit, LegacyEventRecord } from "./lines";
+import {
+  type CoreLine,
+  type EventRecord,
+  type FrozenVisit,
+  isEventRecordV4,
+} from "./lines";
 import type { ReducerState, VisitState } from "./state";
 
 export type ReducerEffect =
@@ -34,8 +39,9 @@ export type ReducerEffect =
       kind: "event";
       eventId: string;
       seq: number;
-      visitId: string;
-      record?: LegacyEventRecord;
+      /** Null for a standalone (server or Visit-less) M3 event. */
+      visitId: string | null;
+      record?: EventRecord;
     }
   | {
       kind: "session_ended";
@@ -479,6 +485,41 @@ export function applyCoreLine(
       }
       if (line.duplicate)
         throw new Error("LogDO duplicate event replay mismatch");
+      if (isEventRecordV4(r)) {
+        // M3 facts never wait for a parent Visit. Only an explicit browser
+        // interaction extends a known open Visit; server and system facts
+        // never create PV, session or online activity.
+        const visit = r.visitId ? state.visits.get(r.visitId) : undefined;
+        state.events.set(r.eventId, {
+          eventId: r.eventId,
+          visitId: r.visitId ?? "",
+          occurredAt: r.occurredAt,
+          receivedAt: r.receivedAt,
+          seq: line.s,
+          waitingForVisit: false,
+          presenceLeave: r.eventName === WS_PRESENCE_LEAVE_EVENT,
+          ...(r.systemId === null ? {} : { system: true as const }),
+        });
+        if (
+          visit &&
+          r.source === "browser" &&
+          visit.status === "open" &&
+          r.occurredAt > visit.lastActivityAt
+        ) {
+          visit.lastActivityAt = r.occurredAt;
+          visit.lastSeq = line.s;
+        }
+        if (r.systemId === null)
+          result.effects.push({
+            kind: "event",
+            eventId: r.eventId,
+            seq: line.s,
+            visitId: r.visitId,
+            record: r,
+          });
+        result.changed = true;
+        break;
+      }
       const visit = state.visits.get(r.visitId);
       state.events.set(r.eventId, {
         eventId: r.eventId,
@@ -589,8 +630,9 @@ export function applyCoreLine(
         return [line.r.visitId, line.r.previousVisitId];
       case "vis":
       case "id":
-      case "ev":
         return [line.r.visitId];
+      case "ev":
+        return line.r.visitId ? [line.r.visitId] : [];
       case "leave":
         return [line.r.visitId, line.r.performanceVisitId];
       case "fin":

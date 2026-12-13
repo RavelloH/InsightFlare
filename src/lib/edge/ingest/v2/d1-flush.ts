@@ -11,6 +11,7 @@ import { D1CursorConsumer } from "./d1-consumer";
 import { hasPendingD1Work, planD1Flush } from "./d1-planner";
 import { consumeDependencies, nextDependencyAt } from "./dependency-consumer";
 import type { LogDoStorageEngine } from "./engine-storage";
+import { preflightEvents } from "./event-preflight";
 import {
   makeStreamBatchPlan,
   readStreamReceipt,
@@ -117,6 +118,9 @@ export class D1FlushCoordinator {
         this.needsSync = false;
       }
 
+      // Facts proven present in D1 for this flush (immutable, so safe to skip).
+      const skip = new Set<number>();
+      const checked = new Set<number>();
       const buildPlan = () =>
         input.main === false
           ? undefined
@@ -128,16 +132,44 @@ export class D1FlushCoordinator {
               flushStatements: input.flushStatements,
               lineBudget: input.lineBudget,
               retireControlTail: input.retireControlTail,
+              skip,
             });
       let plan = buildPlan();
       // Bound additional local work per invocation; a persistent invalid
       // payload cannot turn one maintenance tick into an unbounded scan.
-      for (let i = 0; plan?.invalidEvent && i < 8; i++) {
-        const { seq, eventId } = plan.invalidEvent;
-        quarantineInvalidEvent(storage, state, seq, eventId, now());
-        engine.indexes.realtime.syncEvent(eventId);
-        currentInvocationLogger()?.warn("do.logdo.event_quarantined", { seq });
-        await input.confirmEpoch?.();
+      for (let i = 0; plan && i < 8; i++) {
+        if (plan.invalidEvent) {
+          const { seq, eventId, error } = plan.invalidEvent;
+          quarantineInvalidEvent(storage, state, seq, eventId, now(), error);
+          engine.indexes.realtime.syncEvent(eventId);
+          currentInvocationLogger()?.warn("do.logdo.event_quarantined", {
+            seq,
+            error,
+          });
+          await input.confirmEpoch?.();
+          plan = buildPlan();
+          continue;
+        }
+        const unchecked = plan.events.filter(({ seq }) => !checked.has(seq));
+        if (!unchecked.length) break;
+        const verdict = await preflightEvents(db, sitePk, unchecked);
+        for (const { seq } of unchecked) checked.add(seq);
+        for (const seq of verdict.duplicates) skip.add(seq);
+        if (verdict.duplicates.length)
+          currentInvocationLogger()?.increment(
+            "logdoDuplicateSkips",
+            verdict.duplicates.length,
+          );
+        for (const { seq, eventId, error } of verdict.conflicts) {
+          quarantineInvalidEvent(storage, state, seq, eventId, now(), error);
+          engine.indexes.realtime.syncEvent(eventId);
+          currentInvocationLogger()?.warn("do.logdo.event_quarantined", {
+            seq,
+            error,
+          });
+        }
+        if (verdict.conflicts.length) await input.confirmEpoch?.();
+        if (!verdict.duplicates.length && !verdict.conflicts.length) break;
         plan = buildPlan();
       }
       if (plan?.invalidEvent)

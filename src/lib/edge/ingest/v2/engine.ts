@@ -16,6 +16,12 @@ import {
   coerceString,
   resolveSessionWindowMinutes,
 } from "@/lib/edge/utils";
+import {
+  canonicalEventPayload,
+  isEventEnvelopeV1,
+  isReservedEventName,
+  SERVER_EVENT_LIMITS,
+} from "@/lib/events/protocol";
 import type { RealtimeSnapshotProtocol } from "@/lib/realtime/snapshot-codec";
 
 import { handleLogDoDiagnostic, readLogDoDiagnostic } from "./diagnostic";
@@ -45,6 +51,47 @@ export interface LogDoHost {
  * must establish the durable site/engine marker before constructing this.
  * Never initialize an empty WAL or silently fall back to V1 here.
  */
+/** Browser track() as a canonical, Visit-linked M3 WAL record. */
+function browserEventInput(
+  t: number,
+  event: {
+    siteId: string;
+    visitId: string;
+    eventId: string;
+    eventName: string;
+    eventDataJson: string;
+    traceId?: string;
+    occurredAt: number;
+    receivedAt: number;
+  },
+): CoreInput {
+  const payload = canonicalEventPayload(event.eventDataJson);
+  return {
+    k: "ev",
+    t,
+    r: {
+      v: 4,
+      ...(event.traceId ? { traceId: event.traceId } : {}),
+      siteId: event.siteId,
+      eventId: event.eventId,
+      eventName: event.eventName,
+      eventDataJson: payload.json,
+      nodeCount: payload.nodeCount,
+      payloadBytes: payload.payloadBytes,
+      occurredAt: event.occurredAt,
+      receivedAt: event.receivedAt,
+      // The collector never assigned a browser sequence (always 0).
+      sequence: null,
+      source: "browser",
+      systemId: null,
+      visitId: event.visitId,
+      sessionId: null,
+      visitorId: null,
+      userId: null,
+    },
+  };
+}
+
 export class LogDoEngine {
   readonly storageEngine: LogDoStorageEngine;
   readonly maintenance: LogDoMaintenance;
@@ -118,6 +165,79 @@ export class LogDoEngine {
     return this.admitted(() => this.ingestRequest(request));
   }
 
+  /** Authorized server events, already validated by the Worker API edge. */
+  ingestEvents(request: Request): Promise<Response> {
+    return this.admitted(() => this.ingestEventsRequest(request));
+  }
+
+  private async ingestEventsRequest(request: Request): Promise<Response> {
+    const logger = currentInvocationLogger();
+    let body: { siteId?: unknown; events?: unknown };
+    try {
+      body = await request.json();
+    } catch {
+      return new Response("Bad Request", { status: 400 });
+    }
+    if (
+      body?.siteId !== this.host.siteId ||
+      !Array.isArray(body.events) ||
+      body.events.length < 1 ||
+      body.events.length > SERVER_EVENT_LIMITS.maxBatchEvents ||
+      !body.events.every(isEventEnvelopeV1)
+    )
+      return new Response("Bad Request", { status: 400 });
+    const envelopes = body.events;
+    const operation = this.ingress.then(() => {
+      const engine = this.storageEngine;
+      const completions: Promise<unknown>[] = [];
+      let duplicate = false;
+      const results = envelopes.map((envelope) => {
+        if (engine.state.events.has(envelope.eventId)) {
+          duplicate = true;
+          return { eventId: envelope.eventId, durable: "wal" as const };
+        }
+        // The synchronous prefix of maintenance.ingest appends before yielding.
+        completions.push(
+          this.maintenance.ingest({
+            k: "ev",
+            t: this.host.now(),
+            r: {
+              v: 4,
+              ...(envelope.traceId ? { traceId: envelope.traceId } : {}),
+              siteId: this.host.siteId,
+              eventId: envelope.eventId,
+              eventName: envelope.name,
+              eventDataJson: envelope.properties,
+              nodeCount: envelope.nodeCount,
+              payloadBytes: envelope.payloadBytes,
+              occurredAt: envelope.occurredAt,
+              receivedAt: envelope.receivedAt,
+              sequence: envelope.sequence,
+              source: envelope.source,
+              systemId: envelope.systemId,
+              visitId: envelope.visitId,
+              sessionId: envelope.sessionId,
+              visitorId: envelope.visitorId,
+              userId: envelope.userId,
+            },
+          }),
+        );
+        return { eventId: envelope.eventId, durable: "wal" as const };
+      });
+      // A retried event may still be confirming its original append.
+      if (duplicate) completions.push(this.reconcile());
+      return { results, completion: Promise.all(completions) };
+    });
+    this.ingress = operation.then(
+      () => {},
+      () => {},
+    );
+    const { results, completion } = await operation;
+    await completion;
+    logger?.info("do.ingest.events_accepted", { events: results.length });
+    return jsonResponse({ ok: true, results }, 202);
+  }
+
   private async ingestRequest(request: Request): Promise<Response> {
     const logger = currentInvocationLogger();
     const badRequest = () => {
@@ -145,6 +265,7 @@ export class LogDoEngine {
     // durability or effect delivery, to avoid stale session candidates.
     const operation = this.ingress.then(async () => {
       let waiting: BufferedCustomEventInput | undefined;
+      let reserved = false;
       const engine = this.storageEngine;
       const normalize = () =>
         normalizeIngestRecord(envelope, {
@@ -200,54 +321,54 @@ export class LogDoEngine {
             input = { k: "id", t, r: record };
             break;
           case "custom_event":
-            input = {
-              k: "ev",
-              t,
-              r: {
-                siteId: record.siteId,
-                visitId: record.visitId,
-                eventId: record.eventId,
-                eventName: record.eventName,
-                eventDataJson: record.eventDataJson,
-                traceId: record.traceId,
-                occurredAt: record.eventAt,
-                receivedAt: record.receivedAt,
-                sequence: record.sequence,
-                userId: record.userId ?? "",
-                source: "browser",
-                sessionId: null,
-                visitorId: null,
-              },
-            };
+            input = browserEventInput(t, {
+              siteId: record.siteId,
+              visitId: record.visitId,
+              eventId: record.eventId,
+              eventName: record.eventName,
+              eventDataJson: record.eventDataJson,
+              traceId: record.traceId,
+              occurredAt: record.eventAt,
+              receivedAt: record.receivedAt,
+            });
             break;
         }
       } else if (waiting && result.detail?.buffered === true) {
-        input = {
-          k: "ev",
-          t,
-          r: {
-            ...waiting,
-            traceId: envelope.trace?.id,
-            source: "browser",
-            sessionId: null,
-            visitorId: null,
-          },
-        };
+        // M3 facts never wait for a Visit; a not-yet-local Visit only
+        // means the event has no realtime context.
+        input = browserEventInput(t, {
+          ...waiting,
+          traceId: envelope.trace?.id,
+        });
+      }
+      if (input?.k === "ev" && isReservedEventName(input.r.eventName)) {
+        // "@" names are reserved for authorized server system events.
+        logger?.warn("do.ingest.ignored.reserved_event_name");
+        input = undefined;
+        reserved = true;
       }
       const response = () =>
-        new Response(record ? "ok" : `ignored:${result.reason || "unknown"}`, {
-          status: 202,
-        });
+        new Response(
+          reserved
+            ? "ignored:reserved_event_name"
+            : // A Visit-less custom event (new or a durable duplicate) is a
+              // normal M3 acceptance, never "waiting".
+              record || waiting
+              ? "ok"
+              : `ignored:${result.reason || "unknown"}`,
+          { status: 202 },
+        );
       if (!input) {
         // The normalization callback may have found an already buffered
         // waiting event while the original request is confirming storage.
         // Do not acknowledge it before the durable boundary.
-        if (waiting)
+        if (waiting && !reserved)
           currentInvocationLogger()?.increment("logdoDuplicateSkips");
         return {
-          completion: waiting
-            ? this.reconcile().then(response)
-            : Promise.resolve(response()),
+          completion:
+            waiting && !reserved
+              ? this.reconcile().then(response)
+              : Promise.resolve(response()),
         };
       }
       // These two duplicate classes have no business/state/effect changes.
@@ -281,13 +402,7 @@ export class LogDoEngine {
           return { completion: this.reconcile().then(response) };
       }
       // The synchronous prefix of maintenance.ingest appends before yielding.
-      const completion = this.maintenance
-        .ingest(input)
-        .then((applied) =>
-          record?.kind === "custom_event" && applied.waitingForVisit
-            ? new Response("ignored:waiting_for_visit", { status: 202 })
-            : response(),
-        );
+      const completion = this.maintenance.ingest(input).then(() => response());
       return { completion };
     });
     this.ingress = operation.then(

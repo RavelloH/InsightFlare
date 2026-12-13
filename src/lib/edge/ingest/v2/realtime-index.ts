@@ -102,7 +102,9 @@ export class RealtimeIndex {
   syncEvent(id: string) {
     const candidate = this.state.events.get(id);
     const event =
-      candidate && !this.state.quarantined.has(candidate.seq)
+      candidate &&
+      !candidate.system &&
+      !this.state.quarantined.has(candidate.seq)
         ? candidate
         : undefined;
     this.events.set(

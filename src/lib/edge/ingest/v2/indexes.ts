@@ -333,9 +333,11 @@ export class MemoryIndexes {
         break;
       case "vis":
       case "id":
-      case "ev":
         this.syncVisit(line.r.visitId);
-        if (line.k === "ev") this.realtime.syncEvent(line.r.eventId);
+        break;
+      case "ev":
+        if (line.r.visitId) this.syncVisit(line.r.visitId);
+        this.realtime.syncEvent(line.r.eventId);
         break;
       case "leave":
         this.syncVisit(line.r.visitId);

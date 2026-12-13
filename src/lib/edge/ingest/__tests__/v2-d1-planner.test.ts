@@ -28,7 +28,10 @@ import { hasPendingD1Work, planD1Flush } from "@/lib/edge/ingest/v2/d1-planner";
 import { consumeDependencies } from "@/lib/edge/ingest/v2/dependency-consumer";
 import { LogDoEffects } from "@/lib/edge/ingest/v2/effects";
 import { LogDoStorageEngine } from "@/lib/edge/ingest/v2/engine-storage";
-import type { LegacyEventRecord } from "@/lib/edge/ingest/v2/lines";
+import type {
+  EventRecordV4,
+  LegacyEventRecord,
+} from "@/lib/edge/ingest/v2/lines";
 import { LogDoMaintenance } from "@/lib/edge/ingest/v2/maintenance";
 import { planRetention } from "@/lib/edge/ingest/v2/retention";
 import {
@@ -111,6 +114,34 @@ function event(
   };
 }
 
+/** An M3 browser/server WAL record (`v: 4`). */
+function v4(
+  id: string,
+  visitId: string | null,
+  overrides: Partial<EventRecordV4> = {},
+): EventRecordV4 {
+  const eventDataJson = overrides.eventDataJson ?? '{"button":"buy"}';
+  return {
+    v: 4,
+    siteId: "site",
+    eventId: id,
+    eventName: "click",
+    eventDataJson,
+    nodeCount: 2,
+    payloadBytes: new TextEncoder().encode(eventDataJson).byteLength,
+    occurredAt: 2_000,
+    receivedAt: 2_345,
+    sequence: null,
+    source: "browser",
+    systemId: null,
+    visitId,
+    sessionId: null,
+    visitorId: null,
+    userId: null,
+    ...overrides,
+  };
+}
+
 function setup() {
   const storage = new DurableSqlHarness();
   initializeWalSchema(storage);
@@ -119,7 +150,7 @@ function setup() {
   engine.advanceEpoch(1_000);
   const pv = (id: string) =>
     engine.append({ k: "pv", t: 1_050, r: pageview(id), w: 30 * 60_000 });
-  const ev = (record: LegacyEventRecord) =>
+  const ev = (record: LegacyEventRecord | EventRecordV4) =>
     engine.append({ k: "ev", t: record.receivedAt, r: record });
   const plan = (options: Partial<Parameters<typeof planD1Flush>[0]> = {}) =>
     planD1Flush({
@@ -159,7 +190,7 @@ describe("LogDO immutable D1 flush planner", () => {
         batch.statements.filter((s) => s.tag === "ingest.visits.upsert_state"),
       ).toHaveLength(1);
       expect(
-        batch.statements.filter((s) => s.tag === "ingest.custom_events.insert"),
+        batch.statements.filter((s) => s.tag === "ingest.m3.insert"),
       ).toHaveLength(1);
       expect(Object.isFrozen(batch.statements)).toBe(true);
       const serialized = JSON.stringify(batch);
@@ -207,7 +238,7 @@ describe("LogDO immutable D1 flush planner", () => {
       expect(
         next.batches
           .flatMap((b) => b.statements)
-          .filter((s) => s.tag === "ingest.custom_events.insert"),
+          .filter((s) => s.tag === "ingest.m3.insert"),
       ).toHaveLength(0);
       expect(engine.state.dependencies.size).toBe(1);
       expect(
@@ -220,28 +251,85 @@ describe("LogDO immutable D1 flush planner", () => {
     }
   });
 
-  it("keeps a legal oversized event atomic and respects the ordinary batch limit", () => {
+  it("coalesces M3 facts into bounded multi-row batches within the statement limit", () => {
     const { storage, pv, ev, plan } = setup();
     try {
       pv("visit");
-      const large = JSON.stringify(
-        Object.fromEntries(Array.from({ length: 70 }, (_, i) => ["k" + i, i])),
-      );
-      ev(event("large", "visit", large));
+      for (let i = 0; i < 70; i++)
+        ev(v4("e" + i, i % 2 ? "visit" : null, { eventName: "n" + (i % 3) }));
       pv("other");
       const flush = plan();
-      const eventBatch = flush.batches.find((b) =>
-        b.statements.some((s) => s.tag === "ingest.custom_events.insert"),
-      )!;
-      expect(eventBatch.statements.length).toBeGreaterThan(100);
-      expect(eventBatch.from).toBe(eventBatch.to);
+      const events = flush.batches.flatMap((b) =>
+        b.statements.filter((s) => s.tag === "ingest.m3.insert"),
+      );
+      // 70 facts, 7 per INSERT, split across batches at 64 rows.
+      expect(flush.events).toHaveLength(70);
+      expect(events.length).toBeLessThanOrEqual(11);
       expect(
-        eventBatch.statements.filter(
-          (s) => s.tag === "ingest.custom_event_json_values.insert",
-        ),
-      ).toHaveLength(70);
-      for (const batch of flush.batches.filter((b) => b !== eventBatch))
+        events.reduce((n, s) => n + (s.bindings!.length - 1) / 14, 0),
+      ).toBe(70);
+      for (const batch of flush.batches)
         expect(batch.statements.length).toBeLessThanOrEqual(100);
+      expect(
+        flush.batches.flatMap((b) =>
+          b.statements.filter((s) => s.tag === "ingest.m3.name"),
+        ).length,
+      ).toBeLessThanOrEqual(flush.batches.length);
+      // Statement budget forces a seal before a group would overflow.
+      const tight = plan({ batchStatements: 10, flushStatements: 400 });
+      for (const batch of tight.batches)
+        expect(batch.statements.length).toBeLessThanOrEqual(10);
+      expect(tight.events.map((e) => e.record.eventId)).toEqual(
+        flush.events.map((e) => e.record.eventId).slice(0, tight.events.length),
+      );
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("maps pre-M3 WAL events through the documented legacy adapter", () => {
+    const { storage, pv, ev, plan } = setup();
+    try {
+      pv("visit");
+      ev({ ...event("legacy", "visit"), eventName: "@purchase", userId: "u" });
+      ev({ ...event("legacy-seq", "visit"), sequence: 9 });
+      const flush = plan();
+      expect(flush.events.map((e) => e.record)).toEqual([
+        expect.objectContaining({
+          eventId: "legacy",
+          eventName: "@purchase",
+          systemId: null,
+          userId: null,
+          sequence: null,
+          source: "browser",
+          visitId: "visit",
+          nodeCount: 2,
+        }),
+        expect.objectContaining({ eventId: "legacy-seq", sequence: 9 }),
+      ]);
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("skips proven duplicates and isolates an invalid M3 record", () => {
+    const { storage, pv, ev, plan, ack } = setup();
+    try {
+      pv("visit");
+      const dup = ev(v4("dup", "visit")).line;
+      ev(v4("new", null, { sessionId: "s" }));
+      const skipped = plan({ skip: new Set([dup.s]) });
+      expect(skipped.events.map((e) => e.record.eventId)).toEqual(["new"]);
+      expect(skipped.batches[0]!.to).toBe(4);
+      ack(4);
+      const bad = ev(
+        v4("bad", null, { systemId: -1, eventName: "@purchase" }),
+      ).line;
+      expect(plan().invalidEvent).toEqual({
+        seq: bad.s,
+        eventId: "bad",
+        error: "unauthorized_system_event",
+      });
     } finally {
       storage.close();
     }
@@ -306,18 +394,16 @@ describe("LogDO D1 flush coordinator", () => {
     return { d1, db: createDatabaseRuntime(d1 as unknown as D1Database) };
   }
 
-  it("coalesces shared dictionaries while preserving all persisted event rows and timestamp order", async () => {
+  it("coalesces M3 facts into one atomic batch and matches per-record writes", async () => {
     const f = setup();
     const merged = database();
     const baseline = database();
     try {
-      const { LegacyEventWriter } =
+      const { M3EventWriter, m3RecordFromWal } =
         await import("@/lib/edge/ingest/v2/writers/event-writer");
-      const { expandCustomEventDataJson } =
-        await import("@/lib/edge/ingest/custom-event-json");
       const { makeStreamBatchPlan } =
         await import("@/lib/edge/ingest/v2/stream-receipt");
-      const writer = new LegacyEventWriter();
+      const writer = new M3EventWriter();
       f.pv("visit");
       const records = Array.from({ length: 16 }, (_, i) => ({
         ...event("event-" + i, "visit"),
@@ -328,7 +414,6 @@ describe("LogDO D1 flush coordinator", () => {
       const plan = f.plan();
       expect(plan.batches).toHaveLength(1);
       const batch = plan.batches[0]!;
-      expect(batch.statements.length).toBeLessThanOrEqual(100);
       const visitStatements = batch.statements.filter((s) =>
         s.tag?.startsWith("ingest.visits."),
       );
@@ -341,96 +426,78 @@ describe("LogDO D1 flush coordinator", () => {
         business: [
           ...visitStatements,
           ...records.flatMap((record) => {
-            const expanded = expandCustomEventDataJson(record.eventDataJson);
-            if (!expanded.ok) throw new Error(expanded.error);
-            return writer.plan(record, { sitePk: 1, expanded: expanded.data });
+            const converted = m3RecordFromWal(record);
+            if (!converted.ok) throw new Error(converted.error);
+            return writer.planBatch([converted.record], { sitePk: 1 });
           }),
         ],
       });
-      const dictionaries = (ss: typeof batch.statements) =>
-        ss.filter((s) => s.tag?.startsWith("ingest.dictionary."));
-      expect(dictionaries(unmerged.statements)).toHaveLength(64);
-      expect(dictionaries(batch.statements)).toHaveLength(4);
-      expect(unmerged.statements.length - batch.statements.length).toBe(60);
+      // 16 facts: 1 name + 3 guards + dirty + claim + 3 inserts.
+      expect(
+        batch.statements.filter((s) => s.tag?.startsWith("ingest.m3.")),
+      ).toHaveLength(9);
+      expect(unmerged.statements.length - batch.statements.length).toBe(71);
       for (const f of [merged, baseline])
         f.d1.db.exec(
           "INSERT INTO ingest_streams(site_pk,epoch,to_seq) VALUES(1,1,0)",
         );
-      const changes = (d1: D1Harness) =>
-        Number(d1.db.prepare("SELECT total_changes() AS n").get()!.n);
-      const oldBefore = changes(baseline.d1);
       await baseline.db.batch(unmerged.statements);
-      const baselineChanges = changes(baseline.d1) - oldBefore;
       merged.d1.db.exec(
-        "CREATE TRIGGER fail_last BEFORE INSERT ON custom_events WHEN NEW.event_id='event-15' BEGIN SELECT RAISE(ABORT,'last event fault'); END",
+        "CREATE TRIGGER fail_last BEFORE INSERT ON events WHEN NEW.event_id='event-15' BEGIN SELECT RAISE(ABORT,'last event fault'); END",
       );
       await expect(merged.db.batch(batch.statements)).rejects.toThrow(
         "last event fault",
       );
-      for (const table of [
-        "visits",
-        "custom_events",
-        "custom_event_names",
-        "custom_event_json_keys",
-        "custom_event_json_paths",
-        "custom_event_json_nodes",
-        "custom_event_json_values",
-      ]) {
+      for (const table of ["visits", "events"]) {
         expect(
           merged.d1.db.prepare("SELECT count(*) AS n FROM " + table).get(),
         ).toEqual({ n: 0 });
       }
       expect(
+        merged.d1.db
+          .prepare("SELECT count(*) AS n FROM event_names WHERE id > 0")
+          .get(),
+      ).toEqual({ n: 0 });
+      expect(
         merged.d1.db.prepare("SELECT to_seq FROM ingest_streams").get(),
       ).toEqual({ to_seq: 0 });
       merged.d1.db.exec("DROP TRIGGER fail_last");
-      const newBefore = changes(merged.d1);
       await merged.db.batch(batch.statements);
-      const mergedChanges = changes(merged.d1) - newBefore;
-      expect(baselineChanges - mergedChanges).toBe(60);
-      for (const table of [
-        "visits",
-        "custom_events",
-        "custom_event_names",
-        "custom_event_json_keys",
-        "custom_event_json_paths",
-        "custom_event_json_nodes",
-        "custom_event_json_values",
-        "ingest_streams",
-      ]) {
+      for (const table of ["visits", "event_names", "ingest_streams"]) {
         expect(merged.d1.db.prepare("SELECT * FROM " + table).all()).toEqual(
           baseline.d1.db.prepare("SELECT * FROM " + table).all(),
         );
       }
+      const facts = (d1: D1Harness) =>
+        d1.db
+          .prepare(
+            "SELECT event_id,event_name_id,occurred_at,received_at,sequence,visit_id,user_id,properties_json FROM events ORDER BY event_id",
+          )
+          .all();
+      expect(facts(merged.d1)).toEqual(facts(baseline.d1));
       expect(
         merged.d1.db
-          .prepare("SELECT created_at,last_seen_at FROM custom_event_names")
+          .prepare("SELECT created_at FROM event_names WHERE id > 0")
           .get(),
-      ).toEqual({ created_at: 50, last_seen_at: 35 });
-      console.log(
-        "LOGDO_DICTIONARY_COST",
-        JSON.stringify({
-          events: records.length,
-          baselineStatements: unmerged.statements.length,
-          mergedStatements: batch.statements.length,
-          baselineChanges,
-          mergedChanges,
-        }),
-      );
+      ).toEqual({ created_at: 50 });
     } finally {
       f.storage.close();
       merged.d1.close();
       baseline.d1.close();
     }
   });
-
   it("bounds guard bindings and isolates site identities and cache capacity", async () => {
     const { d1, db } = database();
     const cache = new ConfirmedDictionaryCache();
     try {
-      d1.db.exec(
-        "INSERT INTO site_identities (site_pk,site_id) VALUES (2,'other')",
-      );
+      // Unit test of the pre-M3 dictionary cache on its own legacy table.
+      d1.db.exec(`
+        INSERT INTO site_identities (site_pk,site_id) VALUES (2,'other');
+        CREATE TABLE custom_event_json_keys (id INTEGER PRIMARY KEY, site_id TEXT NOT NULL,
+          key TEXT NOT NULL, created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+          last_seen_at INTEGER NOT NULL, site_pk INTEGER NOT NULL);
+        CREATE UNIQUE INDEX idx_keys ON custom_event_json_keys(site_pk, key);
+      `);
       const group = Array.from({ length: 205 }, (_, i) =>
         prepareDictionaryUpsertStatement(
           "key",
@@ -489,7 +556,7 @@ describe("LogDO D1 flush coordinator", () => {
     }
   });
 
-  it("caches only confirmed dictionaries across batches, including recovered receipts, and starts cold on restart", async () => {
+  it("creates an event name once across batches, recovered receipts and restart", async () => {
     const f = setup();
     const { d1, db } = database();
     const calls = vi.spyOn(db, "batch");
@@ -507,59 +574,41 @@ describe("LogDO D1 flush coordinator", () => {
       d1.loseResponseAfterCommit = true;
       await coordinator.flush(input);
       const first = calls.mock.calls.at(-1)![0];
+      expect(first.filter((s) => s.tag === "ingest.m3.name")).toHaveLength(1);
       expect(
-        first.filter((s) => s.tag?.startsWith("ingest.dictionary.")).length,
-      ).toBe(4);
-      calls.mockClear();
+        first.filter((s) => s.tag?.startsWith("ingest.dictionary.")),
+      ).toHaveLength(0);
       f.ev({ ...event("second", "visit"), receivedAt: 60_000 });
       await coordinator.flush(input);
-      const second = calls.mock.calls.at(-1)![0];
-      expect(
-        second.filter((s) => s.tag?.startsWith("ingest.dictionary.")).length,
-      ).toBe(0);
-      expect(
-        second.filter((s) => s.tag === "ingest.v2.dictionary.guard"),
-      ).toHaveLength(1);
-      expect(
-        d1.db
-          .prepare("SELECT created_at,last_seen_at FROM custom_event_names")
-          .get(),
-      ).toEqual({ created_at: 50, last_seen_at: 50 });
-      expect(
-        d1.db
-          .prepare("SELECT COUNT(*) AS n FROM custom_event_json_values")
-          .get(),
-      ).toEqual({ n: 2 });
       const recovered = new LogDoStorageEngine(f.storage.restart(), () => {});
       recovered.append({
         k: "ev",
         t: 70000,
-        r: { ...event("third", "visit"), receivedAt: 70_000 },
+        r: v4("third", "visit", { receivedAt: 70_000 }),
       });
-      calls.mockClear();
       await new D1FlushCoordinator().flush({
         ...input,
         engine: recovered,
         storage: recovered.walStorage,
       });
       expect(
-        calls.mock.calls
-          .at(-1)![0]
-          .filter((s) => s.tag?.startsWith("ingest.dictionary.")),
-      ).toHaveLength(4);
+        d1.db.prepare("SELECT created_at FROM event_names WHERE id > 0").all(),
+      ).toEqual([{ created_at: 50 }]);
       expect(
-        d1.db.prepare("SELECT last_seen_at FROM custom_event_names").get(),
-      ).toEqual({ last_seen_at: 70 });
+        d1.db.prepare("SELECT event_id FROM events ORDER BY event_pk").all(),
+      ).toEqual([
+        { event_id: "first" },
+        { event_id: "second" },
+        { event_id: "third" },
+      ]);
     } finally {
       f.storage.close();
       d1.close();
     }
   });
-
-  it("rolls back a stale dictionary guard and clears hints before retrying", async () => {
+  it("rolls back a failed event batch and replays it without duplicate facts", async () => {
     const f = setup();
     const { d1, db } = database();
-    const calls = vi.spyOn(db, "batch");
     try {
       f.pv("visit");
       f.ev(event("first", "visit"));
@@ -573,68 +622,51 @@ describe("LogDO D1 flush coordinator", () => {
       };
       await coordinator.flush(input);
       const cursor = f.engine.state.cursor;
-      // Simulate an external dictionary mutation without dangling FKs.
       d1.db.exec(
-        "UPDATE custom_event_json_keys SET \"key\" = 'renamed' WHERE \"key\" = 'button'",
+        "CREATE TRIGGER fail_second BEFORE INSERT ON events WHEN NEW.event_id='second' BEGIN SELECT RAISE(ABORT,'second fault'); END",
       );
       f.ev(event("second", "visit"));
-      await expect(coordinator.flush(input)).rejects.toThrow();
+      await expect(coordinator.flush(input)).rejects.toThrow("second fault");
       expect(f.engine.state.cursor).toBe(cursor);
       expect(d1.db.prepare("SELECT to_seq FROM ingest_streams").get()).toEqual({
         to_seq: cursor,
       });
       expect(
-        d1.db
-          .prepare("SELECT event_id FROM custom_events ORDER BY event_id")
-          .all(),
+        d1.db.prepare("SELECT event_id FROM events ORDER BY event_id").all(),
       ).toEqual([{ event_id: "first" }]);
       expect(f.engine.state.quarantined.size).toBe(0);
-      calls.mockClear();
+      d1.db.exec("DROP TRIGGER fail_second");
       await coordinator.flush(input);
       expect(
-        calls.mock.calls
-          .at(-1)![0]
-          .filter((s) => s.tag?.startsWith("ingest.dictionary.")),
-      ).toHaveLength(4);
-      expect(
-        d1.db
-          .prepare(
-            "SELECT k.\"key\" AS key FROM custom_event_json_nodes n JOIN custom_events e USING(event_pk) JOIN custom_event_json_keys k ON k.id=n.key_id WHERE e.event_id='second'",
-          )
-          .all(),
-      ).toEqual([{ key: "button" }]);
+        d1.db.prepare("SELECT event_id FROM events ORDER BY event_id").all(),
+      ).toEqual([{ event_id: "first" }, { event_id: "second" }]);
     } finally {
       f.storage.close();
       d1.close();
     }
   });
-
-  it("never carries dictionary merges across a receipt boundary", () => {
+  it("never carries name creation across a receipt boundary", () => {
     const f = setup();
     try {
       f.pv("visit");
       f.ev({ ...event("first", "visit"), receivedAt: 50_000 });
       f.ev({ ...event("second", "visit"), receivedAt: 10_000 });
-      const plan = f.plan({ batchStatements: 14, flushStatements: 100 });
+      const plan = f.plan({ batchStatements: 10, flushStatements: 100 });
       const eventBatches = plan.batches.filter((b) =>
-        b.statements.some((s) => s.tag === "ingest.custom_events.insert"),
+        b.statements.some((s) => s.tag === "ingest.m3.insert"),
       );
       expect(eventBatches).toHaveLength(2);
       expect(
         eventBatches.map((b) =>
           b.statements
-            .find((s) => s.tag === "ingest.dictionary.name.upsert")
-            ?.bindings?.slice(3),
+            .find((s) => s.tag === "ingest.m3.name")
+            ?.bindings?.slice(2),
         ),
-      ).toEqual([
-        [50, 50],
-        [10, 10],
-      ]);
+      ).toEqual([[50], [10]]);
     } finally {
       f.storage.close();
     }
   });
-
   it("isolates only invalid event JSON before receipt advancement and survives restart", async () => {
     const { storage, engine, pv, ev, plan } = setup();
     const { d1, db } = database();
@@ -644,7 +676,7 @@ describe("LogDO D1 flush coordinator", () => {
       const bad = ev(event("bad", "visit", "{")).line;
       ev(event("good-after", "visit"));
       const before = engine.state.seq;
-      expect(plan().invalidEvent).toEqual({ seq: bad.s, eventId: "bad" });
+      expect(plan().invalidEvent).toMatchObject({ seq: bad.s, eventId: "bad" });
       expect(engine.state.seq).toBe(before);
       expect(engine.state.quarantined.size).toBe(0);
       const coordinator = new D1FlushCoordinator();
@@ -662,9 +694,7 @@ describe("LogDO D1 flush coordinator", () => {
       expect(engine.state.cursor).toBeGreaterThanOrEqual(bad.s);
       expect(engine.state.quarantined.has(bad.s)).toBe(true);
       expect(
-        d1.db
-          .prepare("SELECT event_id FROM custom_events ORDER BY event_id")
-          .all(),
+        d1.db.prepare("SELECT event_id FROM events ORDER BY event_id").all(),
       ).toEqual([{ event_id: "good-after" }, { event_id: "good-before" }]);
       const row = storage.db
         .prepare("SELECT p,err FROM quarantine WHERE s=?")
@@ -778,9 +808,9 @@ describe("LogDO D1 flush coordinator", () => {
       const second = await coordinator.flush(input);
       expect(second.pending).toBe(false);
       expect(engine.state.quarantined.size).toBe(9);
-      expect(d1.db.prepare("SELECT event_id FROM custom_events").all()).toEqual(
-        [{ event_id: "good" }],
-      );
+      expect(d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
+        { event_id: "good" },
+      ]);
     } finally {
       storage.close();
       d1.close();
@@ -803,7 +833,7 @@ describe("LogDO D1 flush coordinator", () => {
       expect(engine.state.cursor).toBe(0);
       d1.failBeforeBatch = false;
       d1.db.exec(
-        "CREATE TRIGGER fail_valid_event BEFORE INSERT ON custom_events BEGIN SELECT RAISE(ABORT,'injected SQL constraint'); END",
+        "CREATE TRIGGER fail_valid_event BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT,'injected SQL constraint'); END",
       );
       await expect(coordinator.flush(input)).rejects.toThrow(
         "injected SQL constraint",
@@ -812,9 +842,9 @@ describe("LogDO D1 flush coordinator", () => {
       expect(engine.state.cursor).toBe(0);
       d1.db.exec("DROP TRIGGER fail_valid_event");
       await coordinator.flush(input);
-      expect(d1.db.prepare("SELECT event_id FROM custom_events").all()).toEqual(
-        [{ event_id: "valid" }],
-      );
+      expect(d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
+        { event_id: "valid" },
+      ]);
     } finally {
       storage.close();
       d1.close();
@@ -835,9 +865,9 @@ describe("LogDO D1 flush coordinator", () => {
       expect(d1.db.prepare("SELECT visit_id FROM visits").all()).toEqual([
         { visit_id: "visit" },
       ]);
-      expect(d1.db.prepare("SELECT event_id FROM custom_events").all()).toEqual(
-        [{ event_id: "event" }],
-      );
+      expect(d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
+        { event_id: "event" },
+      ]);
       const before = d1.batchCalls;
       expect((await coordinator.flush(input)).batches).toBe(0);
       expect(d1.batchCalls).toBe(before);
@@ -909,9 +939,9 @@ describe("LogDO D1 flush coordinator", () => {
       expect(flush.cursor).toBe(4);
       expect(flush.pending).toBe(false);
       expect(d1.batchCalls).toBe(before);
-      expect(d1.db.prepare("SELECT event_id FROM custom_events").all()).toEqual(
-        [{ event_id: "event" }],
-      );
+      expect(d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
+        { event_id: "event" },
+      ]);
     } finally {
       storage.close();
       d1.close();
@@ -957,9 +987,9 @@ describe("LogDO dependency flush integration", () => {
         expect(engine.state.dependencies.size).toBe(0);
         expect(engine.state.pendingEventsByVisit.size).toBe(0);
         expect(engine.state.quarantined.has(bad.s)).toBe(true);
-        expect(
-          d1.db.prepare("SELECT event_id FROM custom_events").all(),
-        ).toEqual([{ event_id: "good-waiting" }]);
+        expect(d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
+          { event_id: "good-waiting" },
+        ]);
         expect(
           effect.mock.calls.flatMap(([events]) =>
             events.map((e: { record: LegacyEventRecord }) => e.record.eventId),
@@ -991,9 +1021,9 @@ describe("LogDO dependency flush integration", () => {
       expect(outcome.dependencies?.events.map((e) => e.record.eventId)).toEqual(
         ["waiting"],
       );
-      expect(d1.db.prepare("SELECT event_id FROM custom_events").all()).toEqual(
-        [{ event_id: "waiting" }],
-      );
+      expect(d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
+        { event_id: "waiting" },
+      ]);
       expect(engine.state.dependencies.size).toBe(0);
       const recovered = new LogDoStorageEngine(storage.restart(), () => {});
       expect(recovered.state.dependencies.size).toBe(0);
@@ -1028,8 +1058,12 @@ describe("LogDO dependency flush integration", () => {
       const input = { db, storage, engine, sitePk: 1, now: () => now };
       const first = await coordinator.flush(input);
       expect(first.dependencies?.retried).toBe(2);
-      expect(first.dependencies?.statements).toBe(3);
+      // Two probes, one guard and the five-statement M3 write.
+      expect(first.dependencies?.statements).toBe(8);
       expect(d1.batchCalls).toBe(2);
+      expect(
+        d1.db.prepare("SELECT event_id, visit_id FROM events").all(),
+      ).toEqual([{ event_id: "missing", visit_id: "absent" }]);
       const recovered = new LogDoStorageEngine(storage.restart(), () => {});
       expect(
         [...recovered.state.dependencies.values()].map((d) => d.attempts),
@@ -1039,6 +1073,10 @@ describe("LogDO dependency flush integration", () => {
       expect(second.dependencies?.orphaned).toBe(2);
       expect(second.dependencies?.retried).toBe(0);
       expect(engine.state.events.has("missing")).toBe(false);
+      // The fact outlives its never-arriving Visit: M3 Events are independent.
+      expect(d1.db.prepare("SELECT count(*) AS n FROM events").get()).toEqual({
+        n: 1,
+      });
       expect(engine.state.dependencies.size).toBe(0);
       expect(engine.state.pendingIdentitiesByVisit.size).toBe(0);
       const afterOrphan = new LogDoStorageEngine(storage.restart(), () => {});
@@ -1112,15 +1150,15 @@ describe("LogDO dependency flush integration", () => {
       expect(engine.state.events.has("late")).toBe(true);
       expect(engine.state.dependencies.size).toBe(1);
       expect((await coordinator.flush(input)).dependencies?.resolved).toBe(1);
-      expect(d1.db.prepare("SELECT event_id FROM custom_events").all()).toEqual(
-        [{ event_id: "late" }],
-      );
+      expect(d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
+        { event_id: "late" },
+      ]);
     } finally {
       storage.close();
       d1.close();
     }
   });
-  it("coalesces dictionaries only for current dependencies in one atomic batch", async () => {
+  it("writes only current dependencies in one atomic batch", async () => {
     const { storage, engine, ev } = setup();
     const { d1, db, seed } = database();
     try {
@@ -1132,26 +1170,23 @@ describe("LogDO dependency flush integration", () => {
       await coordinator.flush({ ...input, dependencies: false });
       const result = await coordinator.flush(input);
       expect(result.dependencies?.resolved).toBe(2);
-      expect(result.dependencies?.statements).toBe(19);
+      // Two probes + one guard + 2 × (5 M3 statements + 1 activity update).
+      expect(result.dependencies?.statements).toBe(15);
       expect(engine.state.dependencies.size).toBe(0);
       expect(
-        d1.db
-          .prepare("SELECT event_id FROM custom_events ORDER BY event_id")
-          .all(),
+        d1.db.prepare("SELECT event_id FROM events ORDER BY event_id").all(),
       ).toEqual([{ event_id: "one" }, { event_id: "two" }]);
-      // Dependencies are sorted by due time, then sequence; compute the
-      // expected final value from their original due order.
       expect(
         d1.db
-          .prepare("SELECT created_at,last_seen_at FROM custom_event_names")
+          .prepare("SELECT count(*) AS n FROM event_names WHERE id > 0")
           .get(),
-      ).toEqual({ created_at: 40, last_seen_at: 50 });
+      ).toEqual({ n: 1 });
     } finally {
       storage.close();
       d1.close();
     }
   });
-  it("shares confirmed dictionary hints between main and dependency consumers", async () => {
+  it("writes main and dependency facts without any legacy dictionary statement", async () => {
     const f = setup();
     const { d1, db, seed } = database();
     const calls = vi.spyOn(db, "batch");
@@ -1176,22 +1211,28 @@ describe("LogDO dependency flush integration", () => {
         ss.some((s) => s.tag === "ingest.v2.dependency.guard"),
       )![0];
       expect(
-        dependency.filter((s) => s.tag?.startsWith("ingest.dictionary.")),
+        dependency.filter(
+          (s) =>
+            s.tag?.startsWith("ingest.dictionary.") ||
+            s.tag === "ingest.v2.dictionary.guard",
+        ),
       ).toHaveLength(0);
       expect(
-        dependency.filter((s) => s.tag === "ingest.v2.dictionary.guard"),
+        dependency.filter((s) => s.tag === "ingest.m3.insert"),
       ).toHaveLength(1);
       expect(
-        d1.db
-          .prepare("SELECT event_id FROM custom_events ORDER BY event_id")
-          .all(),
+        d1.db.prepare("SELECT event_id FROM events ORDER BY event_id").all(),
       ).toEqual([{ event_id: "first" }, { event_id: "waiting" }]);
+      expect(
+        d1.db
+          .prepare("SELECT count(*) AS n FROM event_names WHERE id > 0")
+          .get(),
+      ).toEqual({ n: 1 });
     } finally {
       f.storage.close();
       d1.close();
     }
   });
-
   it("counts dependency probes against the D1 statement budget", async () => {
     const { storage, engine, ev } = setup();
     const { d1, db } = database();
@@ -1220,12 +1261,16 @@ describe("LogDO dependency flush integration", () => {
         state: engine.state,
         sitePk: 1,
         now: 70_000,
-        statementBudget: 3,
+        statementBudget: 8,
         allowOversized: false,
       });
-      expect(fullyBudgeted.statements).toBe(3);
+      // Two probes, one guard and the immediate five-statement M3 write.
+      expect(fullyBudgeted.statements).toBe(8);
       expect(fullyBudgeted.retried).toBe(1);
       expect(d1.batchCalls).toBe(callsBefore + 1);
+      expect(d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
+        { event_id: "waiting" },
+      ]);
     } finally {
       storage.close();
       d1.close();
@@ -1259,10 +1304,10 @@ describe("LogDO dependency flush integration", () => {
       );
       expect(onDependencyReady).toHaveBeenCalledTimes(1);
       expect(engine.state.dependencies.size).toBe(1);
-      expect(d1.db.prepare("SELECT event_id FROM custom_events").all()).toEqual(
-        [{ event_id: "event" }],
-      );
-      d1.db.exec("UPDATE custom_event_names SET last_seen_at = 500");
+      expect(d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
+        { event_id: "event" },
+      ]);
+      d1.db.exec("UPDATE event_names SET created_at = 500 WHERE id > 0");
       const recovered = new LogDoStorageEngine(storage.restart(), () => {});
       const outcome = await new D1FlushCoordinator().flush({
         ...input,
@@ -1272,8 +1317,11 @@ describe("LogDO dependency flush integration", () => {
       expect(outcome.dependencies?.resolved).toBe(1);
       expect(onDependencyReady).toHaveBeenCalledTimes(1);
       expect(
-        d1.db.prepare("SELECT last_seen_at FROM custom_event_names").get(),
-      ).toEqual({ last_seen_at: 500 });
+        d1.db.prepare("SELECT created_at FROM event_names WHERE id > 0").get(),
+      ).toEqual({ created_at: 500 });
+      expect(d1.db.prepare("SELECT count(*) AS n FROM events").get()).toEqual({
+        n: 1,
+      });
       expect(recovered.state.dependencies.size).toBe(0);
       expect(
         d1.db.prepare("SELECT last_activity_at FROM visits").get(),
@@ -1369,12 +1417,11 @@ describe("LogDO dependency flush integration", () => {
     try {
       seed("persisted");
       d1.db.exec(`
-        INSERT INTO custom_event_names (id, site_id, name, last_seen_at, site_pk)
-        VALUES (1, 'site', 'click', 1, 1);
-        INSERT INTO custom_events (
-          event_id, site_id, visit_id, event_name_id, occurred_at, received_at,
-          sequence, node_count, value_count, site_pk
-        ) VALUES ('already-there', 'site', 'persisted', 1, 1861000, 1861000, 0, 0, 0, 1);
+        INSERT INTO event_names (id, site_pk, name, created_at) VALUES (1, 1, 'click', 1);
+        INSERT INTO events (
+          event_id, site_pk, visit_id, event_name_id, occurred_at, received_at,
+          source, properties_json, node_count, payload_bytes
+        ) VALUES ('already-there', 1, 'persisted', 1, 1861000, 1861000, 'unknown', '{"button":"buy"}', 2, 16);
       `);
       engine.state.detachedVisitorCandidates.set("persisted", {
         siteId: "site",
@@ -1476,9 +1523,9 @@ describe("LogDO dependency flush integration", () => {
       await maintenance.forceFlush();
       expect(prepareDependencyEffects).toHaveBeenCalledTimes(1);
       expect(delivered).toBe(1);
-      expect(d1.db.prepare("SELECT event_id FROM custom_events").all()).toEqual(
-        [{ event_id: "event" }],
-      );
+      expect(d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
+        { event_id: "event" },
+      ]);
     } finally {
       storage.close();
       d1.close();
@@ -1503,9 +1550,7 @@ describe("LogDO dependency flush integration", () => {
       };
       await expect(coordinator.flush(input)).rejects.toThrow();
       expect(engine.state.dependencies.size).toBe(1);
-      expect(d1.db.prepare("SELECT event_id FROM custom_events").all()).toEqual(
-        [],
-      );
+      expect(d1.db.prepare("SELECT event_id FROM events").all()).toEqual([]);
       expect(
         new LogDoStorageEngine(storage.restart(), () => {}).state.dependencies
           .size,

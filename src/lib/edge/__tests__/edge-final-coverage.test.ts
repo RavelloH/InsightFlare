@@ -297,19 +297,14 @@ describe("edge ingest flush edge coverage", () => {
     expect(console.error).not.toHaveBeenCalled();
   });
 
-  it("deletes custom events when dictionary ids cannot be resolved", async () => {
-    const first = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: 1 })
-      .mockResolvedValueOnce(null);
+  it("retries a V1 custom event whose M3 insert is not confirmed", async () => {
+    // The site resolves, the M3 batch commits, but the event is not found.
+    const first = vi.fn().mockResolvedValue({ site_pk: 1 });
     const run = vi.fn().mockResolvedValue({});
-    const all = vi.fn(async () => {
-      const row = await first();
-      return {
-        results: row === null ? [] : [row],
-        meta: { rows_read: 1, rows_written: 0 },
-      };
-    });
+    const all = vi.fn(async () => ({
+      results: [] as unknown[],
+      meta: { rows_read: 1, rows_written: 0 },
+    }));
     const prepare = vi.fn(() => ({
       bind: vi.fn(() => ({ first, all, run })),
     }));
@@ -335,7 +330,7 @@ describe("edge ingest flush edge coverage", () => {
     expect(context.sqlRun).toHaveBeenCalledWith(
       "UPDATE buffered_custom_events SET flush_attempts = ?, last_flush_error = ?, flush_due_at = ?, next_due_at = ? WHERE event_id = ? AND buffer_revision = ? AND flush_attempts = ? AND last_flush_error IS ?",
       1,
-      "Failed to resolve custom event name dictionary id",
+      "insert_did_not_create_event",
       NOW + 60_000,
       NOW + 60_000,
       "event-1",
@@ -343,8 +338,8 @@ describe("edge ingest flush edge coverage", () => {
       0,
       null,
     );
-    expect(observability.error).toHaveBeenCalledWith(
-      "do.flush.custom_event_failed",
+    expect(observability.warn).toHaveBeenCalledWith(
+      "do.flush.custom_event_insert_not_confirmed",
     );
   });
 

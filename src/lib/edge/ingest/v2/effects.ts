@@ -19,7 +19,7 @@ import type {
 } from "@/lib/edge/types";
 
 import type { ResolvedDependencyEvent } from "./dependency-consumer";
-import type { CoreLine, LegacyEventRecord } from "./lines";
+import { type CoreLine, type EventRecord, isEventRecordV4 } from "./lines";
 import type { LogDoRealtimeView } from "./realtime-view";
 import type { ReducerEffect } from "./reducer";
 
@@ -154,27 +154,32 @@ export class LogDoEffects {
 
   private event(
     actions: Action[],
-    event: LegacyEventRecord,
+    event: EventRecord,
     context: NormalizedVisitContext,
+    realtime = true,
   ) {
     const record: NormalizedCustomEvent = {
       ...context,
       kind: "custom_event",
       siteId: event.siteId,
-      visitId: event.visitId,
+      visitId: event.visitId ?? "",
       traceId: event.traceId,
       eventId: event.eventId,
       eventName: event.eventName,
       eventDataJson: event.eventDataJson,
       receivedAt: event.receivedAt,
       eventAt: event.occurredAt,
-      sequence: event.sequence,
-      userId: event.userId || context.userId,
+      sequence: event.sequence ?? 0,
+      // M3 linked events use the Visit's current identity, not a snapshot.
+      userId: isEventRecordV4(event)
+        ? context.userId
+        : event.userId || context.userId,
     };
     const frozen = structuredClone(record);
     actions.push(() =>
       writeEventAnalyticsPoint(this.host.env, frozen, this.host.logger),
     );
+    if (!realtime) return;
     this.record(actions, {
       ...wsContext(record),
       id: event.eventId,
@@ -184,7 +189,7 @@ export class LogDoEffects {
       eventId: event.eventId,
       eventName: event.eventName,
       eventDataJson: event.eventDataJson,
-      sequence: event.sequence,
+      sequence: event.sequence ?? 0,
       status: "open",
       visibilityState: "visible",
       previousVisitId: "",
@@ -367,15 +372,37 @@ export class LogDoEffects {
             break;
           }
           case "event": {
-            const { visit, pageview } = context(effect.visitId);
             const event =
               effect.record ?? (line.k === "ev" ? line.r : undefined);
             if (!event) throw new Error("Missing LogDO event effect record");
-            this.event(actions, event, {
-              ...pageview,
-              userId: visit.userId,
-              userName: visit.userName,
-            });
+            const local =
+              effect.visitId === null
+                ? undefined
+                : isEventRecordV4(event)
+                  ? this.view.visitContext(effect.visitId)
+                  : context(effect.visitId);
+            if (local) {
+              this.event(actions, event, {
+                ...local.pageview,
+                userId: local.visit.userId,
+                userName: local.visit.userName,
+              });
+            } else if (isEventRecordV4(event)) {
+              // A standalone or not-yet-local M3 event: AE gets its explicit
+              // identity only. Realtime stays Visit-centric and is skipped.
+              this.event(
+                actions,
+                event,
+                {
+                  ...emptyContext,
+                  siteId: event.siteId,
+                  sessionId: event.sessionId ?? "",
+                  visitorId: event.visitorId ?? "",
+                  userId: event.userId ?? "",
+                },
+                false,
+              );
+            }
             break;
           }
           case "session_ended": {
