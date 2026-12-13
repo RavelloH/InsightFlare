@@ -43,7 +43,9 @@ export async function mcp(
     return new Response(null, {
       status: principal ? 403 : 401,
       headers: {
-        "WWW-Authenticate": `Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource/mcp", scope="analytics:read"${principal ? ', error="insufficient_scope"' : ""}`,
+        "WWW-Authenticate": issuer
+          ? `Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource/mcp", scope="analytics:read"${principal ? ', error="insufficient_scope"' : ""}`
+          : "Bearer",
       },
     });
   }

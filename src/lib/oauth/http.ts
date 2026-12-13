@@ -80,7 +80,7 @@ export function registered(uri: string, allowed: string[]) {
   });
 }
 // Ignore unknown extensions without persisting or reflecting them (RFC 7591).
-const registration = z
+export const registration = z
   .object({
     application_type: z.enum(["web", "native"]).optional(),
     client_name: z
@@ -116,47 +116,6 @@ const registration = z
           v.application_type !== "web" || callback(uri)?.protocol === "https:",
       ),
   );
-// Operators pin public clients by stable ID. Redirect/scope changes require a
-// new ID, so a configuration edit cannot transfer old grants to a new client.
-export function pinnedClients(config?: string) {
-  if (!config) return [];
-  if (config.length > 16384) throw Error("invalid_client_config");
-  const entries = z
-    .array(
-      registration.safeExtend({
-        client_id: z.string().regex(/^manual:[a-z0-9_-]{1,64}$/),
-        token_endpoint_auth_method: z.literal("none").default("none"),
-      }),
-    )
-    .max(32)
-    .parse(parseProtocolJson(config));
-  if (new Set(entries.map((c) => c.client_id)).size !== entries.length)
-    throw Error("duplicate_client");
-  return entries;
-}
-export async function ensurePinnedClient(
-  store: OAuthStore,
-  id: string,
-  config?: string,
-) {
-  if (!id.startsWith("manual:")) return true;
-  const pin = pinnedClients(config).find((c) => c.client_id === id);
-  if (!pin) return false;
-  const redirects = JSON.stringify(pin.redirect_uris);
-  const refresh = Number(
-    !pin.grant_types || pin.grant_types.includes("refresh_token"),
-  );
-  const allowed = pin.scope ?? scope;
-  const app = pin.application_type ?? null;
-  await store.db.run({
-    sql: "INSERT INTO oauth_clients(id,name,redirects,registration,expires_at,application_type,allow_refresh,allowed_scope) VALUES(?,?,?,'manual',253402300799,?,?,?) ON CONFLICT(id) DO NOTHING",
-    bindings: [id, pin.client_name, redirects, app, refresh, allowed],
-  });
-  return !!(await store.db.first({
-    sql: "SELECT 1 FROM oauth_clients WHERE id=? AND name=? AND redirects=? AND registration='manual' AND application_type IS ? AND allow_refresh=? AND allowed_scope=?",
-    bindings: [id, pin.client_name, redirects, app, refresh, allowed],
-  }));
-}
 export async function allow(
   store: OAuthStore,
   request: Request,
@@ -178,7 +137,6 @@ export async function oauthEndpoint(
   request: Request,
   store: OAuthStore,
   issuer: string,
-  config?: string,
 ) {
   const { pathname } = new URL(request.url);
   const api = pathname === "/.well-known/oauth-protected-resource/api/v1";
@@ -242,8 +200,8 @@ export async function oauthEndpoint(
     ];
     const allowed = parsed.data.scope ?? scope;
     const expires = Math.floor(Date.now() / 1000) + 180 * 86400;
-    await store.db.run({
-      sql: "INSERT INTO oauth_clients(id,name,redirects,secret_hash,registration,expires_at,application_type,allow_refresh,allowed_scope) VALUES(?,?,?,?,'dynamic',?,?,?,?)",
+    const inserted = await store.db.run({
+      sql: "INSERT INTO oauth_clients(id,name,redirects,secret_hash,registration,expires_at,application_type,allow_refresh,allowed_scope) SELECT ?,?,?,?,'dynamic',?,?,?,? WHERE EXISTS(SELECT 1 FROM configs WHERE config_key='instance' AND json_extract(value_json,'$.epoch')=?)",
       bindings: [
         client_id,
         client_name,
@@ -253,8 +211,10 @@ export async function oauthEndpoint(
         parsed.data.application_type ?? null,
         Number(grants.includes("refresh_token")),
         allowed,
+        store.epoch,
       ],
     });
+    if (!inserted.meta.changes) return error("temporarily_unavailable", 409);
     return Response.json(
       {
         client_name,
@@ -274,11 +234,6 @@ export async function oauthEndpoint(
   const form = new URLSearchParams(raw);
   if (!unique(form)) return error();
   const clientId = form.get("client_id") || "";
-  if (
-    clientId.startsWith("manual:") &&
-    !pinnedClients(config).some((c) => c.client_id === clientId)
-  )
-    return error("invalid_client", 401);
   const client = await store.db.first<{
     secret_hash: string | null;
     allow_refresh: number;

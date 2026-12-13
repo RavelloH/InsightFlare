@@ -1,7 +1,4 @@
 export interface Env {
-  /** Canonical HTTPS origin, without a trailing slash. */
-  OAUTH_ISSUER?: string;
-  OAUTH_PUBLIC_CLIENTS?: string;
   DB: D1Database;
   INGEST_DO: DurableObjectNamespace;
   /** Defaults to V2; set v1 for a guarded rollback. */

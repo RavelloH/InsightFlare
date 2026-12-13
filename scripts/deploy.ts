@@ -1,14 +1,17 @@
 #!/usr/bin/env tsx
 
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
+import { canonicalOrigin } from "../src/lib/instance-origin";
 import {
   type CommonOptions,
   createRuntime,
   localCli,
   parseCommonOptions,
+  readOption,
   resolveConfigPath,
   type StageResult,
   targetEnv,
@@ -136,6 +139,11 @@ const runtime = createRuntime("deploy", "Deploy");
 
 async function main(): Promise<void> {
   const options = parseCommonOptions(process.argv.slice(2));
+  const publicOrigin = readOption(process.argv.slice(2), "public-origin");
+  if (publicOrigin !== undefined && !canonicalOrigin(publicOrigin))
+    throw Error(
+      "Expected --public-origin https://hostname without a trailing slash",
+    );
   const startedAt = Date.now();
   const stages: StageResult[] = [];
 
@@ -146,6 +154,37 @@ async function main(): Promise<void> {
       deployWithAnalyticsEngineFallback(options),
     ),
   );
+  // Only the deployment operator may seed the address. No inference from
+  // deployment logs, forwarded headers or the first anonymous HTTP request.
+  if (publicOrigin && !options.dryRun) {
+    const config = Buffer.from(
+      JSON.stringify({
+        publicOrigin,
+        epoch: randomUUID(),
+        updatedBy: "deploy",
+      }),
+    ).toString("hex");
+    const sql =
+      "INSERT INTO configs(config_key,value_json) VALUES('instance',CAST(X'" +
+      config +
+      "' AS TEXT)) ON CONFLICT(config_key) DO NOTHING";
+    await runtime.runCommand(
+      process.execPath,
+      [
+        localCli(ROOT_DIR, "wrangler", "bin/wrangler.js"),
+        "d1",
+        "execute",
+        options.database,
+        "--config",
+        resolveConfigPath(options.config),
+        ...(options.envName ? ["--env", options.envName] : []),
+        "--remote",
+        "--command",
+        sql,
+      ],
+      targetEnv(options.target),
+    );
+  }
   runtime.logSummary(stages, startedAt);
   runtime.rlog.success("InsightFlare deploy completed successfully.");
 }

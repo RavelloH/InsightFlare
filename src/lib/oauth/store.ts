@@ -26,7 +26,7 @@ const credential = `t.grant_id=g.id AND t.version=g.version AND t.expires_at>uni
 export class OAuthStore implements ExchangeStore {
   constructor(
     readonly db: DatabaseRuntime,
-    readonly pinnedIds: readonly string[] = [],
+    readonly epoch = "",
   ) {}
   async lookup(input: Exchange) {
     return this.db.first<Binding>({
@@ -120,12 +120,7 @@ export class OAuthStore implements ExchangeStore {
  AND g.id=(SELECT grant_id FROM oauth_credentials WHERE hash=?)`,
       bindings: [digest(token), resource, digest(token), digest(token)],
     });
-    if (
-      !row ||
-      (row.client_id.startsWith("manual:") &&
-        !this.pinnedIds.includes(row.client_id))
-    )
-      return null;
+    if (!row) return null;
     const ids = JSON.parse(row.ids) as string[];
     const scopes = permitted(row.scope, row.role, row.system_role).filter(
       (s) =>

@@ -19,17 +19,23 @@ import { digest, opaque } from "./core";
 import { callback, registered } from "./http";
 
 it("keeps integrations disabled on unconfigured or secondary origins", async () => {
-  for (const issuer of [
-    undefined,
-    "https://primary.example.org",
-    "http://secondary.example.org",
-  ]) {
-    const response = await integrations.request(
-      "https://secondary.example.org/.well-known/oauth-authorization-server",
-      { headers: { "X-Forwarded-Host": "primary.example.org" } },
-      { OAUTH_ISSUER: issuer } as Env,
-    );
-    expect(response.status).toBe(404);
+  const db = new DatabaseSync(":memory:");
+  db.exec(readFileSync("docs/schema.sql", "utf8"));
+  try {
+    for (const issuer of [undefined, "https://primary.example.org"]) {
+      if (issuer)
+        db.prepare(
+          "INSERT INTO configs(config_key,value_json) VALUES('instance',?)",
+        ).run(JSON.stringify({ publicOrigin: issuer, epoch: opaque() }));
+      const response = await integrations.request(
+        "https://secondary.example.org/.well-known/oauth-authorization-server",
+        { headers: { "X-Forwarded-Host": "primary.example.org" } },
+        { DB: createSqliteD1Database(db) } as Env,
+      );
+      expect(response.status).toBe(404);
+    }
+  } finally {
+    db.close();
   }
 });
 it("checks exact HTTPS and loopback registrations", () => {
@@ -67,8 +73,10 @@ for (const method of ["none", "client_secret_post"]) {
             get: () => ({ fetch: async () => Response.json({ activeNow: 3 }) }),
           } as unknown as Env["INGEST_DO"],
           MAIN_SECRET: opaque(),
-          OAUTH_ISSUER: origin,
         } as Env;
+        db.prepare(
+          "INSERT INTO configs(config_key,value_json) VALUES('instance',?)",
+        ).run(JSON.stringify({ publicOrigin: origin, epoch: opaque() }));
         const elevated = method === "client_secret_post";
         const optional = [
           "analysis:read",
@@ -159,9 +167,9 @@ for (const method of ["none", "client_secret_post"]) {
           iss: origin,
           error: "invalid_scope",
         });
-        env.OAUTH_PUBLIC_CLIENTS = JSON.stringify([
-          { ...native, client_id: "manual:test" },
-        ]);
+        db.prepare(
+          "INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('manual:test','test',?,'manual',unixepoch()+3600)",
+        ).run(JSON.stringify(native.redirect_uris));
         authParams.set("client_id", "manual:test");
         const manual = () =>
           send("/authorize?" + authParams, { headers: { cookie } });
@@ -179,7 +187,7 @@ for (const method of ["none", "client_secret_post"]) {
         const denial = await denied.text();
         expect(denial).toContain("error=access_denied");
         expect(denial).toContain("iss=" + encodeURIComponent(origin));
-        delete env.OAUTH_PUBLIC_CLIENTS;
+        db.exec("UPDATE oauth_clients SET disabled=1 WHERE id='manual:test'");
         expect((await manual()).status).toBe(400);
         authParams.set("client_id", publicClient.client_id);
         const codeOnlyPage = await send("/authorize?" + authParams, {
@@ -515,6 +523,10 @@ for (const method of ["none", "client_secret_post"]) {
                   : params,
             }),
           });
+        db.exec(
+          "UPDATE configs SET config_key='offline' WHERE config_key='instance'",
+        );
+        expect((await rpc("tools/list", {})).status).toBe(404);
         const keyList = await rpc(
           "tools/list",
           {},
@@ -523,6 +535,9 @@ for (const method of ["none", "client_secret_post"]) {
           key.apiKey,
         );
         expect(JSON.parse(await keyList.text()).result.tools.length).toBe(6);
+        db.exec(
+          "UPDATE configs SET config_key='instance' WHERE config_key='offline'",
+        );
         const list = await rpc("tools/list", {});
         const names = await list.text();
         expect(names).toContain("query_batch");

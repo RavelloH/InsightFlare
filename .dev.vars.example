@@ -1,5 +1,2 @@
 MAIN_SECRET=
 BOOTSTRAP_ADMIN_PASSWORD=
-# Canonical HTTPS origin for OAuth and MCP, e.g. https://analytics.example.com
-# Leave blank to keep discovery and authorization unavailable.
-OAUTH_ISSUER=

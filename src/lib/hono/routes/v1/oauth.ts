@@ -12,18 +12,17 @@ import { createDatabaseRuntime } from "@/lib/db";
 import { createEdgeSiteAnalyticsRuntime } from "@/lib/edge/analytics/composition";
 import { includesSite, siteAccess } from "@/lib/edge/auth/principal";
 import type { Env } from "@/lib/edge/types";
-import { pinnedClients } from "@/lib/oauth/http";
+import { readInstance } from "@/lib/oauth/instance";
 import { OAuthStore } from "@/lib/oauth/store";
 
 // Deliberately narrow API OAuth boundary. Unknown routes never reach API-key handlers.
 export async function oauthApi(request: Request, env: Env, token: string) {
   const url = new URL(request.url),
-    issuer = env.OAUTH_ISSUER;
+    issuer = (await readInstance(env))?.publicOrigin;
   if (!issuer || !issuer.startsWith("https://") || url.origin !== issuer)
     return new Response(null, { status: 401 });
   const principal = await new OAuthStore(
     createDatabaseRuntime(env.DB),
-    pinnedClients(env.OAUTH_PUBLIC_CLIENTS).map((c) => c.client_id),
   ).authenticate(token, issuer + "/api/v1");
   const challenge =
     'Bearer resource_metadata="' +

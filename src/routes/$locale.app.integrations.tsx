@@ -55,6 +55,7 @@ function Page() {
         throw Error(response.status === 404 ? "disabled" : "unavailable");
       return (await response.json()) as {
         url: string;
+        oauth?: boolean;
         grants: Grant[];
         next: number | null;
       };
@@ -130,7 +131,12 @@ function Page() {
                 {t.copy}
               </Button>
             </div>
-            <p className="text-sm text-muted-foreground">{t.instructions}</p>
+            <p className="text-sm text-muted-foreground">
+              {data.oauth === false ? t.disabled : t.instructions}
+            </p>
+            {data.oauth === false ? null : (
+              <p className="text-sm text-muted-foreground">{t.reconnect}</p>
+            )}
           </>
         ) : (
           <p role="status">

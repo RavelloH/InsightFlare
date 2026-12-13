@@ -27,8 +27,10 @@ try {
 if(input.kind==="measure"){
  let reads=0,writes=0,queries=0;
  const measured=new OAuthStore({...db,first:async statement=>{const r=await db.all(statement);queries++;reads+=r.meta.rows_read;writes+=r.meta.rows_written;return r.results[0]??null},run:async statement=>{const r=await db.run(statement);queries++;reads+=r.meta.rows_read;writes+=r.meta.rows_written;return r}});
+ const config=await db.all({sql:"SELECT value_json FROM configs WHERE config_key=? LIMIT 1",bindings:["instance"]});
+ if(JSON.parse(config.results[0].value_json).publicOrigin+"/mcp"!==input.resource)throw Error("origin");
  const user=await measured.authenticate(input.token,input.resource);
- return Response.json({queries,reads,writes,valid:!!user});
+ return Response.json({queries,reads,writes,configReads:config.meta.rows_read,configWrites:config.meta.rows_written,valid:!!user});
 }
 return Response.json(input.kind==="access"?await store.authenticate(input.token,input.resource):await exchange(store,input));
 }catch{return new Response(null,{status:500})}
@@ -70,7 +72,9 @@ try {
     assert.equal(r.status, 200);
     return r.json();
   };
-  const sql = `CREATE TABLE users(id TEXT PRIMARY KEY,system_role TEXT);
+  const sql = `CREATE TABLE configs(config_key TEXT PRIMARY KEY,value_json TEXT NOT NULL);
+INSERT INTO configs VALUES('instance','{"publicOrigin":"https://example.org","epoch":"smoke"}');
+CREATE TABLE users(id TEXT PRIMARY KEY,system_role TEXT);
 CREATE TABLE sites(id TEXT PRIMARY KEY,team_id TEXT);
 CREATE TABLE team_members(team_id TEXT,user_id TEXT,site_ids_json TEXT,role TEXT,PRIMARY KEY(team_id,user_id));
 INSERT INTO users VALUES('u','user');
@@ -176,6 +180,8 @@ INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('c',
     assert.ok(sample.valid);
     assert.equal(sample.writes, 0);
     assert.equal(sample.queries, 1);
+    assert.equal(sample.configWrites, 0);
+    assert.ok(sample.configReads > 0);
   }
   samples.sort((a, b) => a - b);
   console.log(

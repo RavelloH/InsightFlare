@@ -6,23 +6,6 @@ import {
   isAnalyticsEngineNotEnabledError,
 } from "./wrangler-env-overrides";
 
-it("accepts only a canonical HTTPS issuer for OAuth deployment", () => {
-  for (const value of [
-    "https://example.org/",
-    "http://example.org",
-    "https://a@example.org",
-    "https://example.org/test",
-  ]) {
-    expect(() =>
-      applyWranglerEnvOverrides(BASE_CONFIG, { OAUTH_ISSUER: value }),
-    ).toThrow();
-  }
-  expect(
-    applyWranglerEnvOverrides(BASE_CONFIG, {
-      OAUTH_ISSUER: "https://example.org",
-    }).content,
-  ).toContain('OAUTH_ISSUER = "https://example.org"');
-});
 const BASE_CONFIG = `name = "insightflare"
 
 [vars]

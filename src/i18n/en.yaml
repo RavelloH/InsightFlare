@@ -4180,7 +4180,19 @@ integrations:
   expires: "Expires by"
   previous: "Previous"
   next: "Next"
-  disabled: "OAuth is disabled on this domain. Ask the administrator to configure OAUTH_ISSUER or use the configured domain."
+  instanceTitle: "Instance information"
+  publicAddress: "Public address"
+  originHint: "Open system settings on the HTTPS domain you want to use, then confirm it here. Changing the address revokes existing OAuth authorizations. API keys keep working."
+  useOrigin: "Use this address"
+  originConfirm: "Confirm this public address and disconnect previous OAuth authorizations?"
+  clients: "Public clients"
+  clientName: "Client name"
+  redirect: "Redirect URL"
+  register: "Register"
+  disable: "Disable"
+  disableConfirm: "Disable this client and revoke its authorizations?"
+  disabled: "API keys work at this URL. For OAuth, open the configured domain or ask an administrator to confirm the public address in System Settings."
+  reconnect: "To request more access, reconnect with the needed scopes and approve them. If the client registration excludes those scopes, register again. Reconnect after a refresh token replay."
   restrict: Limit to analytics
   restrictConfirm: Remove all permissions except aggregate analytics read access?
   restricted: Access limited to aggregate analytics

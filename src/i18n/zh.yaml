@@ -4052,7 +4052,19 @@ integrations:
   expires: "最迟到期时间"
   previous: "上一页"
   next: "下一页"
-  disabled: "此域名未启用 OAuth。请使用已配置的域名，或联系管理员设置 OAUTH_ISSUER。"
+  instanceTitle: "实例信息"
+  publicAddress: "公开地址"
+  originHint: "请在准备使用的 HTTPS 域名下打开系统设置并确认。更改地址会撤销已有 OAuth 授权，API Key 继续有效。"
+  useOrigin: "使用此地址"
+  originConfirm: "确认使用此公开地址并断开原有 OAuth 授权？"
+  clients: "公开客户端"
+  clientName: "客户端名称"
+  redirect: "回调地址"
+  register: "注册"
+  disable: "停用"
+  disableConfirm: "停用此客户端并撤销其授权？"
+  disabled: "此地址可使用 API Key。使用 OAuth 请打开已配置的域名，或请管理员在系统设置中确认公开地址。"
+  reconnect: "如需更多权限，请指定所需范围并重新连接、授权。若原注册不含该范围，请重新注册。刷新令牌被重复使用后也需重新连接。"
   restrict: 仅保留汇总读取
   restrictConfirm: 移除此授权的所有附加权限，仅保留汇总分析读取？
   restricted: 已限制为仅读取汇总分析

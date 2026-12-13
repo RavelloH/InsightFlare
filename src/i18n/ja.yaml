@@ -4068,7 +4068,19 @@ integrations:
   expires: "有効期限の上限"
   previous: "前へ"
   next: "次へ"
-  disabled: "このドメインで OAuth は無効です。設定されたドメインを使うか、管理者に OAUTH_ISSUER の設定を依頼してください。"
+  instanceTitle: "インスタンス情報"
+  publicAddress: "公開 URL"
+  originHint: "使用する HTTPS ドメインでシステム設定を開き、確認してください。変更すると従来の OAuth 認可は失効し、API キーは引き続き利用できます。"
+  useOrigin: "この URL を使用"
+  originConfirm: "この公開 URL を使用し、既存の OAuth 認可を取り消しますか？"
+  clients: "公開クライアント"
+  clientName: "クライアント名"
+  redirect: "リダイレクト URL"
+  register: "登録"
+  disable: "無効にする"
+  disableConfirm: "クライアントを無効にして認可を取り消しますか？"
+  disabled: "この URL で API キーを利用できます。OAuth は設定済みのドメインを開くか、管理者にシステム設定で公開 URL の確認を依頼してください。"
+  reconnect: "権限を追加するにはスコープを指定して再接続し、認可してください。登録範囲外の場合は再登録が必要です。更新トークンの再使用後も再接続してください。"
   restrict: 集計データのみに制限
   restrictConfirm: 集計データの読み取り以外の権限をすべて削除しますか？
   restricted: 集計データの読み取りのみに制限しました

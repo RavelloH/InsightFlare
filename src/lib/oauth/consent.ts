@@ -5,14 +5,7 @@ import {
 import type { Env } from "@/lib/edge/types";
 
 import { challengePattern, digest, opaque } from "./core";
-import {
-  allow,
-  body,
-  ensurePinnedClient,
-  error,
-  registered,
-  unique,
-} from "./http";
+import { allow, body, error, registered, unique } from "./http";
 import { optionalScopes, permitted, scope, validScopes } from "./scopes";
 import type { OAuthStore } from "./store";
 
@@ -113,8 +106,6 @@ export async function consent(
       redirect = params.get("redirect_uri") || "",
       challenge = params.get("code_challenge") || "",
       resource = params.get("resource") ?? issuer + "/mcp";
-    if (!(await ensurePinnedClient(store, id, env.OAUTH_PUBLIC_CLIENTS)))
-      return error();
     const client = await db.first<{
       name: string;
       redirects: string;
@@ -175,10 +166,16 @@ export async function consent(
         scope: params.get("scope") ?? scope,
       });
       if (params.has("state")) resumeParams.set("state", params.get("state")!);
-      await db.run({
-        sql: "INSERT INTO oauth_login_requests(hash,client_id,request_params,expires_at) VALUES(?,?,?,unixepoch()+600)",
-        bindings: [digest(resume + "." + nonce), id, resumeParams.toString()],
+      const inserted = await db.run({
+        sql: "INSERT INTO oauth_login_requests(hash,client_id,request_params,expires_at) SELECT ?,?,?,unixepoch()+600 WHERE EXISTS(SELECT 1 FROM configs WHERE config_key='instance' AND json_extract(value_json,'$.epoch')=?)",
+        bindings: [
+          digest(resume + "." + nonce),
+          id,
+          resumeParams.toString(),
+          store.epoch,
+        ],
       });
+      if (!inserted.meta.changes) return error("access_denied", 403);
       const login = new URL("/" + locale + "/login", issuer);
       login.searchParams.set("next", "/authorize?resume=" + resume);
       return new Response(null, {
@@ -212,10 +209,18 @@ export async function consent(
       challenge,
       state: params.get("state"),
     };
-    await db.run({
-      sql: "INSERT INTO oauth_consents(hash,client_id,user_id,session_hash,request_json,expires_at) VALUES(?,?,?,?,?,unixepoch()+600)",
-      bindings: [digest(handle), id, user, sessionHash, JSON.stringify(saved)],
+    const inserted = await db.run({
+      sql: "INSERT INTO oauth_consents(hash,client_id,user_id,session_hash,request_json,expires_at) SELECT ?,?,?,?,?,unixepoch()+600 WHERE EXISTS(SELECT 1 FROM configs WHERE config_key='instance' AND json_extract(value_json,'$.epoch')=?)",
+      bindings: [
+        digest(handle),
+        id,
+        user,
+        sessionHash,
+        JSON.stringify(saved),
+        store.epoch,
+      ],
     });
+    if (!inserted.meta.changes) return error("access_denied", 403);
     const host = new URL(redirect);
     const paging = new URLSearchParams();
     for (const key of [

@@ -76,7 +76,7 @@ v1Routes.use("/*", async (c, next) => {
     return;
   }
   const bearer = extractApiKeyToken(c.req.raw);
-  if (/^[A-Za-z0-9_-]{43}$/.test(bearer) && c.env.OAUTH_ISSUER) {
+  if (/^[A-Za-z0-9_-]{43}$/.test(bearer)) {
     const { oauthApi } = await import("./oauth");
     return oauthApi(c.req.raw, c.env, bearer);
   }

@@ -1,12 +1,15 @@
 import { Hono } from "hono";
 
 import { createDatabaseRuntime } from "@/lib/db";
+import { extractApiKeyToken } from "@/lib/edge/auth/api-key-auth";
+import { parseApiKey } from "@/lib/edge/auth/api-key-store";
 import type { AppEnv } from "@/lib/hono/types";
-import { pinnedClients } from "@/lib/oauth/http";
+import { instanceSettings, readInstance } from "@/lib/oauth/instance";
 import { OAuthStore } from "@/lib/oauth/store";
 
 export const integrations = new Hono<AppEnv>();
 for (const path of [
+  "/oauth/instance",
   "/mcp",
   "/authorize",
   "/oauth/register",
@@ -19,23 +22,46 @@ for (const path of [
 ]) {
   integrations.all(path, async (c) => {
     const request = c.req.raw;
-    const issuer = c.env.OAUTH_ISSUER;
-    if (
-      !issuer ||
-      !issuer.startsWith("https://") ||
-      new URL(request.url).origin !== issuer
-    )
-      return new Response(null, { status: 404 });
+    const here = new URL(request.url).origin;
     const origin = request.headers.get("origin");
-    if (request.method === "POST" && origin !== null && origin !== issuer)
+    if (request.method === "POST" && origin !== null && origin !== here)
       return new Response(null, { status: 403 });
     try {
+      const key = path === "/mcp" && !!parseApiKey(extractApiKeyToken(request));
+      const admin = path === "/oauth/instance";
+      const instance = admin || key ? null : await readInstance(c.env);
+      const issuer = instance?.publicOrigin ?? "";
+      if (!admin && !key && issuer !== here) {
+        if (path === "/oauth/grants" && request.method === "GET") {
+          const { requireSession } =
+            await import("@/lib/edge/auth/session-auth");
+          if (!(await requireSession(request, c.env)))
+            return new Response(null, { status: 401 });
+          return Response.json(
+            {
+              url: (issuer || here) + "/mcp",
+              oauth: false,
+              grants: [],
+              next: null,
+            },
+            { headers: { "Cache-Control": "no-store" } },
+          );
+        }
+        return new Response(null, {
+          status: 404,
+          headers: { "Cache-Control": "no-store" },
+        });
+      }
       const store = new OAuthStore(
         createDatabaseRuntime(c.env.DB),
-        pinnedClients(c.env.OAUTH_PUBLIC_CLIENTS).map((c) => c.client_id),
+        instance?.epoch,
       );
       let response: Response;
-      if (path === "/oauth/grants") {
+      if (admin) {
+        response = await instanceSettings(request, c.env, store);
+        if (response.ok && request.method === "POST")
+          c.get("observabilityLogger")?.info("instance.settings.updated");
+      } else if (path === "/oauth/grants") {
         const { manage } = await import("@/lib/oauth/manage");
         response = await manage(request, c.env, store, issuer);
       } else if (path === "/mcp") {
@@ -48,12 +74,7 @@ for (const path of [
         response = await consent(request, c.env, store, issuer);
       } else {
         const { oauthEndpoint } = await import("@/lib/oauth/http");
-        response = await oauthEndpoint(
-          request,
-          store,
-          issuer,
-          c.env.OAUTH_PUBLIC_CLIENTS,
-        );
+        response = await oauthEndpoint(request, store, issuer);
       }
       const headers = new Headers(response.headers);
       headers.set("Cache-Control", "no-store");
