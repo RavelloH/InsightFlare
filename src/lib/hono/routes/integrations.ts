@@ -83,7 +83,7 @@ for (const path of [
       headers.set(
         "Referrer-Policy",
         path === "/authorize" &&
-          request.method === "GET" &&
+          response.headers.get("Referrer-Policy") === "strict-origin" &&
           response.status === 200
           ? "strict-origin"
           : "no-referrer",

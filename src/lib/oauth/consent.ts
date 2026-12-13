@@ -27,7 +27,7 @@ type Consent = {
   resource: string;
   state: string | null;
 };
-function documentResponse(content: string) {
+function documentResponse(content: string, interactive = false) {
   return new Response(
     `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
  <title>InsightFlare · Authorize</title><style>html{color-scheme:light dark;font:16px/1.6 system-ui}main{max-width:30rem;margin:8vh auto;padding:1.5rem;overflow-wrap:anywhere}button,select{font:inherit;padding:.6rem;max-width:100%}select{display:block;width:100%;margin:.5rem 0 1rem}button{margin-right:.6rem}</style>
@@ -37,7 +37,7 @@ function documentResponse(content: string) {
         "Content-Type": "text/html; charset=utf-8",
         "Content-Security-Policy":
           "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
-        "Referrer-Policy": "no-referrer",
+        "Referrer-Policy": interactive ? "strict-origin" : "no-referrer",
         "X-Frame-Options": "DENY",
         "Cache-Control": "no-store",
       },
@@ -102,7 +102,49 @@ export async function consent(
     params = new URLSearchParams(pending.request_params);
   }
   const sessionHash = digest(extractSessionToken(request));
-  if (!post) {
+  const form = new URLSearchParams(post ? ((await body(request)) ?? "") : "");
+  const decision = form.get("decision"),
+    siteIds = form.getAll("site"),
+    hash = digest(form.get("handle") || "");
+  form.delete("site");
+  const navigating = decision === "search" || decision === "next";
+  if (
+    post &&
+    (!unique(form) ||
+      (!navigating && decision !== "approve" && decision !== "deny"))
+  )
+    return error();
+  if (
+    decision !== "deny" &&
+    (siteIds.length > 100 ||
+      new Set(siteIds).size !== siteIds.length ||
+      siteIds.some((s) => !s || s.length > 120))
+  )
+    return error();
+  const pending =
+    post && session
+      ? await db.first<{ request_json: string; client_id: string }>({
+          sql: "SELECT request_json,client_id FROM oauth_consents WHERE hash=? AND user_id=? AND session_hash=? AND expires_at>unixepoch() AND decision_id IS NULL",
+          bindings: [hash, session.userId, sessionHash],
+        })
+      : null;
+  if (post && !pending) return error();
+  if (navigating && pending) {
+    const saved = JSON.parse(pending.request_json) as Consent;
+    params = new URLSearchParams({
+      client_id: pending.client_id,
+      redirect_uri: saved.redirect,
+      resource: saved.resource,
+      scope: saved.requested,
+      code_challenge: saved.challenge,
+      code_challenge_method: "S256",
+      response_type: "code",
+      site_search: form.get("site_search") ?? "",
+      site_after: decision === "next" ? (form.get("site_after") ?? "") : "",
+    });
+    if (saved.state !== null) params.set("state", saved.state);
+  }
+  if (!post || navigating) {
     const id = params.get("client_id") || "",
       redirect = params.get("redirect_uri") || "",
       challenge = params.get("code_challenge") || "",
@@ -195,16 +237,31 @@ export async function consent(
     const user = session.userId;
     const search = (params.get("site_search") ?? "").trim().slice(0, 96);
     const after = (params.get("site_after") ?? "").slice(0, 120);
-    const sites = await db.all<{
+    type Site = {
+      teamId: string;
       id: string;
       name: string;
       team: string;
       domain: string;
-    }>({
-      sql: `SELECT s.id,s.name,t.name AS team,s.domain ${eligible} AND s.id>? AND instr(lower(t.name||' '||s.name||' '||s.domain),lower(?))>0 ORDER BY s.id LIMIT 101`,
+    };
+    const sites = await db.all<Site>({
+      sql: `SELECT t.id AS teamId,s.id,s.name,t.name AS team,s.domain ${eligible} AND s.id>? AND instr(lower(t.name||' '||s.name||' '||s.domain),lower(?))>0 ORDER BY s.id LIMIT 101`,
       bindings: [user, after, search],
     });
-    const handle = opaque();
+    const retained = siteIds.length
+      ? (
+          await db.all<Site>({
+            sql: `SELECT t.id AS teamId,s.id,s.name,t.name AS team,s.domain ${eligible} AND s.id IN (SELECT value FROM json_each(?)) ORDER BY s.id`,
+            bindings: [user, JSON.stringify(siteIds)],
+          })
+        ).results
+      : [];
+    const visible = [
+      ...retained,
+      ...sites.results.slice(0, 100).filter((s) => !siteIds.includes(s.id)),
+    ];
+    const teams = new Map(visible.map((s) => [s.teamId, s.team]));
+    const handle = navigating ? form.get("handle")! : opaque();
     const saved: Consent = {
       requested: params.get("scope") ?? scope,
       redirect,
@@ -212,54 +269,39 @@ export async function consent(
       challenge,
       state: params.get("state"),
     };
-    const inserted = await db.run({
-      sql: "INSERT INTO oauth_consents(hash,client_id,user_id,session_hash,request_json,expires_at) SELECT ?,?,?,?,?,unixepoch()+600 WHERE EXISTS(SELECT 1 FROM configs WHERE config_key='instance' AND json_extract(value_json,'$.epoch')=?)",
-      bindings: [
-        digest(handle),
-        id,
-        user,
-        sessionHash,
-        JSON.stringify(saved),
-        store.epoch,
-      ],
-    });
-    if (!inserted.meta.changes) return error("access_denied", 403);
+    if (!navigating) {
+      const inserted = await db.run({
+        sql: "INSERT INTO oauth_consents(hash,client_id,user_id,session_hash,request_json,expires_at) SELECT ?,?,?,?,?,unixepoch()+600 WHERE EXISTS(SELECT 1 FROM configs WHERE config_key='instance' AND json_extract(value_json,'$.epoch')=?)",
+        bindings: [
+          digest(handle),
+          id,
+          user,
+          sessionHash,
+          JSON.stringify(saved),
+          store.epoch,
+        ],
+      });
+      if (!inserted.meta.changes) return error("access_denied", 403);
+    }
     const host = new URL(redirect);
-    const paging = new URLSearchParams();
-    for (const key of [
-      "client_id",
-      "response_type",
-      "redirect_uri",
-      "state",
-      "resource",
-      "scope",
-      "code_challenge_method",
-      "code_challenge",
-    ])
-      if (params.has(key)) paging.set(key, params.get(key)!);
-    const hidden = Array.from(
-      paging,
-      ([k, v]) =>
-        `<input type="hidden" name="${escape(k)}" value="${escape(v)}">`,
-    ).join("");
-    paging.set("site_search", search);
-    paging.set("site_after", sites.results[99]?.id ?? "");
-    return documentResponse(`<strong>InsightFlare</strong><h1>${label("Authorize access", "授权访问", "授權存取", "アクセスを許可")}</h1>
+    return documentResponse(
+      `<strong>InsightFlare</strong><h1>${label("Authorize access", "授权访问", "授權存取", "アクセスを許可")}</h1>
  <p>${escape(session.displayName || session.username)} · ${escape(resource)}</p>
  <p><bdi>${escape(client.name)}</bdi> (${id.startsWith("https://") ? escape(new URL(id).host) : label("unverified", "未经验证", "未經驗證", "未確認")})</p>
  <p>${label("Callback", "回调地址", "回呼網址", "コールバック")} · <bdi>${escape(host.host)}</bdi> ${host.protocol === "http:" ? "(loopback)" : ""}</p>
  <p>${label("Base permission: read aggregate analytics for selected sites.", "基础权限为读取所选站点的汇总分析数据。", "基本權限為讀取所選網站的彙總分析資料。", "選択したサイトの集計データの読み取りを許可します。")} <code>${scope}</code></p>
- <form method="get" action="/authorize">${hidden}<label>${label("Search team, site or domain", "搜索团队、站点或域名", "搜尋團隊、網站或網域", "チーム、サイト、ドメインを検索")} <input name="site_search" maxlength="96" value="${escape(search)}"></label><button>${label("Search", "搜索", "搜尋", "検索")}</button></form>
- ${sites.results.length > 100 ? `<a href="/authorize?${escape(paging.toString())}">${label("Next page", "下一页", "下一頁", "次へ")}</a>` : ""}
- <form method="post" action="/authorize"><input type="hidden" name="handle" value="${handle}">
+ <form method="post" action="/authorize"><input type="hidden" name="handle" value="${handle}"><input type="hidden" name="site_after" value="${escape(sites.results[99]?.id ?? "")}"><label>${label("Search team, site or domain", "搜索团队、站点或域名", "搜尋團隊、網站或網域", "チーム、サイト、ドメインを検索")} <input name="site_search" maxlength="96" value="${escape(search)}"></label><button name="decision" value="search">${label("Search", "搜索", "搜尋", "検索")}</button>
+ ${sites.results.length > 100 ? `<button name="decision" value="next">${label("Next page", "下一页", "下一頁", "次へ")}</button>` : ""}
  <fieldset><legend>${label("Select sites in one team. Future sites are excluded.", "勾选同一团队下的站点，新增站点不会自动授权", "勾選同一團隊下的網站，新增網站不會自動授權", "同じチームのサイトを選択してください。今後追加されるサイトは対象外です。")}</legend>
- ${sites.results
-   .slice(0, 100)
+ ${visible
    .map(
      (s) =>
-       `<label style="display:block"><input type="checkbox" name="site" value="${escape(s.id)}"> ${escape(s.team + " / " + s.name + " · " + s.domain)}</label>`,
+       `<label style="display:block"><input type="checkbox" name="site" value="${escape(s.id)}" ${siteIds.includes(s.id) ? "checked" : ""}> ${escape(s.team + " / " + s.name + " · " + s.domain)}</label>`,
    )
    .join("")}</fieldset>
+ <fieldset><legend>${label("Or leave sites unchecked and authorize one team. Connect again for another team.", "或取消勾选站点，改为授权一个团队。其他团队需单独连接。", "或取消勾選網站，改為授權一個團隊。其他團隊需單獨連線。", "サイトを未選択にしてチーム単位で許可できます。別のチームには再接続してください。")}</legend>
+ <select name="team" aria-label="${label("Team", "团队", "團隊", "チーム")}"><option value="">—</option>${Array.from(teams, ([id, name]) => `<option value="${escape(id)}">${escape(name)} · ${escape(id)}</option>`).join("")}</select>
+ <label><input type="checkbox" name="dynamic" value="yes">${label("Include all accessible sites in this team, including future sites.", "授权该团队全部可访问站点，包括未来新增站点。", "授權該團隊所有可存取網站，包含未來新增網站。", "今後追加されるサイトを含め、このチームのアクセス可能な全サイトを許可します。")}</label></fieldset>
  ${Object.entries(optionalScopes)
    .filter(
      ([key]) =>
@@ -271,29 +313,21 @@ export async function consent(
        `<p><label><input type="checkbox" name="${key}" value="yes"> ${labels[index]} <code>${key}</code></label></p>`,
    )
    .join("")}
- <button name="decision" value="deny" formnovalidate>${label("Deny", "拒绝", "拒絕", "拒否")}</button><button name="decision" value="approve">${label("Allow", "允许", "允許", "許可")}</button></form>`);
+ <button name="decision" value="deny" formnovalidate>${label("Deny", "拒绝", "拒絕", "拒否")}</button><button name="decision" value="approve">${label("Allow", "允许", "允許", "許可")}</button></form>`,
+      true,
+    );
   }
   if (!session) return error("access_denied", 403);
   const user = session.userId;
-  const form = new URLSearchParams((await body(request)) ?? "");
-  const decision = form.get("decision"),
-    siteIds = form.getAll("site"),
-    hash = digest(form.get("handle") || "");
-  form.delete("site");
+  const team = form.get("team") ?? "",
+    dynamic = form.get("dynamic") === "yes";
   if (
     decision === "approve" &&
-    (!siteIds.length ||
-      siteIds.length > 100 ||
-      new Set(siteIds).size !== siteIds.length ||
-      siteIds.some((s) => !s || s.length > 120))
+    (dynamic
+      ? !team || team.length > 120 || siteIds.length > 0
+      : !!team || !siteIds.length)
   )
     return error();
-  if (!unique(form) || !["approve", "deny"].includes(decision || ""))
-    return error();
-  const pending = await db.first<{ request_json: string; client_id: string }>({
-    sql: "SELECT request_json,client_id FROM oauth_consents WHERE hash=? AND user_id=? AND session_hash=? AND expires_at>unixepoch() AND decision_id IS NULL",
-    bindings: [hash, user, sessionHash],
-  });
   if (!pending) return error();
   const saved = JSON.parse(pending.request_json) as Consent;
   if (![issuer + "/mcp", issuer + "/api/v1"].includes(saved.resource))
@@ -325,8 +359,8 @@ export async function consent(
   if (approve)
     statements.push(
       {
-        sql: `INSERT INTO oauth_grants(id,client_id,user_id,team_id,resource,redirect_uri,scope,expires_at)
- SELECT ?,?,m.user_id,m.team_id,?,?,?,unixepoch()+7776000 ${eligible} AND s.id IN (SELECT value FROM json_each(?)) AND (?='no' OR m.role IN ('owner','admin')) AND (?='no' OR EXISTS(SELECT 1 FROM users WHERE id=m.user_id AND system_role='admin')) AND EXISTS(SELECT 1 FROM oauth_consents WHERE decision_id=?) GROUP BY m.team_id,m.user_id HAVING COUNT(*)=CAST(? AS INTEGER)`,
+        sql: `INSERT INTO oauth_grants(id,client_id,user_id,team_id,resource,redirect_uri,scope,expires_at,dynamic_team)
+ SELECT ?,?,m.user_id,m.team_id,?,?,?,unixepoch()+7776000,${dynamic ? 1 : 0} ${eligible} AND ${dynamic ? "m.team_id=?" : "s.id IN (SELECT value FROM json_each(?))"} AND (?='no' OR m.role IN ('owner','admin')) AND (?='no' OR EXISTS(SELECT 1 FROM users WHERE id=m.user_id AND system_role='admin')) AND EXISTS(SELECT 1 FROM oauth_consents WHERE decision_id=?) GROUP BY m.team_id,m.user_id HAVING COUNT(*)${dynamic ? ">" : "="}CAST(? AS INTEGER)`,
         bindings: [
           id,
           pending.client_id,
@@ -334,7 +368,7 @@ export async function consent(
           saved.redirect,
           selected.join(" "),
           user,
-          JSON.stringify(siteIds),
+          dynamic ? team : JSON.stringify(siteIds),
           privileged ? "yes" : "no",
           system ? "yes" : "no",
           id,

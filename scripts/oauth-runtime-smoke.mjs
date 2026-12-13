@@ -81,6 +81,7 @@ INSERT INTO users VALUES('u','user');
 INSERT INTO sites VALUES('s','t');
 INSERT INTO team_members VALUES('t','u','[]','member');
 ${readFileSync("migrations/0053_oauth.sql", "utf8")}
+${readFileSync("migrations/0055_oauth_team_scope.sql", "utf8")}
 INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('c','Client','[]','manual',unixepoch()+10000);`;
   await db.batch(
     sql

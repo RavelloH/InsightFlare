@@ -24,6 +24,7 @@ export const Route = createFileRoute("/$locale/app/integrations")({
   component: Page,
 });
 interface Grant {
+  dynamic_team: number;
   resource: string;
   id: string;
   name: string;
@@ -162,7 +163,8 @@ function Page() {
               <bdi>{g.name}</bdi> · {t.unverified}
             </h3>
             <p className="break-all">
-              {g.team} / {g.site ?? "—"} · <code>{g.scope}</code>
+              {g.team} / {g.dynamic_team ? t.futureSites : (g.site ?? "—")} ·{" "}
+              <code>{g.scope}</code>
             </p>
             <p className="break-all text-muted-foreground">
               {g.host} → {g.resource}
@@ -176,7 +178,7 @@ function Page() {
             </p>
             {g.active ? (
               <div className="flex flex-wrap gap-2">
-                {g.sites.length > 1
+                {!g.dynamic_team && g.sites.length > 1
                   ? g.sites.map((site) => (
                       <Button
                         size="sm"

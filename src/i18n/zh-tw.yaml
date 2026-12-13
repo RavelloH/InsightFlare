@@ -4050,6 +4050,7 @@ siteAnnotations:
   truncated: "部分標註未顯示，請開啟標註管理查看完整歷史。"
   ambiguousTime: "此本地時間出現兩次，請選擇對應的 UTC 偏移。"
 integrations:
+  futureSites: "所有可存取網站，包含未來新增的網站"
   remove: "移除"
   updated: "已更新存取權限"
   expires: "最遲到期時間"

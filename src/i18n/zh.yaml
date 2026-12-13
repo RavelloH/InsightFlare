@@ -4047,6 +4047,7 @@ siteAnnotations:
   truncated: "部分标注未显示，请打开标注管理查看完整历史。"
   ambiguousTime: "该本地时间出现两次，请选择对应的 UTC 偏移。"
 integrations:
+  futureSites: "全部可访问站点，包括未来新增站点"
   remove: "移除"
   updated: "已更新访问权限"
   expires: "最迟到期时间"

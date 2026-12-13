@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Hono } from "hono";
 import { expect, it } from "vitest";
 
+import { createDatabaseRuntime } from "@/lib/db";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import {
   generateApiKeySecret,
@@ -17,6 +18,7 @@ import { v1Routes } from "@/lib/hono/routes/v1";
 
 import { digest, opaque } from "./core";
 import { callback, registered } from "./http";
+import { OAuthStore } from "./store";
 
 it("keeps integrations disabled on unconfigured or secondary origins", async () => {
   const db = new DatabaseSync(":memory:");
@@ -309,6 +311,24 @@ for (const method of ["none", "client_secret_post"]) {
         expect(localizedHtml).toContain("アクセスを許可");
         expect(localizedHtml).toContain("second.org");
         expect(localizedHtml).not.toContain("outside.org");
+        for (const decision of ["search", "next"]) {
+          const page = await post(
+            "/authorize",
+            {
+              handle,
+              decision,
+              site: "s",
+              site_search: "second",
+              site_after: "s",
+            },
+            { cookie, origin },
+          );
+          expect(page.headers.get("referrer-policy")).toBe("strict-origin");
+          const html = await page.text();
+          expect(html).toContain('value="s" checked');
+          expect(html).toContain("second.org");
+          expect(html).not.toContain("outside.org");
+        }
         const secondPage = await send(url, { headers: { cookie } });
         const secondHandle =
           (await secondPage.text()).match(
@@ -377,6 +397,62 @@ for (const method of ["none", "client_secret_post"]) {
           access_token: string;
         };
 
+        const teamPage = await send(url, { headers: { cookie } });
+        const teamHandle =
+          (await teamPage.text()).match(/name="handle" value="([^"]+)"/)?.[1] ??
+          "";
+        const teamForm = { handle: teamHandle, decision: "approve", team: "t" };
+        expect(
+          (await post("/authorize", teamForm, { cookie, origin })).status,
+        ).toBe(400);
+        expect(
+          (
+            await post(
+              "/authorize",
+              { ...teamForm, site: "s", dynamic: "yes" },
+              { cookie, origin },
+            )
+          ).status,
+        ).toBe(400);
+        const teamCallback = await post(
+          "/authorize",
+          { ...teamForm, dynamic: "yes" },
+          { cookie, origin },
+        );
+        const teamCode =
+          (await teamCallback.text()).match(/code=([\w-]+)/)?.[1] ?? "";
+        const teamTokens = await post("/oauth/token", {
+          ...fields,
+          code: teamCode,
+        });
+        expect(teamTokens.status).toBe(200);
+        const teamToken = (
+          (await teamTokens.json()) as { access_token: string }
+        ).access_token;
+        const store = new OAuthStore(createDatabaseRuntime(env.DB));
+        const auth = (token: string) =>
+          store.authenticate(token, origin + "/mcp");
+        db.exec(
+          "INSERT INTO sites(id,team_id,name,domain) VALUES('s3','t','Future','future.org')",
+        );
+        expect((await auth(teamToken))?.siteIds.sort()).toEqual([
+          "s",
+          "s2",
+          "s3",
+        ]);
+        expect((await auth(access_token))?.siteIds.sort()).toEqual(["s", "s2"]);
+        db.exec(
+          `UPDATE team_members SET site_ids_json='["s3"]' WHERE team_id='t'`,
+        );
+        expect((await auth(teamToken))?.siteIds).toEqual(["s3"]);
+        expect(await auth(access_token)).toBeNull();
+        db.exec(
+          `UPDATE team_members SET site_ids_json='["outside"]' WHERE team_id='t'`,
+        );
+        expect(await auth(teamToken)).toBeNull();
+        db.exec(
+          "UPDATE team_members SET site_ids_json='[]'; DELETE FROM oauth_grants WHERE dynamic_team=1; DELETE FROM sites WHERE id='s3'",
+        );
         const api = new Hono().route("/api/v1", v1Routes);
         const invokeApi = (
           token: string,

@@ -427,6 +427,7 @@ CREATE TABLE oauth_grants (
   last_used_at INTEGER,
   revoked_at INTEGER,
   expires_at INTEGER NOT NULL,
+  dynamic_team INTEGER NOT NULL DEFAULT 0 CHECK(dynamic_team IN (0,1)),
   FOREIGN KEY(team_id,user_id) REFERENCES team_members(team_id,user_id) ON DELETE CASCADE
 );
 
@@ -798,4 +799,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0050_scheduled_task_schedule_config.sql'),
   ('0051_performance_reporting_task.sql'),
   ('0053_oauth.sql'),
-  ('0054_oauth_login_requests.sql');
+  ('0054_oauth_login_requests.sql'),
+  ('0055_oauth_team_scope.sql');
