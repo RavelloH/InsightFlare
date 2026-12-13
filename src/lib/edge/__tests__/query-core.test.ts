@@ -1272,7 +1272,7 @@ describe("edge query core SQL helpers", () => {
       buildVisitFilterSql(payloadPrepared.filters!, "v").clause,
     ).not.toContain("scope_universe");
     expect(buildVisitFilterSql(payloadPrepared.filters!, "v").clause).toContain(
-      "custom_event_json_values",
+      "pointer_nodes",
     );
     const payloadDataset = scopedDatasetFor(
       "site-1",
@@ -1280,7 +1280,7 @@ describe("edge query core SQL helpers", () => {
       payloadPrepared.filters!,
     );
     expect(payloadDataset).not.toBeNull();
-    expect(payloadDataset!.ctes).toContain("custom_event_json_values");
+    expect(payloadDataset!.ctes).toContain("pointer_nodes");
     expect(payloadDataset!.ctes).toContain("scope_final_events");
 
     const logicalPrepared = prepareScopedQuery("overview", {

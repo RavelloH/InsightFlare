@@ -315,10 +315,12 @@ export interface EventRecordRow {
   userId?: string;
   eventId: string;
   eventName: string;
+  /** SQL boolean: 1 for system events. */
+  system?: number | boolean | null;
   occurredAt: number;
   receivedAt: number;
-  sequence: number;
-  visitId: string;
+  sequence: number | null;
+  visitId: string | null;
   sessionId: string;
   visitorId: string;
   pathname: string;

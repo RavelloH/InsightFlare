@@ -21,6 +21,13 @@ import {
   visitSourceBindings,
 } from "./core";
 import { mapVisitPerformanceMetrics } from "./core-performance";
+import {
+  EVENT_RELATION_SQL,
+  EVENT_SESSION_ID_SQL,
+  EVENT_USER_ID_SQL,
+  EVENT_VISITOR_ID_SQL,
+  eventValueCountSql,
+} from "./core-sources";
 import type { ScopedDatasetSql } from "./scoped-dataset";
 import { scopedDatasetFor } from "./scoped-dataset";
 // Event-record lists only need this projection for their output, filters, and
@@ -32,14 +39,14 @@ const EVENT_RECORD_BASE_SOURCE_COLUMNS = [
   "ce.site_pk",
   "ce.visit_id",
   "cen.name AS event_name",
+  "(ce.event_name_id < 0) AS event_system",
   "ce.occurred_at",
   "ce.received_at",
   "ce.sequence",
   "ce.node_count",
-  "ce.value_count",
-  "v.visitor_id",
-  "v.user_id",
-  "v.session_id",
+  `${EVENT_VISITOR_ID_SQL} AS visitor_id`,
+  `${EVENT_USER_ID_SQL} AS user_id`,
+  `${EVENT_SESSION_ID_SQL} AS session_id`,
   "v.pathname",
   "v.hostname",
   "v.title",
@@ -248,9 +255,14 @@ ${buildEventAnalyticsSourceCte({
 })}`
 }
 SELECT
+  page.*,
+  ${eventValueCountSql("(SELECT properties_json FROM events WHERE event_pk = page.eventPk)")} AS valueCount
+FROM (
+SELECT
   event_pk AS eventPk,
   event_id AS eventId,
   event_name AS eventName,
+  event_system AS system,
   occurred_at AS occurredAt,
   received_at AS receivedAt,
   sequence,
@@ -270,13 +282,14 @@ SELECT
   os,
   os_version AS osVersion,
   device_type AS deviceType,
-  node_count AS nodeCount,
-  value_count AS valueCount
+  node_count AS nodeCount
 FROM ${scopedDataset?.eventRelation ?? "event_source"} es
 ${filterClause || "WHERE 1 = 1"}
 ${cursorClause}
 ORDER BY ${eventRecordOrderBy(sort)}
 LIMIT ?
+) page
+ORDER BY ${eventRecordOrderBy(sort)}
 `;
 }
 function withoutEventPk(row: EventRecordCursorRow): EventRecordRow {
@@ -358,18 +371,20 @@ export async function queryEventRecordDetailFromD1(
 WITH
     event_source AS (
   SELECT
+    ce.event_pk,
     ce.event_id,
-    ce.site_id,
+    ce_site.site_id,
     ce.visit_id,
     cen.name AS event_name,
+    (ce.event_name_id < 0) AS event_system,
     ce.occurred_at,
     ce.received_at,
     ce.sequence,
     ce.node_count,
-    ce.value_count,
-    v.visitor_id,
-    v.session_id,
-    COALESCE(ce.user_id, v.user_id, '') AS user_id,
+    ${eventValueCountSql("ce.properties_json")} AS value_count,
+    ${EVENT_VISITOR_ID_SQL} AS visitor_id,
+    ${EVENT_SESSION_ID_SQL} AS session_id,
+    COALESCE(${EVENT_USER_ID_SQL}, '') AS user_id,
     COALESCE(v.user_name, '') AS user_name,
     v.status,
     v.started_at,
@@ -438,18 +453,15 @@ WITH
     v.perf_lcp_ms,
     v.perf_cls,
     v.perf_inp_ms
-  FROM custom_events ce
-  INNER JOIN custom_event_names cen
-    ON cen.id = ce.event_name_id
-  INNER JOIN visits v
-    ON v.site_pk = ce.site_pk
-   AND v.visit_id = ce.visit_id
+  FROM ${EVENT_RELATION_SQL}
   WHERE ce.site_pk = ${SITE_PK_FROM_SITE_ID_SQL} AND ce.event_id = ?
   ${window ? "AND ce.occurred_at >= ? AND ce.occurred_at < ?" : ""}
 )
 SELECT
+  event_pk AS eventPk,
   event_id AS eventId,
   event_name AS eventName,
+  event_system AS system,
   occurred_at AS occurredAt,
   received_at AS receivedAt,
   sequence,

@@ -73,14 +73,14 @@ function highCardinalityDataset() {
 series(n) AS (
   VALUES ${series}
 ),
-base_visits AS (
+base_visits_raw AS (
   SELECT 1 AS site_pk, 'visit-' || n AS visit_id,
     'session-' || n AS session_id, 'visitor-' || n AS visitor_id,
     (n - 1) * 1000 AS started_at, CASE WHEN n % 3 = 0 THEN '/pricing' ELSE '/home' END AS pathname,
     '' AS event_name, '{}' AS event_data_json
   FROM series
 ),
-base_events AS (
+base_events_raw AS (
   SELECT 1 AS site_pk, n AS event_pk, 'event-' || n AS event_id,
     'session-' || n AS session_id, 'visitor-' || n AS visitor_id,
     (n - 1) * 1000 + 500 AS occurred_at, 1 AS sequence,
@@ -89,23 +89,11 @@ base_events AS (
     '{"plan":"pro"}' AS event_data_json
   FROM series
 ),
-custom_event_json_keys AS (
-  SELECT 1 AS id, 1 AS site_pk, 'plan' AS key
+events AS (
+  SELECT n AS event_pk, '{"plan":"pro"}' AS properties_json FROM series
 ),
-custom_event_json_nodes AS (
-  SELECT n AS event_pk, 1 AS node_id, NULL AS parent_node_id,
-    NULL AS key_id, 4 AS value_type, NULL AS array_index
-  FROM series
-  UNION ALL
-  SELECT n, 2, 1, 1, 1, NULL
-  FROM series
-),
-custom_event_json_values AS (
-  SELECT n AS event_pk, 2 AS node_id, 1 AS site_pk,
-    1 AS value_type, 'pro' AS string_value, CAST(NULL AS REAL) AS number_value,
-    CAST(NULL AS INTEGER) AS boolean_value
-  FROM series
-),
+base_visits AS (SELECT *, 0 AS event_system FROM base_visits_raw),
+base_events AS (SELECT *, 0 AS event_system FROM base_events_raw),
 base_sessions AS (
   SELECT DISTINCT site_pk, session_id FROM base_visits
   UNION SELECT DISTINCT site_pk, session_id FROM base_events

@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { FilterDocument } from "@/lib/edge/analytics/contract";
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
 import { handlePerformanceContract as handlePerformance } from "@/lib/edge/analytics/interfaces/dashboard/protocol/analysis";
+import { installLegacyEventWriteThrough } from "@/lib/edge/analytics/providers/d1/internal/__tests__/m3-event-fixture";
 import {
   buildTimeBuckets,
   type QueryWindow,
@@ -129,6 +130,7 @@ function createSqlitePerformanceEnv(): { env: Env; d1: SqliteD1Database } {
       ae_synced_at INTEGER
     );
   `);
+  installLegacyEventWriteThrough(d1.database);
   return {
     env: {
       DB: d1 as unknown as D1Database,

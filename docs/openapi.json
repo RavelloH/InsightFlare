@@ -32846,6 +32846,9 @@
                                 "type": "string",
                                 "const": "custom_event"
                               },
+                              "system": {
+                                "type": "boolean"
+                              },
                               "occurredAt": {
                                 "type": "number"
                               },
@@ -32853,10 +32856,16 @@
                                 "type": "number"
                               },
                               "sequence": {
-                                "type": "number"
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
                               },
                               "visitId": {
-                                "type": "string"
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
                               },
                               "sessionId": {
                                 "type": "string"
@@ -32962,6 +32971,7 @@
                         "eventId": "evt_f1c986cf",
                         "eventName": "signup_completed",
                         "eventKind": "custom_event",
+                        "system": false,
                         "occurredAt": 1795334667000,
                         "receivedAt": 1795334667450,
                         "sequence": 1,
@@ -32988,6 +32998,7 @@
                         "eventId": "evt_fb286960",
                         "eventName": "pageview",
                         "eventKind": "custom_event",
+                        "system": false,
                         "occurredAt": 1795331987000,
                         "receivedAt": 1795331987450,
                         "sequence": 2,
@@ -33014,6 +33025,7 @@
                         "eventId": "evt_9b7b1085",
                         "eventName": "pageview",
                         "eventKind": "custom_event",
+                        "system": false,
                         "occurredAt": 1795327987000,
                         "receivedAt": 1795327987450,
                         "sequence": 3,
@@ -33409,6 +33421,9 @@
                               "type": "string",
                               "const": "custom_event"
                             },
+                            "system": {
+                              "type": "boolean"
+                            },
                             "occurredAt": {
                               "type": "number"
                             },
@@ -33416,10 +33431,16 @@
                               "type": "number"
                             },
                             "sequence": {
-                              "type": "number"
+                              "type": [
+                                "number",
+                                "null"
+                              ]
                             },
                             "visitId": {
-                              "type": "string"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             },
                             "sessionId": {
                               "type": "string"
@@ -33531,6 +33552,7 @@
                       "eventId": "evt_f1c986cf",
                       "eventName": "signup_completed",
                       "eventKind": "custom_event",
+                      "system": false,
                       "occurredAt": 1795334667000,
                       "receivedAt": 1795334667450,
                       "sequence": 1,
@@ -41103,6 +41125,9 @@
                             "eventName": {
                               "type": "string"
                             },
+                            "system": {
+                              "type": "boolean"
+                            },
                             "occurredAt": {
                               "type": "number"
                             },
@@ -41110,10 +41135,16 @@
                               "type": "number"
                             },
                             "sequence": {
-                              "type": "number"
+                              "type": [
+                                "number",
+                                "null"
+                              ]
                             },
                             "visitId": {
-                              "type": "string"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             },
                             "sessionId": {
                               "type": "string"
@@ -41225,6 +41256,7 @@
                       "userId": "user_1042",
                       "eventId": "evt_f1c986cf",
                       "eventName": "signup_completed",
+                      "system": false,
                       "occurredAt": 1795334667000,
                       "receivedAt": 1795334667450,
                       "sequence": 1,
@@ -60167,7 +60199,10 @@
         "type": "object",
         "properties": {
           "visitId": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "sessionId": {
             "type": "string"

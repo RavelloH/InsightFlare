@@ -15,7 +15,7 @@ const source = `
            (1,'a','v3','s2','u2','/landing',1,10),
            (2,'b','v1','s1','u1','/landing',1,10)
   ),
-  scope_raw_events(site_pk, site_id, event_pk, event_id, visit_id, session_id, visitor_id, pathname, event_name, occurred_at) AS (
+  scope_raw_events_values(site_pk, site_id, event_pk, event_id, visit_id, session_id, visitor_id, pathname, event_name, occurred_at) AS (
     VALUES (1,'a',101,'e1','v1','s1','u1','/landing','signup',20),
            (1,'a',102,'e2','v2','s1','u1','/pricing','noise',26),
            (1,'a',103,'e3','v2','s1','u1','/pricing','purchase',30),
@@ -24,7 +24,8 @@ const source = `
            (1,'a',106,'e6','v3','s2','u2','/landing','purchase',18),
            (2,'b',201,'e1','v1','s1','u1','/landing','signup',20),
            (2,'b',202,'e2','v1','s1','u1','/landing','purchase',30)
-  )`;
+  ),
+  scope_raw_events AS (SELECT *, 0 AS event_system FROM scope_raw_events_values)`;
 
 const data = [
   [101, 1, "alpha"],
@@ -39,47 +40,13 @@ const data = [
 
 function fixture(): DatabaseSync {
   const db = new DatabaseSync(":memory:");
-  db.exec(`
-    CREATE TABLE custom_event_json_keys(id INTEGER PRIMARY KEY, site_pk INTEGER, key TEXT);
-    CREATE TABLE custom_event_json_nodes(event_pk INTEGER, node_id INTEGER, parent_node_id INTEGER,
-      key_id INTEGER, path_id INTEGER, value_type INTEGER, member_order INTEGER, array_index INTEGER, depth INTEGER);
-    CREATE TABLE custom_event_json_values(event_pk INTEGER, node_id INTEGER, site_pk INTEGER,
-      value_type INTEGER, string_value TEXT, number_value REAL, boolean_value INTEGER);
-    INSERT INTO custom_event_json_keys VALUES (1,1,'sku'),(2,2,'sku');
-  `);
-  const addNode = db.prepare(
-    "INSERT INTO custom_event_json_nodes VALUES(?,?,?,?,?,?,?,?,?)",
+  db.exec(
+    "CREATE TABLE events(event_pk INTEGER PRIMARY KEY, site_pk INTEGER, properties_json TEXT NOT NULL)",
   );
-  const addValue = db.prepare(
-    "INSERT INTO custom_event_json_values VALUES(?,?,?,?,?,?,?)",
-  );
+  const addEvent = db.prepare("INSERT INTO events VALUES(?,?,?)");
   for (const [eventPk, sitePk, sku] of data) {
-    const expanded = expandCustomEventData({ sku });
-    if (!expanded.ok) throw new Error(expanded.error);
-    for (const node of expanded.data.nodes) {
-      addNode.run(
-        eventPk,
-        node.nodeId,
-        node.parentNodeId,
-        node.key === null ? null : sitePk,
-        1,
-        node.valueType,
-        node.memberOrder,
-        node.arrayIndex,
-        node.depth,
-      );
-    }
-    for (const scalar of expanded.data.values) {
-      addValue.run(
-        eventPk,
-        scalar.nodeId,
-        sitePk,
-        scalar.valueType,
-        scalar.stringValue,
-        scalar.numberValue,
-        scalar.booleanValue,
-      );
-    }
+    if (!expandCustomEventData({ sku }).ok) throw new Error("invalid payload");
+    addEvent.run(eventPk, sitePk, JSON.stringify({ sku }));
   }
   return db;
 }
@@ -664,23 +631,23 @@ describe("P4 complete timeline and relational SQL", () => {
       // Missing, JSON null, containers, and different primitive types must
       // not be conflated with matching typed scalar values.
       db.exec(
-        "UPDATE custom_event_json_nodes SET value_type=0 WHERE event_pk=101 AND key_id=1",
+        "UPDATE events SET properties_json='{\"sku\":null}' WHERE event_pk=101",
       );
       check();
       db.exec(
-        "UPDATE custom_event_json_nodes SET value_type=4 WHERE event_pk=101 AND key_id=1",
+        "UPDATE events SET properties_json='{\"sku\":{}}' WHERE event_pk=101",
       );
       check();
       db.exec(
-        "UPDATE custom_event_json_nodes SET value_type=2 WHERE event_pk=101 AND key_id=1; UPDATE custom_event_json_values SET value_type=2,number_value=1 WHERE event_pk=101",
+        "UPDATE events SET properties_json='{\"sku\":1}' WHERE event_pk=101",
       );
       check();
       db.exec(
-        "UPDATE custom_event_json_nodes SET value_type=3 WHERE event_pk=103 AND key_id=1; UPDATE custom_event_json_values SET value_type=3,boolean_value=1 WHERE event_pk=103",
+        "UPDATE events SET properties_json='{\"sku\":true}' WHERE event_pk=103",
       );
       check();
       db.exec(
-        "UPDATE custom_event_json_nodes SET value_type=2 WHERE event_pk=103 AND key_id=1; UPDATE custom_event_json_values SET value_type=2,number_value=1 WHERE event_pk=103",
+        "UPDATE events SET properties_json='{\"sku\":1}' WHERE event_pk=103",
       );
       check();
       const ties = source.replace("'signup',20)", "'signup',30)");

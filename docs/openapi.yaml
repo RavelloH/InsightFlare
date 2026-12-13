@@ -23461,14 +23461,20 @@ paths:
                             eventKind:
                               type: string
                               const: custom_event
+                            system:
+                              type: boolean
                             occurredAt:
                               type: number
                             receivedAt:
                               type: number
                             sequence:
-                              type: number
+                              type:
+                                - number
+                                - "null"
                             visitId:
-                              type: string
+                              type:
+                                - string
+                                - "null"
                             sessionId:
                               type: string
                             visitorId:
@@ -23544,6 +23550,7 @@ paths:
                       eventId: evt_f1c986cf
                       eventName: signup_completed
                       eventKind: custom_event
+                      system: false
                       occurredAt: 1795334667000
                       receivedAt: 1795334667450
                       sequence: 1
@@ -23568,6 +23575,7 @@ paths:
                       eventId: evt_fb286960
                       eventName: pageview
                       eventKind: custom_event
+                      system: false
                       occurredAt: 1795331987000
                       receivedAt: 1795331987450
                       sequence: 2
@@ -23592,6 +23600,7 @@ paths:
                       eventId: evt_9b7b1085
                       eventName: pageview
                       eventKind: custom_event
+                      system: false
                       occurredAt: 1795327987000
                       receivedAt: 1795327987450
                       sequence: 3
@@ -23861,14 +23870,20 @@ paths:
                           eventKind:
                             type: string
                             const: custom_event
+                          system:
+                            type: boolean
                           occurredAt:
                             type: number
                           receivedAt:
                             type: number
                           sequence:
-                            type: number
+                            type:
+                              - number
+                              - "null"
                           visitId:
-                            type: string
+                            type:
+                              - string
+                              - "null"
                           sessionId:
                             type: string
                           visitorId:
@@ -23950,6 +23965,7 @@ paths:
                     eventId: evt_f1c986cf
                     eventName: signup_completed
                     eventKind: custom_event
+                    system: false
                     occurredAt: 1795334667000
                     receivedAt: 1795334667450
                     sequence: 1
@@ -29337,14 +29353,20 @@ paths:
                             type: string
                           eventName:
                             type: string
+                          system:
+                            type: boolean
                           occurredAt:
                             type: number
                           receivedAt:
                             type: number
                           sequence:
-                            type: number
+                            type:
+                              - number
+                              - "null"
                           visitId:
-                            type: string
+                            type:
+                              - string
+                              - "null"
                           sessionId:
                             type: string
                           visitorId:
@@ -29426,6 +29448,7 @@ paths:
                     userId: user_1042
                     eventId: evt_f1c986cf
                     eventName: signup_completed
+                    system: false
                     occurredAt: 1795334667000
                     receivedAt: 1795334667450
                     sequence: 1
@@ -42772,7 +42795,9 @@ components:
       type: object
       properties:
         visitId:
-          type: string
+          type:
+            - string
+            - "null"
         sessionId:
           type: string
         visitorId:

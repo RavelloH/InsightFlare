@@ -14,6 +14,7 @@ import {
   type QueryTime,
   siteQueryContext,
 } from "@/lib/edge/analytics/contract";
+import { M3_EVENT_FIXTURE_DDL } from "@/lib/edge/analytics/providers/d1/internal/__tests__/m3-event-fixture";
 import {
   browserMajorVersionExpr,
   buildTimeBuckets,
@@ -153,47 +154,42 @@ function createSqliteEventEnv(): { env: Env; d1: SqliteD1Database } {
       perf_ttfb_ms REAL, perf_fcp_ms REAL, perf_lcp_ms REAL, perf_cls REAL,
       perf_inp_ms REAL, ae_synced_at INTEGER
     );
-    CREATE TABLE custom_event_names (
-      id INTEGER PRIMARY KEY,
-      site_id TEXT NOT NULL,
-      site_pk INTEGER GENERATED ALWAYS AS (1) STORED,
-      name TEXT NOT NULL,
-      UNIQUE(site_id, name)
+    ${M3_EVENT_FIXTURE_DDL}
+    -- Terse positional staging rows written through to the M3 tables. Each
+    -- legacy-style value row sets one flat top-level member of properties_json.
+    CREATE TABLE fixture_event_names (id INTEGER, site_id TEXT, name TEXT);
+    CREATE TRIGGER fixture_event_names_insert AFTER INSERT ON fixture_event_names
+    BEGIN INSERT INTO event_names(id, site_pk, name) VALUES (NEW.id, 1, NEW.name); END;
+    CREATE TABLE fixture_events (
+      event_pk INTEGER, event_id TEXT, site_id TEXT, visit_id TEXT,
+      event_name_id INTEGER, occurred_at INTEGER, received_at INTEGER,
+      sequence INTEGER, node_count INTEGER, value_count INTEGER, ae_synced_at INTEGER
     );
-    CREATE TABLE custom_events (
-      event_pk INTEGER PRIMARY KEY, event_id TEXT NOT NULL, site_id TEXT NOT NULL,
-      site_pk INTEGER GENERATED ALWAYS AS (1) STORED,
-      visit_id TEXT NOT NULL, event_name_id INTEGER NOT NULL, occurred_at INTEGER NOT NULL,
-      received_at INTEGER NOT NULL, sequence INTEGER NOT NULL, node_count INTEGER NOT NULL,
-      value_count INTEGER NOT NULL, ae_synced_at INTEGER
+    CREATE TRIGGER fixture_events_insert AFTER INSERT ON fixture_events
+    BEGIN
+      INSERT INTO events(event_pk, site_pk, event_id, event_name_id, occurred_at,
+        received_at, sequence, visit_id, node_count)
+      VALUES (NEW.event_pk, 1, NEW.event_id, NEW.event_name_id, NEW.occurred_at,
+        NEW.received_at, NEW.sequence, NEW.visit_id, NEW.node_count);
+    END;
+    CREATE TABLE fixture_event_paths (id INTEGER PRIMARY KEY, path TEXT NOT NULL);
+    CREATE TABLE fixture_event_values (
+      event_pk INTEGER, path_id INTEGER, value_type INTEGER, occurred_at INTEGER,
+      string_value TEXT, number_value REAL, boolean_value INTEGER
     );
-    CREATE TABLE custom_event_json_paths (
-      id INTEGER PRIMARY KEY,
-      path TEXT NOT NULL,
-      site_pk INTEGER GENERATED ALWAYS AS (1) STORED
-    );
-    CREATE TABLE custom_event_json_values (
-      event_pk INTEGER NOT NULL, path_id INTEGER NOT NULL, value_type INTEGER NOT NULL,
-      occurred_at INTEGER NOT NULL, string_value TEXT, number_value REAL, boolean_value INTEGER,
-      site_pk INTEGER GENERATED ALWAYS AS (1) STORED,
-      node_id INTEGER GENERATED ALWAYS AS (2) STORED
-    );
-    -- This legacy fixture only stores one flat scalar per Event. Expose the
-    -- matching root/child structure while production tests use real expansion.
-    CREATE VIEW custom_event_json_keys AS
-      SELECT id, site_pk, SUBSTR(path, 2) AS key
-      FROM custom_event_json_paths;
-    CREATE VIEW custom_event_json_nodes AS
-      SELECT event_pk, 1 AS node_id, NULL AS parent_node_id,
-        NULL AS key_id, 4 AS value_type, NULL AS array_index
-      FROM custom_events
-      UNION ALL
-      SELECT event_pk, 2, 1, path_id, value_type, NULL
-      FROM custom_event_json_values;
-    CREATE INDEX idx_custom_events_site_pk_name_time
-      ON custom_events(site_pk, event_name_id, occurred_at, event_pk);
-    CREATE INDEX idx_custom_events_site_pk_time
-      ON custom_events(site_pk, occurred_at, event_pk);
+    CREATE TRIGGER fixture_event_values_insert AFTER INSERT ON fixture_event_values
+    BEGIN
+      UPDATE events SET
+        properties_json = json_set(properties_json,
+          '$."' || (SELECT substr(path, 2) FROM fixture_event_paths WHERE id = NEW.path_id) || '"',
+          CASE NEW.value_type
+            WHEN 1 THEN NEW.string_value
+            WHEN 2 THEN NEW.number_value
+            WHEN 3 THEN json(CASE NEW.boolean_value WHEN 1 THEN 'true' ELSE 'false' END)
+            ELSE json('null') END),
+        node_count = node_count + 1
+      WHERE event_pk = NEW.event_pk;
+    END;
     CREATE INDEX idx_visits_site_pk_session_started_at
       ON visits(site_pk, session_id, started_at, visit_id);
     CREATE INDEX idx_visits_site_pk_started_at
@@ -236,7 +232,7 @@ function createSqliteEventEnv(): { env: Env; d1: SqliteD1Database } {
     );
   d1.database
     .prepare(
-      "INSERT INTO custom_event_names (id, site_id, name) VALUES (?, ?, ?)",
+      "INSERT INTO fixture_event_names (id, site_id, name) VALUES (?, ?, ?)",
     )
     .run(1, siteId, eventName);
   d1.database
@@ -269,7 +265,7 @@ function createSqliteEventEnv(): { env: Env; d1: SqliteD1Database } {
     );
   d1.database
     .prepare(
-      "INSERT INTO custom_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO fixture_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .run(
       1,
@@ -286,12 +282,12 @@ function createSqliteEventEnv(): { env: Env; d1: SqliteD1Database } {
     );
   d1.database
     .prepare(
-      "INSERT INTO custom_event_names (id, site_id, name) VALUES (?, ?, ?)",
+      "INSERT INTO fixture_event_names (id, site_id, name) VALUES (?, ?, ?)",
     )
     .run(99, siteId, "purchase");
   d1.database
     .prepare(
-      "INSERT INTO custom_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO fixture_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .run(
       99,
@@ -307,12 +303,10 @@ function createSqliteEventEnv(): { env: Env; d1: SqliteD1Database } {
       null,
     );
   d1.database
-    .prepare("INSERT INTO custom_event_json_paths VALUES (?, ?)")
+    .prepare("INSERT INTO fixture_event_paths VALUES (?, ?)")
     .run(1, "/href");
   d1.database
-    .prepare(
-      "INSERT INTO custom_event_json_values VALUES (?, ?, ?, ?, ?, ?, ?)",
-    )
+    .prepare("INSERT INTO fixture_event_values VALUES (?, ?, ?, ?, ?, ?, ?)")
     .run(1, 1, 1, eventTime, "https://example.test/next", null, null);
   return {
     env: {
@@ -358,10 +352,10 @@ function seedFilterSemanticsTruthFixture(d1: SqliteD1Database): void {
   // Remove the event-detail seed so every expected relation ID belongs to
   // this fixture and the four final relations can be asserted directly.
   d1.database.exec(`
-    DELETE FROM custom_event_json_values;
-    DELETE FROM custom_events;
-    DELETE FROM custom_event_json_paths;
-    DELETE FROM custom_event_names;
+    DELETE FROM fixture_event_values;
+    DELETE FROM events;
+    DELETE FROM fixture_event_paths;
+    DELETE FROM event_names WHERE id > 0;
     DELETE FROM visits;
   `);
 
@@ -455,12 +449,12 @@ function seedFilterSemanticsTruthFixture(d1: SqliteD1Database): void {
 
   d1.database
     .prepare(
-      "INSERT INTO custom_event_names (id, site_id, name) VALUES (?, ?, ?)",
+      "INSERT INTO fixture_event_names (id, site_id, name) VALUES (?, ?, ?)",
     )
     .run(110, siteId, "truth_purchase");
   d1.database
     .prepare(
-      "INSERT INTO custom_event_names (id, site_id, name) VALUES (?, ?, ?)",
+      "INSERT INTO fixture_event_names (id, site_id, name) VALUES (?, ?, ?)",
     )
     .run(111, siteId, "truth_other");
 
@@ -473,7 +467,7 @@ function seedFilterSemanticsTruthFixture(d1: SqliteD1Database): void {
     [115, "truth-purchase-visitor", "truth-visitor-event", 110, 6],
   ] as const;
   const eventStatement = d1.database.prepare(
-    "INSERT INTO custom_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO fixture_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
   for (const [eventPk, eventId, visitId, eventNameId, sequence] of events) {
     eventStatement.run(
@@ -491,17 +485,13 @@ function seedFilterSemanticsTruthFixture(d1: SqliteD1Database): void {
     );
   }
   d1.database
-    .prepare("INSERT INTO custom_event_json_paths VALUES (?, ?)")
+    .prepare("INSERT INTO fixture_event_paths VALUES (?, ?)")
     .run(1, "/plan");
   d1.database
-    .prepare(
-      "INSERT INTO custom_event_json_values VALUES (?, ?, ?, ?, ?, ?, ?)",
-    )
+    .prepare("INSERT INTO fixture_event_values VALUES (?, ?, ?, ?, ?, ?, ?)")
     .run(111, 1, 1, eventTime, "free", null, null);
   d1.database
-    .prepare(
-      "INSERT INTO custom_event_json_values VALUES (?, ?, ?, ?, ?, ?, ?)",
-    )
+    .prepare("INSERT INTO fixture_event_values VALUES (?, ?, ?, ?, ?, ?, ?)")
     .run(112, 1, 1, eventTime, "pro", null, null);
 }
 
@@ -726,7 +716,7 @@ describe("event detail D1 SQL", () => {
       expect(query?.sql).toContain("target_event_name AS");
       expect(query?.sql).not.toContain("TRIM(COALESCE(es.event_name");
       expect(plan.map((row) => row.detail).join("\n")).toContain(
-        "idx_custom_events_site_pk_name_time",
+        "idx_events_site_name_time",
       );
     } finally {
       d1.close();
@@ -850,8 +840,8 @@ describe("event detail D1 SQL", () => {
         .all(...(overviewQuery?.bindings ?? [])) as Array<{ detail: string }>;
       const planDetails = plan.map((row) => row.detail).join("\n");
       expect(planDetails).toContain("MATERIALIZE filtered_events");
-      expect(planDetails).toContain("idx_custom_events_site_pk_name_time");
-      expect(planDetails).toContain("idx_custom_events_site_pk_time");
+      expect(planDetails).toContain("idx_events_site_name_time");
+      expect(planDetails).toContain("idx_events_site_time");
       expect(planDetails.match(/SEARCH v /g) ?? []).toHaveLength(1);
       expect(overviewQuery?.sql).not.toContain("scoped_event_source AS");
 
@@ -886,7 +876,7 @@ describe("event detail D1 SQL", () => {
         );
       d1.database
         .prepare(
-          "INSERT INTO custom_event_names (id, site_id, name) VALUES (?, ?, ?)",
+          "INSERT INTO fixture_event_names (id, site_id, name) VALUES (?, ?, ?)",
         )
         .run(2, siteId, "Purchase");
       for (const [eventPk, eventId, visitId, eventNameId, occurredAt] of [
@@ -896,7 +886,7 @@ describe("event detail D1 SQL", () => {
       ]) {
         d1.database
           .prepare(
-            "INSERT INTO custom_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO fixture_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
           )
           .run(
             eventPk,
@@ -974,7 +964,7 @@ describe("event detail D1 SQL", () => {
     try {
       d1.database
         .prepare(
-          "UPDATE visits SET user_id = ? WHERE visit_id IN (SELECT visit_id FROM custom_events WHERE event_id = ?)",
+          "UPDATE visits SET user_id = ? WHERE visit_id IN (SELECT visit_id FROM events WHERE event_id = ?)",
         )
         .run("account-42", "event-1");
       const records = await queryEventRecordPageFromD1(
@@ -1006,7 +996,7 @@ describe("event detail D1 SQL", () => {
       const planDetails = plan.map((row) => row.detail).join("\n");
       expect(query?.sql).toContain("target_event_name AS");
       expect(query?.sql).not.toContain("TRIM(COALESCE(es.event_name");
-      expect(planDetails).toContain("idx_custom_events_site_pk_name_time");
+      expect(planDetails).toContain("idx_events_site_name_time");
       expect(query?.sql).toContain("v.query_string");
       expect(query?.sql).toContain("v.referrer_url");
       expect(query?.sql).toContain("v.screen_width");
@@ -1335,12 +1325,12 @@ describe("event detail D1 SQL", () => {
       );
     d1.database
       .prepare(
-        "INSERT INTO custom_event_names (id, site_id, name) VALUES (?, ?, ?)",
+        "INSERT INTO fixture_event_names (id, site_id, name) VALUES (?, ?, ?)",
       )
       .run(100, siteId, "event_only_type");
     d1.database
       .prepare(
-        "INSERT INTO custom_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO fixture_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         2,

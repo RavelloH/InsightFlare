@@ -15,12 +15,13 @@ scope_raw_visits(site_pk, site_id, visit_id, session_id, visitor_id, pathname, d
     (1, 'a', 'v3', 's2', 'u2', '/home', 20, 30),
     (2, 'b', 'v1', 's1', 'u1', '/home', 20, 40)
 ),
-scope_raw_events(site_pk, site_id, event_pk, event_id, visit_id, session_id, visitor_id, pathname, event_name, occurred_at) AS (
+scope_raw_events_values(site_pk, site_id, event_pk, event_id, visit_id, session_id, visitor_id, pathname, event_name, occurred_at) AS (
   VALUES
     (1, 'a', 101, 'e1', 'v2', 's1', 'u1', '/home', 'purchase', 25),
     (1, 'a', 102, 'e2', 'v3', 's2', 'u2', '/home', 'view', 35),
     (2, 'b', 201, 'e1', 'v1', 's1', 'u1', '/home', 'view', 45)
-)`;
+),
+  scope_raw_events AS (SELECT *, 0 AS event_system FROM scope_raw_events_values)`;
 
 function qualified(
   expression: string,
@@ -131,10 +132,11 @@ describe("P2 collection SQL qualification", () => {
 
   it("separates qualification universe U from historical filter domain F", () => {
     const historical = `
-scope_history_events(site_pk, site_id, event_pk, event_id, visit_id, session_id, visitor_id, pathname, event_name, occurred_at) AS (
+scope_history_events_values(site_pk, site_id, event_pk, event_id, visit_id, session_id, visitor_id, pathname, event_name, occurred_at) AS (
  VALUES (1,'a',301,'h1','v3','s2','u2','/home','purchase',-50),
         (2,'b',302,'h2','v1','s1','u1','/home','purchase',-40)
-)`;
+),
+  scope_history_events AS (SELECT *, 0 AS event_system FROM scope_history_events_values)`;
     const document = parseFilterDsl(
       'count(EVENT { $.name eq "purchase" }) eq 1',
       analyticsFilterRegistry,
@@ -205,12 +207,13 @@ scope_history_events(site_pk, site_id, event_pk, event_id, visit_id, session_id,
              (1,'a','vA','s1','u1','/ascii',10,100),
              (2,'b','vA','s1','u1','/other',10,100)
     ),
-    scope_raw_events(site_pk, site_id, event_pk, event_id, visit_id, session_id, visitor_id, pathname, event_name, occurred_at) AS (
+    scope_raw_events_values(site_pk, site_id, event_pk, event_id, visit_id, session_id, visitor_id, pathname, event_name, occurred_at) AS (
       VALUES (1,'a',101,'e😀','vA','s1','u1','/ascii','emoji',200),
              (1,'a',102,'eé','vA','s1','u1','/ascii','accent',200),
              (1,'a',103,'eA','vA','s1','u1','/ascii','ascii',200),
              (2,'b',201,'eA','vA','s1','u1','/other','other',200)
-    )`;
+    ),
+  scope_raw_events AS (SELECT *, 0 AS event_system FROM scope_raw_events_values)`;
     const match = (expression: string) =>
       qualified(expression, "session", undefined, sameTime);
     const firstSite = [{ site_pk: 1, entity_id: "s1" }];

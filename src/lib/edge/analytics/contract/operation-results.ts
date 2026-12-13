@@ -51,10 +51,14 @@ export interface CanonicalEventContextCards {
 export interface CanonicalEventRecord {
   readonly eventId: string;
   readonly eventName: string;
+  /** Present and true only for system events (e.g. @purchase). */
+  readonly system?: boolean;
   readonly occurredAt: number;
   readonly receivedAt: number;
-  readonly sequence: number;
-  readonly visitId: string;
+  /** Browser sequence; null for events without a client sequence. */
+  readonly sequence: number | null;
+  /** Null for standalone events without a linked Visit. */
+  readonly visitId: string | null;
   readonly sessionId: string;
   readonly visitorId: string;
   readonly pathname: string;
@@ -78,7 +82,7 @@ export interface CanonicalEventRecordDetail extends CanonicalEventRecord {
 }
 
 export interface CanonicalEventRecordContext {
-  readonly visitId: string;
+  readonly visitId: string | null;
   readonly sessionId: string;
   readonly visitorId: string;
   readonly userId: string;

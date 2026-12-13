@@ -10,6 +10,7 @@ import {
   type QueryTime,
   teamQueryContext,
 } from "@/lib/edge/analytics/contract";
+import { installLegacyEventWriteThrough } from "@/lib/edge/analytics/providers/d1/internal/__tests__/m3-event-fixture";
 import { resolveCrossBreakdownDimension } from "@/lib/edge/analytics/providers/d1/internal/core-dimensions";
 import { VISIT_SOURCE_COLUMNS } from "@/lib/edge/analytics/providers/d1/internal/core-sources";
 import { queryDimensionFromD1 } from "@/lib/edge/analytics/providers/d1/internal/dimensions";
@@ -59,6 +60,7 @@ function makeDatabase() {
       value_count INTEGER
     );
   `);
+  installLegacyEventWriteThrough(database);
   const identity = database.prepare(
     "INSERT INTO site_identities (site_id, site_pk) VALUES (?, ?)",
   );

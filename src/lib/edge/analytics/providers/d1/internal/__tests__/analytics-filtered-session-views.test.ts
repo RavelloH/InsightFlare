@@ -291,14 +291,14 @@ function setupSite(db: DatabaseSync, id: string): SiteSeed {
     .prepare("SELECT site_pk FROM site_identities WHERE site_id = ?")
     .get(id) as { readonly site_pk: number };
   const insertName = db.prepare(
-    "INSERT INTO custom_event_names (site_id, name, last_seen_at, site_pk) VALUES (?, ?, ?, ?)",
+    "INSERT INTO event_names (site_pk, name, created_at) SELECT ?4, ?2, ?3 FROM site_identities WHERE site_id = ?1 AND site_pk = ?4",
   );
   for (const name of EVENT_NAMES) insertName.run(id, name, 1, identity.site_pk);
   const eventNameIds = Object.fromEntries(
     EVENT_NAMES.map((name) => {
       const row = db
         .prepare(
-          "SELECT id FROM custom_event_names WHERE site_pk = ? AND name = ?",
+          "SELECT id FROM event_names WHERE owner_scope = ? AND name = ?",
         )
         .get(identity.site_pk, name) as { readonly id: number };
       return [name, row.id];
@@ -327,10 +327,11 @@ function insertPage(db: DatabaseSync, page: PageSeed): void {
 
 function insertEvent(db: DatabaseSync, event: EventSeed): void {
   db.prepare(
-    `INSERT INTO custom_events (
-      event_id, site_id, site_pk, visit_id, event_name_id, occurred_at,
-      received_at, node_count, value_count
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)`,
+    // ?2 (site_id) is implied by site_pk in the M3 events table.
+    `INSERT INTO events (
+      event_id, site_pk, visit_id, event_name_id, occurred_at, received_at,
+      source, properties_json, node_count, payload_bytes
+    ) VALUES (?1, ?3, ?4, ?5, ?6, ?7, 'browser', '{}', 1, 2)`,
   ).run(
     event.eventId,
     event.site.id,
@@ -909,7 +910,7 @@ describe("semantic Session-filtered views plan", () => {
         /SEARCH \w+ USING INDEX idx_visits_site_pk_started_at \(site_pk=\? AND started_at>\? AND started_at<\?\)/u,
       );
       expect(explainText).toMatch(
-        /SEARCH \w+ USING INDEX idx_custom_events_site_pk_time \(site_pk=\? AND occurred_at>\? AND occurred_at<\?\)/u,
+        /SEARCH \w+ USING INDEX idx_events_site_time \(site_pk=\? AND occurred_at>\? AND occurred_at<\?\)/u,
       );
 
       const eventOnlyFilter = document(
@@ -1208,7 +1209,8 @@ describe("formal sessions + views overview pair plan", () => {
         0,
         "/read-start",
       );
-      addEvent(siteA, "pair-read-start-event", readStart, 0, "signup");
+      // M3 requires occurred_at > 0: the earliest representable read-range instant.
+      addEvent(siteA, "pair-read-start-event", readStart, 1, "signup");
       addPage(
         siteA,
         "pair-read-start-candidate",

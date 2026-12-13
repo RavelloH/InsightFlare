@@ -236,7 +236,7 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
     ? { label: messages.realtime.visitorId, value: row.visitorId.trim() }
     : row.sessionId.trim()
       ? { label: messages.sessionDetail.sessionId, value: row.sessionId.trim() }
-      : { label: labels.visit, value: row.visitId.trim() };
+      : { label: labels.visit, value: (row.visitId ?? "").trim() };
   const cells: ReactNode[] = [];
   for (const columnId of columns) {
     switch (columnId) {

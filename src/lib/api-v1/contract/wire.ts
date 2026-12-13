@@ -816,10 +816,11 @@ const AnalyticsEventRecordSchema = z
     eventId: z.string(),
     eventName: z.string(),
     eventKind: z.literal("custom_event").optional(),
+    system: z.boolean().optional(),
     occurredAt: z.number(),
     receivedAt: z.number(),
-    sequence: z.number(),
-    visitId: z.string(),
+    sequence: z.number().nullable(),
+    visitId: z.string().nullable(),
     sessionId: z.string(),
     visitorId: z.string(),
     pathname: z.string(),
@@ -856,7 +857,7 @@ export const AnalyticsEventDetailDataSchema = z
     event: AnalyticsEventRecordSchema,
     context: z
       .object({
-        visitId: z.string(),
+        visitId: z.string().nullable(),
         sessionId: z.string(),
         visitorId: z.string(),
         userId: z.string().optional(),

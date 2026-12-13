@@ -192,9 +192,9 @@ describe("Event M3 post-deploy legacy cleanup", () => {
       expect(await deleteLegacyEventCopies(runtime, ["two"])).toBe(
         LEGACY_EVENT_TABLES.length,
       );
-      expect(db.prepare("SELECT count(*) AS c FROM custom_events").get()).toEqual(
-        { c: 0 },
-      );
+      expect(
+        db.prepare("SELECT count(*) AS c FROM custom_events").get(),
+      ).toEqual({ c: 0 });
     } finally {
       db.close();
     }

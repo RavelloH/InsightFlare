@@ -15,30 +15,10 @@ type SqliteRecord = Record<string, unknown>;
 function databaseWithExpandedPayloads(): DatabaseSync {
   const database = new DatabaseSync(":memory:");
   database.exec(`
-    CREATE TABLE custom_event_json_keys(id INTEGER PRIMARY KEY, site_pk INTEGER, key TEXT);
-    CREATE TABLE custom_event_json_nodes(
-      event_pk INTEGER, node_id INTEGER, parent_node_id INTEGER, key_id INTEGER,
-      path_id INTEGER, value_type INTEGER, member_order INTEGER, array_index INTEGER, depth INTEGER,
-      PRIMARY KEY(event_pk, node_id)
-    );
-    CREATE TABLE custom_event_json_values(
-      event_pk INTEGER, node_id INTEGER, site_pk INTEGER, value_type INTEGER,
-      string_value TEXT, number_value REAL, boolean_value INTEGER
-    );
-    CREATE TABLE events(event_pk INTEGER PRIMARY KEY, site_pk INTEGER);
-    INSERT INTO events VALUES(101,1),(201,2);
+    CREATE TABLE events(event_pk INTEGER PRIMARY KEY, site_pk INTEGER,
+      properties_json TEXT NOT NULL DEFAULT '{}');
   `);
-  let nextKey = 1;
-  const keys = new Map<string, number>();
-  const addKey = database.prepare(
-    "INSERT INTO custom_event_json_keys VALUES (?, ?, ?)",
-  );
-  const addNode = database.prepare(
-    "INSERT INTO custom_event_json_nodes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-  );
-  const addValue = database.prepare(
-    "INSERT INTO custom_event_json_values VALUES (?, ?, ?, ?, ?, ?, ?)",
-  );
+  const addEvent = database.prepare("INSERT INTO events VALUES (?, ?, ?)");
   const payloads = [
     [
       101,
@@ -69,37 +49,10 @@ function databaseWithExpandedPayloads(): DatabaseSync {
     ],
   ] as const;
   for (const [eventPk, sitePk, payload] of payloads) {
+    // Accepted ingest payloads only; stored as the M3 properties_json object.
     const expanded = expandCustomEventData(payload);
     if (!expanded.ok) throw new Error(expanded.error);
-    for (const key of expanded.data.keys) {
-      const id = nextKey++;
-      keys.set(`${sitePk}/${key}`, id);
-      addKey.run(id, sitePk, key);
-    }
-    for (const node of expanded.data.nodes) {
-      addNode.run(
-        eventPk,
-        node.nodeId,
-        node.parentNodeId,
-        node.key === null ? null : (keys.get(`${sitePk}/${node.key}`) ?? null),
-        1,
-        node.valueType,
-        node.memberOrder,
-        node.arrayIndex,
-        node.depth,
-      );
-    }
-    for (const value of expanded.data.values) {
-      addValue.run(
-        eventPk,
-        value.nodeId,
-        sitePk,
-        value.valueType,
-        value.stringValue,
-        value.numberValue,
-        value.booleanValue,
-      );
-    }
+    addEvent.run(eventPk, sitePk, JSON.stringify(payload));
   }
   return database;
 }

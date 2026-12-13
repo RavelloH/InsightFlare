@@ -31,7 +31,15 @@ export async function queryEventTotalsTrendFromD1(
 ): Promise<
   readonly { bucket: number; timestampMs: number; totalEvents: number }[]
 > {
-  const source = buildEventFilteredSourceCte(siteId, window, filters);
+  const source = buildEventFilteredSourceCte(
+    siteId,
+    window,
+    filters,
+    undefined,
+    {
+      ordinaryOnly: true,
+    },
+  );
   const buckets = buildTimeBuckets(window, interval);
   const bucket = timeBucketCase(buckets, "occurred_at", {
     compactUniform: true,
@@ -153,7 +161,9 @@ export async function queryEventsTrendFromD1(
     window,
     filters,
     eventName,
-    shareEligible ? { inlineVisitEvidence: true } : undefined,
+    shareEligible
+      ? { inlineVisitEvidence: true, ordinaryOnly: true }
+      : { ordinaryOnly: true },
   );
   const shared = shareEligible
     ? await querySharedEventTrendRows(env, source, bucket, limit)
@@ -163,7 +173,9 @@ export async function queryEventsTrendFromD1(
     result = shared;
   } else {
     const fallbackSource = shareEligible
-      ? buildEventFilteredSourceCte(siteId, window, filters, eventName)
+      ? buildEventFilteredSourceCte(siteId, window, filters, eventName, {
+          ordinaryOnly: true,
+        })
       : source;
     const baseCte = fallbackSource.cte;
     const seriesRows = await queryD1All<EventTrendSeriesRow>(
@@ -306,6 +318,7 @@ export async function queryEventTypeTrendFromD1(
     window,
     filters,
     eventName,
+    { ordinaryOnly: true },
   );
   const buckets = buildTimeBuckets(window, interval);
   const bucket = timeBucketCase(buckets, "occurred_at", {

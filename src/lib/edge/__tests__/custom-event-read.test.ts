@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  countJsonScalars,
   readCustomEventDetail,
   readCustomEventsForVisit,
   readCustomEventVisitId,
 } from "@/lib/edge/analytics/providers/d1/internal/custom-event-read";
-import { CUSTOM_EVENT_JSON_TYPE } from "@/lib/edge/ingest/custom-event-json";
 import type { Env } from "@/lib/edge/types";
 interface MockStatement {
   bind: ReturnType<typeof vi.fn>;
@@ -40,22 +40,35 @@ function envWithStatements(statements: MockStatement[]): {
   };
 }
 describe("custom event read helpers", () => {
-  it("reads custom event list items and clamps limits", async () => {
+  it("reads M3 event list items, counts scalar values and clamps limits", async () => {
     const listStatement = statement({
       all: [
         {
           eventId: "event-1",
           visitId: "visit-1",
           eventName: "signup",
+          system: 0,
           occurredAt: "100",
           receivedAt: 110,
           sequence: "2",
           nodeCount: "5",
-          valueCount: null,
+          propertiesJson: '{"a":1,"b":[true,null],"c":{"d":"x"},"e":{}}',
+        },
+        {
+          eventId: "event-2",
+          visitId: null,
+          eventName: "@purchase",
+          system: 1,
+          occurredAt: 120,
+          receivedAt: 121,
+          sequence: null,
+          nodeCount: 4,
+          propertiesJson:
+            '{"orderId":"o-1","amountMinor":100,"currency":"USD"}',
         },
       ],
     });
-    const { env } = envWithStatements([listStatement]);
+    const { env, prepare } = envWithStatements([listStatement]);
 
     await expect(
       readCustomEventsForVisit(env, "site-1", "visit-1", 999),
@@ -64,14 +77,26 @@ describe("custom event read helpers", () => {
         eventId: "event-1",
         visitId: "visit-1",
         eventName: "signup",
+        system: false,
         occurredAt: 100,
         receivedAt: 110,
         sequence: 2,
         nodeCount: 5,
-        valueCount: 0,
+        valueCount: 4,
+      },
+      {
+        eventId: "event-2",
+        visitId: null,
+        eventName: "@purchase",
+        system: true,
+        occurredAt: 120,
+        receivedAt: 121,
+        sequence: null,
+        nodeCount: 4,
+        valueCount: 3,
       },
     ]);
-
+    expect(String(prepare.mock.calls[0]?.[0])).toContain("FROM events ce");
     expect(listStatement.bind).toHaveBeenCalledWith("site-1", "visit-1", 500);
   });
 
@@ -91,48 +116,63 @@ describe("custom event read helpers", () => {
     expect(zeroStatement.bind).toHaveBeenCalledWith("site-1", "visit-1", 1);
   });
 
-  it("uses empty and zero fallbacks for missing custom event list columns", async () => {
+  it("uses empty and zero fallbacks for missing columns and invalid payloads", async () => {
     const listStatement = statement({
       all: [
         {
           eventId: null,
           visitId: undefined,
           eventName: null,
+          system: null,
           occurredAt: null,
           receivedAt: undefined,
           sequence: null,
           nodeCount: undefined,
-          valueCount: null,
+          propertiesJson: "not json",
+        },
+        {
+          eventId: "array",
+          visitId: "v",
+          eventName: "x",
+          system: 0,
+          occurredAt: 1,
+          receivedAt: 1,
+          sequence: 0,
+          nodeCount: 1,
+          propertiesJson: "[1,2]",
         },
       ],
     });
     const { env } = envWithStatements([listStatement]);
 
-    await expect(
-      readCustomEventsForVisit(env, "site-1", "visit-1"),
-    ).resolves.toEqual([
-      {
-        eventId: "",
-        visitId: "",
-        eventName: "",
-        occurredAt: 0,
-        receivedAt: 0,
-        sequence: 0,
-        nodeCount: 0,
-        valueCount: 0,
-      },
-    ]);
+    const rows = await readCustomEventsForVisit(env, "site-1", "visit-1");
+    expect(rows[0]).toEqual({
+      eventId: "",
+      visitId: null,
+      eventName: "",
+      system: false,
+      occurredAt: 0,
+      receivedAt: 0,
+      sequence: null,
+      nodeCount: 0,
+      valueCount: 0,
+    });
+    expect(rows[1]).toMatchObject({ sequence: 0, valueCount: 0 });
     expect(listStatement.bind).toHaveBeenCalledWith("site-1", "visit-1", 100);
   });
 
-  it("reads the visit id for a custom event", async () => {
+  it("reads the visit id for an event, including standalone events", async () => {
     const hit = statement({ first: { visitId: "visit-1" } });
+    const standalone = statement({ first: { visitId: null } });
     const miss = statement({ first: null });
-    const { env } = envWithStatements([hit, miss]);
+    const { env } = envWithStatements([hit, standalone, miss]);
 
     await expect(
       readCustomEventVisitId(env, "site-1", "event-1"),
     ).resolves.toBe("visit-1");
+    await expect(
+      readCustomEventVisitId(env, "site-1", "server-event"),
+    ).resolves.toBe(null);
     await expect(
       readCustomEventVisitId(env, "site-1", "missing"),
     ).resolves.toBe(null);
@@ -140,7 +180,7 @@ describe("custom event read helpers", () => {
     expect(miss.bind).toHaveBeenCalledWith("site-1", "missing");
   });
 
-  it("returns null when a custom event detail row is absent", async () => {
+  it("returns null when an event detail row is absent", async () => {
     const detailStatement = statement({ first: null });
     const { env, prepare } = envWithStatements([detailStatement]);
 
@@ -148,523 +188,48 @@ describe("custom event read helpers", () => {
       null,
     );
     expect(prepare).toHaveBeenCalledTimes(1);
-    expect(detailStatement.bind).toHaveBeenCalledWith("site-1", "missing");
   });
 
-  it("rebuilds custom event detail JSON from node rows", async () => {
-    const eventStatement = statement({
+  it("parses properties_json directly, keeping special keys as own data", async () => {
+    const detailStatement = statement({
       first: {
-        eventPk: 42,
         eventId: "event-1",
         siteId: "site-1",
         visitId: "visit-1",
-        eventName: "checkout",
+        eventName: "signup",
+        system: 0,
         occurredAt: 100,
-        receivedAt: 120,
-        sequence: 3,
-        nodeCount: 9,
-        valueCount: 6,
+        receivedAt: 110,
+        sequence: 2,
+        nodeCount: 7,
+        propertiesJson:
+          '{"__proto__":{"x":1},"constructor":"c","items":[{"sku":"A"},null]}',
       },
     });
-    const nodesStatement = statement({
-      all: [
-        {
-          nodeId: 1,
-          parentNodeId: null,
-          key: null,
-          valueType: CUSTOM_EVENT_JSON_TYPE.object,
-          memberOrder: null,
-          arrayIndex: null,
-          stringValue: null,
-          numberValue: null,
-          booleanValue: null,
-        },
-        {
-          nodeId: 3,
-          parentNodeId: 1,
-          key: "total",
-          valueType: CUSTOM_EVENT_JSON_TYPE.number,
-          memberOrder: 2,
-          arrayIndex: null,
-          stringValue: null,
-          numberValue: 42.5,
-          booleanValue: null,
-        },
-        {
-          nodeId: 2,
-          parentNodeId: 1,
-          key: "items",
-          valueType: CUSTOM_EVENT_JSON_TYPE.array,
-          memberOrder: 1,
-          arrayIndex: null,
-          stringValue: null,
-          numberValue: null,
-          booleanValue: null,
-        },
-        {
-          nodeId: 4,
-          parentNodeId: 1,
-          key: "paid",
-          valueType: CUSTOM_EVENT_JSON_TYPE.boolean,
-          memberOrder: 3,
-          arrayIndex: null,
-          stringValue: null,
-          numberValue: null,
-          booleanValue: 1,
-        },
-        {
-          nodeId: 5,
-          parentNodeId: 1,
-          key: "coupon",
-          valueType: CUSTOM_EVENT_JSON_TYPE.null,
-          memberOrder: 4,
-          arrayIndex: null,
-          stringValue: null,
-          numberValue: null,
-          booleanValue: null,
-        },
-        {
-          nodeId: 7,
-          parentNodeId: 2,
-          key: null,
-          valueType: CUSTOM_EVENT_JSON_TYPE.string,
-          memberOrder: null,
-          arrayIndex: 1,
-          stringValue: "second",
-          numberValue: null,
-          booleanValue: null,
-        },
-        {
-          nodeId: 6,
-          parentNodeId: 2,
-          key: null,
-          valueType: CUSTOM_EVENT_JSON_TYPE.string,
-          memberOrder: null,
-          arrayIndex: 0,
-          stringValue: "first",
-          numberValue: null,
-          booleanValue: null,
-        },
-        {
-          nodeId: 8,
-          parentNodeId: 1,
-          key: null,
-          valueType: CUSTOM_EVENT_JSON_TYPE.string,
-          memberOrder: 5,
-          arrayIndex: null,
-          stringValue: "ignored missing key",
-          numberValue: null,
-          booleanValue: null,
-        },
-      ],
-    });
-    const { env } = envWithStatements([eventStatement, nodesStatement]);
+    const { env, prepare } = envWithStatements([detailStatement]);
 
-    await expect(
-      readCustomEventDetail(env, "site-1", "event-1"),
-    ).resolves.toEqual({
+    const detail = await readCustomEventDetail(env, "site-1", "event-1");
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(detail).toMatchObject({
       eventId: "event-1",
       siteId: "site-1",
       visitId: "visit-1",
-      eventName: "checkout",
-      occurredAt: 100,
-      receivedAt: 120,
-      sequence: 3,
-      nodeCount: 9,
-      valueCount: 6,
-      eventData: {
-        items: ["first", "second"],
-        total: 42.5,
-        paid: true,
-        coupon: null,
-      },
+      system: false,
+      nodeCount: 7,
+      valueCount: 4,
     });
-    expect(nodesStatement.bind).toHaveBeenCalledWith(42);
+    const data = detail?.eventData as Record<string, unknown>;
+    expect(Object.prototype.hasOwnProperty.call(data, "__proto__")).toBe(true);
+    expect(Object.getPrototypeOf(data)).toBe(Object.prototype);
+    expect(JSON.stringify(data)).toBe(
+      '{"__proto__":{"x":1},"constructor":"c","items":[{"sku":"A"},null]}',
+    );
+    expect(detailStatement.bind).toHaveBeenCalledWith("site-1", "event-1");
   });
 
-  it("uses an empty object when detail nodes do not contain a root", async () => {
-    const eventStatement = statement({
-      first: {
-        eventPk: 42,
-        eventId: "event-1",
-        siteId: "site-1",
-        visitId: "visit-1",
-        eventName: "checkout",
-        occurredAt: 100,
-        receivedAt: 120,
-        sequence: 3,
-        nodeCount: 0,
-        valueCount: 0,
-      },
-    });
-    const nodesStatement = statement({ all: [] });
-    const { env } = envWithStatements([eventStatement, nodesStatement]);
-
-    await expect(
-      readCustomEventDetail(env, "site-1", "event-1"),
-    ).resolves.toMatchObject({
-      eventData: {},
-    });
-  });
-
-  it("materializes primitive root values with null storage fallbacks", async () => {
-    const baseEvent = {
-      eventPk: 42,
-      eventId: "event-1",
-      siteId: "site-1",
-      visitId: "visit-1",
-      eventName: "checkout",
-      occurredAt: 100,
-      receivedAt: 120,
-      sequence: 3,
-      nodeCount: 1,
-      valueCount: 1,
-    };
-    const stringEvent = statement({ first: baseEvent });
-    const stringNodes = statement({
-      all: [
-        {
-          nodeId: 1,
-          parentNodeId: null,
-          key: null,
-          valueType: CUSTOM_EVENT_JSON_TYPE.string,
-          memberOrder: null,
-          arrayIndex: null,
-          stringValue: null,
-          numberValue: null,
-          booleanValue: null,
-        },
-      ],
-    });
-    const numberEvent = statement({ first: baseEvent });
-    const numberNodes = statement({
-      all: [
-        {
-          nodeId: 1,
-          parentNodeId: null,
-          key: null,
-          valueType: CUSTOM_EVENT_JSON_TYPE.number,
-          memberOrder: null,
-          arrayIndex: null,
-          stringValue: null,
-          numberValue: null,
-          booleanValue: null,
-        },
-      ],
-    });
-    const booleanEvent = statement({ first: baseEvent });
-    const booleanNodes = statement({
-      all: [
-        {
-          nodeId: 1,
-          parentNodeId: null,
-          key: null,
-          valueType: CUSTOM_EVENT_JSON_TYPE.boolean,
-          memberOrder: null,
-          arrayIndex: null,
-          stringValue: null,
-          numberValue: null,
-          booleanValue: 0,
-        },
-      ],
-    });
-    const { env } = envWithStatements([
-      stringEvent,
-      stringNodes,
-      numberEvent,
-      numberNodes,
-      booleanEvent,
-      booleanNodes,
-    ]);
-
-    await expect(
-      readCustomEventDetail(env, "site-1", "event-1"),
-    ).resolves.toMatchObject({ eventData: "" });
-    await expect(
-      readCustomEventDetail(env, "site-1", "event-1"),
-    ).resolves.toMatchObject({ eventData: 0 });
-    await expect(
-      readCustomEventDetail(env, "site-1", "event-1"),
-    ).resolves.toMatchObject({ eventData: false });
-  });
-
-  it("uses zero ordering fallbacks when rebuilding object and array children", async () => {
-    const eventStatement = statement({
-      first: {
-        eventPk: 42,
-        eventId: "event-1",
-        siteId: "site-1",
-        visitId: "visit-1",
-        eventName: "checkout",
-        occurredAt: 100,
-        receivedAt: 120,
-        sequence: 3,
-        nodeCount: 8,
-        valueCount: 4,
-      },
-    });
-    const nodesStatement = statement({
-      all: [
-        {
-          nodeId: 1,
-          parentNodeId: null,
-          key: null,
-          valueType: CUSTOM_EVENT_JSON_TYPE.object,
-          memberOrder: null,
-          arrayIndex: null,
-          stringValue: null,
-          numberValue: null,
-          booleanValue: null,
-        },
-        {
-          nodeId: 2,
-          parentNodeId: 1,
-          key: "fallback",
-          valueType: CUSTOM_EVENT_JSON_TYPE.string,
-          memberOrder: null,
-          arrayIndex: null,
-          stringValue: "first",
-          numberValue: null,
-          booleanValue: null,
-        },
-        {
-          nodeId: 3,
-          parentNodeId: 1,
-          key: "later",
-          valueType: CUSTOM_EVENT_JSON_TYPE.string,
-          memberOrder: 2,
-          arrayIndex: null,
-          stringValue: "second",
-          numberValue: null,
-          booleanValue: null,
-        },
-        {
-          nodeId: 4,
-          parentNodeId: 1,
-          key: "items",
-          valueType: CUSTOM_EVENT_JSON_TYPE.array,
-          memberOrder: 3,
-          arrayIndex: null,
-          stringValue: null,
-          numberValue: null,
-          booleanValue: null,
-        },
-        {
-          nodeId: 6,
-          parentNodeId: 4,
-          key: null,
-          valueType: CUSTOM_EVENT_JSON_TYPE.string,
-          memberOrder: null,
-          arrayIndex: 2,
-          stringValue: "last",
-          numberValue: null,
-          booleanValue: null,
-        },
-        {
-          nodeId: 5,
-          parentNodeId: 4,
-          key: null,
-          valueType: CUSTOM_EVENT_JSON_TYPE.string,
-          memberOrder: null,
-          arrayIndex: null,
-          stringValue: "fallback",
-          numberValue: null,
-          booleanValue: null,
-        },
-      ],
-    });
-    const { env } = envWithStatements([eventStatement, nodesStatement]);
-
-    await expect(
-      readCustomEventDetail(env, "site-1", "event-1"),
-    ).resolves.toMatchObject({
-      eventData: {
-        fallback: "first",
-        later: "second",
-        items: ["fallback", "last"],
-      },
-    });
-  });
-
-  it("applies zero ordering when all object and array children lack ordering", async () => {
-    const objectEvent = statement({
-      first: {
-        eventPk: 42,
-        eventId: "event-1",
-        siteId: "site-1",
-        visitId: "visit-1",
-        eventName: "checkout",
-        occurredAt: 100,
-        receivedAt: 120,
-        sequence: 3,
-        nodeCount: 3,
-        valueCount: 2,
-      },
-    });
-    const objectNodes = statement({
-      all: [
-        {
-          nodeId: 1,
-          parentNodeId: null,
-          key: null,
-          valueType: CUSTOM_EVENT_JSON_TYPE.object,
-          memberOrder: null,
-          arrayIndex: null,
-          stringValue: null,
-          numberValue: null,
-          booleanValue: null,
-        },
-        {
-          nodeId: 2,
-          parentNodeId: 1,
-          key: "a",
-          valueType: CUSTOM_EVENT_JSON_TYPE.string,
-          memberOrder: null,
-          arrayIndex: null,
-          stringValue: "first",
-          numberValue: null,
-          booleanValue: null,
-        },
-        {
-          nodeId: 3,
-          parentNodeId: 1,
-          key: "b",
-          valueType: CUSTOM_EVENT_JSON_TYPE.string,
-          memberOrder: null,
-          arrayIndex: null,
-          stringValue: "second",
-          numberValue: null,
-          booleanValue: null,
-        },
-      ],
-    });
-    const arrayEvent = statement({
-      first: {
-        eventPk: 42,
-        eventId: "event-1",
-        siteId: "site-1",
-        visitId: "visit-1",
-        eventName: "checkout",
-        occurredAt: 100,
-        receivedAt: 120,
-        sequence: 3,
-        nodeCount: 3,
-        valueCount: 2,
-      },
-    });
-    const arrayNodes = statement({
-      all: [
-        {
-          nodeId: 1,
-          parentNodeId: null,
-          key: null,
-          valueType: CUSTOM_EVENT_JSON_TYPE.array,
-          memberOrder: null,
-          arrayIndex: null,
-          stringValue: null,
-          numberValue: null,
-          booleanValue: null,
-        },
-        {
-          nodeId: 2,
-          parentNodeId: 1,
-          key: null,
-          valueType: CUSTOM_EVENT_JSON_TYPE.string,
-          memberOrder: null,
-          arrayIndex: null,
-          stringValue: "first",
-          numberValue: null,
-          booleanValue: null,
-        },
-        {
-          nodeId: 3,
-          parentNodeId: 1,
-          key: null,
-          valueType: CUSTOM_EVENT_JSON_TYPE.string,
-          memberOrder: null,
-          arrayIndex: null,
-          stringValue: "second",
-          numberValue: null,
-          booleanValue: null,
-        },
-      ],
-    });
-    const { env } = envWithStatements([
-      objectEvent,
-      objectNodes,
-      arrayEvent,
-      arrayNodes,
-    ]);
-
-    await expect(
-      readCustomEventDetail(env, "site-1", "event-1"),
-    ).resolves.toMatchObject({
-      eventData: { a: "first", b: "second" },
-    });
-    await expect(
-      readCustomEventDetail(env, "site-1", "event-1"),
-    ).resolves.toMatchObject({
-      eventData: ["first", "second"],
-    });
-  });
-
-  it("materializes object and array roots without children", async () => {
-    const baseEvent = {
-      eventPk: 42,
-      eventId: "event-1",
-      siteId: "site-1",
-      visitId: "visit-1",
-      eventName: "checkout",
-      occurredAt: 100,
-      receivedAt: 120,
-      sequence: 3,
-      nodeCount: 1,
-      valueCount: 0,
-    };
-    const objectEvent = statement({ first: baseEvent });
-    const objectNodes = statement({
-      all: [
-        {
-          nodeId: 1,
-          parentNodeId: null,
-          key: null,
-          valueType: CUSTOM_EVENT_JSON_TYPE.object,
-          memberOrder: null,
-          arrayIndex: null,
-          stringValue: null,
-          numberValue: null,
-          booleanValue: null,
-        },
-      ],
-    });
-    const arrayEvent = statement({ first: baseEvent });
-    const arrayNodes = statement({
-      all: [
-        {
-          nodeId: 1,
-          parentNodeId: null,
-          key: null,
-          valueType: CUSTOM_EVENT_JSON_TYPE.array,
-          memberOrder: null,
-          arrayIndex: null,
-          stringValue: null,
-          numberValue: null,
-          booleanValue: null,
-        },
-      ],
-    });
-    const { env } = envWithStatements([
-      objectEvent,
-      objectNodes,
-      arrayEvent,
-      arrayNodes,
-    ]);
-
-    await expect(
-      readCustomEventDetail(env, "site-1", "event-1"),
-    ).resolves.toMatchObject({ eventData: {} });
-    await expect(
-      readCustomEventDetail(env, "site-1", "event-1"),
-    ).resolves.toMatchObject({ eventData: [] });
+  it("counts JSON scalar nodes the way legacy value_count did", () => {
+    expect(countJsonScalars({})).toBe(0);
+    expect(countJsonScalars({ a: [], b: {} })).toBe(0);
+    expect(countJsonScalars({ a: [1, [2, { c: null }]], d: false })).toBe(4);
   });
 });

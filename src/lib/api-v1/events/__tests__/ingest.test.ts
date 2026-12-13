@@ -128,9 +128,7 @@ describe("POST /api/v1/events", () => {
     };
     const writeOnly = await call(batch, ["events:write"]);
     expect(writeOnly.response.status).toBe(202);
-    expect(
-      (writeOnly.json.data as { results: unknown[] }).results,
-    ).toEqual([
+    expect((writeOnly.json.data as { results: unknown[] }).results).toEqual([
       { index: 0, eventId: "e1", status: "accepted" },
       {
         index: 1,
@@ -153,8 +151,11 @@ describe("POST /api/v1/events", () => {
     ]);
     const systemOnly = await call(batch, ["events:system:write"]);
     expect(
-      (systemOnly.json.data as { results: Array<{ status: string; error?: string }> })
-        .results.map((r) => r.error ?? r.status),
+      (
+        systemOnly.json.data as {
+          results: Array<{ status: string; error?: string }>;
+        }
+      ).results.map((r) => r.error ?? r.status),
     ).toEqual([
       "event_write_forbidden",
       "accepted",
@@ -168,10 +169,15 @@ describe("POST /api/v1/events", () => {
   });
 
   it("rejects when no event is accepted, without touching the LogDO", async () => {
-    const { response, json, calls } = await call({
-      siteId: "site-a",
-      events: [{ eventId: "x", name: "@purchase", properties: { amountMinor: 1e2 } }],
-    }, ["events:write", "events:system:write"]);
+    const { response, json, calls } = await call(
+      {
+        siteId: "site-a",
+        events: [
+          { eventId: "x", name: "@purchase", properties: { amountMinor: 1e2 } },
+        ],
+      },
+      ["events:write", "events:system:write"],
+    );
     expect(response.status).toBe(400);
     expect(json.error).toMatchObject({
       code: "validation_failed",
@@ -219,10 +225,25 @@ describe("POST /api/v1/events", () => {
 
   it("validates media type, size, UTF-8, strict JSON and protocol version", async () => {
     const cases: Array<[unknown, RequestInit, number, string]> = [
-      ["{}", { headers: { "content-type": "text/plain" } }, 415, "unsupported_media_type"],
+      [
+        "{}",
+        { headers: { "content-type": "text/plain" } },
+        415,
+        "unsupported_media_type",
+      ],
       ["", {}, 400, "validation_failed"],
-      ['{"siteId":"site-a","eventId":"e","eventId":"f","name":"x"}', {}, 400, "validation_failed"],
-      ['{"siteId":"site-a","version":2,"eventId":"e","name":"x"}', {}, 400, "validation_failed"],
+      [
+        '{"siteId":"site-a","eventId":"e","eventId":"f","name":"x"}',
+        {},
+        400,
+        "validation_failed",
+      ],
+      [
+        '{"siteId":"site-a","version":2,"eventId":"e","name":"x"}',
+        {},
+        400,
+        "validation_failed",
+      ],
       ['{"siteId":"site-a","events":[]}', {}, 400, "validation_failed"],
       ['{"siteId":"site-a","events":{}}', {}, 400, "validation_failed"],
       [
@@ -253,7 +274,7 @@ describe("POST /api/v1/events", () => {
             "content-type": "application/json",
             ...((init.headers as Record<string, string>) ?? {}),
           },
-          ...(body instanceof Uint8Array ? { body } : {}),
+          ...(body instanceof Uint8Array ? { body: body as BodyInit } : {}),
         },
       });
       expect([response.status, (json.error as { code: string }).code]).toEqual([

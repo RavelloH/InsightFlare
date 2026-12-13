@@ -29,11 +29,12 @@ scope_final_visits(site_pk, session_id, visitor_id, started_at, visit_id, pathna
     (1, 'session-1', 'visitor-1', 200, 'visit-2', '/landing'),
     (2, 'session-1', 'visitor-2', 100, 'visit-3', '/landing')
 ),
-scope_final_events(event_pk, event_id, site_pk, session_id, visitor_id, occurred_at, sequence, event_name, pathname) AS (
+scope_final_events_values(event_pk, event_id, site_pk, session_id, visitor_id, occurred_at, sequence, event_name, pathname) AS (
   VALUES
     (1, 'event-1', 1, 'session-1', 'visitor-1', 160, 0, 'signup', '/landing'),
     (2, 'event-2', 2, 'session-1', 'visitor-2', 160, 0, 'signup', '/landing')
-)`,
+),
+  scope_final_events AS (SELECT *, 0 AS event_system FROM scope_final_events_values)`,
   bindings: [],
   visitRelation: "scope_final_visits",
   eventRelation: "scope_final_events",
@@ -158,10 +159,11 @@ scope_final_visits(site_pk, session_id, visitor_id, started_at, visit_id, pathna
     (1, 'session-1', 'visitor-1', 100, 'visit-1', '/landing'),
     (2, 'session-2', 'visitor-2', 100, 'visit-2', '/landing')
 ),
-scope_final_events(event_pk, event_id, site_pk, session_id, visitor_id, occurred_at, sequence, event_name, pathname) AS (
+scope_final_events_values(event_pk, event_id, site_pk, session_id, visitor_id, occurred_at, sequence, event_name, pathname) AS (
   VALUES
     (1, 'event-1', 1, 'session-1', 'visitor-1', 160, 0, 'signup', '/landing')
-)`,
+),
+  scope_final_events AS (SELECT *, 0 AS event_system FROM scope_final_events_values)`,
     };
     const membership = buildFunnelMembershipSqlPlan(
       config([
@@ -246,12 +248,13 @@ scope_final_visits(site_pk, session_id, visitor_id, started_at, visit_id, pathna
     (1, 'no-witness', 'no-witness', NULL, '', '/landing'),
     (NULL, 'excluded', 'excluded', 100, 'v6', '/landing')
 ),
-scope_final_events(event_pk, event_id, site_pk, session_id, visitor_id, occurred_at, sequence, event_name, pathname) AS (
+scope_final_events_values(event_pk, event_id, site_pk, session_id, visitor_id, occurred_at, sequence, event_name, pathname) AS (
   VALUES
     (1, 'e1', 1, 'shared', 'shared', 150, 0, 'signup', '/landing'),
     (2, 'e2', 2, 'shared', 'shared', 150, 0, 'signup', '/landing'),
     (3, 'e3', 1, 'event-only', '', 140, 0, 'other', '/landing')
-)`,
+),
+  scope_final_events AS (SELECT *, 0 AS event_system FROM scope_final_events_values)`,
     };
     for (const scope of ["session", "visitor"] as const) {
       const rows = runPlan(
@@ -283,9 +286,10 @@ scope_final_events(event_pk, event_id, site_pk, session_id, visitor_id, occurred
 scope_final_visits(site_pk, session_id, visitor_id, started_at, visit_id, pathname) AS (
   VALUES (1, 'session-1', 'visitor-1', 100, 'visit-1', '/landing')
 ),
-scope_final_events(event_pk, event_id, site_pk, session_id, visitor_id, occurred_at, sequence, event_name, pathname) AS (
+scope_final_events_values(event_pk, event_id, site_pk, session_id, visitor_id, occurred_at, sequence, event_name, pathname) AS (
   VALUES (1, 'event-1', 1, 'session-1', 'visitor-1', 100, 0, 'other', '/other')
-)`,
+),
+  scope_final_events AS (SELECT *, 0 AS event_system FROM scope_final_events_values)`,
     };
     const rows = runPlan(
       buildFunnelSqlPlan(
@@ -312,11 +316,12 @@ scope_final_visits(site_pk, session_id, visitor_id, started_at, visit_id, pathna
     (1, 'blank-visitor', NULL, 120, 'blank-visitor-visit', '/landing'),
     (1, NULL, NULL, 130, 'blank-both-visit', '/landing')
 ),
-scope_final_events(event_pk, event_id, site_pk, session_id, visitor_id, occurred_at, sequence, event_name, pathname) AS (
+scope_final_events_values(event_pk, event_id, site_pk, session_id, visitor_id, occurred_at, sequence, event_name, pathname) AS (
   VALUES
     (1, 'site-2-event', 2, 'shared', 'shared-visitor', 160, 0, 'signup', ''),
     (2, 'blank-both-event', 1, NULL, NULL, 170, 0, 'signup', '')
-)`,
+),
+  scope_final_events AS (SELECT *, 0 AS event_system FROM scope_final_events_values)`,
     };
 
     const sessionRows = runPlan(
@@ -418,7 +423,7 @@ scope_final_visits(site_pk, session_id, visitor_id, started_at, visit_id, pathna
     (2, 's-first', 'visitor-a', 100, 'visit-a', '/landing'),
     (1, 's-null-visitor', NULL, 120, 'visit-e', '/landing')
 ),
-scope_final_events(event_pk,event_id,site_pk,session_id,visitor_id,occurred_at,sequence,event_name,pathname) AS (
+scope_final_events_values(event_pk,event_id,site_pk,session_id,visitor_id,occurred_at,sequence,event_name,pathname) AS (
   VALUES
     (1,'event-a',1,'s-first','visitor-a',100,0,'signup','/landing'),
     (2,'event-b',1,'s-first','visitor-a',100,1,'signup','/landing'),
@@ -429,7 +434,8 @@ scope_final_events(event_pk,event_id,site_pk,session_id,visitor_id,occurred_at,s
     (7,'event-g',1,'s-null-visitor',NULL,120,1,'signup','/landing'),
     (8,'event-h',1,'s-null-visitor',NULL,125,2,'signup','/landing'),
     (9,'event-i',1,'s-later','visitor-a',131,0,'signup','/landing')
-)`,
+),
+  scope_final_events AS (SELECT *, 0 AS event_system FROM scope_final_events_values)`,
     };
     const unique = { ...source, uniqueObservationIds: true };
     for (const scope of ["session", "visitor"] as const) {
@@ -568,11 +574,12 @@ scope_final_events(event_pk,event_id,site_pk,session_id,visitor_id,occurred_at,s
 scope_final_visits(site_pk, session_id, visitor_id, started_at, visit_id, pathname) AS (
   VALUES (1, 'session-1', 'visitor-1', 100, 'visit-1', '/landing')
 ),
-scope_final_events(event_pk, event_id, site_pk, session_id, visitor_id, occurred_at, sequence, event_name, pathname) AS (
+scope_final_events_values(event_pk, event_id, site_pk, session_id, visitor_id, occurred_at, sequence, event_name, pathname) AS (
   VALUES
     (1, 'same-event', 1, 'session-1', 'visitor-1', 90, 0, 'signup', ''),
     (2, 'same-event', 1, 'session-1', 'visitor-1', 120, 0, 'signup', '')
-)`,
+),
+  scope_final_events AS (SELECT *, 0 AS event_system FROM scope_final_events_values)`,
     };
     const rows = runPlan(
       buildFunnelSqlPlan(

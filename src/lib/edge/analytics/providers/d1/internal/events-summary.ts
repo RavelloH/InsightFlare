@@ -77,7 +77,15 @@ async function queryCustomEventNamesFromD1(
   limit: number,
   search?: string,
 ): Promise<DimensionRow[]> {
-  const source = buildEventFilteredSourceCte(siteId, window, filters);
+  const source = buildEventFilteredSourceCte(
+    siteId,
+    window,
+    filters,
+    undefined,
+    {
+      ordinaryOnly: true,
+    },
+  );
   const limitClause = limit > 0 ? "\nLIMIT ?" : "";
   const sql = `
 ${source.cte},
@@ -148,7 +156,15 @@ export async function queryEventTypePageFromD1(
   cursor?: EventTypeAggregateCursor | null,
   audience: QueryAudience = "private-dashboard",
 ): Promise<PageResult<DimensionRow>> {
-  const source = buildEventFilteredSourceCte(siteId, window, filters);
+  const source = buildEventFilteredSourceCte(
+    siteId,
+    window,
+    filters,
+    undefined,
+    {
+      ordinaryOnly: true,
+    },
+  );
   const pattern = searchPattern(search);
   const cursorClause = cursor
     ? `
@@ -251,7 +267,15 @@ export async function queryEventTotalFromD1(
   window: QueryWindow,
   filters: FilterDocument,
 ): Promise<number> {
-  const source = buildEventFilteredSourceCte(siteId, window, filters);
+  const source = buildEventFilteredSourceCte(
+    siteId,
+    window,
+    filters,
+    undefined,
+    {
+      ordinaryOnly: true,
+    },
+  );
   const [row] = await queryD1All<{ events: number }>(
     env,
     `${source.cte}
@@ -267,7 +291,15 @@ export async function queryEventSummaryMetricsFromD1(
   window: QueryWindow,
   filters: FilterDocument,
 ): Promise<EventSummaryRow> {
-  const source = buildEventFilteredSourceCte(siteId, window, filters);
+  const source = buildEventFilteredSourceCte(
+    siteId,
+    window,
+    filters,
+    undefined,
+    {
+      ordinaryOnly: true,
+    },
+  );
   const [summaryRow] = await queryD1All<EventSummaryRow>(
     env,
     `${source.cte}
@@ -309,6 +341,7 @@ export async function queryEventsSummaryFromD1(
     undefined,
     {
       summaryProjection: true,
+      ordinaryOnly: true,
     },
   );
   const rows =

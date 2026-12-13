@@ -75,7 +75,7 @@ function field(field: "page.path", value: string) {
 function dataset(): ScopedDatasetSql {
   return {
     ctes: `
-base_visits AS (
+base_visits_raw AS (
   SELECT 1 AS site_pk, 'visit-1' AS visit_id, 'session-1' AS session_id,
     'visitor-1' AS visitor_id, 1 AS started_at, '/home' AS pathname,
     '' AS event_name, '{}' AS event_data_json
@@ -84,11 +84,13 @@ base_visits AS (
   UNION ALL
   SELECT 1, 'visit-3', 'session-2', 'visitor-2', 61001, '/buy', '', '{}'
 ),
-base_events AS (
+base_events_raw AS (
   SELECT 1 AS site_pk, 'event-1' AS event_id, 'session-1' AS session_id,
     'visitor-1' AS visitor_id, 121000 AS occurred_at, 1 AS sequence,
     '/buy' AS pathname, 'purchase' AS event_name, '{"plan":"pro"}' AS event_data_json
 ),
+base_visits AS (SELECT *, 0 AS event_system FROM base_visits_raw),
+base_events AS (SELECT *, 0 AS event_system FROM base_events_raw),
 base_sessions AS (
   SELECT DISTINCT site_pk, session_id FROM base_visits
   UNION SELECT DISTINCT site_pk, session_id FROM base_events
@@ -672,12 +674,12 @@ describe("Goal D1 analytics", () => {
 function boundaryDataset(): ScopedDatasetSql {
   return {
     ctes: `
-base_visits AS (
+base_visits_raw AS (
   SELECT 1 AS site_pk, 'edge-visit' AS visit_id, 'edge-session-0' AS session_id,
     'edge-visitor-0' AS visitor_id, 0 AS started_at, '/' AS pathname,
     '' AS event_name, '{}' AS event_data_json
 ),
-base_events AS (
+base_events_raw AS (
   SELECT 1 AS site_pk, 1 AS event_pk, 'edge-event-0' AS event_id,
     'edge-session-0' AS session_id, 'edge-visitor-0' AS visitor_id, 59999 AS occurred_at,
     1 AS sequence, '/' AS pathname, 'purchase' AS event_name, '{}' AS event_data_json
@@ -688,21 +690,11 @@ base_events AS (
   UNION ALL SELECT 1, 4, 'edge-event-outside', 'edge-session-outside', 'edge-visitor-outside', 180000,
     1, '/', 'purchase', '{}'
 ),
-custom_event_json_keys AS (SELECT 1 AS id, 1 AS site_pk, 'plan' AS key),
-custom_event_json_nodes AS (
-  SELECT event_pk, 1 AS node_id, NULL AS parent_node_id,
-    NULL AS key_id, 4 AS value_type, NULL AS array_index
-  FROM base_events
-  UNION ALL
-  SELECT event_pk, 2, 1, 1, 1, NULL
-  FROM base_events
+events AS (
+  SELECT event_pk, '{"plan":""}' AS properties_json FROM base_events_raw
 ),
-custom_event_json_values AS (
-  SELECT event_pk, 2 AS node_id, 1 AS site_pk, 1 AS value_type,
-    '' AS string_value, CAST(NULL AS REAL) AS number_value,
-    CAST(NULL AS INTEGER) AS boolean_value
-  FROM base_events
-),
+base_visits AS (SELECT *, 0 AS event_system FROM base_visits_raw),
+base_events AS (SELECT *, 0 AS event_system FROM base_events_raw),
 base_sessions AS (
   SELECT DISTINCT site_pk, session_id FROM base_visits
   UNION SELECT DISTINCT site_pk, session_id FROM base_events
@@ -723,7 +715,7 @@ base_visitors AS (
 function truthDataset(): ScopedDatasetSql {
   return {
     ctes: `
-base_visits AS (
+base_visits_raw AS (
   SELECT 1 AS site_pk, 'visit-1' AS visit_id, 'session-1' AS session_id,
     'visitor-1' AS visitor_id, 10000 AS started_at, '/home' AS pathname,
     '' AS event_name, '{}' AS event_data_json
@@ -733,7 +725,7 @@ base_visits AS (
   UNION ALL SELECT 1, 'visit-4', 'session-3', 'visitor-3', 130000, '/other', '', '{}'
   UNION ALL SELECT 1, 'visit-empty', '', '', 130000, '/checkout', '', '{}'
 ),
-base_events AS (
+base_events_raw AS (
   SELECT 1 AS site_pk, 1 AS event_pk, 'event-1' AS event_id, 'session-1' AS session_id,
     'visitor-1' AS visitor_id, 30000 AS occurred_at, 1 AS sequence,
     '/checkout' AS pathname, 'purchase' AS event_name, '{"plan":"pro"}' AS event_data_json
@@ -742,21 +734,13 @@ base_events AS (
   UNION ALL SELECT 1, 4, 'event-4', 'session-4', 'visitor-4', 90000, 1, '/purchase', 'purchase', '{"plan":"pro"}'
   UNION ALL SELECT 1, 5, 'event-empty', '', '', 90000, 1, '/checkout', 'purchase', '{"plan":"pro"}'
 ),
-custom_event_json_keys AS (SELECT 1 AS id, 1 AS site_pk, 'plan' AS key),
-custom_event_json_nodes AS (
-  SELECT event_pk, 1 AS node_id, NULL AS parent_node_id,
-    NULL AS key_id, 4 AS value_type, NULL AS array_index
-  FROM base_events
-  UNION ALL
-  SELECT event_pk, 2, 1, 1, 1, NULL
-  FROM base_events WHERE event_pk IN (1, 2, 4, 5)
+events AS (
+  SELECT event_pk,
+    CASE WHEN event_pk IN (1, 2, 4, 5) THEN '{"plan":"pro"}' ELSE '{}' END AS properties_json
+  FROM base_events_raw
 ),
-custom_event_json_values AS (
-  SELECT event_pk, 2 AS node_id, 1 AS site_pk, 1 AS value_type,
-    'pro' AS string_value, CAST(NULL AS REAL) AS number_value,
-    CAST(NULL AS INTEGER) AS boolean_value
-  FROM base_events WHERE event_pk IN (1, 2, 4, 5)
-),
+base_visits AS (SELECT *, 0 AS event_system FROM base_visits_raw),
+base_events AS (SELECT *, 0 AS event_system FROM base_events_raw),
 base_sessions AS (
   SELECT DISTINCT site_pk, session_id FROM base_visits WHERE TRIM(COALESCE(session_id, '')) != ''
   UNION SELECT DISTINCT site_pk, session_id FROM base_events WHERE TRIM(COALESCE(session_id, '')) != ''
@@ -779,18 +763,20 @@ function dstDataset(): ScopedDatasetSql {
   const second = Date.parse("2026-03-09T16:00:00.000Z");
   return {
     ctes: `
-base_visits AS (
+base_visits_raw AS (
   SELECT 1 AS site_pk, 'dst-visit-1' AS visit_id, 'dst-session-1' AS session_id,
     'dst-visitor-1' AS visitor_id, ${first} AS started_at, '/' AS pathname,
     '' AS event_name, '{}' AS event_data_json
   UNION ALL SELECT 1, 'dst-visit-2', 'dst-session-2', 'dst-visitor-2', ${second}, '/', '', '{}'
 ),
-base_events AS (
+base_events_raw AS (
   SELECT 1 AS site_pk, 11 AS event_pk, 'dst-event-1' AS event_id, 'dst-session-1' AS session_id,
     'dst-visitor-1' AS visitor_id, ${first} AS occurred_at, 1 AS sequence,
     '/' AS pathname, 'purchase' AS event_name, '{}' AS event_data_json
   UNION ALL SELECT 1, 12, 'dst-event-2', 'dst-session-2', 'dst-visitor-2', ${second}, 1, '/', 'purchase', '{}'
 ),
+base_visits AS (SELECT *, 0 AS event_system FROM base_visits_raw),
+base_events AS (SELECT *, 0 AS event_system FROM base_events_raw),
 base_sessions AS (SELECT DISTINCT site_pk, session_id FROM base_visits),
 base_visitors AS (SELECT DISTINCT site_pk, visitor_id FROM base_visits)`,
     bindings: [],
@@ -805,18 +791,20 @@ base_visitors AS (SELECT DISTINCT site_pk, visitor_id FROM base_visits)`,
 function compositeIdentityDataset(): ScopedDatasetSql {
   return {
     ctes: `
-base_visits AS (
+base_visits_raw AS (
   SELECT 1 AS site_pk, 'site-1-visit' AS visit_id, 'same-session' AS session_id,
     'same-visitor' AS visitor_id, 1000 AS started_at, '/' AS pathname,
     '' AS event_name, '{}' AS event_data_json
   UNION ALL SELECT 2, 'site-2-visit', 'same-session', 'same-visitor', 1000, '/', '', '{}'
 ),
-base_events AS (
+base_events_raw AS (
   SELECT 1 AS site_pk, 21 AS event_pk, 'site-1-event' AS event_id,
     'same-session' AS session_id, 'same-visitor' AS visitor_id, 2000 AS occurred_at,
     1 AS sequence, '/' AS pathname, 'purchase' AS event_name, '{}' AS event_data_json
   UNION ALL SELECT 2, 22, 'site-2-event', 'same-session', 'same-visitor', 2000, 1, '/', 'purchase', '{}'
 ),
+base_visits AS (SELECT *, 0 AS event_system FROM base_visits_raw),
+base_events AS (SELECT *, 0 AS event_system FROM base_events_raw),
 base_sessions AS (
   SELECT DISTINCT site_pk, session_id FROM base_visits
   UNION SELECT DISTINCT site_pk, session_id FROM base_events

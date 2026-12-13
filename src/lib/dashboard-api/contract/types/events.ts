@@ -117,10 +117,12 @@ export interface EventRecord {
   eventId: string;
   eventName: string;
   eventKind?: "custom_event" | "pageview" | "session_start" | "leave";
+  /** True only for system events such as @purchase. */
+  system?: boolean;
   occurredAt: number;
   receivedAt: number;
-  sequence: number;
-  visitId: string;
+  sequence: number | null;
+  visitId: string | null;
   sessionId: string;
   visitorId: string;
   pathname: string;
@@ -215,7 +217,7 @@ export interface JourneyEventDetailData {
 }
 
 export interface EventRecordDetailContext {
-  visitId: string;
+  visitId: string | null;
   sessionId: string;
   visitorId: string;
   userId?: string;

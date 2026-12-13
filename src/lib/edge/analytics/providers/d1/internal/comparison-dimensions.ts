@@ -116,7 +116,15 @@ function eventComparisonSide(
   filters: FilterDocument,
   prefix: "current" | "reference",
 ): ComparisonDimensionSide {
-  const source = buildEventFilteredSourceCte(siteId, window, filters);
+  const source = buildEventFilteredSourceCte(
+    siteId,
+    window,
+    filters,
+    undefined,
+    {
+      ordinaryOnly: true,
+    },
+  );
   const relation = prefix + "_event_facts";
   return {
     ctes: `${relation} AS (${source.cte} SELECT * FROM filtered_events)`,

@@ -97,9 +97,10 @@ function matchingEventExistsSql(
     SELECT
       ce.event_pk,
       cen.name AS event_name,
+      (ce.event_name_id < 0) AS event_system,
       v.*
-    FROM custom_events ce
-    INNER JOIN custom_event_names cen
+    FROM events ce
+    INNER JOIN event_names cen
       ON cen.id = ce.event_name_id
     INNER JOIN visits v
       ON v.site_pk = ce.site_pk
@@ -170,7 +171,9 @@ export function buildEventFilterSql(
     : [];
   const bindings: Array<string | number> = [...compiled.bindings];
   if (options?.eventName) {
-    clauses.push(`TRIM(COALESCE(${alias}.event_name, '')) = ?`);
+    clauses.push(
+      `${alias}.event_system = 0 AND TRIM(COALESCE(${alias}.event_name, '')) = ?`,
+    );
     bindings.push(options.eventName);
   }
   if (options?.search) {

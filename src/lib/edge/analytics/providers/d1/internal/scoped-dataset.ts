@@ -31,6 +31,9 @@ import { buildVisitFilterSql } from "./core-filters";
 import {
   buildEventAnalyticsSourceCte,
   buildVisitSourceCte,
+  EVENT_SESSION_ID_SQL,
+  EVENT_USER_ID_SQL,
+  EVENT_VISITOR_ID_SQL,
   VISIT_SOURCE_COLUMNS,
 } from "./core-sources";
 import type { QueryWindow } from "./core-types";
@@ -77,10 +80,8 @@ export interface ScopedDatasetCompilerInput {
   readonly siteIds: readonly string[];
   readonly window: QueryWindow;
   /**
-   * Direct readers can be invoked against legacy analytics fixtures whose
-   * custom_events table predates the structured-event columns.  They only
-   * need event identity and visit context for scope expansion; canonical
-   * callers keep the full structured projection.
+   * Direct readers only need event identity and visit context for scope
+   * expansion; canonical callers keep the full structured projection.
    */
   readonly compatibilityEventSource?: boolean;
   /** Reader-proven hint; do not inline for other consumers of the shared dataset. */
@@ -179,6 +180,7 @@ scope_raw_events AS MATERIALIZED (
     CAST(NULL AS TEXT) AS visit_id,
     CAST(NULL AS TEXT) AS event_data_json,
     CAST(NULL AS TEXT) AS event_name,
+    CAST(NULL AS INTEGER) AS event_system,
     CAST(NULL AS INTEGER) AS occurred_at,
     CAST(NULL AS TEXT) AS visitor_id,
     CAST(NULL AS TEXT) AS session_id,
@@ -340,14 +342,15 @@ function eventSource(
           selectColumns: `
     ce.event_pk,
     ce.event_id,
-    ce.site_id,
+    ce_site.site_id,
     ce.site_pk,
     ce.visit_id,
     '{}' AS event_data_json,
     cen.name AS event_name,
+    (ce.event_name_id < 0) AS event_system,
     ce.occurred_at,
-    v.visitor_id,
-    v.session_id,
+    ${EVENT_VISITOR_ID_SQL} AS visitor_id,
+    ${EVENT_SESSION_ID_SQL} AS session_id,
     v.pathname,
     v.query_string,
     v.hash_fragment,
@@ -361,7 +364,7 @@ function eventSource(
     v.utm_term,
     v.utm_content,
     v.duration_ms,
-    v.user_id,
+    ${EVENT_USER_ID_SQL} AS user_id,
     v.user_name,
     v.is_eu,
     v.country,
@@ -1412,8 +1415,7 @@ function buildFilterSqlDomains(
           UNION ALL
           SELECT ce.site_pk, v.session_id, v.visitor_id, ce.visit_id, ce.event_pk, ce.event_id, ce.occurred_at
           FROM visits v
-          INNER JOIN custom_events ce ON ce.site_pk = v.site_pk AND ce.visit_id = v.visit_id
-          INNER JOIN custom_event_names cen ON cen.id = ce.event_name_id
+          INNER JOIN events ce ON ce.site_pk = v.site_pk AND ce.visit_id = v.visit_id
           WHERE v.site_pk IN ${siteIdsSql(input.siteIds)} AND v.visit_id = ?
             AND (v.session_id IS NULL OR v.session_id = '')
             AND ce.occurred_at >= ? AND ce.occurred_at < ?

@@ -40,7 +40,7 @@ ${scopedDataset.ctes},
 filtered_events AS MATERIALIZED (
   SELECT *
   FROM ${scopedDataset.eventRelation} es
-  WHERE TRIM(COALESCE(es.event_name, '')) = ?
+  WHERE es.event_system = 0 AND TRIM(COALESCE(es.event_name, '')) = ?
 )`,
         bindings: [
           ...scopedDataset.bindings.map((binding) => binding.value),
@@ -63,10 +63,11 @@ filtered_events AS MATERIALIZED (
 scoped_summary AS (
   SELECT count(*) AS events
   FROM ${scopedDataset.eventRelation}
+  WHERE event_system = 0
 )`
     : hasEventFilter
       ? `
-${buildEventAnalyticsSourceCte({ cteName: "scoped_event_source" })},
+${buildEventAnalyticsSourceCte({ cteName: "scoped_event_source", ordinaryOnly: true })},
 scoped_events AS (
   SELECT *
   FROM scoped_event_source es
@@ -79,8 +80,9 @@ scoped_summary AS (
       : `
 scoped_summary AS (
   SELECT count(*) AS events
-  FROM custom_events
+  FROM events
   WHERE site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
+    AND +event_name_id > 0
     AND occurred_at >= ? AND occurred_at < ?
 )`;
   const baseCte = `

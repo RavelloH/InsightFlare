@@ -17,6 +17,7 @@ import {
   handleVisitorDetailContract as handleVisitorDetail,
   handleVisitorsContract as handleVisitors,
 } from "@/lib/edge/analytics/interfaces/dashboard/protocol/journeys";
+import { M3_EVENT_FIXTURE_DDL } from "@/lib/edge/analytics/providers/d1/internal/__tests__/m3-event-fixture";
 import type { QueryWindow } from "@/lib/edge/analytics/providers/d1/internal/core";
 import {
   buildSessionAggregationSql,
@@ -131,8 +132,22 @@ function createSqliteDetailEnv(): {
       ON visits(site_pk, visitor_id, started_at);
     CREATE INDEX idx_visits_site_pk_session_started_at
       ON visits(site_pk, session_id, started_at);
-    CREATE INDEX idx_custom_events_site_pk_visit_time
-      ON custom_events(site_pk, visit_id, occurred_at, event_pk);
+    -- Readers use the M3 tables; terse legacy-shaped fixture inserts write
+    -- through to them (sequence and payload-free rows only).
+    ${M3_EVENT_FIXTURE_DDL}
+    CREATE TRIGGER test_custom_event_names_m3
+    AFTER INSERT ON custom_event_names
+    BEGIN
+      INSERT INTO event_names(id, site_pk, name) VALUES (NEW.id, 1, NEW.name);
+    END;
+    CREATE TRIGGER test_custom_events_m3
+    AFTER INSERT ON custom_events
+    BEGIN
+      INSERT INTO events(event_pk, site_pk, event_id, event_name_id, occurred_at,
+        received_at, sequence, visit_id, node_count)
+      VALUES (NEW.event_pk, 1, NEW.event_id, NEW.event_name_id, NEW.occurred_at,
+        NEW.received_at, NEW.sequence, NEW.visit_id, max(NEW.node_count, 1));
+    END;
   `);
   const calls: QueryCall[] = [];
   const env = {
@@ -780,9 +795,7 @@ describe("edge journey detail D1 queries", () => {
         ),
       ).toBe(true);
       expect(
-        plan.some((detail) =>
-          detail.includes("idx_custom_events_site_pk_visit_time"),
-        ),
+        plan.some((detail) => detail.includes("idx_events_site_visit_time")),
       ).toBe(true);
       expect(plan.some((detail) => /SCAN ce(?:\s|$)/.test(detail))).toBe(false);
     } finally {
@@ -805,9 +818,7 @@ describe("edge journey detail D1 queries", () => {
         ),
       ).toBe(true);
       expect(
-        plan.some((detail) =>
-          detail.includes("idx_custom_events_site_pk_visit_time"),
-        ),
+        plan.some((detail) => detail.includes("idx_events_site_visit_time")),
       ).toBe(true);
     } finally {
       sqlite.close();
@@ -2205,8 +2216,12 @@ describe("edge journey list D1 queries", () => {
       ),
     ).resolves.toMatchObject([{ id: "event-3", kind: "custom" }]);
 
-    expect(calls[0].sql).toContain("INNER JOIN filtered_visits");
+    expect(calls[0].sql).toContain("LEFT JOIN filtered_visits");
     expect(calls[0].sql).toContain("WHERE session_id = ?");
+    // A Visit filter applies, so standalone events cannot qualify ("AND 0").
+    expect(calls[0].sql).toContain(
+      "OR (es.visit_id IS NULL AND es.session_id = ? AND 0)",
+    );
     expect(calls[0].bindings).toEqual([
       ...visitBindings(window),
       ...eventBindings(window),
@@ -2215,6 +2230,7 @@ describe("edge journey list D1 queries", () => {
       window.startMs,
       window.endExclusiveMs,
       "/pricing",
+      "session-1",
       21,
     ]);
   });
