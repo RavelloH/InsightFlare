@@ -21,7 +21,7 @@ import {
   toolsFor,
   visible,
 } from "./analytics";
-
+import { type Extra, extra, requiredScopes } from "./operations";
 const limit = 65536;
 export async function mcp(
   request: Request,
@@ -75,6 +75,50 @@ export async function mcp(
       },
     );
   }
+  const call = parsed as {
+    method?: unknown;
+    params?: {
+      name?: unknown;
+      arguments?: { type?: unknown; relatedTo?: unknown };
+    };
+  } | null;
+  const tool = call?.params?.name;
+  if (
+    principal.kind === "oauth" &&
+    call?.method === "tools/call" &&
+    typeof tool === "string"
+  ) {
+    const type = call.params?.arguments?.type;
+    const missing =
+      (tool === "get_record" || tool === "search_records") &&
+      (type === "session" ||
+        type === "visitor" ||
+        !!call.params?.arguments?.relatedTo)
+        ? "journey:read"
+        : Object.hasOwn(extra, tool)
+          ? extra[tool as Extra].scope
+          : (tool === "query" &&
+                typeof type === "string" &&
+                ["goal_summary", "goal_timeseries", "funnel"].includes(type)) ||
+              (tool === "discover" && type === "resource")
+            ? "analysis:read"
+            : null;
+    if (missing && !principal.scopes.includes(missing)) {
+      failed();
+      const scopes = Array.from(
+        new Set([...principal.scopes, ...requiredScopes(missing)]),
+      ).join(" ");
+      return Response.json(
+        { error: "insufficient_scope", scope: scopes },
+        {
+          status: 403,
+          headers: {
+            "WWW-Authenticate": `Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource/mcp", error="insufficient_scope", scope="${scopes}"`,
+          },
+        },
+      );
+    }
+  }
   const execute = toolsFor(env, principal, request.signal);
   const handler = createMcpHandler(
     () => {
@@ -112,14 +156,30 @@ export async function mcp(
               if (serializedUtf8ByteLength(output) > limit - 1024)
                 throw Error("response_too_large");
               return output;
-            } catch {
-              failed();
+            } catch (error) {
+              const code =
+                error instanceof Error &&
+                [
+                  "invalid_range",
+                  "invalid_dimensions",
+                  "invalid_topic",
+                  "invalid_input",
+                  "invalid_filter",
+                  "duplicate_id",
+                  "conflict",
+                  "response_too_large",
+                ].includes(error.message)
+                  ? error.message
+                  : "unavailable";
               return {
                 isError: true,
                 content: [
                   {
                     type: "text" as const,
-                    text: "Request unavailable. Check site access, input and range using get_help.",
+                    text: JSON.stringify({
+                      code,
+                      help: { topic: name, detail: "schema" },
+                    }),
                   },
                 ],
               };
@@ -154,12 +214,20 @@ export async function mcp(
     return new Response(null, { status: 413 });
   }
   const bytes = new Uint8Array(result.bytes);
-  if (
-    /"(?:error|isError)"\s*:\s*(?:\{|true)/.test(
-      new TextDecoder().decode(bytes),
+  try {
+    const envelope = JSON.parse(new TextDecoder().decode(bytes)) as {
+      error?: unknown;
+      result?: { isError?: boolean };
+    };
+    if (
+      response.status >= 400 ||
+      envelope?.error ||
+      envelope?.result?.isError === true
     )
-  )
-    failed();
+      failed();
+  } catch {
+    if (response.status >= 400) failed();
+  }
   return new Response(bytes, {
     status: response.status,
     headers: response.headers,

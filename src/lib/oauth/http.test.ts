@@ -18,6 +18,20 @@ import { v1Routes } from "@/lib/hono/routes/v1";
 import { digest, opaque } from "./core";
 import { callback, registered } from "./http";
 
+it("keeps integrations disabled on unconfigured or secondary origins", async () => {
+  for (const issuer of [
+    undefined,
+    "https://primary.example.org",
+    "http://secondary.example.org",
+  ]) {
+    const response = await integrations.request(
+      "https://secondary.example.org/.well-known/oauth-authorization-server",
+      { headers: { "X-Forwarded-Host": "primary.example.org" } },
+      { OAUTH_ISSUER: issuer } as Env,
+    );
+    expect(response.status).toBe(404);
+  }
+});
 it("checks exact HTTPS and loopback registrations", () => {
   expect(registered("http://127.0.0.1:456/cb", ["http://127.0.0.1/cb"])).toBe(
     true,
@@ -48,6 +62,10 @@ for (const method of ["none", "client_secret_post"]) {
         const origin = "https://insight.example.org";
         const env = {
           DB: createSqliteD1Database(db),
+          INGEST_DO: {
+            idFromName: (s: string) => s,
+            get: () => ({ fetch: async () => Response.json({ activeNow: 3 }) }),
+          } as unknown as Env["INGEST_DO"],
           MAIN_SECRET: opaque(),
           OAUTH_ISSUER: origin,
         } as Env;
@@ -55,6 +73,7 @@ for (const method of ["none", "client_secret_post"]) {
         const optional = [
           "analysis:read",
           "analytics_detail:read",
+          "journey:read",
           "system:read",
           "analysis:write",
           "analysis:delete",
@@ -272,6 +291,47 @@ for (const method of ["none", "client_secret_post"]) {
         db.exec(
           "INSERT INTO sites(id,team_id,name,domain) VALUES('s2','t','Second','second.org')",
         );
+        db.exec(
+          "INSERT INTO teams(id,name,slug,owner_user_id) VALUES('z','Other','other','u');INSERT INTO team_members(team_id,user_id) VALUES('z','u');INSERT INTO sites(id,team_id,name,domain) VALUES('outside','z','Outside','outside.org')",
+        );
+        const localized = await send(url + "&site_search=second", {
+          headers: { cookie, "accept-language": "ja-JP" },
+        });
+        const localizedHtml = await localized.text();
+        expect(localizedHtml).toContain("アクセスを許可");
+        expect(localizedHtml).toContain("second.org");
+        expect(localizedHtml).not.toContain("outside.org");
+        const secondPage = await send(url, { headers: { cookie } });
+        const secondHandle =
+          (await secondPage.text()).match(
+            /name="handle" value="([^"]+)"/,
+          )?.[1] ?? "";
+        const mixed = new URLSearchParams({
+          ...approval,
+          handle: secondHandle,
+        });
+        mixed.append("site", "outside");
+        expect(
+          (
+            await send("/authorize", {
+              method: "POST",
+              body: mixed,
+              headers: { cookie, origin },
+            })
+          ).status,
+        ).toBe(403);
+        expect(
+          db.prepare("SELECT COUNT(*) AS n FROM oauth_grants").get()?.n,
+        ).toBe(0);
+        expect(
+          (
+            await post(
+              "/authorize",
+              { handle, decision: "approve" },
+              { cookie, origin },
+            )
+          ).status,
+        ).toBe(400);
         const multi = new URLSearchParams(approval);
         multi.append("site", "s2");
         const result = await send("/authorize", {
@@ -310,9 +370,14 @@ for (const method of ["none", "client_secret_post"]) {
         };
 
         const api = new Hono().route("/api/v1", v1Routes);
-        const invokeApi = (token: string, site = "s", extra: object = {}) =>
+        const invokeApi = (
+          token: string,
+          site = "s",
+          extra: object = {},
+          path = "overview",
+        ) =>
           api.request(
-            origin + "/api/v1/sites/" + site + "/analytics/overview",
+            origin + "/api/v1/sites/" + site + "/analytics/" + path,
             {
               method: "POST",
               headers: {
@@ -361,6 +426,35 @@ for (const method of ["none", "client_secret_post"]) {
           .access_token;
         expect((await invokeApi(apiToken)).status).toBe(200);
         expect((await invokeApi(apiToken, "other")).status).toBe(404);
+        for (const path of [
+          "retention/cohorts",
+          "channels",
+          "performance/summary",
+          "performance/timeseries",
+          "events/timeseries",
+        ]) {
+          expect
+            .soft(
+              (
+                await invokeApi(
+                  apiToken,
+                  "s",
+                  path === "retention/cohorts"
+                    ? { granularity: "day" }
+                    : path.endsWith("timeseries")
+                      ? { interval: "day" }
+                      : {},
+                  path,
+                )
+              ).status,
+              path,
+            )
+            .toBe(200);
+          expect((await invokeApi(apiToken, "s2", {}, path)).status).toBe(404);
+        }
+        expect(
+          (await invokeApi(apiToken, "s", {}, "events/search")).status,
+        ).toBe(403);
         expect(
           (
             await invokeApi(apiToken, "s", {
@@ -450,12 +544,48 @@ for (const method of ["none", "client_secret_post"]) {
           (await rpc("tools/call", { name, arguments: args })).text();
         expect(await tool("get_context", {})).toContain("teamId");
         const subject = { type: "site", id: "s" };
+        expect(
+          await tool("get_help", { topic: "query", item: "referrers" }),
+        ).toContain("direction");
+        expect(await tool("discover", { type: "team" })).toContain("Team");
+        expect(
+          await tool("query", {
+            subject,
+            type: "filter_values",
+            params: { field: "geo.country" },
+          }),
+        ).toContain("resolvedRange");
+        if (!elevated) {
+          const step = await rpc("tools/call", {
+            name: "save_resource",
+            arguments: {},
+          });
+          expect(step.status).toBe(403);
+          expect(step.headers.get("www-authenticate")).toContain(
+            'scope="analytics:read analysis:read analysis:write"',
+          );
+          expect(await tool("get_context", {})).toContain("reauthorization");
+        }
         if (elevated) {
           const call = async (name: string, args: object) =>
             JSON.parse(await tool(name, args)).result;
           db.prepare(
             "INSERT INTO saved_filters(id,site_id,owner_user_id,visibility,name,filter_dsl) VALUES('us','s','u','team','US',?)",
           ).run('geo.country eq "US"');
+          expect(
+            await tool("discover", {
+              type: "resource",
+              resourceType: "saved_filter",
+              subject,
+            }),
+          ).toContain("US");
+          expect(
+            await tool("get_resource", {
+              type: "saved_filter",
+              id: "us",
+              subject,
+            }),
+          ).toContain("geo.country");
           const saved = { type: "saved", id: "us" };
           const dsl = { type: "dsl", expression: 'geo.country eq "US"' };
           const inline = {
@@ -514,6 +644,7 @@ for (const method of ["none", "client_secret_post"]) {
           const create = {
             ...goal,
             action: "create",
+            idempotencyKey: "create-goal-01",
             data: { name: "test", filterDsl: 'geo.country eq "US"' },
           };
           expect(
@@ -525,6 +656,37 @@ for (const method of ["none", "client_secret_post"]) {
           });
           expect(created.isError).not.toBe(true);
           const item = { ...goal, id: created.structuredContent.data.id };
+          expect(
+            (await call("save_resource", { ...create, dryRun: false }))
+              .structuredContent.data.id,
+          ).toBe(item.id);
+          expect(
+            (
+              await call("save_resource", {
+                ...create,
+                dryRun: false,
+                data: { ...create.data, name: "changed" },
+              })
+            ).isError,
+          ).toBe(true);
+          expect(
+            await tool("discover", {
+              type: "resource",
+              resourceType: "goal",
+              subject,
+            }),
+          ).toContain(item.id);
+          for (const type of ["goal_summary", "goal_timeseries"])
+            expect
+              .soft(
+                await tool("query", {
+                  subject,
+                  type,
+                  params: { goalId: item.id },
+                }),
+                type,
+              )
+              .toContain("resolvedRange");
           const read = await call("get_resource", item);
           const version = read.structuredContent.version;
           const update = {
@@ -559,6 +721,19 @@ for (const method of ["none", "client_secret_post"]) {
             subject,
             timeRange: { kind: "preset", preset: "today" },
           };
+          for (const type of ["visitor", "session"]) {
+            expect
+              .soft(
+                (await call("search_records", { ...event, type }))
+                  .structuredContent?.data,
+                type,
+              )
+              .toEqual([]);
+            expect(
+              (await call("get_record", { ...event, type, id: "missing" }))
+                .isError,
+            ).toBe(true);
+          }
           expect(
             (await call("search_records", event)).structuredContent.data,
           ).toEqual([]);
@@ -576,6 +751,10 @@ for (const method of ["none", "client_secret_post"]) {
           expect(reduced).not.toContain("search_records");
         }
         for (const type of [
+          "pages",
+          "referrers",
+          "event_trend",
+          "event_types",
           "channels",
           "retention",
           "performance",
@@ -596,6 +775,43 @@ for (const method of ["none", "client_secret_post"]) {
             .soft(await tool("query", { type, subject, params }), type)
             .toContain("resolvedRange");
         }
+        expect(await tool("query", { subject, type: "realtime" })).toContain(
+          "activeNow",
+        );
+        const team = { type: "team", id: "t" };
+        for (const type of [
+          "overview",
+          "timeseries",
+          "team_sites",
+          "breakdown",
+          "comparison",
+        ]) {
+          const params =
+            type === "breakdown"
+              ? { dimension: "geo.country" }
+              : type === "comparison"
+                ? { reference: { kind: "preset", preset: "last_30_days" } }
+                : {};
+          expect
+            .soft(
+              await tool("query", { subject: team, type, params }),
+              "team " + type,
+            )
+            .toContain("resolvedRange");
+          if (type === "comparison")
+            expect
+              .soft(
+                await tool("query", { subject, type, params }),
+                "site comparison",
+              )
+              .toContain("resolvedRange");
+        }
+        expect(
+          await tool("query", {
+            subject: { ...team, id: "bad" },
+            type: "overview",
+          }),
+        ).toContain("isError");
         expect(await tool("query", { type: "overview", subject })).toContain(
           "resolvedRange",
         );

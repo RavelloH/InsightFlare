@@ -215,6 +215,55 @@ INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('c',
   await run("UPDATE oauth_grants SET revoked_at=unixepoch()");
   assert.equal(await invoke(input), null);
   console.log("membership and revocation passed");
+  const livePair = await invoke(await issue());
+  for (const [change, restore] of [
+    [
+      "UPDATE oauth_clients SET disabled=1",
+      "UPDATE oauth_clients SET disabled=0",
+    ],
+    ["UPDATE sites SET team_id='other'", "UPDATE sites SET team_id='t'"],
+    [
+      "UPDATE oauth_clients SET expires_at=unixepoch()-1",
+      "UPDATE oauth_clients SET expires_at=unixepoch()+10000",
+    ],
+    [
+      "UPDATE team_members SET site_ids_json='[\"other\"]'",
+      "UPDATE team_members SET site_ids_json='[]'",
+    ],
+  ]) {
+    await run(change);
+    assert.equal(await invoke(access(livePair)), null);
+    assert.equal(await invoke(refresh(livePair)), null);
+    await run(restore);
+    assert.deepEqual((await invoke(access(livePair))).siteIds, ["s"]);
+  }
+  const expired = await issue();
+  await run(
+    "UPDATE oauth_credentials SET expires_at=unixepoch()-1 WHERE hash=?",
+    digest(expired.token),
+  );
+  assert.equal(await invoke(expired), null);
+  const racedCode = await issue();
+  const attempts = await Promise.all(
+    Array.from({ length: 12 }, () =>
+      invoke({ ...racedCode, verifier: random() }),
+    ),
+  );
+  assert.ok(attempts.every((v) => v === null));
+  assert.equal(await invoke(racedCode), null);
+  assert.equal(
+    await db
+      .prepare("SELECT attempts FROM oauth_credentials WHERE hash=?")
+      .bind(digest(racedCode.token))
+      .first("attempts"),
+    5,
+  );
+  await run("DELETE FROM users WHERE id='u'");
+  assert.equal(await invoke(access(livePair)), null);
+  assert.equal(await invoke(refresh(livePair)), null);
+  console.log(
+    "disabled/expired client, site reassignment, membership, expired code, concurrent verifier limit and deleted user passed",
+  );
 } finally {
   await mf.dispose();
 }

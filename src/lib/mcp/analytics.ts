@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createAnalysisDefinitionReader } from "@/lib/api-v1/analytics/analysis-definition-reader";
 import { resolveApiV1Filter } from "@/lib/api-v1/analytics/overview";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
+import { serializedUtf8ByteLength } from "@/lib/api-v1/application/request-budget";
 import { executeBoundedBatch } from "@/lib/api-v1/batch/scheduler";
 import {
   AnalyticsTimeRangeInputDtoSchema,
@@ -12,6 +13,7 @@ import {
 import { createDatabaseRuntime } from "@/lib/db";
 import {
   createEdgeSiteAnalyticsRuntime,
+  createEdgeTeamAnalyticsRuntime,
   runWithDimensionPageBatch,
 } from "@/lib/edge/analytics/composition";
 import {
@@ -21,6 +23,7 @@ import {
   reconcileFilterScopePreferences,
   savedFilterScopePreferenceFromDocument,
   siteQueryContext,
+  teamQueryContext,
 } from "@/lib/edge/analytics/contract";
 import {
   aggregateFields,
@@ -31,10 +34,18 @@ import {
 import type { Env } from "@/lib/edge/types";
 import { formatFilterDsl } from "@/lib/filter-contract/filter-dsl";
 
-import { canUse, type Extra, extra, runExtra, subject } from "./operations";
+import {
+  canUse,
+  type Extra,
+  extra,
+  requiredScopes,
+  runExtra,
+  subject,
+} from "./operations";
 
 export interface Principal {
   kind: "oauth" | "apiKey";
+  grantId?: string;
   teamId: string;
   siteIds: string[];
   scopes: readonly string[];
@@ -42,8 +53,19 @@ export interface Principal {
 const dimension = z.enum(aggregateFields);
 const fields = dimension.options;
 const operations = {
+  team_sites: "team-sites",
+  comparison: "comparison",
   overview: "overview",
   timeseries: "trend",
+  pages: "pages",
+  referrers: "referrers",
+  filter_values: "filter-values",
+  event_trend: "event-trend",
+  event_types: "event-types",
+  realtime: "realtime",
+  goal_summary: "goal-summary",
+  goal_timeseries: "goal-timeseries",
+  funnel: "funnel-analysis",
   channels: "channels",
   retention: "retention",
   performance: "performance",
@@ -58,7 +80,46 @@ const queryTypes = z.enum(
   ],
 );
 const pageLimit = z.number().int().min(1).max(100).default(20);
+const list = { limit: pageLimit, cursor: z.string().max(12288).optional() };
+const interval = z.enum(["hour", "day", "week", "month"]).default("day");
+const resourceId = z.string().min(1).max(120);
 const options = {
+  team_sites: z.strictObject({ ...list, interval }),
+  comparison: z.strictObject({
+    reference: AnalyticsTimeRangeInputDtoSchema,
+    metrics: z
+      .array(
+        z.enum([
+          "views",
+          "visitors",
+          "sessions",
+          "events",
+          "bounceRate",
+          "avgDurationMs",
+        ]),
+      )
+      .min(1)
+      .max(6)
+      .default(["views", "sessions", "visitors"]),
+  }),
+  pages: z.strictObject(list),
+  referrers: z.strictObject({
+    ...list,
+    sort: z.enum(["views", "visitors"]).default("views"),
+    direction: z.enum(["asc", "desc"]).default("desc"),
+    search: z.string().max(96).optional(),
+  }),
+  filter_values: z.strictObject({
+    ...list,
+    field: dimension,
+    search: z.string().max(96).optional(),
+  }),
+  event_trend: z.strictObject({ interval }),
+  event_types: z.strictObject(list),
+  realtime: z.strictObject({}),
+  goal_summary: z.strictObject({ goalId: resourceId }),
+  goal_timeseries: z.strictObject({ goalId: resourceId, interval }),
+  funnel: z.strictObject({ funnelId: resourceId }),
   overview: z.strictObject({}),
   timeseries: z.strictObject({
     interval: z.enum(["hour", "day", "week", "month"]).default("day"),
@@ -83,7 +144,10 @@ const options = {
 const query = z.strictObject({
   type: queryTypes,
   params: z.record(z.string(), z.unknown()).optional(),
-  subject,
+  subject: z.union([
+    subject,
+    z.strictObject({ type: z.literal("team"), id: resourceId }),
+  ]),
   mode: z.enum(["execute", "validate", "explain"]).default("execute"),
   timeRange: AnalyticsTimeRangeInputDtoSchema.default({
     kind: "preset",
@@ -98,7 +162,17 @@ export const schemas = {
   ) as { [K in Extra]: (typeof extra)[K]["schema"] }),
   get_context: z.strictObject({}),
   discover: z.strictObject({
-    type: z.enum(["site", "filter_field", "capability"]),
+    type: z.enum([
+      "site",
+      "team",
+      "dimension",
+      "resource",
+      "filter_field",
+      "capability",
+    ]),
+    search: z.string().max(96).default(""),
+    subject: subject.optional(),
+    resourceType: z.enum(["goal", "funnel", "saved_filter"]).optional(),
     cursor: z.string().max(120).optional(),
     limit: z.number().int().min(1).max(100).default(20),
   }),
@@ -117,6 +191,7 @@ export const schemas = {
     filter: SiteQueryFilterDtoSchema,
   }),
   get_help: z.strictObject({
+    item: queryTypes.optional(),
     topic: z.string().max(64).optional(),
     detail: z.enum(["brief", "full", "schema"]).optional(),
   }),
@@ -125,11 +200,12 @@ export const help = {
   ...(Object.fromEntries(
     Object.entries(extra).map(([key, v]) => [key, v.description]),
   ) as Record<Extra, string>),
-  get_context: "Read the current team and access mode.",
+  get_context:
+    "Read the current team, access mode and scopes for requesting explicit reauthorization.",
   discover:
-    "List permitted site IDs, available queries or aggregate filter fields.",
+    "Search permitted sites by name/domain or discover team, dimensions, queries and resources. Resource discovery requires subject and resourceType.",
   query:
-    "Read aggregate site analytics. Discover capabilities for supported query types. Default last_7_days UTC. Use subject {type:'site',id}. Validate or explain before execution.",
+    "Read aggregate analytics. Use discover capability for site and team queries. Default last_7_days UTC. Use subject {type:'site' or 'team',id}. Get parameters via get_help topic=query and item.",
   query_batch:
     "Run up to eight independent queries with unique IDs and one captured clock.",
   process_filter:
@@ -147,6 +223,12 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
   const { teamId, siteIds } = principal;
   const access = siteAccess(principal);
   const all = access.kind === "all";
+  const canReadDefinitions = principal.scopes.includes("analysis:read");
+  const allowedTypes = queryTypes.options.filter(
+    (t) =>
+      canReadDefinitions ||
+      !["goal_summary", "goal_timeseries", "funnel"].includes(t),
+  );
   const db = createDatabaseRuntime(env.DB);
   const now = Date.now();
   const definitions = createAnalysisDefinitionReader(env, principal);
@@ -169,7 +251,8 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
     filter: z.infer<typeof query>["filter"],
     abort: AbortSignal,
   ) {
-    await authorize(id);
+    if (id) await authorize(id);
+    else if (filter?.type === "saved") throw Error("invalid_filter");
     if (filter?.type === "saved" && !principal.scopes.includes("analysis:read"))
       throw Error("denied");
     if (filter?.type === "saved") {
@@ -195,8 +278,29 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
     return result.value;
   }
   async function run(input: z.infer<typeof query>, abort: AbortSignal) {
+    if (!allowedTypes.includes(input.type)) throw Error("denied");
+    if (
+      input.type === "realtime" &&
+      (input.filter || (input.scope && input.scope !== "auto"))
+    )
+      throw Error("invalid_input");
     const siteId = input.subject.id;
-    const document = await filters(siteId, input.filter, abort);
+    const team = input.subject.type === "team";
+    if (
+      team &&
+      (siteId !== teamId ||
+        access.kind === "none" ||
+        ![
+          "team_sites",
+          "overview",
+          "timeseries",
+          "breakdown",
+          "comparison",
+        ].includes(input.type))
+    )
+      throw Error("denied");
+    if (!team && input.type === "team_sites") throw Error("invalid_input");
+    const document = await filters(team ? "" : siteId, input.filter, abort);
     const range = resolveApiV1TimeRange(input.timeRange, now);
     if (
       !range ||
@@ -215,7 +319,7 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
     const days = (Date.parse(range.to) - Date.parse(range.from)) / 86400000;
     if (
       (op === "retention" && days > 90) ||
-      (op === "trend" && params.interval === "hour" && days > 31)
+      (params.interval === "hour" && days > 31)
     )
       throw Error("invalid_range");
     if (
@@ -227,16 +331,34 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
       input.scope ?? "auto",
       savedFilterScopePreferenceFromDocument(document) ?? "auto",
     );
+    const comparison =
+      op === "comparison" ? options.comparison.parse(params) : null;
+    const reference = comparison
+      ? resolveApiV1TimeRange(comparison.reference, now)
+      : null;
+    if (
+      comparison &&
+      (!reference ||
+        reference.timeZone !== range.timeZone ||
+        Date.parse(reference.to) - Date.parse(reference.from) > 366 * 86400000)
+    )
+      throw Error("invalid_range");
     const plan = createScopedFilterPlan(op, document, scopePreference);
     if (input.mode !== "execute")
       return {
         operation: op,
+        validation: "site, scope, parameters, time and filter plan only",
+        requiresRawSource: plan?.requiresRawSource,
+        expansion: plan?.expansion,
         range,
         scope: plan?.scope,
         params: validated,
         executed: false,
       };
-    const base = siteQueryContext(siteId, "api-v1");
+    const allowedSiteIds = [...siteIds].sort();
+    const base = team
+      ? teamQueryContext(teamId, "api-v1", allowedSiteIds)
+      : siteQueryContext(siteId, "api-v1");
     const context = {
       ...base,
       policy: {
@@ -248,11 +370,136 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
         allowedFilters: new Set(fields),
       },
     };
-    const runtime = createEdgeSiteAnalyticsRuntime({ env, siteId });
-    const baseQuery = { context, time, filters: document, scopePreference };
+    const runtime = team
+      ? createEdgeTeamAnalyticsRuntime({ env, teamId, allowedSiteIds })
+      : createEdgeSiteAnalyticsRuntime({ env, siteId });
+    const baseQuery = {
+      context,
+      time,
+      filters: document,
+      scopePreference,
+      ...(team ? { teamId, allowedSiteIds } : {}),
+    };
     const execution = { signal: abort, capturedAtMs: now };
     async function dispatch() {
       switch (op) {
+        case "comparison": {
+          if (!reference || !comparison) throw Error("invalid_range");
+          return runtime.execute(
+            op,
+            {
+              context,
+              scopePreference,
+              current: { time, filters: document },
+              reference: {
+                time: createQueryTime(
+                  Date.parse(reference.from),
+                  Date.parse(reference.to),
+                  reference.timeZone,
+                  now,
+                ),
+                filters: document,
+              },
+              metrics: comparison.metrics,
+            },
+            execution,
+          );
+        }
+        case "team-sites": {
+          const { interval, limit, cursor } = options.team_sites.parse(params);
+          return runtime.execute(
+            op,
+            {
+              ...baseQuery,
+              teamId,
+              allowedSiteIds,
+              interval,
+              page: { limit, cursor },
+            },
+            execution,
+          );
+        }
+        case "pages": {
+          const page = options.pages.parse(params);
+          return runtime.execute(
+            op,
+            {
+              ...baseQuery,
+              variant: "list",
+              page,
+              limit: page.limit,
+              includeDetails: false,
+            },
+            execution,
+          );
+        }
+        case "referrers": {
+          const { limit, cursor, ...other } = options.referrers.parse(params);
+          return runtime.execute(
+            op,
+            {
+              ...baseQuery,
+              ...other,
+              variant: "list",
+              page: { limit, cursor },
+              limit,
+              includeFullUrl: false,
+            },
+            execution,
+          );
+        }
+        case "filter-values": {
+          const { limit, cursor, ...other } =
+            options.filter_values.parse(params);
+          return runtime.execute(
+            op,
+            { ...baseQuery, ...other, page: { limit, cursor }, limit },
+            execution,
+          );
+        }
+        case "event-types":
+          return runtime.execute(
+            op,
+            { ...baseQuery, siteId, ...options.event_types.parse(params) },
+            execution,
+          );
+        case "event-trend":
+          return runtime.execute(
+            op,
+            { ...baseQuery, siteId, ...options.event_trend.parse(params) },
+            execution,
+          );
+        case "goal-summary":
+          return runtime.execute(
+            op,
+            { ...baseQuery, ...options.goal_summary.parse(params) },
+            execution,
+          );
+        case "goal-timeseries":
+          return runtime.execute(
+            op,
+            { ...baseQuery, ...options.goal_timeseries.parse(params) },
+            execution,
+          );
+        case "funnel-analysis":
+          return runtime.execute(
+            op,
+            { ...baseQuery, ...options.funnel.parse(params) },
+            execution,
+          );
+        case "realtime": {
+          const live = await runtime.execute(
+            op,
+            { ...baseQuery, siteId, mode: "active-visitors" },
+            execution,
+          );
+          if (!live.ok || !("activeNow" in live.data))
+            throw Error("query_failed");
+          return {
+            ...live,
+            data: { activeNow: live.data.activeNow, asOf: now },
+          };
+        }
         case "overview":
           return runtime.execute(op, baseQuery, execution);
         case "trend":
@@ -318,7 +565,8 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
       data: result.data,
       meta: {
         ...result.meta,
-        resolvedRange: range,
+        resolvedRange: op === "realtime" ? undefined : range,
+        referenceRange: reference ?? undefined,
         savedFilterFingerprint: fingerprints.get(document),
       },
     };
@@ -327,12 +575,42 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
     if (!visible(name, principal)) throw Error("denied");
     switch (name) {
       default:
-        return runExtra(name, args, env, teamId, authorize, signal, now);
+        return runExtra(
+          name,
+          args,
+          env,
+          teamId,
+          authorize,
+          signal,
+          now,
+          principal.grantId,
+          principal.scopes,
+        );
       case "get_help": {
-        const { topic: requested, detail } = schemas.get_help.parse(args);
+        const { topic: requested, detail, item } = schemas.get_help.parse(args);
         if (requested !== undefined && !Object.hasOwn(schemas, requested))
           throw Error("invalid_topic");
         const topic = requested as Tool | undefined;
+        if (item) {
+          if (topic !== "query" || !allowedTypes.includes(item))
+            throw Error("invalid_topic");
+          return {
+            item,
+            operation: operations[item],
+            params: z.toJSONSchema(options[item], { io: "input" }),
+            scope: ["goal_summary", "goal_timeseries", "funnel"].includes(item)
+              ? "analysis:read"
+              : "analytics:read",
+            example: {
+              type: item,
+              subject:
+                item === "team_sites"
+                  ? { type: "team", id: "<team id>" }
+                  : { type: "site", id: "<site id>" },
+              mode: "validate",
+            },
+          };
+        }
         if (!topic)
           return {
             tools: Object.fromEntries(
@@ -381,10 +659,14 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
                 ...(topic === "query"
                   ? {
                       params: Object.fromEntries(
-                        Object.entries(options).map(([key, value]) => [
-                          key,
-                          z.toJSONSchema(value, { io: "input" }),
-                        ]),
+                        Object.entries(options)
+                          .filter(([key]) =>
+                            allowedTypes.some((t) => t === key),
+                          )
+                          .map(([key, value]) => [
+                            key,
+                            z.toJSONSchema(value, { io: "input" }),
+                          ]),
                       ),
                     }
                   : {}),
@@ -396,24 +678,88 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
         return {
           teamId,
           authentication: principal.kind,
+          ...(principal.kind === "oauth"
+            ? {
+                reauthorization: {
+                  method:
+                    "Register requested scopes if necessary, then start a new PKCE authorization with explicit consent.",
+                  journeyScopes: requiredScopes("journey:read"),
+                  scopesByTool: Object.fromEntries(
+                    Object.entries(extra).map(([tool, entry]) => [
+                      tool,
+                      requiredScopes(entry.scope),
+                    ]),
+                  ),
+                },
+              }
+            : {}),
           siteAccess: all ? "team" : "restricted",
           scopes: principal.scopes,
         };
       case "discover": {
-        const { type, cursor, limit } = schemas.discover.parse(args);
+        const {
+          type,
+          cursor,
+          limit,
+          search,
+          subject: target,
+          resourceType,
+        } = schemas.discover.parse(args);
+        if (type === "team")
+          return {
+            team: await db.first({
+              sql: "SELECT id,name FROM teams WHERE id=?",
+              bindings: [teamId],
+            }),
+          };
+        if (type === "dimension") return { dimensions: fields };
+        if (type === "resource") {
+          if (!target || !canReadDefinitions || !resourceType)
+            throw Error("denied");
+          await authorize(target.id);
+          const saved = resourceType === "saved_filter";
+          const rows = await db.all<{ id: string; name: string }>({
+            sql: `SELECT id,name FROM ${saved ? "saved_filters" : "analysis_definitions"} WHERE site_id=? AND ${saved ? "visibility='team'" : "archived_at IS NULL AND kind=?"} AND id>? AND instr(lower(name),lower(?))>0 ORDER BY id LIMIT ?`,
+            bindings: [
+              target.id,
+              ...(saved ? [] : [resourceType]),
+              cursor ?? "",
+              search,
+              limit + 1,
+            ],
+          });
+          return {
+            items: rows.results.slice(0, limit),
+            hasMore: rows.results.length > limit,
+            cursor:
+              rows.results.length > limit ? rows.results[limit - 1].id : null,
+          };
+        }
         if (type === "filter_field") return { fields };
-        if (type === "capability") return { queries: queryTypes.options };
+        if (type === "capability")
+          return {
+            queries: allowedTypes,
+            teamQueries: [
+              "overview",
+              "timeseries",
+              "team_sites",
+              "breakdown",
+              "comparison",
+            ],
+          };
         const rows = await db.all<{ id: string }>({
-          sql: "SELECT id,name,domain FROM sites WHERE team_id=? AND id>? AND (?=1 OR id IN (SELECT value FROM json_each(?))) ORDER BY id LIMIT ?",
+          sql: "SELECT id,name,domain FROM sites WHERE team_id=? AND id>? AND instr(lower(name||' '||domain),lower(?))>0 AND (?=1 OR id IN (SELECT value FROM json_each(?))) ORDER BY id LIMIT ?",
           bindings: [
             teamId,
             cursor ?? "",
+            search,
             Number(all),
             JSON.stringify(siteIds),
             limit + 1,
           ],
         });
         return {
+          hasMore: rows.results.length > limit,
           sites: rows.results.slice(0, limit),
           cursor:
             rows.results.length > limit ? rows.results[limit - 1].id : null,
@@ -450,7 +796,15 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
             executed: false,
           };
         }
-        if (input.action === "validate") return { valid: true };
+        if (input.action === "validate") {
+          const plan = createScopedFilterPlan("overview", document, scope);
+          return {
+            valid: true,
+            validated: "syntax, permitted fields and overview scope plan",
+            scope: plan?.scope,
+            executed: false,
+          };
+        }
         return {
           expression: document.root,
           scope,
@@ -472,7 +826,13 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
               weight:
                 q.type === "overview"
                   ? 1
-                  : q.type === "retention" || q.type === "cross_breakdown"
+                  : [
+                        "retention",
+                        "cross_breakdown",
+                        "funnel",
+                        "comparison",
+                        "team_sites",
+                      ].includes(q.type)
                     ? 4
                     : 2,
               run: (abort: AbortSignal) => run(q, abort),
@@ -485,7 +845,23 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
             },
           ),
         );
-        return { asOf: now, results, partial: results.some((r) => !r.ok) };
+        const bounded = results.map((r) =>
+          serializedUtf8ByteLength(r) > Math.floor(27000 / queries.length)
+            ? {
+                id: r.id,
+                ok: false,
+                error: {
+                  code: "response_too_large",
+                  retry: "Reduce page size or query separately.",
+                },
+              }
+            : r,
+        );
+        return {
+          asOf: now,
+          results: bounded,
+          partial: bounded.some((r) => !r.ok),
+        };
       }
     }
   };
