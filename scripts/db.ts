@@ -2,6 +2,7 @@
 
 import process from "node:process";
 
+import { EVENT_M3_AUDIT_SQL } from "./schema/event-m3-audit";
 import {
   type CommonOptions,
   createRuntime,
@@ -13,7 +14,6 @@ import {
   type StageResult,
   targetEnv,
 } from "./shared/deploy-runtime";
-import { EVENT_M3_AUDIT_SQL } from "./schema/event-m3-audit";
 import { ROOT_DIR } from "./shared/paths";
 
 type DbAction = "create" | "migrate" | "migration:create" | "audit:events";

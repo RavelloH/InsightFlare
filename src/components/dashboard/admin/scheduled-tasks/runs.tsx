@@ -146,13 +146,15 @@ export function localizedTaskInfo(
   const definition =
     task.key === "visit_hourly_rollup"
       ? labels.taskDefinitions.visit_hourly_rollup
-      : task.key === "notification_tick"
-        ? labels.taskDefinitions.notification_tick
-        : task.key === "database_maintenance"
-          ? labels.taskDefinitions.database_maintenance
-          : task.key === "performance_report"
-            ? labels.taskDefinitions.automatic_issue_feedback
-            : null;
+      : task.key === "event_hourly_rollup"
+        ? labels.taskDefinitions.event_hourly_rollup
+        : task.key === "notification_tick"
+          ? labels.taskDefinitions.notification_tick
+          : task.key === "database_maintenance"
+            ? labels.taskDefinitions.database_maintenance
+            : task.key === "performance_report"
+              ? labels.taskDefinitions.automatic_issue_feedback
+              : null;
   return {
     name: definition?.name ?? task.name,
     description: definition?.description ?? task.description ?? "",

@@ -17,6 +17,7 @@ import {
 } from "@/lib/db";
 import { createDatabaseRuntime } from "@/lib/db";
 import { schema } from "@/lib/db/schema";
+import { runEventAggregationTask } from "@/lib/edge/events/aggregation/task";
 import { runLegacyEventCleanup } from "@/lib/edge/events/legacy-cleanup";
 import type { InvocationLogger } from "@/lib/edge/observability/logger";
 import { readAutomaticIssueFeedbackConfig } from "@/lib/edge/performance-report/config";
@@ -48,6 +49,7 @@ const TASK_HANDLERS = {
   visit_hourly_rollup: ({ env, scheduledTime, startedAt, logger }) =>
     runHourlyAggregation(env, scheduledTime ?? startedAt, { logger }),
   database_maintenance: runDatabaseMaintenance,
+  event_hourly_rollup: runEventAggregationTask,
   performance_report: runAutomaticIssueFeedback,
 } satisfies Record<
   ScheduledTaskKey,

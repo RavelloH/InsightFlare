@@ -12,6 +12,16 @@ export const SCHEDULED_TASKS = [
     internalSchedule: { kind: "interval", everyMinutes: 60 },
   },
   {
+    key: "event_hourly_rollup",
+    name: "Hourly event aggregation",
+    description:
+      "Aggregates closed hours of custom and system events into hourly rollups and the field catalog.",
+    schedule: "Every 30 minutes",
+    trigger: "cron",
+    enabled: true,
+    internalSchedule: { kind: "interval", everyMinutes: 30 },
+  },
+  {
     key: "notification_tick",
     name: "Notification dispatch",
     description: "Evaluates notification rules and dispatches messages.",

@@ -3035,6 +3035,10 @@ managementPages:
       failed: 失敗
       skipped: スキップ
     taskDefinitions:
+      event_hourly_rollup:
+        name: "毎時イベント集計"
+        description: "終了した時間帯のイベントを時間別集計とフィールドカタログに集約します。"
+        schedule: "30 分ごと"
       visit_hourly_rollup:
         name: 時間別訪問集計
         description: 閉じた訪問行を時間別ロールアップに集計し、ダッシュボードのカウンターと推移に使用します。

@@ -3120,6 +3120,10 @@ managementPages:
       failed: Failed
       skipped: Skipped
     taskDefinitions:
+      event_hourly_rollup:
+        name: "Hourly event aggregation"
+        description: "Aggregates closed hours of events into hourly rollups and the field catalog."
+        schedule: "Every 30 minutes"
       visit_hourly_rollup:
         name: Hourly visit aggregation
         description:

@@ -3024,6 +3024,10 @@ managementPages:
       failed: 失败
       skipped: 已跳过
     taskDefinitions:
+      event_hourly_rollup:
+        name: "每小时事件聚合"
+        description: "将已结束小时的事件聚合为小时汇总与字段目录。"
+        schedule: "每 30 分钟"
       visit_hourly_rollup:
         name: 小时访问聚合
         description: 将已关闭的访问记录聚合为小时汇总，用于仪表盘计数器和趋势。
