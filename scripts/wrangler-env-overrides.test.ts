@@ -3,9 +3,34 @@ import { describe, expect, it } from "vitest";
 import {
   applyAnalyticsEngineDisabledFallback,
   applyWranglerEnvOverrides,
+  deploymentOrigin,
   isAnalyticsEngineNotEnabledError,
 } from "./wrangler-env-overrides";
 
+it("seeds only an unambiguous custom domain in the selected Worker environment", () => {
+  const route = { custom_domain: true, pattern: "stats.example.org" };
+  expect(deploymentOrigin({ routes: [route] })).toBe(
+    "https://stats.example.org",
+  );
+  expect(deploymentOrigin({ env: { prod: { route } } }, "prod")).toBe(
+    "https://stats.example.org",
+  );
+  expect(deploymentOrigin({ route }, "prod")).toBeUndefined();
+  for (const config of [
+    { workers_dev: true },
+    { routes: [route, route] },
+    { route, routes: [route] },
+    { route: "stats.example.org/*" },
+    { route: { ...route, custom_domain: false } },
+    ...[
+      "*.example.org",
+      "x.example.org/path",
+      "x.example.org?x",
+      "x.example.org@other.net",
+    ].map((pattern) => ({ route: { ...route, pattern } })),
+  ])
+    expect(deploymentOrigin(config)).toBeUndefined();
+});
 const BASE_CONFIG = `name = "insightflare"
 
 [vars]

@@ -19,6 +19,7 @@ import {
 import { ROOT_DIR } from "./shared/paths";
 import {
   applyAnalyticsEngineDisabledFallback,
+  deploymentOrigin,
   isAnalyticsEngineNotEnabledError,
 } from "./wrangler-env-overrides";
 
@@ -139,7 +140,18 @@ const runtime = createRuntime("deploy", "Deploy");
 
 async function main(): Promise<void> {
   const options = parseCommonOptions(process.argv.slice(2));
-  const publicOrigin = readOption(process.argv.slice(2), "public-origin");
+  const generated = path.join(ROOT_DIR, "dist", "server", "wrangler.json");
+  const config = fs.existsSync(generated)
+    ? generated
+    : resolveConfigPath(options.config);
+  const publicOrigin =
+    readOption(process.argv.slice(2), "public-origin") ??
+    (options.target === "cf" && config.endsWith(".json")
+      ? deploymentOrigin(
+          JSON.parse(fs.readFileSync(config, "utf8")),
+          options.envName,
+        )
+      : undefined);
   if (publicOrigin !== undefined && !canonicalOrigin(publicOrigin))
     throw Error(
       "Expected --public-origin https://hostname without a trailing slash",
@@ -156,6 +168,10 @@ async function main(): Promise<void> {
   );
   // Only the deployment operator may seed the address. No inference from
   // deployment logs, forwarded headers or the first anonymous HTTP request.
+  if (!publicOrigin && !options.dryRun && options.target === "cf")
+    runtime.rlog.info(
+      "No unique custom domain detected. For an unconfigured instance, confirm the public address once in System Settings as an administrator.",
+    );
   if (publicOrigin && !options.dryRun) {
     const config = Buffer.from(
       JSON.stringify({

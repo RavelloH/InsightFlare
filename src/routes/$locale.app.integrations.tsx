@@ -135,6 +135,17 @@ function Page() {
             <p className="text-sm text-muted-foreground">
               {data.oauth === false ? t.disabled : t.instructions}
             </p>
+            {data.oauth === false &&
+            dashboardRoot?.user.systemRole === "admin" ? (
+              <Link href={`/${locale}/app/manage/system-settings`}>
+                {messages.systemSettings.title} · {t.instanceTitle}
+              </Link>
+            ) : null}
+            {data.oauth === false ? null : (
+              <p className="text-sm text-muted-foreground">
+                {t.documentClients}
+              </p>
+            )}
             {data.oauth === false ? null : (
               <p className="text-sm text-muted-foreground">{t.reconnect}</p>
             )}

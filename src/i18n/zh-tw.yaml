@@ -4050,6 +4050,7 @@ siteAnnotations:
   truncated: "部分標註未顯示，請開啟標註管理查看完整歷史。"
   ambiguousTime: "此本地時間出現兩次，請選擇對應的 UTC 偏移。"
 integrations:
+  documentClients: "CIMD 僅支援 Codex、ChatGPT、Claude Code 和 Claude。其他用戶端可動態註冊或由管理員預先註冊。"
   resetDocument: "允許重新註冊"
   resetDocumentConfirm: "允許已停用的文件用戶端重新註冊？原授權不會恢復。"
   futureSites: "所有可存取網站，包含未來新增的網站"
