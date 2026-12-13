@@ -17,11 +17,20 @@ const live = `FROM oauth_grants g JOIN oauth_clients c ON c.id=g.client_id
  JOIN team_members m ON m.team_id=g.team_id AND m.user_id=u.id
  WHERE g.revoked_at IS NULL AND g.expires_at>unixepoch()
  AND c.disabled=0 AND c.expires_at>unixepoch()`;
-const sites = `FROM sites s WHERE s.team_id=g.team_id AND s.id IN (
- SELECT site_id FROM oauth_grant_sites WHERE grant_id=g.id AND g.dynamic_team=0
- UNION ALL SELECT future.id FROM sites future WHERE future.team_id=g.team_id AND g.dynamic_team=1)
- AND json_type(m.site_ids_json)='array'
- AND (json_array_length(m.site_ids_json)=0 OR s.id IN (SELECT value FROM json_each(m.site_ids_json)))`;
+// Start with the smallest authoritative set. A correlated IN over the
+// whole team otherwise rebuilds the same ID list for every outer site.
+const sites = `FROM (
+ SELECT s.id FROM oauth_grant_sites r CROSS JOIN sites s ON s.id=r.site_id
+ WHERE g.dynamic_team=0 AND r.grant_id=g.id AND s.team_id=g.team_id
+ AND json_type(m.site_ids_json)='array' AND json_array_length(m.site_ids_json)=0
+ UNION ALL
+ SELECT s.id FROM sites s WHERE g.dynamic_team=1 AND s.team_id=g.team_id
+ AND json_type(m.site_ids_json)='array' AND json_array_length(m.site_ids_json)=0
+ UNION ALL
+ SELECT DISTINCT s.id FROM json_each(m.site_ids_json) a CROSS JOIN sites s ON s.id=a.value
+ WHERE json_type(m.site_ids_json)='array' AND a.type='text' AND s.team_id=g.team_id
+ AND (g.dynamic_team=1 OR EXISTS(SELECT 1 FROM oauth_grant_sites r WHERE r.grant_id=g.id AND r.site_id=s.id))
+ ) s`;
 const credential = `t.grant_id=g.id AND t.version=g.version AND t.expires_at>unixepoch()
  AND t.attempts<5 AND EXISTS(SELECT 1 ${sites})`;
 

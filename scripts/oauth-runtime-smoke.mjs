@@ -30,7 +30,7 @@ if(input.kind==="measure"){
  const config=await db.all({sql:"SELECT value_json FROM configs WHERE config_key=? LIMIT 1",bindings:["instance"]});
  if(JSON.parse(config.results[0].value_json).publicOrigin+"/mcp"!==input.resource)throw Error("origin");
  const user=await measured.authenticate(input.token,input.resource);
- return Response.json({queries,reads,writes,configReads:config.meta.rows_read,configWrites:config.meta.rows_written,valid:!!user});
+ return Response.json({queries,reads,writes,configReads:config.meta.rows_read,configWrites:config.meta.rows_written,valid:!!user,count:user?.siteIds.length??0,bytes:new TextEncoder().encode(JSON.stringify(user?.siteIds??[])).length});
 }
 return Response.json(input.kind==="access"?await store.authenticate(input.token,input.resource):await exchange(store,input));
 }catch{return new Response(null,{status:500})}
@@ -76,6 +76,7 @@ try {
 INSERT INTO configs VALUES('instance','{"publicOrigin":"https://example.org","epoch":"smoke"}');
 CREATE TABLE users(id TEXT PRIMARY KEY,system_role TEXT);
 CREATE TABLE sites(id TEXT PRIMARY KEY,team_id TEXT);
+CREATE INDEX idx_sites_team ON sites(team_id);
 CREATE TABLE team_members(team_id TEXT,user_id TEXT,site_ids_json TEXT,role TEXT,PRIMARY KEY(team_id,user_id));
 INSERT INTO users VALUES('u','user');
 INSERT INTO sites VALUES('s','t');
@@ -196,6 +197,64 @@ INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('c',
     "p95",
     samples[37].toFixed(2),
   );
+  // Keep synthetic IDs realistic in width and use the same team index as D1.
+  const grant = (await invoke(access(pair))).grantId;
+  for (const count of [1, 10, 100, 1000]) {
+    await run("DELETE FROM sites WHERE id<>'s'");
+    if (count > 1)
+      await run(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?) INSERT INTO sites SELECT printf('00000000-0000-0000-0000-%012d',i),'t' FROM n",
+        count - 1,
+      );
+    for (const mode of ["static", "dynamic", "restricted"]) {
+      const restricted = mode === "restricted";
+      await run(
+        "UPDATE oauth_grants SET dynamic_team=? WHERE id=?",
+        Number(mode !== "static"),
+        grant,
+      );
+      await run(
+        "UPDATE team_members SET site_ids_json=?",
+        restricted ? '["s"]' : "[]",
+      );
+      const expected = mode === "dynamic" ? count : 1;
+      const durations = [];
+      let row;
+      for (let i = 0; i < 20; i++) {
+        const start = performance.now();
+        row = await invoke(measure);
+        durations.push(performance.now() - start);
+        assert.equal(row.count, expected);
+        assert.equal(row.writes, 0);
+        assert.equal(row.queries, 1);
+        assert.ok(
+          row.reads <= 40 + 4 * expected,
+          "site lookup must scale with visible IDs for these fixtures",
+        );
+      }
+      durations.sort((a, b) => a - b);
+      console.log(
+        "scope",
+        count,
+        mode,
+        "ids",
+        row.count,
+        "jsonBytes",
+        row.bytes,
+        "reads",
+        row.reads,
+        "p50",
+        durations[9].toFixed(2),
+        "p95",
+        durations[18].toFixed(2),
+      );
+    }
+    await run("UPDATE team_members SET site_ids_json='[\"absent\"]'");
+    assert.equal((await invoke(measure)).valid, false);
+    await run("UPDATE team_members SET site_ids_json='[]'");
+  }
+  await run("UPDATE oauth_grants SET dynamic_team=0 WHERE id=?", grant);
+  await run("DELETE FROM sites WHERE id<>'s'");
   const rotate = refresh(pair);
   for (const change of [
     { resource: resource + "/other" },
