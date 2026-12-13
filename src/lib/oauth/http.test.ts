@@ -634,6 +634,17 @@ for (const method of ["none", "client_secret_post"]) {
         ).toContain("serverInfo");
         const tool = async (name: string, args: object) =>
           (await rpc("tools/call", { name, arguments: args })).text();
+        const brief = await tool("get_help", {});
+        const listBytes = Buffer.byteLength(names);
+        const helpBytes = Buffer.byteLength(brief);
+        expect(listBytes).toBeLessThan(65536);
+        expect(helpBytes).toBeLessThan(16384);
+        console.info(
+          "MCP discovery bytes",
+          elevated ? 13 : 6,
+          listBytes,
+          helpBytes,
+        );
         expect(await tool("get_context", {})).toContain("teamId");
         const subject = { type: "site", id: "s" };
         expect(
@@ -647,6 +658,83 @@ for (const method of ["none", "client_secret_post"]) {
             params: { field: "geo.country" },
           }),
         ).toContain("resolvedRange");
+        const callResult = async (name: string, args: object) =>
+          JSON.parse(await tool(name, args)).result.structuredContent;
+        const capabilities = await callResult("discover", {
+          type: "capability",
+        });
+        const allQueries = Object.keys(
+          (await callResult("get_context", {})).reauthorization.queryScopes,
+        );
+        expect(allQueries.length).toBeGreaterThanOrEqual(23);
+        for (const item of allQueries) {
+          const help = await callResult("get_help", { topic: "query", item });
+          const scope =
+            item === "event_fields"
+              ? "event_schema:read"
+              : ["goal_summary", "goal_timeseries", "funnel"].includes(item)
+                ? "analysis:read"
+                : "analytics:read";
+          const allowed = elevated || scope === "analytics:read";
+          expect(help.scope, item).toBe(scope);
+          expect(help.available, item).toBe(allowed);
+          expect(capabilities.queries.includes(item), item).toBe(allowed);
+          expect(capabilities.teamQueries.includes(item), item).toBe(
+            allowed &&
+              [
+                "overview",
+                "comparison",
+                "timeseries",
+                "team_sites",
+                "breakdown",
+              ].includes(item),
+          );
+          expect(capabilities.siteQueries.includes(item), item).toBe(
+            allowed && item !== "team_sites",
+          );
+          const check = await rpc("tools/call", {
+            name: "query",
+            arguments: { type: item, mode: "validate", subject },
+          });
+          expect(check.status, item).toBe(allowed ? 200 : 403);
+        }
+        if (!elevated) {
+          const mixed = await rpc("tools/call", {
+            name: "query_batch",
+            arguments: {
+              queries: [
+                { id: "schema", type: "event_fields", subject },
+                { id: "goal", type: "goal_summary", subject },
+              ],
+            },
+          });
+          expect(mixed.status).toBe(403);
+          expect(
+            ((await mixed.json()) as { scope: string }).scope.split(" ").sort(),
+          ).toEqual(["analysis:read", "analytics:read", "event_schema:read"]);
+        } else {
+          const site = { type: "site", id: "s", view: "both", subject };
+          const data = await callResult("get_resource", site);
+          expect(data.definition.data).toMatchObject({
+            id: "s",
+            domain: "example.org",
+          });
+          expect(data.definition.data).not.toHaveProperty("sharing");
+          expect(data.meta.resolvedRange).toBeTruthy();
+          expect(
+            await tool("get_resource", { ...site, id: "outside" }),
+          ).toContain("isError");
+        }
+        const detail = await callResult("query", {
+          type: "event_detail",
+          subject,
+          params: { eventName: "signup" },
+        });
+        expect(Object.keys(detail.data).sort()).toEqual([
+          "eventName",
+          "summary",
+          "trend",
+        ]);
         const fieldsQuery = { type: "event_fields", subject };
         if (elevated) {
           const response = await tool("query", fieldsQuery);

@@ -16,6 +16,7 @@ import type { OAuthStore } from "@/lib/oauth/store";
 import {
   help,
   type Principal,
+  queryScopes,
   schemas,
   type Tool,
   toolsFor,
@@ -112,46 +113,29 @@ export async function mcp(
   ) {
     const type = call.params?.arguments?.type;
     const args = call.params?.arguments;
-    const definition = (q: unknown) => {
-      const input = q as { type?: unknown; filter?: { type?: unknown } } | null;
-      return (
-        (typeof input?.type === "string" &&
-          ["goal_summary", "goal_timeseries", "funnel"].includes(input.type)) ||
-        input?.filter?.type === "saved"
-      );
-    };
-    const needsFields =
-      (tool === "query" && type === "event_fields") ||
-      (tool === "query_batch" &&
-        Array.isArray(args?.queries) &&
-        args.queries.some(
-          (q) => (q as { type?: unknown } | null)?.type === "event_fields",
-        ));
-    const missing =
-      needsFields && !principal.scopes.includes("event_schema:read")
-        ? "event_schema:read"
-        : (tool === "get_record" || tool === "search_records") &&
-            (type === "session" ||
-              type === "visitor" ||
-              !!call.params?.arguments?.relatedTo)
-          ? "journey:read"
-          : Object.hasOwn(extra, tool)
-            ? extra[tool as Extra].scope
-            : (tool === "query" && definition(args)) ||
-                (tool === "process_filter" &&
-                  (args?.filter?.type === "saved" ||
-                    args?.other?.type === "saved")) ||
-                (tool === "query_batch" &&
-                  Array.isArray(args?.queries) &&
-                  args.queries.some(definition)) ||
-                (tool === "discover" && type === "resource")
-              ? "analysis:read"
-              : null;
-    if (missing && !principal.scopes.includes(missing)) {
+    const needed: string[] = [];
+    if (tool === "query") needed.push(...queryScopes(args));
+    if (tool === "query_batch" && Array.isArray(args?.queries))
+      for (const q of args.queries) needed.push(...queryScopes(q));
+    if (
+      (tool === "process_filter" &&
+        (args?.filter?.type === "saved" || args?.other?.type === "saved")) ||
+      (tool === "discover" && type === "resource")
+    )
+      needed.push("analysis:read");
+    if (Object.hasOwn(extra, tool)) needed.push(extra[tool as Extra].scope);
+    if (
+      (tool === "get_record" || tool === "search_records") &&
+      (type === "session" || type === "visitor" || args?.relatedTo)
+    )
+      needed.push("journey:read");
+    const combined = new Set([
+      ...principal.scopes,
+      ...needed.flatMap(requiredScopes),
+    ]);
+    if (combined.size > new Set(principal.scopes).size) {
       failed();
-      const scopes = Array.from(
-        new Set([...principal.scopes, ...requiredScopes(missing)]),
-      ).join(" ");
+      const scopes = Array.from(combined).join(" ");
       return Response.json(
         { error: "insufficient_scope", scope: scopes },
         {

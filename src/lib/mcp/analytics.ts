@@ -52,36 +52,117 @@ export interface Principal {
 }
 const dimension = z.enum(aggregateFields);
 const fields = dimension.options;
-const operations = {
-  team_sites: "team-sites",
-  comparison: "comparison",
-  comparison_breakdown: "comparison-breakdown",
-  performance_breakdown: "performance",
-  overview: "overview",
-  timeseries: "trend",
-  pages: "pages",
-  referrers: "referrers",
-  filter_values: "filter-values",
-  event_trend: "event-trend",
-  event_types: "event-types",
-  event_fields: "event-fields",
-  realtime: "realtime",
-  goal_summary: "goal-summary",
-  goal_timeseries: "goal-timeseries",
-  funnel: "funnel-analysis",
-  channels: "channels",
-  retention: "retention",
-  performance: "performance",
-  events: "event-summary",
-  breakdown: "dimension",
-  cross_breakdown: "cross-dimension",
+const registry = {
+  team_sites: {
+    operation: "team-sites",
+    subject: "team",
+    scope: "analytics:read",
+  },
+  comparison: {
+    operation: "comparison",
+    subject: "both",
+    scope: "analytics:read",
+  },
+  comparison_breakdown: {
+    operation: "comparison-breakdown",
+    subject: "site",
+    scope: "analytics:read",
+  },
+  performance_breakdown: {
+    operation: "performance",
+    subject: "site",
+    scope: "analytics:read",
+  },
+  overview: { operation: "overview", subject: "both", scope: "analytics:read" },
+  timeseries: { operation: "trend", subject: "both", scope: "analytics:read" },
+  pages: { operation: "pages", subject: "site", scope: "analytics:read" },
+  referrers: {
+    operation: "referrers",
+    subject: "site",
+    scope: "analytics:read",
+  },
+  filter_values: {
+    operation: "filter-values",
+    subject: "site",
+    scope: "analytics:read",
+  },
+  event_trend: {
+    operation: "event-trend",
+    subject: "site",
+    scope: "analytics:read",
+  },
+  event_detail: {
+    operation: "event-type-detail",
+    subject: "site",
+    scope: "analytics:read",
+  },
+  event_types: {
+    operation: "event-types",
+    subject: "site",
+    scope: "analytics:read",
+  },
+  event_fields: {
+    operation: "event-fields",
+    subject: "site",
+    scope: "event_schema:read",
+  },
+  realtime: { operation: "realtime", subject: "site", scope: "analytics:read" },
+  goal_summary: {
+    operation: "goal-summary",
+    subject: "site",
+    scope: "analysis:read",
+  },
+  goal_timeseries: {
+    operation: "goal-timeseries",
+    subject: "site",
+    scope: "analysis:read",
+  },
+  funnel: {
+    operation: "funnel-analysis",
+    subject: "site",
+    scope: "analysis:read",
+  },
+  channels: { operation: "channels", subject: "site", scope: "analytics:read" },
+  retention: {
+    operation: "retention",
+    subject: "site",
+    scope: "analytics:read",
+  },
+  performance: {
+    operation: "performance",
+    subject: "site",
+    scope: "analytics:read",
+  },
+  events: {
+    operation: "event-summary",
+    subject: "site",
+    scope: "analytics:read",
+  },
+  breakdown: {
+    operation: "dimension",
+    subject: "both",
+    scope: "analytics:read",
+  },
+  cross_breakdown: {
+    operation: "cross-dimension",
+    subject: "site",
+    scope: "analytics:read",
+  },
 } as const;
 const queryTypes = z.enum(
-  Object.keys(operations) as [
-    keyof typeof operations,
-    ...(keyof typeof operations)[],
+  Object.keys(registry) as [
+    keyof typeof registry,
+    ...(keyof typeof registry)[],
   ],
 );
+export function queryScopes(value: unknown) {
+  const q = value as { type?: unknown; filter?: { type?: unknown } } | null;
+  const type = queryTypes.safeParse(q?.type);
+  return [
+    ...(type.success ? [registry[type.data].scope] : []),
+    ...(q?.filter?.type === "saved" ? ["analysis:read"] : []),
+  ];
+}
 const pageLimit = z.number().int().min(1).max(100).default(20);
 const list = { limit: pageLimit, cursor: z.string().max(12288).optional() };
 const interval = z.enum(["hour", "day", "week", "month"]).default("day");
@@ -130,6 +211,7 @@ const options = {
   }),
   event_trend: z.strictObject({ interval }),
   event_types: z.strictObject(list),
+  event_detail: z.strictObject({ eventName: resourceId, interval }),
   event_fields: z.strictObject({ ...list, eventName: resourceId.optional() }),
   realtime: z.strictObject({}),
   goal_summary: z.strictObject({ goalId: resourceId }),
@@ -154,7 +236,7 @@ const options = {
     primaryLimit: z.number().int().min(1).max(20).default(10),
     secondaryLimit: z.number().int().min(1).max(10).default(5),
   }),
-};
+} satisfies Record<keyof typeof registry, z.ZodType>;
 
 const query = z.strictObject({
   type: queryTypes,
@@ -240,12 +322,11 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
   const access = siteAccess(principal);
   const all = access.kind === "all";
   const canReadDefinitions = principal.scopes.includes("analysis:read");
-  const allowedTypes = queryTypes.options.filter((t) =>
-    t === "event_fields"
-      ? principal.kind === "oauth" &&
-        principal.scopes.includes("event_schema:read")
-      : canReadDefinitions ||
-        !["goal_summary", "goal_timeseries", "funnel"].includes(t),
+  const allowedTypes = queryTypes.options.filter(
+    (type) =>
+      principal.scopes.includes(registry[type].scope) &&
+      (registry[type].scope !== "event_schema:read" ||
+        principal.kind === "oauth"),
   );
   const db = createDatabaseRuntime(env.DB);
   const now = Date.now();
@@ -304,20 +385,12 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
       throw Error("invalid_input");
     const siteId = input.subject.id;
     const team = input.subject.type === "team";
+    const entry = registry[input.type];
     if (
-      team &&
-      (siteId !== teamId ||
-        access.kind === "none" ||
-        ![
-          "team_sites",
-          "overview",
-          "timeseries",
-          "breakdown",
-          "comparison",
-        ].includes(input.type))
+      (team && (siteId !== teamId || access.kind === "none")) ||
+      (entry.subject !== "both" && entry.subject !== input.subject.type)
     )
       throw Error("denied");
-    if (!team && input.type === "team_sites") throw Error("invalid_input");
     const document = await filters(team ? "" : siteId, input.filter, abort);
     const range = resolveApiV1TimeRange(input.timeRange, now);
     if (
@@ -331,7 +404,7 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
       range.timeZone,
       now,
     );
-    const op = operations[input.type];
+    const op = entry.operation;
     const params = input.params ?? {};
     const validated = options[input.type].parse(params);
     const days = (Date.parse(range.to) - Date.parse(range.from)) / 86400000;
@@ -386,7 +459,9 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
       policy: {
         ...base.policy,
         revision: base.policy.revision + ":mcp-read-v1",
-        allowedOperations: new Set(Object.values(operations)),
+        allowedOperations: new Set(
+          allowedTypes.map((type) => registry[type].operation),
+        ),
         allowedDimensions: new Set(fields),
         allowedDetails: new Set<never>(),
         allowedFilters: new Set(fields),
@@ -511,6 +586,22 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
               pagination,
             },
           };
+        }
+        case "event-type-detail": {
+          const detail = await runtime.execute(
+            op,
+            {
+              ...baseQuery,
+              siteId,
+              ...options.event_detail.parse(params),
+              includeContext: false,
+              includeBreakdowns: false,
+            },
+            execution,
+          );
+          if (!detail.ok) return detail;
+          const { eventName, summary, trend } = detail.data;
+          return { ...detail, data: { eventName, summary, trend } };
         }
         case "event-types":
           return runtime.execute(
@@ -659,11 +750,13 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
           query.parse({
             subject,
             timeRange,
-            ...(type === "goal"
-              ? { type: "goal_summary", params: { goalId: id } }
-              : type === "funnel"
-                ? { type: "funnel", params: { funnelId: id } }
-                : { type: "overview", filter: { type: "saved", id } }),
+            ...(type === "site"
+              ? { type: "overview" }
+              : type === "goal"
+                ? { type: "goal_summary", params: { goalId: id } }
+                : type === "funnel"
+                  ? { type: "funnel", params: { funnelId: id } }
+                  : { type: "overview", filter: { type: "saved", id } }),
           }),
           signal,
         );
@@ -687,19 +780,19 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
           throw Error("invalid_topic");
         const topic = requested as Tool | undefined;
         if (item) {
-          if (topic !== "query" || !allowedTypes.includes(item))
-            throw Error("invalid_topic");
+          if (topic !== "query") throw Error("invalid_topic");
           return {
             item,
-            operation: operations[item],
+            operation: registry[item].operation,
+            available: allowedTypes.includes(item),
+            subject: registry[item].subject,
+            requiredScopes: requiredScopes(registry[item].scope),
             params: z.toJSONSchema(options[item], { io: "input" }),
-            scope: ["goal_summary", "goal_timeseries", "funnel"].includes(item)
-              ? "analysis:read"
-              : "analytics:read",
+            scope: registry[item].scope,
             example: {
               type: item,
               subject:
-                item === "team_sites"
+                registry[item].subject === "team"
                   ? { type: "team", id: "<team id>" }
                   : { type: "site", id: "<site id>" },
               mode: "validate",
@@ -778,7 +871,12 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
                 reauthorization: {
                   method:
                     "Register requested scopes if necessary, then start a new PKCE authorization with explicit consent.",
-                  eventFieldScopes: requiredScopes("event_schema:read"),
+                  queryScopes: Object.fromEntries(
+                    queryTypes.options.map((t) => [
+                      t,
+                      requiredScopes(registry[t].scope),
+                    ]),
+                  ),
                   journeyScopes: requiredScopes("journey:read"),
                   scopesByTool: Object.fromEntries(
                     Object.entries(extra).map(([tool, entry]) => [
@@ -840,13 +938,12 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
         if (type === "capability")
           return {
             queries: allowedTypes,
-            teamQueries: [
-              "overview",
-              "timeseries",
-              "team_sites",
-              "breakdown",
-              "comparison",
-            ],
+            teamQueries: allowedTypes.filter(
+              (t) => registry[t].subject !== "site",
+            ),
+            siteQueries: allowedTypes.filter(
+              (t) => registry[t].subject !== "team",
+            ),
           };
         const rows = await db.all<{ id: string }>({
           sql: "SELECT id,name,domain FROM sites WHERE team_id=? AND id>? AND instr(lower(name||' '||domain),lower(?))>0 AND (?=1 OR id IN (SELECT value FROM json_each(?))) ORDER BY id LIMIT ?",

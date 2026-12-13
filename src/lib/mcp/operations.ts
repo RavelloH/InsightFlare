@@ -32,10 +32,10 @@ export const extra = {
   get_resource: {
     scope: "analysis:read",
     description:
-      "Read a definition, data or both. Data returns goal summary, funnel analysis or overview with the shared filter applied.",
+      "Read a definition, data or both. Use a site ID matching subject.id for site overview. Data returns goal summary, funnel analysis or overview with the shared filter applied.",
     schema: z.strictObject({
       subject,
-      type: z.enum(["goal", "funnel", "saved_filter"]),
+      type: z.enum(["site", "goal", "funnel", "saved_filter"]),
       id,
       view: z.enum(["definition", "data", "both"]).default("definition"),
       timeRange: AnalyticsTimeRangeInputDtoSchema.optional(),
@@ -318,6 +318,18 @@ export async function runExtra(
   const context = { teamId, siteIds: [siteId] };
   const service = createResourceApplicationService(env);
   const execution = { signal };
+  if (parsed.type === "site") {
+    if (parsed.id !== siteId) throw Error("denied");
+    const site = await service.execute(
+      context,
+      "sites.get",
+      { siteId },
+      execution,
+    );
+    if (!site.ok) throw Error("unavailable");
+    const { id, name, domain, createdAt, updatedAt } = site.value;
+    return { data: { id, name, domain, createdAt, updatedAt } };
+  }
   if (parsed.type === "funnel") {
     const value = await service.execute(
       context,
