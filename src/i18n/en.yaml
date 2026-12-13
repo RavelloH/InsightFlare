@@ -4175,6 +4175,12 @@ siteAnnotations:
   truncated: "Some annotations are not shown. Open annotations to browse all history."
   ambiguousTime: "This local time occurs twice. Choose the UTC offset."
 integrations:
+  remove: "Remove"
+  updated: "Access updated"
+  expires: "Expires by"
+  previous: "Previous"
+  next: "Next"
+  disabled: "OAuth is disabled on this domain. Ask the administrator to configure OAUTH_ISSUER or use the configured domain."
   restrict: Limit to analytics
   restrictConfirm: Remove all permissions except aggregate analytics read access?
   restricted: Access limited to aggregate analytics

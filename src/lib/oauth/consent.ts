@@ -70,7 +70,22 @@ export async function consent(
     return error("access_denied", 403);
   if (!post && request.method !== "GET") return error();
   const session = await requireSession(request, env);
-  const zh = request.headers.get("accept-language")?.startsWith("zh");
+  const language =
+    request.headers
+      .get("accept-language")
+      ?.split(",")[0]
+      ?.trim()
+      .toLowerCase() ?? "";
+  const index = language.startsWith("ja")
+    ? 3
+    : /^zh-(tw|hk|hant)/.test(language)
+      ? 2
+      : language.startsWith("zh")
+        ? 1
+        : 0;
+  const locale = ["en", "zh", "zh-tw", "ja"][index];
+  const label = (en: string, zh: string, tw: string, ja: string) =>
+    [en, zh, tw, ja][index];
 
   const browser = request.headers
     .get("cookie")
@@ -164,7 +179,7 @@ export async function consent(
         sql: "INSERT INTO oauth_login_requests(hash,client_id,request_params,expires_at) VALUES(?,?,?,unixepoch()+600)",
         bindings: [digest(resume + "." + nonce), id, resumeParams.toString()],
       });
-      const login = new URL(zh ? "/zh/login" : "/en/login", issuer);
+      const login = new URL("/" + locale + "/login", issuer);
       login.searchParams.set("next", "/authorize?resume=" + resume);
       return new Response(null, {
         status: 303,
@@ -202,9 +217,18 @@ export async function consent(
       bindings: [digest(handle), id, user, sessionHash, JSON.stringify(saved)],
     });
     const host = new URL(redirect);
-    const paging = new URLSearchParams(params);
-    paging.delete("site_search");
-    paging.delete("site_after");
+    const paging = new URLSearchParams();
+    for (const key of [
+      "client_id",
+      "response_type",
+      "redirect_uri",
+      "state",
+      "resource",
+      "scope",
+      "code_challenge_method",
+      "code_challenge",
+    ])
+      if (params.has(key)) paging.set(key, params.get(key)!);
     const hidden = Array.from(
       paging,
       ([k, v]) =>
@@ -212,15 +236,15 @@ export async function consent(
     ).join("");
     paging.set("site_search", search);
     paging.set("site_after", sites.results[99]?.id ?? "");
-    return documentResponse(`<strong>InsightFlare</strong><h1>${zh ? "授权访问" : "Authorize access"}</h1>
+    return documentResponse(`<strong>InsightFlare</strong><h1>${label("Authorize access", "授权访问", "授權存取", "アクセスを許可")}</h1>
  <p>${escape(session.displayName || session.username)} · ${escape(resource)}</p>
- <p><bdi>${escape(client.name)}</bdi> (${zh ? "未经验证" : "unverified"})</p>
- <p>${zh ? "回调地址" : "Callback"} · <bdi>${escape(host.host)}</bdi> ${host.protocol === "http:" ? "(loopback)" : ""}</p>
- <p>${zh ? "基础权限为读取所选站点的汇总分析数据。" : "Base permission: read aggregate analytics for selected sites."} <code>${scope}</code></p>
- <form method="get" action="/authorize">${hidden}<label>${zh ? "搜索团队、站点或域名" : "Search team, site or domain"} <input name="site_search" maxlength="96" value="${escape(search)}"></label><button>${zh ? "搜索" : "Search"}</button></form>
- ${sites.results.length > 100 ? `<a href="/authorize?${escape(paging.toString())}">${zh ? "下一页" : "Next page"}</a>` : ""}
+ <p><bdi>${escape(client.name)}</bdi> (${label("unverified", "未经验证", "未經驗證", "未確認")})</p>
+ <p>${label("Callback", "回调地址", "回呼網址", "コールバック")} · <bdi>${escape(host.host)}</bdi> ${host.protocol === "http:" ? "(loopback)" : ""}</p>
+ <p>${label("Base permission: read aggregate analytics for selected sites.", "基础权限为读取所选站点的汇总分析数据。", "基本權限為讀取所選網站的彙總分析資料。", "選択したサイトの集計データの読み取りを許可します。")} <code>${scope}</code></p>
+ <form method="get" action="/authorize">${hidden}<label>${label("Search team, site or domain", "搜索团队、站点或域名", "搜尋團隊、網站或網域", "チーム、サイト、ドメインを検索")} <input name="site_search" maxlength="96" value="${escape(search)}"></label><button>${label("Search", "搜索", "搜尋", "検索")}</button></form>
+ ${sites.results.length > 100 ? `<a href="/authorize?${escape(paging.toString())}">${label("Next page", "下一页", "下一頁", "次へ")}</a>` : ""}
  <form method="post" action="/authorize"><input type="hidden" name="handle" value="${handle}">
- <fieldset><legend>${zh ? "勾选同一团队下的站点，新增站点不会自动授权" : "Select sites in one team. Future sites are excluded."}</legend>
+ <fieldset><legend>${label("Select sites in one team. Future sites are excluded.", "勾选同一团队下的站点，新增站点不会自动授权", "勾選同一團隊下的網站，新增網站不會自動授權", "同じチームのサイトを選択してください。今後追加されるサイトは対象外です。")}</legend>
  ${sites.results
    .slice(0, 100)
    .map(
@@ -236,10 +260,10 @@ export async function consent(
    )
    .map(
      ([key, labels]) =>
-       `<p><label><input type="checkbox" name="${key}" value="yes"> ${labels[zh ? 1 : 0]} <code>${key}</code></label></p>`,
+       `<p><label><input type="checkbox" name="${key}" value="yes"> ${labels[index]} <code>${key}</code></label></p>`,
    )
    .join("")}
- <button name="decision" value="deny" formnovalidate>${zh ? "拒绝" : "Deny"}</button><button name="decision" value="approve">${zh ? "允许" : "Allow"}</button></form>`);
+ <button name="decision" value="deny" formnovalidate>${label("Deny", "拒绝", "拒絕", "拒否")}</button><button name="decision" value="approve">${label("Allow", "允许", "允許", "許可")}</button></form>`);
   }
   if (!session) return error("access_denied", 403);
   const user = session.userId;
@@ -330,6 +354,6 @@ export async function consent(
   );
   const href = escape(target.href);
   return documentResponse(
-    `<meta http-equiv="refresh" content="0;url=${href}"><a rel="noreferrer" href="${href}">${zh ? "返回应用" : "Return to application"}</a>`,
+    `<meta http-equiv="refresh" content="0;url=${href}"><a rel="noreferrer" href="${href}">${label("Return to application", "返回应用", "返回應用程式", "アプリに戻る")}</a>`,
   );
 }

@@ -29,6 +29,8 @@ interface Grant {
   name: string;
   team: string;
   site: string | null;
+  sites: { id: string; name: string }[];
+  expires_at: number;
   scope: string;
   host: string;
   created_at: number;
@@ -39,14 +41,23 @@ const endpoint = "/oauth/grants";
 function Page() {
   const { messages, locale, dashboardRoot } = Route.useRouteContext();
   const t = messages.integrations;
+  const [offset, setOffset] = useState(0);
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
   const grants = useQuery({
-    queryKey: ["oauth-grants", dashboardRoot?.user.id],
+    queryKey: ["oauth-grants", dashboardRoot?.user.id, offset],
     queryFn: async ({ signal }) => {
-      const response = await fetch(endpoint, { signal, cache: "no-store" });
-      if (!response.ok) throw Error("unavailable");
-      return (await response.json()) as { url: string; grants: Grant[] };
+      const response = await fetch(endpoint + "?offset=" + offset, {
+        signal,
+        cache: "no-store",
+      });
+      if (!response.ok)
+        throw Error(response.status === 404 ? "disabled" : "unavailable");
+      return (await response.json()) as {
+        url: string;
+        grants: Grant[];
+        next: number | null;
+      };
     },
     retry: false,
     staleTime: 0,
@@ -54,15 +65,19 @@ function Page() {
   if (!dashboardRoot) throw notFound();
   async function updateGrant(
     id: string,
-    mode: "client" | "grant" | "restrict",
+    mode: "client" | "grant" | "restrict" | "remove_site",
+    details: Record<string, string> = {},
+    label?: string,
   ) {
     if (
       !window.confirm(
-        mode === "restrict"
-          ? t.restrictConfirm
-          : mode === "client"
-            ? t.confirmAll
-            : t.confirm,
+        label
+          ? t.remove + " " + label + "?"
+          : mode === "restrict"
+            ? t.restrictConfirm
+            : mode === "client"
+              ? t.confirmAll
+              : t.confirm,
       )
     )
       return;
@@ -70,11 +85,13 @@ function Page() {
     try {
       const response = await fetch(endpoint, {
         method: "POST",
-        body: new URLSearchParams({ id, mode }),
+        body: new URLSearchParams({ id, mode, ...details }),
       });
       if (!response.ok) throw Error();
       await grants.refetch();
-      setNotice(mode === "restrict" ? t.restricted : t.revoked);
+      setNotice(
+        label ? t.updated : mode === "restrict" ? t.restricted : t.revoked,
+      );
     } catch {
       setNotice(t.failed);
     } finally {
@@ -116,7 +133,13 @@ function Page() {
             <p className="text-sm text-muted-foreground">{t.instructions}</p>
           </>
         ) : (
-          <p role="status">{grants.isPending ? t.loading : t.unavailable}</p>
+          <p role="status">
+            {grants.isPending
+              ? t.loading
+              : grants.error?.message === "disabled"
+                ? t.disabled
+                : t.unavailable}
+          </p>
         )}
       </section>
       <p aria-live="polite" className="text-sm">
@@ -142,8 +165,75 @@ function Page() {
               {t.created} {date(g.created_at)} · {t.used}{" "}
               {g.last_used_at ? date(g.last_used_at) : "—"}
             </p>
+            <p>
+              {t.expires} {date(g.expires_at)}
+            </p>
             {g.active ? (
               <div className="flex flex-wrap gap-2">
+                {g.sites.length > 1
+                  ? g.sites.map((site) => (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        key={site.id}
+                        disabled={pending}
+                        onClick={() =>
+                          void updateGrant(
+                            g.id,
+                            "remove_site",
+                            { site: site.id },
+                            site.name,
+                          )
+                        }
+                      >
+                        {t.remove} {site.name}
+                      </Button>
+                    ))
+                  : null}
+                {g.scope
+                  .split(" ")
+                  .filter((s) => s !== "analytics:read")
+                  .map((s) => (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      key={s}
+                      disabled={pending}
+                      onClick={() =>
+                        void updateGrant(
+                          g.id,
+                          "restrict",
+                          {
+                            scope: g.scope
+                              .split(" ")
+                              .filter(
+                                (key) =>
+                                  key !== s &&
+                                  (s !== "analytics_detail:read" ||
+                                    key !== "journey:read") &&
+                                  (s !== "analysis:read" ||
+                                    ![
+                                      "analysis:write",
+                                      "analysis:delete",
+                                    ].includes(key)),
+                              )
+                              .join(" "),
+                          },
+                          s === "analytics_detail:read" &&
+                            g.scope.includes("journey:read")
+                            ? "analytics_detail:read, journey:read"
+                            : s === "analysis:read"
+                              ? g.scope
+                                  .split(" ")
+                                  .filter((key) => key.startsWith("analysis:"))
+                                  .join(", ")
+                              : s,
+                        )
+                      }
+                    >
+                      {t.remove} {s}
+                    </Button>
+                  ))}
                 {g.scope !== "analytics:read" ? (
                   <Button
                     size="sm"
@@ -176,6 +266,19 @@ function Page() {
             )}
           </article>
         ))}
+        {offset > 0 ? (
+          <Button
+            variant="outline"
+            onClick={() => setOffset(Math.max(0, offset - 50))}
+          >
+            {t.previous}
+          </Button>
+        ) : null}
+        {data?.next ? (
+          <Button variant="outline" onClick={() => setOffset(data.next ?? 0)}>
+            {t.next}
+          </Button>
+        ) : null}
       </section>
       <section className="space-y-3 border-t pt-5">
         <h2 className="text-lg font-medium">{t.developer}</h2>

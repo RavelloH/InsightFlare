@@ -4050,6 +4050,12 @@ siteAnnotations:
   truncated: "部分標註未顯示，請開啟標註管理查看完整歷史。"
   ambiguousTime: "此本地時間出現兩次，請選擇對應的 UTC 偏移。"
 integrations:
+  remove: "移除"
+  updated: "已更新存取權限"
+  expires: "最遲到期時間"
+  previous: "上一頁"
+  next: "下一頁"
+  disabled: "此網域未啟用 OAuth。請使用已設定的網域，或聯絡管理員設定 OAUTH_ISSUER。"
   restrict: 僅保留彙總讀取
   restrictConfirm: 移除此授權的所有附加權限，僅保留彙總分析讀取？
   restricted: 已限制為僅讀取彙總分析

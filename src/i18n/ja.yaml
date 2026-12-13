@@ -4063,6 +4063,12 @@ siteAnnotations:
   truncated: "一部の注釈が表示されていません。注釈管理ですべての履歴を確認できます。"
   ambiguousTime: "このローカル時刻は2回発生します。UTC オフセットを選択してください。"
 integrations:
+  remove: "削除"
+  updated: "アクセス権を更新しました"
+  expires: "有効期限の上限"
+  previous: "前へ"
+  next: "次へ"
+  disabled: "このドメインで OAuth は無効です。設定されたドメインを使うか、管理者に OAUTH_ISSUER の設定を依頼してください。"
   restrict: 集計データのみに制限
   restrictConfirm: 集計データの読み取り以外の権限をすべて削除しますか？
   restricted: 集計データの読み取りのみに制限しました
