@@ -928,23 +928,43 @@ export function createResourceApplicationService(
             return failed("invalid_input") as never;
           throw error;
         }
-        const id = crypto.randomUUID();
+        const id = context.goalCreateKey
+          ? "mcp_" +
+            (await sha256Hex(
+              JSON.stringify([context.teamId, site.id, context.goalCreateKey]),
+            ))
+          : crypto.randomUUID();
         const now = Math.floor(Date.now() / 1_000);
-        await database(env).run(
-          compileD1Mutation(
-            insert(schema.analysis_definitions, {
-              id: param(id),
-              site_id: param(site.id),
-              kind: param("goal"),
-              name: param(value.name.trim()),
-              config_json: param(encoded.configJson),
-              config_version: param(encoded.configVersion),
-              created_at: param(now),
-              updated_at: param(now),
-            }),
-            { tag: "api_v1.goals.insert" },
-          ),
-        );
+        try {
+          await database(env).run(
+            compileD1Mutation(
+              insert(schema.analysis_definitions, {
+                id: param(id),
+                site_id: param(site.id),
+                kind: param("goal"),
+                name: param(value.name.trim()),
+                config_json: param(encoded.configJson),
+                config_version: param(encoded.configVersion),
+                created_at: param(now),
+                updated_at: param(now),
+              }),
+              { tag: "api_v1.goals.insert" },
+            ),
+          );
+        } catch (error) {
+          if (!context.goalCreateKey) throw error;
+          // The primary key arbitrates simultaneous retries. Never replace an
+          // existing definition or resurrect an archived goal on a retry.
+          const prior = await goalById(env, site.id, id);
+          if (!prior) throw error;
+          if (
+            prior.name !== value.name.trim() ||
+            prior.config_json !== encoded.configJson ||
+            prior.config_version !== encoded.configVersion
+          )
+            return failed("invalid_input") as never;
+          return ok(await goalResource(prior)) as never;
+        }
         return ok(
           await goalResource({
             id,

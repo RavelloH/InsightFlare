@@ -1,6 +1,11 @@
 import {
   createAnalysisDefinitionReader,
+  handlePlannedSiteChannels,
+  handlePlannedSiteEventsTimeseries,
   handlePlannedSiteOverview,
+  handlePlannedSitePerformanceSummary,
+  handlePlannedSitePerformanceTimeseries,
+  handlePlannedSiteRetention,
   handlePlannedSiteTimeseries,
 } from "@/lib/api-v1";
 import { createDatabaseRuntime } from "@/lib/db";
@@ -29,11 +34,23 @@ export async function oauthApi(request: Request, env: Env, token: string) {
       status: 401,
       headers: { "WWW-Authenticate": challenge },
     });
-  const match =
-    /^\/api\/v1\/sites\/([^/]+)\/analytics\/(overview|timeseries)$/.exec(
-      url.pathname,
-    );
-  if (!match || !principal.scopes.includes("analytics:read"))
+  const handlers = {
+    overview: handlePlannedSiteOverview,
+    timeseries: handlePlannedSiteTimeseries,
+    channels: handlePlannedSiteChannels,
+    "retention/cohorts": handlePlannedSiteRetention,
+    "performance/summary": handlePlannedSitePerformanceSummary,
+    "performance/timeseries": handlePlannedSitePerformanceTimeseries,
+    "events/timeseries": handlePlannedSiteEventsTimeseries,
+  };
+  const match = /^\/api\/v1\/sites\/([^/]+)\/analytics\/(.+)$/.exec(
+    url.pathname,
+  );
+  if (
+    !match ||
+    !Object.hasOwn(handlers, match[2]) ||
+    !principal.scopes.includes("analytics:read")
+  )
     return new Response(null, {
       status: 403,
       headers: {
@@ -43,10 +60,7 @@ export async function oauthApi(request: Request, env: Env, token: string) {
   const siteId = match[1];
   if (!includesSite(siteAccess(principal), siteId))
     return new Response(null, { status: 404 });
-  const handler =
-    match[2] === "overview"
-      ? handlePlannedSiteOverview
-      : handlePlannedSiteTimeseries;
+  const handler = handlers[match[2] as keyof typeof handlers];
   return handler(
     request,
     principal,

@@ -41,7 +41,14 @@ export function createApiV1SiteQueryContext(
       policy: {
         ...context.policy,
         revision: context.policy.revision + ":oauth-aggregate-v1",
-        allowedOperations: new Set(["overview", "trend"]),
+        allowedOperations: new Set([
+          "overview",
+          "trend",
+          "channels",
+          "retention",
+          "performance",
+          "event-trend",
+        ]),
         allowedFilters: new Set(aggregateFields),
         allowedDetails: new Set(),
       },

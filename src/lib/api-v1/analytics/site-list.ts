@@ -82,12 +82,17 @@ import {
   type FilterDocument,
   isReportingTimeZone,
   parseApiV1FilterDocument,
-  siteQueryContext,
 } from "@/lib/edge/analytics/contract";
 import {
   type ApiKeyPrincipal,
   canAccessSiteId,
 } from "@/lib/edge/auth/api-key-auth";
+import {
+  aggregateFilter,
+  type AnalyticsPrincipal,
+} from "@/lib/edge/auth/principal";
+
+import { createApiV1SiteQueryContext } from "./query-context";
 const MAX_BODY_BYTES = 64 * 1024;
 export interface SiteListReaderInput {
   readonly siteId: string;
@@ -400,7 +405,7 @@ async function handlePlannedSiteList<
   },
 >(
   request: Request,
-  principal: ApiKeyPrincipal,
+  principal: AnalyticsPrincipal,
   siteId: string,
   schema: z.ZodType<Input>,
   operation: AnalyticsOperationId,
@@ -445,10 +450,14 @@ async function handlePlannedSiteList<
   if (!principal.scopes.includes("analytics:read")) {
     return errorResponse("missing_scope");
   }
-  if ((principal.status ?? "active") !== "active") {
+  if (!("kind" in principal) && (principal.status ?? "active") !== "active") {
     return errorResponse("missing_scope");
   }
-  if (!canAccessSiteId(principal, siteId)) {
+  const trusted = createApiV1SiteQueryContext(principal, siteId);
+  if (
+    !trusted.ok ||
+    (!("kind" in principal) && !canAccessSiteId(principal, siteId))
+  ) {
     return errorResponse("resource_not_found");
   }
   if (
@@ -500,6 +509,8 @@ async function handlePlannedSiteList<
         : fromInputIssues([{ path: "filter", code: "invalid_filter" }]),
     );
   }
+  if ("kind" in principal && filters.root && !aggregateFilter(filters.root))
+    return errorResponse("missing_scope");
   if (execution.signal?.aborted) return cancelledResponse();
   if (
     typeof execution.deadlineMs === "number" &&
@@ -526,7 +537,7 @@ async function handlePlannedSiteList<
     const serviceResult = await createApiV1QueryApplicationAdapter().execute(
       {
         operation,
-        context: siteQueryContext(siteId, "api-v1"),
+        context: trusted.context,
         query,
         rawRequest: input,
         executor,
@@ -646,7 +657,7 @@ export function handlePlannedSiteReferrers(
 /** Planned channels adapter; Hono registration remains rollout-gated. */
 export function handlePlannedSiteChannels(
   request: Request,
-  principal: ApiKeyPrincipal,
+  principal: AnalyticsPrincipal,
   siteId: string,
   executor: AnalyticsQueryExecutor,
   execution?: ExecutionContext,
@@ -686,7 +697,7 @@ export function handlePlannedSiteFilterValues(
 /** Planned retention cohorts adapter; Hono registration remains rollout-gated. */
 export function handlePlannedSiteRetention(
   request: Request,
-  principal: ApiKeyPrincipal,
+  principal: AnalyticsPrincipal,
   siteId: string,
   executor: AnalyticsQueryExecutor,
   execution?: ExecutionContext,
@@ -706,7 +717,7 @@ export function handlePlannedSiteRetention(
 /** Planned performance summary adapter; Hono registration remains rollout-gated. */
 export function handlePlannedSitePerformanceSummary(
   request: Request,
-  principal: ApiKeyPrincipal,
+  principal: AnalyticsPrincipal,
   siteId: string,
   executor: AnalyticsQueryExecutor,
   execution?: ExecutionContext,
@@ -726,7 +737,7 @@ export function handlePlannedSitePerformanceSummary(
 /** Planned performance timeseries adapter; Hono registration remains rollout-gated. */
 export function handlePlannedSitePerformanceTimeseries(
   request: Request,
-  principal: ApiKeyPrincipal,
+  principal: AnalyticsPrincipal,
   siteId: string,
   executor: AnalyticsQueryExecutor,
   execution?: ExecutionContext,
@@ -789,7 +800,7 @@ export function handlePlannedSiteEventsSummary(
 /** Planned event timeseries adapter; Hono registration remains rollout-gated. */
 export function handlePlannedSiteEventsTimeseries(
   request: Request,
-  principal: ApiKeyPrincipal,
+  principal: AnalyticsPrincipal,
   siteId: string,
   executor: AnalyticsQueryExecutor,
   execution?: ExecutionContext,

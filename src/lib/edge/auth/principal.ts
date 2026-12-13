@@ -36,6 +36,10 @@ export function includesSite(access: SiteAccess, id: string) {
 }
 export const aggregateFields = [
   "geo.country",
+  "geo.continent",
+  "client.os",
+  "client.language",
+  "client.browserEngine",
   "client.browser",
   "client.deviceType",
 ] as const;
