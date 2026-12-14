@@ -18,6 +18,7 @@ import { v1Routes } from "@/lib/hono/routes/v1";
 
 import { digest, opaque } from "./core";
 import { callback, registered } from "./http";
+import { allSupportedScopes, supported } from "./scopes";
 import { UserOAuthStore } from "./user-store";
 
 it("keeps integrations disabled on unconfigured or secondary origins", async () => {
@@ -255,7 +256,7 @@ for (const method of ["none", "client_secret_post"]) {
         expect(publicClient).toMatchObject({
           application_type: "native",
           grant_types: ["authorization_code"],
-          scope: "analytics:read",
+          scope: allSupportedScopes,
         });
         expect(publicClient).not.toHaveProperty("ignored_extension");
         const authParams = new URLSearchParams({
@@ -296,17 +297,31 @@ for (const method of ["none", "client_secret_post"]) {
             )
           ).status,
         ).toBe(400);
-        const rejected = await send(
-          "/authorize?" + authParams + "&scope=analytics:read+analysis:read",
+        // Old DCR records may still store only the former default scope.
+        db.prepare(
+          "UPDATE oauth_clients SET allowed_scope='analytics:read' WHERE id=?",
+        ).run(publicClient.client_id);
+        const hintedPage = await send(
+          "/authorize?" +
+            authParams +
+            "&scope=analytics:read+analysis:read+unknown:scope",
           { headers: { cookie } },
         );
-        expect(rejected.status).toBe(303);
-        const location = new URL(rejected.headers.get("location")!);
-        expect(Object.fromEntries(location.searchParams)).toEqual({
-          state: "ok",
-          iss: origin,
-          error: "invalid_scope",
+        const requestedHandle = handleOf(hintedPage);
+        expect(
+          await (
+            await send("/oauth/consent?handle=" + requestedHandle, {
+              headers: { cookie },
+            })
+          ).json(),
+        ).toMatchObject({
+          allowedScopes: supported,
+          requestedScopes: ["analytics:read", "analysis:read"],
         });
+        expect(
+          (await submitConsent({ handle: requestedHandle, decision: "deny" }))
+            .status,
+        ).toBe(200);
         db.prepare(
           "INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('manual:test','test',?,'manual',unixepoch()+3600)",
         ).run(JSON.stringify(native.redirect_uris));
@@ -334,7 +349,7 @@ for (const method of ["none", "client_secret_post"]) {
           await submitConsent({
             handle: codeOnlyHandle,
             decision: "approve",
-            selection: selection(["s"]),
+            selection: selection(["s"], "analytics:read analysis:read"),
           }),
         );
         const accessOnly = await post("/oauth/token", {
@@ -343,9 +358,14 @@ for (const method of ["none", "client_secret_post"]) {
           redirect_uri: authParams.get("redirect_uri")!,
           code_verifier: "x".repeat(43),
           code: codeOnly,
+          scope: "analytics:read analysis:read analysis:write",
         });
         expect(accessOnly.status).toBe(200);
-        expect(await accessOnly.json()).not.toHaveProperty("refresh_token");
+        const accessOnlyResult = await accessOnly.json();
+        expect(accessOnlyResult).not.toHaveProperty("refresh_token");
+        expect(accessOnlyResult).toMatchObject({
+          scope: "analytics:read analysis:read",
+        });
         db.prepare("DELETE FROM oauth_clients WHERE id=?").run(
           publicClient.client_id,
         );
@@ -427,7 +447,10 @@ for (const method of ["none", "client_secret_post"]) {
             (
               await submitConsent({
                 ...approval,
-                selection: selection(["s"], "analytics:read analysis:read"),
+                selection: selection(
+                  ["s"],
+                  "analytics:read analysis:read analysis:write",
+                ),
               })
             ).status,
           ).toBe(403);

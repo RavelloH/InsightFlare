@@ -5,7 +5,7 @@ import { readBoundedBody } from "@/lib/api-v1/application/request-budget";
 import { digest } from "./core";
 import { callback } from "./http";
 import { parseProtocolJson } from "./json";
-import { supported, validScopes } from "./scopes";
+import { allSupportedScopes, supported, validScopes } from "./scopes";
 import type { UserOAuthStore } from "./user-store";
 
 // Reviewed clients keep their pinned redirects and authentication method.
@@ -151,7 +151,7 @@ const genericMetadata = z.object({
     .optional(),
   response_types: z.tuple([z.literal("code")]).optional(),
   application_type: z.enum(["web", "native"]).optional(),
-  scope: z.string().refine(validScopes).optional(),
+  scope: z.string().optional(),
 });
 type GenericClient = {
   name: string;
@@ -184,7 +184,7 @@ async function genericClient(id: string): Promise<GenericClient | null> {
   return {
     name: d.client_name ?? new URL(id).hostname,
     redirects: [...d.redirect_uris].sort(),
-    allowedScope: (d.scope ?? scope).split(" ").sort().join(" "),
+    allowedScope: allSupportedScopes,
     allowRefresh: Number(d.grant_types?.includes("refresh_token") ?? true),
   };
 }
@@ -197,7 +197,6 @@ export async function verifiedClient(id: string) {
     !doc.grant_types.includes("authorization_code") ||
     !doc.grant_types.includes("refresh_token") ||
     !doc.response_types.includes("code") ||
-    doc.scope !== undefined ||
     doc.redirect_uris.length !== pin.redirects.length ||
     !pin.redirects.every((uri) => doc.redirect_uris.includes(uri))
   )
@@ -365,7 +364,16 @@ async function synchronizeGeneric(
   if (found) {
     if (found.disabled || !currentBinding(found)) return false;
     // A changed security binding may never silently update an existing grant.
-    if (found.cimd_binding !== fingerprint) {
+    // Keep legacy binding fingerprints intact; remote scope is not a security policy.
+    if (
+      found.cimd_binding !==
+      genericBinding(
+        id,
+        client.redirects,
+        found.allowed_scope,
+        client.allowRefresh,
+      )
+    ) {
       await store.db.run({
         sql: "UPDATE oauth_clients SET disabled=1 WHERE id=? AND disabled=0 AND cimd_revision=2 AND cimd_binding=? AND EXISTS(SELECT 1 FROM configs WHERE config_key='instance' AND json_extract(value_json,'$.epoch')=?)",
         bindings: [id, found.cimd_binding, store.epoch],

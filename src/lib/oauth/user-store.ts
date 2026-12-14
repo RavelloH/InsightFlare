@@ -14,10 +14,11 @@ import {
   GrantAccessResolver,
   grantSiteAccess,
 } from "./grant-access";
-import { scope, validScopes } from "./scopes";
+import { clientScopeCeilingSql, scope, validScopes } from "./scopes";
 
 type UserBinding = Binding & {
   role: null;
+  allowed_scope: string;
   revision: number;
   client_id: string;
   redirects: string;
@@ -47,14 +48,14 @@ AND EXISTS(SELECT 1 FROM team_members m JOIN sites s ON s.team_id=m.team_id WHER
 const credential =
   "t.grant_id=g.id AND t.version=g.version AND t.expires_at>unixepoch() AND t.attempts<5";
 const selection =
-  "g.id AS grant_id,g.version,g.revision,g.user_id,g.access_mode,g.scope,g.resource,g.redirect_uri,t.challenge,t.issued_scope,NULL AS role,g.system_role,g.allow_refresh,g.allowed_scope,g.client_id,g.redirects,g.cimd_revision,g.cimd_binding,g.last_used_at";
+  "g.id AS grant_id,g.version,g.revision,g.user_id,g.access_mode,g.scope,g.resource,g.redirect_uri,t.challenge,t.issued_scope,NULL AS role,g.system_role,g.allow_refresh,g.allowed_scope,g.scope_ceiling,g.client_id,g.redirects,g.cimd_revision,g.cimd_binding,g.last_used_at";
 
 function isValidBinding(row: UserBinding | null): row is UserBinding {
   return (
     !!row &&
     currentBinding(row) &&
     validScopes(row.scope) &&
-    validScopes(row.allowed_scope) &&
+    validScopes(row.scope_ceiling) &&
     (row.issued_scope === null || validScopes(row.issued_scope))
   );
 }
@@ -68,7 +69,7 @@ export class UserOAuthStore implements ExchangeStore {
 
   async lookup(input: Exchange) {
     const row = await this.db.first<UserBinding>({
-      sql: `SELECT ${selection} FROM oauth_credentials t JOIN (SELECT g.*,c.redirects,c.cimd_revision,c.cimd_binding,c.allow_refresh,c.allowed_scope,u.system_role ${live} AND g.client_id=?) g ON g.id=t.grant_id
+      sql: `SELECT ${selection} FROM oauth_credentials t JOIN (SELECT g.*,c.redirects,c.cimd_revision,c.cimd_binding,c.allow_refresh,c.allowed_scope,${clientScopeCeilingSql} AS scope_ceiling,u.system_role ${live} AND g.client_id=?) g ON g.id=t.grant_id
  WHERE t.hash=? AND t.kind=? AND t.version=g.version AND t.expires_at>unixepoch() AND t.attempts<5`,
       bindings: [this.epoch, input.clientId, digest(input.token), input.kind],
       tag: "oauth.v2.lookup",
@@ -176,7 +177,7 @@ export class UserOAuthStore implements ExchangeStore {
   ): Promise<UserOAuthIdentity | null> {
     const row = await this.db.first<UserBinding>({
       sql: `SELECT ${selection}
- FROM oauth_credentials t JOIN (SELECT g.*,c.redirects,c.cimd_revision,c.cimd_binding,c.allow_refresh,c.allowed_scope,u.system_role ${live} AND g.resource=?) g ON g.id=t.grant_id
+ FROM oauth_credentials t JOIN (SELECT g.*,c.redirects,c.cimd_revision,c.cimd_binding,c.allow_refresh,c.allowed_scope,${clientScopeCeilingSql} AS scope_ceiling,u.system_role ${live} AND g.resource=?) g ON g.id=t.grant_id
  WHERE t.hash=? AND t.kind='access' AND t.consumed_by IS NULL AND t.version=g.version AND t.expires_at>unixepoch() AND t.attempts<5`,
       bindings: [this.epoch, resource, digest(token)],
       tag: "oauth.v2.authenticate",
@@ -188,7 +189,7 @@ export class UserOAuthStore implements ExchangeStore {
       .filter(
         (s) =>
           issuedScopes.includes(s) &&
-          row.allowed_scope.split(" ").includes(s) &&
+          row.scope_ceiling.split(" ").includes(s) &&
           (s !== "system:read" || row.system_role === "admin"),
       );
     if (!scopes.includes(scope) || !validScopes(scopes.join(" "))) return null;

@@ -15,6 +15,7 @@ import { loadMigrations } from "../../../scripts/schema/database";
 import { digest, exchange, opaque } from "./core";
 import { type GrantAccessContext, GrantAccessResolver } from "./grant-access";
 import { oauthEndpoint } from "./http";
+import { supported } from "./scopes";
 import { beginUserConsent } from "./user-consent";
 import { userGrantApi } from "./user-grant-api";
 import { type GrantSelection, UserGrantService } from "./user-grants";
@@ -404,7 +405,13 @@ describe("V2 user-owned token exchange", () => {
   it("rotates refresh tokens without expanding the issued ceiling and revokes on replay", async () => {
     const { db, store } = tokenFixture();
     const input = issueCode(db);
-    const token = await exchange(store, { ...input, scope: "analytics:read" });
+    db.exec(
+      "UPDATE oauth_grants SET scope='analytics:read' WHERE id='everything'",
+    );
+    const token = await exchange(store, {
+      ...input,
+      scope: "analytics:read analysis:read",
+    });
     expect(token?.scope).toBe("analytics:read");
     const refresh = {
       kind: "refresh" as const,
@@ -509,13 +516,11 @@ describe("V2 user-owned token exchange", () => {
   it("does not issue refresh for code-only clients or grant system access to a non-admin", async () => {
     const { db, store } = tokenFixture();
     db.exec("UPDATE oauth_clients SET allow_refresh=0 WHERE id='client'");
-    expect(
-      await exchange(store, {
-        ...issueCode(db),
-        scope: "analytics:read system:read",
-      }),
-    ).toBeNull();
-    const token = await exchange(store, issueCode(db));
+    const token = await exchange(store, {
+      ...issueCode(db),
+      scope: "analytics:read system:read",
+    });
+    expect(token).not.toBeNull();
     expect(token?.refresh_token).toBeUndefined();
     expect(token?.scope.split(" ")).not.toContain("system:read");
     db.exec("UPDATE users SET system_role='admin' WHERE id='u'");
@@ -834,6 +839,104 @@ describe("V2 consent creation and editing", () => {
       "access_denied",
     );
     expect(deny?.grantId).toBeNull();
+  });
+  it("lets a legacy DCR grant expand beyond the request and registration scope, but fences the old tokens", async () => {
+    const { db, service, store } = setup();
+    db.exec(
+      "UPDATE oauth_clients SET registration='dynamic',allowed_scope='analytics:read' WHERE id='client'",
+    );
+    const { handle, verifier } = pending(db, { requested: basic });
+    const details = await service.consentDetails("u", "session", handle);
+    expect(details).toMatchObject({
+      allowedScopes: supported,
+      requestedScopes: [basic],
+    });
+    const grant = await service.consent("u", "session", handle, {
+      access: { mode: "sites", ids: ["a1"] },
+      scope: basic + " analysis:read",
+    });
+    expect(grant).not.toBeNull();
+    const token = await exchange(store, {
+      kind: "code",
+      clientId: "client",
+      resource,
+      token: new URL(grant!.redirect).searchParams.get("code")!,
+      verifier,
+      redirect: "https://client.example.org/cb",
+      scope: basic,
+    });
+    expect(token?.scope).toBe(basic + " analysis:read");
+    const identity = await store.authenticate(token!.access_token, resource);
+    expect(identity?.scopes).toEqual([basic, "analysis:read"]);
+    expect(
+      await store.resolver(identity!).resolveSite("a1", ["analysis:read"]),
+    ).not.toBeNull();
+    expect(
+      await store.resolver(identity!).resolveSite("a1", ["analysis:write"]),
+    ).toBeNull();
+    expect(await service.grantDetails("u", grant!.grantId!)).toMatchObject({
+      allowedScopes: supported,
+    });
+    const edit = {
+      id: grant!.grantId!,
+      revision: 1,
+      access: { mode: "sites" as const, ids: ["a1"] },
+      scope: basic + " analysis:read analysis:write",
+      confirmExpansion: false,
+    };
+    expect(await service.edit("u", edit)).toMatchObject({
+      status: "confirmation_required",
+    });
+    expect(
+      await service.edit("u", { ...edit, confirmExpansion: true }),
+    ).toMatchObject({ status: "ok", reconnect: true });
+    expect(await store.authenticate(token!.access_token, resource)).toBeNull();
+    expect(
+      await exchange(store, {
+        kind: "refresh",
+        clientId: "client",
+        resource,
+        token: token!.refresh_token!,
+      }),
+    ).toBeNull();
+    expect(
+      db
+        .prepare("SELECT allowed_scope FROM oauth_clients WHERE id='client'")
+        .get()?.allowed_scope,
+    ).toBe(basic);
+  });
+  it("still enforces an administrator's manual scope ceiling", async () => {
+    const { db, service } = setup();
+    db.exec(
+      "UPDATE oauth_clients SET allowed_scope='analytics:read' WHERE id='client'",
+    );
+    const { handle } = pending(db, {
+      requested: "analytics:read analysis:read",
+    });
+    expect(await service.consentDetails("u", "session", handle)).toMatchObject({
+      allowedScopes: [basic],
+      requestedScopes: [basic, "analysis:read"],
+    });
+    expect(
+      await service.consent("u", "session", handle, {
+        access: { mode: "sites", ids: ["a1"] },
+        scope: basic + " analysis:read",
+      }),
+    ).toBeNull();
+    const result = await service.consent("u", "session", handle, {
+      access: { mode: "sites", ids: ["a1"] },
+      scope: basic,
+    });
+    expect(result).not.toBeNull();
+    expect(
+      await service.edit("u", {
+        id: result!.grantId!,
+        revision: 1,
+        access: { mode: "sites", ids: ["a1"] },
+        scope: basic + " analysis:read",
+        confirmExpansion: true,
+      }),
+    ).toMatchObject({ status: "invalid" });
   });
   it("shrinks scopes and access without rotating tokens and requires confirmation on expansion", async () => {
     const { db, service, store } = setup();
@@ -1253,7 +1356,8 @@ describe("V2 consent creation and editing", () => {
     expect(await details.json()).toMatchObject({
       name: "Client",
       resource,
-      allowedScopes: [basic],
+      allowedScopes: allScopes.split(" "),
+      requestedScopes: [basic],
     });
     const approve = await userGrantApi(
       new Request(origin + "/oauth/consent", {

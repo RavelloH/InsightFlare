@@ -9,7 +9,7 @@ import { documentClients, publicDocumentId } from "./cimd";
 import { opaque } from "./core";
 import { body, error, registration } from "./http";
 import { parseProtocolJson } from "./json";
-import { scope } from "./scopes";
+import { clientScopeCeilingSql, scope, validScopes } from "./scopes";
 import type { UserOAuthStore } from "./user-store";
 export async function readInstance(env: Env) {
   const value = await readConfig(env, "instance");
@@ -38,6 +38,7 @@ const change = z.discriminatedUnion("action", [
       .safeExtend({
         client_id: z.string().regex(/^manual:[a-z0-9_-]{1,64}$/),
         token_endpoint_auth_method: z.literal("none").default("none"),
+        scope: z.string().refine(validScopes).optional(),
       })
       .strict(),
   }),
@@ -78,7 +79,7 @@ export async function instanceSettings(
   const db = store.db;
   if (request.method === "GET") {
     const clients = await db.all({
-      sql: "SELECT id,name,redirects,allowed_scope,disabled FROM oauth_clients WHERE registration='manual' AND ((disabled=0 AND id LIKE 'manual:%') OR id IN(SELECT value FROM json_each(?)) OR cimd_revision=2) ORDER BY id LIMIT 204",
+      sql: `SELECT id,name,redirects,${clientScopeCeilingSql} AS allowed_scope,disabled FROM oauth_clients c WHERE registration='manual' AND ((disabled=0 AND id LIKE 'manual:%') OR id IN(SELECT value FROM json_each(?)) OR cimd_revision=2) ORDER BY id LIMIT 204`,
       bindings: [JSON.stringify(documentClients.map((c) => c.id))],
     });
     return Response.json({

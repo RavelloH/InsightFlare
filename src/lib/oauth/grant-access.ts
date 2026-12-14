@@ -1,6 +1,6 @@
 import type { DatabaseRuntime } from "@/lib/db";
 
-import { permitted, scope, validScopes } from "./scopes";
+import { clientScopeCeilingSql, permitted, scope, validScopes } from "./scopes";
 
 export type GrantAccessMode = "sites" | "teams" | "all";
 
@@ -31,7 +31,7 @@ type AccessRow = {
   allowed_scope: string;
 };
 
-const fields = "s.id,m.team_id,m.role,u.system_role,g.scope,c.allowed_scope";
+const fields = `s.id,m.team_id,m.role,u.system_role,g.scope,${clientScopeCeilingSql} AS allowed_scope`;
 // Explicitly fail closed for invalid membership JSON. Never interpret an empty
 // explicit OAuth selection as unrestricted access.
 const membership =
@@ -104,7 +104,7 @@ export class GrantAccessResolver {
     // Resolve the target membership once and start from the smallest selection.
     const { results } = await this.db.all<AccessRow>({
       sql: `WITH target AS MATERIALIZED (
- SELECT g.id AS grant_id,g.access_mode,g.scope,c.allowed_scope,u.system_role,m.team_id,m.role,${membership} AS member_sites
+ SELECT g.id AS grant_id,g.access_mode,g.scope,${clientScopeCeilingSql} AS allowed_scope,u.system_role,m.team_id,m.role,${membership} AS member_sites
  FROM oauth_grants g JOIN oauth_clients c ON c.id=g.client_id
  JOIN users u ON u.id=g.user_id JOIN team_members m ON m.user_id=u.id
  WHERE g.id=? AND g.user_id=? AND g.version=? AND g.resource=?
@@ -224,7 +224,7 @@ export class GrantAccessResolver {
   }: { after?: string; limit?: number; search?: string } = {}) {
     limit = pageSize(limit);
     const { results } = await this.db.all<AccessRow & { name: string }>({
-      sql: `SELECT DISTINCT m.team_id AS id,m.team_id,m.role,u.system_role,g.scope,c.allowed_scope,(SELECT name FROM teams WHERE id=m.team_id) AS name ${live} AND m.team_id>? AND instr(lower((SELECT name FROM teams WHERE id=m.team_id)),lower(?))>0 ORDER BY m.team_id LIMIT ?`,
+      sql: `SELECT DISTINCT m.team_id AS id,m.team_id,m.role,u.system_role,g.scope,${clientScopeCeilingSql} AS allowed_scope,(SELECT name FROM teams WHERE id=m.team_id) AS name ${live} AND m.team_id>? AND instr(lower((SELECT name FROM teams WHERE id=m.team_id)),lower(?))>0 ORDER BY m.team_id LIMIT ?`,
       bindings: [...bindings(this.ctx), after, search, limit + 1],
       tag: "oauth.v2.discover.teams",
     });

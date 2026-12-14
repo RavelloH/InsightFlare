@@ -6,7 +6,12 @@ import { hashPassword, verifyPassword } from "@/lib/edge/admin/auth";
 import { authenticateDocumentClient } from "./cimd";
 import { digest, exchange, opaque } from "./core";
 import { parseProtocolJson } from "./json";
-import { scope, supported, validScopes } from "./scopes";
+import {
+  allSupportedScopes,
+  scope,
+  supported,
+  validScopeRequest,
+} from "./scopes";
 import type { UserOAuthStore } from "./user-store";
 export function error(code = "invalid_request", status = 400) {
   return Response.json({ error: code }, { status });
@@ -106,7 +111,7 @@ export const registration = z
       )
       .optional(),
     response_types: z.tuple([z.literal("code")]).optional(),
-    scope: z.string().refine(validScopes).optional(),
+    scope: z.string().refine(validScopeRequest).optional(),
     client_uri: z.string().max(1024).optional(),
     logo_uri: z.string().max(1024).optional(),
   })
@@ -207,7 +212,7 @@ export async function oauthEndpoint(
       "authorization_code",
       "refresh_token",
     ];
-    const allowed = parsed.data.scope ?? scope;
+    const allowed = allSupportedScopes;
     const expires = Math.floor(Date.now() / 1000) + 180 * 86400;
     const inserted = await store.db.run({
       sql: "INSERT INTO oauth_clients(id,name,redirects,secret_hash,registration,expires_at,application_type,allow_refresh,allowed_scope) SELECT ?,?,?,?,'dynamic',?,?,?,? WHERE EXISTS(SELECT 1 FROM configs WHERE config_key='instance' AND json_extract(value_json,'$.epoch')=?)",
@@ -235,7 +240,7 @@ export async function oauthEndpoint(
         grant_types: grants,
         application_type: parsed.data.application_type,
         response_types: ["code"],
-        scope: parsed.data.scope ?? scope,
+        scope: allowed,
       },
       { status: 201 },
     );
