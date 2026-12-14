@@ -1,4 +1,9 @@
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
+import {
+  type EventTargetInput,
+  eventTargetIsSystem,
+  eventTargetName,
+} from "@/lib/edge/analytics/contract/event-identity";
 import { readCustomEventDetail } from "@/lib/edge/analytics/providers/d1/internal/custom-event-read";
 import { SITE_PK_FROM_SITE_ID_SQL } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
@@ -240,7 +245,7 @@ function eventRecordsSql(
   cursorClause: string,
   sort: ListSort<EventRecordSortKey>,
   sourceColumns: string,
-  eventName?: string,
+  eventName?: EventTargetInput,
   scopedDataset?: ScopedDatasetSql | null,
 ): string {
   return `
@@ -305,11 +310,14 @@ export async function queryEventRecordPageFromD1(
     limit: number;
     sort: ListSort<EventRecordSortKey>;
     search?: string;
-    eventName?: string;
+    eventName?: EventTargetInput;
     cursor?: EventRecordCursor | null;
   },
 ): Promise<EventRecordPage> {
-  const eventName = options.eventName?.trim() || undefined;
+  const eventName =
+    typeof options.eventName === "object"
+      ? options.eventName
+      : options.eventName?.trim() || undefined;
   const scopedDataset = scopedDatasetFor(siteId, window, filters);
   const filter = buildEventFilterSql(
     scopedDataset ? EMPTY_FILTER_DOCUMENT : filters,
@@ -320,7 +328,7 @@ export async function queryEventRecordPageFromD1(
   );
   const eventNameClause =
     scopedDataset && eventName
-      ? `${filter.clause ? " AND" : "WHERE"} TRIM(COALESCE(es.event_name, '')) = ?`
+      ? `${filter.clause ? " AND" : "WHERE"} es.event_system = ${eventTargetIsSystem(eventName) ? 1 : 0} AND TRIM(COALESCE(es.event_name, '')) = ?`
       : "";
   const cursor = options.cursor
     ? eventRecordCursorFilter(options.cursor, options.sort)
@@ -343,7 +351,7 @@ export async function queryEventRecordPageFromD1(
             ...eventSourceBindings(siteId, window, eventName),
           ]),
       ...filter.bindings,
-      ...(scopedDataset && eventName ? [eventName] : []),
+      ...(scopedDataset && eventName ? [eventTargetName(eventName)] : []),
       ...cursor.bindings,
       options.limit + 1,
     ],

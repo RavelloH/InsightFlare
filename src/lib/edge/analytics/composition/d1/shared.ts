@@ -1,4 +1,8 @@
 import type { QueryTime } from "@/lib/edge/analytics/contract";
+import {
+  eventTargetFromKey,
+  type EventTargetInput,
+} from "@/lib/edge/analytics/contract/event-identity";
 import type { D1ReadDiagnostics } from "@/lib/edge/analytics/providers/d1/internal/diagnostics";
 import { runWithRegisteredSubquery } from "@/lib/edge/analytics-engine/query-registry";
 import {
@@ -18,6 +22,22 @@ export function stringField<Input extends object, Field extends keyof Input>(
 ): string {
   const value = input[name];
   return typeof value === "string" ? value : fallback;
+}
+/**
+ * The addressed event: `eventKey` (stable identity, may name a system event)
+ * wins over `eventName` (always an ordinary per-site name).
+ */
+export function eventTargetField(request: {
+  readonly eventName?: unknown;
+  readonly eventKey?: unknown;
+}): EventTargetInput | undefined {
+  if (typeof request.eventKey === "string" && request.eventKey) {
+    const target = eventTargetFromKey(request.eventKey);
+    if (target) return target;
+  }
+  return typeof request.eventName === "string" && request.eventName
+    ? request.eventName
+    : undefined;
 }
 export function numberField<Input extends object, Field extends keyof Input>(
   input: Input,

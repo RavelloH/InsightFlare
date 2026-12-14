@@ -262,12 +262,18 @@ function serializeApiV1Result(
           return item;
         }
         const row = item as Record<string, unknown>;
+        // Ordinary rows keep the legacy key (the name); system identities use
+        // their tagged eventKey so same-named rows never share a key.
         const key =
           typeof row.key === "string"
             ? row.key
-            : typeof row.label === "string"
-              ? row.label
-              : "";
+            : row.kind !== undefined &&
+                row.kind !== "custom" &&
+                typeof row.eventKey === "string"
+              ? row.eventKey
+              : typeof row.label === "string"
+                ? row.label
+                : "";
         const { views, ...fields } = row;
         return {
           ...fields,

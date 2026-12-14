@@ -91,6 +91,7 @@ export async function queryFilterValuesFromD1(
       filters,
       readLimit,
       search,
+      { ordinaryOnly: true },
     );
   } else if (field === "referrer.domain" || field === "referrer.url") {
     rows = (
@@ -193,6 +194,7 @@ export async function queryFilterValuesPageFromD1(
       search,
       cursor,
       audience,
+      { ordinaryOnly: true },
     );
     if (cursor && !eventCursor) throw new InvalidCursorError("filter-values");
     const page = await queryEventTypePageFromD1(
@@ -204,6 +206,7 @@ export async function queryFilterValuesPageFromD1(
       search,
       eventCursor,
       audience,
+      { ordinaryOnly: true },
     );
     return {
       items: page.items.map((row) => ({

@@ -10,6 +10,7 @@ import {
   effectiveScopeForPagination,
   filterFingerprint,
 } from "@/lib/edge/analytics/contract";
+import { eventKeySql } from "@/lib/edge/analytics/contract/event-identity";
 import type { Env } from "@/lib/edge/types";
 
 import {
@@ -121,9 +122,6 @@ function eventComparisonSide(
     window,
     filters,
     undefined,
-    {
-      ordinaryOnly: true,
-    },
   );
   const relation = prefix + "_event_facts";
   return {
@@ -134,7 +132,9 @@ function eventComparisonSide(
   };
 }
 export const EVENT_COMPARISON_DIMENSIONS = {
-  "event.name": "event_name",
+  // Stable identity (`custom:<name>` / `system:<name>`), so an ordinary
+  // "@purchase" and the system "@purchase" are separate rows.
+  "event.name": eventKeySql(),
   "event.page.path": "pathname",
   "event.page.title": "title",
   "event.page.hostname": "hostname",
@@ -333,7 +333,10 @@ export async function queryComparisonDimensionPageFromD1(
   const currentSide = side(siteId, current, currentFilters, "current");
   const referenceSide = side(siteId, reference, referenceFilters, "reference");
   const searchClause = options.search?.trim()
-    ? "AND LOWER(key) LIKE ? ESCAPE '\\'"
+    ? eventFact && expression === eventKeySql()
+      ? // The identity tag is not part of the searchable name.
+        "AND LOWER(substr(key, instr(key, ':') + 1)) LIKE ? ESCAPE '\\'"
+      : "AND LOWER(key) LIKE ? ESCAPE '\\'"
     : "";
   const ordering = comparisonOrdering(
     options.metric,

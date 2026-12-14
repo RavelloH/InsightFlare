@@ -944,6 +944,8 @@ describe("edge query core mappers", () => {
     ).toEqual({
       eventId: "event-1",
       eventName: "signup",
+      kind: "custom",
+      eventKey: "custom:signup",
       occurredAt: 10,
       receivedAt: 12,
       sequence: 2,

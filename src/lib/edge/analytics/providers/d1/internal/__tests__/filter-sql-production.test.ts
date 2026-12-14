@@ -2933,7 +2933,7 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
         "private-dashboard",
       );
       expect(page.items[0]).toMatchObject({
-        key: "shared",
+        key: "custom:shared",
         views: 3,
         reference: { views: 1 },
         change: { views: { absolute: 2, relative: 2 } },
@@ -3081,12 +3081,16 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
         null,
         "private-dashboard",
       );
-      expect(scoped.items.find((row) => row.key === "shared")).toMatchObject({
+      expect(
+        scoped.items.find((row) => row.key === "custom:shared"),
+      ).toMatchObject({
         views: 3,
         reference: { views: 1 },
       });
       expect(
-        scoped.items.every((row) => row.key === "shared" || row.views === 0),
+        scoped.items.every(
+          (row) => row.key === "custom:shared" || row.views === 0,
+        ),
       ).toBe(true);
     } finally {
       db.close();

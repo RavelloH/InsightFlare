@@ -157,7 +157,7 @@ describe("edge query events summary coverage", () => {
     const sql = queryD1AllMock.mock.calls[0][1] as string;
     expect(sql).toContain("event_facts AS MATERIALIZED");
     expect(sql).toContain(
-      "GROUP BY event_name, pathname, title, hostname, session_id, visitor_id",
+      "GROUP BY event_name, event_system, pathname, title, hostname, session_id, visitor_id",
     );
     expect(sql).not.toContain("filtered_events AS MATERIALIZED");
     expect(sql.match(/LIMIT 100/g)).toHaveLength(4);
@@ -435,6 +435,7 @@ describe("edge query events summary coverage", () => {
         window,
         EMPTY_FILTER_DOCUMENT,
         "signup",
+        { forceRaw: true },
       ),
     ).resolves.toEqual({
       summary: {
@@ -464,6 +465,7 @@ describe("edge query events summary coverage", () => {
         window,
         EMPTY_FILTER_DOCUMENT,
         "signup",
+        { forceRaw: true },
       ),
     ).resolves.toEqual({
       summary: {
@@ -492,12 +494,14 @@ describe("edge query events trend coverage", () => {
     queryD1AllMock
       .mockResolvedValueOnce([
         {
+          eventKey: "custom:Signup Complete",
           eventName: "Signup Complete",
           events: 9,
           sessions: 4,
           visitors: 3,
         },
         {
+          eventKey: "custom:Signup/Complete",
           eventName: "Signup/Complete",
           events: 5,
           sessions: 3,
@@ -505,9 +509,9 @@ describe("edge query events trend coverage", () => {
         },
       ])
       .mockResolvedValueOnce([
-        { bucket: 0, seriesKey: "Signup Complete", events: 3 },
+        { bucket: 0, seriesKey: "custom:Signup Complete", events: 3 },
         { bucket: 1, seriesKey: SHARE_TREND_OTHER_TOKEN, events: 4 },
-        { bucket: 99, seriesKey: "Signup Complete", events: 100 },
+        { bucket: 99, seriesKey: "custom:Signup Complete", events: 100 },
       ])
       .mockResolvedValueOnce([]);
 
@@ -524,6 +528,8 @@ describe("edge query events trend coverage", () => {
       {
         key: "signup-complete",
         eventName: "Signup Complete",
+        kind: "custom",
+        eventKey: "custom:Signup Complete",
         label: "Signup Complete",
         events: 9,
         sessions: 4,
@@ -532,6 +538,8 @@ describe("edge query events trend coverage", () => {
       {
         key: "signup-complete-2",
         eventName: "Signup/Complete",
+        kind: "custom",
+        eventKey: "custom:Signup/Complete",
         label: "Signup/Complete",
         events: 5,
         sessions: 3,
@@ -558,7 +566,7 @@ describe("edge query events trend coverage", () => {
       eventsBySeries: { [SHARE_TREND_OTHER_KEY]: 4 },
     });
     expect(queryD1AllMock.mock.calls[2][1]).toContain(
-      "WHERE event_name NOT IN (?, ?)",
+      "event_name) NOT IN (?, ?)",
     );
   });
 
@@ -598,9 +606,7 @@ describe("edge query events trend coverage", () => {
       },
     ]);
     expect(queryD1AllMock.mock.calls[1][2]).toContain(SHARE_TREND_OTHER_TOKEN);
-    expect(queryD1AllMock.mock.calls[2][1]).not.toContain(
-      "WHERE event_name NOT IN",
-    );
+    expect(queryD1AllMock.mock.calls[2][1]).not.toContain("NOT IN");
   });
 
   it("maps event type trend rows and ignores out-of-range buckets", async () => {
@@ -695,7 +701,16 @@ describe("edge query core event helper coverage", () => {
       }),
     ).toEqual({
       event: {
-        name: [{ label: "signup", views: 2, sessions: 1, visitors: 2 }],
+        name: [
+          {
+            label: "signup",
+            kind: "custom",
+            eventKey: "custom:signup",
+            views: 2,
+            sessions: 1,
+            visitors: 2,
+          },
+        ],
       },
       page: {
         path: [{ label: "/signup", views: 2, sessions: 1, visitors: 2 }],

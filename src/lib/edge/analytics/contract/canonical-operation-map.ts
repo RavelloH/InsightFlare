@@ -211,6 +211,11 @@ export type LegacyEventQuery = BaseQuery & {
   readonly page?: PageRequest;
   readonly eventId?: string;
   readonly eventName?: string;
+  /**
+   * Stable event identity (`custom:<name>` / `system:<name>`). Wins over
+   * `eventName`, which only ever addresses ordinary per-site names.
+   */
+  readonly eventKey?: string;
   readonly fieldPath?: string;
   readonly fieldValueType?: string;
   readonly eventKind?: "pageview" | "session_start" | "leave";

@@ -7,6 +7,8 @@ import {
   filterFingerprint,
   type QueryAudience,
 } from "@/lib/edge/analytics/contract";
+import type { EventTargetInput } from "@/lib/edge/analytics/contract/event-identity";
+import { eventTargetKey } from "@/lib/edge/analytics/contract/event-identity";
 import type { QueryWindow } from "@/lib/edge/analytics/providers/d1/internal/core";
 import { mapEventRecord } from "@/lib/edge/analytics/providers/d1/internal/core-mappers";
 import {
@@ -29,7 +31,8 @@ export interface ReadSiteEventRecordsInput {
   readonly window: QueryWindow;
   readonly filters: FilterDocument;
   readonly search?: string;
-  readonly eventName?: string;
+  /** A bare string is an ordinary name; system events use a target object. */
+  readonly eventName?: EventTargetInput;
   readonly sort: {
     readonly field: "occurredAt" | "eventName" | "pathname";
     readonly direction: "asc" | "desc";
@@ -41,7 +44,7 @@ export interface ReadSiteEventRecordsInput {
 async function cursorBinding(
   input: ReadSiteEventRecordsInput,
 ): Promise<string> {
-  const eventName = input.eventName?.trim() || null;
+  const eventName = input.eventName ? eventTargetKey(input.eventName) : null;
   return paginationBindingForWindow(input.window, [
     "event-records-v1",
     input.audience ?? "private-dashboard",
@@ -105,7 +108,10 @@ async function decodeCursor(
 
 export async function readSiteEventRecords(input: ReadSiteEventRecordsInput) {
   const search = input.search?.trim() || undefined;
-  const eventName = input.eventName?.trim() || undefined;
+  const eventName =
+    typeof input.eventName === "object"
+      ? input.eventName
+      : input.eventName?.trim() || undefined;
   const normalizedInput = { ...input, search, eventName };
   const sort = {
     key: input.sort.field,

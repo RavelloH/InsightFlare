@@ -813,6 +813,7 @@ describe("edge query event fields and records low-level coverage", () => {
         EMPTY_FILTER_DOCUMENT,
         "Signup",
         9,
+        { forceRaw: true },
       ),
     ).resolves.toEqual([
       {
@@ -1015,7 +1016,7 @@ describe("edge query event handlers low-level coverage", () => {
     });
     await expect(missingDetailName.json()).resolves.toMatchObject({
       ok: false,
-      error: { message: "eventName is required" },
+      error: { message: "eventName or eventKey is required" },
     });
     await expect(invalidDetailWindow.json()).resolves.toMatchObject({
       ok: false,
@@ -1164,7 +1165,16 @@ describe("edge query event handlers low-level coverage", () => {
     await expect(response.json()).resolves.toEqual({
       ok: true,
       data: {
-        items: [{ label: "Signup", views: 6, sessions: 3, visitors: 2 }],
+        items: [
+          {
+            label: "Signup",
+            kind: "custom",
+            eventKey: "custom:Signup",
+            views: 6,
+            sessions: 3,
+            visitors: 2,
+          },
+        ],
         pagination: {
           limit: 4,
           returned: 1,
@@ -1408,6 +1418,7 @@ describe("edge query event type overview low-level coverage", () => {
         window,
         EMPTY_FILTER_DOCUMENT,
         "Signup",
+        { forceRaw: true },
       ),
     ).resolves.toEqual({
       summary: {
@@ -1463,7 +1474,12 @@ describe("edge paginated event types low-level coverage", () => {
       page.pagination.nextCursor,
       "public-share",
     );
-    expect(cursor).toEqual({ views: 7, sessions: 5, value: "signup" });
+    expect(cursor).toEqual({
+      views: 7,
+      sessions: 5,
+      value: "signup",
+      system: 0,
+    });
 
     const last = createD1Env([[]]);
     await expect(
@@ -1520,6 +1536,7 @@ describe("edge paginated event fields low-level coverage", () => {
       1,
       null,
       "public-share",
+      { forceRaw: true },
     );
     expect(page).toMatchObject({
       items: [{ path: "plan", valueType: 1 }],
@@ -1551,6 +1568,8 @@ describe("edge paginated event fields low-level coverage", () => {
         "Signup",
         1,
         cursor,
+        "private-dashboard",
+        { forceRaw: true },
       ),
     ).resolves.toMatchObject({
       items: [],

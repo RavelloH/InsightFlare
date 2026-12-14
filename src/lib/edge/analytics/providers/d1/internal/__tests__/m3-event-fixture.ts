@@ -36,6 +36,21 @@ export const M3_EVENT_FIXTURE_DDL = `
   CREATE INDEX idx_events_site_name_time ON events(site_pk, event_name_id, occurred_at);
   CREATE INDEX idx_events_site_visit_time ON events(site_pk, visit_id, occurred_at) WHERE visit_id IS NOT NULL;
   INSERT INTO event_names(id, site_pk, name) VALUES (-1, NULL, '@purchase'), (-2, NULL, '@refund');
+  -- Aggregation state (empty): hybrid readers find no covered hours and read raw.
+  CREATE TABLE event_hourly_rollups(
+    site_pk INTEGER NOT NULL, event_name_id INTEGER NOT NULL, hour_bucket INTEGER NOT NULL,
+    event_count INTEGER NOT NULL, count_complete INTEGER NOT NULL DEFAULT 0,
+    field_stats_json TEXT NOT NULL DEFAULT '{}', field_stats_complete INTEGER NOT NULL DEFAULT 0,
+    numeric_stats_json TEXT NOT NULL DEFAULT '{}', coverage_json TEXT NOT NULL DEFAULT '{}',
+    input_cutoff_ms INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (site_pk, event_name_id, hour_bucket)
+  );
+  CREATE TABLE event_hourly_aggregation_state(
+    site_pk INTEGER PRIMARY KEY, aggregated_until_hour INTEGER
+  );
+  CREATE TABLE event_dirty_hours(
+    site_pk INTEGER NOT NULL, hour_bucket INTEGER NOT NULL, PRIMARY KEY (site_pk, hour_bucket)
+  );
 `;
 
 export interface FixtureEvent {

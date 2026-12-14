@@ -5,6 +5,11 @@ import {
   planObservationFilter,
   scopedFilterMetadata,
 } from "@/lib/edge/analytics/contract";
+import {
+  type EventTargetInput,
+  eventTargetIsSystem,
+  eventTargetName,
+} from "@/lib/edge/analytics/contract/event-identity";
 
 import type { EventRecordSortKey, ListSort, QueryWindow } from "./core-types";
 import { compileFilterDocument } from "./filter-compiler";
@@ -155,7 +160,7 @@ export function buildEventFilterSql(
   filters: FilterDocument,
   alias = "es",
   options?: {
-    eventName?: string;
+    eventName?: EventTargetInput;
     search?: string;
     sessionSource?: string;
   },
@@ -172,9 +177,9 @@ export function buildEventFilterSql(
   const bindings: Array<string | number> = [...compiled.bindings];
   if (options?.eventName) {
     clauses.push(
-      `${alias}.event_system = 0 AND TRIM(COALESCE(${alias}.event_name, '')) = ?`,
+      `${alias}.event_system = ${eventTargetIsSystem(options.eventName) ? 1 : 0} AND TRIM(COALESCE(${alias}.event_name, '')) = ?`,
     );
-    bindings.push(options.eventName);
+    bindings.push(eventTargetName(options.eventName));
   }
   if (options?.search) {
     const escaped = options.search

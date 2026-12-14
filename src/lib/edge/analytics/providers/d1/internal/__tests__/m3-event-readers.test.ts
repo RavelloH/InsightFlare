@@ -7,11 +7,23 @@ import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
 import { queryEventFieldsFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-fields";
+import { queryEventTypeOverviewFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-overview";
 import {
   queryEventRecordDetailFromD1,
   queryEventRecordPageFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/events-records";
-import { queryEventSummaryMetricsFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-summary";
+import {
+  decodeEventTypeCursor,
+  queryEventsSummaryFromD1,
+  queryEventSummaryMetricsFromD1,
+  queryEventTotalFromD1,
+  queryEventTypeAggregate,
+  queryEventTypePageFromD1,
+} from "@/lib/edge/analytics/providers/d1/internal/events-summary";
+import {
+  queryEventsTrendFromD1,
+  queryEventTypeTrendFromD1,
+} from "@/lib/edge/analytics/providers/d1/internal/events-trend";
 import {
   queryJourneyEventsPageFromD1,
   queryJourneyTargetExistsFromD1,
@@ -85,7 +97,10 @@ beforeEach(() => {
     sessionId: "server-session",
     properties: {},
   });
-  env = { DB: createSqliteD1Database(db) } as unknown as Env;
+  env = {
+    DB: createSqliteD1Database(db),
+    DAILY_SALT_SECRET: "test-secret",
+  } as unknown as Env;
 });
 
 afterEach(() => db.close());
@@ -186,14 +201,179 @@ describe("M3 event readers", () => {
     expect(escaped.rows.map((row) => row.eventId)).toEqual(["linked-click"]);
   });
 
-  it("keeps name-keyed aggregates on ordinary events only", async () => {
+  it("counts system events as their own identities in generic aggregates", async () => {
     const summary = await queryEventSummaryMetricsFromD1(
       env,
       SITE,
       WINDOW,
       EMPTY_FILTER_DOCUMENT,
     );
-    expect(summary).toMatchObject({ events: 3, eventTypes: 2 });
+    // click, ordinary "@purchase" and system "@purchase" are three identities.
+    expect(summary).toMatchObject({ events: 4, eventTypes: 3 });
+    const types = await queryEventTypeAggregate(
+      env,
+      SITE,
+      WINDOW,
+      EMPTY_FILTER_DOCUMENT,
+      10,
+    );
+    expect(types.map((row) => [row.value, row.system ?? 0, row.views])).toEqual(
+      [
+        ["click", 0, 2],
+        ["@purchase", 0, 1],
+        ["@purchase", 1, 1],
+      ],
+    );
+    // `event.name` suggestions address ordinary names only.
+    const ordinary = await queryEventTypeAggregate(
+      env,
+      SITE,
+      WINDOW,
+      EMPTY_FILTER_DOCUMENT,
+      10,
+      undefined,
+      { ordinaryOnly: true },
+    );
+    expect(ordinary.map((row) => [row.value, row.system ?? 0])).toEqual([
+      ["click", 0],
+      ["@purchase", 0],
+    ]);
+    const page = await queryEventTypePageFromD1(
+      env,
+      SITE,
+      WINDOW,
+      EMPTY_FILTER_DOCUMENT,
+      2,
+    );
+    expect(page.pagination.hasMore).toBe(true);
+    const cursor = await decodeEventTypeCursor(
+      env,
+      SITE,
+      WINDOW,
+      EMPTY_FILTER_DOCUMENT,
+      undefined,
+      page.pagination.nextCursor,
+    );
+    const rest = await queryEventTypePageFromD1(
+      env,
+      SITE,
+      WINDOW,
+      EMPTY_FILTER_DOCUMENT,
+      2,
+      undefined,
+      cursor,
+    );
+    expect(rest.items.map((row) => [row.value, row.system ?? 0])).toEqual([
+      ["@purchase", 1],
+    ]);
+    const cards = await queryEventsSummaryFromD1(
+      env,
+      SITE,
+      WINDOW,
+      EMPTY_FILTER_DOCUMENT,
+    );
+    expect(cards.summary).toMatchObject({ events: 4, eventTypes: 3 });
+    expect(
+      cards.cards.event.name.map((row) => [row.value, row.system ?? 0]),
+    ).toEqual([
+      ["click", 0],
+      ["@purchase", 0],
+      ["@purchase", 1],
+    ]);
+    expect(
+      await queryEventTotalFromD1(env, SITE, WINDOW, EMPTY_FILTER_DOCUMENT),
+    ).toBe(4);
+  });
+
+  it("keeps ordinary and system identities separate in trend series", async () => {
+    const trend = await queryEventsTrendFromD1(
+      env,
+      SITE,
+      WINDOW,
+      "day",
+      EMPTY_FILTER_DOCUMENT,
+      10,
+    );
+    expect(trend.series.map((s) => [s.eventKey, s.kind, s.events])).toEqual([
+      ["custom:click", "custom", 2],
+      ["custom:@purchase", "custom", 1],
+      ["system:@purchase", "business", 1],
+    ]);
+    expect(new Set(trend.series.map((s) => s.key)).size).toBe(3);
+    // A series limit folds identities into Other without merging them.
+    const limited = await queryEventsTrendFromD1(
+      env,
+      SITE,
+      WINDOW,
+      "day",
+      EMPTY_FILTER_DOCUMENT,
+      1,
+    );
+    expect(limited.series.map((s) => [s.eventKey, s.events])).toEqual([
+      ["custom:click", 2],
+      [undefined, 2],
+    ]);
+  });
+
+  it("targets system events by identity while names stay ordinary", async () => {
+    const eventIds = async (
+      eventName: Parameters<typeof queryEventRecordPageFromD1>[4]["eventName"],
+    ) =>
+      (
+        await queryEventRecordPageFromD1(
+          env,
+          SITE,
+          WINDOW,
+          EMPTY_FILTER_DOCUMENT,
+          {
+            limit: 20,
+            sort: { key: "occurredAt", direction: "asc" },
+            eventName,
+          },
+        )
+      ).rows.map((row) => row.eventId);
+    expect(await eventIds("@purchase")).toEqual(["legacy-at-purchase"]);
+    expect(await eventIds({ system: true, name: "@purchase" })).toEqual([
+      "server-purchase",
+    ]);
+    expect(await eventIds({ system: true, name: "click" })).toEqual([]);
+    // Saved `event.name` filters never start matching system events.
+    const byFilter = await recordPage(
+      parseFilterDsl('event.name eq "@purchase"', analyticsFilterRegistry),
+    );
+    expect(byFilter.rows.map((row) => row.eventId)).toEqual([
+      "legacy-at-purchase",
+    ]);
+    const overview = await queryEventTypeOverviewFromD1(
+      env,
+      SITE,
+      WINDOW,
+      EMPTY_FILTER_DOCUMENT,
+      { system: true, name: "@purchase" },
+    );
+    expect(overview.summary).toMatchObject({
+      events: 1,
+      shareOfAllEvents: 0.25,
+    });
+    const ordinaryOverview = await queryEventTypeOverviewFromD1(
+      env,
+      SITE,
+      WINDOW,
+      EMPTY_FILTER_DOCUMENT,
+      "@purchase",
+    );
+    expect(ordinaryOverview.summary.events).toBe(1);
+    const systemTrend = await queryEventTypeTrendFromD1(
+      env,
+      SITE,
+      WINDOW,
+      "day",
+      EMPTY_FILTER_DOCUMENT,
+      { system: true, name: "@purchase" },
+    );
+    expect(systemTrend.data.reduce((sum, point) => sum + point.events, 0)).toBe(
+      1,
+    );
   });
 
   it("reads standalone and system event detail without a Visit", async () => {

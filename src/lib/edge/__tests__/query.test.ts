@@ -526,12 +526,20 @@ function commonQueryMatches(): SqlMatch[] {
       [{ value: "Signup", views: 8, sessions: 5, visitors: 4 }],
     ),
     allMatch(
-      ["event_name AS eventName", "GROUP BY event_name", "LIMIT ?"],
-      [{ eventName: "Signup", events: 7, sessions: 4, visitors: 3 }],
+      ["min(event_name) AS eventName", "GROUP BY eventKey", "LIMIT ?"],
+      [
+        {
+          eventKey: "custom:Signup",
+          eventName: "Signup",
+          events: 7,
+          sessions: 4,
+          visitors: 3,
+        },
+      ],
     ),
     allMatch(
       ["seriesName AS seriesKey"],
-      [{ bucket: 0, seriesKey: "Signup", events: 2 }],
+      [{ bucket: 0, seriesKey: "custom:Signup", events: 2 }],
     ),
     allMatch(
       ["overview_card_rows AS", "ranked_overview_cards AS"],
@@ -1576,7 +1584,7 @@ describe("edge query handlers", () => {
     expect(missingEvent.status).toBe(400);
     expect(await missingEvent.json()).toMatchObject({
       ok: false,
-      error: { message: "eventName is required" },
+      error: { message: "eventName or eventKey is required" },
     });
     expect(missingField.status).toBe(400);
     expect(await missingField.json()).toMatchObject({

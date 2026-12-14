@@ -30297,31 +30297,7 @@
                               "type": "object",
                               "properties": {
                                 "name": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "object",
-                                    "properties": {
-                                      "label": {
-                                        "type": "string"
-                                      },
-                                      "views": {
-                                        "type": "number"
-                                      },
-                                      "sessions": {
-                                        "type": "number"
-                                      },
-                                      "visitors": {
-                                        "type": "number"
-                                      }
-                                    },
-                                    "required": [
-                                      "label",
-                                      "views",
-                                      "sessions",
-                                      "visitors"
-                                    ],
-                                    "additionalProperties": false
-                                  }
+                                  "$ref": "#/components/schemas/SiteAnalyticsValue4"
                                 }
                               },
                               "required": [
@@ -30333,85 +30309,13 @@
                               "type": "object",
                               "properties": {
                                 "path": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "object",
-                                    "properties": {
-                                      "label": {
-                                        "type": "string"
-                                      },
-                                      "views": {
-                                        "type": "number"
-                                      },
-                                      "sessions": {
-                                        "type": "number"
-                                      },
-                                      "visitors": {
-                                        "type": "number"
-                                      }
-                                    },
-                                    "required": [
-                                      "label",
-                                      "views",
-                                      "sessions",
-                                      "visitors"
-                                    ],
-                                    "additionalProperties": false
-                                  }
+                                  "$ref": "#/components/schemas/SiteAnalyticsValue4"
                                 },
                                 "title": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "object",
-                                    "properties": {
-                                      "label": {
-                                        "type": "string"
-                                      },
-                                      "views": {
-                                        "type": "number"
-                                      },
-                                      "sessions": {
-                                        "type": "number"
-                                      },
-                                      "visitors": {
-                                        "type": "number"
-                                      }
-                                    },
-                                    "required": [
-                                      "label",
-                                      "views",
-                                      "sessions",
-                                      "visitors"
-                                    ],
-                                    "additionalProperties": false
-                                  }
+                                  "$ref": "#/components/schemas/SiteAnalyticsValue4"
                                 },
                                 "hostname": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "object",
-                                    "properties": {
-                                      "label": {
-                                        "type": "string"
-                                      },
-                                      "views": {
-                                        "type": "number"
-                                      },
-                                      "sessions": {
-                                        "type": "number"
-                                      },
-                                      "visitors": {
-                                        "type": "number"
-                                      }
-                                    },
-                                    "required": [
-                                      "label",
-                                      "views",
-                                      "sessions",
-                                      "visitors"
-                                    ],
-                                    "additionalProperties": false
-                                  }
+                                  "$ref": "#/components/schemas/SiteAnalyticsValue4"
                                 }
                               },
                               "required": [
@@ -30459,18 +30363,24 @@
                         "name": [
                           {
                             "label": "/pricing",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 5393,
                             "sessions": 2188,
                             "visitors": 1672
                           },
                           {
                             "label": "/",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 3467,
                             "sessions": 1407,
                             "visitors": 1075
                           },
                           {
                             "label": "/docs/getting-started",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 2054,
                             "sessions": 834,
                             "visitors": 637
@@ -30481,18 +30391,24 @@
                         "path": [
                           {
                             "label": "/pricing",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 5393,
                             "sessions": 2188,
                             "visitors": 1672
                           },
                           {
                             "label": "/",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 3467,
                             "sessions": 1407,
                             "visitors": 1075
                           },
                           {
                             "label": "/docs/getting-started",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 2054,
                             "sessions": 834,
                             "visitors": 637
@@ -30501,18 +30417,24 @@
                         "title": [
                           {
                             "label": "/pricing",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 5393,
                             "sessions": 2188,
                             "visitors": 1672
                           },
                           {
                             "label": "/",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 3467,
                             "sessions": 1407,
                             "visitors": 1075
                           },
                           {
                             "label": "/docs/getting-started",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 2054,
                             "sessions": 834,
                             "visitors": 637
@@ -30521,18 +30443,24 @@
                         "hostname": [
                           {
                             "label": "/pricing",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 5393,
                             "sessions": 2188,
                             "visitors": 1672
                           },
                           {
                             "label": "/",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 3467,
                             "sessions": 1407,
                             "visitors": 1075
                           },
                           {
                             "label": "/docs/getting-started",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 2054,
                             "sessions": 834,
                             "visitors": 637
@@ -31605,6 +31533,17 @@
                               "eventName": {
                                 "type": "string"
                               },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "custom",
+                                  "observation",
+                                  "business"
+                                ]
+                              },
+                              "eventKey": {
+                                "type": "string"
+                              },
                               "label": {
                                 "type": "string"
                               },
@@ -31694,6 +31633,8 @@
                       {
                         "key": "overview",
                         "eventName": "signup_completed",
+                        "kind": "custom",
+                        "eventKey": "eventKey_1",
                         "label": "overview",
                         "events": 2427,
                         "sessions": 730,
@@ -31703,6 +31644,8 @@
                       {
                         "key": "pages",
                         "eventName": "pageview",
+                        "kind": "custom",
+                        "eventKey": "eventKey_1",
                         "label": "pages",
                         "events": 2773,
                         "sessions": 834,
@@ -31712,6 +31655,8 @@
                       {
                         "key": "referrers",
                         "eventName": "pageview",
+                        "kind": "custom",
+                        "eventKey": "eventKey_1",
                         "label": "referrers",
                         "events": 2600,
                         "sessions": 782,
@@ -33383,6 +33328,17 @@
                               "system": {
                                 "type": "boolean"
                               },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "custom",
+                                  "observation",
+                                  "business"
+                                ]
+                              },
+                              "eventKey": {
+                                "type": "string"
+                              },
                               "occurredAt": {
                                 "type": "number"
                               },
@@ -33506,6 +33462,8 @@
                         "eventName": "signup_completed",
                         "eventKind": "custom_event",
                         "system": false,
+                        "kind": "custom",
+                        "eventKey": "eventKey_1",
                         "occurredAt": 1795334667000,
                         "receivedAt": 1795334667450,
                         "sequence": 1,
@@ -33533,6 +33491,8 @@
                         "eventName": "pageview",
                         "eventKind": "custom_event",
                         "system": false,
+                        "kind": "custom",
+                        "eventKey": "eventKey_1",
                         "occurredAt": 1795331987000,
                         "receivedAt": 1795331987450,
                         "sequence": 2,
@@ -33560,6 +33520,8 @@
                         "eventName": "pageview",
                         "eventKind": "custom_event",
                         "system": false,
+                        "kind": "custom",
+                        "eventKey": "eventKey_1",
                         "occurredAt": 1795327987000,
                         "receivedAt": 1795327987450,
                         "sequence": 3,
@@ -33958,6 +33920,17 @@
                             "system": {
                               "type": "boolean"
                             },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "custom",
+                                "observation",
+                                "business"
+                              ]
+                            },
+                            "eventKey": {
+                              "type": "string"
+                            },
                             "occurredAt": {
                               "type": "number"
                             },
@@ -34087,6 +34060,8 @@
                       "eventName": "signup_completed",
                       "eventKind": "custom_event",
                       "system": false,
+                      "kind": "custom",
+                      "eventKey": "eventKey_1",
                       "occurredAt": 1795334667000,
                       "receivedAt": 1795334667450,
                       "sequence": 1,
@@ -35206,6 +35181,17 @@
                               "label": {
                                 "type": "string"
                               },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "custom",
+                                  "observation",
+                                  "business"
+                                ]
+                              },
+                              "eventKey": {
+                                "type": "string"
+                              },
                               "events": {
                                 "type": "number"
                               },
@@ -35252,6 +35238,8 @@
                       {
                         "key": "/pricing",
                         "label": "/pricing",
+                        "kind": "custom",
+                        "eventKey": "eventKey_1",
                         "events": 7281,
                         "sessions": 2188,
                         "visitors": 1672
@@ -35259,6 +35247,8 @@
                       {
                         "key": "/",
                         "label": "/",
+                        "kind": "custom",
+                        "eventKey": "eventKey_1",
                         "events": 4680,
                         "sessions": 1407,
                         "visitors": 1075
@@ -35266,6 +35256,8 @@
                       {
                         "key": "/docs/getting-started",
                         "label": "/docs/getting-started",
+                        "kind": "custom",
+                        "eventKey": "eventKey_1",
                         "events": 2773,
                         "sessions": 834,
                         "visitors": 637
@@ -36399,112 +36391,16 @@
                           "type": "object",
                           "properties": {
                             "pages": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "label": {
-                                    "type": "string"
-                                  },
-                                  "views": {
-                                    "type": "number"
-                                  },
-                                  "sessions": {
-                                    "type": "number"
-                                  },
-                                  "visitors": {
-                                    "type": "number"
-                                  }
-                                },
-                                "required": [
-                                  "label",
-                                  "views",
-                                  "sessions",
-                                  "visitors"
-                                ],
-                                "additionalProperties": false
-                              }
+                              "$ref": "#/components/schemas/SiteAnalyticsValue4"
                             },
                             "countries": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "label": {
-                                    "type": "string"
-                                  },
-                                  "views": {
-                                    "type": "number"
-                                  },
-                                  "sessions": {
-                                    "type": "number"
-                                  },
-                                  "visitors": {
-                                    "type": "number"
-                                  }
-                                },
-                                "required": [
-                                  "label",
-                                  "views",
-                                  "sessions",
-                                  "visitors"
-                                ],
-                                "additionalProperties": false
-                              }
+                              "$ref": "#/components/schemas/SiteAnalyticsValue4"
                             },
                             "devices": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "label": {
-                                    "type": "string"
-                                  },
-                                  "views": {
-                                    "type": "number"
-                                  },
-                                  "sessions": {
-                                    "type": "number"
-                                  },
-                                  "visitors": {
-                                    "type": "number"
-                                  }
-                                },
-                                "required": [
-                                  "label",
-                                  "views",
-                                  "sessions",
-                                  "visitors"
-                                ],
-                                "additionalProperties": false
-                              }
+                              "$ref": "#/components/schemas/SiteAnalyticsValue4"
                             },
                             "browsers": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "label": {
-                                    "type": "string"
-                                  },
-                                  "views": {
-                                    "type": "number"
-                                  },
-                                  "sessions": {
-                                    "type": "number"
-                                  },
-                                  "visitors": {
-                                    "type": "number"
-                                  }
-                                },
-                                "required": [
-                                  "label",
-                                  "views",
-                                  "sessions",
-                                  "visitors"
-                                ],
-                                "additionalProperties": false
-                              }
+                              "$ref": "#/components/schemas/SiteAnalyticsValue4"
                             }
                           },
                           "required": [
@@ -36522,166 +36418,22 @@
                               "type": "object",
                               "properties": {
                                 "path": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "object",
-                                    "properties": {
-                                      "label": {
-                                        "type": "string"
-                                      },
-                                      "views": {
-                                        "type": "number"
-                                      },
-                                      "sessions": {
-                                        "type": "number"
-                                      },
-                                      "visitors": {
-                                        "type": "number"
-                                      }
-                                    },
-                                    "required": [
-                                      "label",
-                                      "views",
-                                      "sessions",
-                                      "visitors"
-                                    ],
-                                    "additionalProperties": false
-                                  }
+                                  "$ref": "#/components/schemas/SiteAnalyticsValue4"
                                 },
                                 "query": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "object",
-                                    "properties": {
-                                      "label": {
-                                        "type": "string"
-                                      },
-                                      "views": {
-                                        "type": "number"
-                                      },
-                                      "sessions": {
-                                        "type": "number"
-                                      },
-                                      "visitors": {
-                                        "type": "number"
-                                      }
-                                    },
-                                    "required": [
-                                      "label",
-                                      "views",
-                                      "sessions",
-                                      "visitors"
-                                    ],
-                                    "additionalProperties": false
-                                  }
+                                  "$ref": "#/components/schemas/SiteAnalyticsValue4"
                                 },
                                 "title": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "object",
-                                    "properties": {
-                                      "label": {
-                                        "type": "string"
-                                      },
-                                      "views": {
-                                        "type": "number"
-                                      },
-                                      "sessions": {
-                                        "type": "number"
-                                      },
-                                      "visitors": {
-                                        "type": "number"
-                                      }
-                                    },
-                                    "required": [
-                                      "label",
-                                      "views",
-                                      "sessions",
-                                      "visitors"
-                                    ],
-                                    "additionalProperties": false
-                                  }
+                                  "$ref": "#/components/schemas/SiteAnalyticsValue4"
                                 },
                                 "hostname": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "object",
-                                    "properties": {
-                                      "label": {
-                                        "type": "string"
-                                      },
-                                      "views": {
-                                        "type": "number"
-                                      },
-                                      "sessions": {
-                                        "type": "number"
-                                      },
-                                      "visitors": {
-                                        "type": "number"
-                                      }
-                                    },
-                                    "required": [
-                                      "label",
-                                      "views",
-                                      "sessions",
-                                      "visitors"
-                                    ],
-                                    "additionalProperties": false
-                                  }
+                                  "$ref": "#/components/schemas/SiteAnalyticsValue4"
                                 },
                                 "entry": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "object",
-                                    "properties": {
-                                      "label": {
-                                        "type": "string"
-                                      },
-                                      "views": {
-                                        "type": "number"
-                                      },
-                                      "sessions": {
-                                        "type": "number"
-                                      },
-                                      "visitors": {
-                                        "type": "number"
-                                      }
-                                    },
-                                    "required": [
-                                      "label",
-                                      "views",
-                                      "sessions",
-                                      "visitors"
-                                    ],
-                                    "additionalProperties": false
-                                  }
+                                  "$ref": "#/components/schemas/SiteAnalyticsValue4"
                                 },
                                 "exit": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "object",
-                                    "properties": {
-                                      "label": {
-                                        "type": "string"
-                                      },
-                                      "views": {
-                                        "type": "number"
-                                      },
-                                      "sessions": {
-                                        "type": "number"
-                                      },
-                                      "visitors": {
-                                        "type": "number"
-                                      }
-                                    },
-                                    "required": [
-                                      "label",
-                                      "views",
-                                      "sessions",
-                                      "visitors"
-                                    ],
-                                    "additionalProperties": false
-                                  }
+                                  "$ref": "#/components/schemas/SiteAnalyticsValue4"
                                 }
                               },
                               "required": [
@@ -36698,58 +36450,10 @@
                               "type": "object",
                               "properties": {
                                 "domain": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "object",
-                                    "properties": {
-                                      "label": {
-                                        "type": "string"
-                                      },
-                                      "views": {
-                                        "type": "number"
-                                      },
-                                      "sessions": {
-                                        "type": "number"
-                                      },
-                                      "visitors": {
-                                        "type": "number"
-                                      }
-                                    },
-                                    "required": [
-                                      "label",
-                                      "views",
-                                      "sessions",
-                                      "visitors"
-                                    ],
-                                    "additionalProperties": false
-                                  }
+                                  "$ref": "#/components/schemas/SiteAnalyticsValue4"
                                 },
                                 "link": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "object",
-                                    "properties": {
-                                      "label": {
-                                        "type": "string"
-                                      },
-                                      "views": {
-                                        "type": "number"
-                                      },
-                                      "sessions": {
-                                        "type": "number"
-                                      },
-                                      "visitors": {
-                                        "type": "number"
-                                      }
-                                    },
-                                    "required": [
-                                      "label",
-                                      "views",
-                                      "sessions",
-                                      "visitors"
-                                    ],
-                                    "additionalProperties": false
-                                  }
+                                  "$ref": "#/components/schemas/SiteAnalyticsValue4"
                                 }
                               },
                               "required": [
@@ -36762,139 +36466,19 @@
                               "type": "object",
                               "properties": {
                                 "browser": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "object",
-                                    "properties": {
-                                      "label": {
-                                        "type": "string"
-                                      },
-                                      "views": {
-                                        "type": "number"
-                                      },
-                                      "sessions": {
-                                        "type": "number"
-                                      },
-                                      "visitors": {
-                                        "type": "number"
-                                      }
-                                    },
-                                    "required": [
-                                      "label",
-                                      "views",
-                                      "sessions",
-                                      "visitors"
-                                    ],
-                                    "additionalProperties": false
-                                  }
+                                  "$ref": "#/components/schemas/SiteAnalyticsValue4"
                                 },
                                 "osVersion": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "object",
-                                    "properties": {
-                                      "label": {
-                                        "type": "string"
-                                      },
-                                      "views": {
-                                        "type": "number"
-                                      },
-                                      "sessions": {
-                                        "type": "number"
-                                      },
-                                      "visitors": {
-                                        "type": "number"
-                                      }
-                                    },
-                                    "required": [
-                                      "label",
-                                      "views",
-                                      "sessions",
-                                      "visitors"
-                                    ],
-                                    "additionalProperties": false
-                                  }
+                                  "$ref": "#/components/schemas/SiteAnalyticsValue4"
                                 },
                                 "deviceType": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "object",
-                                    "properties": {
-                                      "label": {
-                                        "type": "string"
-                                      },
-                                      "views": {
-                                        "type": "number"
-                                      },
-                                      "sessions": {
-                                        "type": "number"
-                                      },
-                                      "visitors": {
-                                        "type": "number"
-                                      }
-                                    },
-                                    "required": [
-                                      "label",
-                                      "views",
-                                      "sessions",
-                                      "visitors"
-                                    ],
-                                    "additionalProperties": false
-                                  }
+                                  "$ref": "#/components/schemas/SiteAnalyticsValue4"
                                 },
                                 "language": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "object",
-                                    "properties": {
-                                      "label": {
-                                        "type": "string"
-                                      },
-                                      "views": {
-                                        "type": "number"
-                                      },
-                                      "sessions": {
-                                        "type": "number"
-                                      },
-                                      "visitors": {
-                                        "type": "number"
-                                      }
-                                    },
-                                    "required": [
-                                      "label",
-                                      "views",
-                                      "sessions",
-                                      "visitors"
-                                    ],
-                                    "additionalProperties": false
-                                  }
+                                  "$ref": "#/components/schemas/SiteAnalyticsValue4"
                                 },
                                 "screenSize": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "object",
-                                    "properties": {
-                                      "label": {
-                                        "type": "string"
-                                      },
-                                      "views": {
-                                        "type": "number"
-                                      },
-                                      "sessions": {
-                                        "type": "number"
-                                      },
-                                      "visitors": {
-                                        "type": "number"
-                                      }
-                                    },
-                                    "required": [
-                                      "label",
-                                      "views",
-                                      "sessions",
-                                      "visitors"
-                                    ],
-                                    "additionalProperties": false
-                                  }
+                                  "$ref": "#/components/schemas/SiteAnalyticsValue4"
                                 }
                               },
                               "required": [
@@ -37004,18 +36588,24 @@
                       "pages": [
                         {
                           "label": "/pricing",
+                          "kind": "custom",
+                          "eventKey": "eventKey_1",
                           "views": 9,
                           "sessions": 3,
                           "visitors": 2
                         },
                         {
                           "label": "/",
+                          "kind": "custom",
+                          "eventKey": "eventKey_1",
                           "views": 5,
                           "sessions": 2,
                           "visitors": 2
                         },
                         {
                           "label": "/docs/getting-started",
+                          "kind": "custom",
+                          "eventKey": "eventKey_1",
                           "views": 2,
                           "sessions": 1,
                           "visitors": 1
@@ -37024,18 +36614,24 @@
                       "countries": [
                         {
                           "label": "/pricing",
+                          "kind": "custom",
+                          "eventKey": "eventKey_1",
                           "views": 9,
                           "sessions": 3,
                           "visitors": 2
                         },
                         {
                           "label": "/",
+                          "kind": "custom",
+                          "eventKey": "eventKey_1",
                           "views": 5,
                           "sessions": 2,
                           "visitors": 2
                         },
                         {
                           "label": "/docs/getting-started",
+                          "kind": "custom",
+                          "eventKey": "eventKey_1",
                           "views": 2,
                           "sessions": 1,
                           "visitors": 1
@@ -37044,18 +36640,24 @@
                       "devices": [
                         {
                           "label": "/pricing",
+                          "kind": "custom",
+                          "eventKey": "eventKey_1",
                           "views": 9,
                           "sessions": 3,
                           "visitors": 2
                         },
                         {
                           "label": "/",
+                          "kind": "custom",
+                          "eventKey": "eventKey_1",
                           "views": 5,
                           "sessions": 2,
                           "visitors": 2
                         },
                         {
                           "label": "/docs/getting-started",
+                          "kind": "custom",
+                          "eventKey": "eventKey_1",
                           "views": 2,
                           "sessions": 1,
                           "visitors": 1
@@ -37064,18 +36666,24 @@
                       "browsers": [
                         {
                           "label": "/pricing",
+                          "kind": "custom",
+                          "eventKey": "eventKey_1",
                           "views": 9,
                           "sessions": 3,
                           "visitors": 2
                         },
                         {
                           "label": "/",
+                          "kind": "custom",
+                          "eventKey": "eventKey_1",
                           "views": 5,
                           "sessions": 2,
                           "visitors": 2
                         },
                         {
                           "label": "/docs/getting-started",
+                          "kind": "custom",
+                          "eventKey": "eventKey_1",
                           "views": 2,
                           "sessions": 1,
                           "visitors": 1
@@ -37087,18 +36695,24 @@
                         "path": [
                           {
                             "label": "/pricing",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 9,
                             "sessions": 3,
                             "visitors": 2
                           },
                           {
                             "label": "/",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 5,
                             "sessions": 2,
                             "visitors": 2
                           },
                           {
                             "label": "/docs/getting-started",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 2,
                             "sessions": 1,
                             "visitors": 1
@@ -37107,18 +36721,24 @@
                         "query": [
                           {
                             "label": "/pricing",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 9,
                             "sessions": 3,
                             "visitors": 2
                           },
                           {
                             "label": "/",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 5,
                             "sessions": 2,
                             "visitors": 2
                           },
                           {
                             "label": "/docs/getting-started",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 2,
                             "sessions": 1,
                             "visitors": 1
@@ -37127,18 +36747,24 @@
                         "title": [
                           {
                             "label": "/pricing",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 9,
                             "sessions": 3,
                             "visitors": 2
                           },
                           {
                             "label": "/",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 5,
                             "sessions": 2,
                             "visitors": 2
                           },
                           {
                             "label": "/docs/getting-started",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 2,
                             "sessions": 1,
                             "visitors": 1
@@ -37147,18 +36773,24 @@
                         "hostname": [
                           {
                             "label": "/pricing",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 9,
                             "sessions": 3,
                             "visitors": 2
                           },
                           {
                             "label": "/",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 5,
                             "sessions": 2,
                             "visitors": 2
                           },
                           {
                             "label": "/docs/getting-started",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 2,
                             "sessions": 1,
                             "visitors": 1
@@ -37167,18 +36799,24 @@
                         "entry": [
                           {
                             "label": "/pricing",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 9,
                             "sessions": 3,
                             "visitors": 2
                           },
                           {
                             "label": "/",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 5,
                             "sessions": 2,
                             "visitors": 2
                           },
                           {
                             "label": "/docs/getting-started",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 2,
                             "sessions": 1,
                             "visitors": 1
@@ -37187,18 +36825,24 @@
                         "exit": [
                           {
                             "label": "/pricing",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 9,
                             "sessions": 3,
                             "visitors": 2
                           },
                           {
                             "label": "/",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 5,
                             "sessions": 2,
                             "visitors": 2
                           },
                           {
                             "label": "/docs/getting-started",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 2,
                             "sessions": 1,
                             "visitors": 1
@@ -37209,18 +36853,24 @@
                         "domain": [
                           {
                             "label": "/pricing",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 9,
                             "sessions": 3,
                             "visitors": 2
                           },
                           {
                             "label": "/",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 5,
                             "sessions": 2,
                             "visitors": 2
                           },
                           {
                             "label": "/docs/getting-started",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 2,
                             "sessions": 1,
                             "visitors": 1
@@ -37229,18 +36879,24 @@
                         "link": [
                           {
                             "label": "/pricing",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 9,
                             "sessions": 3,
                             "visitors": 2
                           },
                           {
                             "label": "/",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 5,
                             "sessions": 2,
                             "visitors": 2
                           },
                           {
                             "label": "/docs/getting-started",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 2,
                             "sessions": 1,
                             "visitors": 1
@@ -37251,18 +36907,24 @@
                         "browser": [
                           {
                             "label": "/pricing",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 9,
                             "sessions": 3,
                             "visitors": 2
                           },
                           {
                             "label": "/",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 5,
                             "sessions": 2,
                             "visitors": 2
                           },
                           {
                             "label": "/docs/getting-started",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 2,
                             "sessions": 1,
                             "visitors": 1
@@ -37271,18 +36933,24 @@
                         "osVersion": [
                           {
                             "label": "/pricing",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 9,
                             "sessions": 3,
                             "visitors": 2
                           },
                           {
                             "label": "/",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 5,
                             "sessions": 2,
                             "visitors": 2
                           },
                           {
                             "label": "/docs/getting-started",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 2,
                             "sessions": 1,
                             "visitors": 1
@@ -37291,18 +36959,24 @@
                         "deviceType": [
                           {
                             "label": "/pricing",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 9,
                             "sessions": 3,
                             "visitors": 2
                           },
                           {
                             "label": "/",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 5,
                             "sessions": 2,
                             "visitors": 2
                           },
                           {
                             "label": "/docs/getting-started",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 2,
                             "sessions": 1,
                             "visitors": 1
@@ -37311,18 +36985,24 @@
                         "language": [
                           {
                             "label": "/pricing",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 9,
                             "sessions": 3,
                             "visitors": 2
                           },
                           {
                             "label": "/",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 5,
                             "sessions": 2,
                             "visitors": 2
                           },
                           {
                             "label": "/docs/getting-started",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 2,
                             "sessions": 1,
                             "visitors": 1
@@ -37331,18 +37011,24 @@
                         "screenSize": [
                           {
                             "label": "/pricing",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 9,
                             "sessions": 3,
                             "visitors": 2
                           },
                           {
                             "label": "/",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 5,
                             "sessions": 2,
                             "visitors": 2
                           },
                           {
                             "label": "/docs/getting-started",
+                            "kind": "custom",
+                            "eventKey": "eventKey_1",
                             "views": 2,
                             "sessions": 1,
                             "visitors": 1
@@ -41662,6 +41348,17 @@
                             "system": {
                               "type": "boolean"
                             },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "custom",
+                                "observation",
+                                "business"
+                              ]
+                            },
+                            "eventKey": {
+                              "type": "string"
+                            },
                             "occurredAt": {
                               "type": "number"
                             },
@@ -41791,6 +41488,8 @@
                       "eventId": "evt_f1c986cf",
                       "eventName": "signup_completed",
                       "system": false,
+                      "kind": "custom",
+                      "eventKey": "eventKey_1",
                       "occurredAt": 1795334667000,
                       "receivedAt": 1795334667450,
                       "sequence": 1,
@@ -64418,6 +64117,44 @@
             "label",
             "type",
             "description"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "SiteAnalyticsValue4": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "custom",
+                "observation",
+                "business"
+              ]
+            },
+            "eventKey": {
+              "type": "string"
+            },
+            "views": {
+              "type": "number"
+            },
+            "sessions": {
+              "type": "number"
+            },
+            "visitors": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "label",
+            "views",
+            "sessions",
+            "visitors"
           ],
           "additionalProperties": false
         }

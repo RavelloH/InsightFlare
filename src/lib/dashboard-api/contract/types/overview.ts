@@ -140,6 +140,10 @@ export interface OverviewTableRow {
   key?: string;
   value?: string;
   label: string;
+  /** Event-name rows only: "custom", "observation" or "business". */
+  kind?: string;
+  /** Event-name rows only: `custom:<name>` / `system:<name>`. */
+  eventKey?: string;
   views: number;
   sessions: number;
   visitors: number;

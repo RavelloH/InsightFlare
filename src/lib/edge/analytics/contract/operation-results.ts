@@ -14,6 +14,19 @@ export interface CanonicalAnalyticsTab {
   readonly visitors: number;
 }
 
+/** Product namespace of an event identity (ordinary, "#" observation, "@" business). */
+export type CanonicalEventKind = "custom" | "observation" | "business";
+
+/**
+ * Event-name row with a stable identity. `label` is the display name only;
+ * `eventKey` (`custom:<name>` / `system:<name>`) is what identifies the row,
+ * so a historical ordinary "@purchase" never merges with the system one.
+ */
+export interface CanonicalEventTab extends CanonicalAnalyticsTab {
+  readonly kind: CanonicalEventKind;
+  readonly eventKey: string;
+}
+
 export interface CanonicalGeoAnalyticsTab extends CanonicalAnalyticsTab {
   readonly value: string;
 }
@@ -53,6 +66,8 @@ export interface CanonicalEventRecord {
   readonly eventName: string;
   /** Present and true only for system events (e.g. @purchase). */
   readonly system?: boolean;
+  readonly kind: CanonicalEventKind;
+  readonly eventKey: string;
   readonly occurredAt: number;
   readonly receivedAt: number;
   /** Browser sequence; null for events without a client sequence. */
@@ -168,7 +183,7 @@ export interface CanonicalEventSummaryResult {
     readonly avgEventsPerSession: number;
   };
   readonly cards: {
-    readonly event: { readonly name: readonly CanonicalAnalyticsTab[] };
+    readonly event: { readonly name: readonly CanonicalEventTab[] };
     readonly page: {
       readonly path: readonly CanonicalAnalyticsTab[];
       readonly title: readonly CanonicalAnalyticsTab[];
@@ -182,6 +197,9 @@ export interface CanonicalEventTrendResult {
   readonly series: readonly {
     readonly key: string;
     readonly eventName: string;
+    /** Absent only for the aggregated "Other" series. */
+    readonly kind?: CanonicalEventKind;
+    readonly eventKey?: string;
     readonly label: string;
     readonly events: number;
     readonly sessions: number;
@@ -197,7 +215,7 @@ export interface CanonicalEventTrendResult {
 }
 
 export interface CanonicalEventTypeResult {
-  readonly items: readonly CanonicalAnalyticsTab[];
+  readonly items: readonly CanonicalEventTab[];
   readonly pagination: PaginationMeta;
 }
 

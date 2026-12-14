@@ -4,6 +4,7 @@ import {
   filterFingerprint,
   type QueryAudience,
 } from "@/lib/edge/analytics/contract";
+import { eventKeySql } from "@/lib/edge/analytics/contract/event-identity";
 import type { Env } from "@/lib/edge/types";
 
 import type {
@@ -14,6 +15,10 @@ import type {
   QueryWindow,
 } from "./core";
 import { buildEventFilteredSourceCte, queryD1All } from "./core";
+import {
+  type HybridCountOptions,
+  readUnfilteredEventTotal,
+} from "./events-hybrid-counts";
 import {
   decodePageCursor,
   encodePageCursor,
@@ -27,12 +32,33 @@ export interface EventTypeAggregateCursor {
   readonly views: number;
   readonly sessions: number;
   readonly value: string;
+  /** 1 for a system event identity, 0 for an ordinary name. */
+  readonly system: number;
+}
+
+export interface EventTypeReadOptions {
+  /**
+   * Only ordinary names. Used by `event.name` filter suggestions: that filter
+   * addresses ordinary names only, so system identities are never offered.
+   */
+  readonly ordinaryOnly?: boolean;
+}
+
+function eventTypeRow(row: Record<string, unknown>): DimensionRow {
+  return {
+    value: String(row.value ?? ""),
+    ...(Number(row.system ?? 0) === 1 ? { system: 1 } : {}),
+    views: Number(row.views ?? 0),
+    sessions: Number(row.sessions ?? 0),
+    visitors: Number(row.visitors ?? 0),
+  };
 }
 
 function eventTypeCursor(value: unknown): EventTypeAggregateCursor | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const candidate = value as Record<string, unknown>;
-  return hasExactKeys(candidate, ["views", "sessions", "value"]) &&
+  return hasExactKeys(candidate, ["views", "sessions", "value", "system"]) &&
+    (candidate.system === 0 || candidate.system === 1) &&
     typeof candidate.views === "number" &&
     Number.isFinite(candidate.views) &&
     typeof candidate.sessions === "number" &&
@@ -48,9 +74,11 @@ function eventTypeCursorBinding(
   filters: FilterDocument,
   search?: string,
   audience: QueryAudience = "private-dashboard",
+  options?: EventTypeReadOptions,
 ): Promise<string> {
   return paginationBindingForWindow(window, [
-    "analytics-event-types-v1",
+    "analytics-event-types-v2",
+    options?.ordinaryOnly ? "ordinary" : "all",
     audience,
     siteId,
     window.startMs,
@@ -76,15 +104,14 @@ async function queryCustomEventNamesFromD1(
   filters: FilterDocument,
   limit: number,
   search?: string,
+  options?: EventTypeReadOptions,
 ): Promise<DimensionRow[]> {
   const source = buildEventFilteredSourceCte(
     siteId,
     window,
     filters,
     undefined,
-    {
-      ordinaryOnly: true,
-    },
+    { ordinaryOnly: options?.ordinaryOnly },
   );
   const limitClause = limit > 0 ? "\nLIMIT ?" : "";
   const sql = `
@@ -92,17 +119,18 @@ ${source.cte},
 event_rollup AS (
   SELECT
     COALESCE(event_name, '') AS value,
+    event_system AS system,
     count(*) AS views,
     count(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS sessions,
     count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors
   FROM filtered_events
-  GROUP BY value
+  GROUP BY value, system
 )
-SELECT value, views, sessions, visitors
+SELECT value, system, views, sessions, visitors
 FROM event_rollup
 WHERE TRIM(value) != ''
 ${search ? "AND LOWER(value) LIKE ? ESCAPE '\\'" : ""}
-ORDER BY views DESC, sessions DESC, value ASC
+ORDER BY views DESC, sessions DESC, value ASC, system ASC
 ${limitClause}
 `;
   return (
@@ -120,12 +148,7 @@ ${limitClause}
         : []),
       ...(limit > 0 ? [limit] : []),
     ])
-  ).map((row) => ({
-    value: String(row.value ?? ""),
-    views: Number(row.views ?? 0),
-    sessions: Number(row.sessions ?? 0),
-    visitors: Number(row.visitors ?? 0),
-  }));
+  ).map(eventTypeRow);
 }
 
 export async function queryEventTypeAggregate(
@@ -135,6 +158,7 @@ export async function queryEventTypeAggregate(
   filters: FilterDocument,
   limit: number,
   search?: string,
+  options?: EventTypeReadOptions,
 ): Promise<DimensionRow[]> {
   return queryCustomEventNamesFromD1(
     env,
@@ -143,6 +167,7 @@ export async function queryEventTypeAggregate(
     filters,
     limit,
     search,
+    options,
   );
 }
 
@@ -155,15 +180,14 @@ export async function queryEventTypePageFromD1(
   search?: string,
   cursor?: EventTypeAggregateCursor | null,
   audience: QueryAudience = "private-dashboard",
+  options?: EventTypeReadOptions,
 ): Promise<PageResult<DimensionRow>> {
   const source = buildEventFilteredSourceCte(
     siteId,
     window,
     filters,
     undefined,
-    {
-      ordinaryOnly: true,
-    },
+    { ordinaryOnly: options?.ordinaryOnly },
   );
   const pattern = searchPattern(search);
   const cursorClause = cursor
@@ -172,6 +196,7 @@ AND (
   views < ?
   OR (views = ? AND sessions < ?)
   OR (views = ? AND sessions = ? AND value > ?)
+  OR (views = ? AND sessions = ? AND value = ? AND system > ?)
 )`
     : "";
   const sql = `
@@ -179,18 +204,19 @@ ${source.cte},
 event_rollup AS (
   SELECT
     COALESCE(event_name, '') AS value,
+    event_system AS system,
     count(*) AS views,
     count(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS sessions,
     count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors
   FROM filtered_events
-  GROUP BY value
+  GROUP BY value, system
 )
-SELECT value, views, sessions, visitors
+SELECT value, system, views, sessions, visitors
 FROM event_rollup
 WHERE TRIM(value) != ''
 ${pattern ? "AND LOWER(value) LIKE ? ESCAPE '\\'" : ""}
 ${cursorClause}
-ORDER BY views DESC, sessions DESC, value ASC
+ORDER BY views DESC, sessions DESC, value ASC, system ASC
 LIMIT ?
 `;
   const cursorBindings = cursor
@@ -201,6 +227,10 @@ LIMIT ?
         cursor.views,
         cursor.sessions,
         cursor.value,
+        cursor.views,
+        cursor.sessions,
+        cursor.value,
+        cursor.system,
       ]
     : [];
   const rows = await queryD1All<Record<string, unknown>>(env, sql, [
@@ -209,12 +239,7 @@ LIMIT ?
     ...cursorBindings,
     limit + 1,
   ]);
-  const mapped = rows.map((row) => ({
-    value: String(row.value ?? ""),
-    views: Number(row.views ?? 0),
-    sessions: Number(row.sessions ?? 0),
-    visitors: Number(row.visitors ?? 0),
-  }));
+  const mapped = rows.map(eventTypeRow);
   const page = pageResult(mapped, limit);
   const binding = await eventTypeCursorBinding(
     siteId,
@@ -222,6 +247,7 @@ LIMIT ?
     filters,
     search,
     audience,
+    options,
   );
   const nextCursor =
     page.hasMore && page.last
@@ -229,6 +255,7 @@ LIMIT ?
           views: page.last.views,
           sessions: page.last.sessions,
           value: page.last.value,
+          system: page.last.system === 1 ? 1 : 0,
         })
       : null;
   return {
@@ -250,32 +277,45 @@ export async function decodeEventTypeCursor(
   search?: string,
   cursor?: string | null,
   audience: QueryAudience = "private-dashboard",
+  options?: EventTypeReadOptions,
 ): Promise<EventTypeAggregateCursor | null> {
   return decodePageCursor<EventTypeAggregateCursor>(
     env,
-    await eventTypeCursorBinding(siteId, window, filters, search, audience),
+    await eventTypeCursorBinding(
+      siteId,
+      window,
+      filters,
+      search,
+      audience,
+      options,
+    ),
     cursor,
     "event-types",
     eventTypeCursor,
   );
 }
 
-/** Total-only reader for comparison projections; no unused distinct counts. */
+/**
+ * Total-only reader for comparison projections; no unused distinct counts.
+ * Unfiltered totals are served from hourly rollups plus a raw read of the
+ * uncovered edges (see events-hybrid-counts); filtered totals stay raw.
+ */
 export async function queryEventTotalFromD1(
   env: Env,
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
+  options?: HybridCountOptions,
 ): Promise<number> {
-  const source = buildEventFilteredSourceCte(
+  const hybrid = await readUnfilteredEventTotal(
+    env,
     siteId,
     window,
     filters,
-    undefined,
-    {
-      ordinaryOnly: true,
-    },
+    options,
   );
+  if (hybrid !== null) return hybrid;
+  const source = buildEventFilteredSourceCte(siteId, window, filters);
   const [row] = await queryD1All<{ events: number }>(
     env,
     `${source.cte}
@@ -291,21 +331,13 @@ export async function queryEventSummaryMetricsFromD1(
   window: QueryWindow,
   filters: FilterDocument,
 ): Promise<EventSummaryRow> {
-  const source = buildEventFilteredSourceCte(
-    siteId,
-    window,
-    filters,
-    undefined,
-    {
-      ordinaryOnly: true,
-    },
-  );
+  const source = buildEventFilteredSourceCte(siteId, window, filters);
   const [summaryRow] = await queryD1All<EventSummaryRow>(
     env,
     `${source.cte}
 SELECT
   count(*) AS events,
-  count(DISTINCT event_name) AS eventTypes,
+  count(DISTINCT ${eventKeySql()}) AS eventTypes,
   count(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS sessions,
   count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors
 FROM filtered_events
@@ -341,13 +373,13 @@ export async function queryEventsSummaryFromD1(
     undefined,
     {
       summaryProjection: true,
-      ordinaryOnly: true,
     },
   );
   const rows =
     (await queryD1All<{
       cardType: string;
       value: string | null;
+      system: number;
       views: number;
       eventTypes: number;
       sessions: number;
@@ -356,32 +388,33 @@ export async function queryEventsSummaryFromD1(
       env,
       `${source.cte},
 event_facts AS MATERIALIZED (
- SELECT event_name, pathname, title, hostname, session_id, visitor_id, count(*) AS event_count
+ SELECT event_name, event_system, pathname, title, hostname, session_id, visitor_id, count(*) AS event_count
  FROM filtered_events
- GROUP BY event_name, pathname, title, hostname, session_id, visitor_id
+ GROUP BY event_name, event_system, pathname, title, hostname, session_id, visitor_id
 ),
 card_rows AS (
   SELECT
     '__summary__' AS cardType,
     NULL AS value,
+    0 AS system,
     COALESCE(sum(event_count),0) AS views,
-    count(DISTINCT event_name) AS eventTypes,
+    count(DISTINCT ${eventKeySql()}) AS eventTypes,
     count(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS sessions,
     count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors
   FROM event_facts
   UNION ALL
   SELECT * FROM (
-  SELECT 'event' AS cardType, event_name AS value, COALESCE(sum(event_count),0) AS views, 0 AS eventTypes,
+  SELECT 'event' AS cardType, event_name AS value, event_system AS system, COALESCE(sum(event_count),0) AS views, 0 AS eventTypes,
     count(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS sessions,
     count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors
   FROM event_facts
   WHERE TRIM(COALESCE(event_name, '')) != ''
-  GROUP BY event_name
-  ORDER BY views DESC, sessions DESC, visitors DESC, value ASC LIMIT 100
+  GROUP BY event_name, event_system
+  ORDER BY views DESC, sessions DESC, visitors DESC, value ASC, system ASC LIMIT 100
   )
   UNION ALL
   SELECT * FROM (
-  SELECT 'path' AS cardType, pathname AS value, COALESCE(sum(event_count),0) AS views, 0 AS eventTypes,
+  SELECT 'path' AS cardType, pathname AS value, 0 AS system, COALESCE(sum(event_count),0) AS views, 0 AS eventTypes,
     count(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS sessions,
     count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors
   FROM event_facts
@@ -391,7 +424,7 @@ card_rows AS (
   )
   UNION ALL
   SELECT * FROM (
-  SELECT 'title' AS cardType, title AS value, COALESCE(sum(event_count),0) AS views, 0 AS eventTypes,
+  SELECT 'title' AS cardType, title AS value, 0 AS system, COALESCE(sum(event_count),0) AS views, 0 AS eventTypes,
     count(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS sessions,
     count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors
   FROM event_facts
@@ -401,7 +434,7 @@ card_rows AS (
   )
   UNION ALL
   SELECT * FROM (
-  SELECT 'hostname' AS cardType, hostname AS value, COALESCE(sum(event_count),0) AS views, 0 AS eventTypes,
+  SELECT 'hostname' AS cardType, hostname AS value, 0 AS system, COALESCE(sum(event_count),0) AS views, 0 AS eventTypes,
     count(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS sessions,
     count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors
   FROM event_facts
@@ -410,7 +443,7 @@ card_rows AS (
   ORDER BY views DESC, sessions DESC, visitors DESC, value ASC LIMIT 100
   )
 )
-SELECT cardType, value, views, eventTypes, sessions, visitors
+SELECT cardType, value, system, views, eventTypes, sessions, visitors
 FROM card_rows
 ORDER BY cardType ASC, views DESC, sessions DESC, visitors DESC, value ASC
 `,
@@ -426,14 +459,7 @@ ORDER BY cardType ASC, views DESC, sessions DESC, visitors DESC, value ASC
       }
     : { events: 0, eventTypes: 0, sessions: 0, visitors: 0 };
   const readDimension = (cardType: string): DimensionRow[] =>
-    rows
-      .filter((row) => row.cardType === cardType)
-      .map((row) => ({
-        value: String(row.value ?? ""),
-        views: Number(row.views ?? 0),
-        sessions: Number(row.sessions ?? 0),
-        visitors: Number(row.visitors ?? 0),
-      }));
+    rows.filter((row) => row.cardType === cardType).map(eventTypeRow);
   const eventNames = readDimension("event");
   const path = readDimension("path");
   const title = readDimension("title");

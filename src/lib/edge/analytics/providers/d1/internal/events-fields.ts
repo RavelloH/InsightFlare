@@ -4,6 +4,10 @@ import {
   filterFingerprint,
   type QueryAudience,
 } from "@/lib/edge/analytics/contract";
+import {
+  type EventTargetInput,
+  eventTargetKey,
+} from "@/lib/edge/analytics/contract/event-identity";
 import type { Env } from "@/lib/edge/types";
 
 import type {
@@ -12,6 +16,10 @@ import type {
   FilterDocument,
   QueryWindow,
 } from "./core";
+import {
+  type FieldCatalogOptions,
+  queryEventFieldRowsFromCatalog,
+} from "./events-field-catalog";
 import {
   decodePageCursor,
   encodePageCursor,
@@ -84,7 +92,7 @@ function eventFieldBinding(
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
-  eventName?: string,
+  eventName?: EventTargetInput,
   fieldPath?: string,
   fieldValueType?: string,
   search?: string,
@@ -99,7 +107,7 @@ function eventFieldBinding(
     window.timeZone,
     filterFingerprint(filters, analyticsFilterRegistry),
     effectiveScopeForPagination(filters),
-    eventName ?? "",
+    eventName === undefined ? "" : eventTargetKey(eventName),
     fieldPath ?? "",
     fieldValueType ?? "",
     search?.trim().toLowerCase() ?? "",
@@ -143,14 +151,85 @@ field_scalars AS (
 )`;
 }
 
+/** The raw reader's order: events, occurrences desc, then path, valueType. */
+function sortFieldRows(rows: readonly EventFieldRow[]): EventFieldRow[] {
+  return [...rows].sort(
+    (a, b) =>
+      b.events - a.events ||
+      b.occurrences - a.occurrences ||
+      (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) ||
+      a.valueType - b.valueType,
+  );
+}
+
+function isAfterCursor(row: EventFieldRow, cursor: EventFieldCursor): boolean {
+  if (row.events !== cursor.events) return row.events < cursor.events;
+  if (row.occurrences !== cursor.occurrences)
+    return row.occurrences < cursor.occurrences;
+  if (row.path !== cursor.path) return row.path > cursor.path;
+  return row.valueType > cursor.valueType;
+}
+
+async function fieldRowsPage(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+  eventName: EventTargetInput | undefined,
+  limit: number,
+  sortedAfterCursor: readonly EventFieldRow[],
+  audience: QueryAudience,
+): Promise<PageResult<EventFieldRow>> {
+  const page = pageResult([...sortedAfterCursor.slice(0, limit + 1)], limit);
+  const binding = await eventFieldBinding(
+    "event-fields",
+    siteId,
+    window,
+    filters,
+    eventName,
+    undefined,
+    undefined,
+    undefined,
+    audience,
+  );
+  const nextCursor =
+    page.hasMore && page.last
+      ? await encodePageCursor(env, binding, {
+          events: Number(page.last.events),
+          occurrences: Number(page.last.occurrences),
+          path: page.last.path,
+          valueType: page.last.valueType,
+        })
+      : null;
+  return {
+    items: page.rows,
+    pagination: {
+      limit,
+      returned: page.rows.length,
+      hasMore: page.hasMore,
+      nextCursor,
+    },
+  };
+}
+
 export async function queryEventFieldsFromD1(
   env: Env,
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
-  eventName: string | undefined,
+  eventName: EventTargetInput | undefined,
   limit: number,
+  options?: FieldCatalogOptions,
 ): Promise<EventFieldRow[]> {
+  const catalogRows = await queryEventFieldRowsFromCatalog(
+    env,
+    siteId,
+    window,
+    filters,
+    eventName,
+    options,
+  );
+  if (catalogRows) return sortFieldRows(catalogRows).slice(0, limit);
   const source = buildEventFilteredSourceCte(
     siteId,
     window,
@@ -184,11 +263,35 @@ export async function queryEventFieldsPageFromD1(
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
-  eventName: string | undefined,
+  eventName: EventTargetInput | undefined,
   limit: number,
   cursor?: EventFieldCursor | null,
   audience: QueryAudience = "private-dashboard",
+  options?: FieldCatalogOptions,
 ): Promise<PageResult<EventFieldRow>> {
+  const catalogRows = await queryEventFieldRowsFromCatalog(
+    env,
+    siteId,
+    window,
+    filters,
+    eventName,
+    options,
+  );
+  if (catalogRows) {
+    const after = cursor
+      ? sortFieldRows(catalogRows).filter((row) => isAfterCursor(row, cursor))
+      : sortFieldRows(catalogRows);
+    return fieldRowsPage(
+      env,
+      siteId,
+      window,
+      filters,
+      eventName,
+      limit,
+      after,
+      audience,
+    );
+  }
   const source = buildEventFilteredSourceCte(
     siteId,
     window,
@@ -283,7 +386,7 @@ export async function decodeEventFieldCursor(
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
-  eventName?: string,
+  eventName?: EventTargetInput,
   cursor?: string | null,
   audience: QueryAudience = "private-dashboard",
 ): Promise<EventFieldCursor | null> {
@@ -306,12 +409,15 @@ export async function decodeEventFieldCursor(
   );
 }
 
+// Field VALUE lists (value + exact in-window counts) stay a raw scan: the
+// value catalog is capped, sampled and has no counts, so it can never prove an
+// exact count or the absence of a value. Filters compile from the path.
 export async function queryEventFieldValuesFromD1(
   env: Env,
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
-  eventName: string | undefined,
+  eventName: EventTargetInput | undefined,
   fieldPath: string,
   fieldValueType: string,
   limit: number,
@@ -374,7 +480,7 @@ export async function queryEventFieldValuesPageFromD1(
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
-  eventName: string | undefined,
+  eventName: EventTargetInput | undefined,
   fieldPath: string,
   fieldValueType: string,
   limit: number,
@@ -515,7 +621,7 @@ export async function decodeEventFieldValueCursor(
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
-  eventName: string | undefined,
+  eventName: EventTargetInput | undefined,
   fieldPath: string,
   fieldValueType: string,
   search?: string,

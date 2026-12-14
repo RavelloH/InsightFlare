@@ -766,6 +766,7 @@ describe("event detail D1 SQL", () => {
           window,
           EMPTY_FILTER_DOCUMENT,
           eventName,
+          { forceRaw: true },
         ),
         queryEventTypeTrendFromD1(
           env,
@@ -782,6 +783,7 @@ describe("event detail D1 SQL", () => {
           EMPTY_FILTER_DOCUMENT,
           eventName,
           100,
+          { forceRaw: true },
         ),
         queryEventAnalyticsContextCardsFromD1(
           env,
@@ -1483,7 +1485,7 @@ describe("event detail D1 SQL", () => {
         window,
         EMPTY_FILTER_DOCUMENT,
         eventName,
-        { includeBreakdowns: false },
+        { includeBreakdowns: false, forceRaw: true },
       );
 
       expect(overview.summary).toMatchObject({
@@ -1515,7 +1517,7 @@ describe("event detail D1 SQL", () => {
         window,
         filterFixture({ path: "/posts/minecraft-meteor-guide" }),
         eventName,
-        { includeBreakdowns: false },
+        { includeBreakdowns: false, forceRaw: true },
       );
 
       const query = d1.calls.at(-1);

@@ -733,9 +733,15 @@ export const AnalyticsPerformanceBreakdownResponseSchema =
     AnalyticsPerformanceBreakdownDataSchema,
     ApiV1AnalyticsResponseMetaSchema,
   );
+/** Event namespace: ordinary names, "#" observation or "@" business system events. */
+const AnalyticsEventKindSchema = z.enum(["custom", "observation", "business"]);
 const AnalyticsEventSummaryTabItemSchema = z
   .object({
     label: z.string(),
+    /** Present on event-name rows; a stable identity, see `eventKey`. */
+    kind: AnalyticsEventKindSchema.optional(),
+    /** `custom:<name>` or `system:<name>`; never merges same-named events. */
+    eventKey: z.string().optional(),
     views: z.number(),
     sessions: z.number(),
     visitors: z.number(),
@@ -811,6 +817,8 @@ const AnalyticsEventsTimeseriesSeriesSchema = z
   .object({
     key: z.string(),
     eventName: z.string(),
+    kind: AnalyticsEventKindSchema.optional(),
+    eventKey: z.string().optional(),
     label: z.string(),
     events: z.number(),
     sessions: z.number(),
@@ -849,6 +857,8 @@ const AnalyticsEventRecordSchema = z
     eventName: z.string(),
     eventKind: z.literal("custom_event").optional(),
     system: z.boolean().optional(),
+    kind: AnalyticsEventKindSchema.optional(),
+    eventKey: z.string().optional(),
     occurredAt: z.number(),
     receivedAt: z.number(),
     sequence: z.number().nullable(),
@@ -963,6 +973,8 @@ const AnalyticsEventTypeItemSchema = z
   .object({
     key: z.string(),
     label: z.string(),
+    kind: AnalyticsEventKindSchema.optional(),
+    eventKey: z.string().optional(),
     events: z.number(),
     sessions: z.number(),
     visitors: z.number(),

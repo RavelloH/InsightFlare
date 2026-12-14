@@ -6,6 +6,7 @@ import {
   parseEventFieldPath,
   parseEventFieldValueType,
   parseEventId,
+  parseEventKeyParam,
   parseEventName,
   parseEventRecordSort,
   parseInterval,
@@ -98,6 +99,8 @@ export async function handleEventsTrendContract(
   const window = parseWindow(url);
   if (!window) return badRequest("Invalid time window");
   const interval = parseInterval(url);
+  const eventKey = parseEventKeyParam(url);
+  if (eventKey === null) return badRequest("Invalid eventKey");
   const filters = parseFilterUrlForAudience(queryContext.policy.audience, url);
   const result = await createEdgeSiteAnalyticsRuntime({ env, siteId }).execute(
     "event-trend",
@@ -108,6 +111,7 @@ export async function handleEventsTrendContract(
       interval,
       limit: parseLimit(url, 8, 18),
       eventName: parseEventName(url) ?? "",
+      ...(eventKey ? { eventKey } : {}),
     },
   );
   if (!result.ok) return queryErrorResponse(result.error);
@@ -125,6 +129,8 @@ export async function handleEventRecordsContract(
   const limit = parseQueryLimit(url, "limit", 80, 1, 1_000);
   const sort = parseEventRecordSort(url);
   const rawCursor = url.searchParams.get("cursor");
+  const eventKey = parseEventKeyParam(url);
+  if (eventKey === null) return badRequest("Invalid eventKey");
   const filters = parseFilterUrlForAudience(queryContext.policy.audience, url);
   const result = await createEdgeSiteAnalyticsRuntime({ env, siteId }).execute(
     "event-records",
@@ -136,6 +142,7 @@ export async function handleEventRecordsContract(
       sort,
       search: parseListSearch(url) ?? "",
       eventName: parseEventName(url) ?? "",
+      ...(eventKey ? { eventKey } : {}),
     },
   );
   if (!result.ok) return queryErrorResponse(result.error);
@@ -149,6 +156,8 @@ export async function handleEventFieldValuesContract(
   queryContext = siteQueryContext(siteId, "private-dashboard"),
 ): Promise<Response> {
   const eventName = parseEventName(url) ?? undefined;
+  const eventKey = parseEventKeyParam(url);
+  if (eventKey === null) return badRequest("Invalid eventKey");
   const fieldPath = parseEventFieldPath(url);
   const fieldValueType = parseEventFieldValueType(url);
   if (!fieldPath) return badRequest("fieldPath is required");
@@ -163,6 +172,7 @@ export async function handleEventFieldValuesContract(
       time: queryWindowToTime(window),
       filters,
       eventName: eventName ?? "",
+      ...(eventKey ? { eventKey } : {}),
       fieldPath,
       fieldValueType,
       limit: parseLimit(url, 25, 100),
@@ -197,6 +207,8 @@ export async function handleEventTypeFieldsContract(
   queryContext = siteQueryContext(siteId, "private-dashboard"),
 ): Promise<Response> {
   const eventName = parseEventName(url) ?? undefined;
+  const eventKey = parseEventKeyParam(url);
+  if (eventKey === null) return badRequest("Invalid eventKey");
   const window = parseWindow(url);
   if (!window) return badRequest("Invalid time window");
   const filters = parseFilterUrlForAudience(queryContext.policy.audience, url);
@@ -207,6 +219,7 @@ export async function handleEventTypeFieldsContract(
       time: queryWindowToTime(window),
       filters,
       eventName: eventName ?? "",
+      ...(eventKey ? { eventKey } : {}),
       limit: parseLimit(url, 100, 200),
       cursor: url.searchParams.get("cursor") ?? "",
     },
@@ -222,7 +235,10 @@ export async function handleEventTypeContextContract(
   queryContext = siteQueryContext(siteId, "private-dashboard"),
 ): Promise<Response> {
   const eventName = parseEventName(url);
-  if (!eventName) return badRequest("eventName is required");
+  const eventKey = parseEventKeyParam(url);
+  if (eventKey === null) return badRequest("Invalid eventKey");
+  if (!eventName && !eventKey)
+    return badRequest("eventName or eventKey is required");
   const window = parseWindow(url);
   if (!window) return badRequest("Invalid time window");
   const selectedKeys = parseEventContextCardKeys(url);
@@ -234,7 +250,8 @@ export async function handleEventTypeContextContract(
       context: queryContext,
       time: queryWindowToTime(window),
       filters,
-      eventName,
+      eventName: eventName ?? "",
+      ...(eventKey ? { eventKey } : {}),
       selectedKeys,
       limit: 100,
     },
@@ -254,7 +271,10 @@ export async function handleEventTypeDetailContract(
   },
 ): Promise<Response> {
   const eventName = parseEventName(url);
-  if (!eventName) return badRequest("eventName is required");
+  const eventKey = parseEventKeyParam(url);
+  if (eventKey === null) return badRequest("Invalid eventKey");
+  if (!eventName && !eventKey)
+    return badRequest("eventName or eventKey is required");
   const window = parseWindow(url);
   if (!window) return badRequest("Invalid time window");
   const filters = parseFilterUrlForAudience(queryContext.policy.audience, url);
@@ -266,7 +286,8 @@ export async function handleEventTypeDetailContract(
       context: queryContext,
       time: queryWindowToTime(window),
       filters,
-      eventName,
+      eventName: eventName ?? "",
+      ...(eventKey ? { eventKey } : {}),
       interval: parseInterval(url),
       includeContext,
       includeBreakdowns,

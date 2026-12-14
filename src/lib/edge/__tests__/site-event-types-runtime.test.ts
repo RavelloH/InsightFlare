@@ -367,6 +367,7 @@ describe("site event-types runtime", () => {
       views: 5,
       sessions: 4,
       value: "signup",
+      system: 0,
     });
     vi.mocked(decodeEventFieldCursor).mockResolvedValue({
       events: 3,

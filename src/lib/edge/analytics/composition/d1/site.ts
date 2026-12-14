@@ -10,6 +10,10 @@ import type {
   QueryInput,
 } from "@/lib/edge/analytics/contract";
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
+import {
+  eventKindOf,
+  parseEventKey,
+} from "@/lib/edge/analytics/contract/event-identity";
 import { queryChannelAggregate } from "@/lib/edge/analytics/providers/d1/internal/channels";
 import {
   decodeComparisonDimensionCursor,
@@ -20,6 +24,7 @@ import {
 import {
   geoTabLabel,
   mapDimensionRows,
+  mapEventDimensionRows,
   mapGeoTabs,
   mapTabs,
 } from "@/lib/edge/analytics/providers/d1/internal/core";
@@ -251,18 +256,28 @@ export async function overviewTabData(
         cursor,
         audience,
       );
+      const eventIdentityTab = tab === "event.name";
       return {
         data: {
-          items: page.items.map((row) => ({
-            key: row.key,
-            value: row.key,
-            label: row.key,
-            views: row.views,
-            sessions: row.sessions,
-            visitors: row.visitors,
-            reference: row.reference,
-            change: row.change,
-          })),
+          items: page.items.map((row) => {
+            const parsed = eventIdentityTab ? parseEventKey(row.key) : null;
+            return {
+              key: row.key,
+              value: parsed?.name ?? row.key,
+              label: parsed?.name ?? row.key,
+              ...(parsed
+                ? {
+                    kind: eventKindOf(parsed.name, parsed.system),
+                    eventKey: row.key,
+                  }
+                : {}),
+              views: row.views,
+              sessions: row.sessions,
+              visitors: row.visitors,
+              reference: row.reference,
+              change: row.change,
+            };
+          }),
           pagination: page.pagination,
         },
       };
@@ -637,8 +652,12 @@ export function registerSiteContractProviders(
               filters,
               limit,
               search,
+              {
+                ordinaryOnly:
+                  request.context.policy.audience === "public-share",
+              },
             );
-            return { value: { items: mapDimensionRows(rows) } };
+            return { value: { items: mapEventDimensionRows(rows) } };
           }
           if (
             dimension === "session.entryPath" ||

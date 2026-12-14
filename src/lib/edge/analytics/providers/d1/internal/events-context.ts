@@ -1,4 +1,5 @@
 import { scopedFilterMetadata } from "@/lib/edge/analytics/contract";
+import type { EventTargetInput } from "@/lib/edge/analytics/contract/event-identity";
 import { SITE_PK_FROM_SITE_ID_SQL } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 
@@ -137,7 +138,7 @@ export async function queryEventAnalyticsContextCardsFromD1(
   window: QueryWindow,
   filters: FilterDocument,
   limit: number,
-  eventName?: string,
+  eventName?: EventTargetInput,
   selectedKeys: readonly EventContextCardKey[] = EVENT_CONTEXT_CARD_KEYS,
 ): Promise<EventAnalyticsContextCards> {
   const source = buildEventFilteredSourceCte(

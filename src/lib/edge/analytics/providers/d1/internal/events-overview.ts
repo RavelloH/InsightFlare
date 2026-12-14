@@ -1,3 +1,8 @@
+import {
+  type EventTargetInput,
+  eventTargetIsSystem,
+  eventTargetName,
+} from "@/lib/edge/analytics/contract/event-identity";
 import { SITE_PK_FROM_SITE_ID_SQL } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 
@@ -14,14 +19,18 @@ import {
   queryD1All,
   usesSessionBoundaryFilter,
 } from "./core";
+import {
+  type HybridCountOptions,
+  readUnfilteredEventTotal,
+} from "./events-hybrid-counts";
 import { scopedDatasetFor } from "./scoped-dataset";
 export async function queryEventTypeOverviewFromD1(
   env: Env,
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
-  eventName: string,
-  options?: { includeBreakdowns?: boolean },
+  eventName: EventTargetInput,
+  options?: { includeBreakdowns?: boolean } & HybridCountOptions,
 ) {
   const includeBreakdowns = options?.includeBreakdowns !== false;
   const scopedDataset = scopedDatasetFor(siteId, window, filters);
@@ -40,34 +49,52 @@ ${scopedDataset.ctes},
 filtered_events AS MATERIALIZED (
   SELECT *
   FROM ${scopedDataset.eventRelation} es
-  WHERE es.event_system = 0 AND TRIM(COALESCE(es.event_name, '')) = ?
+  WHERE es.event_system = ${eventTargetIsSystem(eventName) ? 1 : 0} AND TRIM(COALESCE(es.event_name, '')) = ?
 )`,
         bindings: [
           ...scopedDataset.bindings.map((binding) => binding.value),
-          eventName,
+          eventTargetName(eventName),
         ],
       }
     : buildEventFilteredSourceCte(siteId, window, filters, eventName, {
         materialize: true,
       });
+  // The share denominator (all Events in the window) is a plain count when no
+  // filter applies, which rollups can prove.
+  const hybridTotal =
+    !scopedDataset && filters.root === null
+      ? await readUnfilteredEventTotal(env, siteId, window, filters, options)
+      : null;
   const bindings = [
     ...source.bindings,
-    ...(!scopedDataset && hasEventFilter
-      ? [siteId, window.startMs, window.endExclusiveMs, ...eventFilter.bindings]
-      : !scopedDataset
-        ? [siteId, window.startMs, window.endExclusiveMs]
-        : []),
+    ...(hybridTotal !== null
+      ? [hybridTotal]
+      : !scopedDataset && hasEventFilter
+        ? [
+            siteId,
+            window.startMs,
+            window.endExclusiveMs,
+            ...eventFilter.bindings,
+          ]
+        : !scopedDataset
+          ? [siteId, window.startMs, window.endExclusiveMs]
+          : []),
   ];
-  const scopedSummaryCte = scopedDataset
-    ? `
+  const scopedSummaryCte =
+    hybridTotal !== null
+      ? `
+scoped_summary AS (
+  SELECT ? AS events
+)`
+      : scopedDataset
+        ? `
 scoped_summary AS (
   SELECT count(*) AS events
   FROM ${scopedDataset.eventRelation}
-  WHERE event_system = 0
 )`
-    : hasEventFilter
-      ? `
-${buildEventAnalyticsSourceCte({ cteName: "scoped_event_source", ordinaryOnly: true })},
+        : hasEventFilter
+          ? `
+${buildEventAnalyticsSourceCte({ cteName: "scoped_event_source" })},
 scoped_events AS (
   SELECT *
   FROM scoped_event_source es
@@ -77,12 +104,11 @@ scoped_summary AS (
   SELECT count(*) AS events
   FROM scoped_events
 )`
-      : `
+          : `
 scoped_summary AS (
   SELECT count(*) AS events
   FROM events
   WHERE site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
-    AND +event_name_id > 0
     AND occurred_at >= ? AND occurred_at < ?
 )`;
   const baseCte = `

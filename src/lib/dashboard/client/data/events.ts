@@ -22,6 +22,7 @@ import {
   withPagination,
 } from "@/lib/dashboard/client/utils";
 import { resolveDashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
+import { eventDisplayLabel } from "@/lib/dashboard/event-display";
 import {
   parseFilterDocumentFromSearchParams,
   type TimeWindow,
@@ -43,6 +44,16 @@ import type {
   OverviewTabData,
 } from "@/lib/dashboard-api/client/edge";
 import type { FilterDocument, FilterScope } from "@/lib/filter-contract";
+export { eventDisplayLabel };
+function withEventDisplayLabels<T extends { label: string; kind?: string }>(
+  rows: readonly T[],
+): T[] {
+  return rows.map((row) =>
+    row.kind && row.kind !== "custom"
+      ? { ...row, label: eventDisplayLabel(row.label, row.kind) }
+      : row,
+  );
+}
 function fallbackUnlessAborted<T>(error: unknown, fallback: () => T): T {
   if (error instanceof Error && error.name === "AbortError") throw error;
   if (
@@ -83,9 +94,22 @@ export async function fetchEventsSummary(
           "/api/private/events-summary",
           requestParams,
         );
-  return request.catch((error) =>
-    fallbackUnlessAborted(error, emptyEventsSummary),
-  );
+  return request
+    .then((summary) =>
+      summary?.cards?.event?.name
+        ? {
+            ...summary,
+            cards: {
+              ...summary.cards,
+              event: {
+                ...summary.cards.event,
+                name: withEventDisplayLabels(summary.cards.event.name),
+              },
+            },
+          }
+        : summary,
+    )
+    .catch((error) => fallbackUnlessAborted(error, emptyEventsSummary));
 }
 export async function fetchEventsTrend(
   siteId: string,
@@ -144,7 +168,14 @@ export async function fetchEventsTrend(
       return {
         ok: payload.ok,
         interval: data.interval,
-        series: data.series,
+        series: data.series.map((series) =>
+          series.kind && series.kind !== "custom"
+            ? {
+                ...series,
+                label: eventDisplayLabel(series.label, series.kind),
+              }
+            : series,
+        ),
         data: data.data,
       } satisfies EventsTrendData;
     })
@@ -502,7 +533,23 @@ export async function fetchEventComparisonTab(
   const data = normalizePaginatedCollection<
     OverviewTabData["data"]["items"][number]
   >(payload.data);
-  return { ...data, items: normalizeOverviewRows(data.items) };
+  const items = normalizeOverviewRows(data.items);
+  return {
+    ...data,
+    items:
+      tab === "name"
+        ? items.map((row) => {
+            const kind = row.kind;
+            return kind && kind !== "custom"
+              ? {
+                  ...row,
+                  label: eventDisplayLabel(row.label, kind),
+                  value: eventDisplayLabel(row.value ?? row.label, kind),
+                }
+              : row;
+          })
+        : items,
+  };
 }
 
 export const EVENT_PAGE_SIZE = 50;
