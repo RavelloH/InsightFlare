@@ -1,3 +1,4 @@
+import { DEMO_SITE_PROFILES } from "@/lib/demo/data/site-profiles";
 import { demoPage } from "@/lib/demo/realtime/pagination";
 import {
   aggregateDemoRequestObservationData,
@@ -186,6 +187,7 @@ export function demoRequestObservationResponse(
             count: value.count,
             botCount: value.botCount,
             ...(value.iconLabel ? { iconLabel: value.iconLabel } : {}),
+            ...(value.iconPath ? { iconPath: value.iconPath } : {}),
             ...(value.country ? { country: value.country } : {}),
             ...(value.region ? { region: value.region } : {}),
           }))
@@ -256,6 +258,7 @@ interface DemoRequestObservationDimensionValue {
   key: string;
   label: string;
   iconLabel?: string;
+  iconPath?: string;
   country?: string;
   region?: string;
 }
@@ -301,7 +304,7 @@ function demoRequestObservationDimensionValue(
   value: unknown,
   options?: Pick<
     DemoRequestObservationDimensionValue,
-    "iconLabel" | "country" | "region"
+    "iconLabel" | "iconPath" | "country" | "region"
   >,
 ): DemoRequestObservationDimensionValue {
   const label = demoDimensionString(value) || "Unknown";
@@ -347,6 +350,18 @@ function demoRequestObservationDimensionValues(
   }
 
   if (group === "target") {
+    const site = DEMO_SITE_PROFILES.find((item) => item.id === event.siteId);
+    const matchingIcon = (value: unknown) => {
+      if (typeof value !== "string" || !value.trim()) return undefined;
+      try {
+        const url = new URL(value.includes("://") ? value : `https://${value}`);
+        return DEMO_SITE_PROFILES.find(
+          (item) => url.hostname.toLowerCase() === item.domain.toLowerCase(),
+        )?.iconPath;
+      } catch {
+        return undefined;
+      }
+    };
     if (tab === "site") {
       const siteId = demoDimensionString(event.siteId);
       const siteName =
@@ -356,11 +371,16 @@ function demoRequestObservationDimensionValues(
       return [
         demoRequestObservationDimensionValue(siteName, {
           iconLabel: demoDimensionString(event.siteDomain) || undefined,
+          iconPath: site?.iconPath,
         }),
       ].map((value) => ({ ...value, key: siteId || value.key }));
     }
     if (tab === "hostname") {
-      return [demoRequestObservationDimensionValue(event.hostname)];
+      return [
+        demoRequestObservationDimensionValue(event.hostname, {
+          iconPath: matchingIcon(event.hostname),
+        }),
+      ];
     }
     if (tab === "pathname") {
       return [
@@ -370,7 +390,11 @@ function demoRequestObservationDimensionValues(
       ];
     }
     if (tab === "origin") {
-      return [demoRequestObservationDimensionValue(event.origin)];
+      return [
+        demoRequestObservationDimensionValue(event.origin, {
+          iconPath: matchingIcon(event.origin),
+        }),
+      ];
     }
   }
 

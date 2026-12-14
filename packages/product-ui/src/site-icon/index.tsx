@@ -1,4 +1,11 @@
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
 
 import { cn } from "../utils/cn";
 
@@ -129,6 +136,7 @@ export interface AdaptiveSiteIconProps {
   className?: string;
   imageClassName?: string;
   fallbackClassName?: string;
+  onImageError?: () => void;
 }
 
 /** Native lazy loading, one image request, and a stable-size fallback. */
@@ -143,6 +151,7 @@ function AdaptiveSiteIconImage({
   className,
   imageClassName,
   fallbackClassName,
+  onImageError,
 }: AdaptiveSiteIconProps) {
   const [status, setStatus] = useState<"pending" | "loaded" | "failed">(
     "pending",
@@ -193,21 +202,112 @@ function AdaptiveSiteIconImage({
           loading="lazy"
           decoding="async"
           onLoad={() => setStatus("loaded")}
-          onError={() => setStatus("failed")}
+          onError={() => {
+            setStatus("failed");
+            onImageError?.();
+          }}
         />
       )}
     </span>
   );
 }
 
+export interface SiteIconResolver {
+  cachedIcon: (origin: string) => string | null | undefined;
+  discoverIcon: (origin: string) => Promise<string | null>;
+}
+
+const SiteIconResolverContext = createContext<SiteIconResolver | null>(null);
+
+export function SiteIconResolverProvider({
+  resolver,
+  children,
+}: {
+  resolver: SiteIconResolver | null;
+  children: ReactNode;
+}) {
+  return (
+    <SiteIconResolverContext.Provider value={resolver}>
+      {children}
+    </SiteIconResolverContext.Provider>
+  );
+}
+
+type ResolvedSiteIconProps = Omit<
+  AdaptiveSiteIconProps,
+  "src" | "onImageError"
+> & {
+  label?: string | null;
+  iconPath?: string | null;
+};
+
+/** Source selection is shared; the renderer remains unaware of API/auth. */
+export function ResolvedSiteIcon({
+  label,
+  iconPath,
+  ...props
+}: ResolvedSiteIconProps) {
+  const explicit = iconPath?.trim() || null;
+  const src = explicit || (label ? resolveFaviconUrlForLabel(label) : null);
+  return (
+    <ResolvedSiteIconInstance
+      key={JSON.stringify([src, explicit])}
+      src={src}
+      discoverable={!explicit}
+      {...props}
+    />
+  );
+}
+
+function ResolvedSiteIconInstance({
+  src,
+  discoverable,
+  ...props
+}: Omit<AdaptiveSiteIconProps, "onImageError"> & { discoverable: boolean }) {
+  const resolver = useContext(SiteIconResolverContext);
+  const origin =
+    discoverable && src?.startsWith("https://") ? new URL(src).origin : null;
+  const [failed, setFailed] = useState(false);
+  const [discovered, setDiscovered] = useState<string | null | undefined>();
+  useEffect(() => {
+    if (!resolver || !origin) return;
+    const cached = resolver.cachedIcon(origin);
+    if (cached !== undefined) setDiscovered(cached);
+  }, [resolver, origin]);
+  useEffect(() => {
+    if (!resolver || !origin || !failed || discovered !== undefined) return;
+    let active = true;
+    void resolver.discoverIcon(origin).then(
+      (value) => {
+        if (active) setDiscovered(value);
+      },
+      () => {
+        if (active) setDiscovered(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [resolver, origin, failed, discovered]);
+  return (
+    <AdaptiveSiteIcon
+      {...props}
+      src={resolver && origin && discovered ? discovered : src}
+      onImageError={() => setFailed(true)}
+    />
+  );
+}
+
 export function DomainOrUrlIcon({
   label,
+  iconPath,
   unknownLabel,
   fallbackLabel,
   className,
   fallbackClassName,
 }: {
   label: string;
+  iconPath?: string;
   unknownLabel: string;
   fallbackLabel?: string;
   className?: string;
@@ -216,8 +316,9 @@ export function DomainOrUrlIcon({
   const normalized = label.trim();
   const unknown = !normalized || normalized === unknownLabel;
   return (
-    <AdaptiveSiteIcon
-      src={unknown ? null : resolveFaviconUrlForLabel(normalized)}
+    <ResolvedSiteIcon
+      label={unknown ? null : normalized}
+      iconPath={iconPath}
       fallback={siteIconMonogram(unknown ? "" : (fallbackLabel ?? normalized))}
       className={className}
       fallbackClassName={fallbackClassName}

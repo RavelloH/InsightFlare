@@ -25,6 +25,7 @@ export type AsyncDimensionBreakdownLabelAppearance =
   | {
       type: "favicon";
       iconLabel?: string;
+      iconPath?: string;
     }
   | {
       type: "leadingIcon";
@@ -175,6 +176,7 @@ const AsyncDimensionRowLabel = memo(function AsyncDimensionRowLabel({
         <LabelWithOptionalIcon
           label={row.label}
           iconLabel={appearance.iconLabel}
+          iconPath={appearance.iconPath}
           showIcon
           unknownLabel={emptyLabel}
         />

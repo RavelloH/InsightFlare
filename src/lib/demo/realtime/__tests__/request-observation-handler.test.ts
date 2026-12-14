@@ -129,6 +129,35 @@ beforeEach(() => {
 });
 
 describe("demo request observation response handler", () => {
+  it("uses demo icons for matching site, hostname and origin dimensions", () => {
+    const event = {
+      ...baseEvent,
+      siteId: "demo-site-001",
+      siteDomain: "acme-corp.com",
+      hostname: "acme-corp.com",
+      origin: "https://acme-corp.com",
+    };
+    generateData.mockReturnValue({ ...demoData, blockedEvents: [event] });
+    for (const dimensionTab of ["site", "hostname", "origin"]) {
+      const result = demoRequestObservationResponse({
+        dimensionGroup: "target",
+        dimensionTab,
+      }) as Record<string, any>;
+      expect(result.dimension.rows[0].iconPath).toBe(
+        "/images/demo-sites/corporate.svg",
+      );
+    }
+    generateData.mockReturnValue({
+      ...demoData,
+      blockedEvents: [{ ...event, origin: "https://other.example" }],
+    });
+    const other = demoRequestObservationResponse({
+      dimensionGroup: "target",
+      dimensionTab: "origin",
+    }) as Record<string, any>;
+    expect(other.dimension.rows[0]).not.toHaveProperty("iconPath");
+  });
+
   it("caps requested windows and serializes detail, source lists, and combined events", () => {
     const invalidWindow = demoRequestObservationResponse({
       from: "bad",

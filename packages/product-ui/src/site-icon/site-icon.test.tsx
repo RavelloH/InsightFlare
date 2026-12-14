@@ -1,12 +1,13 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   AdaptiveSiteIcon,
   DomainOrUrlIcon,
   ensureAdaptiveSiteIconFilter,
   resolveFaviconUrlForLabel,
+  SiteIconResolverProvider,
 } from "./index";
 
 let container: HTMLDivElement;
@@ -68,6 +69,78 @@ describe("adaptive site icon", () => {
     expect(img.getAttribute("src")).toBe("/b.svg");
     expect(img.getAttribute("width")).toBe("20");
     expect(container.textContent).toBe("B");
+  });
+  it("discovers an icon only after the default image fails and a resolver exists", async () => {
+    const discoverIcon = vi.fn(
+      async () => "https://github.com/assets/icon.svg",
+    );
+    const resolver = { cachedIcon: () => undefined, discoverIcon };
+    await act(async () =>
+      root.render(
+        <SiteIconResolverProvider resolver={resolver}>
+          <DomainOrUrlIcon label="github.com" unknownLabel="Direct" />
+        </SiteIconResolverProvider>,
+      ),
+    );
+    expect(discoverIcon).not.toHaveBeenCalled();
+    await act(async () =>
+      container.querySelector("img")!.dispatchEvent(new Event("error")),
+    );
+    expect(discoverIcon).toHaveBeenCalledWith("https://github.com");
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(
+      "https://github.com/assets/icon.svg",
+    );
+    await act(async () =>
+      container.querySelector("img")!.dispatchEvent(new Event("error")),
+    );
+    expect(discoverIcon).toHaveBeenCalledTimes(1);
+    expect(container.querySelector("img")).toBeNull();
+  });
+  it("uses explicit demo icon paths without triggering discovery", async () => {
+    const discoverIcon = vi.fn(async () => null);
+    const resolver = { cachedIcon: () => undefined, discoverIcon };
+    await act(async () =>
+      root.render(
+        <SiteIconResolverProvider resolver={resolver}>
+          <DomainOrUrlIcon
+            label="demo.example"
+            iconPath="/images/demo-sites/blog.svg"
+            unknownLabel="Direct"
+          />
+        </SiteIconResolverProvider>,
+      ),
+    );
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(
+      "/images/demo-sites/blog.svg",
+    );
+    await act(async () =>
+      container.querySelector("img")!.dispatchEvent(new Event("error")),
+    );
+    expect(discoverIcon).not.toHaveBeenCalled();
+  });
+  it("does not read private discovery caches without a resolver", async () => {
+    const cachedIcon = vi.fn(() => "https://github.com/private.svg");
+    const resolver = { cachedIcon, discoverIcon: vi.fn(async () => null) };
+    await act(async () =>
+      root.render(
+        <SiteIconResolverProvider resolver={resolver}>
+          <DomainOrUrlIcon label="github.com" unknownLabel="Direct" />
+        </SiteIconResolverProvider>,
+      ),
+    );
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(
+      "https://github.com/private.svg",
+    );
+    await act(async () =>
+      root.render(<DomainOrUrlIcon label="github.com" unknownLabel="Direct" />),
+    );
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(
+      "https://github.com/favicon.ico",
+    );
+    await act(async () =>
+      container.querySelector("img")!.dispatchEvent(new Event("error")),
+    );
+    expect(resolver.discoverIcon).not.toHaveBeenCalled();
   });
   it("does not fetch a direct or unknown source", async () => {
     await act(async () =>
