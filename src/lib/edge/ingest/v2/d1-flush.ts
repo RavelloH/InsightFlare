@@ -121,6 +121,7 @@ export class D1FlushCoordinator {
       // Facts proven present in D1 for this flush (immutable, so safe to skip).
       const skip = new Set<number>();
       const checked = new Set<number>();
+      let lineBudget = input.lineBudget;
       const buildPlan = () =>
         input.main === false
           ? undefined
@@ -130,7 +131,7 @@ export class D1FlushCoordinator {
               sitePk,
               batchStatements: input.batchStatements,
               flushStatements: input.flushStatements,
-              lineBudget: input.lineBudget,
+              lineBudget,
               retireControlTail: input.retireControlTail,
               skip,
             });
@@ -170,9 +171,20 @@ export class D1FlushCoordinator {
         }
         if (verdict.conflicts.length) await input.confirmEpoch?.();
         if (!verdict.duplicates.length && !verdict.conflicts.length) break;
+        // A duplicate can free statement capacity, but that must not extend
+        // the preflighted interval. In-plan business duplicates depend on
+        // the earlier winner being committed in the same contiguous prefix.
+        // Later events are classified against committed facts next flush.
+        lineBudget = plan.nextSeq - (state.cursor + 1);
         plan = buildPlan();
       }
-      if (plan?.invalidEvent)
+      // The bounded loop may end immediately after rebuilding a plan.
+      // Never commit an event that has not been classified, even on the
+      // last iteration after quarantining an invalid record.
+      if (
+        plan?.invalidEvent ||
+        plan?.events.some(({ seq }) => !checked.has(seq))
+      )
         return {
           batches: 0,
           statements: 0,

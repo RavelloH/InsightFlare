@@ -378,6 +378,112 @@ describe("M3 flush pre-flight loop", () => {
     }
   });
 
+  it("does not extend a preflighted prefix when duplicate removal frees batch capacity", async () => {
+    const { storage, engine } = storageFixture();
+    const { d1, db } = database();
+    try {
+      insertFact(d1, purchase("seen", "existing"));
+      engine.append({
+        k: "ev",
+        t: 2_000,
+        r: serverPurchase("winner", "new-order"),
+      });
+      let lastChecked = 0;
+      for (let i = 0; i < 7; i++) {
+        lastChecked = engine.append({
+          k: "ev",
+          t: 2_000,
+          r: serverPurchase(`retry-${i}`, "existing"),
+        }).line.s;
+      }
+      const duplicate = engine.append({
+        k: "ev",
+        t: 2_000,
+        r: serverPurchase("later-duplicate", "new-order"),
+      }).line;
+      const conflict = engine.append({
+        k: "ev",
+        t: 2_000,
+        r: serverPurchase("later-conflict", "new-order", 999),
+      }).line;
+      const coordinator = new D1FlushCoordinator();
+      const options = {
+        db,
+        storage,
+        engine,
+        sitePk: 1,
+        now: () => 3_000,
+        batchStatements: 9,
+        flushStatements: 9,
+      };
+      const first = await coordinator.flush(options);
+      expect(first.cursor).toBe(lastChecked);
+      expect(first.pending).toBe(true);
+      expect(first.cursor).toBeLessThan(duplicate.s);
+      expect(engine.state.quarantined.has(conflict.s)).toBe(false);
+      const second = await coordinator.flush(options);
+      expect(second.cursor).toBeGreaterThanOrEqual(conflict.s);
+      expect(second.pending).toBe(false);
+      expect(engine.state.quarantined.get(conflict.s)).toBe(
+        "conflicting_business_event",
+      );
+      expect(
+        d1.db.prepare("SELECT event_id FROM events ORDER BY event_id").all(),
+      ).toEqual([{ event_id: "seen" }, { event_id: "winner" }]);
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+
+  it("does not commit an unchecked event when invalid-event retry budget is exhausted", async () => {
+    const { storage, engine } = storageFixture();
+    const { d1, db } = database();
+    try {
+      insertFact(d1, purchase("seen", "existing"));
+      for (let i = 0; i < 8; i++) {
+        engine.append({
+          k: "ev",
+          t: 2_000,
+          r: v4(`invalid-${i}`, { systemId: -1, eventName: "@purchase" }),
+        });
+      }
+      const conflict = engine.append({
+        k: "ev",
+        t: 2_000,
+        r: serverPurchase("conflict", "existing", 999),
+      }).line;
+      engine.append({
+        k: "ev",
+        t: 2_000,
+        r: serverPurchase("good", "new-order"),
+      });
+      const coordinator = new D1FlushCoordinator();
+      const options = { db, storage, engine, sitePk: 1, now: () => 3_000 };
+      expect(await coordinator.flush(options)).toMatchObject({
+        batches: 0,
+        pending: true,
+      });
+      expect(engine.state.cursor).toBeLessThan(conflict.s);
+      expect(engine.state.quarantined.has(conflict.s)).toBe(false);
+      expect(d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
+        { event_id: "seen" },
+      ]);
+      expect(await coordinator.flush(options)).toMatchObject({
+        pending: false,
+      });
+      expect(engine.state.quarantined.get(conflict.s)).toBe(
+        "conflicting_business_event",
+      );
+      expect(
+        d1.db.prepare("SELECT event_id FROM events ORDER BY event_id").all(),
+      ).toEqual([{ event_id: "good" }, { event_id: "seen" }]);
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+
   it("isolates a deterministically invalid M3 record with its proven reason", async () => {
     const { storage, engine } = storageFixture();
     const { d1, db } = database();
