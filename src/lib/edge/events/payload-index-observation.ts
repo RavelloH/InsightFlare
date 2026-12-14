@@ -16,7 +16,9 @@ import type {
  * bounded counters.
  *
  * Bounds:
- * - at most MAX_SHAPES_PER_QUERY shapes extracted per query;
+ * - at most maxShapesPerQuery shapes extracted per query;
+ * - at most maxWritesPerObservation D1 attempts per observation call;
+ *   unflushed samples stay in the bounded map for later queries;
  * - at most one D1 write per shape per OBSERVATION_WINDOW_MS per isolate, and
  *   the SQL itself refuses a second write inside the window from any isolate;
  * - at most MAX_CANDIDATES_PER_SITE registry rows per site (extra shapes are
@@ -30,6 +32,7 @@ import type {
 export const OBSERVATION_LIMITS = {
   maxShapesPerQuery: 16,
   maxNamesPerQuery: 8,
+  maxWritesPerObservation: 8,
   maxCandidatesPerSite: 64,
   observationWindowMs: 10 * 60 * 1000,
   bucketDays: 14,
@@ -245,10 +248,21 @@ export async function observePayloadFilterShapes(
       tag: string;
     }[] = [];
     const flushed: string[] = [];
+    const eligible: {
+      key: string;
+      nameId: number;
+      shape: PayloadFilterShape;
+      pending: Pending;
+    }[] = [];
+    const seen = new Set<string>();
     const day = Math.floor(input.now / DAY_MS);
     for (const nameId of nameIds) {
       for (const shape of shapes) {
         const key = throttleKey(input.sitePk, nameId, shape);
+        // Equality and range predicates share a physical candidate. Count
+        // one observation of that candidate per query, not per predicate.
+        if (seen.has(key)) continue;
+        seen.add(key);
         const pending = throttle.get(key) ?? {
           requests: 0,
           statements: 0,
@@ -265,28 +279,39 @@ export async function observePayloadFilterShapes(
             OBSERVATION_LIMITS.observationWindowMs
         )
           continue;
-        statements.push({
-          sql: observationSql(),
-          bindings: [
-            input.sitePk,
-            nameId,
-            shape.path,
-            shape.valueType,
-            pending.requests,
-            pending.statements,
-            pending.rowsRead,
-            input.now,
-            Math.trunc(input.now / 1000),
-            String(day),
-            day - OBSERVATION_LIMITS.bucketDays + 1,
-            input.now - OBSERVATION_LIMITS.observationWindowMs,
-            OBSERVATION_LIMITS.maxCandidatesPerSite,
-            OBSERVATION_LIMITS.bucketDays,
-          ],
-          tag: "events.payload_index.observe",
-        });
-        flushed.push(key);
+        eligible.push({ key, nameId, shape, pending });
       }
+    }
+    // Never-attempted shapes and the least recently attempted ones go first.
+    // A high-cardinality query cannot consume the entire invocation budget.
+    eligible.sort(
+      (a, b) => (a.pending.lastWriteAt ?? -1) - (b.pending.lastWriteAt ?? -1),
+    );
+    for (const { key, nameId, shape, pending } of eligible.slice(
+      0,
+      OBSERVATION_LIMITS.maxWritesPerObservation,
+    )) {
+      statements.push({
+        sql: observationSql(),
+        bindings: [
+          input.sitePk,
+          nameId,
+          shape.path,
+          shape.valueType,
+          pending.requests,
+          pending.statements,
+          pending.rowsRead,
+          input.now,
+          Math.trunc(input.now / 1000),
+          String(day),
+          day - OBSERVATION_LIMITS.bucketDays + 1,
+          input.now - OBSERVATION_LIMITS.observationWindowMs,
+          OBSERVATION_LIMITS.maxCandidatesPerSite,
+          OBSERVATION_LIMITS.bucketDays,
+        ],
+        tag: "events.payload_index.observe",
+      });
+      flushed.push(key);
     }
     if (statements.length === 0) return;
     // Sampling state advances before the write: a failed write is not retried

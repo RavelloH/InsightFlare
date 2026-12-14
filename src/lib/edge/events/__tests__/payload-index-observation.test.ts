@@ -158,6 +158,67 @@ describe("observePayloadFilterShapes", () => {
     });
   });
 
+  it("bounds writes across the name/shape product and gives deferred candidates a turn", async () => {
+    const { db, runtime, name } = setup();
+    const ids = Array.from({ length: 8 }, (_, i) => name(1, "name-" + i));
+    const filter = doc({
+      kind: "and",
+      children: Array.from({ length: 16 }, (_, i) =>
+        cond("/field-" + i, "eq", "x"),
+      ),
+    });
+    let attempts = 0;
+    const metered = {
+      ...runtime,
+      run: (statement: Parameters<typeof runtime.run>[0]) => {
+        attempts++;
+        return runtime.run(statement);
+      },
+    };
+    const input = { db: metered, sitePk: 1, eventNameIds: ids, filter };
+    const now = 1000;
+    await observePayloadFilterShapes({ ...input, now });
+    expect(attempts).toBe(8);
+    expect(rows(db)).toHaveLength(8);
+    // Even when the original candidates become eligible again, the
+    // never-attempted shapes must get priority.
+    await observePayloadFilterShapes({
+      ...input,
+      now: now + OBSERVATION_LIMITS.observationWindowMs,
+    });
+    expect(attempts).toBe(16);
+    expect(rows(db)).toHaveLength(16);
+    expect(rows(db).filter((row) => row.observed_requests === 2)).toHaveLength(
+      8,
+    );
+    for (let i = 2; i < 16; i++) {
+      const previous = attempts;
+      await observePayloadFilterShapes({
+        ...input,
+        now: now + OBSERVATION_LIMITS.observationWindowMs + i,
+      });
+      expect(attempts - previous).toBeLessThanOrEqual(8);
+    }
+    expect(rows(db)).toHaveLength(64);
+  });
+
+  it("counts equality and range on the same candidate once per query", async () => {
+    const { db, runtime, name } = setup();
+    const id = name(1, "buy");
+    await observePayloadFilterShapes({
+      db: runtime,
+      sitePk: 1,
+      eventNameIds: [id],
+      now: 1000,
+      filter: doc({
+        kind: "and",
+        children: [cond("/amount", "eq", 1), cond("/amount", "gt", 0)],
+      }),
+    });
+    expect(rows(db)).toHaveLength(1);
+    expect(rows(db)[0]?.observed_requests).toBe(1);
+  });
+
   it("refuses a second write inside the window from another isolate", async () => {
     const { db, runtime, name } = setup();
     const input = {
