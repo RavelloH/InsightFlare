@@ -149,6 +149,24 @@ describe("hybrid event totals", () => {
     expect((await bothTotals(from, to)).hybrid).toBe(raw);
   });
 
+  it("reads incomplete count rows raw without double-counting dirty hours", async () => {
+    for (let hour = BASE; hour <= BASE + 6; hour++) publish(hour);
+    setWatermark(BASE + 6);
+    db.prepare(
+      "UPDATE event_hourly_rollups SET count_complete = 0, event_count = 999 WHERE hour_bucket = ? AND event_name_id = ?",
+    ).run(BASE + 2, click);
+    const from = BASE * H;
+    const to = (BASE + 10) * H;
+    let result = await bothTotals(from, to);
+    expect(result.hybrid).toBe(result.raw);
+    db.prepare(
+      "INSERT INTO event_dirty_hours(site_pk, hour_bucket) VALUES (7, ?)",
+    ).run(BASE + 2);
+    add(click, (BASE + 2) * H + 3_000);
+    result = await bothTotals(from, to);
+    expect(result.hybrid).toBe(result.raw);
+  });
+
   it("counts late events below the watermark through the dirty set", async () => {
     for (let hour = BASE; hour <= BASE + 6; hour++) publish(hour);
     setWatermark(BASE + 6);

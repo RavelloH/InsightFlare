@@ -164,6 +164,38 @@ describe("event field catalog reader", () => {
     expect(hybrid.some((row) => row.path === "/items/*/sku")).toBe(true);
   });
 
+  it("includes late facts when a clean hour becomes dirty during the read", async () => {
+    const d1 = createSqliteD1Database(db);
+    let injected = false;
+    const coverageReads: string[] = [];
+    env.DB = {
+      ...d1,
+      prepare(sql: string) {
+        if (
+          /event_hourly_aggregation_state|event_dirty_hours|event_hourly_rollups/.test(
+            sql,
+          )
+        )
+          coverageReads.push(sql);
+        // At the boundary where the old implementation had already read
+        // the dirty set, but not yet fetched rollups, commit a late fact.
+        if (!injected && sql.includes("event_hourly_rollups")) {
+          injected = true;
+          add(click, 12 * H + 50 * 60_000, { concurrent: "late" });
+          db.prepare(
+            "INSERT INTO event_dirty_hours(site_pk, hour_bucket) VALUES (7, 12)",
+          ).run();
+        }
+        return d1.prepare(sql);
+      },
+    };
+    const { hybrid, raw } = await both("click");
+    expect(injected).toBe(true);
+    expect(coverageReads).toHaveLength(1);
+    expect(key(hybrid)).toEqual(key(raw));
+    expect(hybrid.find((row) => row.path === "/concurrent")?.events).toBe(1);
+  });
+
   it("keeps ordinary and system @purchase distinct", async () => {
     const ordinary = await both("@purchase");
     const system = await both({ system: true, name: "@purchase" });

@@ -13,7 +13,9 @@
  * - everything else (partial edge hours, the unpublished tail, dirty hours,
  *   incomplete (hour, name) rows) is scanned raw, restricted to exactly those
  *   time ranges (and names), then merged by summing per (path, valueType).
- *   Sums are exact because every event belongs to exactly one hour.
+ *   Sums are exact because every event belongs to exactly one hour. All
+ *   coverage and fact reads are in one SQL snapshot; catalog examples alone
+ *   are best effort and may be read separately.
  *
  * The site-wide catalog tables (definitions / value catalog) are capped and
  * therefore never prove that a path does not exist. They only provide example
@@ -38,8 +40,6 @@ import { queryD1All } from "./core";
 const HOUR_MS = 3_600_000;
 /** Beyond this many raw ranges the proof is not worth it: caller scans raw. */
 const MAX_RAW_RANGES = 512;
-
-type Range = readonly [fromMs: number, toMs: number, nameId: number | null];
 
 export interface FieldCatalogOptions {
   /** Tests: skip the rollup proof and force the raw scan. */
@@ -81,13 +81,15 @@ field_scalars AS (
 )`;
 }
 
-interface RollupRow {
-  event_name_id: number;
-  hour_bucket: number;
-  field_stats_json: string;
-  numeric_stats_json: string;
-  complete: number;
-}
+type FieldSnapshotRow =
+  | {
+      kind: "rollup";
+      hour_bucket: number;
+      field_stats_json: string;
+      numeric_stats_json: string;
+    }
+  | ({ kind: "raw" } & EventFieldRow)
+  | { kind: "fallback" };
 
 /**
  * Field rows of an unfiltered query, or null when the query is not eligible
@@ -130,66 +132,70 @@ export async function queryEventFieldRowsFromCatalog(
     nameId = Number(row.id);
   }
 
-  const [state] = await queryD1All<{ until: number | null }>(
-    env,
-    "SELECT aggregated_until_hour AS until FROM event_hourly_aggregation_state WHERE site_pk = ?",
-    [sitePk],
-  );
   const firstWhole = Math.ceil(fromMs / HOUR_MS);
   const endWhole = Math.floor(toMs / HOUR_MS);
-  const coveredEnd =
-    state && state.until !== null && state.until !== undefined
-      ? Math.max(firstWhole, Math.min(endWhole, Number(state.until) + 1))
-      : firstWhole;
-  if (coveredEnd <= firstWhole) return null;
+  if (endWhole <= firstWhole) return null;
 
-  const dirty = new Set(
-    (
-      await queryD1All<{ hour: number }>(
-        env,
-        `SELECT hour_bucket AS hour FROM event_dirty_hours
-         WHERE site_pk = ? AND hour_bucket >= ? AND hour_bucket < ?`,
-        [sitePk, firstWhole, coveredEnd],
-      )
-    ).map((row) => Number(row.hour)),
-  );
-  const rollups = await queryD1All<RollupRow>(
+  const snapshot = await queryD1All<FieldSnapshotRow>(
     env,
-    `SELECT event_name_id, hour_bucket, field_stats_json, numeric_stats_json,
-        (field_stats_complete = 1 AND coalesce(json_extract(coverage_json, '$.fields'), 0) = 1) AS complete
-     FROM event_hourly_rollups
-     WHERE site_pk = ? AND hour_bucket >= ? AND hour_bucket < ?
-       ${nameId === null ? "" : "AND event_name_id = ?"}`,
-    nameId === null
-      ? [sitePk, firstWhole, coveredEnd]
-      : [sitePk, firstWhole, coveredEnd, nameId],
+    `WITH RECURSIVE bounds AS MATERIALIZED (
+  SELECT ?5 AS first_hour, max(?5, min(?6, coalesce((
+    SELECT aggregated_until_hour + 1 FROM event_hourly_aggregation_state WHERE site_pk = ?1
+  ), ?5))) AS end_hour
+),
+dirty AS MATERIALIZED (
+  SELECT d.hour_bucket FROM event_dirty_hours d, bounds b
+  WHERE d.site_pk = ?1 AND d.hour_bucket >= b.first_hour AND d.hour_bucket < b.end_hour
+),
+rollups AS MATERIALIZED (
+  SELECT r.event_name_id, r.hour_bucket, r.field_stats_json, r.numeric_stats_json,
+    (r.field_stats_complete = 1 AND coalesce(json_extract(r.coverage_json, '$.fields'), 0) = 1) AS complete
+  FROM event_hourly_rollups r, bounds b
+  WHERE r.site_pk = ?1 AND r.hour_bucket >= b.first_hour AND r.hour_bucket < b.end_hour
+    AND (?2 IS NULL OR r.event_name_id = ?2)
+    AND NOT EXISTS (SELECT 1 FROM dirty d WHERE d.hour_bucket = r.hour_bucket)
+),
+raw_ranges(from_ms, to_ms, name_id) AS MATERIALIZED (
+  SELECT ?3, min(?4, first_hour * ${HOUR_MS}), NULL FROM bounds WHERE ?3 < first_hour * ${HOUR_MS}
+  UNION ALL
+  SELECT max(?3, end_hour * ${HOUR_MS}), ?4, NULL FROM bounds WHERE end_hour * ${HOUR_MS} < ?4
+  UNION ALL
+  SELECT hour_bucket * ${HOUR_MS}, (hour_bucket + 1) * ${HOUR_MS}, NULL FROM dirty
+  UNION ALL
+  SELECT hour_bucket * ${HOUR_MS}, (hour_bucket + 1) * ${HOUR_MS}, event_name_id FROM rollups WHERE complete <> 1
+),
+eligible AS MATERIALIZED (
+  SELECT 1 FROM bounds WHERE end_hour > first_hour AND (SELECT count(*) FROM raw_ranges) <= ?7
+),
+raw_events AS MATERIALIZED (
+  SELECT e.event_pk, e.occurred_at FROM eligible
+  CROSS JOIN raw_ranges rg
+  JOIN events e ON e.site_pk = ?1
+    AND e.occurred_at >= rg.from_ms AND e.occurred_at < rg.to_ms
+    AND (rg.name_id IS NULL OR e.event_name_id = rg.name_id)
+    AND (?2 IS NULL OR e.event_name_id = ?2)
+),
+${scalarRowsCte()}
+SELECT 'rollup' AS kind, hour_bucket, field_stats_json, numeric_stats_json,
+  NULL AS path, NULL AS valueType, NULL AS events, NULL AS occurrences,
+  NULL AS firstSeenAt, NULL AS lastSeenAt, NULL AS stringValue, NULL AS numberValue, NULL AS booleanValue
+FROM eligible CROSS JOIN rollups WHERE complete = 1
+UNION ALL
+SELECT 'raw', NULL, NULL, NULL, path, valueType,
+  count(DISTINCT event_pk), count(*), MIN(occurred_at), MAX(occurred_at),
+  MIN(stringValue), MIN(numberValue), MIN(booleanValue)
+FROM field_scalars GROUP BY path, valueType
+UNION ALL
+SELECT 'fallback', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+WHERE NOT EXISTS (SELECT 1 FROM eligible)`,
+    [sitePk, nameId, fromMs, toMs, firstWhole, endWhole, MAX_RAW_RANGES],
   );
-
-  const ranges: Range[] = [];
-  if (fromMs < firstWhole * HOUR_MS)
-    ranges.push([fromMs, Math.min(toMs, firstWhole * HOUR_MS), null]);
-  if (coveredEnd * HOUR_MS < toMs)
-    ranges.push([Math.max(fromMs, coveredEnd * HOUR_MS), toMs, null]);
-  for (const hour of [...dirty].sort((a, b) => a - b))
-    ranges.push([hour * HOUR_MS, (hour + 1) * HOUR_MS, null]);
-  const served: RollupRow[] = [];
-  for (const row of rollups) {
-    const hour = Number(row.hour_bucket);
-    if (dirty.has(hour)) continue;
-    if (Number(row.complete) === 1) served.push(row);
-    else
-      ranges.push([
-        hour * HOUR_MS,
-        (hour + 1) * HOUR_MS,
-        Number(row.event_name_id),
-      ]);
-  }
-  if (ranges.length > MAX_RAW_RANGES) return null;
-
+  if (snapshot.some((row) => row.kind === "fallback")) return null;
   const merged = new Map<string, EventFieldRow>();
   const key = (path: string, valueType: number) => `${valueType}\u0000${path}`;
 
-  for (const row of served) {
+  for (const row of snapshot) {
+    if (row.kind !== "rollup") continue;
     const hourStart = Number(row.hour_bucket) * HOUR_MS;
     const hourLast = hourStart + HOUR_MS - 1;
     const stats = JSON.parse(row.field_stats_json) as Record<
@@ -236,40 +242,19 @@ export async function queryEventFieldRowsFromCatalog(
     }
   }
 
-  if (ranges.length > 0) {
-    const raw = await queryD1All<EventFieldRow>(
-      env,
-      `WITH raw_events AS (
-  SELECT e.event_pk, e.occurred_at
-  FROM json_each(?) rg
-  JOIN events e ON e.site_pk = ?
-    AND e.occurred_at >= json_extract(rg.value, '$[0]')
-    AND e.occurred_at < json_extract(rg.value, '$[1]')
-    AND (json_extract(rg.value, '$[2]') IS NULL
-      OR e.event_name_id = json_extract(rg.value, '$[2]'))
-    ${nameId === null ? "" : "AND e.event_name_id = ?"}
-),
-${scalarRowsCte()}
-SELECT path, valueType,
-  count(DISTINCT event_pk) AS events,
-  count(*) AS occurrences,
-  MIN(occurred_at) AS firstSeenAt,
-  MAX(occurred_at) AS lastSeenAt,
-  MIN(stringValue) AS stringValue,
-  MIN(numberValue) AS numberValue,
-  MIN(booleanValue) AS booleanValue
-FROM field_scalars
-GROUP BY path, valueType`,
-      nameId === null
-        ? [JSON.stringify(ranges), sitePk]
-        : [JSON.stringify(ranges), sitePk, nameId],
-    );
-    for (const row of raw) {
+  {
+    for (const row of snapshot) {
+      if (row.kind !== "raw") continue;
       const k = key(row.path, Number(row.valueType));
       const entry = merged.get(k);
       if (!entry) {
         merged.set(k, {
-          ...row,
+          path: row.path,
+          firstSeenAt: Number(row.firstSeenAt),
+          lastSeenAt: Number(row.lastSeenAt),
+          stringValue: row.stringValue,
+          numberValue: row.numberValue,
+          booleanValue: row.booleanValue,
           valueType: Number(row.valueType),
           events: Number(row.events),
           occurrences: Number(row.occurrences),

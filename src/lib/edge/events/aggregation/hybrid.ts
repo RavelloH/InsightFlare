@@ -8,7 +8,8 @@ import { HOUR_MS } from "./pipeline";
  * Whole hours at or below the published watermark that are not dirty use
  * `event_hourly_rollups` (an hour without rows there is a proven zero: empty
  * hours are skipped only after an index check). Partial edge hours, the
- * unpublished tail and dirty hours read raw facts by index range. Everything
+ * unpublished tail, dirty hours and incomplete name/hour counts read raw
+ * facts by index range. Everything
  * is one SQL statement, so rollups, watermark and dirty set are consistent.
  */
 export async function readEventCounts(
@@ -52,6 +53,15 @@ export async function readEventCounts(
         JOIN events e ON e.site_pk = d.site_pk AND e.occurred_at >= d.hour_bucket * ${HOUR_MS}
           AND e.occurred_at < (d.hour_bucket + 1) * ${HOUR_MS}
         WHERE d.site_pk = ?
+        UNION ALL
+        SELECT e.event_name_id, 1 FROM event_hourly_rollups r
+        JOIN covered b ON r.hour_bucket >= b.first_hour AND r.hour_bucket < b.end_hour
+        JOIN events e ON e.site_pk = r.site_pk AND e.event_name_id = r.event_name_id
+          AND e.occurred_at >= r.hour_bucket * ${HOUR_MS}
+          AND e.occurred_at < (r.hour_bucket + 1) * ${HOUR_MS}
+        WHERE r.site_pk = ? AND r.count_complete <> 1
+          AND NOT EXISTS (SELECT 1 FROM event_dirty_hours d
+            WHERE d.site_pk = r.site_pk AND d.hour_bucket = r.hour_bucket)
       )
       SELECT name, sum(c) AS total FROM parts GROUP BY name ORDER BY name`,
     bindings: [
@@ -67,6 +77,7 @@ export async function readEventCounts(
       sitePk,
       fromMs,
       toMs,
+      sitePk,
       sitePk,
     ],
     tag: "events.aggregation.hybrid_counts",
