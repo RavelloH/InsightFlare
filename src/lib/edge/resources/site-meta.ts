@@ -293,7 +293,8 @@ export async function handleSiteMetaRequest(
   )
     return jsonResponse({ error: "Invalid fields" }, 400);
   const deps: Dependencies = {
-    fetch: globalThis.fetch,
+    // Preserve the Worker global receiver; calling an unbound fetch as deps.fetch throws.
+    fetch: (input, init) => globalThis.fetch(input, init),
     cache:
       typeof caches !== "undefined"
         ? (caches as CacheStorage & { default?: Cache }).default
@@ -316,7 +317,7 @@ export async function handleSiteMetaRequest(
   const requestUrl = new URL(request.url);
   if (target.hostname === requestUrl.hostname)
     return jsonResponse({ error: "Invalid URL" }, 400);
-  const cacheUrl = new URL("/__insightflare_internal/site-meta/v2", requestUrl);
+  const cacheUrl = new URL("/__insightflare_internal/site-meta/v3", requestUrl);
   cacheUrl.searchParams.set("url", target.href);
   const key = new Request(cacheUrl);
   const project = (data: Metadata) =>

@@ -10,21 +10,25 @@ const { Miniflare, convertV4MiniflareOptions } = require(
     paths: [dirname(require.resolve("wrangler"))],
   }),
 );
+const html =
+  '<html lang="en"><head><base href="/assets/"><title>Actual &amp; title</title><meta property="og:description" content="description &copy;"><link rel="apple-touch-icon" href="/touch.png"><link rel="shortcut icon" href="favicon.svg?x=1&amp;y=2"><link rel="canonical" href="../home"></head><body><h1>Heading &#x4e2d;</h1></body></html>';
 const bundle = await build({
   stdin: {
     resolveDir: process.cwd(),
     contents: `
 import {rewriteMetadata,siteMetadataRuntimeEnabled,handleSiteMetaRequest} from "./src/lib/edge/resources/site-meta";
 export default {async fetch(req) {
-  const html='<html lang="en"><head><base href="/assets/"><title>Actual &amp; title</title><meta property="og:description" content="description &copy;"><link rel="apple-touch-icon" href="/touch.png"><link rel="shortcut icon" href="favicon.svg?x=1&amp;y=2"><link rel="canonical" href="../home"></head><body><h1>Heading &#x4e2d;</h1></body></html>';
+  const html = ${JSON.stringify(html)};
   if(new URL(req.url).pathname === "/parse"){
     return Response.json({enabled:siteMetadataRuntimeEnabled(),parsed:await rewriteMetadata(html,"https://example.com/redirected/path")});
   }
-  return handleSiteMetaRequest(req,{fetch:async (url)=>{
-    if(url==="https://example.com/") return new Response(null,{status:302,headers:{location:"/redirected/path"}});
-    if(url==="https://example.com/redirected/path") return new Response(html,{headers:{"content-type":"text/html"}});
-    throw Error("unexpected upstream");
-  }});
+  if(new URL(req.url).pathname === "/seed-legacy-cache"){
+    const key=new URL("/__insightflare_internal/site-meta/v2",req.url);
+    key.searchParams.set("url","https://example.com/");
+    await caches.default.put(new Request(key),Response.json({error:"Unable to fetch metadata"},{headers:{"cache-control":"public, max-age=3600"}}));
+    return new Response("seeded");
+  }
+  return handleSiteMetaRequest(req);
 }}`,
   },
   bundle: true,
@@ -35,10 +39,26 @@ export default {async fetch(req) {
 });
 const mf = new Miniflare(
   convertV4MiniflareOptions({
-    modules: true,
-    script: bundle.outputFiles[0].text,
-    compatibilityDate: "2026-03-01",
-    compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public"],
+    workers: [
+      {
+        name: "metadata",
+        modules: true,
+        script: bundle.outputFiles[0].text,
+        compatibilityDate: "2026-03-01",
+        compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public"],
+        outboundService: "upstream",
+      },
+      {
+        name: "upstream",
+        modules: true,
+        compatibilityDate: "2026-03-01",
+        script: `export default {fetch(req) {
+          if(req.url==="https://example.com/") return new Response(null,{status:302,headers:{location:"/redirected/path"}});
+          if(req.url==="https://example.com/redirected/path") return new Response(${JSON.stringify(html)},{headers:{"content-type":"text/html"}});
+          return new Response("unexpected upstream",{status:404});
+        }}`,
+      },
+    ],
   }),
 );
 try {
@@ -52,6 +72,10 @@ try {
   assert.equal(parsed.description, "description ©");
   assert.equal(parsed.h1, "Heading 中");
   assert.equal(parsed.language, "en");
+  const seeded = await mf.dispatchFetch(
+    "https://app.example.com/seed-legacy-cache",
+  );
+  assert.equal(seeded.status, 200);
   const result = await mf.dispatchFetch(
     "https://app.example.com/api/private/resources/site-meta?url=https%3A%2F%2Fexample.com&fields=icon,finalUrl",
   );
