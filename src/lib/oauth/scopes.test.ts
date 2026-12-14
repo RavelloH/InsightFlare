@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  authorizationScopeHint,
   initialScopeSelection,
+  normalizeScopeRequest,
   scope,
   supported,
   validScopeRequest,
@@ -24,6 +26,21 @@ describe("client scope hints", () => {
       ),
     ).toBe(scope);
     expect(validScopes("analytics:read custom:future")).toBe(false);
+  });
+  it("normalizes repeated hints while retaining unknown values and rejecting invalid syntax", () => {
+    expect(normalizeScopeRequest("analytics:read analytics:read unknown")).toBe(
+      "analytics:read unknown",
+    );
+    expect(normalizeScopeRequest("analytics:read\nanalysis:read")).toBeNull();
+    expect(
+      authorizationScopeHint(
+        new URLSearchParams(
+          "scope=analytics%3Aread&scope=analysis%3Aread+analytics%3Aread",
+        ),
+      ),
+    ).toBe("analytics:read analysis:read");
+    expect(authorizationScopeHint(new URLSearchParams())).toBe(scope);
+    expect(validScopes("analytics:read analytics:read")).toBe(false);
   });
   it("uses the request only as an initial preset, with dependencies and role/resource boundaries", () => {
     expect(

@@ -8,6 +8,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@insightflare/ui/alert-dialog";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { Button } from "@insightflare/ui/button";
 import {
   ResponsiveDialog,
@@ -20,6 +21,7 @@ import {
 } from "@insightflare/ui/responsive-dialog";
 import { Spinner } from "@insightflare/ui/spinner";
 import { useQuery } from "@tanstack/react-query";
+import { useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -100,6 +102,7 @@ export function UserGrantDialog({
   close: () => void;
 }) {
   const t = messages.integrations;
+  const reducedMotion = useReducedMotion();
   const endpoint = "/oauth/grant?id=" + encodeURIComponent(id);
   const query = useQuery({
     queryKey: ["oauth-grant-detail", id],
@@ -234,7 +237,7 @@ export function UserGrantDialog({
       <ResponsiveDialogContent desktopClassName="max-w-xl">
         <ResponsiveDialogHeader>
           <ResponsiveDialogTitle
-            icon={getMcpClientIcon(clientType)}
+            icon={getMcpClientIcon(info?.clientType ?? clientType)}
             className="break-words"
           >
             <bdi>{name}</bdi>
@@ -242,83 +245,85 @@ export function UserGrantDialog({
           <ResponsiveDialogDescription>{t.details}</ResponsiveDialogDescription>
         </ResponsiveDialogHeader>
         <ResponsiveDialogBody>
-          {info && value ? (
-            <div className="space-y-5 text-xs">
-              <section className="space-y-3">
-                <h3 className="text-sm font-medium">{t.grantInfo}</h3>
-                <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2">
-                  {[
-                    [t.app, info.name],
-                    [t.callback, info.host],
-                    ["URL", info.resource],
-                    [t.created, date(info.createdAt)],
-                    [t.used, date(info.lastUsedAt)],
-                    [t.expires, date(info.expiresAt)],
-                  ].map(([k, v]) => (
-                    <div key={k} className="contents">
-                      <dt className="text-muted-foreground">{k}</dt>
-                      <dd className="break-words text-right">
-                        <bdi>{v}</bdi>
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </section>
-              <GrantSelectionEditor
-                key={info.revision}
-                value={value}
-                onChange={setDraft}
-                messages={messages}
-                locale={locale}
-                allowedScopes={info.allowedScopes ?? supported}
-                systemAdmin={info.systemAdmin}
-                disabled={busy || !info.editable || stale}
-                loadChoices={choices}
-                queryId={(demoDetail ? "demo-" : "") + id}
-                initialChoices={
-                  demoDetail ? [...demoChoices, ...demoTeams] : []
-                }
-              />
-              {stale ? (
-                <p role="alert" className="text-destructive">
-                  {t.grantConflict}
-                </p>
-              ) : null}
-              {reconnect ? (
-                <p role="status" className="text-muted-foreground">
-                  {t.grantReconnect}
-                </p>
-              ) : null}
-              {info.editable ? (
-                <div className="flex flex-wrap gap-2 border-t pt-4">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => setConfirm("client")}
-                  >
-                    {t.revokeAll}
-                  </Button>
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => setConfirm("revoke")}
-                  >
-                    {t.revoke}
-                  </Button>
-                </div>
-              ) : null}
-            </div>
-          ) : query.isError ? (
-            <Button variant="outline" onClick={() => void query.refetch()}>
-              {t.retry}
-            </Button>
-          ) : (
-            <div className="flex justify-center py-6">
-              <Spinner />
-            </div>
-          )}
+          <AutoResizer initial={false} duration={reducedMotion ? 0 : 0.24}>
+            {info && value ? (
+              <div className="space-y-5 text-xs">
+                <section className="space-y-3">
+                  <h3 className="text-sm font-medium">{t.grantInfo}</h3>
+                  <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2">
+                    {[
+                      [t.app, info.name],
+                      [t.callback, info.host],
+                      ["URL", info.resource],
+                      [t.created, date(info.createdAt)],
+                      [t.used, date(info.lastUsedAt)],
+                      [t.expires, date(info.expiresAt)],
+                    ].map(([k, v]) => (
+                      <div key={k} className="contents">
+                        <dt className="text-muted-foreground">{k}</dt>
+                        <dd className="break-words text-right">
+                          <bdi>{v}</bdi>
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
+                <GrantSelectionEditor
+                  key={info.revision}
+                  value={value}
+                  onChange={setDraft}
+                  messages={messages}
+                  locale={locale}
+                  allowedScopes={info.allowedScopes ?? supported}
+                  systemAdmin={info.systemAdmin}
+                  disabled={busy || !info.editable || stale}
+                  loadChoices={choices}
+                  queryId={(demoDetail ? "demo-" : "") + id}
+                  initialChoices={
+                    demoDetail ? [...demoChoices, ...demoTeams] : []
+                  }
+                />
+                {stale ? (
+                  <p role="alert" className="text-destructive">
+                    {t.grantConflict}
+                  </p>
+                ) : null}
+                {reconnect ? (
+                  <p role="status" className="text-muted-foreground">
+                    {t.grantReconnect}
+                  </p>
+                ) : null}
+                {info.editable ? (
+                  <div className="flex flex-wrap gap-2 border-t pt-4">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => setConfirm("client")}
+                    >
+                      {t.revokeAll}
+                    </Button>
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => setConfirm("revoke")}
+                    >
+                      {t.revoke}
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            ) : query.isError ? (
+              <Button variant="outline" onClick={() => void query.refetch()}>
+                {t.retry}
+              </Button>
+            ) : (
+              <div className="flex justify-center py-6">
+                <Spinner />
+              </div>
+            )}
+          </AutoResizer>
         </ResponsiveDialogBody>
         <ResponsiveDialogFooter>
           <Button

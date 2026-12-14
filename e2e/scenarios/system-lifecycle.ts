@@ -36,11 +36,16 @@ export function registerSystemLifecycleScenarios(context: E2eContext) {
     await expect(toggle).toBeChecked();
     const disclosure = feedback.getByRole("button", { name: "反馈内容与隐私" });
     await expect(disclosure).toHaveCSS("cursor", "pointer");
-    const background = await disclosure.evaluate(
-      (element) => getComputedStyle(element).backgroundColor,
-    );
+    await page.mouse.move(0, 0);
+    const { background, color } = await disclosure.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { background: style.backgroundColor, color: style.color };
+    });
     await disclosure.hover();
-    await expect(disclosure).not.toHaveCSS("background-color", background);
+    await expect(disclosure).not.toHaveCSS("color", color);
+    await expect(disclosure).toHaveCSS("background-color", background);
+    await expect(disclosure).toHaveCSS("padding-left", "0px");
+    await expect(disclosure).toHaveCSS("padding-right", "0px");
     const geometry = await disclosure.evaluate((element) => {
       const row = element.closest('[data-slot="disclosure"]')!;
       const next = row.nextElementSibling!;

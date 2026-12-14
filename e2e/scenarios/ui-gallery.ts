@@ -131,11 +131,13 @@ export function registerUiGalleryScenarios(): void {
       await expect(trigger).toHaveAttribute("aria-expanded", "false");
       await expect(trigger).toHaveCSS("cursor", "pointer");
       await page.mouse.move(0, 0);
-      const background = await trigger.evaluate(
-        (element) => getComputedStyle(element).backgroundColor,
-      );
+      const { background, color } = await trigger.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return { background: style.backgroundColor, color: style.color };
+      });
       await trigger.hover();
-      await expect(trigger).not.toHaveCSS("background-color", background);
+      await expect(trigger).not.toHaveCSS("color", color);
+      await expect(trigger).toHaveCSS("background-color", background);
       await trigger.click();
       await expect(trigger).toHaveAttribute("aria-expanded", "true");
       await trigger.press("Enter");
@@ -159,11 +161,14 @@ export function registerUiGalleryScenarios(): void {
         name: "Reporting interval",
       });
       await expect(trigger).toHaveCSS("cursor", "pointer");
-      const background = await trigger.evaluate(
-        (element) => getComputedStyle(element).backgroundColor,
-      );
+      await page.mouse.move(0, 0);
+      const { background, color } = await trigger.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return { background: style.backgroundColor, color: style.color };
+      });
       await trigger.hover();
-      await expect(trigger).not.toHaveCSS("background-color", background);
+      await expect(trigger).not.toHaveCSS("color", color);
+      await expect(trigger).toHaveCSS("background-color", background);
       await trigger.click();
       const daily = page.getByRole("option", { name: "Daily" });
       await expect(daily).toHaveCSS("cursor", "pointer");
