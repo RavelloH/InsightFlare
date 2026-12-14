@@ -5,7 +5,13 @@ import type { DatabaseRuntime, DatabaseStatement } from "@/lib/db";
 import { currentBinding } from "./cimd";
 import { challengePattern, digest, opaque } from "./core";
 import { registered } from "./http";
-import { permitted, validScopes } from "./scopes";
+import {
+  clientScopeCeilingSql,
+  permitted,
+  supported,
+  validScopeRequest,
+  validScopes,
+} from "./scopes";
 
 const ids = z
   .array(z.string().min(1).max(120))
@@ -41,7 +47,7 @@ export const grantEdit = grantSelection.extend({
 });
 
 const pendingSchema = z.object({
-  requested: z.string().refine(validScopes),
+  requested: z.string().refine(validScopeRequest),
   redirect: z.string(),
   resource: z.string(),
   challenge: z.string().regex(challengePattern),
@@ -52,13 +58,13 @@ type Client = {
   client_id: string;
   redirects: string;
   allowed_scope: string;
+  scope_ceiling: string;
   allow_refresh: number;
   cimd_binding: string | null;
   cimd_revision: number;
 };
 type ConsentRow = Client & { request_json: string };
-const clientFields =
-  "c.id AS client_id,c.redirects,c.allowed_scope,c.allow_refresh,c.cimd_binding,c.cimd_revision";
+const clientFields = `c.id AS client_id,c.redirects,c.allowed_scope,${clientScopeCeilingSql} AS scope_ceiling,c.allow_refresh,c.cimd_binding,c.cimd_revision`;
 const epochGuard =
   "EXISTS(SELECT 1 FROM configs WHERE config_key='instance' AND json_extract(value_json,'$.epoch')=? AND json_extract(value_json,'$.publicOrigin')=?)";
 const memberJson =
@@ -178,11 +184,11 @@ export class UserGrantService {
       if (!this.resourceAllowed(p.resource) || !checkedClient(row, p.redirect))
         return null;
       // Do not return state, PKCE challenge, request JSON or full callback URL.
-      const allowedScopes = p.requested
+      const allowedScopes = row.scope_ceiling
         .split(" ")
         .filter(
           (s) =>
-            row.allowed_scope.split(" ").includes(s) &&
+            supported.includes(s) &&
             (!p.resource.endsWith("/api/v1") ||
               s === "analytics:read" ||
               s === "analysis:read"),
@@ -193,6 +199,9 @@ export class UserGrantService {
         host: new URL(p.redirect).host,
         resource: p.resource,
         allowedScopes,
+        requestedScopes: supported.filter((s) =>
+          p.requested.split(" ").includes(s),
+        ),
       };
     } catch {
       return null;
@@ -244,7 +253,7 @@ CASE g.access_mode WHEN 'sites' THEN (SELECT json_group_array(site_id) FROM oaut
           row.expires_at > Date.now() / 1000 &&
           !!row.client_active &&
           checkedClient(row, row.redirect_uri),
-        allowedScopes: row.allowed_scope
+        allowedScopes: row.scope_ceiling
           .split(" ")
           .filter(
             (s) =>
@@ -323,8 +332,7 @@ CASE g.access_mode WHEN 'sites' THEN (SELECT json_group_array(site_id) FROM oaut
       const checked = grantSelection.safeParse(selection);
       if (
         !checked.success ||
-        !scopeAllowed(selection.scope, row.allowed_scope, pending.resource) ||
-        !scopeAllowed(selection.scope, pending.requested, pending.resource)
+        !scopeAllowed(selection.scope, row.scope_ceiling, pending.resource)
       )
         return null;
     }
@@ -408,7 +416,7 @@ CASE g.access_mode WHEN 'sites' THEN (SELECT json_group_array(site_id) FROM oaut
     )
       return { status: "not_found" as const };
     if (row.revision !== revision) return { status: "conflict" as const };
-    if (!scopeAllowed(scope, row.allowed_scope, row.resource))
+    if (!scopeAllowed(scope, row.scope_ceiling, row.resource))
       return { status: "invalid" as const };
     const check = validateSelection(user, { access, scope }, false),
       expansionCheck = validateSelection(user, { access, scope }),

@@ -18,7 +18,7 @@ import {
   verifiedClient,
 } from "./cimd";
 import { digest, opaque } from "./core";
-import { supported } from "./scopes";
+import { allSupportedScopes, supported } from "./scopes";
 import { UserOAuthStore } from "./user-store";
 afterEach(() => vi.unstubAllGlobals());
 const id = "https://chatgpt.com/oauth/codex/client.json";
@@ -425,6 +425,21 @@ it("guards and registers generic public metadata, rejecting drift", async () => 
         systemRole: "admin",
       }));
     const headers = { cookie, origin };
+    expect(await ensureDocumentClient(store, client)).toBe(true);
+    expect(
+      db
+        .prepare("SELECT allowed_scope FROM oauth_clients WHERE id=?")
+        .get(client)?.allowed_scope,
+    ).toBe(allSupportedScopes);
+    // Emulate a pre-upgrade binding with the old declared scope in its fingerprint.
+    db.prepare(
+      "UPDATE oauth_clients SET allowed_scope='analytics:read',cimd_binding=? WHERE id=?",
+    ).run(
+      digest(
+        JSON.stringify([2, client, [redirect], "none", "analytics:read", 1]),
+      ),
+      client,
+    );
     const page = await integrations.request(
       origin + "/authorize?" + params,
       { headers },
@@ -445,7 +460,7 @@ it("guards and registers generic public metadata, rejecting drift", async () => 
           decision: "approve",
           selection: {
             access: { mode: "sites", ids: ["s"] },
-            scope: "analytics:read",
+            scope: "analytics:read analysis:read",
           },
         }),
       },
@@ -475,7 +490,15 @@ it("guards and registers generic public metadata, rejecting drift", async () => 
     const tokens = (await exchanged.json()) as { access_token: string };
     expect(
       (await store.authenticate(tokens.access_token, resource))?.scopes,
-    ).toEqual(["analytics:read"]);
+    ).toEqual(["analytics:read", "analysis:read"]);
+    expect(await verifiedClient(client)).toMatchObject({
+      allowedScope: allSupportedScopes,
+    });
+    data = { ...data, scope: "analytics:read analysis:read" };
+    expect(await ensureDocumentClient(store, client)).toBe(true);
+    expect(
+      await store.authenticate(tokens.access_token, resource),
+    ).not.toBeNull();
     expect(
       db.prepare("SELECT cimd_revision FROM oauth_clients").get()
         ?.cimd_revision,

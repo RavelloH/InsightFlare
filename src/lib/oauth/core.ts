@@ -60,7 +60,7 @@ export interface Binding {
   /** Null for user-owned grants; team roles are resolved at execution. */
   role: string | null;
   system_role: string;
-  allowed_scope: string;
+  scope_ceiling: string;
   version: number;
   resource: string;
   scope: string;
@@ -107,10 +107,15 @@ export async function exchange(store: ExchangeStore, input: Exchange) {
       : permitted(binding.scope, binding.role, binding.system_role);
   const effective = permittedScope.filter(
     (s) =>
-      binding.allowed_scope.split(" ").includes(s) &&
+      binding.scope_ceiling.split(" ").includes(s) &&
       (!binding.issued_scope || binding.issued_scope.split(" ").includes(s)),
   );
-  const requested = input.scope ?? effective.join(" ");
+  // Authorization-code issuance follows the approved grant, not a second client hint.
+  // Refresh may narrow the previous issuance but may never widen it.
+  const requested =
+    input.kind === "code"
+      ? effective.join(" ")
+      : (input.scope ?? effective.join(" "));
   if (
     !validScopes(requested) ||
     requested.split(" ").some((s) => !effective.includes(s))

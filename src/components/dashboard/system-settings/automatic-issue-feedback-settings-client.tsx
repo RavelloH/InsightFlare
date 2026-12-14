@@ -80,19 +80,21 @@ export function AutomaticIssueFeedbackSettingsClient({
         ) : config.data?.enabled && !config.data.effective ? (
           <p className="text-xs text-muted-foreground">{t.inactive}</p>
         ) : null}
-        <Disclosure title={t.privacy}>
-          <p>{t.included}</p>
-        </Disclosure>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-foreground/10 pt-3">
-          <p className="text-xs text-muted-foreground">{t.audit}</p>
-          <Link
-            to="/$locale/app/manage/scheduled-tasks"
-            params={{ locale }}
-            className="inline-flex items-center gap-1 text-xs text-success-text"
-          >
-            {t.viewTasks}
-            <RiArrowRightUpLine className="size-3.5" />
-          </Link>
+        <div>
+          <Disclosure title={t.privacy}>
+            <p>{t.included}</p>
+          </Disclosure>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-foreground/10 pt-3">
+            <p className="text-xs text-muted-foreground">{t.audit}</p>
+            <Link
+              to="/$locale/app/manage/scheduled-tasks"
+              params={{ locale }}
+              className="inline-flex items-center gap-1 text-xs text-success-text"
+            >
+              {t.viewTasks}
+              <RiArrowRightUpLine className="size-3.5" />
+            </Link>
+          </div>
         </div>
       </CardContent>
     </Card>
