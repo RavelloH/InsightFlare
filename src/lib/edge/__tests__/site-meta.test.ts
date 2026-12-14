@@ -43,6 +43,53 @@ describe("site metadata", () => {
       "https://public.com/a",
     );
   });
+  it("invokes native fetch with the global receiver and bypasses legacy cached failures", async () => {
+    const fetcher = vi.fn(function (this: unknown) {
+      if (this !== globalThis) throw new TypeError("Illegal invocation");
+      return Promise.resolve(
+        new Response("<title>Example</title>", {
+          headers: { "content-type": "text/html" },
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", fetcher);
+    try {
+      const cache = {
+        match: vi.fn(async (key: RequestInfo | URL) =>
+          new URL(
+            key instanceof Request ? key.url : String(key),
+          ).pathname.endsWith("/v2")
+            ? Response.json({ error: "Unable to fetch metadata" })
+            : undefined,
+        ),
+        put: vi.fn(async () => {}),
+      };
+      const result = await handleSiteMetaRequest(
+        request("https://public.com"),
+        {
+          allowedRuntime: true,
+          cache,
+          rewrite: async () => metadata,
+        },
+      );
+      expect(result.status).toBe(200);
+      expect(await result.json()).toEqual({
+        ok: true,
+        data: { title: "Example" },
+      });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(cache.match).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: expect.stringContaining(
+            "/__insightflare_internal/site-meta/v3?",
+          ),
+        }),
+      );
+      expect(cache.put).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it("checks every redirect and never forwards client credentials", async () => {
     const fetcher = vi.fn(
       async (_input: RequestInfo | URL, init?: RequestInit) => {
