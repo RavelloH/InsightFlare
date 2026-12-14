@@ -243,6 +243,10 @@ async function runPostDeployCleanups(
       observability.info("scheduled.event_legacy_cleanup_dropped", {
         tables: outcome.tables,
       });
+    } else if (outcome.status === "recovered") {
+      observability.info("scheduled.event_legacy_recovery_caught_up", {
+        copied: outcome.copied,
+      });
     } else if (outcome.status === "blocked") {
       observability.warn("scheduled.event_legacy_cleanup_blocked", {
         reason: outcome.reason,

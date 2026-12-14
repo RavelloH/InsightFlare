@@ -1,0 +1,170 @@
+import type { DatabaseRuntime, DatabaseStatement } from "@/lib/db";
+
+import {
+  LEGACY_COPY_CHUNK_ROWS,
+  LEGACY_MIGRATION_COPY_CHUNKS,
+  legacyCatchUpCopyStatement,
+} from "./legacy-copy-sql";
+
+/**
+ * Controlled recovery for the window between migration 0052 (copy + fence)
+ * and a successful deploy of the M3 Worker.
+ *
+ * If the new Worker cannot be deployed, the old Worker cannot write custom
+ * events (fenced) and its mixed WAL batches stay pending. The preferred fix is
+ * to deploy the M3 Worker. When that is impossible, a maintainer can lift the
+ * fence (`tsx scripts/db.ts --action events:unfence`) so the old Worker resumes
+ * writing the legacy tables. Unfencing is refused, atomically, unless M3 has
+ * produced no independent fact: every M3 event and ordinary name must still
+ * be a copy of a legacy row. After the first M3-only fact exists the upgrade
+ * is forward-only.
+ *
+ * Once the M3 Worker runs, its scheduled tick sees phase "unfenced" and, in
+ * one D1 transaction, re-creates the fence, copies legacy names and every
+ * legacy event without an M3 fact (same pure SQL rebuild as 0052), marks
+ * already aggregated hours dirty, validates completeness and returns to phase
+ * "fenced". Events replayed by both Workers are copied once (by event id).
+ */
+
+export const LEGACY_FENCED_TABLES = [
+  "custom_event_names",
+  "custom_event_json_keys",
+  "custom_event_json_paths",
+  "custom_events",
+  "custom_event_json_nodes",
+  "custom_event_json_values",
+] as const;
+
+export const LEGACY_EVENT_FENCE_TRIGGERS = LEGACY_FENCED_TABLES.flatMap(
+  (table) => [
+    `event_m3_fence_${table}_insert`,
+    `event_m3_fence_${table}_update`,
+  ],
+);
+
+/** Fence DDL, identical to migration 0052 apart from IF NOT EXISTS. */
+export function legacyFenceStatements(): string[] {
+  return LEGACY_FENCED_TABLES.flatMap((table) =>
+    (["insert", "update"] as const).map(
+      (operation) =>
+        `CREATE TRIGGER IF NOT EXISTS event_m3_fence_${table}_${operation} BEFORE ${operation.toUpperCase()} ON ${table}
+BEGIN SELECT RAISE(ABORT, 'event_m3_legacy_writer_fenced'); END`,
+    ),
+  );
+}
+
+/** M3 rows that are not copies of a legacy row (independent M3 facts). */
+const M3_ONLY_FACTS = `EXISTS (SELECT 1 FROM events e WHERE NOT EXISTS (
+    SELECT 1 FROM custom_events c WHERE c.event_id = e.event_id AND c.site_pk = e.site_pk))
+  OR EXISTS (SELECT 1 FROM event_names n WHERE n.id > 0 AND NOT EXISTS (
+    SELECT 1 FROM custom_event_names o WHERE o.site_pk = n.site_pk AND o.name = n.name))`;
+
+/** Legacy rows without an M3 copy. */
+export const LEGACY_ONLY_FACTS = `EXISTS (SELECT 1 FROM custom_events c WHERE NOT EXISTS (
+    SELECT 1 FROM events x WHERE x.site_pk = c.site_pk AND x.event_id = c.event_id))
+  OR EXISTS (SELECT 1 FROM custom_event_names o WHERE NOT EXISTS (
+    SELECT 1 FROM event_names n WHERE n.owner_scope = o.site_pk AND n.name = o.name))`;
+
+/**
+ * Pure SQL run by a maintainer as one atomic D1 query. A failed proof aborts
+ * with a named CHECK constraint before the fence is touched.
+ */
+export function legacyUnfenceStatements(): string[] {
+  return [
+    `INSERT INTO event_m3_upgrade_guard (code)
+  SELECT 'event_m3_unfence_requires_fenced_phase'
+  WHERE NOT EXISTS (SELECT 1 FROM event_m3_upgrade_state WHERE id = 1 AND phase = 'fenced')`,
+    `INSERT INTO event_m3_upgrade_guard (code)
+  SELECT 'event_m3_unfence_refused_m3_only_facts' WHERE ${M3_ONLY_FACTS}`,
+    `UPDATE event_m3_upgrade_state SET phase = 'unfenced', phase_changed_at = unixepoch() * 1000,
+  runtime_first_seen_at = NULL, runtime_last_seen_at = NULL, runtime_ticks = 0,
+  recoveries = recoveries + 1 WHERE id = 1`,
+    ...LEGACY_EVENT_FENCE_TRIGGERS.map(
+      (name) => `DROP TRIGGER IF EXISTS ${name}`,
+    ),
+  ];
+}
+
+/** Single-command form for `wrangler d1 execute --command`. */
+export function legacyUnfenceSql(): string {
+  return `${legacyUnfenceStatements().join(";\n")};`;
+}
+
+export type LegacyCatchUpOutcome =
+  | { status: "caught_up"; copied: number }
+  | { status: "blocked"; reason: "catch_up_volume_exceeded"; detail: number };
+
+const HOUR_MS = 3_600_000;
+const MISSING = `NOT EXISTS (SELECT 1 FROM events x WHERE x.site_pk = c.site_pk AND x.event_id = c.event_id)`;
+
+/**
+ * Re-fence and copy every legacy-only fact in one transaction. Throws (the
+ * whole batch rolls back, state stays "unfenced") if any legacy tree is
+ * invalid or the copy is incomplete; the next tick retries.
+ */
+export async function runLegacyCatchUp(
+  db: DatabaseRuntime,
+  now: number,
+): Promise<LegacyCatchUpOutcome> {
+  const pending = await db.first<{ pending: number }>({
+    sql: `SELECT count(*) AS pending FROM custom_events c WHERE ${MISSING}`,
+    tag: "events.legacy_recovery.pending",
+  });
+  const count = Number(pending?.pending ?? 0);
+  // One spare chunk absorbs legacy writes racing with this read; anything
+  // else fails the completeness guard and is retried.
+  const chunks = Math.ceil(count / LEGACY_COPY_CHUNK_ROWS) + 1;
+  if (chunks > LEGACY_MIGRATION_COPY_CHUNKS)
+    return {
+      status: "blocked",
+      reason: "catch_up_volume_exceeded",
+      detail: count,
+    };
+  const statements: DatabaseStatement[] = [
+    ...legacyFenceStatements().map((sql) => ({
+      sql,
+      tag: "events.legacy_recovery.fence",
+    })),
+    {
+      sql: `INSERT INTO event_names (site_pk, name, created_at)
+        SELECT o.site_pk, o.name, o.created_at FROM custom_event_names o
+        WHERE NOT EXISTS (SELECT 1 FROM event_names n WHERE n.owner_scope = o.site_pk AND n.name = o.name)
+        ORDER BY o.id`,
+      tag: "events.legacy_recovery.names",
+    },
+    {
+      sql: `INSERT INTO event_dirty_hours (site_pk, hour_bucket)
+        SELECT DISTINCT c.site_pk, c.occurred_at / ${HOUR_MS} FROM custom_events c
+        JOIN event_hourly_aggregation_state s ON s.site_pk = c.site_pk
+        WHERE s.aggregated_until_hour >= c.occurred_at / ${HOUR_MS} AND ${MISSING}
+        ON CONFLICT (site_pk, hour_bucket) DO NOTHING`,
+      tag: "events.legacy_recovery.dirty",
+    },
+    {
+      sql: `UPDATE event_hourly_aggregation_state SET fact_revision = fact_revision + 1, step = 0,
+        cursor_occurred_at = NULL, cursor_event_pk = NULL, checkpoint_json = '{}', phase = 'compute'
+        WHERE claim_token IS NOT NULL AND EXISTS (SELECT 1 FROM custom_events c
+          WHERE c.site_pk = event_hourly_aggregation_state.site_pk
+            AND c.occurred_at / ${HOUR_MS} = claim_hour AND ${MISSING})`,
+      tag: "events.legacy_recovery.invalidate_claim",
+    },
+    ...Array.from({ length: chunks }, () => ({
+      sql: legacyCatchUpCopyStatement(),
+      tag: "events.legacy_recovery.copy",
+    })),
+    {
+      sql: `INSERT INTO event_m3_upgrade_guard (code)
+        SELECT 'event_m3_catch_up_incomplete' WHERE ${LEGACY_ONLY_FACTS}`,
+      tag: "events.legacy_recovery.verify",
+    },
+    {
+      sql: `UPDATE event_m3_upgrade_state SET phase = 'fenced', phase_changed_at = ?,
+        runtime_first_seen_at = NULL, runtime_last_seen_at = NULL, runtime_ticks = 0
+        WHERE id = 1 AND phase = 'unfenced'`,
+      bindings: [now],
+      tag: "events.legacy_recovery.state",
+    },
+  ];
+  await db.batch(statements);
+  return { status: "caught_up", copied: count };
+}

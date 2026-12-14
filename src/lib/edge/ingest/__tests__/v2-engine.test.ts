@@ -223,13 +223,21 @@ describe("LogDO host engine", () => {
     }
   });
 
-  it("writes browser events as Visit-independent M3 records and reserves the @ namespace", async () => {
+  it("writes browser events as Visit-independent M3 records and reserves the # and @ namespaces", async () => {
     const f = fixture();
     try {
       expect(
         await (
           await f.engine.ingest(
             request({ ...ev("visit", "forged"), eventName: "@purchase" }),
+          )
+        ).text(),
+      ).toBe("ignored:reserved_event_name");
+      // Unregistered "#" observations are reserved as well.
+      expect(
+        await (
+          await f.engine.ingest(
+            request({ ...ev("visit", "forged-hash"), eventName: "#scroll" }),
           )
         ).text(),
       ).toBe("ignored:reserved_event_name");

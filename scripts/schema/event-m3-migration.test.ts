@@ -1,74 +1,12 @@
-import { DatabaseSync } from "node:sqlite";
-
 import { describe, expect, it } from "vitest";
 
-import { expandCustomEventDataJson } from "@/lib/edge/ingest/custom-event-json";
-import { prepareAtomicCustomEventStatements } from "@/lib/edge/ingest/legacy-event-statement-builder";
-
-import { loadMigrations } from "./database";
 import { EVENT_M3_AUDIT_SQL } from "./event-m3-audit";
-
-type Binding = string | number | null;
-
-const M3_MIGRATION = "0052_event_m3_foundation.sql";
-
-function legacyDatabase(): DatabaseSync {
-  const db = new DatabaseSync(":memory:");
-  db.exec("PRAGMA foreign_keys = ON");
-  for (const migration of loadMigrations()) {
-    if (migration.file >= M3_MIGRATION) break;
-    db.exec(migration.sql);
-  }
-  db.exec(`
-    INSERT INTO site_identities(site_pk, site_id) VALUES (1, 'one'), (2, 'two');
-    INSERT INTO visits(visit_id, site_id, site_pk, visitor_id, session_id, status,
-      started_at, last_activity_at, pathname, hostname)
-    VALUES ('v1', 'one', 1, 'vis1', 's1', 'closed', 1, 1, '/', 'a.test'),
-           ('v2', 'two', 2, 'vis2', 's2', 'closed', 1, 1, '/', 'b.test');
-  `);
-  return db;
-}
-
-function m3Migration(): string {
-  const migration = loadMigrations().find((item) => item.file === M3_MIGRATION);
-  if (!migration) throw new Error("missing M3 migration");
-  return migration.sql;
-}
-
-interface LegacyFixture {
-  sitePk: number;
-  siteId: string;
-  visitId: string;
-  eventId: string;
-  eventName: string;
-  json: string;
-  occurredAt: number;
-  sequence?: number;
-  userId?: string;
-}
-
-function writeLegacyEvent(db: DatabaseSync, fixture: LegacyFixture): void {
-  const expanded = expandCustomEventDataJson(fixture.json);
-  if (!expanded.ok) throw new Error(expanded.error);
-  const statements = prepareAtomicCustomEventStatements(
-    {
-      eventId: fixture.eventId,
-      siteId: fixture.siteId,
-      visitId: fixture.visitId,
-      eventName: fixture.eventName,
-      occurredAt: fixture.occurredAt,
-      receivedAt: fixture.occurredAt + 5,
-      sequence: fixture.sequence ?? 0,
-      userId: fixture.userId ?? "",
-      createdAt: Math.floor(fixture.occurredAt / 1000),
-    },
-    expanded.data,
-    fixture.sitePk,
-  );
-  for (const statement of statements) {
-    db.prepare(statement.sql).run(...((statement.bindings ?? []) as Binding[]));
-  }
-}
+import {
+  legacyDatabase,
+  M3_MIGRATION,
+  m3Migration,
+  writeLegacyEvent,
+} from "./event-m3-fixtures";
 
 const SPECIAL_PAYLOADS = [
   "{}",
@@ -414,20 +352,29 @@ describe("Event M3 standard history migration", () => {
         sequence: 3,
       });
       writeLegacyEvent(db, { ...base, eventId: "at-name", eventName: "@x" });
+      writeLegacyEvent(db, { ...base, eventId: "hash", eventName: "#x" });
+      writeLegacyEvent(db, {
+        ...base,
+        eventId: "outbound",
+        eventName: "outbound_click",
+      });
       expect(db.prepare(EVENT_M3_AUDIT_SQL).get()).toEqual({
-        events: 6,
-        nodes: 12,
+        events: 8,
+        nodes: 16,
         userSnapshotMismatches: 2,
         userSnapshotOnly: 1,
         missingVisit: 0,
         reservedNameEvents: 2,
         systemNameEvents: 1,
+        observationNameEvents: 1,
+        observationNames: 1,
+        outboundClickEvents: 1,
         nonZeroSequence: 1,
         aeSynced: 0,
         invalidNames: 0,
         invalidRows: 0,
         exceedsStandardMigration: 0,
-        estimatedRowsRead: 6 * 150 + 12 * 20,
+        estimatedRowsRead: 8 * 150 + 16 * 20,
       });
     } finally {
       db.close();

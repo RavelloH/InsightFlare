@@ -2,8 +2,9 @@ import type { DatabaseRuntime } from "@/lib/db";
 import {
   businessFingerprint,
   businessKey,
-  SYSTEM_EVENT_IDS,
-} from "@/lib/events/protocol";
+  businessKeyPath,
+  systemEventRegistry,
+} from "@/lib/events/registry";
 
 import type { M3EventRecord } from "./writers/event-writer";
 import type { PlannedEvent } from "./d1-planner";
@@ -123,10 +124,12 @@ export async function preflightEvents(
 
   // Business facts: (site, orderId) for purchases, (site, refundId) for refunds.
   const business = new Map<string, string>();
-  const lookups: [number, string][] = [
-    [SYSTEM_EVENT_IDS["@purchase"], "$.orderId"],
-    [SYSTEM_EVENT_IDS["@refund"], "$.refundId"],
-  ];
+  const lookups: [number, string][] = systemEventRegistry.definitions.flatMap(
+    (definition) => {
+      const path = businessKeyPath(definition.id);
+      return path === null ? [] : [[definition.id, path] as [number, string]];
+    },
+  );
   for (const [systemId, path] of lookups) {
     const keys = [
       ...new Set(

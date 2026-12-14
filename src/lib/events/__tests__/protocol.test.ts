@@ -26,7 +26,7 @@ function validate(text: string, systemAllowed = true) {
   if (!parsed.ok) throw new Error(parsed.error);
   return validateServerEvent(parsed.value, {
     receivedAt: NOW,
-    systemAllowed,
+    scopes: { write: true, systemWrite: systemAllowed },
     numberToken: parsed.numberToken,
     traceId: "trace",
   });
@@ -109,7 +109,7 @@ describe("event protocol v1", () => {
       expect(
         validateServerEvent(event, {
           receivedAt: NOW,
-          systemAllowed: true,
+          scopes: { write: true, systemWrite: true },
           numberToken: () => undefined,
         }),
       ).toEqual({ ok: false, error: "invalid_event" });

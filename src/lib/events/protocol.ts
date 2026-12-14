@@ -6,30 +6,35 @@
  * the final authority; clients may reuse these checks to fail fast.
  */
 
-import { isRevenueCurrency } from "./currencies";
 import {
-  isLosslessSafeIntegerToken,
-  type StrictJsonResult,
-} from "./strict-json";
+  isReservedEventName,
+  resolveEventName,
+  SYSTEM_EVENTS,
+  type SystemEventRegistry,
+  systemEventRegistry,
+  writeScopeFor,
+} from "./registry";
+import type { StrictJsonResult } from "./strict-json";
 
 export const EVENT_PROTOCOL_VERSION = 1;
 
-/** Global system event names with their fixed, never reused negative ids. */
-export const SYSTEM_EVENT_IDS = {
-  "@purchase": -1,
-  "@refund": -2,
-} as const;
-export type SystemEventName = keyof typeof SYSTEM_EVENT_IDS;
+export {
+  businessFingerprint,
+  businessKey,
+  eventNamespace,
+  isReservedEventName,
+  type SystemEventName,
+} from "./registry";
+
+/** Fixed ids of the registered system events, by name (derived view). */
+export const SYSTEM_EVENT_IDS = Object.fromEntries(
+  SYSTEM_EVENTS.map((definition) => [definition.name, definition.id]),
+) as {
+  readonly [D in (typeof SYSTEM_EVENTS)[number] as D["name"]]: D["id"];
+};
 
 export function systemEventId(name: string): number | null {
-  return Object.hasOwn(SYSTEM_EVENT_IDS, name)
-    ? SYSTEM_EVENT_IDS[name as SystemEventName]
-    : null;
-}
-
-/** The "@" namespace is reserved for system events on every new ingestion. */
-export function isReservedEventName(name: string): boolean {
-  return name.startsWith("@");
+  return systemEventRegistry.get(name)?.id ?? null;
 }
 
 export const EVENT_IDENTIFIER_LIMITS = {
@@ -97,7 +102,9 @@ export type EventRejection =
   | "invalid_event_id"
   | "invalid_event_name"
   | "reserved_event_name"
+  | "event_write_forbidden"
   | "system_event_forbidden"
+  | "system_event_source_forbidden"
   | "invalid_identity"
   | "invalid_occurred_at"
   | "occurred_at_out_of_range"
@@ -144,36 +151,6 @@ function countNodes(value: unknown, depth: number, limit: number): number {
   return 1;
 }
 
-function businessId(value: unknown): boolean {
-  return (
-    typeof value === "string" &&
-    value.length >= 1 &&
-    value.length <= EVENT_IDENTIFIER_LIMITS.businessId
-  );
-}
-
-/**
- * System event contracts. Amounts are integer minor units validated on the
- * original JSON token, so a rounded or exponent-form number never passes.
- */
-export function validateSystemProperties(
-  name: SystemEventName,
-  properties: Record<string, unknown>,
-  numberToken: (owner: object, key: string) => string | undefined,
-): boolean {
-  const token = numberToken(properties, "amountMinor");
-  if (
-    typeof properties.amountMinor !== "number" ||
-    token === undefined ||
-    !isLosslessSafeIntegerToken(token) ||
-    !isRevenueCurrency(properties.currency) ||
-    !businessId(properties.orderId)
-  )
-    return false;
-  if (name === "@purchase") return properties.amountMinor >= 0;
-  return businessId(properties.refundId) && properties.amountMinor > 0;
-}
-
 function parseOccurredAt(value: unknown, receivedAt: number): number | null {
   if (value === undefined) return receivedAt;
   if (typeof value === "number")
@@ -185,17 +162,20 @@ function parseOccurredAt(value: unknown, receivedAt: number): number | null {
 }
 
 /**
- * Validate one server event parsed by the strict JSON scanner. `systemAllowed`
- * is the caller's trusted authorization (API key scope); it is never read
- * from the event itself.
+ * Validate one server event parsed by the strict JSON scanner. `scopes` is
+ * the caller's trusted authorization (API key); it is never read from the
+ * event. Each event is authorized by its registered namespace:
+ * events:write covers ordinary names and "#" observations registered for the
+ * server source; events:system:write covers "@" business events only.
  */
 export function validateServerEvent(
   input: unknown,
   context: {
     receivedAt: number;
-    systemAllowed: boolean;
+    scopes: { write: boolean; systemWrite: boolean };
     numberToken: Extract<StrictJsonResult, { ok: true }>["numberToken"];
     traceId?: string;
+    registry?: SystemEventRegistry;
   },
 ): EventValidation {
   if (input === null || typeof input !== "object" || Array.isArray(input))
@@ -206,11 +186,18 @@ export function validateServerEvent(
   const name = identifier(event.name, EVENT_IDENTIFIER_LIMITS.name);
   if (!name || name.trim() !== name)
     return { ok: false, error: "invalid_event_name" };
-  const systemId = isReservedEventName(name) ? systemEventId(name) : null;
-  if (isReservedEventName(name) && systemId === null)
-    return { ok: false, error: "reserved_event_name" };
-  if (systemId !== null && !context.systemAllowed)
+  const resolution = resolveEventName(
+    name,
+    "server",
+    context.registry ?? systemEventRegistry,
+  );
+  if (!resolution.ok) return { ok: false, error: resolution.error };
+  const { systemId, definition } = resolution;
+  const scope = writeScopeFor(definition?.kind ?? "custom");
+  if (scope === "events:system:write" && !context.scopes.systemWrite)
     return { ok: false, error: "system_event_forbidden" };
+  if (scope === "events:write" && !context.scopes.write)
+    return { ok: false, error: "event_write_forbidden" };
 
   const visitId = identifier(event.visitId, EVENT_IDENTIFIER_LIMITS.visitId);
   const sessionId = identifier(
@@ -260,9 +247,8 @@ export function validateServerEvent(
   )
     return { ok: false, error: "properties_too_large" };
   if (
-    systemId !== null &&
-    !validateSystemProperties(
-      name as SystemEventName,
+    definition &&
+    !definition.validate(
       properties as Record<string, unknown>,
       context.numberToken,
     )
@@ -290,43 +276,6 @@ export function validateServerEvent(
       ...(context.traceId ? { traceId: context.traceId } : {}),
     },
   };
-}
-
-/** Business identity of a system fact, used for business-level idempotency. */
-export function businessKey(
-  systemId: number | null,
-  properties: Record<string, unknown>,
-): string | null {
-  if (systemId === SYSTEM_EVENT_IDS["@purchase"])
-    return typeof properties.orderId === "string" ? properties.orderId : null;
-  if (systemId === SYSTEM_EVENT_IDS["@refund"])
-    return typeof properties.refundId === "string" ? properties.refundId : null;
-  return null;
-}
-
-/**
- * Immutable business attributes: two system facts with the same business key
- * are the same business fact only if all of these match. Time, identity and
- * optional extensions are not part of business equivalence.
- */
-export function businessFingerprint(
-  systemId: number | null,
-  properties: Record<string, unknown>,
-): string | null {
-  if (systemId === SYSTEM_EVENT_IDS["@purchase"])
-    return JSON.stringify([
-      properties.orderId,
-      properties.amountMinor,
-      properties.currency,
-    ]);
-  if (systemId === SYSTEM_EVENT_IDS["@refund"])
-    return JSON.stringify([
-      properties.refundId,
-      properties.orderId,
-      properties.amountMinor,
-      properties.currency,
-    ]);
-  return null;
 }
 
 /** Per-event result of a server ingestion request. */
@@ -413,9 +362,6 @@ export function isEventEnvelopeV1(value: unknown): value is EventEnvelopeV1 {
   )
     return false;
   if (e.systemId === null) return !isReservedEventName(e.name);
-  return (
-    e.source === "server" &&
-    typeof e.systemId === "number" &&
-    systemEventId(e.name) === e.systemId
-  );
+  const resolution = resolveEventName(e.name, e.source);
+  return resolution.ok && resolution.systemId === e.systemId;
 }

@@ -11,7 +11,6 @@ import {
   EVENT_PROTOCOL_VERSION,
   type EventEnvelopeV1,
   type EventRejection,
-  isReservedEventName,
   SERVER_EVENT_LIMITS,
   validateServerEvent,
 } from "@/lib/events/protocol";
@@ -32,8 +31,7 @@ import { parseStrictJsonObject } from "@/lib/events/strict-json";
  * reported through diagnostics; it is never silently counted.
  */
 
-export type IngestRejection =
-  EventRejection | "event_write_forbidden" | "duplicate_event_id";
+export type IngestRejection = EventRejection | "duplicate_event_id";
 
 export interface IngestEventResult {
   index: number;
@@ -202,15 +200,9 @@ export async function handleServerEventIngest(input: {
       status: "rejected",
       error,
     });
-    const name =
-      event !== null && typeof event === "object"
-        ? (event as Record<string, unknown>).name
-        : undefined;
-    if (typeof name === "string" && !isReservedEventName(name) && !canWrite)
-      return reject("event_write_forbidden");
     const validation = validateServerEvent(event, {
       receivedAt,
-      systemAllowed: canWriteSystem,
+      scopes: { write: canWrite, systemWrite: canWriteSystem },
       numberToken: parsed.numberToken,
       traceId,
     });

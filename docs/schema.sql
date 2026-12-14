@@ -210,7 +210,7 @@ CREATE TABLE event_names (
   owner_scope INTEGER GENERATED ALWAYS AS (coalesce(site_pk, 0)) VIRTUAL,
   name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
   created_at INTEGER NOT NULL DEFAULT (unixepoch()),
-  CHECK ((id < 0 AND site_pk IS NULL AND substr(name, 1, 1) = '@')
+  CHECK ((id < 0 AND site_pk IS NULL AND substr(name, 1, 1) IN ('@', '#'))
       OR (id > 0 AND site_pk IS NOT NULL AND site_pk > 0)),
   UNIQUE (owner_scope, id),
   UNIQUE (owner_scope, name)

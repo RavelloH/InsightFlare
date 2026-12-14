@@ -19,9 +19,9 @@ import {
 import {
   canonicalEventPayload,
   isEventEnvelopeV1,
-  isReservedEventName,
   SERVER_EVENT_LIMITS,
 } from "@/lib/events/protocol";
+import { resolveEventName } from "@/lib/events/registry";
 import type { RealtimeSnapshotProtocol } from "@/lib/realtime/snapshot-codec";
 
 import { handleLogDoDiagnostic, readLogDoDiagnostic } from "./diagnostic";
@@ -52,7 +52,7 @@ export interface LogDoHost {
  * Never initialize an empty WAL or silently fall back to V1 here.
  */
 /** Browser track() as a canonical, Visit-linked M3 WAL record. */
-function browserEventInput(
+function browserEvent(
   t: number,
   event: {
     siteId: string;
@@ -64,8 +64,23 @@ function browserEventInput(
     occurredAt: number;
     receivedAt: number;
   },
-): CoreInput {
+): CoreInput | null {
   const payload = canonicalEventPayload(event.eventDataJson);
+  // "#"/"@" names are reserved: a browser may only send registered
+  // observations allowed for the browser source, never "@" business facts.
+  const resolution = resolveEventName(event.eventName, "browser");
+  if (!resolution.ok) return null;
+  if (
+    resolution.definition &&
+    !resolution.definition.validate(
+      JSON.parse(payload.json) as Record<string, unknown>,
+      (owner, key) => {
+        const value = (owner as Record<string, unknown>)[key];
+        return typeof value === "number" ? String(value) : undefined;
+      },
+    )
+  )
+    return null;
   return {
     k: "ev",
     t,
@@ -83,7 +98,7 @@ function browserEventInput(
       // The collector never assigned a browser sequence (always 0).
       sequence: null,
       source: "browser",
-      systemId: null,
+      systemId: resolution.systemId,
       visitId: event.visitId,
       sessionId: null,
       visitorId: null,
@@ -299,7 +314,7 @@ export class LogDoEngine {
       const record = result.record;
       if (!record)
         logger?.warn("do.ingest.ignored." + (result.reason || "unknown"));
-      let input: CoreInput | undefined;
+      let input: CoreInput | null | undefined;
       const t = this.host.now();
       if (record) {
         switch (record.kind) {
@@ -321,7 +336,7 @@ export class LogDoEngine {
             input = { k: "id", t, r: record };
             break;
           case "custom_event":
-            input = browserEventInput(t, {
+            input = browserEvent(t, {
               siteId: record.siteId,
               visitId: record.visitId,
               eventId: record.eventId,
@@ -336,13 +351,12 @@ export class LogDoEngine {
       } else if (waiting && result.detail?.buffered === true) {
         // M3 facts never wait for a Visit; a not-yet-local Visit only
         // means the event has no realtime context.
-        input = browserEventInput(t, {
+        input = browserEvent(t, {
           ...waiting,
           traceId: envelope.trace?.id,
         });
       }
-      if (input?.k === "ev" && isReservedEventName(input.r.eventName)) {
-        // "@" names are reserved for authorized server system events.
+      if (input === null) {
         logger?.warn("do.ingest.ignored.reserved_event_name");
         input = undefined;
         reserved = true;

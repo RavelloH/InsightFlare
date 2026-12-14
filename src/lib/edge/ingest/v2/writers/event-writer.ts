@@ -1,11 +1,8 @@
 import type { DatabaseStatement } from "@/lib/db";
 import { expandCustomEventDataJson } from "@/lib/edge/ingest/custom-event-json";
 import { type EventRecord, isEventRecordV4 } from "@/lib/edge/ingest/v2/lines";
-import {
-  EVENT_IDENTIFIER_LIMITS,
-  SYSTEM_EVENT_IDS,
-  type SystemEventName,
-} from "@/lib/events/protocol";
+import { EVENT_IDENTIFIER_LIMITS } from "@/lib/events/protocol";
+import { systemEventRegistry } from "@/lib/events/registry";
 
 /** One canonical M3 fact, independent of the WAL version it came from. */
 export interface M3EventRecord {
@@ -29,13 +26,6 @@ export interface M3EventRecord {
 
 export type M3RecordConversion =
   { ok: true; record: M3EventRecord } | { ok: false; error: string };
-
-const SYSTEM_NAME_BY_ID = new Map<number, string>(
-  (Object.keys(SYSTEM_EVENT_IDS) as SystemEventName[]).map((name) => [
-    SYSTEM_EVENT_IDS[name],
-    name,
-  ]),
-);
 
 function utf8Bytes(text: string): number {
   return new TextEncoder().encode(text).byteLength;
@@ -124,10 +114,12 @@ export function assertM3Record(record: M3EventRecord): void {
         record.userId !== null))
   )
     throw new Error("invalid_m3_event");
+  if (record.systemId === null) return;
+  const definition = systemEventRegistry.byIdentity(record.systemId);
   if (
-    record.systemId !== null &&
-    (SYSTEM_NAME_BY_ID.get(record.systemId) !== record.eventName ||
-      record.source !== "server")
+    definition?.name !== record.eventName ||
+    record.source === "internal" ||
+    !definition.allowedSources.includes(record.source)
   )
     throw new Error("unauthorized_system_event");
 }

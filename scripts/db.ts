@@ -2,6 +2,7 @@
 
 import process from "node:process";
 
+import { legacyUnfenceSql } from "../src/lib/edge/events/legacy-recovery";
 import { EVENT_M3_AUDIT_SQL } from "./schema/event-m3-audit";
 import {
   type CommonOptions,
@@ -16,7 +17,24 @@ import {
 } from "./shared/deploy-runtime";
 import { ROOT_DIR } from "./shared/paths";
 
-type DbAction = "create" | "migrate" | "migration:create" | "audit:events";
+const EVENT_ACTIONS = {
+  // Read-only: a single SELECT describing the legacy event migration.
+  "audit:events": EVENT_M3_AUDIT_SQL,
+  // Read-only: upgrade phase, M3 runtime observation and cleanup hold.
+  "events:status": `SELECT phase, phase_changed_at, runtime_first_seen_at, runtime_last_seen_at,
+    runtime_ticks, cleanup_hold, recoveries FROM event_m3_upgrade_state`,
+  // Keep the legacy tables (and the unfence recovery) available.
+  "events:hold":
+    "UPDATE event_m3_upgrade_state SET cleanup_hold = 1 WHERE id = 1",
+  "events:release":
+    "UPDATE event_m3_upgrade_state SET cleanup_hold = 0 WHERE id = 1",
+  // Controlled recovery when the M3 Worker cannot be deployed after 0052:
+  // atomically refused once M3 holds any independent fact.
+  "events:unfence": legacyUnfenceSql(),
+} as const;
+type EventAction = keyof typeof EVENT_ACTIONS;
+
+type DbAction = "create" | "migrate" | "migration:create" | EventAction;
 
 interface DbOptions extends CommonOptions {
   action: DbAction;
@@ -31,9 +49,9 @@ function parseAction(value: string | undefined): DbAction {
     normalized === "create" ||
     normalized === "migrate" ||
     normalized === "migration:create" ||
-    normalized === "audit:events"
+    Object.hasOwn(EVENT_ACTIONS, normalized)
   ) {
-    return normalized;
+    return normalized as DbAction;
   }
   throw new Error(`Unsupported db action: ${value}`);
 }
@@ -62,8 +80,8 @@ function wranglerArgs(options: DbOptions): string[] {
   if (options.action === "create") {
     return [...base, "create", options.name, "--config", options.config];
   }
-  if (options.action === "audit:events") {
-    // Read-only: a single SELECT describing the legacy event migration.
+  if (Object.hasOwn(EVENT_ACTIONS, options.action)) {
+    // One D1 query: multi-statement commands run in a single transaction.
     return [
       ...base,
       "execute",
@@ -73,7 +91,7 @@ function wranglerArgs(options: DbOptions): string[] {
       migrationTargetFlag(options.target),
       "--json",
       "--command",
-      EVENT_M3_AUDIT_SQL.replace(/\s+/g, " "),
+      EVENT_ACTIONS[options.action as EventAction].replace(/\s+/g, " "),
     ];
   }
   if (options.action === "migration:create") {

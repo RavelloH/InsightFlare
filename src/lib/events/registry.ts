@@ -1,0 +1,269 @@
+/**
+ * System event registry — the single source of truth for event names with
+ * product semantics. Pure TypeScript (no DOM, Worker or D1 dependency) so the
+ * same table can ship in future server SDKs.
+ *
+ * Namespaces:
+ * - ordinary names: user-defined events, per-site positive ids;
+ * - "#name": standard observation events, reportable from the sources listed
+ *   in the registry (browser and/or server); observations are not proof of a
+ *   business fact;
+ * - "@name": trusted business events, only from authorized server callers.
+ *
+ * Every system event has a fixed negative id that is never reused and is
+ * seeded in `event_names` by a migration. The prefix alone never authorizes
+ * anything: an unregistered "#"/"@" name is rejected on every new ingestion,
+ * and the caller can never choose `source` or `systemId`. Historical ordinary
+ * events whose names start with "#" or "@" keep their positive site ids and
+ * ordinary meaning; they are never converted into system facts.
+ */
+
+import { isRevenueCurrency } from "./currencies";
+import { isLosslessSafeIntegerToken } from "./strict-json";
+
+export type EventNamespace = "custom" | "observation" | "business";
+export type SystemEventKind = Exclude<EventNamespace, "custom">;
+export type SystemEventSource = "browser" | "server";
+/** API key scope required to write an event of a namespace from a server. */
+export type EventWriteScope = "events:write" | "events:system:write";
+
+export type NumberTokenReader = (
+  owner: object,
+  key: string,
+) => string | undefined;
+
+export interface SystemEventDefinition {
+  readonly name: string;
+  /** Fixed negative id; never reused, seeded in event_names. */
+  readonly id: number;
+  readonly kind: SystemEventKind;
+  readonly allowedSources: readonly SystemEventSource[];
+  readonly schemaVersion: number;
+  /**
+   * Business idempotency: the property holding the business key and the
+   * immutable properties that make two facts the same business fact.
+   */
+  readonly business?: {
+    readonly keyProperty: string;
+    readonly fingerprint: readonly string[];
+  };
+  /** Validates the properties object of one event (original number tokens). */
+  readonly validate: (
+    properties: Record<string, unknown>,
+    numberToken: NumberTokenReader,
+  ) => boolean;
+}
+
+export const BUSINESS_ID_MAX_LENGTH = 128;
+
+function businessId(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    value.length >= 1 &&
+    value.length <= BUSINESS_ID_MAX_LENGTH
+  );
+}
+
+/** Integer minor amount, validated on the original JSON token. */
+function minorAmount(
+  properties: Record<string, unknown>,
+  numberToken: NumberTokenReader,
+  positive: boolean,
+): boolean {
+  const amount = properties.amountMinor;
+  const token = numberToken(properties, "amountMinor");
+  return (
+    typeof amount === "number" &&
+    token !== undefined &&
+    isLosslessSafeIntegerToken(token) &&
+    (positive ? amount > 0 : amount >= 0)
+  );
+}
+
+export const SYSTEM_EVENTS = [
+  {
+    name: "@purchase",
+    id: -1,
+    kind: "business",
+    allowedSources: ["server"],
+    schemaVersion: 1,
+    business: {
+      keyProperty: "orderId",
+      fingerprint: ["orderId", "amountMinor", "currency"],
+    },
+    validate: (properties, numberToken) =>
+      minorAmount(properties, numberToken, false) &&
+      isRevenueCurrency(properties.currency) &&
+      businessId(properties.orderId),
+  },
+  {
+    name: "@refund",
+    id: -2,
+    kind: "business",
+    allowedSources: ["server"],
+    schemaVersion: 1,
+    business: {
+      keyProperty: "refundId",
+      fingerprint: ["refundId", "orderId", "amountMinor", "currency"],
+    },
+    validate: (properties, numberToken) =>
+      minorAmount(properties, numberToken, true) &&
+      isRevenueCurrency(properties.currency) &&
+      businessId(properties.orderId) &&
+      businessId(properties.refundId),
+  },
+] as const satisfies readonly SystemEventDefinition[];
+
+export type SystemEventName = (typeof SYSTEM_EVENTS)[number]["name"];
+
+export class SystemEventRegistry {
+  private readonly byName = new Map<string, SystemEventDefinition>();
+  private readonly byId = new Map<number, SystemEventDefinition>();
+
+  constructor(readonly definitions: readonly SystemEventDefinition[]) {
+    for (const definition of definitions) {
+      const prefix = definition.kind === "business" ? "@" : "#";
+      if (
+        !definition.name.startsWith(prefix) ||
+        definition.name.length < 2 ||
+        definition.name.length > 120 ||
+        !Number.isSafeInteger(definition.id) ||
+        definition.id >= 0 ||
+        !definition.allowedSources.length ||
+        (definition.kind === "business" &&
+          definition.allowedSources.some((source) => source !== "server")) ||
+        this.byName.has(definition.name) ||
+        this.byId.has(definition.id)
+      )
+        throw new Error(`invalid_system_event_definition:${definition.name}`);
+      this.byName.set(definition.name, definition);
+      this.byId.set(definition.id, definition);
+    }
+  }
+
+  get(name: string): SystemEventDefinition | null {
+    return this.byName.get(name) ?? null;
+  }
+
+  byIdentity(id: number): SystemEventDefinition | null {
+    return this.byId.get(id) ?? null;
+  }
+}
+
+export const systemEventRegistry = new SystemEventRegistry(SYSTEM_EVENTS);
+
+/** Namespace implied by the name prefix (authorization uses the registry). */
+export function eventNamespace(name: string): EventNamespace {
+  if (name.startsWith("@")) return "business";
+  if (name.startsWith("#")) return "observation";
+  return "custom";
+}
+
+/** "#" and "@" names are reserved: only registered system events may use them. */
+export function isReservedEventName(name: string): boolean {
+  return eventNamespace(name) !== "custom";
+}
+
+/** Scope a server caller needs for one event of this namespace. */
+export function writeScopeFor(namespace: EventNamespace): EventWriteScope {
+  return namespace === "business" ? "events:system:write" : "events:write";
+}
+
+/** Namespace of a stored event identity (positive ids are always ordinary). */
+export function namespaceOfEventId(
+  eventNameId: number,
+  registry: SystemEventRegistry = systemEventRegistry,
+): EventNamespace {
+  if (eventNameId >= 0) return "custom";
+  return registry.byIdentity(eventNameId)?.kind ?? "custom";
+}
+
+export type EventNameResolution =
+  | {
+      ok: true;
+      systemId: number | null;
+      definition: SystemEventDefinition | null;
+    }
+  | {
+      ok: false;
+      error: "reserved_event_name" | "system_event_source_forbidden";
+    };
+
+/**
+ * Resolve a new event name for a trusted entry point. The entry point, not the
+ * caller, decides `source`; scope checks happen separately (writeScopeFor).
+ */
+export function resolveEventName(
+  name: string,
+  source: SystemEventSource,
+  registry: SystemEventRegistry = systemEventRegistry,
+): EventNameResolution {
+  if (!isReservedEventName(name))
+    return { ok: true, systemId: null, definition: null };
+  const definition = registry.get(name);
+  if (!definition) return { ok: false, error: "reserved_event_name" };
+  if (!definition.allowedSources.includes(source))
+    return { ok: false, error: "system_event_source_forbidden" };
+  return { ok: true, systemId: definition.id, definition };
+}
+
+/** Business identity of a system fact, used for business-level idempotency. */
+export function businessKey(
+  systemId: number | null,
+  properties: Record<string, unknown>,
+  registry: SystemEventRegistry = systemEventRegistry,
+): string | null {
+  const business =
+    systemId === null ? undefined : registry.byIdentity(systemId)?.business;
+  if (!business) return null;
+  const key = properties[business.keyProperty];
+  return typeof key === "string" ? key : null;
+}
+
+/**
+ * Immutable business attributes: two system facts with the same business key
+ * are the same business fact only if all of these match. Time, identity and
+ * optional extensions are not part of business equivalence.
+ */
+export function businessFingerprint(
+  systemId: number | null,
+  properties: Record<string, unknown>,
+  registry: SystemEventRegistry = systemEventRegistry,
+): string | null {
+  const business =
+    systemId === null ? undefined : registry.byIdentity(systemId)?.business;
+  if (!business) return null;
+  return JSON.stringify(business.fingerprint.map((key) => properties[key]));
+}
+
+/** JSON path of the business key, for D1 lookups (`$.orderId`). */
+export function businessKeyPath(
+  systemId: number,
+  registry: SystemEventRegistry = systemEventRegistry,
+): string | null {
+  const business = registry.byIdentity(systemId)?.business;
+  return business ? `$.${business.keyProperty}` : null;
+}
+
+/** Public descriptor of a system event, e.g. for catalogs and SDKs. */
+export interface SystemEventDescriptor {
+  name: string;
+  id: number;
+  kind: SystemEventKind;
+  allowedSources: SystemEventSource[];
+  schemaVersion: number;
+  writeScope: EventWriteScope;
+}
+
+export function describeSystemEvents(
+  registry: SystemEventRegistry = systemEventRegistry,
+): SystemEventDescriptor[] {
+  return registry.definitions.map((definition) => ({
+    name: definition.name,
+    id: definition.id,
+    kind: definition.kind,
+    allowedSources: [...definition.allowedSources],
+    schemaVersion: definition.schemaVersion,
+    writeScope: writeScopeFor(definition.kind),
+  }));
+}

@@ -7,23 +7,25 @@ import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import { deleteLegacyEventCopies } from "@/lib/edge/events/deletion";
 import {
   EVENT_M3_MIGRATION,
-  LEGACY_CLEANUP_MIN_AGE_MS,
   LEGACY_EVENT_TABLES,
+  MAX_TICK_GAP_MS,
   runLegacyEventCleanup,
+  RUNTIME_STABLE_MS,
 } from "@/lib/edge/events/legacy-cleanup";
 
 import { createMigratedDatabase, loadMigrations } from "./database";
 
 const NOW = Date.parse("2026-12-12T12:00:00Z");
+const TICK = 30 * 60 * 1000;
 
-function upgradedDatabase(appliedAt = "2026-12-12 10:00:00"): DatabaseSync {
+function upgradedDatabase(): DatabaseSync {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON");
   for (const migration of loadMigrations()) db.exec(migration.sql);
   db.exec(`
     CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE,
       applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL);
-    INSERT INTO d1_migrations(name, applied_at) VALUES ('${EVENT_M3_MIGRATION}', '${appliedAt}');
+    INSERT INTO d1_migrations(name) VALUES ('${EVENT_M3_MIGRATION}');
   `);
   return db;
 }
@@ -32,7 +34,8 @@ function tables(db: DatabaseSync): string[] {
   return (
     db
       .prepare(
-        "SELECT name FROM sqlite_schema WHERE (type = 'table' AND name LIKE 'custom_event%') OR name LIKE 'event_m3_fence_%' ORDER BY name",
+        `SELECT name FROM sqlite_schema WHERE (type = 'table' AND (name LIKE 'custom_event%' OR name LIKE 'event_m3_upgrade%'))
+          OR name LIKE 'event_m3_fence_%' ORDER BY name`,
       )
       .all() as Array<{ name: string }>
   ).map((row) => row.name);
@@ -45,12 +48,27 @@ function cleanup(db: DatabaseSync, now = NOW) {
   );
 }
 
+/** Scheduled ticks every 30 minutes from `start`; returns the last outcome. */
+async function ticks(db: DatabaseSync, start: number, count: number) {
+  let outcome = await cleanup(db, start);
+  for (let i = 1; i < count; i += 1)
+    outcome = await cleanup(db, start + i * TICK);
+  return outcome;
+}
+
+const STABLE_TICKS = RUNTIME_STABLE_MS / TICK + 1;
+
 describe("Event M3 post-deploy legacy cleanup", () => {
-  it("drops fenced legacy tables once the copy is old enough and verified", async () => {
+  it("drops the legacy tables after an unbroken day of M3 Worker ticks", async () => {
     const db = upgradedDatabase();
     try {
-      expect(tables(db)).toHaveLength(LEGACY_EVENT_TABLES.length + 12);
-      expect(await cleanup(db)).toEqual({
+      expect(tables(db)).toHaveLength(LEGACY_EVENT_TABLES.length + 2 + 12);
+      expect(await ticks(db, NOW, STABLE_TICKS - 1)).toEqual({
+        status: "waiting",
+        reason: "runtime_observation_window",
+        detail: RUNTIME_STABLE_MS - TICK,
+      });
+      expect(await cleanup(db, NOW + RUNTIME_STABLE_MS)).toEqual({
         status: "dropped",
         tables: LEGACY_EVENT_TABLES.length,
       });
@@ -62,27 +80,51 @@ describe("Event M3 post-deploy legacy cleanup", () => {
     }
   });
 
-  it("waits for the minimum age and refuses unproven states", async () => {
-    const db = upgradedDatabase("2026-12-12 11:30:00");
+  it("restarts the observation window after a gap and ignores retried ticks", async () => {
+    const db = upgradedDatabase();
     try {
-      expect(await cleanup(db)).toEqual({
+      await ticks(db, NOW, 10);
+      const state = () =>
+        db
+          .prepare(
+            "SELECT runtime_first_seen_at AS f, runtime_last_seen_at AS l, runtime_ticks AS n FROM event_m3_upgrade_state",
+          )
+          .get();
+      expect(state()).toEqual({ f: NOW, l: NOW + 9 * TICK, n: 10 });
+      // A retried invocation of the same schedule counts once.
+      await cleanup(db, NOW + 9 * TICK + 60_000);
+      expect(state()).toEqual({ f: NOW, l: NOW + 9 * TICK, n: 10 });
+      // A missing tick beyond the tolerance (an older version may have
+      // served it) restarts the chain.
+      const resumed = NOW + 9 * TICK + MAX_TICK_GAP_MS + 1;
+      expect(await cleanup(db, resumed)).toEqual({
         status: "waiting",
-        reason: "migration_too_recent",
+        reason: "runtime_observation_window",
+        detail: 0,
       });
-      expect(await cleanup(db, NOW + LEGACY_CLEANUP_MIN_AGE_MS)).toMatchObject({
+      expect(state()).toEqual({ f: resumed, l: resumed, n: 1 });
+      expect(await ticks(db, resumed, STABLE_TICKS)).toMatchObject({
         status: "dropped",
       });
     } finally {
       db.close();
     }
-    const invalid = upgradedDatabase("not-a-date");
+  });
+
+  it("honours a maintainer hold and refuses unproven states", async () => {
+    const db = upgradedDatabase();
     try {
-      expect(await cleanup(invalid)).toEqual({
+      db.exec("UPDATE event_m3_upgrade_state SET cleanup_hold = 1");
+      expect(await ticks(db, NOW, STABLE_TICKS)).toEqual({
         status: "waiting",
-        reason: "migration_too_recent",
+        reason: "operator_hold",
+      });
+      db.exec("UPDATE event_m3_upgrade_state SET cleanup_hold = 0");
+      expect(await cleanup(db, NOW + STABLE_TICKS * TICK)).toMatchObject({
+        status: "dropped",
       });
     } finally {
-      invalid.close();
+      db.close();
     }
     const unrecorded = upgradedDatabase();
     try {
@@ -92,12 +134,27 @@ describe("Event M3 post-deploy legacy cleanup", () => {
         reason: "migration_not_recorded",
       });
       unrecorded.exec(
-        `INSERT INTO d1_migrations(name, applied_at) VALUES ('${EVENT_M3_MIGRATION}', '2026-12-12 10:00:00')`,
+        `INSERT INTO d1_migrations(name) VALUES ('${EVENT_M3_MIGRATION}')`,
       );
       unrecorded.exec("DROP TRIGGER event_m3_fence_custom_events_insert");
       expect(await cleanup(unrecorded)).toEqual({
         status: "blocked",
         reason: "fence_missing",
+      });
+      expect(
+        unrecorded
+          .prepare("SELECT runtime_ticks AS n FROM event_m3_upgrade_state")
+          .get(),
+      ).toEqual({ n: 0 });
+      unrecorded.exec("DELETE FROM event_m3_upgrade_state");
+      expect(await cleanup(unrecorded)).toEqual({
+        status: "blocked",
+        reason: "upgrade_state_missing",
+      });
+      unrecorded.exec("DROP TABLE event_m3_upgrade_guard");
+      expect(await cleanup(unrecorded)).toEqual({
+        status: "blocked",
+        reason: "upgrade_state_missing",
       });
       expect(tables(unrecorded)).toContain("custom_events");
     } finally {
@@ -123,23 +180,23 @@ describe("Event M3 post-deploy legacy cleanup", () => {
         CREATE TRIGGER event_m3_fence_custom_events_insert BEFORE INSERT ON custom_events
           BEGIN SELECT RAISE(ABORT, 'event_m3_legacy_writer_fenced'); END;
       `);
-      expect(await cleanup(db)).toEqual({
+      expect(await ticks(db, NOW, STABLE_TICKS)).toEqual({
         status: "blocked",
         reason: "legacy_facts_not_copied",
-        detail: 1,
       });
     } finally {
       db.close();
     }
   });
 
-  it("is a no-op on the generated steady-state schema and removes stray fences", async () => {
+  it("is a no-op on the generated steady-state schema and removes stray objects", async () => {
     const db = createMigratedDatabase();
     try {
       expect(tables(db)).toEqual([]);
       expect(await cleanup(db)).toEqual({ status: "absent" });
       db.exec(
-        "CREATE TABLE t(x); CREATE TRIGGER event_m3_fence_custom_events_insert BEFORE INSERT ON t BEGIN SELECT 1; END;",
+        `CREATE TABLE t(x); CREATE TRIGGER event_m3_fence_custom_events_insert BEFORE INSERT ON t BEGIN SELECT 1; END;
+         CREATE TABLE event_m3_upgrade_state(id);`,
       );
       expect(await cleanup(db)).toEqual({ status: "absent" });
       expect(tables(db)).toEqual([]);

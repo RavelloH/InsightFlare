@@ -13,6 +13,11 @@
  * - missingVisit: events whose Visit row is gone (FK cascades make this rare).
  * - reservedNameEvents / systemNameEvents: historical "@" names, which stay
  *   ordinary events (never trusted revenue).
+ * - observationNameEvents / observationNames: historical "#" names; they stay
+ *   ordinary events with positive ids and never become registered "#"
+ *   observations. New ingestion rejects unregistered "#"/"@" names.
+ * - outboundClickEvents: the SDK's ordinary "outbound_click" auto events; a
+ *   future "#outbound_click" observation must not be merged with them.
  * - nonZeroSequence: events with a real sequence (0 maps to NULL).
  * - aeSynced: rows marked as delivered to Analytics Engine; the migration
  *   never re-sends them.
@@ -38,6 +43,11 @@ export const EVENT_M3_AUDIT_SQL = `SELECT
    WHERE substr(n.name, 1, 1) = '@') AS reservedNameEvents,
   (SELECT count(*) FROM custom_events ce JOIN custom_event_names n ON n.id = ce.event_name_id
    WHERE n.name IN ('@purchase', '@refund')) AS systemNameEvents,
+  (SELECT count(*) FROM custom_events ce JOIN custom_event_names n ON n.id = ce.event_name_id
+   WHERE substr(n.name, 1, 1) = '#') AS observationNameEvents,
+  (SELECT count(*) FROM custom_event_names WHERE substr(name, 1, 1) = '#') AS observationNames,
+  (SELECT count(*) FROM custom_events ce JOIN custom_event_names n ON n.id = ce.event_name_id
+   WHERE n.name = 'outbound_click') AS outboundClickEvents,
   (SELECT count(*) FROM custom_events WHERE sequence <> 0) AS nonZeroSequence,
   (SELECT count(*) FROM custom_events WHERE ae_synced_at IS NOT NULL) AS aeSynced,
   (SELECT count(*) FROM custom_event_names

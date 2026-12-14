@@ -8,7 +8,7 @@ CREATE TABLE event_names (
   owner_scope INTEGER GENERATED ALWAYS AS (coalesce(site_pk, 0)) VIRTUAL,
   name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
   created_at INTEGER NOT NULL DEFAULT (unixepoch()),
-  CHECK ((id < 0 AND site_pk IS NULL AND substr(name, 1, 1) = '@')
+  CHECK ((id < 0 AND site_pk IS NULL AND substr(name, 1, 1) IN ('@', '#'))
       OR (id > 0 AND site_pk IS NOT NULL AND site_pk > 0)),
   UNIQUE (owner_scope, id),
   UNIQUE (owner_scope, name)
@@ -421,6 +421,29 @@ CREATE TRIGGER event_m3_fence_custom_event_json_values_insert BEFORE INSERT ON c
 BEGIN SELECT RAISE(ABORT, 'event_m3_legacy_writer_fenced'); END;
 CREATE TRIGGER event_m3_fence_custom_event_json_values_update BEFORE UPDATE ON custom_event_json_values
 BEGIN SELECT RAISE(ABORT, 'event_m3_legacy_writer_fenced'); END;
+-- Upgrade state for the guarded post-deploy cleanup and the controlled
+-- recovery (unfence + catch-up) when the new Worker cannot be deployed.
+-- runtime_* record the scheduled ticks of the M3 Worker since the last fence.
+CREATE TABLE event_m3_upgrade_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  phase TEXT NOT NULL CHECK (phase IN ('fenced', 'unfenced')),
+  phase_changed_at INTEGER NOT NULL,
+  runtime_first_seen_at INTEGER,
+  runtime_last_seen_at INTEGER,
+  runtime_ticks INTEGER NOT NULL DEFAULT 0 CHECK (runtime_ticks >= 0),
+  cleanup_hold INTEGER NOT NULL DEFAULT 0 CHECK (cleanup_hold IN (0, 1)),
+  recoveries INTEGER NOT NULL DEFAULT 0 CHECK (recoveries >= 0),
+  CHECK ((runtime_first_seen_at IS NULL) = (runtime_last_seen_at IS NULL))
+);
+INSERT INTO event_m3_upgrade_state (id, phase, phase_changed_at) VALUES (1, 'fenced', unixepoch() * 1000);
+-- Always empty: guarded recovery statements insert a code here to abort
+-- their whole transaction with a named diagnostic.
+CREATE TABLE event_m3_upgrade_guard (
+  code TEXT NOT NULL
+    CONSTRAINT event_m3_unfence_requires_fenced_phase CHECK (code <> 'event_m3_unfence_requires_fenced_phase')
+    CONSTRAINT event_m3_unfence_refused_m3_only_facts CHECK (code <> 'event_m3_unfence_refused_m3_only_facts')
+    CONSTRAINT event_m3_catch_up_incomplete CHECK (code <> 'event_m3_catch_up_incomplete')
+);
 -- Hourly Event aggregation runs through the shared scheduled task lifecycle.
 INSERT INTO scheduled_task_schedule_state (task_key, enabled, next_run_at, schedule_anchor_at)
 VALUES ('event_hourly_rollup', 1, 0, unixepoch());
