@@ -9,8 +9,9 @@ import { HOUR_MS } from "./pipeline";
  * `event_hourly_rollups` (an hour without rows there is a proven zero: empty
  * hours are skipped only after an index check). Partial edge hours, the
  * unpublished tail, dirty hours and incomplete name/hour counts read raw
- * facts by index range. Everything
- * is one SQL statement, so rollups, watermark and dirty set are consistent.
+ * facts by index range. Keep the covered bounds and range sources on the
+ * left of CROSS JOINs so SQLite can seek each range rather than scan the
+ * site's facts before testing coverage. Everything is one SQL statement.
  */
 export async function readEventCounts(
   db: DatabaseRuntime,
@@ -36,30 +37,33 @@ export async function readEventCounts(
         FROM bounds
       ), parts AS (
         SELECT r.event_name_id AS name, r.event_count AS c
-        FROM event_hourly_rollups r, covered b
+        FROM covered b CROSS JOIN event_hourly_rollups r
         WHERE r.site_pk = ? AND r.hour_bucket >= b.first_hour AND r.hour_bucket < b.end_hour
           AND r.count_complete = 1
           AND NOT EXISTS (SELECT 1 FROM event_dirty_hours d
             WHERE d.site_pk = r.site_pk AND d.hour_bucket = r.hour_bucket)
         UNION ALL
-        SELECT e.event_name_id, 1 FROM events e, covered b
+        SELECT e.event_name_id, 1 FROM covered b CROSS JOIN events e
         WHERE e.site_pk = ? AND e.occurred_at >= ? AND e.occurred_at < min(?, b.first_hour * ${HOUR_MS})
         UNION ALL
-        SELECT e.event_name_id, 1 FROM events e, covered b
+        SELECT e.event_name_id, 1 FROM covered b CROSS JOIN events e
         WHERE e.site_pk = ? AND e.occurred_at >= max(?, b.end_hour * ${HOUR_MS}) AND e.occurred_at < ?
         UNION ALL
-        SELECT e.event_name_id, 1 FROM event_dirty_hours d
-        JOIN covered b ON d.hour_bucket >= b.first_hour AND d.hour_bucket < b.end_hour
-        JOIN events e ON e.site_pk = d.site_pk AND e.occurred_at >= d.hour_bucket * ${HOUR_MS}
+        SELECT e.event_name_id, 1 FROM covered b
+        CROSS JOIN event_dirty_hours d
+        CROSS JOIN events e
+        WHERE d.site_pk = ? AND d.hour_bucket >= b.first_hour AND d.hour_bucket < b.end_hour
+          AND e.site_pk = d.site_pk AND e.occurred_at >= d.hour_bucket * ${HOUR_MS}
           AND e.occurred_at < (d.hour_bucket + 1) * ${HOUR_MS}
-        WHERE d.site_pk = ?
         UNION ALL
-        SELECT e.event_name_id, 1 FROM event_hourly_rollups r
-        JOIN covered b ON r.hour_bucket >= b.first_hour AND r.hour_bucket < b.end_hour
-        JOIN events e ON e.site_pk = r.site_pk AND e.event_name_id = r.event_name_id
+        SELECT e.event_name_id, 1 FROM covered b
+        CROSS JOIN event_hourly_rollups r
+        CROSS JOIN events e
+        WHERE r.site_pk = ? AND r.hour_bucket >= b.first_hour AND r.hour_bucket < b.end_hour
+          AND r.count_complete <> 1
+          AND e.site_pk = r.site_pk AND e.event_name_id = r.event_name_id
           AND e.occurred_at >= r.hour_bucket * ${HOUR_MS}
           AND e.occurred_at < (r.hour_bucket + 1) * ${HOUR_MS}
-        WHERE r.site_pk = ? AND r.count_complete <> 1
           AND NOT EXISTS (SELECT 1 FROM event_dirty_hours d
             WHERE d.site_pk = r.site_pk AND d.hour_bucket = r.hour_bucket)
       )

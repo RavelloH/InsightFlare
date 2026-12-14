@@ -2,7 +2,11 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createDatabaseRuntime, type DatabaseRuntime } from "@/lib/db";
+import {
+  createDatabaseRuntime,
+  type DatabaseRuntime,
+  type DatabaseStatement,
+} from "@/lib/db";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import {
   addEvent,
@@ -490,6 +494,35 @@ describe("Event hourly aggregation", () => {
     await expect(
       readEventCounts(runtime, { sitePk: 1, fromMs: 5, toMs: 5 }),
     ).rejects.toThrow("invalid_event_count_window");
+  });
+
+  it("seeks the raw event indexes by time range after resolving coverage", async () => {
+    const { runtime, insert, db } = setup();
+    for (let i = 0; i < 40; i++) insert(1, "a", 10 * H + i);
+    await drain(runtime, NOW, 40);
+    const details: string[] = [];
+    const traced: DatabaseRuntime = {
+      ...runtime,
+      async all<T extends object>(statement: DatabaseStatement) {
+        const plan = await runtime.all<{ detail: string }>({
+          ...statement,
+          sql: "EXPLAIN QUERY PLAN " + statement.sql,
+        });
+        details.push(...(plan.results ?? []).map((row) => row.detail));
+        return runtime.all<T>(statement);
+      },
+    };
+    expect(
+      await readEventCounts(traced, { sitePk: 1, fromMs: 9 * H, toMs: 12 * H }),
+    ).toEqual(await rawCounts(db, 9 * H, 12 * H));
+    const factLookups = details.filter((detail) =>
+      /SEARCH e USING/.test(detail),
+    );
+    expect(factLookups).toHaveLength(4);
+    for (const detail of factLookups) {
+      expect(detail).toMatch(/idx_events_site_(name_)?time/);
+      expect(detail).toMatch(/occurred_at>\? AND occurred_at<\?/);
+    }
   });
 
   it("serves sites fairly within the step budget and records failures", async () => {
