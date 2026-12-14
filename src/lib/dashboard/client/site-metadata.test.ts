@@ -73,4 +73,30 @@ describe("private site metadata cache", () => {
     });
     expect(fetchPrivateJson).toHaveBeenCalledTimes(3);
   });
+  it("bounds the shared cache and discovers missing icons through the resolver", async () => {
+    const oldUrl = "https://old-cache.example.com";
+    vi.mocked(fetchPrivateJson).mockResolvedValue({
+      ok: true,
+      data: { icon: null },
+    });
+    expect(await privateSiteIconResolver?.discoverIcon(oldUrl)).toBeNull();
+    expect(privateSiteIconResolver?.cachedIcon(oldUrl)).toBeNull();
+    for (let index = 0; index < 512; index++) {
+      await fetchPrivateSiteMetadata(
+        "https://cache-" + index + ".example.com",
+        ["icon"],
+      );
+    }
+    expect(privateSiteIconResolver?.cachedIcon(oldUrl)).toBeUndefined();
+    expect(
+      privateSiteIconResolver?.cachedIcon("https://cache-511.example.com"),
+    ).toBeNull();
+    vi.mocked(fetchPrivateJson).mockResolvedValueOnce({
+      ok: true,
+      data: { icon: "https://old-cache.example.com/favicon.png" },
+    });
+    expect(await privateSiteIconResolver?.discoverIcon(oldUrl)).toBe(
+      "https://old-cache.example.com/favicon.png",
+    );
+  });
 });
