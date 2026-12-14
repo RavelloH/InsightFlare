@@ -101,6 +101,8 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/InsightFlare/Pulse.git "$RUNNER_TEMP/pulse-protocol-reference"
           PULSE_PROTOCOL_CHECK_ROOT="$RUNNER_TEMP/pulse-protocol-reference" pnpm exec vitest run src/lib/edge/performance-report/__tests__/pulse-protocol.test.ts
+      - name: Site metadata Worker runtime
+        run: node scripts/site-metadata-runtime-smoke.mjs
       - name: Architecture
         run: pnpm run check:architecture
       - name: Layer contract
