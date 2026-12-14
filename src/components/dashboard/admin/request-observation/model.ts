@@ -181,6 +181,7 @@ export interface RequestNetworkDimensionRow {
   country: string;
   region: string;
   iconLabel?: string;
+  iconPath?: string;
 }
 
 interface RequestObservationPagination {

@@ -1,4 +1,5 @@
 import { type JSX, useState } from "react";
+import { SiteIconResolverProvider } from "@insightflare/product-ui/site-icon";
 import {
   createFileRoute,
   Outlet,
@@ -7,6 +8,7 @@ import {
 
 import { DashboardShell } from "@/components/dashboard/shell/dashboard-shell";
 import { createBootstrapHandoff } from "@/lib/dashboard/bootstrap-handoff";
+import { privateSiteIconResolver } from "@/lib/dashboard/client/site-metadata";
 import { loadDashboardBootstrap } from "@/lib/dashboard/route-data";
 import type {
   DashboardContext,
@@ -114,27 +116,29 @@ function AppLayout(): JSX.Element {
   const shellContext = dashboardRoot ?? teamContext;
   if (!shellContext) return <Outlet />;
   return (
-    <DashboardShell
-      locale={locale}
-      pathname={pathname}
-      messages={messages}
-      user={shellContext.user}
-      teams={shellContext.teams}
-      teamGroups={shellContext.teamGroups}
-      activeTeamSlug={teamContext?.activeTeam.slug}
-      authorizedActiveSite={authorizedActiveSite}
-      sites={teamContext?.sites}
-      unreadAttentionCount={shellContext.unreadAttentionCount}
-      initialQueryWindow={analyticsWindow}
-      deferredSidebarSnapshot={sidebarSnapshot}
-      navigationPending={pathname !== resolvedPathname}
-      managementSections={
-        shellContext.user.systemRole === "admin"
-          ? buildManagementSections(locale, messages)
-          : undefined
-      }
-    >
-      <Outlet />
-    </DashboardShell>
+    <SiteIconResolverProvider resolver={privateSiteIconResolver}>
+      <DashboardShell
+        locale={locale}
+        pathname={pathname}
+        messages={messages}
+        user={shellContext.user}
+        teams={shellContext.teams}
+        teamGroups={shellContext.teamGroups}
+        activeTeamSlug={teamContext?.activeTeam.slug}
+        authorizedActiveSite={authorizedActiveSite}
+        sites={teamContext?.sites}
+        unreadAttentionCount={shellContext.unreadAttentionCount}
+        initialQueryWindow={analyticsWindow}
+        deferredSidebarSnapshot={sidebarSnapshot}
+        navigationPending={pathname !== resolvedPathname}
+        managementSections={
+          shellContext.user.systemRole === "admin"
+            ? buildManagementSections(locale, messages)
+            : undefined
+        }
+      >
+        <Outlet />
+      </DashboardShell>
+    </SiteIconResolverProvider>
   );
 }
