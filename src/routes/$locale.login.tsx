@@ -11,17 +11,10 @@ import { createFileRoute } from "@tanstack/react-router";
 import { AuthPageActions } from "@/components/auth/auth-page-actions";
 import { LoginForm } from "@/components/auth/login-form";
 import { APP_WEBSITE_URL } from "@/lib/constants";
+import { safeLoginNext } from "@/lib/form-helpers";
 import { dashboardPageTitle } from "@/lib/page-title";
 import Link from "@/lib/router";
 
-function safeNextPath(value: string | undefined, locale: string) {
-  if (!value || !value.startsWith("/") || value.startsWith("//"))
-    return `/${locale}/app`;
-  const pathname = value.split("?")[0].replace(/\/+$/, "");
-  return pathname === "/login" || pathname.endsWith("/login")
-    ? `/${locale}/app`
-    : value;
-}
 function withNext(pathname: string, nextPath: string) {
   const params = new URLSearchParams();
   if (nextPath) params.set("next", nextPath);
@@ -45,7 +38,7 @@ export const Route = createFileRoute("/$locale/login")({
 });
 function Page() {
   const { locale, messages: t } = Route.useRouteContext();
-  const nextPath = safeNextPath(Route.useSearch().next, locale);
+  const nextPath = safeLoginNext(Route.useSearch().next, `/${locale}/app`);
   return (
     <main className="grid min-h-svh place-items-center p-4">
       <Card className="w-full max-w-md">

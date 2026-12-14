@@ -17,22 +17,31 @@ const bundle = await build({
     resolveDir: process.cwd(),
     contents: `
 import {exchange} from "./src/lib/oauth/core";
-import {OAuthStore} from "./src/lib/oauth/store";
+import {UserOAuthStore} from "./src/lib/oauth/user-store";
+import {UserGrantService} from "./src/lib/oauth/user-grants";
+import {publicMetadataEnabled} from "./src/lib/oauth/cimd";
 import {createDatabaseRuntime} from "./src/lib/db/d1-runtime";
 export default {async fetch(request,env){
 const db=createDatabaseRuntime(env.DB);
-const store=new OAuthStore(db);
+const store=new UserOAuthStore(db,"smoke");
 const input=await request.json();
 try {
+const service=new UserGrantService(db,"https://example.org","smoke");
+if(input.kind==="runtimeFlags")return Response.json({publicMetadata:publicMetadataEnabled()});
+if(input.kind==="consent")return Response.json(await service.consent(input.user,input.session,input.handle,input.selection));
+if(input.kind==="edit")return Response.json(await service.edit(input.user,input.edit));
 if(input.kind==="measure"){
  let reads=0,writes=0,queries=0;
- const measured=new OAuthStore({...db,first:async statement=>{const r=await db.all(statement);queries++;reads+=r.meta.rows_read;writes+=r.meta.rows_written;return r.results[0]??null},run:async statement=>{const r=await db.run(statement);queries++;reads+=r.meta.rows_read;writes+=r.meta.rows_written;return r}});
+ const measured=new UserOAuthStore({...db,first:async statement=>{const r=await db.all(statement);queries++;reads+=r.meta.rows_read;writes+=r.meta.rows_written;return r.results[0]??null},run:async statement=>{const r=await db.run(statement);queries++;reads+=r.meta.rows_read;writes+=r.meta.rows_written;return r},all:async statement=>{const r=await db.all(statement);queries++;reads+=r.meta.rows_read;writes+=r.meta.rows_written;return r}},"smoke");
  const config=await db.all({sql:"SELECT value_json FROM configs WHERE config_key=? LIMIT 1",bindings:["instance"]});
  if(JSON.parse(config.results[0].value_json).publicOrigin+"/mcp"!==input.resource)throw Error("origin");
  const user=await measured.authenticate(input.token,input.resource);
- return Response.json({queries,reads,writes,configReads:config.meta.rows_read,configWrites:config.meta.rows_written,valid:!!user,count:user?.siteIds.length??0,bytes:new TextEncoder().encode(JSON.stringify(user?.siteIds??[])).length});
+ const authQueries=queries,authReads=reads,authWrites=writes;
+ const resolved=user?await measured.resolver(user).resolveTeam("t"):null;
+ return Response.json({queries:authQueries,reads:authReads,writes:authWrites,resolveQueries:queries-authQueries,resolveReads:reads-authReads,resolveWrites:writes-authWrites,configReads:config.meta.rows_read,configWrites:config.meta.rows_written,valid:!!user,count:resolved?.siteIds.length??0,bytes:new TextEncoder().encode(JSON.stringify(resolved?.siteIds??[])).length});
 }
-return Response.json(input.kind==="access"?await store.authenticate(input.token,input.resource):await exchange(store,input));
+if(input.kind==="access"){const identity=await store.authenticate(input.token,input.resource);const target=identity?await store.resolver(identity).resolveTeam("t"):null;return Response.json(identity?{...identity,siteIds:target?.siteIds??[]}:null)}
+return Response.json(await exchange(store,input));
 }catch{return new Response(null,{status:500})}
 }}`,
   },
@@ -47,7 +56,7 @@ const mf = new Miniflare(
     modules: true,
     script: bundle.outputFiles[0].text,
     compatibilityDate: "2026-03-01",
-    compatibilityFlags: ["nodejs_compat"],
+    compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public"],
     d1Databases: { DB: "test" },
   }),
 );
@@ -75,6 +84,8 @@ try {
   const sql = `CREATE TABLE configs(config_key TEXT PRIMARY KEY,value_json TEXT NOT NULL);
 INSERT INTO configs VALUES('instance','{"publicOrigin":"https://example.org","epoch":"smoke"}');
 CREATE TABLE users(id TEXT PRIMARY KEY,system_role TEXT);
+CREATE TABLE teams(id TEXT PRIMARY KEY);
+INSERT INTO teams VALUES('t'),('other');
 CREATE TABLE sites(id TEXT PRIMARY KEY,team_id TEXT);
 CREATE INDEX idx_sites_team ON sites(team_id);
 CREATE TABLE team_members(team_id TEXT,user_id TEXT,site_ids_json TEXT,role TEXT,PRIMARY KEY(team_id,user_id));
@@ -82,8 +93,10 @@ INSERT INTO users VALUES('u','user');
 INSERT INTO sites VALUES('s','t');
 INSERT INTO team_members VALUES('t','u','[]','member');
 ${readFileSync("migrations/0053_oauth.sql", "utf8")}
+${readFileSync("migrations/0054_oauth_login_requests.sql", "utf8")}
 ${readFileSync("migrations/0055_oauth_team_scope.sql", "utf8")}
 ${readFileSync("migrations/0056_oauth_client_bindings.sql", "utf8")}
+${readFileSync("migrations/0057_oauth_user_grants.sql", "utf8")}
 INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('c','Client','[]','manual',unixepoch()+10000);`;
   await db.batch(
     sql
@@ -91,16 +104,94 @@ INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('c',
       .filter((s) => s.trim())
       .map((s) => db.prepare(s)),
   );
+  const access = (pair) => ({
+    kind: "access",
+    token: pair.access_token,
+    resource,
+  });
+  assert.equal((await invoke({ kind: "runtimeFlags" })).publicMetadata, true);
+  await run(
+    "UPDATE oauth_clients SET redirects=? WHERE id='c'",
+    JSON.stringify(["https://client.org/"]),
+  );
+  await run("INSERT INTO sites VALUES('s2','t')");
+  const pendingHandle = random(),
+    pendingVerifier = random();
+  await run(
+    "INSERT INTO oauth_consents(hash,client_id,user_id,session_hash,request_json,expires_at) VALUES(?,'c','u','session',?,unixepoch()+600)",
+    digest(pendingHandle),
+    JSON.stringify({
+      requested: "analytics:read",
+      redirect: "https://client.org/",
+      resource,
+      challenge: digest(pendingVerifier),
+      state: "state",
+    }),
+  );
+  const approve = {
+    kind: "consent",
+    user: "u",
+    session: "session",
+    handle: pendingHandle,
+    selection: { access: { mode: "all", ids: [] }, scope: "analytics:read" },
+  };
+  const grants = await Promise.all(
+    Array.from({ length: 12 }, () => invoke(approve)),
+  );
+  const winners = grants.filter(Boolean);
+  assert.equal(winners.length, 1);
+  const winning = winners[0];
+  const consentToken = await invoke({
+    kind: "code",
+    clientId: "c",
+    resource,
+    token: new URL(winning.redirect).searchParams.get("code"),
+    verifier: pendingVerifier,
+    redirect: "https://client.org/",
+  });
+  assert.ok(consentToken);
+  const edit = (
+    ids,
+    revision = 1,
+    confirmExpansion = false,
+    mode = "sites",
+  ) => ({
+    kind: "edit",
+    user: "u",
+    edit: {
+      id: winning.grantId,
+      revision,
+      scope: "analytics:read",
+      access: { mode, ids },
+      confirmExpansion,
+    },
+  });
+  const edits = await Promise.all([invoke(edit(["s"])), invoke(edit(["s2"]))]);
+  assert.equal(edits.filter((r) => r.status === "ok").length, 1);
+  const chosen = edits[0].status === "ok" ? "s" : "s2";
+  assert.deepEqual((await invoke(access(consentToken))).siteIds, [chosen]);
+  assert.equal(
+    (await invoke(edit([], 2, false, "all"))).status,
+    "confirmation_required",
+  );
+  assert.equal((await invoke(edit([], 2, true, "all"))).reconnect, true);
+  assert.equal(await invoke(access(consentToken)), null);
+  await run("DELETE FROM oauth_grants WHERE id=?", winning.grantId);
+  await run("DELETE FROM sites WHERE id='s2'");
+  console.log(
+    "Workers public metadata flag, concurrent consent, concurrent edit, scope expansion and token invalidation passed",
+  );
   async function issue() {
     const id = random(),
       token = random(),
       verifier = random();
     await run(
-      "INSERT INTO oauth_grants(id,client_id,user_id,team_id,scope,resource,redirect_uri,expires_at) VALUES(?,'c','u','t','analytics:read',?,'https://client.org/',unixepoch()+7200)",
+      "INSERT INTO oauth_grants(id,client_id,user_id,access_mode,scope,resource,redirect_uri,expires_at) VALUES(?,'c','u','sites','analytics:read',?,'https://client.org/',unixepoch()+7200)",
       id,
       resource,
     );
-    await run("INSERT INTO oauth_grant_sites VALUES(?,'s')", id);
+    await run("INSERT INTO oauth_grant_sites VALUES(?,'s','t')", id);
+    await run("INSERT INTO oauth_grant_teams VALUES(?,'t')", id);
     await run(
       "INSERT INTO oauth_credentials(hash,grant_id,version,kind,challenge,expires_at,purge_at) VALUES(?,?,1,'code',?,unixepoch()+300,unixepoch()+300)",
       digest(token),
@@ -115,11 +206,6 @@ INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('c',
       redirect: "https://client.org/",
     };
   }
-  const access = (pair) => ({
-    kind: "access",
-    token: pair.access_token,
-    resource,
-  });
   const refresh = (pair) => ({
     kind: "refresh",
     clientId: "c",
@@ -209,8 +295,8 @@ INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('c',
     for (const mode of ["static", "dynamic", "restricted"]) {
       const restricted = mode === "restricted";
       await run(
-        "UPDATE oauth_grants SET dynamic_team=? WHERE id=?",
-        Number(mode !== "static"),
+        "UPDATE oauth_grants SET access_mode=? WHERE id=?",
+        mode === "static" ? "sites" : "teams",
         grant,
       );
       await run(
@@ -228,8 +314,8 @@ INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('c',
         assert.equal(row.writes, 0);
         assert.equal(row.queries, 1);
         assert.ok(
-          row.reads <= 40 + 4 * expected,
-          "site lookup must scale with visible IDs for these fixtures",
+          row.resolveReads <= 40 + 4 * expected,
+          "target resolution must scale with visible IDs for these fixtures",
         );
       }
       durations.sort((a, b) => a - b);
@@ -243,6 +329,8 @@ INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('c',
         row.bytes,
         "reads",
         row.reads,
+        "resolveReads",
+        row.resolveReads,
         "p50",
         durations[9].toFixed(2),
         "p95",
@@ -253,7 +341,7 @@ INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('c',
     assert.equal((await invoke(measure)).valid, false);
     await run("UPDATE team_members SET site_ids_json='[]'");
   }
-  await run("UPDATE oauth_grants SET dynamic_team=0 WHERE id=?", grant);
+  await run("UPDATE oauth_grants SET access_mode='sites' WHERE id=?", grant);
   await run("DELETE FROM sites WHERE id<>'s'");
   const rotate = refresh(pair);
   for (const change of [

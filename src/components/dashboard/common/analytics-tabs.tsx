@@ -23,6 +23,7 @@ import {
   RiListCheck3,
   RiMapPin2Line,
   RiMegaphoneLine,
+  RiPlugLine,
   RiPulseLine,
   RiRepeatLine,
   RiRobot2Line,
@@ -65,7 +66,9 @@ type AnalyticsTabKey =
   | "perf-hotspots"
   | "perf-errors"
   | "perf-samples"
-  | "perf-do";
+  | "perf-do"
+  | "integration-mcp"
+  | "integration-grants";
 interface AnalyticsTabItem {
   key: AnalyticsTabKey;
   href: string;
@@ -87,6 +90,8 @@ export function getAnalyticsSectionIcon(key: string) {
   if (key === "perf-errors") return RiErrorWarningLine;
   if (key === "perf-samples") return RiListCheck3;
   if (key === "perf-do") return RiStackLine;
+  if (key === "integration-mcp") return RiPlugLine;
+  if (key === "integration-grants") return RiShieldCheckLine;
   if (key === "realtime") return RiPulseLine;
   if (key === "pages") return RiFileList3Line;
   if (key === "referrers") return RiShareForwardLine;

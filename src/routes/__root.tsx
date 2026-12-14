@@ -138,7 +138,8 @@ function RootDocument() {
             </LayerManagerProvider>
           </FlagAssetProvider>
         </GlobalScrollbars>
-        {import.meta.env.VITE_DEMO_MODE === "1" ? (
+        {import.meta.env.VITE_DEMO_MODE === "1" &&
+        !/\/(authorize|login|reset-password)(?:\/|$)/.test(pathname) ? (
           <script defer src={DEMO_ANALYTICS_SCRIPT_SRC} />
         ) : null}
         <Scripts />

@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
+import { Disclosure } from "@insightflare/ui/disclosure";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 import {
@@ -15,13 +16,7 @@ import {
   ResponsiveDialogTitle,
   ResponsiveDialogTrigger,
 } from "@insightflare/ui/responsive-dialog";
-import {
-  RiArrowDownSLine,
-  RiArrowUpSLine,
-  RiCloseLine,
-  RiFileCopyLine,
-  RiLink,
-} from "@remixicon/react";
+import { RiCloseLine, RiFileCopyLine, RiLink } from "@remixicon/react";
 import { toast } from "sonner";
 
 import {
@@ -41,7 +36,6 @@ export function UtmLinkBuilder({ messages }: { messages: AppMessages }) {
     content: "",
     term: "",
   });
-  const [showOptional, setShowOptional] = useState(false);
   const [urlTouched, setUrlTouched] = useState(false);
   const result = buildUtmLink(destination, parameters);
   const invalidUrl =
@@ -159,50 +153,14 @@ export function UtmLinkBuilder({ messages }: { messages: AppMessages }) {
             </div>
             {renderParameter("campaign")}
           </div>
-          <div>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="-ml-2.5"
-              aria-expanded={showOptional}
-              aria-controls={`${id}-optional`}
-              onClick={() => setShowOptional((current) => !current)}
-            >
-              <AutoResizer animateWidth animateHeight={false}>
-                <AutoTransition
-                  initial={false}
-                  transitionKey={showOptional ? "expanded" : "collapsed"}
-                  className="inline-flex items-center"
-                >
-                  {showOptional ? (
-                    <RiArrowUpSLine className="size-3.5" />
-                  ) : (
-                    <RiArrowDownSLine className="size-3.5" />
-                  )}
-                </AutoTransition>
-              </AutoResizer>
-              <span>{copy.optional}</span>
-            </Button>
-            <div
-              id={`${id}-optional`}
-              aria-hidden={!showOptional}
-              inert={!showOptional}
-            >
-              <AutoResizer>
-                <AutoTransition
-                  initial={false}
-                  transitionKey={showOptional ? "expanded" : "collapsed"}
-                >
-                  {showOptional ? (
-                    <div className="grid grid-cols-1 gap-3 pt-3 sm:grid-cols-2">
-                      {renderParameter("content", true)}
-                      {renderParameter("term", true)}
-                    </div>
-                  ) : null}
-                </AutoTransition>
-              </AutoResizer>
-            </div>
-          </div>
+          <Disclosure
+            title={copy.optional}
+            border={false}
+            contentClassName="grid grid-cols-1 gap-3 space-y-0 sm:grid-cols-2"
+          >
+            {renderParameter("content", true)}
+            {renderParameter("term", true)}
+          </Disclosure>
           <div className="space-y-2 border-t pt-4">
             <Label htmlFor={`${id}-result`}>{copy.result}</Label>
             <AutoResizer>

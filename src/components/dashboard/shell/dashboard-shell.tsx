@@ -481,12 +481,42 @@ export function DashboardShell({
       tab("perf-do", "do", systemPerformanceTabs.durableObjects),
     ];
   }, [isSystemPerformanceRoute, systemPerformanceBase, systemPerformanceTabs]);
+  const integrationBase = `/${locale}/app/integrations`;
+  const integrationSections: Array<{
+    key: AnalyticsNavKey;
+    href: string;
+    label: string;
+    queryKey: string;
+    queryValue: string;
+    queryDefault?: boolean;
+  }> =
+    normalizeLocalePath(livePathname) === "/app/integrations"
+      ? [
+          {
+            key: "integration-mcp",
+            href: integrationBase,
+            label: "MCP",
+            queryKey: "tab",
+            queryValue: "mcp",
+            queryDefault: true,
+          },
+          {
+            key: "integration-grants",
+            href: integrationBase + "?tab=grants",
+            label: messages.integrations.grantsTab,
+            queryKey: "tab",
+            queryValue: "grants",
+          },
+        ]
+      : [];
   const topbarSections =
     analyticsSections.length > 0
       ? analyticsSections
       : requestObservationSections.length > 0
         ? requestObservationSections
-        : systemPerformanceSections;
+        : systemPerformanceSections.length > 0
+          ? systemPerformanceSections
+          : integrationSections;
   const isAdminObservabilityRoute =
     isRequestObservationRoute || isSystemPerformanceRoute;
   const isGeoRoute = Boolean(

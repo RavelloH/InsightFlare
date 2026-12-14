@@ -57,7 +57,8 @@ export interface Binding {
   grant_id: string;
   allow_refresh: number;
   issued_scope: string | null;
-  role: string;
+  /** Null for user-owned grants; team roles are resolved at execution. */
+  role: string | null;
   system_role: string;
   allowed_scope: string;
   version: number;
@@ -98,11 +99,13 @@ export async function exchange(store: ExchangeStore, input: Exchange) {
       return null;
     }
   }
-  const effective = permitted(
-    binding.scope,
-    binding.role,
-    binding.system_role,
-  ).filter(
+  const permittedScope =
+    binding.role === null
+      ? binding.scope
+          .split(" ")
+          .filter((s) => s !== "system:read" || binding.system_role === "admin")
+      : permitted(binding.scope, binding.role, binding.system_role);
+  const effective = permittedScope.filter(
     (s) =>
       binding.allowed_scope.split(" ").includes(s) &&
       (!binding.issued_scope || binding.issued_scope.split(" ").includes(s)),

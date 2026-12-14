@@ -146,9 +146,8 @@ it("requires admin confirmation, serializes initialization and invalidates old a
     expect((await post(a, { action: "register", client })).status).toBe(409);
     db.exec(`INSERT INTO teams(id,name,slug,owner_user_id) VALUES('t','T','team','u');
  INSERT INTO team_members(team_id,user_id) VALUES('t','u');
- INSERT INTO oauth_grants(id,client_id,user_id,team_id,resource,redirect_uri,scope,expires_at) VALUES('g','manual:test','u','t','https://primary.example.org/mcp','https://app.example.org/cb','analytics:read',unixepoch()+600);
+ INSERT INTO oauth_grants(id,client_id,user_id,access_mode,resource,redirect_uri,scope,expires_at) VALUES('g','manual:test','u','all','https://primary.example.org/mcp','https://app.example.org/cb','analytics:read',unixepoch()+600);
  INSERT INTO oauth_consents(hash,client_id,user_id,session_hash,request_json,expires_at) VALUES('p','manual:test','u','x','{}',unixepoch()+600);
- INSERT INTO oauth_login_requests(hash,client_id,request_params,expires_at) VALUES('l','manual:test','a',unixepoch()+600);
  CREATE TRIGGER fail_switch BEFORE DELETE ON oauth_consents BEGIN SELECT RAISE(ABORT,'rollback');END;`);
     const switchTo = change(b, initial.epoch);
     expect((await post(b, switchTo)).status).toBe(503);
@@ -166,7 +165,7 @@ it("requires admin confirmation, serializes initialization and invalidates old a
     expect(
       db.prepare("SELECT revoked_at FROM oauth_grants").get()?.revoked_at,
     ).toBeTruthy();
-    for (const table of ["oauth_consents", "oauth_login_requests"])
+    for (const table of ["oauth_consents"])
       expect(db.prepare("SELECT count(*) AS n FROM " + table).get()?.n).toBe(0);
     expect(
       (

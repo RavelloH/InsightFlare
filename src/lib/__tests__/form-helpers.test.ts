@@ -5,6 +5,7 @@ import {
   bodyStr,
   parseFormBool,
   parseRequestBody,
+  safeLoginNext,
   safeRedirectPath,
 } from "@/lib/form-helpers";
 
@@ -137,5 +138,24 @@ describe("Form Validation and Parser Helpers", () => {
 
       expect(response).toBeNull();
     });
+  });
+});
+
+describe("safeLoginNext", () => {
+  it("preserves local OAuth continuation and rejects external or ambiguous navigation", () => {
+    const next = "/authorize?client_id=abc&state=a%2Fb%2B%23";
+    expect(safeLoginNext(next)).toBe(next);
+    for (const bad of [
+      "//evil.example",
+      "/\\evil.example",
+      "/a/../login",
+      "/a/..//evil.example",
+      "/zh/login?next=/app",
+      "/%2f%2fevil.example",
+      "/app#fragment",
+      "/app\n",
+      "/" + "a".repeat(4107),
+    ])
+      expect(safeLoginNext(bad, "/fallback")).toBe("/fallback");
   });
 });

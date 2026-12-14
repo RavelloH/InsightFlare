@@ -10,7 +10,7 @@ export interface SiteScopeOption {
 }
 
 export interface SiteScopeSelectorProps {
-  /** An empty list represents access to all sites. */
+  /** Empty means all unless explicitSelection is enabled. */
   selectedSiteIds: readonly string[];
   sites: readonly SiteScopeOption[];
   allSitesLabel: string;
@@ -18,6 +18,8 @@ export interface SiteScopeSelectorProps {
   ariaLabel: string;
   onChange: (selectedSiteIds: string[]) => void;
   className?: string;
+  explicitSelection?: boolean;
+  disabled?: boolean;
 }
 
 export function SiteScopeSelector({
@@ -28,6 +30,8 @@ export function SiteScopeSelector({
   ariaLabel,
   onChange,
   className,
+  explicitSelection = false,
+  disabled = false,
 }: SiteScopeSelectorProps) {
   const allSitesSelected = selectedSiteIds.length === 0;
 
@@ -37,20 +41,23 @@ export function SiteScopeSelector({
       aria-label={ariaLabel}
       className={cn("flex flex-wrap gap-2", className)}
     >
-      <Button
-        type="button"
-        variant={allSitesSelected ? "default" : "outline"}
-        size="sm"
-        aria-pressed={allSitesSelected}
-        onClick={() => onChange([])}
-      >
-        {allSitesSelected ? (
-          <RiCheckLine data-icon="inline-start" />
-        ) : (
-          <RiCheckboxBlankCircleLine data-icon="inline-start" />
-        )}
-        <span>{allSitesLabel}</span>
-      </Button>
+      {!explicitSelection ? (
+        <Button
+          disabled={disabled}
+          type="button"
+          variant={allSitesSelected ? "default" : "outline"}
+          size="sm"
+          aria-pressed={allSitesSelected}
+          onClick={() => onChange([])}
+        >
+          {allSitesSelected ? (
+            <RiCheckLine data-icon="inline-start" />
+          ) : (
+            <RiCheckboxBlankCircleLine data-icon="inline-start" />
+          )}
+          <span>{allSitesLabel}</span>
+        </Button>
+      ) : null}
       {sites.length > 0 ? (
         sites.map((site) => {
           const selected = selectedSiteIds.includes(site.id);
@@ -59,6 +66,7 @@ export function SiteScopeSelector({
           return (
             <Button
               key={site.id}
+              disabled={disabled}
               type="button"
               variant={selected ? "default" : "outline"}
               size="sm"
