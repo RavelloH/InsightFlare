@@ -50,11 +50,13 @@ export function sanitizeHostname(value: string): string {
 export function LabelWithOptionalIcon({
   label,
   iconLabel,
+  iconPath,
   showIcon,
   unknownLabel,
 }: {
   label: string;
   iconLabel?: string;
+  iconPath?: string;
   showIcon: boolean;
   unknownLabel: string;
 }) {
@@ -67,6 +69,7 @@ export function LabelWithOptionalIcon({
       <span className="pointer-events-none absolute inset-y-0 left-0 inline-flex w-4 items-center">
         <DomainOrUrlIcon
           label={iconLabel ?? label}
+          iconPath={iconPath}
           fallbackLabel={label}
           unknownLabel={unknownLabel}
         />

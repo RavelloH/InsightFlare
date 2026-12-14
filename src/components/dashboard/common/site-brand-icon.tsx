@@ -1,6 +1,5 @@
 import {
-  AdaptiveSiteIcon,
-  resolveFaviconUrlForLabel,
+  ResolvedSiteIcon,
   siteIconMonogram,
 } from "@insightflare/product-ui/site-icon";
 
@@ -20,10 +19,10 @@ export function SiteBrandIcon({
   size = "sm",
   className,
 }: SiteBrandIconProps) {
-  const src = String(iconSrc || "").trim() || resolveFaviconUrlForLabel(domain);
   return (
-    <AdaptiveSiteIcon
-      src={src}
+    <ResolvedSiteIcon
+      label={domain}
+      iconPath={iconSrc}
       fallback={siteIconMonogram(siteName)}
       size={size === "md" ? 20 : 16}
       className={className}

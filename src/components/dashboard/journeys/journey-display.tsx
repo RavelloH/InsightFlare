@@ -18,8 +18,7 @@ import {
   UNKNOWN_ICON_KEY,
 } from "@insightflare/product-ui/icons";
 import {
-  AdaptiveSiteIcon,
-  resolveFaviconUrlForLabel,
+  ResolvedSiteIcon,
   siteIconMonogram,
 } from "@insightflare/product-ui/site-icon";
 import {
@@ -537,10 +536,9 @@ export const ReferrerMeta = memo(function ReferrerMeta({
 }) {
   const label =
     referrerHost.trim() || String(referrerUrl || "").trim() || directLabel;
-  const src = label === directLabel ? null : resolveFaviconUrlForLabel(label);
   return (
     <InlineMeta
-      icon={<ReferrerIcon src={src} label={label} directLabel={directLabel} />}
+      icon={<ReferrerIcon label={label} directLabel={directLabel} />}
       label={label}
       className={className}
     />
@@ -548,17 +546,15 @@ export const ReferrerMeta = memo(function ReferrerMeta({
 });
 
 function ReferrerIcon({
-  src,
   label,
   directLabel,
 }: {
-  src: string | null;
   label: string;
   directLabel: string;
 }) {
   return (
-    <AdaptiveSiteIcon
-      src={src}
+    <ResolvedSiteIcon
+      label={label === directLabel ? null : label}
       fallback={label === directLabel ? "/" : siteIconMonogram(label)}
       fallbackClassName="bg-muted"
     />

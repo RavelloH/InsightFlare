@@ -402,7 +402,14 @@ export function toAsyncAggregatedDimensionRows(
       } as BotEvent,
     })),
     options,
-  ).map((row, index) => ({ ...row, key: rows[index]?.key || row.key }));
+  ).map((row, index) => ({
+    ...row,
+    key: rows[index]?.key || row.key,
+    labelAppearance:
+      row.labelAppearance?.type === "favicon" && rows[index]?.iconPath
+        ? { ...row.labelAppearance, iconPath: rows[index].iconPath }
+        : row.labelAppearance,
+  }));
 }
 export function asyncDimensionPage(
   items: AsyncDimensionBreakdownRow[],
