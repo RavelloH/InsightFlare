@@ -9,6 +9,7 @@ import { requestIdMiddleware } from "./middleware/request-id";
 import { collectRoutes } from "./routes/collect";
 import { e2eRoutes } from "./routes/e2e";
 import { healthRoutes } from "./routes/health";
+import { integrations } from "./routes/integrations";
 import { privateRoutes } from "./routes/private";
 import { publicRoutes } from "./routes/public";
 import { widgetPageRoutes } from "./routes/public/widgets";
@@ -24,6 +25,7 @@ apiApp.use("*", requestIdMiddleware());
 apiApp.use("*", observabilityMiddleware());
 apiApp.use("*", apiNoCacheMiddleware());
 
+apiApp.route("/", integrations);
 apiApp.route("/", healthRoutes);
 apiApp.route("/", wellKnownRoutes);
 apiApp.route("/", collectRoutes);

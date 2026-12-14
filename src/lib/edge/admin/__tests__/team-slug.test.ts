@@ -25,6 +25,7 @@ function env() {
 describe("uniqueTeamSlug", () => {
   it("never returns a slug that collides with a static app route", async () => {
     const db = env();
+    expect(await uniqueTeamSlug(db, "Integrations")).toBe("integrations-2");
     expect(await uniqueTeamSlug(db, "Inbox")).toBe("inbox-2");
     expect(await uniqueTeamSlug(db, "Dashboards")).toBe("dashboards-3");
     expect(await uniqueTeamSlug(db, "Marketing")).toBe("marketing");

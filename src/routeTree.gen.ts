@@ -21,6 +21,7 @@ import { Route as LocaleAppIndexRouteImport } from './routes/$locale.app.index'
 import { Route as LocaleAppTeamSlugRouteImport } from './routes/$locale.app.$teamSlug'
 import { Route as LocaleAppAccountRouteImport } from './routes/$locale.app.account'
 import { Route as LocaleAppInboxRouteImport } from './routes/$locale.app.inbox'
+import { Route as LocaleAppIntegrationsRouteImport } from './routes/$locale.app.integrations'
 import { Route as LocaleShareSlugRouteImport } from './routes/$locale.share.$slug'
 import { Route as LocaleUiIndexRouteImport } from './routes/$locale.ui.index'
 import { Route as LocaleUiComponentRouteImport } from './routes/$locale.ui.$component'
@@ -134,6 +135,11 @@ const LocaleAppAccountRoute = LocaleAppAccountRouteImport.update({
 const LocaleAppInboxRoute = LocaleAppInboxRouteImport.update({
   id: '/inbox',
   path: '/inbox',
+  getParentRoute: () => LocaleAppRoute,
+} as any)
+const LocaleAppIntegrationsRoute = LocaleAppIntegrationsRouteImport.update({
+  id: '/integrations',
+  path: '/integrations',
   getParentRoute: () => LocaleAppRoute,
 } as any)
 const LocaleShareSlugRoute = LocaleShareSlugRouteImport.update({
@@ -455,6 +461,7 @@ export interface FileRoutesByFullPath {
   '/$locale/app/$teamSlug': typeof LocaleAppTeamSlugRouteWithChildren
   '/$locale/app/account': typeof LocaleAppAccountRoute
   '/$locale/app/inbox': typeof LocaleAppInboxRoute
+  '/$locale/app/integrations': typeof LocaleAppIntegrationsRoute
   '/$locale/share/$slug': typeof LocaleShareSlugRouteWithChildren
   '/$locale/ui/$component': typeof LocaleUiComponentRoute
   '/$locale/app/': typeof LocaleAppIndexRoute
@@ -519,6 +526,7 @@ export interface FileRoutesByTo {
   '/$locale/runtime-config-error': typeof LocaleRuntimeConfigErrorRoute
   '/$locale/app/account': typeof LocaleAppAccountRoute
   '/$locale/app/inbox': typeof LocaleAppInboxRoute
+  '/$locale/app/integrations': typeof LocaleAppIntegrationsRoute
   '/$locale/ui/$component': typeof LocaleUiComponentRoute
   '/$locale/app': typeof LocaleAppIndexRoute
   '/$locale/ui': typeof LocaleUiIndexRoute
@@ -585,6 +593,7 @@ export interface FileRoutesById {
   '/$locale/app/$teamSlug': typeof LocaleAppTeamSlugRouteWithChildren
   '/$locale/app/account': typeof LocaleAppAccountRoute
   '/$locale/app/inbox': typeof LocaleAppInboxRoute
+  '/$locale/app/integrations': typeof LocaleAppIntegrationsRoute
   '/$locale/share/$slug': typeof LocaleShareSlugRouteWithChildren
   '/$locale/ui/$component': typeof LocaleUiComponentRoute
   '/$locale/app/': typeof LocaleAppIndexRoute
@@ -654,6 +663,7 @@ export interface FileRouteTypes {
     | '/$locale/app/$teamSlug'
     | '/$locale/app/account'
     | '/$locale/app/inbox'
+    | '/$locale/app/integrations'
     | '/$locale/share/$slug'
     | '/$locale/ui/$component'
     | '/$locale/app/'
@@ -718,6 +728,7 @@ export interface FileRouteTypes {
     | '/$locale/runtime-config-error'
     | '/$locale/app/account'
     | '/$locale/app/inbox'
+    | '/$locale/app/integrations'
     | '/$locale/ui/$component'
     | '/$locale/app'
     | '/$locale/ui'
@@ -783,6 +794,7 @@ export interface FileRouteTypes {
     | '/$locale/app/$teamSlug'
     | '/$locale/app/account'
     | '/$locale/app/inbox'
+    | '/$locale/app/integrations'
     | '/$locale/share/$slug'
     | '/$locale/ui/$component'
     | '/$locale/app/'
@@ -928,6 +940,13 @@ declare module '@tanstack/react-router' {
       path: '/inbox'
       fullPath: '/$locale/app/inbox'
       preLoaderRoute: typeof LocaleAppInboxRouteImport
+      parentRoute: typeof LocaleAppRoute
+    }
+    '/$locale/app/integrations': {
+      id: '/$locale/app/integrations'
+      path: '/integrations'
+      fullPath: '/$locale/app/integrations'
+      preLoaderRoute: typeof LocaleAppIntegrationsRouteImport
       parentRoute: typeof LocaleAppRoute
     }
     '/$locale/share/$slug': {
@@ -1410,6 +1429,7 @@ interface LocaleAppRouteChildren {
   LocaleAppTeamSlugRoute: typeof LocaleAppTeamSlugRouteWithChildren
   LocaleAppAccountRoute: typeof LocaleAppAccountRoute
   LocaleAppInboxRoute: typeof LocaleAppInboxRoute
+  LocaleAppIntegrationsRoute: typeof LocaleAppIntegrationsRoute
   LocaleAppIndexRoute: typeof LocaleAppIndexRoute
   LocaleAppDashboardsDashboardIdRoute: typeof LocaleAppDashboardsDashboardIdRoute
   LocaleAppDashboardsNewRoute: typeof LocaleAppDashboardsNewRoute
@@ -1426,6 +1446,7 @@ const LocaleAppRouteChildren: LocaleAppRouteChildren = {
   LocaleAppTeamSlugRoute: LocaleAppTeamSlugRouteWithChildren,
   LocaleAppAccountRoute: LocaleAppAccountRoute,
   LocaleAppInboxRoute: LocaleAppInboxRoute,
+  LocaleAppIntegrationsRoute: LocaleAppIntegrationsRoute,
   LocaleAppIndexRoute: LocaleAppIndexRoute,
   LocaleAppDashboardsDashboardIdRoute: LocaleAppDashboardsDashboardIdRoute,
   LocaleAppDashboardsNewRoute: LocaleAppDashboardsNewRoute,

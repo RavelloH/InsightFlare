@@ -160,6 +160,7 @@ export const RESERVED_TEAM_SLUGS: ReadonlySet<string> = new Set([
   "account",
   "dashboards",
   "inbox",
+  "integrations",
   "manage",
 ]);
 

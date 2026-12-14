@@ -39,6 +39,7 @@ import {
   RiFeedbackLine,
   RiGithubLine,
   RiNotification3Line,
+  RiPlugLine,
   RiSettings3Line,
 } from "@remixicon/react";
 
@@ -972,6 +973,21 @@ export function DashboardShell({
                                         : unreadAttentionCount}
                                     </span>
                                   ) : null}
+                                </Link>
+                              </SidebarMenuButton>
+                            </SidebarMenuItem>
+                            <SidebarMenuItem>
+                              <SidebarMenuButton
+                                asChild
+                                isActive={
+                                  routeState.activeRootSectionKey ===
+                                  "integrations"
+                                }
+                                tooltip={messages.integrations.title}
+                              >
+                                <Link href={`/${locale}/app/integrations`}>
+                                  <RiPlugLine />
+                                  <span>{messages.integrations.title}</span>
                                 </Link>
                               </SidebarMenuButton>
                             </SidebarMenuItem>

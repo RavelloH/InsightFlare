@@ -1,4 +1,5 @@
 import { createDatabaseRuntime } from "@/lib/db";
+import { cleanupOAuth } from "@/lib/oauth/maintenance";
 
 import type { ScheduledTaskContext, ScheduledTaskOutcome } from "./runner";
 
@@ -83,7 +84,9 @@ export async function runDatabaseMaintenance(
     sql: "PRAGMA optimize",
     tag: "scheduled_tasks.maintenance.optimize",
   });
+  const oauthDeleted = await cleanupOAuth(createDatabaseRuntime(env.DB));
   const summary = {
+    oauthDeleted,
     logsDeleted,
     runsDeleted,
     notificationsDeleted,

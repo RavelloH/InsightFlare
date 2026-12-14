@@ -1,0 +1,138 @@
+/*
+MIT License
+
+Copyright (c) 2025 wille
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+*/
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+
+import { permitted, validScopes } from "./scopes";
+
+// S256 validation adapted from wille/mcp-oauth-server 1.1.0 c3c3a1b
+// https://github.com/wille/mcp-oauth-server/blob/c3c3a1b/src/pkce.ts
+// Review upstream security fixes against these validators before updating.
+// Only authorization code and rotating refresh grants are supported.
+export const challengePattern = /^[A-Za-z0-9_-]{43}$/;
+export const verifierPattern = /^[A-Za-z0-9._~-]{43,128}$/;
+export function digest(value: string) {
+  return createHash("sha256").update(value).digest("base64url");
+}
+export function opaque() {
+  return randomBytes(32).toString("base64url");
+}
+export function matches(raw: string, hash: string) {
+  const a = Buffer.from(digest(raw)),
+    b = Buffer.from(hash);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+export type Exchange = {
+  clientId: string;
+  resource?: string;
+  allowedResources?: readonly string[];
+  scope?: string;
+  onInvalidScope?: () => void;
+  token: string;
+} & (
+  { kind: "code"; verifier: string; redirect: string } | { kind: "refresh" }
+);
+export interface Binding {
+  grant_id: string;
+  allow_refresh: number;
+  issued_scope: string | null;
+  role: string;
+  system_role: string;
+  allowed_scope: string;
+  version: number;
+  resource: string;
+  scope: string;
+  redirect_uri: string;
+  challenge: string | null;
+}
+export interface ExchangeStore {
+  lookup(input: Exchange): Promise<Binding | null>;
+  failedVerifier(input: Exchange): Promise<void>;
+  consume(
+    input: Exchange,
+    binding: Binding,
+    accessHash: string,
+    refreshHash: string,
+    issuedScope: string,
+  ): Promise<number>;
+}
+export async function exchange(store: ExchangeStore, input: Exchange) {
+  const binding = await store.lookup(input);
+  if (
+    !binding ||
+    (input.allowedResources &&
+      !input.allowedResources.includes(binding.resource)) ||
+    (input.resource !== undefined && input.resource !== binding.resource) ||
+    (input.kind === "refresh" && !binding.allow_refresh)
+  )
+    return null;
+  if (input.kind === "code") {
+    if (binding.redirect_uri !== input.redirect) return null;
+    if (
+      !verifierPattern.test(input.verifier) ||
+      !binding.challenge ||
+      !matches(input.verifier, binding.challenge)
+    ) {
+      await store.failedVerifier(input);
+      return null;
+    }
+  }
+  const effective = permitted(
+    binding.scope,
+    binding.role,
+    binding.system_role,
+  ).filter(
+    (s) =>
+      binding.allowed_scope.split(" ").includes(s) &&
+      (!binding.issued_scope || binding.issued_scope.split(" ").includes(s)),
+  );
+  const requested = input.scope ?? effective.join(" ");
+  if (
+    !validScopes(requested) ||
+    requested.split(" ").some((s) => !effective.includes(s))
+  ) {
+    input.onInvalidScope?.();
+    return null;
+  }
+  const issuedScope = effective
+    .filter((s) => requested.split(" ").includes(s))
+    .join(" ");
+  const access = opaque(),
+    refresh = opaque();
+  const ttl = await store.consume(
+    input,
+    binding,
+    digest(access),
+    digest(refresh),
+    issuedScope,
+  );
+  if (!ttl) return null;
+  return {
+    access_token: access,
+    refresh_token: binding.allow_refresh ? refresh : undefined,
+    token_type: "Bearer",
+    expires_in: ttl,
+    scope: issuedScope,
+  };
+}

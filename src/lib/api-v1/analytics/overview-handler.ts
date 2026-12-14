@@ -12,7 +12,7 @@ import {
 import { serializeAnalyticsResult } from "@/lib/api-v1/contract/serializer";
 import type { QueryExecutionContext } from "@/lib/edge/analytics/application/service";
 import type { AnalyticsQueryExecutor } from "@/lib/edge/analytics/composition/query-runtime";
-import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
+import type { AnalyticsPrincipal } from "@/lib/edge/auth/principal";
 const MAX_BODY_BYTES = 64 * 1024;
 function getServerRequestId(): string {
   return crypto.randomUUID();
@@ -149,7 +149,7 @@ function serviceErrorResponse(
 /** Planned HTTP adapter; route registration remains lifecycle-gated. */
 export async function handlePlannedSiteOverview(
   request: Request,
-  principal: ApiKeyPrincipal,
+  principal: AnalyticsPrincipal,
   siteId: string,
   executor: AnalyticsQueryExecutor,
   executionContext: QueryExecutionContext,

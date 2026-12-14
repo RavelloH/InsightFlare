@@ -12,6 +12,7 @@ import { Spinner } from "@insightflare/ui/spinner";
 import {
   RiLogoutBoxRLine,
   RiNotification3Line,
+  RiPlugLine,
   RiSettings3Line,
 } from "@remixicon/react";
 import { toast } from "sonner";
@@ -149,6 +150,12 @@ export const SidebarFooterMenus = memo(function SidebarFooterMenus({
                   {unreadAttentionCount > 99 ? "99+" : unreadAttentionCount}
                 </span>
               ) : null}
+            </Link>
+          </DropdownMenuItem>
+          <DropdownMenuItem asChild>
+            <Link href={`/${locale}/app/integrations`}>
+              <RiPlugLine />
+              <span>{messages.integrations.title}</span>
             </Link>
           </DropdownMenuItem>
           <DropdownMenuItem asChild>
