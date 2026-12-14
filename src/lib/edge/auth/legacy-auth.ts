@@ -15,6 +15,7 @@ import {
   BODY_SIZE_LIMITS,
   bodyStr,
   parseRequestBody,
+  safeLoginNext,
 } from "@/lib/form-helpers";
 import { bad, errorResponse, jsonResponseFor, na, una } from "@/lib/response";
 interface LoginUser {
@@ -56,14 +57,7 @@ export async function handleLegacyAuthLogin(
   const username = bodyStr(body, "username") || bodyStr(body, "email");
   const password = String(body.password ?? "");
   const turnstileToken = bodyStr(body, "turnstileToken");
-  const nextPathRaw = bodyStr(body, "next") || "/app";
-  const nextPathClean = nextPathRaw.split("?")[0].replace(/\/+$/, "");
-  const isUnsafe =
-    !nextPathRaw.startsWith("/") ||
-    nextPathRaw.startsWith("//") ||
-    nextPathClean === "/login" ||
-    nextPathClean.endsWith("/login");
-  const nextPath = isUnsafe ? "/app" : nextPathRaw;
+  const nextPath = safeLoginNext(body.next);
 
   if (username.length < 2 || password.length < 1) {
     return bad("Invalid credentials", "invalid_credentials", request);

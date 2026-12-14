@@ -10,8 +10,9 @@ import {
 } from "@/lib/edge/auth/api-key-auth";
 import { parseApiKey } from "@/lib/edge/auth/api-key-store";
 import type { Env } from "@/lib/edge/types";
+import { GrantAccessResolver } from "@/lib/oauth/grant-access";
 import { parseProtocolJson } from "@/lib/oauth/json";
-import type { OAuthStore } from "@/lib/oauth/store";
+import type { UserOAuthIdentity, UserOAuthStore } from "@/lib/oauth/user-store";
 
 import {
   help,
@@ -23,18 +24,19 @@ import {
   visible,
 } from "./analytics";
 import { type Extra, extra, requiredScopes } from "./operations";
+import { toolsForUser } from "./user-dispatch";
 const limit = 65536;
 export async function mcp(
   request: Request,
   env: Env,
-  store: OAuthStore,
+  store: UserOAuthStore,
   issuer: string,
   failed: () => void,
 ) {
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
   const token = extractApiKeyToken(request);
-  let principal: Principal | null = null;
+  let principal: Principal | UserOAuthIdentity | null = null;
   if (parseApiKey(token)) {
     const auth = await authenticateApiKey(request, env);
     if (!(auth instanceof Response)) principal = { ...auth, kind: "apiKey" };
@@ -107,7 +109,7 @@ export async function mcp(
     );
   const tool = call?.params?.name;
   if (
-    principal.kind === "oauth" &&
+    principal.kind !== "apiKey" &&
     call?.method === "tools/call" &&
     typeof tool === "string"
   ) {
@@ -147,7 +149,19 @@ export async function mcp(
       );
     }
   }
-  const execute = toolsFor(env, principal, request.signal);
+  const ceiling =
+    principal.kind === "oauth-user"
+      ? { kind: "oauth" as const, scopes: principal.scopes }
+      : principal;
+  const execute =
+    principal.kind === "oauth-user"
+      ? toolsForUser(
+          env,
+          principal,
+          new GrantAccessResolver(store.db, principal),
+          request.signal,
+        )
+      : toolsFor(env, principal, request.signal);
   const handler = createMcpHandler(
     () => {
       const server = new McpServer(
@@ -159,7 +173,7 @@ export async function mcp(
         },
       );
       for (const name of Object.keys(schemas) as Tool[]) {
-        if (!visible(name, principal)) continue;
+        if (!visible(name, ceiling)) continue;
         server.registerTool(
           name,
           {

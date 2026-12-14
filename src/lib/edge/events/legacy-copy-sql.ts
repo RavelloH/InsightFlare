@@ -1,6 +1,6 @@
 /**
  * Pure SQL rebuild of legacy custom events (Node/Value trees) into M3 JSON
- * facts. Migration 0052 defines the migration form once as the view
+ * facts. Migration 0058 defines the migration form once as the view
  * `event_m3_copy_batch` and reads it for 40 pages (a test keeps the view body
  * byte-identical to this module); the controlled recovery catch-up reuses the
  * same rebuild for legacy rows written while the fence was lifted. An invalid legacy tree rebuilds to NULL and fails on
@@ -8,7 +8,7 @@
  */
 
 export const LEGACY_COPY_CHUNK_ROWS = 5000;
-/** Chunks per migration: the 0052 volume guard allows 200,000 events. */
+/** Chunks per migration: the 0058 volume guard allows 200,000 events. */
 export const LEGACY_MIGRATION_COPY_CHUNKS = 40;
 
 const REBUILD = `rebuilt AS MATERIALIZED (
@@ -58,7 +58,7 @@ const REBUILD = `rebuilt AS MATERIALIZED (
 )
 `;
 
-/** Body of the 0052 view `event_m3_copy_batch`: keyset by preserved event_pk. */
+/** Body of the 0058 view `event_m3_copy_batch`: keyset by preserved event_pk. */
 export function legacyMigrationCopyView(): string {
   return `WITH chosen AS MATERIALIZED (
   SELECT * FROM custom_events

@@ -44,6 +44,62 @@ export const optionalScopes = {
   ],
 };
 export const supported = [scope, ...Object.keys(optionalScopes)];
+export const allSupportedScopes = supported.join(" ");
+
+// Only an administrator-created manual registration may impose a client ceiling.
+// Legacy DCR/CIMD allowed_scope values are untrusted declarations, not policy.
+// SQL callers use the canonical oauth_clients alias c; values are source constants.
+export const clientScopeCeilingSql =
+  "CASE WHEN c.registration='manual' AND c.id NOT LIKE 'https://%' THEN c.allowed_scope ELSE '" +
+  allSupportedScopes +
+  "' END";
+
+/** A bounded protocol hint, not a grant. Unknown/duplicate scopes do not confer access. */
+export function validScopeRequest(value: string) {
+  return (
+    value.length <= 512 &&
+    (value === "" ||
+      (!/[^!#-[\]-~ ]/.test(value) &&
+        !value.startsWith(" ") &&
+        !value.endsWith(" ") &&
+        !value.includes("  ")))
+  );
+}
+/** Canonicalize a bounded client request without granting or dropping unknown scopes. */
+export function normalizeScopeRequest(value: string): string | null {
+  if (!validScopeRequest(value)) return null;
+  return [...new Set(value.split(" ").filter(Boolean))].join(" ");
+}
+
+/** Authorization hints may be repeated by clients; all other parameters remain unique. */
+export function authorizationScopeHint(params: URLSearchParams): string | null {
+  const values = params.getAll("scope");
+  return normalizeScopeRequest(values.length ? values.join(" ") : scope);
+}
+
+export const scopeDependencies: Readonly<Record<string, string>> = {
+  "journey:read": "analytics_detail:read",
+  "analysis:write": "analysis:read",
+  "analysis:delete": "analysis:read",
+};
+export function initialScopeSelection(
+  requested: readonly string[],
+  allowed: readonly string[],
+  systemAdmin: boolean,
+) {
+  const available = new Set(
+    allowed.filter((s) => s !== "system:read" || systemAdmin),
+  );
+  const selected = new Set<string>([scope]);
+  for (const s of requested) {
+    if (!supported.includes(s) || !available.has(s)) continue;
+    const dependency = scopeDependencies[s];
+    if (dependency && !available.has(dependency)) continue;
+    selected.add(s);
+    if (dependency) selected.add(dependency);
+  }
+  return supported.filter((s) => selected.has(s)).join(" ");
+}
 export function validScopes(value: string) {
   const parts = value.split(" ");
   return (

@@ -18,6 +18,10 @@ import { useDashboardQueryReady } from "@/components/dashboard/shell/dashboard-q
 import { fetchReferrerRadar } from "@/lib/dashboard/client/data/index";
 import { REFERRER_RADAR_LIMIT } from "@/lib/dashboard/client/data/referrers";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
+import {
+  fetchPrivateSiteMetadata,
+  radarMetadataFields,
+} from "@/lib/dashboard/client/site-metadata";
 import type { DashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
@@ -71,6 +75,7 @@ function buildReferrerRequestUrl(referrer: string): string | null {
 }
 function sanitizeMetadata(
   payload: Record<string, unknown>,
+  allowIconOnly = false,
 ): ReferrerMetadata | null {
   const title = String(payload.title ?? "").trim();
   const h1 = String(payload.h1 ?? "").trim();
@@ -93,7 +98,8 @@ function sanitizeMetadata(
     !firstParagraph &&
     !canonicalUrl &&
     !finalUrl &&
-    !siteName
+    !siteName &&
+    !(allowIconOnly && icon)
   ) {
     return null;
   }
@@ -116,42 +122,52 @@ function sanitizeMetadata(
 }
 async function fetchReferrerMetadata(
   referrer: string,
+  isPublic: boolean,
 ): Promise<ReferrerMetadata | null> {
   const normalized = normalizeReferrerLabel(referrer, "").trim();
   if (!normalized) return null;
-  if (referrerMetadataCache.has(normalized)) {
-    return referrerMetadataCache.get(normalized) ?? null;
+  const key = (isPublic ? "public:" : "private:") + normalized;
+  if (referrerMetadataCache.has(key)) {
+    return referrerMetadataCache.get(key) ?? null;
   }
-  const pending = referrerMetadataPromiseCache.get(normalized);
+  const pending = referrerMetadataPromiseCache.get(key);
   if (pending) return pending;
 
   const targetUrl = buildReferrerRequestUrl(normalized);
   if (!targetUrl) {
-    referrerMetadataCache.set(normalized, null);
+    if (isPublic) referrerMetadataCache.set(key, null);
     return null;
+  }
+  if (!isPublic) {
+    // The shared private client owns cache expiry and in-flight deduplication.
+    return sanitizeMetadata(
+      await fetchPrivateSiteMetadata(targetUrl, radarMetadataFields),
+      true,
+    );
   }
 
   const promise = fetch(
-    // Overridable with SITE_META_API_BASE_URL.
+    // Public shares retain the existing external service behavior.
     `${externalServices().siteMetaBaseUrl}/?url=${encodeURIComponent(targetUrl)}`,
     { cache: "force-cache" },
   )
-    .then(async (response) => {
-      if (!response.ok) return null;
-      const payload = (await response.json()) as Record<string, unknown>;
-      const metadata = sanitizeMetadata(payload);
-      referrerMetadataCache.set(normalized, metadata);
+    .then(async (response) =>
+      response.ok ? ((await response.json()) as Record<string, unknown>) : null,
+    )
+    .then((payload) => {
+      const metadata = payload ? sanitizeMetadata(payload) : null;
+      referrerMetadataCache.set(key, metadata);
       return metadata;
     })
     .catch(() => {
-      referrerMetadataCache.set(normalized, null);
+      referrerMetadataCache.set(key, null);
       return null;
     })
     .finally(() => {
-      referrerMetadataPromiseCache.delete(normalized);
+      referrerMetadataPromiseCache.delete(key);
     });
 
-  referrerMetadataPromiseCache.set(normalized, promise);
+  referrerMetadataPromiseCache.set(key, promise);
   return promise;
 }
 function domainMonogram(label: string): string {
@@ -395,6 +411,7 @@ export const ReferrerPerformanceRadarCard = memo(
     transport,
   }: ReferrerPerformanceRadarCardProps) {
     const queryReady = useDashboardQueryReady();
+    const isPublic = siteId.startsWith("public:");
     const [metadataByReferrer, setMetadataByReferrer] = useState<
       Record<string, ReferrerMetadata | null | undefined>
     >({});
@@ -431,17 +448,21 @@ export const ReferrerPerformanceRadarCard = memo(
           nextMetadataState[item.referrer] = null;
           continue;
         }
-        nextMetadataState[item.referrer] = referrerMetadataCache.has(normalized)
-          ? referrerMetadataCache.get(normalized)
-          : undefined;
+        const key = (isPublic ? "public:" : "private:") + normalized;
+        nextMetadataState[item.referrer] =
+          isPublic && referrerMetadataCache.has(key)
+            ? referrerMetadataCache.get(key)
+            : undefined;
       }
 
       setMetadataByReferrer(nextMetadataState);
 
       for (const item of data) {
         const normalized = normalizeReferrerLabel(item.referrer, "").trim();
-        if (!normalized || referrerMetadataCache.has(normalized)) continue;
-        void fetchReferrerMetadata(item.referrer).then((metadata) => {
+        const key = (isPublic ? "public:" : "private:") + normalized;
+        if (!normalized || (isPublic && referrerMetadataCache.has(key)))
+          continue;
+        void fetchReferrerMetadata(item.referrer, isPublic).then((metadata) => {
           if (!active) return;
           setMetadataByReferrer((current) => {
             if (!(item.referrer in current)) return current;
@@ -456,7 +477,7 @@ export const ReferrerPerformanceRadarCard = memo(
       return () => {
         active = false;
       };
-    }, [data]);
+    }, [data, isPublic]);
 
     const metricLabels = useMemo(
       () => ({

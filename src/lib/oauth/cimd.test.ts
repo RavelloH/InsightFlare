@@ -18,8 +18,8 @@ import {
   verifiedClient,
 } from "./cimd";
 import { digest, opaque } from "./core";
-import { supported } from "./scopes";
-import { OAuthStore } from "./store";
+import { allSupportedScopes, supported } from "./scopes";
+import { UserOAuthStore } from "./user-store";
 afterEach(() => vi.unstubAllGlobals());
 const id = "https://chatgpt.com/oauth/codex/client.json";
 const doc = {
@@ -78,7 +78,7 @@ it("honors a short cache lifetime and pins registration to the instance epoch", 
     db.exec(
       `INSERT INTO configs(config_key,value_json) VALUES('instance','{"epoch":"current"}')`,
     );
-    const store = new OAuthStore(
+    const store = new UserOAuthStore(
       createDatabaseRuntime(createSqliteD1Database(db)),
       "current",
     );
@@ -100,7 +100,7 @@ it("honors a short cache lifetime and pins registration to the instance epoch", 
     db.close();
   }
 });
-it("upgrades pre-0056 client capabilities concurrently without changing old tokens or trusting drift", async () => {
+it("preserves client registrations across V2 and updates capabilities without trusting drift", async () => {
   const db = new DatabaseSync(":memory:");
   try {
     const migrations = loadMigrations();
@@ -123,12 +123,10 @@ it("upgrades pre-0056 client capabilities concurrently without changing old toke
       DB: createSqliteD1Database(db),
       MAIN_SECRET: opaque(),
     } as Env;
-    const store = new OAuthStore(createDatabaseRuntime(env.DB), "current");
+    const store = new UserOAuthStore(createDatabaseRuntime(env.DB), "current");
     vi.stubGlobal("fetch", async () => Response.json(doc));
     const sync = () => ensureDocumentClient(store, id);
-    expect((await store.authenticate(token, resource))?.scopes).toEqual([
-      "analytics:read",
-    ]);
+    expect(await store.authenticate(token, resource)).toBeNull();
     expect(await Promise.all(Array.from({ length: 8 }, sync))).toEqual(
       Array(8).fill(true),
     );
@@ -138,9 +136,7 @@ it("upgrades pre-0056 client capabilities concurrently without changing old toke
       allowed_scope: [...supported].sort().join(" "),
       cimd_revision: 1,
     });
-    expect((await store.authenticate(token, resource))?.scopes).toEqual([
-      "analytics:read",
-    ]);
+    expect(await store.authenticate(token, resource)).toBeNull();
     const cookie =
       "if_session=" +
       (await createSessionToken(env, {
@@ -166,23 +162,31 @@ it("upgrades pre-0056 client capabilities concurrently without changing old toke
       { headers },
       env,
     );
-    const handle =
-      (await page.text()).match(/name="handle" value="([^"]+)"/)?.[1] ?? "";
+    expect(page.status).toBe(303);
+    const handle = new URL(
+      page.headers.get("location")!,
+      origin,
+    ).searchParams.get("handle")!;
     const callback = await integrations.request(
-      origin + "/authorize",
+      origin + "/oauth/consent",
       {
         method: "POST",
-        headers,
-        body: new URLSearchParams({
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({
           handle,
           decision: "approve",
-          site: "s",
-          "event_schema:read": "yes",
+          selection: {
+            access: { mode: "sites", ids: ["s"] },
+            scope: "analytics:read event_schema:read",
+          },
         }),
       },
       env,
     );
-    const code = (await callback.text()).match(/code=([\w-]+)/)?.[1] ?? "";
+    expect(callback.status).toBe(200);
+    const code = new URL(
+      ((await callback.json()) as { redirect: string }).redirect,
+    ).searchParams.get("code")!;
     const exchanged = await integrations.request(
       origin + "/oauth/token",
       {
@@ -198,13 +202,17 @@ it("upgrades pre-0056 client capabilities concurrently without changing old toke
       },
       env,
     );
-    expect(await exchanged.json()).toMatchObject({
-      scope: "analytics:read event_schema:read",
-    });
-    expect((await store.authenticate(token, resource))?.scopes).toEqual([
-      "analytics:read",
-    ]);
+    const issued = (await exchanged.json()) as {
+      access_token: string;
+      scope: string;
+    };
+    expect(issued.scope).toBe("analytics:read event_schema:read");
+    expect(
+      await store.authenticate(issued.access_token, resource),
+    ).not.toBeNull();
+    expect(await store.authenticate(token, resource)).toBeNull();
     db.exec("UPDATE oauth_clients SET cimd_binding='stale'");
+    expect(await store.authenticate(issued.access_token, resource)).toBeNull();
     expect(await sync()).toBe(false);
     expect(await store.authenticate(token, resource)).toBeNull();
     const admin = (action: string) =>
@@ -232,7 +240,7 @@ it("upgrades pre-0056 client capabilities concurrently without changing old toke
     );
     expect(await sync()).toBe(false);
     expect(
-      await ensureDocumentClient(new OAuthStore(store.db, "old"), id),
+      await ensureDocumentClient(new UserOAuthStore(store.db, "old"), id),
     ).toBe(false);
   } finally {
     db.close();
@@ -245,7 +253,7 @@ it("validates signed client assertions and atomically rejects replay, missing as
     db.exec(
       `INSERT INTO configs(config_key,value_json) VALUES('instance','{"epoch":"current"}')`,
     );
-    const store = new OAuthStore(
+    const store = new UserOAuthStore(
       createDatabaseRuntime(createSqliteD1Database(db)),
       "current",
     );
@@ -315,6 +323,192 @@ it("validates signed client assertions and atomically rejects replay, missing as
     const valid = assertion(issuer);
     expect(await verify(valid)).toBe(true);
     expect(await verify(valid)).toBe(false);
+  } finally {
+    db.close();
+  }
+});
+
+it("guards and registers generic public metadata, rejecting drift", async () => {
+  const client = "https://public-agent.example.org/client.json";
+  let data = {
+    ...doc,
+    client_id: client,
+    client_name: "Independent agent",
+    redirect_uris: ["https://public-agent.example.org/callback"],
+    scope: "analytics:read",
+  };
+  const fetcher = vi.fn(async () =>
+    Response.json(data, { headers: { "cache-control": "no-store" } }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  expect(await verifiedClient(client)).toBeNull();
+  expect(fetcher).not.toHaveBeenCalled();
+  vi.stubGlobal("Cloudflare", {
+    compatibilityFlags: { global_fetch_strictly_public: true },
+  });
+  for (const bad of [
+    "https://127.0.0.1/client.json",
+    "https://[::1]/client.json",
+    "https://foo.internal/client.json",
+    "https://public-agent.example.org/",
+    "https://user@public-agent.example.org/client.json",
+    "https://public-agent.example.org/a/../client.json",
+    client + "?x",
+  ]) {
+    expect(await verifiedClient(bad)).toBeNull();
+  }
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(await verifiedClient(client)).toMatchObject({
+    name: "Independent agent",
+    allowRefresh: 1,
+  });
+  fetcher.mockResolvedValueOnce(
+    Response.json({ ...data, token_endpoint_auth_method: "private_key_jwt" }),
+  );
+  expect(await verifiedClient(client)).toBeNull();
+  fetcher.mockResolvedValueOnce(
+    new Response(null, {
+      status: 302,
+      headers: { Location: "https://127.0.0.1" },
+    }),
+  );
+  await expect(verifiedClient(client)).rejects.toThrow();
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(readFileSync("docs/schema.sql", "utf8"));
+    db.exec(
+      `INSERT INTO configs(config_key,value_json) VALUES('instance','{"epoch":"current","publicOrigin":"https://instance.example.org"}'); INSERT INTO users(id,email,username,system_role) VALUES('u','u@example.org','test','admin'); INSERT INTO teams(id,name,slug,owner_user_id) VALUES('t','Team','team','u'); INSERT INTO team_members(team_id,user_id,role) VALUES('t','u','owner'); INSERT INTO sites(id,team_id,name,domain) VALUES('s','t','Site','a.example.org');`,
+    );
+    const env = {
+      DB: createSqliteD1Database(db),
+      MAIN_SECRET: opaque(),
+    } as Env;
+    const store = new UserOAuthStore(createDatabaseRuntime(env.DB), "current");
+    const origin = "https://instance.example.org",
+      resource = origin + "/mcp",
+      verifier = opaque(),
+      redirect = data.redirect_uris[0];
+    const params = new URLSearchParams({
+      client_id: client,
+      redirect_uri: redirect,
+      response_type: "code",
+      scope: "analytics:read",
+      resource,
+      code_challenge_method: "S256",
+      code_challenge: digest(verifier),
+    });
+    fetcher.mockClear();
+    const before = db.prepare("SELECT total_changes() AS n").get()?.n;
+    const anon = await integrations.request(
+      origin + "/authorize?" + params,
+      {},
+      env,
+    );
+    expect(anon.status).toBe(303);
+    expect(db.prepare("SELECT total_changes() AS n").get()?.n).toBe(before);
+    expect(anon.headers.get("set-cookie")).toBeNull();
+    const next = new URL(anon.headers.get("location")!).searchParams.get(
+      "next",
+    )!;
+    expect(new URL(next, origin).pathname).toBe("/authorize");
+    expect(Object.fromEntries(new URL(next, origin).searchParams)).toEqual(
+      Object.fromEntries(params),
+    );
+    expect(fetcher).not.toHaveBeenCalled();
+    const cookie =
+      "if_session=" +
+      (await createSessionToken(env, {
+        id: "u",
+        name: null,
+        username: "test",
+        passwordHash: null,
+        systemRole: "admin",
+      }));
+    const headers = { cookie, origin };
+    expect(await ensureDocumentClient(store, client)).toBe(true);
+    expect(
+      db
+        .prepare("SELECT allowed_scope FROM oauth_clients WHERE id=?")
+        .get(client)?.allowed_scope,
+    ).toBe(allSupportedScopes);
+    // Emulate a pre-upgrade binding with the old declared scope in its fingerprint.
+    db.prepare(
+      "UPDATE oauth_clients SET allowed_scope='analytics:read',cimd_binding=? WHERE id=?",
+    ).run(
+      digest(
+        JSON.stringify([2, client, [redirect], "none", "analytics:read", 1]),
+      ),
+      client,
+    );
+    const page = await integrations.request(
+      origin + "/authorize?" + params,
+      { headers },
+      env,
+    );
+    expect(page.status).toBe(303);
+    const handle = new URL(
+      page.headers.get("location")!,
+      origin,
+    ).searchParams.get("handle")!;
+    const approval = await integrations.request(
+      origin + "/oauth/consent",
+      {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({
+          handle,
+          decision: "approve",
+          selection: {
+            access: { mode: "sites", ids: ["s"] },
+            scope: "analytics:read analysis:read",
+          },
+        }),
+      },
+      env,
+    );
+    expect(approval.status).toBe(200);
+    const code = new URL(
+      ((await approval.json()) as { redirect: string }).redirect,
+    ).searchParams.get("code")!;
+    expect(code).not.toBe("");
+    const exchanged = await integrations.request(
+      origin + "/oauth/token",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          client_id: client,
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: redirect,
+          code_verifier: verifier,
+          resource,
+        }),
+      },
+      env,
+    );
+    expect(exchanged.status).toBe(200);
+    const tokens = (await exchanged.json()) as { access_token: string };
+    expect(
+      (await store.authenticate(tokens.access_token, resource))?.scopes,
+    ).toEqual(["analytics:read", "analysis:read"]);
+    expect(await verifiedClient(client)).toMatchObject({
+      allowedScope: allSupportedScopes,
+    });
+    data = { ...data, scope: "analytics:read analysis:read" };
+    expect(await ensureDocumentClient(store, client)).toBe(true);
+    expect(
+      await store.authenticate(tokens.access_token, resource),
+    ).not.toBeNull();
+    expect(
+      db.prepare("SELECT cimd_revision FROM oauth_clients").get()
+        ?.cimd_revision,
+    ).toBe(2);
+    data = { ...data, redirect_uris: [redirect + "/changed"] };
+    expect(await ensureDocumentClient(store, client)).toBe(false);
+    expect(await store.authenticate(tokens.access_token, resource)).toBeNull();
+    expect(
+      db.prepare("SELECT disabled FROM oauth_clients").get()?.disabled,
+    ).toBe(1);
   } finally {
     db.close();
   }

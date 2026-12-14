@@ -5,7 +5,8 @@ import { extractApiKeyToken } from "@/lib/edge/auth/api-key-auth";
 import { parseApiKey } from "@/lib/edge/auth/api-key-store";
 import type { AppEnv } from "@/lib/hono/types";
 import { instanceSettings, readInstance } from "@/lib/oauth/instance";
-import { OAuthStore } from "@/lib/oauth/store";
+import { UserGrantService } from "@/lib/oauth/user-grants";
+import { UserOAuthStore } from "@/lib/oauth/user-store";
 
 export const integrations = new Hono<AppEnv>();
 for (const path of [
@@ -14,6 +15,8 @@ for (const path of [
   "/authorize",
   "/oauth/register",
   "/oauth/grants",
+  "/oauth/grant",
+  "/oauth/consent",
   "/oauth/token",
   "/oauth/revoke",
   "/.well-known/oauth-authorization-server",
@@ -27,6 +30,36 @@ for (const path of [
     if (request.method === "POST" && origin !== null && origin !== here)
       return new Response(null, { status: 403 });
     try {
+      if (
+        path === "/authorize" &&
+        new URL(request.url).searchParams.has("preview")
+      ) {
+        if (
+          import.meta.env.VITE_DEMO_MODE !== "1" ||
+          new URL(request.url).searchParams.get("preview") !== "1"
+        )
+          return new Response(null, {
+            status: 404,
+            headers: { "Cache-Control": "no-store" },
+          });
+        if (request.method !== "GET")
+          return new Response(null, {
+            status: 405,
+            headers: { Allow: "GET", "Cache-Control": "no-store" },
+          });
+        const locale = new URL(request.url).searchParams.get("locale") ?? "en";
+        return new Response(null, {
+          status: 303,
+          headers: {
+            Location:
+              "/" +
+              (["en", "zh", "zh-tw", "ja"].includes(locale) ? locale : "en") +
+              "/authorize?preview=1",
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+          },
+        });
+      }
       const key = path === "/mcp" && !!parseApiKey(extractApiKeyToken(request));
       const admin = path === "/oauth/instance";
       const instance = admin || key ? null : await readInstance(c.env);
@@ -52,9 +85,9 @@ for (const path of [
           headers: { "Cache-Control": "no-store" },
         });
       }
-      const store = new OAuthStore(
+      const store = new UserOAuthStore(
         createDatabaseRuntime(c.env.DB),
-        instance?.epoch,
+        instance?.epoch ?? "",
       );
       let response: Response;
       if (admin) {
@@ -62,32 +95,31 @@ for (const path of [
         if (response.ok && request.method === "POST")
           c.get("observabilityLogger")?.info("instance.settings.updated");
       } else if (path === "/oauth/grants") {
-        const { manage } = await import("@/lib/oauth/manage");
-        response = await manage(request, c.env, store, issuer);
+        const { manageUserGrants } = await import("@/lib/oauth/user-manage");
+        response = await manageUserGrants(request, c.env, store, issuer);
+      } else if (path === "/oauth/consent" || path === "/oauth/grant") {
+        const { userGrantApi } = await import("@/lib/oauth/user-grant-api");
+        response = await userGrantApi(
+          request,
+          c.env,
+          new UserGrantService(store.db, issuer, store.epoch),
+          path === "/oauth/consent" ? "consent" : "edit",
+        );
       } else if (path === "/mcp") {
         const { mcp } = await import("@/lib/mcp/server");
         response = await mcp(request, c.env, store, issuer, () =>
           c.get("observabilityLogger")?.warn("mcp.failed"),
         );
       } else if (path === "/authorize") {
-        const { consent } = await import("@/lib/oauth/consent");
-        response = await consent(request, c.env, store, issuer);
+        const { beginUserConsent } = await import("@/lib/oauth/user-consent");
+        response = await beginUserConsent(request, c.env, store, issuer);
       } else {
         const { oauthEndpoint } = await import("@/lib/oauth/http");
         response = await oauthEndpoint(request, store, issuer);
       }
       const headers = new Headers(response.headers);
       headers.set("Cache-Control", "no-store");
-      // Chromium sends Origin: null on a form POST from a no-referrer document.
-      // Send only the issuer origin on the consent page. The callback stays private.
-      headers.set(
-        "Referrer-Policy",
-        path === "/authorize" &&
-          response.headers.get("Referrer-Policy") === "strict-origin" &&
-          response.status === 200
-          ? "strict-origin"
-          : "no-referrer",
-      );
+      headers.set("Referrer-Policy", "no-referrer");
       return new Response(response.body, { status: response.status, headers });
     } catch {
       return Response.json(

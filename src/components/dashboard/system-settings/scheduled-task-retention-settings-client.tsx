@@ -97,6 +97,9 @@ export function ScheduledTaskRetentionSettingsClient({
   const [config, setConfig] = useState<ScheduledTaskRetentionConfig>(
     initialData?.scheduledTaskRetention ?? DEFAULTS,
   );
+  const [savedConfig, setSavedConfig] = useState<ScheduledTaskRetentionConfig>(
+    initialData?.scheduledTaskRetention ?? DEFAULTS,
+  );
   const [saving, setSaving] = useState(false);
   const [configApplied, setConfigApplied] = useState(
     Boolean(initialData?.scheduledTaskRetention),
@@ -110,6 +113,7 @@ export function ScheduledTaskRetentionSettingsClient({
   useEffect(() => {
     if (configApplied || !configQuery.data) return;
     setConfig(configQuery.data);
+    setSavedConfig(configQuery.data);
     setConfigApplied(true);
   }, [configApplied, configQuery.data]);
   const loading = !configApplied && !configQuery.isError;
@@ -123,8 +127,10 @@ export function ScheduledTaskRetentionSettingsClient({
     [config],
   );
 
+  const hasChanges = FIELDS.some(({ key }) => config[key] !== savedConfig[key]);
+
   async function handleSave() {
-    if (hasInvalidValue || !configApplied) return;
+    if (saving || hasInvalidValue || !configApplied || !hasChanges) return;
     setSaving(true);
     try {
       const data = await requestAdminService<ScheduledTasksData>(
@@ -132,6 +138,7 @@ export function ScheduledTaskRetentionSettingsClient({
         { method: "PATCH", body: { retention: config } },
       );
       setConfig(data.retention);
+      setSavedConfig(data.retention);
       toast.success(copy.retentionSaved);
     } catch (error) {
       toast.error(
@@ -194,6 +201,7 @@ export function ScheduledTaskRetentionSettingsClient({
                         min={1}
                         max={3650}
                         step={1}
+                        disabled={saving}
                         value={config[key]}
                         onChange={(event) =>
                           setConfig((current) => ({
@@ -211,7 +219,9 @@ export function ScheduledTaskRetentionSettingsClient({
                 <Button
                   type="button"
                   className="mt-5 gap-2"
-                  disabled={saving || hasInvalidValue || !configApplied}
+                  disabled={
+                    saving || hasInvalidValue || !configApplied || !hasChanges
+                  }
                   onClick={() => void handleSave()}
                 >
                   {saving ? <Spinner /> : <RiSave3Line />}

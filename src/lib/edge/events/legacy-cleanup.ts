@@ -19,7 +19,7 @@ export { LEGACY_EVENT_FENCE_TRIGGERS } from "./legacy-recovery";
  * the platform which versions are still live, so the drop requires positive
  * evidence instead of a fixed delay after the migration:
  *
- * 1. 0052 is recorded, the upgrade state is "fenced" (no recovery pending)
+ * 1. 0058 is recorded, the upgrade state is "fenced" (no recovery pending)
  *    and every fence trigger exists, so no legacy writer can add facts;
  * 2. the M3 Worker itself observed an unbroken chain of scheduled ticks
  *    (no gap above MAX_TICK_GAP_MS) spanning at least RUNTIME_STABLE_MS. A
@@ -32,7 +32,7 @@ export { LEGACY_EVENT_FENCE_TRIGGERS } from "./legacy-recovery";
  * Any failed condition keeps the tables. The drop itself is one transaction.
  */
 
-export const EVENT_M3_MIGRATION = "0052_event_m3_foundation.sql";
+export const EVENT_M3_MIGRATION = "0058_event_m3_foundation.sql";
 
 /** Child-first order: dropping a parent first would cascade row by row. */
 export const LEGACY_EVENT_TABLES = [

@@ -116,6 +116,40 @@ export function registerUiGalleryScenarios(): void {
       );
     });
 
+    test("Disclosure has visible hover, pointer and keyboard interaction", async ({
+      page,
+    }) => {
+      const fixture = await openUiFixture(
+        page,
+        "disclosure",
+        "disabled",
+        "false",
+      );
+      const trigger = fixture.getByRole("button", {
+        name: "Connection details",
+      });
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+      await expect(trigger).toHaveCSS("cursor", "pointer");
+      await page.mouse.move(0, 0);
+      const { background, color } = await trigger.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return { background: style.backgroundColor, color: style.color };
+      });
+      await trigger.hover();
+      await expect(trigger).not.toHaveCSS("color", color);
+      await expect(trigger).toHaveCSS("background-color", background);
+      await trigger.click();
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+      await trigger.press("Enter");
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+      const disabled = getUiFixture(page, "disabled", "true").getByRole(
+        "button",
+        { name: "Connection details" },
+      );
+      await expect(disabled).toBeDisabled();
+      await expect(disabled).toHaveCSS("cursor", "not-allowed");
+    });
+
     test("opens and selects a real Select option", async ({ page }) => {
       const fixture = await openUiFixture(
         page,
@@ -126,8 +160,19 @@ export function registerUiGalleryScenarios(): void {
       const trigger = fixture.getByRole("combobox", {
         name: "Reporting interval",
       });
+      await expect(trigger).toHaveCSS("cursor", "pointer");
+      await page.mouse.move(0, 0);
+      const { background, color } = await trigger.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return { background: style.backgroundColor, color: style.color };
+      });
+      await trigger.hover();
+      await expect(trigger).not.toHaveCSS("color", color);
+      await expect(trigger).toHaveCSS("background-color", background);
       await trigger.click();
-      await page.getByRole("option", { name: "Daily" }).click();
+      const daily = page.getByRole("option", { name: "Daily" });
+      await expect(daily).toHaveCSS("cursor", "pointer");
+      await daily.click();
       await expect(trigger).toContainText("Daily");
     });
 

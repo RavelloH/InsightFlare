@@ -35,7 +35,7 @@ afterEach(() => {
   for (const db of dbs.splice(0)) db.close();
 });
 
-/** Fenced database right after 0052, with two migrated legacy events. */
+/** Fenced database right after 0058, with two migrated legacy events. */
 function upgraded(): DatabaseSync {
   const db = legacyDatabase();
   dbs.push(db);

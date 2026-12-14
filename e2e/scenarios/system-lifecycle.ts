@@ -34,7 +34,31 @@ export function registerSystemLifecycleScenarios(context: E2eContext) {
     const toggle = feedback.getByRole("switch", { name: "启用自动问题反馈" });
     await expect(toggle).toBeEnabled();
     await expect(toggle).toBeChecked();
-    await feedback.getByRole("button", { name: "反馈内容与隐私" }).click();
+    const disclosure = feedback.getByRole("button", { name: "反馈内容与隐私" });
+    await expect(disclosure).toHaveCSS("cursor", "pointer");
+    await page.mouse.move(0, 0);
+    const { background, color } = await disclosure.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { background: style.backgroundColor, color: style.color };
+    });
+    await disclosure.hover();
+    await expect(disclosure).not.toHaveCSS("color", color);
+    await expect(disclosure).toHaveCSS("background-color", background);
+    await expect(disclosure).toHaveCSS("padding-left", "0px");
+    await expect(disclosure).toHaveCSS("padding-right", "0px");
+    const geometry = await disclosure.evaluate((element) => {
+      const row = element.closest('[data-slot="disclosure"]')!;
+      const next = row.nextElementSibling!;
+      const button = element.getBoundingClientRect();
+      const section = row.getBoundingClientRect();
+      const divider = next.getBoundingClientRect();
+      return {
+        top: button.top - section.top,
+        bottom: divider.top - button.bottom,
+      };
+    });
+    expect(Math.abs(geometry.top - geometry.bottom)).toBeLessThanOrEqual(2);
+    await disclosure.click();
     await expect(
       feedback.getByText("系统计划任务的运行次数与耗时统计", { exact: false }),
     ).toBeVisible();

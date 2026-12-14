@@ -7,6 +7,7 @@ import { expect, it } from "vitest";
 
 import { createDatabaseRuntime } from "@/lib/db";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import { insertFixtureEvent } from "@/lib/edge/analytics/providers/d1/internal/__tests__/m3-event-fixture";
 import {
   generateApiKeySecret,
   hashApiKeySecret,
@@ -18,7 +19,8 @@ import { v1Routes } from "@/lib/hono/routes/v1";
 
 import { digest, opaque } from "./core";
 import { callback, registered } from "./http";
-import { OAuthStore } from "./store";
+import { allSupportedScopes, supported } from "./scopes";
+import { UserOAuthStore } from "./user-store";
 
 it("keeps integrations disabled on unconfigured or secondary origins", async () => {
   const db = new DatabaseSync(":memory:");
@@ -87,7 +89,7 @@ it("rejects malformed protocol bodies and prevents a code-only client from refre
     expect((await send("/oauth/token")).status).toBe(400);
     expect((await send("/authorize?state=1&state=2")).status).toBe(400);
     expect((await send("/authorize", { method: "PUT" })).status).toBe(400);
-    expect((await form("/authorize", "decision=approve")).status).toBe(403);
+    expect((await form("/authorize", "decision=approve")).status).toBe(400);
     expect((await send("/oauth/grants")).status).toBe(401);
     expect(
       (
@@ -195,6 +197,32 @@ for (const method of ["none", "client_secret_post"]) {
             body: new URLSearchParams(fields),
           });
         expect((await send("/mcp", { method: "POST" })).status).toBe(401);
+        const submitConsent = (
+          payload: unknown,
+          headers: Record<string, string> = { cookie, origin },
+        ) =>
+          send("/oauth/consent", {
+            method: "POST",
+            headers: { ...headers, "content-type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+        const handleOf = (page: Response) => {
+          expect(page.status).toBe(303);
+          const target = new URL(page.headers.get("location")!, origin);
+          expect(target.pathname).toMatch(/\/authorize$/);
+          return target.searchParams.get("handle")!;
+        };
+        const codeOf = async (response: Response) => {
+          expect(response.status).toBe(200);
+          return new URL(
+            ((await response.json()) as { redirect: string }).redirect,
+          ).searchParams.get("code")!;
+        };
+        const selection = (
+          ids: string[],
+          scope = "analytics:read",
+          mode: "sites" | "teams" | "all" = "sites",
+        ) => ({ access: { mode, ids }, scope });
         const redirect_uri = "https://client.example.org/callback";
         const meta = await send("/.well-known/oauth-authorization-server");
         expect(await meta.json()).toMatchObject({
@@ -229,7 +257,7 @@ for (const method of ["none", "client_secret_post"]) {
         expect(publicClient).toMatchObject({
           application_type: "native",
           grant_types: ["authorization_code"],
-          scope: "analytics:read",
+          scope: allSupportedScopes,
         });
         expect(publicClient).not.toHaveProperty("ignored_extension");
         const authParams = new URLSearchParams({
@@ -247,7 +275,9 @@ for (const method of ["none", "client_secret_post"]) {
         ]) {
           const invalid = new URLSearchParams(authParams);
           invalid.set(key, value);
-          const response = await send("/authorize?" + invalid);
+          const response = await send("/authorize?" + invalid, {
+            headers: { cookie },
+          });
           expect(response.status).toBe(303);
           expect(
             new URL(response.headers.get("location")!).searchParams.get(
@@ -268,62 +298,97 @@ for (const method of ["none", "client_secret_post"]) {
             )
           ).status,
         ).toBe(400);
-        const rejected = await send(
-          "/authorize?" + authParams + "&scope=analytics:read+analysis:read",
+        // Old DCR records may still store only the former default scope.
+        db.prepare(
+          "UPDATE oauth_clients SET allowed_scope='analytics:read' WHERE id=?",
+        ).run(publicClient.client_id);
+        const hintedPage = await send(
+          "/authorize?" +
+            authParams +
+            "&scope=analytics:read+analysis:read+unknown:scope&scope=analytics:read+analysis:read",
+          { headers: { cookie } },
         );
-        expect(rejected.status).toBe(303);
-        const location = new URL(rejected.headers.get("location")!);
-        expect(Object.fromEntries(location.searchParams)).toEqual({
-          state: "ok",
-          iss: origin,
-          error: "invalid_scope",
+        const unauthenticatedHint = await send(
+          "/authorize?" +
+            authParams +
+            "&scope=analytics:read&scope=analytics:read+analysis:read",
+        );
+        expect(unauthenticatedHint.status).toBe(303);
+        const continuation = new URL(
+          unauthenticatedHint.headers.get("location")!,
+        ).searchParams.get("next")!;
+        expect(
+          new URL(continuation, origin).searchParams.getAll("scope"),
+        ).toEqual(["analytics:read analysis:read"]);
+        expect(
+          (
+            await send(
+              "/authorize?" +
+                authParams +
+                "&scope=analytics:read&state=duplicate",
+              { headers: { cookie } },
+            )
+          ).status,
+        ).toBe(400);
+        const requestedHandle = handleOf(hintedPage);
+        expect(
+          await (
+            await send("/oauth/consent?handle=" + requestedHandle, {
+              headers: { cookie },
+            })
+          ).json(),
+        ).toMatchObject({
+          allowedScopes: supported,
+          requestedScopes: ["analytics:read", "analysis:read"],
         });
+        expect(
+          (await submitConsent({ handle: requestedHandle, decision: "deny" }))
+            .status,
+        ).toBe(200);
         db.prepare(
           "INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('manual:test','test',?,'manual',unixepoch()+3600)",
         ).run(JSON.stringify(native.redirect_uris));
         authParams.set("client_id", "manual:test");
         const manual = () =>
           send("/authorize?" + authParams, { headers: { cookie } });
-        const manualPage = await manual();
-        expect(manualPage.status).toBe(200);
-        const manualHandle =
-          (await manualPage.text()).match(
-            /name="handle" value="([^"]+)"/,
-          )?.[1] ?? "";
-        const denied = await post(
-          "/authorize",
-          { handle: manualHandle, decision: "deny" },
-          { cookie, origin },
+        const manualHandle = handleOf(await manual());
+        const denied = await submitConsent({
+          handle: manualHandle,
+          decision: "deny",
+        });
+        expect(denied.status).toBe(200);
+        const denial = new URL(
+          ((await denied.json()) as { redirect: string }).redirect,
         );
-        const denial = await denied.text();
-        expect(denial).toContain("error=access_denied");
-        expect(denial).toContain("iss=" + encodeURIComponent(origin));
+        expect(denial.searchParams.get("error")).toBe("access_denied");
+        expect(denial.searchParams.get("iss")).toBe(origin);
         db.exec("UPDATE oauth_clients SET disabled=1 WHERE id='manual:test'");
         expect((await manual()).status).toBe(400);
         authParams.set("client_id", publicClient.client_id);
-        const codeOnlyPage = await send("/authorize?" + authParams, {
-          headers: { cookie },
-        });
-        const codeOnlyHandle =
-          (await codeOnlyPage.text()).match(
-            /name="handle" value="([^"]+)"/,
-          )?.[1] ?? "";
-        const codeOnlyResponse = await post(
-          "/authorize",
-          { handle: codeOnlyHandle, decision: "approve", site: "s" },
-          { cookie, origin },
+        const codeOnlyHandle = handleOf(
+          await send("/authorize?" + authParams, { headers: { cookie } }),
         );
-        const codeOnly =
-          (await codeOnlyResponse.text()).match(/code=([\w-]+)/)?.[1] ?? "";
+        const codeOnly = await codeOf(
+          await submitConsent({
+            handle: codeOnlyHandle,
+            decision: "approve",
+            selection: selection(["s"], "analytics:read analysis:read"),
+          }),
+        );
         const accessOnly = await post("/oauth/token", {
           grant_type: "authorization_code",
           client_id: publicClient.client_id,
           redirect_uri: authParams.get("redirect_uri")!,
           code_verifier: "x".repeat(43),
           code: codeOnly,
+          scope: "analytics:read analysis:read analysis:write",
         });
         expect(accessOnly.status).toBe(200);
-        expect(await accessOnly.json()).not.toHaveProperty("refresh_token");
+        const accessOnlyResult = await accessOnly.json();
+        expect(accessOnlyResult).not.toHaveProperty("refresh_token");
+        expect(accessOnlyResult).toMatchObject({
+          scope: "analytics:read analysis:read",
+        });
         db.prepare("DELETE FROM oauth_clients WHERE id=?").run(
           publicClient.client_id,
         );
@@ -348,8 +413,14 @@ for (const method of ["none", "client_secret_post"]) {
         const credentials: Record<string, string> = {
           client_id: client.client_id,
         };
-        if (client.client_secret)
+        if (client.client_secret) {
           credentials.client_secret = client.client_secret;
+          const stored = db
+            .prepare("SELECT secret_hash FROM oauth_clients WHERE id=?")
+            .get(client.client_id)?.secret_hash;
+          expect(stored).toMatch(/^argon2id\$/);
+          expect(stored).not.toBe(client.client_secret);
+        }
         const verifier = opaque();
         const url =
           "/authorize?" +
@@ -364,96 +435,75 @@ for (const method of ["none", "client_secret_post"]) {
             code_challenge_method: "S256",
             code_challenge: digest(verifier),
           });
+        const before = db.prepare("SELECT total_changes() AS n").get()?.n;
         const login = await send(url + "&ignored=ignored-value");
-        expect(
-          db.prepare("SELECT request_params FROM oauth_login_requests").get()
-            ?.request_params,
-        ).not.toContain("ignored-value");
+        expect(db.prepare("SELECT total_changes() AS n").get()?.n).toBe(before);
         expect(login.status).toBe(303);
+        expect(login.headers.get("set-cookie")).toBeNull();
         const next = new URL(login.headers.get("location")!).searchParams.get(
           "next",
         )!;
-        expect(next).toMatch(/^\/authorize\?resume=[\w-]{43}$/);
-        expect((await send(next, { headers: { cookie } })).status).toBe(403);
-        const browserCookie =
-          cookie + "; " + login.headers.get("set-cookie")!.split(";")[0];
-        const page = await send(next, { headers: { cookie: browserCookie } });
-        expect(
-          (await send(next, { headers: { cookie: browserCookie } })).status,
-        ).toBe(403);
-        expect(page.status).toBe(200);
-        expect(page.headers.get("referrer-policy")).toBe("strict-origin");
-        const html = await page.text();
-        expect(html).toContain("&lt;test&gt;");
-        const handle = html.match(/name="handle" value="([^"]+)"/)?.[1] ?? "";
+        expect(new URL(next, origin).pathname).toBe("/authorize");
+        expect(Object.fromEntries(new URL(next, origin).searchParams)).toEqual(
+          Object.fromEntries(new URL(url, origin).searchParams),
+        );
+        expect(next).not.toContain("ignored-value");
+        const page = await send(next, { headers: { cookie } });
+        expect((await send(next, { headers: { cookie } })).status).toBe(303);
+        expect(page.headers.get("referrer-policy")).toBe("no-referrer");
+        const handle = handleOf(page);
+        const details = await send("/oauth/consent?handle=" + handle, {
+          headers: { cookie },
+        });
+        expect(await details.json()).toMatchObject({ name: "<test>" });
+        const requested = [
+          "analytics:read",
+          ...(elevated ? optional : []),
+        ].join(" ");
         const approval = {
           handle,
-          site: "s",
           decision: "approve",
-          ...(elevated
-            ? Object.fromEntries(optional.map((s) => [s, "yes"]))
-            : {}),
+          selection: selection(["s"], requested),
         };
         if (!elevated)
           expect(
             (
-              await post(
-                "/authorize",
-                { ...approval, "analysis:read": "yes" },
-                { cookie, origin },
-              )
+              await submitConsent({
+                ...approval,
+                selection: selection(
+                  ["s"],
+                  "analytics:read analysis:read analysis:write",
+                ),
+              })
             ).status,
-          ).toBe(400);
-        expect((await post("/authorize", approval, { cookie })).status).toBe(
-          403,
-        );
+          ).toBe(403);
+        expect((await submitConsent(approval, { cookie })).status).toBe(403);
         db.exec(
           "INSERT INTO sites(id,team_id,name,domain) VALUES('s2','t','Second','second.org')",
         );
         db.exec(
           "INSERT INTO teams(id,name,slug,owner_user_id) VALUES('z','Other','other','u');INSERT INTO team_members(team_id,user_id) VALUES('z','u');INSERT INTO sites(id,team_id,name,domain) VALUES('outside','z','Outside','outside.org')",
         );
-        const localized = await send(url + "&site_search=second", {
+        const localized = await send(url, {
           headers: { cookie, "accept-language": "ja-JP" },
         });
-        const localizedHtml = await localized.text();
-        expect(localizedHtml).toContain("アクセスを許可");
-        expect(localizedHtml).toContain("second.org");
-        expect(localizedHtml).not.toContain("outside.org");
-        for (const decision of ["search", "next"]) {
-          const page = await post(
-            "/authorize",
-            {
-              handle,
-              decision,
-              site: "s",
-              site_search: "second",
-              site_after: "s",
-            },
-            { cookie, origin },
-          );
-          expect(page.headers.get("referrer-policy")).toBe("strict-origin");
-          const html = await page.text();
-          expect(html).toContain('value="s" checked');
-          expect(html).toContain("second.org");
-          expect(html).not.toContain("outside.org");
-        }
-        const secondPage = await send(url, { headers: { cookie } });
-        const secondHandle =
-          (await secondPage.text()).match(
-            /name="handle" value="([^"]+)"/,
-          )?.[1] ?? "";
-        const mixed = new URLSearchParams({
-          ...approval,
-          handle: secondHandle,
+        expect(
+          new URL(localized.headers.get("location")!, origin).pathname,
+        ).toBe("/ja/authorize");
+        const searched = await send(
+          "/oauth/consent?handle=" + handle + "&kind=sites&q=second",
+          { headers: { cookie } },
+        );
+        expect(await searched.json()).toMatchObject({
+          items: [{ id: "s2", domain: "second.org" }],
         });
-        mixed.append("site", "outside");
+        const secondHandle = handleOf(await send(url, { headers: { cookie } }));
         expect(
           (
-            await send("/authorize", {
-              method: "POST",
-              body: mixed,
-              headers: { cookie, origin },
+            await submitConsent({
+              ...approval,
+              handle: secondHandle,
+              selection: selection(["s", "missing"], requested),
             })
           ).status,
         ).toBe(403);
@@ -462,29 +512,21 @@ for (const method of ["none", "client_secret_post"]) {
         ).toBe(0);
         expect(
           (
-            await post(
-              "/authorize",
-              { handle, decision: "approve" },
-              { cookie, origin },
-            )
+            await submitConsent({
+              handle,
+              decision: "approve",
+              selection: selection([], requested),
+            })
           ).status,
         ).toBe(400);
-        const multi = new URLSearchParams(approval);
-        multi.append("site", "s2");
-        const result = await send("/authorize", {
-          method: "POST",
-          body: multi,
-          headers: { cookie, origin },
+        const result = await submitConsent({
+          ...approval,
+          selection: selection(["s", "s2"], requested),
         });
-        expect(result.status).toBe(200);
         expect(result.headers.get("referrer-policy")).toBe("no-referrer");
-        expect(
-          (await post("/authorize", approval, { cookie, origin })).status,
-        ).toBe(400);
-        const callbackHtml = await result.text();
-        expect(callbackHtml).toContain("iss=" + encodeURIComponent(origin));
-        const code = callbackHtml.match(/code=([\w-]+)/)?.[1] ?? "";
+        const code = await codeOf(result);
         expect(code).toHaveLength(43);
+        expect((await submitConsent(approval)).status).toBe(403);
         const fields = {
           ...credentials,
           grant_type: "authorization_code",
@@ -506,30 +548,23 @@ for (const method of ["none", "client_secret_post"]) {
           access_token: string;
         };
 
-        const teamPage = await send(url, { headers: { cookie } });
-        const teamHandle =
-          (await teamPage.text()).match(/name="handle" value="([^"]+)"/)?.[1] ??
-          "";
-        const teamForm = { handle: teamHandle, decision: "approve", team: "t" };
-        expect(
-          (await post("/authorize", teamForm, { cookie, origin })).status,
-        ).toBe(400);
+        const teamHandle = handleOf(await send(url, { headers: { cookie } }));
         expect(
           (
-            await post(
-              "/authorize",
-              { ...teamForm, site: "s", dynamic: "yes" },
-              { cookie, origin },
-            )
+            await submitConsent({
+              handle: teamHandle,
+              decision: "approve",
+              selection: selection([], requested, "teams"),
+            })
           ).status,
         ).toBe(400);
-        const teamCallback = await post(
-          "/authorize",
-          { ...teamForm, dynamic: "yes" },
-          { cookie, origin },
+        const teamCode = await codeOf(
+          await submitConsent({
+            handle: teamHandle,
+            decision: "approve",
+            selection: selection(["t"], requested, "teams"),
+          }),
         );
-        const teamCode =
-          (await teamCallback.text()).match(/code=([\w-]+)/)?.[1] ?? "";
         const teamTokens = await post("/oauth/token", {
           ...fields,
           code: teamCode,
@@ -538,29 +573,40 @@ for (const method of ["none", "client_secret_post"]) {
         const teamToken = (
           (await teamTokens.json()) as { access_token: string }
         ).access_token;
-        const store = new OAuthStore(createDatabaseRuntime(env.DB));
+        const epoch = JSON.parse(
+          String(
+            db
+              .prepare(
+                "SELECT value_json FROM configs WHERE config_key='instance'",
+              )
+              .get()?.value_json,
+          ),
+        ).epoch;
+        const store = new UserOAuthStore(createDatabaseRuntime(env.DB), epoch);
         const auth = (token: string) =>
           store.authenticate(token, origin + "/mcp");
+        const targetSites = async (token: string) => {
+          const identity = await auth(token);
+          return identity
+            ? (await store.resolver(identity).resolveTeam("t"))?.siteIds.sort()
+            : undefined;
+        };
         db.exec(
           "INSERT INTO sites(id,team_id,name,domain) VALUES('s3','t','Future','future.org')",
         );
-        expect((await auth(teamToken))?.siteIds.sort()).toEqual([
-          "s",
-          "s2",
-          "s3",
-        ]);
-        expect((await auth(access_token))?.siteIds.sort()).toEqual(["s", "s2"]);
+        expect(await targetSites(teamToken)).toEqual(["s", "s2", "s3"]);
+        expect(await targetSites(access_token)).toEqual(["s", "s2"]);
         db.exec(
           `UPDATE team_members SET site_ids_json='["s3"]' WHERE team_id='t'`,
         );
-        expect((await auth(teamToken))?.siteIds).toEqual(["s3"]);
+        expect(await targetSites(teamToken)).toEqual(["s3"]);
         expect(await auth(access_token)).toBeNull();
         db.exec(
           `UPDATE team_members SET site_ids_json='["outside"]' WHERE team_id='t'`,
         );
         expect(await auth(teamToken)).toBeNull();
         db.exec(
-          "UPDATE team_members SET site_ids_json='[]'; DELETE FROM oauth_grants WHERE dynamic_team=1; DELETE FROM sites WHERE id='s3'",
+          "UPDATE team_members SET site_ids_json='[]'; DELETE FROM oauth_grants WHERE access_mode='teams'; DELETE FROM sites WHERE id='s3'",
         );
         const api = new Hono().route("/api/v1", v1Routes);
         const invokeApi = (
@@ -588,19 +634,16 @@ for (const method of ["none", "client_secret_post"]) {
         const apiUrl = new URL(origin + url);
         apiUrl.searchParams.set("resource", origin + "/api/v1");
         apiUrl.searchParams.set("scope", "analytics:read");
-        const apiPage = await send(apiUrl.pathname + apiUrl.search, {
-          headers: { cookie },
-        });
-        const apiHandle =
-          (await apiPage.text()).match(/name="handle" value="([^"]+)"/)?.[1] ??
-          "";
-        const response = await post(
-          "/authorize",
-          { handle: apiHandle, site: "s", decision: "approve" },
-          { cookie, origin },
+        const apiHandle = handleOf(
+          await send(apiUrl.pathname + apiUrl.search, { headers: { cookie } }),
         );
-        const apiCode =
-          (await response.text()).match(/code=([\w-]+)/)?.[1] ?? "";
+        const apiCode = await codeOf(
+          await submitConsent({
+            handle: apiHandle,
+            decision: "approve",
+            selection: selection(["s"]),
+          }),
+        );
         expect(
           (
             await post("/oauth/token", {
@@ -775,7 +818,7 @@ for (const method of ["none", "client_secret_post"]) {
           listBytes,
           helpBytes,
         );
-        expect(await tool("get_context", {})).toContain("teamId");
+        expect(await tool("get_context", {})).toContain("accessMode");
         const subject = { type: "site", id: "s" };
         expect(
           await tool("get_help", { topic: "query", item: "referrers" }),
@@ -1144,11 +1187,15 @@ for (const method of ["none", "client_secret_post"]) {
           ] as const) {
             db.exec(`INSERT INTO site_identities(site_pk,site_id) VALUES(${pk},'${site}');
               INSERT INTO visits(visit_id,site_id,visitor_id,session_id,status,started_at,last_activity_at,pathname,query_string,hostname,site_pk) VALUES('v${pk}','${site}','person${pk}','session${pk}','complete',${stamp},${stamp},'/shop','private-query','example.org',${pk});
-              INSERT INTO custom_event_names(id,site_id,name,last_seen_at,site_pk) VALUES(${pk},'${site}','signup',${stamp},${pk});
-              INSERT INTO custom_events(event_pk,event_id,site_id,visit_id,event_name_id,occurred_at,received_at,node_count,value_count,site_pk) VALUES(${pk},'event${pk}','${site}','v${pk}',${pk},${stamp},${stamp},1,1,${pk});
-              INSERT INTO custom_event_json_paths(id,site_id,path,last_seen_at,site_pk) VALUES(${pk},'${site}','/tier${pk}',${stamp},${pk});
-              INSERT INTO custom_event_json_nodes(event_pk,node_id,path_id,value_type,depth) VALUES(${pk},1,${pk},1,1);
-              INSERT INTO custom_event_json_values(event_pk,node_id,site_id,event_name_id,path_id,occurred_at,value_type,string_value,site_pk) VALUES(${pk},1,'${site}',${pk},${pk},${stamp},1,'private-value',${pk});`);
+              INSERT INTO event_names(id,site_pk,name) VALUES(${pk},${pk},'signup');`);
+            insertFixtureEvent(db, {
+              sitePk: pk,
+              eventNameId: pk,
+              eventId: `event${pk}`,
+              visitId: `v${pk}`,
+              occurredAt: stamp,
+              properties: { [`tier${pk}`]: "private-value" },
+            });
           }
           const populated = await callResult("query", {
             subject,
@@ -1217,8 +1264,20 @@ for (const method of ["none", "client_secret_post"]) {
             await (await rpc("tools/list", {})).text(),
           ).result.tools.map((v: { name: string }) => v.name);
           expect(reduced).not.toContain("query_system");
-          expect(reduced).not.toContain("save_resource");
-          expect(reduced).not.toContain("search_records");
+          // User tokens expose the granted ceiling; execution checks the target role.
+          expect(reduced).toContain("save_resource");
+          expect(reduced).toContain("search_records");
+          expect(
+            await tool("save_resource", {
+              subject,
+              type: "goal",
+              action: "create",
+              data: { name: "Denied", filterDsl: 'geo.country eq "US"' },
+            }),
+          ).toContain("isError");
+          expect(
+            await tool("search_records", { subject, type: "visitor" }),
+          ).toContain("isError");
         }
         for (const type of [
           "pages",
@@ -1343,11 +1402,20 @@ for (const method of ["none", "client_secret_post"]) {
             },
           }),
         ).toContain("geo.country");
-        const grants = async (cookie: string) =>
+        const grants = async (cookie: string, query = "") =>
           (await (
-            await send("/oauth/grants", { headers: { cookie } })
+            await send("/oauth/grants" + query, { headers: { cookie } })
           ).json()) as {
-            grants: { id: string; resource: string; active: number }[];
+            grants: {
+              id: string;
+              resource: string;
+              clientType: string;
+              active: number;
+              revision: number;
+              scope: string;
+              name: string;
+              revoked: number;
+            }[];
           };
         expect(
           (await send("/oauth/grants?offset=-1", { headers: { cookie } }))
@@ -1360,15 +1428,60 @@ for (const method of ["none", "client_secret_post"]) {
           (await post("/oauth/grants", { mode: "grant" }, { cookie, origin }))
             .status,
         ).toBe(400);
-        for (const scope of ["unknown", "analytics:read"]) {
-          const response = await post(
-            "/oauth/grants",
-            { mode: "restrict", id: "missing", scope },
-            { cookie, origin },
-          );
-          expect(await response.json()).toEqual({ error: "invalid_scope" });
-        }
+        const editGrant = (payload: unknown) =>
+          send("/oauth/grant", {
+            method: "POST",
+            headers: { cookie, origin, "content-type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+        expect(
+          (await editGrant({ id: "missing", revision: 1, ...selection(["s"]) }))
+            .status,
+        ).toBe(404);
         const owner = await grants(cookie);
+        for (const resourceType of ["mcp", "api"]) {
+          const resource =
+            origin + (resourceType === "mcp" ? "/mcp" : "/api/v1");
+          expect(
+            (await grants(cookie, "?resourceType=" + resourceType)).grants,
+          ).toEqual(owner.grants.filter((g) => g.resource === resource));
+        }
+        expect(
+          (
+            await send("/oauth/grants?resourceType=unknown", {
+              headers: { cookie },
+            })
+          ).status,
+        ).toBe(400);
+        expect(owner.grants.every((g) => g.clientType === "other")).toBe(true);
+        const first = owner.grants.find((g) => g.active)!;
+        expect(first.revoked).toBe(0);
+        expect(
+          (
+            await grants(
+              cookie,
+              "?" +
+                new URLSearchParams({
+                  team: "t",
+                  status: "active",
+                  q: first.name,
+                }),
+            )
+          ).grants,
+        ).toContainEqual(first);
+        for (const filter of [
+          "?team=not-a-team",
+          "?q=not-a-client",
+          "?status=inactive",
+        ]) {
+          expect((await grants(cookie, filter)).grants).not.toContainEqual(
+            first,
+          );
+        }
+        expect(
+          (await send("/oauth/grants?status=unknown", { headers: { cookie } }))
+            .status,
+        ).toBe(400);
         const mcpGrant = owner.grants.find(
           (g) => g.resource === origin + "/mcp",
         )!;
@@ -1377,20 +1490,20 @@ for (const method of ["none", "client_secret_post"]) {
         );
         expect(
           (
-            await post(
-              "/oauth/grants",
-              { mode: "remove_site", id: mcpGrant.id, site: "s2" },
-              { cookie, origin },
-            )
+            await editGrant({
+              id: mcpGrant.id,
+              revision: mcpGrant.revision,
+              ...selection(["s"], mcpGrant.scope),
+            })
           ).status,
-        ).toBe(204);
+        ).toBe(200);
         expect(
           (
-            await post(
-              "/oauth/grants",
-              { mode: "remove_site", id: mcpGrant.id, site: "s" },
-              { cookie, origin },
-            )
+            await editGrant({
+              id: mcpGrant.id,
+              revision: mcpGrant.revision + 1,
+              ...selection([], mcpGrant.scope),
+            })
           ).status,
         ).toBe(400);
         expect(await tool("discover", { type: "site" })).not.toContain(
@@ -1401,11 +1514,7 @@ for (const method of ["none", "client_secret_post"]) {
           grant_type: "refresh_token",
           refresh_token: tokenBody.refresh_token,
         };
-        for (const scope of [
-          "",
-          "analytics:read analytics:read",
-          "analytics:read unknown",
-        ]) {
+        for (const scope of ["", "analytics:read unknown"]) {
           expect(
             await (await post("/oauth/token", { ...refresh, scope })).json(),
           ).toMatchObject({ error: "invalid_scope" });
@@ -1413,7 +1522,9 @@ for (const method of ["none", "client_secret_post"]) {
         const rotated = (await (
           await post("/oauth/token", {
             ...refresh,
-            scope: elevated ? "analysis:read analytics:read" : "analytics:read",
+            scope: elevated
+              ? "analysis:read analytics:read analysis:read"
+              : "analytics:read analytics:read",
           })
         ).json()) as { scope: string; refresh_token: string };
         expect(rotated.scope).toBe(
@@ -1434,13 +1545,13 @@ for (const method of ["none", "client_secret_post"]) {
           )!;
           expect(
             (
-              await post(
-                "/oauth/grants",
-                { id: grant.id, mode: "restrict" },
-                { cookie, origin },
-              )
+              await editGrant({
+                id: grant.id,
+                revision: grant.revision + 1,
+                ...selection(["s"]),
+              })
             ).status,
-          ).toBe(204);
+          ).toBe(200);
           db.exec(
             "UPDATE users SET system_role='admin'; UPDATE team_members SET role='owner'",
           );

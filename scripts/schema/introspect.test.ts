@@ -406,7 +406,7 @@ describe("Event M3 foundation migration", () => {
     try {
       const migrations = loadMigrations();
       const m3 = migrations.find(
-        (m) => m.file === "0052_event_m3_foundation.sql",
+        (m) => m.file === "0058_event_m3_foundation.sql",
       )!;
       for (const migration of migrations.filter((m) => m.file !== m3.file))
         db.exec(migration.sql);

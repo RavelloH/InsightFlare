@@ -513,6 +513,46 @@ describe("Hono API app routing", () => {
     expect(handleUsersAdmin).not.toHaveBeenCalled();
   });
 
+  it("requires a private session for site metadata and rejects cross-origin requests", async () => {
+    const path =
+      "/api/private/resources/site-meta?url=https%3A%2F%2Fexample.com&fields=icon";
+    vi.mocked(requireSession).mockResolvedValueOnce(null);
+    const unauthenticated = await apiApp.fetch(
+      request(path),
+      env as any,
+      executionCtx,
+    );
+    expect(unauthenticated.status).toBe(401);
+
+    const crossOrigin = await apiApp.fetch(
+      request(path, {
+        headers: { "sec-fetch-site": "cross-site", "sec-fetch-mode": "cors" },
+      }),
+      env as any,
+      executionCtx,
+    );
+    expect(crossOrigin.status).toBe(403);
+
+    // In the Node test runner the outbound runtime guard must fail closed.
+    const authenticated = await apiApp.fetch(
+      request(path),
+      env as any,
+      executionCtx,
+    );
+    expect(authenticated.status).toBe(503);
+  });
+
+  it("does not expose a public site metadata route", async () => {
+    const response = await apiApp.fetch(
+      publicBrowserRequest(
+        "/api/public/resources/site-meta?url=https%3A%2F%2Fexample.com&fields=icon",
+      ),
+      env as any,
+      executionCtx,
+    );
+    expect(response.status).toBe(404);
+  });
+
   it("does not mount legacy private API aliases", async () => {
     const legacyAdmin = await apiApp.fetch(
       request("/api" + "/admin/user", { method: "POST" }),

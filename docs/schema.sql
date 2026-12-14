@@ -487,31 +487,40 @@ CREATE INDEX oauth_credentials_grant ON oauth_credentials(grant_id);
 CREATE TABLE oauth_grant_sites (
   grant_id TEXT NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
   site_id TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
-  PRIMARY KEY(grant_id,site_id)
+  team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  PRIMARY KEY (grant_id,site_id)
 );
 
 CREATE INDEX oauth_sites_site ON oauth_grant_sites(site_id);
+CREATE INDEX oauth_sites_team ON oauth_grant_sites(team_id);
+
+CREATE TABLE oauth_grant_teams (
+  grant_id TEXT NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
+  team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  PRIMARY KEY (grant_id,team_id)
+);
+
+CREATE INDEX oauth_grant_teams_team ON oauth_grant_teams(team_id);
 
 CREATE TABLE oauth_grants (
   id TEXT PRIMARY KEY NOT NULL,
   client_id TEXT NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
-  user_id TEXT NOT NULL,
-  team_id TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   resource TEXT NOT NULL,
   redirect_uri TEXT NOT NULL,
   scope TEXT NOT NULL,
-  version INTEGER NOT NULL DEFAULT 1,
+  access_mode TEXT NOT NULL CHECK(access_mode IN ('sites','teams','all')),
+  version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK(revision >= 1),
+  edit_id TEXT,
   created_at INTEGER NOT NULL DEFAULT (unixepoch()),
   last_used_at INTEGER,
   revoked_at INTEGER,
-  expires_at INTEGER NOT NULL,
-  dynamic_team INTEGER NOT NULL DEFAULT 0 CHECK(dynamic_team IN (0,1)),
-  FOREIGN KEY(team_id,user_id) REFERENCES team_members(team_id,user_id) ON DELETE CASCADE
+  expires_at INTEGER NOT NULL
 );
 
 CREATE INDEX oauth_grants_client ON oauth_grants(client_id);
 CREATE INDEX oauth_grants_expiry ON oauth_grants(expires_at);
-CREATE INDEX oauth_grants_member ON oauth_grants(team_id,user_id);
 CREATE INDEX oauth_grants_owner ON oauth_grants(user_id,client_id);
 
 CREATE TABLE oauth_limits (
@@ -521,16 +530,6 @@ CREATE TABLE oauth_limits (
 );
 
 CREATE INDEX oauth_limits_expiry ON oauth_limits(expires_at);
-
-CREATE TABLE oauth_login_requests (
-  hash TEXT PRIMARY KEY NOT NULL,
-  client_id TEXT NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
-  request_params TEXT NOT NULL,
-  expires_at INTEGER NOT NULL
-);
-
-CREATE INDEX oauth_login_client ON oauth_login_requests(client_id);
-CREATE INDEX oauth_login_expiry ON oauth_login_requests(expires_at);
 
 CREATE TABLE saved_filters (
   id TEXT PRIMARY KEY,
@@ -880,8 +879,9 @@ INSERT INTO d1_migrations (name) VALUES
   ('0049_create_ingest_streams.sql'),
   ('0050_scheduled_task_schedule_config.sql'),
   ('0051_performance_reporting_task.sql'),
-  ('0052_event_m3_foundation.sql'),
   ('0053_oauth.sql'),
   ('0054_oauth_login_requests.sql'),
   ('0055_oauth_team_scope.sql'),
-  ('0056_oauth_client_bindings.sql');
+  ('0056_oauth_client_bindings.sql'),
+  ('0057_oauth_user_grants.sql'),
+  ('0058_event_m3_foundation.sql');

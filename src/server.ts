@@ -58,11 +58,18 @@ function withPageHeaders(
     "Strict-Transport-Security",
     "max-age=31536000; includeSubDomains",
   );
-  const frame = framePolicy(demoMode);
+  const consentPage = /^\/(en|zh|zh-tw|ja)\/authorize\/?$/.test(pathname);
+  const frame = consentPage
+    ? { frameOptions: "DENY", frameAncestors: "'none'" }
+    : framePolicy(demoMode);
+  if (consentPage) headers.set("Cache-Control", "no-store");
   if (frame.frameOptions) headers.set("X-Frame-Options", frame.frameOptions);
   else headers.delete("X-Frame-Options");
   headers.set("X-Content-Type-Options", "nosniff");
-  headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  headers.set(
+    "Referrer-Policy",
+    consentPage ? "no-referrer" : "strict-origin-when-cross-origin",
+  );
   headers.set(
     "Permissions-Policy",
     "camera=(), microphone=(), geolocation=(), payment=()",

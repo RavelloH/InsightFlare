@@ -5,6 +5,7 @@ import {
   handleLegacyAuthLogin,
   handleLegacyAuthLogout,
 } from "@/lib/edge/auth/legacy-auth";
+import { safeLoginNext } from "@/lib/form-helpers";
 import type { AppEnv } from "@/lib/hono/types";
 import { jsonResponseFor, nf as notFound } from "@/lib/response";
 const isDemoBuild = import.meta.env.VITE_DEMO_MODE === "1";
@@ -16,15 +17,7 @@ async function demoLogin(request: Request): Promise<Response> {
   } catch {
     // Demo login intentionally accepts an empty credential payload.
   }
-  const requestedNext = typeof body.next === "string" ? body.next : "/app";
-  const cleanNext = requestedNext.split("?")[0].replace(/\/+$/, "");
-  const next =
-    requestedNext.startsWith("/") &&
-    !requestedNext.startsWith("//") &&
-    cleanNext !== "/login" &&
-    !cleanNext.endsWith("/login")
-      ? requestedNext
-      : "/app";
+  const next = safeLoginNext(body.next);
   const { getDemoTeams, getDemoUser } = await import("@/lib/demo/admin/users");
   const response = jsonResponseFor(request, {
     ok: true,

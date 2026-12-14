@@ -1,12 +1,18 @@
 import { z } from "zod";
 
 import { readBoundedBody } from "@/lib/api-v1/application/request-budget";
+import { hashPassword, verifyPassword } from "@/lib/edge/admin/auth";
 
 import { authenticateDocumentClient } from "./cimd";
-import { digest, exchange, matches, opaque } from "./core";
+import { digest, exchange, opaque } from "./core";
 import { parseProtocolJson } from "./json";
-import { scope, supported, validScopes } from "./scopes";
-import type { OAuthStore } from "./store";
+import {
+  allSupportedScopes,
+  scope,
+  supported,
+  validScopeRequest,
+} from "./scopes";
+import type { UserOAuthStore } from "./user-store";
 export function error(code = "invalid_request", status = 400) {
   return Response.json({ error: code }, { status });
 }
@@ -105,7 +111,7 @@ export const registration = z
       )
       .optional(),
     response_types: z.tuple([z.literal("code")]).optional(),
-    scope: z.string().refine(validScopes).optional(),
+    scope: z.string().refine(validScopeRequest).optional(),
     client_uri: z.string().max(1024).optional(),
     logo_uri: z.string().max(1024).optional(),
   })
@@ -118,7 +124,7 @@ export const registration = z
       ),
   );
 export async function allow(
-  store: OAuthStore,
+  store: UserOAuthStore,
   request: Request,
   action: string,
   max: number,
@@ -136,7 +142,7 @@ export async function allow(
 }
 export async function oauthEndpoint(
   request: Request,
-  store: OAuthStore,
+  store: UserOAuthStore,
   issuer: string,
 ) {
   const { pathname } = new URL(request.url);
@@ -206,7 +212,7 @@ export async function oauthEndpoint(
       "authorization_code",
       "refresh_token",
     ];
-    const allowed = parsed.data.scope ?? scope;
+    const allowed = allSupportedScopes;
     const expires = Math.floor(Date.now() / 1000) + 180 * 86400;
     const inserted = await store.db.run({
       sql: "INSERT INTO oauth_clients(id,name,redirects,secret_hash,registration,expires_at,application_type,allow_refresh,allowed_scope) SELECT ?,?,?,?,'dynamic',?,?,?,? WHERE EXISTS(SELECT 1 FROM configs WHERE config_key='instance' AND json_extract(value_json,'$.epoch')=?)",
@@ -214,7 +220,7 @@ export async function oauthEndpoint(
         client_id,
         client_name,
         JSON.stringify(redirect_uris),
-        client_secret ? digest(client_secret) : null,
+        client_secret ? await hashPassword(client_secret) : null,
         expires,
         parsed.data.application_type ?? null,
         Number(grants.includes("refresh_token")),
@@ -234,7 +240,7 @@ export async function oauthEndpoint(
         grant_types: grants,
         application_type: parsed.data.application_type,
         response_types: ["code"],
-        scope: parsed.data.scope ?? scope,
+        scope: allowed,
       },
       { status: 201 },
     );
@@ -252,7 +258,10 @@ export async function oauthEndpoint(
   if (
     !client ||
     (client.secret_hash
-      ? !matches(form.get("client_secret") || "", client.secret_hash)
+      ? !(await verifyPassword(
+          form.get("client_secret") || "",
+          client.secret_hash,
+        ))
       : form.has("client_secret"))
   )
     return error("invalid_client", 401);

@@ -5,12 +5,12 @@ import { readConfig } from "@/lib/edge/system-config";
 import type { Env } from "@/lib/edge/types";
 import { canonicalOrigin } from "@/lib/instance-origin";
 
-import { documentClients } from "./cimd";
+import { documentClients, publicDocumentId } from "./cimd";
 import { opaque } from "./core";
 import { body, error, registration } from "./http";
 import { parseProtocolJson } from "./json";
-import { scope } from "./scopes";
-import type { OAuthStore } from "./store";
+import { clientScopeCeilingSql, scope, validScopes } from "./scopes";
+import type { UserOAuthStore } from "./user-store";
 export async function readInstance(env: Env) {
   const value = await readConfig(env, "instance");
   if (!value) return null;
@@ -38,6 +38,7 @@ const change = z.discriminatedUnion("action", [
       .safeExtend({
         client_id: z.string().regex(/^manual:[a-z0-9_-]{1,64}$/),
         token_endpoint_auth_method: z.literal("none").default("none"),
+        scope: z.string().refine(validScopes).optional(),
       })
       .strict(),
   }),
@@ -48,20 +49,26 @@ const change = z.discriminatedUnion("action", [
       .refine(
         (id) =>
           /^manual:[a-z0-9_-]{1,64}$/.test(id) ||
-          documentClients.some((c) => c.id === id),
+          documentClients.some((c) => c.id === id) ||
+          publicDocumentId(id),
       ),
     confirm: z.literal(true),
   }),
   z.strictObject({
     action: z.literal("reset_document"),
-    id: z.string().refine((id) => documentClients.some((c) => c.id === id)),
+    id: z
+      .string()
+      .refine(
+        (id) =>
+          documentClients.some((c) => c.id === id) || publicDocumentId(id),
+      ),
     confirm: z.literal(true),
   }),
 ]);
 export async function instanceSettings(
   request: Request,
   env: Env,
-  store: OAuthStore,
+  store: UserOAuthStore,
 ) {
   const origin = new URL(request.url).origin;
   if (!canonicalOrigin(origin) || request.headers.has("authorization"))
@@ -72,7 +79,7 @@ export async function instanceSettings(
   const db = store.db;
   if (request.method === "GET") {
     const clients = await db.all({
-      sql: "SELECT id,name,redirects,allowed_scope,disabled FROM oauth_clients WHERE registration='manual' AND ((disabled=0 AND id LIKE 'manual:%') OR id IN(SELECT value FROM json_each(?))) ORDER BY id LIMIT 104",
+      sql: `SELECT id,name,redirects,${clientScopeCeilingSql} AS allowed_scope,disabled FROM oauth_clients c WHERE registration='manual' AND ((disabled=0 AND id LIKE 'manual:%') OR id IN(SELECT value FROM json_each(?)) OR cimd_revision=2) ORDER BY id LIMIT 204`,
       bindings: [JSON.stringify(documentClients.map((c) => c.id))],
     });
     return Response.json({
@@ -131,10 +138,6 @@ export async function instanceSettings(
         bindings: [epoch],
       },
       {
-        sql: `DELETE FROM oauth_login_requests WHERE ${currentEpoch}`,
-        bindings: [epoch],
-      },
-      {
         sql: `UPDATE oauth_clients SET disabled=1 WHERE registration='dynamic' AND ${currentEpoch}`,
         bindings: [epoch],
       },
@@ -177,7 +180,6 @@ export async function instanceSettings(
         ...[
           "UPDATE oauth_grants SET revoked_at=unixepoch()",
           "DELETE FROM oauth_consents",
-          "DELETE FROM oauth_login_requests",
         ].map((sql) => ({
           sql:
             sql +

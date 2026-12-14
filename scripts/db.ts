@@ -28,7 +28,7 @@ const EVENT_ACTIONS = {
     "UPDATE event_m3_upgrade_state SET cleanup_hold = 1 WHERE id = 1",
   "events:release":
     "UPDATE event_m3_upgrade_state SET cleanup_hold = 0 WHERE id = 1",
-  // Controlled recovery when the M3 Worker cannot be deployed after 0052:
+  // Controlled recovery when the M3 Worker cannot be deployed after 0058:
   // atomically refused once M3 holds any independent fact.
   "events:unfence": legacyUnfenceSql(),
 } as const;

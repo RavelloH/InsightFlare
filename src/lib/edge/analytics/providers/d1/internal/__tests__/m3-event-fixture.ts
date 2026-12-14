@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 /**
  * Minimal M3 Event tables for reader fixtures. Columns, the generated name
- * owner scope and the linked/standalone identity rule mirror migration 0052;
+ * owner scope and the linked/standalone identity rule mirror migration 0058;
  * constraints unrelated to reads are omitted so fixtures stay small.
  */
 export const M3_EVENT_FIXTURE_DDL = `

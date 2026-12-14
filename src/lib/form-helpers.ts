@@ -10,6 +10,37 @@ export function parseFormBool(value: unknown, fallback = false): boolean {
   );
 }
 
+/** Same-origin login continuation; query parameters remain opaque. */
+export function safeLoginNext(value: unknown, fallback = "/app"): string {
+  if (
+    typeof value !== "string" ||
+    value.length > 4106 ||
+    !value.startsWith("/") ||
+    value.startsWith("//") ||
+    Array.from(value).some(
+      (c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127 || c === "\\",
+    )
+  )
+    return fallback;
+  try {
+    const origin = "https://login.invalid";
+    const url = new URL(value, origin);
+    const pathname = url.pathname.replace(/\/+$/, "");
+    if (
+      url.origin !== origin ||
+      url.pathname.startsWith("//") ||
+      url.hash ||
+      /%(?:2f|5c|00)/i.test(url.pathname) ||
+      pathname === "/login" ||
+      pathname.endsWith("/login")
+    )
+      return fallback;
+    return value;
+  } catch {
+    return fallback;
+  }
+}
+
 export function safeRedirectPath(
   input: FormDataEntryValue | null | string | undefined,
   fallback = "/app",
@@ -46,7 +77,7 @@ export function bodyStr(body: Record<string, unknown>, key: string): string {
 // Body 大小限制常量
 export const BODY_SIZE_LIMITS = {
   COLLECT: 48 * 1024, // 48KB - 采集端
-  LOGIN: 4 * 1024, // 4KB - 登录接口
+  LOGIN: 16 * 1024, // Bounded login continuation plus security token
   ADMIN_API: 256 * 1024, // 256KB - 管理 API
 } as const;
 

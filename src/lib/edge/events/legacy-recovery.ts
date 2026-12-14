@@ -7,7 +7,7 @@ import {
 } from "./legacy-copy-sql";
 
 /**
- * Controlled recovery for the window between migration 0052 (copy + fence)
+ * Controlled recovery for the window between migration 0058 (copy + fence)
  * and a successful deploy of the M3 Worker.
  *
  * If the new Worker cannot be deployed, the old Worker cannot write custom
@@ -21,7 +21,7 @@ import {
  *
  * Once the M3 Worker runs, its scheduled tick sees phase "unfenced" and, in
  * one D1 transaction, re-creates the fence, copies legacy names and every
- * legacy event without an M3 fact (same pure SQL rebuild as 0052), marks
+ * legacy event without an M3 fact (same pure SQL rebuild as 0058), marks
  * already aggregated hours dirty, validates completeness and returns to phase
  * "fenced". Events replayed by both Workers are copied once (by event id).
  */
@@ -42,7 +42,7 @@ export const LEGACY_EVENT_FENCE_TRIGGERS = LEGACY_FENCED_TABLES.flatMap(
   ],
 );
 
-/** Fence DDL, identical to migration 0052 apart from IF NOT EXISTS. */
+/** Fence DDL, identical to migration 0058 apart from IF NOT EXISTS. */
 export function legacyFenceStatements(): string[] {
   return LEGACY_FENCED_TABLES.flatMap((table) =>
     (["insert", "update"] as const).map(

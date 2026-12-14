@@ -24,7 +24,7 @@ SOFTWARE.
 */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
-import { permitted, validScopes } from "./scopes";
+import { normalizeScopeRequest, permitted, validScopes } from "./scopes";
 
 // S256 validation adapted from wille/mcp-oauth-server 1.1.0 c3c3a1b
 // https://github.com/wille/mcp-oauth-server/blob/c3c3a1b/src/pkce.ts
@@ -57,9 +57,10 @@ export interface Binding {
   grant_id: string;
   allow_refresh: number;
   issued_scope: string | null;
-  role: string;
+  /** Null for user-owned grants; team roles are resolved at execution. */
+  role: string | null;
   system_role: string;
-  allowed_scope: string;
+  scope_ceiling: string;
   version: number;
   resource: string;
   scope: string;
@@ -98,17 +99,25 @@ export async function exchange(store: ExchangeStore, input: Exchange) {
       return null;
     }
   }
-  const effective = permitted(
-    binding.scope,
-    binding.role,
-    binding.system_role,
-  ).filter(
+  const permittedScope =
+    binding.role === null
+      ? binding.scope
+          .split(" ")
+          .filter((s) => s !== "system:read" || binding.system_role === "admin")
+      : permitted(binding.scope, binding.role, binding.system_role);
+  const effective = permittedScope.filter(
     (s) =>
-      binding.allowed_scope.split(" ").includes(s) &&
+      binding.scope_ceiling.split(" ").includes(s) &&
       (!binding.issued_scope || binding.issued_scope.split(" ").includes(s)),
   );
-  const requested = input.scope ?? effective.join(" ");
+  // Authorization-code issuance follows the approved grant, not a second client hint.
+  // Refresh may narrow the previous issuance but may never widen it.
+  const requested =
+    input.kind === "code"
+      ? effective.join(" ")
+      : normalizeScopeRequest(input.scope ?? effective.join(" "));
   if (
+    requested === null ||
     !validScopes(requested) ||
     requested.split(" ").some((s) => !effective.includes(s))
   ) {
