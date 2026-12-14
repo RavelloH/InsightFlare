@@ -166,6 +166,26 @@ describe("Event M3 standard history migration", () => {
     }
   });
 
+  it("fits the Deploy planner and write adapter limit as one atomic file", () => {
+    const sql = m3Migration();
+    expect(Buffer.byteLength(sql.replaceAll("\n", "\r\n"))).toBeLessThanOrEqual(
+      90_000,
+    );
+    const db = legacyDatabase();
+    try {
+      db.exec(sql);
+      expect(
+        db
+          .prepare(
+            "SELECT name FROM sqlite_schema WHERE name = 'event_m3_copy_batch'",
+          )
+          .get(),
+      ).toBeUndefined();
+    } finally {
+      db.close();
+    }
+  });
+
   it("copies beyond one keyset batch and assigns new ids after migrated ones", () => {
     const db = legacyDatabase();
     try {
