@@ -97,7 +97,12 @@ function setup(sites = [1]) {
 async function drain(runtime: DatabaseRuntime, now: number, rounds = 20) {
   const totals = { steps: 0, published: 0 };
   for (let i = 0; i < rounds; i += 1) {
-    const summary = await runEventAggregation({ db: runtime, now });
+    // Test-only multi-step drain simulates repeated bounded RPCs without waiting.
+    const summary = await runEventAggregation({
+      db: runtime,
+      now,
+      limits: { steps: 48 },
+    });
     totals.steps += summary.steps;
     totals.published += summary.published;
     if (summary.steps === 0) break;
@@ -514,7 +519,11 @@ describe("Event hourly aggregation", () => {
       },
     };
     insert(2, "x", 20 * H);
-    const failed = await runEventAggregation({ db: failing, now: 40 * H });
+    const failed = await runEventAggregation({
+      db: failing,
+      now: 40 * H,
+      limits: { steps: 48 },
+    });
     expect(failed.failed).toBe(1);
     expect(state(2)).toMatchObject({ last_error: "boom" });
     expect(Number(state(2)?.backoff_until)).toBeGreaterThan(40 * H);
@@ -552,11 +561,25 @@ describe("Event hourly aggregation", () => {
       status: "skipped",
     });
     insert(1, "x", 10 * H);
-    expect(await runEventAggregationTask(context)).toMatchObject({
-      status: "success",
-      summary: { sites: 1, published: 1 },
-    });
-    expect(logs).toHaveLength(2);
+    let published = 0;
+    let ticks = 0;
+    for (; ticks < 12 && published === 0; ticks += 1) {
+      const outcome = await runEventAggregationTask({
+        ...context,
+        startedAt: NOW + ticks * 30 * 60_000,
+      });
+      expect(outcome).toMatchObject({
+        status: "success",
+        summary: { sites: 1, steps: 1, calls: 1, loopback: 0 },
+      });
+      published += Number(outcome.summary?.published ?? 0);
+    }
+    expect(published).toBe(1);
+    expect(ticks).toBeGreaterThan(1);
+    expect(logs).toHaveLength(ticks + 1);
+    expect(
+      db.prepare("SELECT event_count FROM event_hourly_rollups").all(),
+    ).toEqual([{ event_count: 1 }]);
   });
 
   it("splits slices by node budget and propagates non-claim batch errors", async () => {

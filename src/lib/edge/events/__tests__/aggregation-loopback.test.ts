@@ -134,7 +134,7 @@ describe("Event aggregation loopback runner", () => {
       },
     });
     // Seed a state row for site 1 so the failure can be recorded.
-    await runEventAggregation({ db: runtime, now: NOW });
+    await runEventAggregation({ db: runtime, now: NOW, limits: { steps: 48 } });
     db.prepare(
       `INSERT INTO events(site_pk, event_id, event_name_id, occurred_at, received_at, source,
         properties_json, node_count, payload_bytes)
@@ -178,7 +178,8 @@ describe("Event aggregation loopback runner", () => {
       token: null,
       steps: 99,
     });
-    expect(response.results.length).toBeLessThanOrEqual(MAX_STEPS_PER_CALL);
+    expect(MAX_STEPS_PER_CALL).toBe(1);
+    expect(response.results.length).toBe(1);
     expect(response.metrics.statements).toBeGreaterThan(0);
     const metered = meterDatabase({
       all: async () => ({ meta: { rows_read: 3, rows_written: 1 } }) as never,
@@ -214,7 +215,12 @@ describe("Event aggregation loopback runner", () => {
       ).mode,
     ).toBe("in_process");
     const summary = await runEventAggregation({ db: runtime, now: NOW });
-    expect(summary).toMatchObject({ loopback: 0 });
+    expect(summary).toMatchObject({
+      loopback: 0,
+      steps: 1,
+      calls: 1,
+      budgetExhausted: 1,
+    });
   });
 
   it("the scheduled task uses the loopback binding and reports metrics", async () => {

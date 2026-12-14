@@ -23,8 +23,8 @@ import { recordAggregationFailure } from "./pipeline";
 
 export const AGGREGATION_RUN_LIMITS = {
   sites: 8,
-  /** In-process fallback; every step shares this invocation's CPU budget. */
-  steps: 48,
+  /** Without RPC all work shares one CPU budget: execute only one slice. */
+  steps: 1,
   /** Loopback RPC: contract range 4-8 bounded sub-calls per tick. */
   loopbackSteps: 8,
   newSites: 8,

@@ -48,7 +48,7 @@ export interface AggregationStepRunner {
 }
 
 /** Hard cap on steps per RPC regardless of what a caller asks for. */
-export const MAX_STEPS_PER_CALL = 4;
+export const MAX_STEPS_PER_CALL = 1;
 
 function metaNumber(meta: unknown, key: string): number {
   const value = (meta as Record<string, unknown> | undefined)?.[key];
