@@ -98,6 +98,23 @@ function fixture() {
 }
 
 describe("OAuth user grant V2 migration", () => {
+  it("preserves legacy confidential registrations but disables their obsolete secrets", () => {
+    const db = oldDatabase();
+    db.exec(
+      "INSERT INTO oauth_clients(id,name,redirects,registration,secret_hash,expires_at) VALUES('legacy-secret','Legacy','[]','dynamic','old-digest',unixepoch()+3600)",
+    );
+    migrate(db);
+    expect(
+      db
+        .prepare(
+          "SELECT disabled,secret_hash FROM oauth_clients WHERE id='legacy-secret'",
+        )
+        .get(),
+    ).toEqual({ disabled: 1, secret_hash: "old-digest" });
+    expect(
+      db.prepare("SELECT disabled FROM oauth_clients WHERE id='client'").get(),
+    ).toEqual({ disabled: 0 });
+  });
   for (const mode of ["install", "upgrade"] as const)
     it("rebuilds only OAuth authorization tables on " + mode, () => {
       const db = oldDatabase(mode);

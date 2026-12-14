@@ -1,9 +1,10 @@
 import { z } from "zod";
 
 import { readBoundedBody } from "@/lib/api-v1/application/request-budget";
+import { hashPassword, verifyPassword } from "@/lib/edge/admin/auth";
 
 import { authenticateDocumentClient } from "./cimd";
-import { digest, exchange, matches, opaque } from "./core";
+import { digest, exchange, opaque } from "./core";
 import { parseProtocolJson } from "./json";
 import { scope, supported, validScopes } from "./scopes";
 import type { UserOAuthStore } from "./user-store";
@@ -214,7 +215,7 @@ export async function oauthEndpoint(
         client_id,
         client_name,
         JSON.stringify(redirect_uris),
-        client_secret ? digest(client_secret) : null,
+        client_secret ? await hashPassword(client_secret) : null,
         expires,
         parsed.data.application_type ?? null,
         Number(grants.includes("refresh_token")),
@@ -252,7 +253,10 @@ export async function oauthEndpoint(
   if (
     !client ||
     (client.secret_hash
-      ? !matches(form.get("client_secret") || "", client.secret_hash)
+      ? !(await verifyPassword(
+          form.get("client_secret") || "",
+          client.secret_hash,
+        ))
       : form.has("client_secret"))
   )
     return error("invalid_client", 401);

@@ -2,6 +2,9 @@
 -- Retain clients, instance configuration, users, sites, teams and API keys.
 DROP TABLE oauth_login_requests;
 DELETE FROM oauth_consents;
+-- Legacy confidential registrations must re-register with a hardened secret.
+-- Keep their records, and leave public client registrations unchanged.
+UPDATE oauth_clients SET disabled=1 WHERE secret_hash IS NOT NULL;
 DROP TABLE oauth_credentials;
 DROP TABLE oauth_grant_sites;
 DROP TABLE oauth_grants;

@@ -370,8 +370,14 @@ for (const method of ["none", "client_secret_post"]) {
         const credentials: Record<string, string> = {
           client_id: client.client_id,
         };
-        if (client.client_secret)
+        if (client.client_secret) {
           credentials.client_secret = client.client_secret;
+          const stored = db
+            .prepare("SELECT secret_hash FROM oauth_clients WHERE id=?")
+            .get(client.client_id)?.secret_hash;
+          expect(stored).toMatch(/^argon2id\$/);
+          expect(stored).not.toBe(client.client_secret);
+        }
         const verifier = opaque();
         const url =
           "/authorize?" +
