@@ -172,12 +172,13 @@ async function claim(ctx: StepContext, state: StateRow): Promise<StepResult> {
       // a fact landing afterwards is below the watermark and marked dirty.
       const until = Math.min(nextHour === null ? limit : nextHour - 1, limit);
       const result = await db.run({
-        sql: `UPDATE event_hourly_aggregation_state SET aggregated_until_hour = ?
+        sql: `UPDATE event_hourly_aggregation_state SET aggregated_until_hour = ?, last_served_at = ?
           WHERE site_pk = ? AND aggregated_until_hour IS ? AND claim_token IS NULL
             AND NOT EXISTS (SELECT 1 FROM events WHERE site_pk = ?
               AND occurred_at >= ? AND occurred_at < ?)`,
         bindings: [
           until,
+          now,
           sitePk,
           state.aggregated_until_hour,
           sitePk,

@@ -91,7 +91,106 @@ describe("Event aggregation loopback runner", () => {
     expect(calls.some((call) => call.token !== null)).toBe(true);
     expect(calls.every((call) => call.steps === 1)).toBe(true);
     expect(last).toMatchObject({ loopback: 1 });
-    expect(last!.calls).toBeGreaterThan(0);
+    expect(last!.calls).toBe(0); // Already covered sites are not dispatched.
+  });
+
+  it("filters caught-up, leased and backing-off sites before the eight-site limit", async () => {
+    const { db, runtime } = setup(Array.from({ length: 12 }, (_, i) => i + 1));
+    for (let site = 1; site <= 12; site++)
+      db.prepare(
+        "INSERT INTO event_hourly_aggregation_state(site_pk,aggregated_until_hour,last_served_at) VALUES(?,?,?)",
+      ).run(site, site <= 8 ? 17 : 9, site <= 8 ? NOW - 2000 : NOW - 1000);
+    // A dirty covered hour remains eligible.
+    db.prepare(
+      "INSERT INTO event_dirty_hours(site_pk,hour_bucket) VALUES(2,10)",
+    ).run();
+    // An unexpired foreign claim and a future backoff cannot take a slot.
+    const claim = db.prepare(
+      "UPDATE event_hourly_aggregation_state SET claim_hour=10,claim_mode='advance',claim_token=?,lease_expires_at=?,phase='compute' WHERE site_pk=?",
+    );
+    claim.run("active", NOW + 1000, 9);
+    claim.run("expired", NOW - 1, 10);
+    db.prepare(
+      "UPDATE event_hourly_aggregation_state SET backoff_until=? WHERE site_pk=?",
+    ).run(NOW + 1000, 11);
+    db.prepare(
+      "UPDATE event_hourly_aggregation_state SET backoff_until=? WHERE site_pk=?",
+    ).run(NOW - 1, 12);
+    const calls: number[] = [];
+    const runner = {
+      mode: "loopback" as const,
+      run(request: AggregationStepRequest) {
+        calls.push(request.sitePk);
+        return executeAggregationSteps(runtime, request);
+      },
+    };
+    const result = await runEventAggregation({
+      db: runtime,
+      now: NOW,
+      runner,
+      limits: { steps: 3 },
+    });
+    expect(result.sites).toBe(3);
+    expect(calls).toEqual([2, 10, 12]);
+    expect(state(db, 9)?.claim_token).toBe("active");
+    expect(state(db, 10)?.claim_token).not.toBe("expired");
+    expect(state(db, 11)?.claim_token).toBeNull();
+  });
+
+  it("does not starve a ninth site behind eight caught-up sites", async () => {
+    const { db, runtime } = setup(Array.from({ length: 9 }, (_, i) => i + 1));
+    for (let site = 1; site <= 9; site++)
+      db.prepare(
+        "INSERT INTO event_hourly_aggregation_state(site_pk,aggregated_until_hour,last_served_at) VALUES(?,?,?)",
+      ).run(site, site === 9 ? 9 : 17, site === 9 ? NOW - 1000 : NOW - 2000);
+    const result = await runEventAggregation({
+      db: runtime,
+      now: NOW,
+      limits: { steps: 8 },
+    });
+    expect(result).toMatchObject({ sites: 1, published: 1, failed: 0 });
+    expect(
+      db.prepare("SELECT site_pk,event_count FROM event_hourly_rollups").all(),
+    ).toEqual([{ site_pk: 9, event_count: 1 }]);
+    expect(state(db, 9)?.aggregated_until_hour).toBe(17);
+    expect((await runEventAggregation({ db: runtime, now: NOW })).calls).toBe(
+      0,
+    );
+  });
+
+  it("rotates service past empty hours and gives both fresh and known sites a turn", async () => {
+    const { db, runtime } = setup(Array.from({ length: 18 }, (_, i) => i + 1));
+    for (let site = 1; site <= 9; site++)
+      db.prepare(
+        "INSERT INTO event_hourly_aggregation_state(site_pk,aggregated_until_hour,last_served_at) VALUES(?,?,?)",
+      ).run(site, 10, 0);
+    // There are nine fresh sites and nine known sites with empty hours to skip.
+    const calls: number[] = [];
+    const runner = {
+      mode: "loopback" as const,
+      run(request: AggregationStepRequest) {
+        calls.push(request.sitePk);
+        return executeAggregationSteps(runtime, request);
+      },
+    };
+    await runEventAggregation({
+      db: runtime,
+      now: NOW,
+      runner,
+      limits: { steps: 8 },
+    });
+    expect(calls.filter((site) => site <= 9)).toHaveLength(4);
+    expect(calls.filter((site) => site > 9)).toHaveLength(4);
+    expect(state(db, 1)?.last_served_at).toBe(NOW);
+    calls.length = 0;
+    await runEventAggregation({
+      db: runtime,
+      now: NOW + H / 2,
+      runner,
+      limits: { steps: 8 },
+    });
+    expect(calls[0]).toBe(5);
+    expect(calls).toContain(14);
   });
 
   it("enforces the per-tick step budget and the wall-clock budget", async () => {

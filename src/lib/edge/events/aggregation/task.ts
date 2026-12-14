@@ -10,7 +10,7 @@ import {
   createInProcessStepRunner,
   resolveStepRunner,
 } from "./loopback";
-import { recordAggregationFailure } from "./pipeline";
+import { HOUR_MS, recordAggregationFailure } from "./pipeline";
 
 /**
  * Scheduled Event aggregation: a bounded number of steps per run, served
@@ -55,11 +55,27 @@ export interface AggregationRunSummary {
   budgetExhausted: number;
 }
 
-async function candidateSites(db: DatabaseRuntime): Promise<number[]> {
+async function candidateSites(
+  db: DatabaseRuntime,
+  now: number,
+): Promise<number[]> {
   const known = await db.all<{ site_pk: number }>({
-    sql: `SELECT site_pk FROM event_hourly_aggregation_state
-      ORDER BY coalesce(last_served_at, 0), site_pk LIMIT ?`,
-    bindings: [AGGREGATION_RUN_LIMITS.sites],
+    // No lease is owned by the coordinator at the start of a tick.
+    // Exclude ineligible rows before LIMIT so idle sites cannot starve work.
+    sql: `SELECT a.site_pk FROM event_hourly_aggregation_state a
+      WHERE (a.backoff_until IS NULL OR a.backoff_until <= ?)
+        AND (a.claim_token IS NULL OR a.lease_expires_at <= ?)
+        AND (a.claim_token IS NOT NULL OR a.aggregated_until_hour IS NULL
+          OR a.aggregated_until_hour < ? - a.lag_hours - 1
+          OR EXISTS (SELECT 1 FROM event_dirty_hours d WHERE d.site_pk = a.site_pk))
+      ORDER BY max(coalesce(a.last_served_at, 0), coalesce(a.last_run_at, 0),
+        coalesce(a.last_success_at, 0)), a.site_pk LIMIT ?`,
+    bindings: [
+      now,
+      now,
+      Math.floor(now / HOUR_MS),
+      AGGREGATION_RUN_LIMITS.sites,
+    ],
     tag: "events.aggregation.sites",
   });
   // Sites with facts but no state yet; EXISTS seeks the (site, time) index.
@@ -71,12 +87,21 @@ async function candidateSites(db: DatabaseRuntime): Promise<number[]> {
     bindings: [AGGREGATION_RUN_LIMITS.newSites],
     tag: "events.aggregation.new_sites",
   });
-  return [
-    ...new Set([
-      ...(fresh.results ?? []).map((row) => row.site_pk),
-      ...(known.results ?? []).map((row) => row.site_pk),
-    ]),
-  ];
+  // Reserve opportunities for both classes even when eight fresh sites
+  // arrive at once. Alternate the leading class on half-hour ticks, including
+  // the one-step in-process fallback.
+  const existing = (known.results ?? []).map((row) => row.site_pk);
+  const incoming = (fresh.results ?? []).map((row) => row.site_pk);
+  const freshFirst = Math.floor(now / (HOUR_MS / 2)) % 2 === 0;
+  const [first, second] = freshFirst
+    ? [incoming, existing]
+    : [existing, incoming];
+  const candidates: number[] = [];
+  for (let i = 0; i < Math.max(first.length, second.length); i++) {
+    if (i < first.length) candidates.push(first[i]!);
+    if (i < second.length) candidates.push(second[i]!);
+  }
+  return candidates;
 }
 
 export async function runEventAggregation(input: {
@@ -119,7 +144,7 @@ export async function runEventAggregation(input: {
     maxCallMs: 0,
     budgetExhausted: 0,
   };
-  let active = await candidateSites(input.db);
+  let active = await candidateSites(input.db, input.now);
   summary.sites = active.length;
   const tokens = new Map<number, string>();
   const failures = new Map<number, number>();
