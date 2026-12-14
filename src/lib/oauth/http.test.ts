@@ -1343,11 +1343,18 @@ for (const method of ["none", "client_secret_post"]) {
             },
           }),
         ).toContain("geo.country");
-        const grants = async (cookie: string) =>
+        const grants = async (cookie: string, query = "") =>
           (await (
-            await send("/oauth/grants", { headers: { cookie } })
+            await send("/oauth/grants" + query, { headers: { cookie } })
           ).json()) as {
-            grants: { id: string; resource: string; active: number }[];
+            grants: {
+              id: string;
+              resource: string;
+              active: number;
+              team_id: string;
+              name: string;
+              revoked: number;
+            }[];
           };
         expect(
           (await send("/oauth/grants?offset=-1", { headers: { cookie } }))
@@ -1369,6 +1376,34 @@ for (const method of ["none", "client_secret_post"]) {
           expect(await response.json()).toEqual({ error: "invalid_scope" });
         }
         const owner = await grants(cookie);
+        const first = owner.grants.find((g) => g.active)!;
+        expect(first.revoked).toBe(0);
+        expect(
+          (
+            await grants(
+              cookie,
+              "?" +
+                new URLSearchParams({
+                  team: first.team_id,
+                  status: "active",
+                  q: first.name,
+                }),
+            )
+          ).grants,
+        ).toContainEqual(first);
+        for (const filter of [
+          "?team=not-a-team",
+          "?q=not-a-client",
+          "?status=inactive",
+        ]) {
+          expect((await grants(cookie, filter)).grants).not.toContainEqual(
+            first,
+          );
+        }
+        expect(
+          (await send("/oauth/grants?status=unknown", { headers: { cookie } }))
+            .status,
+        ).toBe(400);
         const mcpGrant = owner.grants.find(
           (g) => g.resource === origin + "/mcp",
         )!;

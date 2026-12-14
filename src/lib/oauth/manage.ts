@@ -16,7 +16,17 @@ export async function manage(
   if (!session) return error("access_denied", 401);
   const user = session.userId;
   if (request.method === "GET") {
-    const offset = Number(new URL(request.url).searchParams.get("offset") ?? 0);
+    const filters = new URL(request.url).searchParams;
+    const offset = Number(filters.get("offset") ?? 0);
+    const team = filters.get("team") ?? "";
+    const q = filters.get("q")?.trim() ?? "";
+    const status = filters.get("status") ?? "";
+    if (
+      team.length > 128 ||
+      q.length > 128 ||
+      !["", "active", "inactive"].includes(status)
+    )
+      return error();
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000)
       return error();
     const rows = await store.db.all<{
@@ -25,15 +35,25 @@ export async function manage(
       role: string;
       sites: string;
     }>({
-      sql: `SELECT g.id,g.dynamic_team,g.resource,c.name,t.name AS team,group_concat(s.name,', ') AS site,json_group_array(json_object('id',s.id,'name',s.name)) FILTER (WHERE s.id IS NOT NULL) AS sites,min(g.expires_at,c.expires_at) AS expires_at,m.role,g.scope,g.redirect_uri,g.created_at,g.last_used_at,
+      sql: `SELECT g.id,g.team_id,g.revoked_at IS NOT NULL AS revoked,g.dynamic_team,g.resource,c.name,t.name AS team,group_concat(s.name,', ') AS site,json_group_array(json_object('id',s.id,'name',s.name)) FILTER (WHERE s.id IS NOT NULL) AS sites,min(g.expires_at,c.expires_at) AS expires_at,m.role,g.scope,g.redirect_uri,g.created_at,g.last_used_at,
  (g.revoked_at IS NULL AND g.expires_at>unixepoch() AND c.expires_at>unixepoch() AND c.disabled=0 AND count(s.id)>0
  AND EXISTS(SELECT 1 FROM oauth_credentials a WHERE a.grant_id=g.id AND a.version=g.version AND a.kind IN ('access','refresh') AND a.consumed_by IS NULL AND a.expires_at>unixepoch())) AS active
  FROM oauth_grants g JOIN oauth_clients c ON g.client_id=c.id JOIN teams t ON t.id=g.team_id
  JOIN team_members m ON m.user_id=g.user_id AND m.team_id=g.team_id
  LEFT JOIN sites s ON s.team_id=t.id AND (g.dynamic_team=1 OR EXISTS(SELECT 1 FROM oauth_grant_sites r WHERE r.grant_id=g.id AND r.site_id=s.id)) AND json_type(m.site_ids_json)='array' AND
  (json_array_length(m.site_ids_json)=0 OR s.id IN (SELECT value FROM json_each(m.site_ids_json)))
- WHERE g.user_id=? AND g.resource IN (?,?) GROUP BY g.id ORDER BY g.created_at DESC,g.id LIMIT 51 OFFSET ?`,
-      bindings: [user, issuer + "/mcp", issuer + "/api/v1", offset],
+ WHERE g.user_id=? AND g.resource IN (?,?) AND (?='' OR g.team_id=?) AND instr(lower(c.name),lower(?))>0 GROUP BY g.id HAVING (?='' OR active=?) ORDER BY g.created_at DESC,g.id LIMIT 51 OFFSET ?`,
+      bindings: [
+        user,
+        issuer + "/mcp",
+        issuer + "/api/v1",
+        team,
+        team,
+        q,
+        status,
+        status === "active" ? 1 : 0,
+        offset,
+      ],
     });
     return Response.json({
       url: issuer + "/mcp",
