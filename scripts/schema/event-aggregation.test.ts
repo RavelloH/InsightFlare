@@ -370,6 +370,121 @@ describe("Event hourly aggregation", () => {
     });
   });
 
+  it("atomically publishes a small catalog and retries a failed combined transaction", async () => {
+    const { db, runtime, insert, state, rollups } = setup();
+    insert(1, "buy", 10 * H, { plan: "pro", n: 2, ok: true });
+    const tokens = new Map<number, string>();
+    const step = (rt: DatabaseRuntime = runtime) =>
+      runAggregationStep({ db: rt, sitePk: 1, now: NOW, tokens });
+    expect(await step()).toBe("initialized");
+    expect(await step()).toBe("claimed");
+    expect(await step()).toBe("computed");
+    expect(state()?.phase).toBe("catalog");
+    const failing: DatabaseRuntime = {
+      ...runtime,
+      batch: (statements) =>
+        runtime.batch([
+          ...statements,
+          {
+            sql: "INSERT INTO event_dirty_hours(site_pk,hour_bucket) VALUES(1,-1)",
+          },
+        ]),
+    };
+    // Inject a non-claim error after the final state write; nothing commits.
+    await expect(step(failing)).rejects.toThrow(/CHECK constraint/i);
+    expect(state()?.phase).toBe("catalog");
+    expect(rollups()).toEqual([]);
+    expect(
+      db.prepare("SELECT count(*) AS c FROM event_property_definitions").get(),
+    ).toEqual({ c: 0 });
+    expect(await step()).toBe("published");
+    expect(state()?.claim_token).toBeNull();
+    expect(rollups()[0]).toMatchObject({
+      event_count: 1,
+      field_stats_complete: 1,
+    });
+    expect(
+      db.prepare("SELECT count(*) AS c FROM event_property_definitions").get(),
+    ).toEqual({ c: 3 });
+  });
+
+  it("keeps a dirty hour and rejects a stale combined catalog publication", async () => {
+    const { db, runtime, insert, state, rollups } = setup();
+    insert(1, "buy", 10 * H, { n: 1 });
+    await drain(runtime, NOW);
+    const late = (id: string, n: number) =>
+      new M3EventWriter().planBatch(
+        [
+          {
+            eventId: id,
+            eventName: "buy",
+            systemId: null,
+            eventDataJson: JSON.stringify({ n }),
+            nodeCount: 2,
+            payloadBytes: 7,
+            occurredAt: 10 * H + n,
+            receivedAt: NOW,
+            sequence: null,
+            source: "server",
+            visitId: null,
+            sessionId: null,
+            visitorId: null,
+            userId: null,
+          },
+        ],
+        { sitePk: 1 },
+      );
+    await runtime.batch(late("late-first", 2));
+    const tokens = new Map<number, string>();
+    const step = (rt: DatabaseRuntime = runtime) =>
+      runAggregationStep({ db: rt, sitePk: 1, now: NOW, tokens });
+    expect(await step()).toBe("claimed");
+    expect(await step()).toBe("computed");
+    expect(state()?.phase).toBe("catalog");
+    let injected = false;
+    const racing: DatabaseRuntime = {
+      ...runtime,
+      batch: async (statements) => {
+        if (
+          !injected &&
+          statements.some((s) => s.tag === "events.aggregation.publish_rows")
+        ) {
+          injected = true;
+          await runtime.batch(late("late-second", 3));
+        }
+        return runtime.batch(statements);
+      },
+    };
+    expect(await step(racing)).toBe("stale");
+    expect(injected).toBe(true);
+    expect(rollups()[0]).toMatchObject({ event_count: 1 });
+    expect(
+      db.prepare("SELECT hour_bucket FROM event_dirty_hours").all(),
+    ).toEqual([{ hour_bucket: 10 }]);
+    expect(await step()).toBe("computed");
+    expect(await step()).toBe("published");
+    expect(rollups()[0]).toMatchObject({ event_count: 3 });
+    expect(
+      db.prepare("SELECT hour_bucket FROM event_dirty_hours").all(),
+    ).toEqual([]);
+  });
+
+  it("keeps larger catalog publication separate", async () => {
+    const { runtime, insert, state, rollups } = setup();
+    insert(1, "wide", 10 * H, { a: 1, b: 2, c: 3, d: 4, e: 5 });
+    const tokens = new Map<number, string>();
+    const step = () =>
+      runAggregationStep({ db: runtime, sitePk: 1, now: NOW, tokens });
+    await step();
+    await step();
+    expect(await step()).toBe("computed");
+    expect(await step()).toBe("cataloged");
+    expect(state()?.phase).toBe("publish");
+    expect(rollups()).toEqual([]);
+    expect(await step()).toBe("published");
+    expect(rollups()[0]).toMatchObject({ event_count: 1 });
+  });
+
   it("counts oversized facts without payload and flags caps as incomplete", async () => {
     const { runtime, insert, rollups } = setup();
     insert(1, "huge", 10 * H, { a: 1 }, { nodes: 5000, bytes: 70_000 });

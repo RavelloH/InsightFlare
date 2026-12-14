@@ -25,6 +25,10 @@ import {
 export const HOUR_MS = 3_600_000;
 export const LEASE_MS = 2 * 60 * 1000;
 
+// A small final catalog page can publish in the same guarded transaction.
+// Keep this below the usual catalog budget and exclude count-overflow scans.
+const INLINE_PUBLISH_LIMITS = { fields: 4, names: 8, bytes: 8 * 1024 } as const;
+
 export type StepResult =
   | "idle"
   | "initialized"
@@ -457,6 +461,16 @@ async function catalog(
   }
   checkpoint.catalogOffset += page.length;
   const done = checkpoint.catalogOffset >= candidates.length;
+  if (
+    done &&
+    page.length <= INLINE_PUBLISH_LIMITS.fields &&
+    !checkpoint.countOverflow &&
+    Object.keys(checkpoint.names).length <= INLINE_PUBLISH_LIMITS.names &&
+    new TextEncoder().encode(state.checkpoint_json).byteLength <=
+      INLINE_PUBLISH_LIMITS.bytes
+  ) {
+    return publish(ctx, state, token, checkpoint, statements);
+  }
   await guarded(ctx.db, state, token, [
     ...statements,
     stateUpdate(state, token, ctx.now, {
@@ -491,12 +505,14 @@ async function publish(
   ctx: StepContext,
   state: StateRow,
   token: string,
+  checkpoint = parseCheckpoint(state.checkpoint_json),
+  catalogStatements: DatabaseStatement[] = [],
 ): Promise<StepResult> {
   const { sitePk, now } = ctx;
   const hour = state.claim_hour!;
-  const checkpoint = parseCheckpoint(state.checkpoint_json);
   const rows = rollupRows(checkpoint);
   const statements: DatabaseStatement[] = [
+    ...catalogStatements,
     {
       sql: "DELETE FROM event_hourly_rollups WHERE site_pk = ? AND hour_bucket = ?",
       bindings: [sitePk, hour],
