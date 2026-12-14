@@ -299,7 +299,7 @@ export const help = {
     Object.entries(extra).map(([key, v]) => [key, v.description]),
   ) as Record<Extra, string>),
   get_context:
-    "Read the current team, access mode and scopes for requesting explicit reauthorization.",
+    "Read the authorization scope and access mode. OAuth user permissions are resolved per target team.",
   discover:
     "Search permitted sites by name/domain or discover team, metrics, dimensions, queries and resources. Resource discovery requires subject and resourceType.",
   query:
@@ -311,25 +311,220 @@ export const help = {
   get_help: "List tools or request a tool schema by topic.",
 };
 export type Tool = keyof typeof schemas;
-export function visible(name: Tool, principal: Principal) {
+type ScopePrincipal = Pick<Principal, "kind" | "scopes">;
+export function visible(name: Tool, principal: ScopePrincipal) {
   return (
     principal.scopes.includes("analytics:read") &&
     (!Object.hasOwn(extra, name) || canUse(name as Extra, principal))
   );
 }
-export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
-  const { teamId, siteIds } = principal;
-  const access = siteAccess(principal);
-  const all = access.kind === "all";
-  const canReadDefinitions = principal.scopes.includes("analysis:read");
-  const allowedTypes = queryTypes.options.filter(
+function allowedQueryTypes(principal: ScopePrincipal) {
+  return queryTypes.options.filter(
     (type) =>
       principal.scopes.includes(registry[type].scope) &&
       (registry[type].scope !== "event_schema:read" ||
         principal.kind === "oauth"),
   );
+}
+export function mcpAuthorizationHints() {
+  return {
+    method:
+      "Register requested scopes if necessary, then start a new PKCE authorization with explicit consent.",
+    queryScopes: Object.fromEntries(
+      queryTypes.options.map((t) => [t, requiredScopes(registry[t].scope)]),
+    ),
+    journeyScopes: requiredScopes("journey:read"),
+    scopesByTool: Object.fromEntries(
+      Object.entries(extra).map(([tool, entry]) => [
+        tool,
+        requiredScopes(entry.scope),
+      ]),
+    ),
+  };
+}
+export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
+  const allowedTypes = allowedQueryTypes(principal);
+  const { topic: requested, detail, item } = schemas.get_help.parse(args);
+  if (requested !== undefined && !Object.hasOwn(schemas, requested))
+    throw Error("invalid_topic");
+  const topic = requested as Tool | undefined;
+  if (item) {
+    if (topic !== "query") throw Error("invalid_topic");
+    return {
+      item,
+      operation: registry[item].operation,
+      available: allowedTypes.includes(item),
+      subject: registry[item].subject,
+      requiredScopes: requiredScopes(registry[item].scope),
+      params: z.toJSONSchema(options[item], { io: "input" }),
+      scope: registry[item].scope,
+      example: {
+        type: item,
+        subject:
+          registry[item].subject === "team"
+            ? { type: "team", id: "<team id>" }
+            : { type: "site", id: "<site id>" },
+        mode: "validate",
+      },
+    };
+  }
+  if (!topic)
+    return {
+      tools: Object.fromEntries(
+        Object.entries(help).filter(([key]) => visible(key as Tool, principal)),
+      ),
+    };
+  if (!visible(topic, principal)) throw Error("denied");
+  return {
+    description: help[topic],
+    ...(detail === "full"
+      ? {
+          limits: {
+            queries: 8,
+            rangeDays: 366,
+            retentionDays: 90,
+            hourlyDays: 31,
+            responseBytes: 65536,
+          },
+          workflow: [
+            "Discover site IDs",
+            "Validate the scope and filter",
+            "Execute with an explicit reporting time zone",
+          ],
+          example: {
+            type: "overview",
+            subject: { type: "site", id: "<site id>" },
+            timeRange: {
+              kind: "preset",
+              preset: "last_7_days",
+              timeZone: "UTC",
+            },
+            filter: { type: "dsl", expression: 'geo.country eq "US"' },
+          },
+          time: "Absolute end is exclusive. A batch shares a clock, not a database snapshot.",
+          filter:
+            "Combine two filters with other and operator (and/or). Keep scope with converted expressions. Saved filters require analysis:read and team visibility.",
+        }
+      : {}),
+    fields,
+    savedFilters: principal.scopes.includes("analysis:read"),
+    ...(detail === "schema"
+      ? {
+          schema: z.toJSONSchema(schemas[topic], { io: "input" }),
+          ...(topic === "query"
+            ? {
+                params: Object.fromEntries(
+                  Object.entries(options)
+                    .filter(([key]) => allowedTypes.some((t) => t === key))
+                    .map(([key, value]) => [
+                      key,
+                      z.toJSONSchema(value, { io: "input" }),
+                    ]),
+                ),
+              }
+            : {}),
+        }
+      : {}),
+  };
+}
+export function describeMcpDiscovery(type: string, principal: ScopePrincipal) {
+  if (type === "dimension") return { dimensions: fields };
+  if (type === "metric")
+    return {
+      comparison: comparisonParams.shape.metrics.unwrap().element.options,
+      performance: performanceMetric.options,
+    };
+  if (type === "filter_field") return { fields };
+  if (type === "capability") {
+    const allowedTypes = allowedQueryTypes(principal);
+    return {
+      queries: allowedTypes,
+      teamQueries: allowedTypes.filter((t) => registry[t].subject !== "site"),
+      siteQueries: allowedTypes.filter((t) => registry[t].subject !== "team"),
+    };
+  }
+  throw Error("invalid_input");
+}
+type BatchQuery = z.infer<typeof schemas.query_batch>["queries"][number];
+export async function executeMcpQueryBatch<T>(
+  args: unknown,
+  run: (query: BatchQuery, signal: AbortSignal) => Promise<T>,
+  signal: AbortSignal,
+  now: number,
+) {
+  const { queries } = schemas.query_batch.parse(args);
+  if (new Set(queries.map((q) => q.id)).size !== queries.length)
+    throw Error("duplicate_id");
+  const results = await runWithDimensionPageBatch(() =>
+    executeBoundedBatch(
+      queries.map((q) => ({
+        id: q.id,
+        weight:
+          q.type === "overview"
+            ? 1
+            : [
+                  "retention",
+                  "cross_breakdown",
+                  "funnel",
+                  "comparison",
+                  "comparison_breakdown",
+                  "team_sites",
+                ].includes(q.type)
+              ? 4
+              : 2,
+        run: (abort: AbortSignal) => run(q, abort),
+      })),
+      {
+        maxConcurrency: 2,
+        maxWeight: 12,
+        signal,
+        deadlineMs: now + 15000,
+      },
+    ),
+  );
+  // Account for both the structured object and the JSON escaped in SDK text.
+  // Reserve space for every error first, then admit smaller results first.
+  const size = (r: unknown) =>
+    serializedUtf8ByteLength(r) + serializedUtf8ByteLength(JSON.stringify(r));
+  const bounded = results.map((r) => ({
+    id: r.id,
+    ok: false as const,
+    error: {
+      code: "response_too_large",
+      retry: "Reduce page size or query separately.",
+    },
+  }));
+  let remaining = 60000 - bounded.reduce((total, r) => total + size(r), 0);
+  const included = new Set<number>();
+  for (const { index, cost } of results
+    .map((r, index) => ({ index, cost: size(r) - size(bounded[index]) }))
+    .sort((a, b) => a.cost - b.cost)) {
+    if (cost > remaining) break;
+    included.add(index);
+    remaining -= cost;
+  }
+  const output = results.map((r, index) =>
+    included.has(index) ? r : bounded[index],
+  );
+  return {
+    asOf: now,
+    results: output,
+    partial: output.some((r) => !r.ok),
+  };
+}
+export function toolsFor(
+  env: Env,
+  principal: Principal,
+  signal: AbortSignal,
+  capturedAtMs = Date.now(),
+) {
+  const { teamId, siteIds } = principal;
+  const access = siteAccess(principal);
+  const all = access.kind === "all";
+  const canReadDefinitions = principal.scopes.includes("analysis:read");
+  const allowedTypes = allowedQueryTypes(principal);
   const db = createDatabaseRuntime(env.DB);
-  const now = Date.now();
+  const now = capturedAtMs;
   const definitions = createAnalysisDefinitionReader(env, principal);
   const fingerprints = new WeakMap<object, string>();
   const sites = new Map<string, Promise<unknown>>();
@@ -774,117 +969,15 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
           principal.grantId,
           principal.scopes,
         );
-      case "get_help": {
-        const { topic: requested, detail, item } = schemas.get_help.parse(args);
-        if (requested !== undefined && !Object.hasOwn(schemas, requested))
-          throw Error("invalid_topic");
-        const topic = requested as Tool | undefined;
-        if (item) {
-          if (topic !== "query") throw Error("invalid_topic");
-          return {
-            item,
-            operation: registry[item].operation,
-            available: allowedTypes.includes(item),
-            subject: registry[item].subject,
-            requiredScopes: requiredScopes(registry[item].scope),
-            params: z.toJSONSchema(options[item], { io: "input" }),
-            scope: registry[item].scope,
-            example: {
-              type: item,
-              subject:
-                registry[item].subject === "team"
-                  ? { type: "team", id: "<team id>" }
-                  : { type: "site", id: "<site id>" },
-              mode: "validate",
-            },
-          };
-        }
-        if (!topic)
-          return {
-            tools: Object.fromEntries(
-              Object.entries(help).filter(([key]) =>
-                visible(key as Tool, principal),
-              ),
-            ),
-          };
-        if (!visible(topic, principal)) throw Error("denied");
-        return {
-          description: help[topic],
-          ...(detail === "full"
-            ? {
-                limits: {
-                  queries: 8,
-                  rangeDays: 366,
-                  retentionDays: 90,
-                  hourlyDays: 31,
-                  responseBytes: 65536,
-                },
-                workflow: [
-                  "Discover site IDs",
-                  "Validate the scope and filter",
-                  "Execute with an explicit reporting time zone",
-                ],
-                example: {
-                  type: "overview",
-                  subject: { type: "site", id: "<site id>" },
-                  timeRange: {
-                    kind: "preset",
-                    preset: "last_7_days",
-                    timeZone: "UTC",
-                  },
-                  filter: { type: "dsl", expression: 'geo.country eq "US"' },
-                },
-                time: "Absolute end is exclusive. A batch shares a clock, not a database snapshot.",
-                filter:
-                  "Combine two filters with other and operator (and/or). Keep scope with converted expressions. Saved filters require analysis:read and team visibility.",
-              }
-            : {}),
-          fields,
-          savedFilters: principal.scopes.includes("analysis:read"),
-          ...(detail === "schema"
-            ? {
-                schema: z.toJSONSchema(schemas[topic], { io: "input" }),
-                ...(topic === "query"
-                  ? {
-                      params: Object.fromEntries(
-                        Object.entries(options)
-                          .filter(([key]) =>
-                            allowedTypes.some((t) => t === key),
-                          )
-                          .map(([key, value]) => [
-                            key,
-                            z.toJSONSchema(value, { io: "input" }),
-                          ]),
-                      ),
-                    }
-                  : {}),
-              }
-            : {}),
-        };
-      }
+      case "get_help":
+        return describeMcpTool(principal, args);
       case "get_context":
         return {
           teamId,
           authentication: principal.kind,
           ...(principal.kind === "oauth"
             ? {
-                reauthorization: {
-                  method:
-                    "Register requested scopes if necessary, then start a new PKCE authorization with explicit consent.",
-                  queryScopes: Object.fromEntries(
-                    queryTypes.options.map((t) => [
-                      t,
-                      requiredScopes(registry[t].scope),
-                    ]),
-                  ),
-                  journeyScopes: requiredScopes("journey:read"),
-                  scopesByTool: Object.fromEntries(
-                    Object.entries(extra).map(([tool, entry]) => [
-                      tool,
-                      requiredScopes(entry.scope),
-                    ]),
-                  ),
-                },
+                reauthorization: mcpAuthorizationHints(),
               }
             : {}),
           siteAccess: all ? "team" : "restricted",
@@ -1013,69 +1106,8 @@ export function toolsFor(env: Env, principal: Principal, signal: AbortSignal) {
       }
       case "query":
         return run(query.parse(args), signal);
-      case "query_batch": {
-        const { queries } = schemas.query_batch.parse(args);
-        if (new Set(queries.map((q) => q.id)).size !== queries.length)
-          throw Error("duplicate_id");
-        const results = await runWithDimensionPageBatch(() =>
-          executeBoundedBatch(
-            queries.map((q) => ({
-              id: q.id,
-              weight:
-                q.type === "overview"
-                  ? 1
-                  : [
-                        "retention",
-                        "cross_breakdown",
-                        "funnel",
-                        "comparison",
-                        "comparison_breakdown",
-                        "team_sites",
-                      ].includes(q.type)
-                    ? 4
-                    : 2,
-              run: (abort: AbortSignal) => run(q, abort),
-            })),
-            {
-              maxConcurrency: 2,
-              maxWeight: 12,
-              signal,
-              deadlineMs: now + 15000,
-            },
-          ),
-        );
-        // Account for both the structured object and the JSON escaped in SDK text.
-        // Reserve space for every error first, then admit smaller results first.
-        const size = (r: unknown) =>
-          serializedUtf8ByteLength(r) +
-          serializedUtf8ByteLength(JSON.stringify(r));
-        const bounded = results.map((r) => ({
-          id: r.id,
-          ok: false as const,
-          error: {
-            code: "response_too_large",
-            retry: "Reduce page size or query separately.",
-          },
-        }));
-        let remaining =
-          60000 - bounded.reduce((total, r) => total + size(r), 0);
-        const included = new Set<number>();
-        for (const { index, cost } of results
-          .map((r, index) => ({ index, cost: size(r) - size(bounded[index]) }))
-          .sort((a, b) => a.cost - b.cost)) {
-          if (cost > remaining) break;
-          included.add(index);
-          remaining -= cost;
-        }
-        const output = results.map((r, index) =>
-          included.has(index) ? r : bounded[index],
-        );
-        return {
-          asOf: now,
-          results: output,
-          partial: output.some((r) => !r.ok),
-        };
-      }
+      case "query_batch":
+        return executeMcpQueryBatch(args, run, signal, now);
     }
   };
 }

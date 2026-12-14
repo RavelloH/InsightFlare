@@ -15,6 +15,7 @@ interface SystemSettingsGuideDialogProps {
   title: string;
   description: string;
   steps: string[];
+  triggerClassName?: string;
   links?: Readonly<Record<number, { label: string; href: string }>>;
 }
 
@@ -24,11 +25,17 @@ export function SystemSettingsGuideDialog({
   description,
   steps,
   links,
+  triggerClassName,
 }: SystemSettingsGuideDialogProps) {
   return (
     <ResponsiveDialog>
       <ResponsiveDialogTrigger asChild>
-        <Button type="button" variant="outline" size="sm">
+        <Button
+          type="button"
+          variant="outline"
+          size="default"
+          className={triggerClassName}
+        >
           <RiBookOpenLine data-icon="inline-start" />
           {triggerLabel}
         </Button>

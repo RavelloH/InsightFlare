@@ -113,9 +113,14 @@ export function AnalyticsEngineSetup({
         <>
           <AnalyticsEngineDeployAction locale={locale} messages={messages} />
           <AnalyticsEngineManualSetup messages={messages}>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {reason === "disabled" ? (
-                <Button variant="outline" asChild>
+                <Button
+                  variant="outline"
+                  size="default"
+                  className="w-full"
+                  asChild
+                >
                   <a
                     href={
                       setup.enableUrl ||
@@ -129,7 +134,12 @@ export function AnalyticsEngineSetup({
                   </a>
                 </Button>
               ) : reason === "writer_not_bound" ? (
-                <Button variant="outline" asChild>
+                <Button
+                  variant="outline"
+                  size="default"
+                  className="w-full"
+                  asChild
+                >
                   <a
                     href="https://insightflare.net/docs"
                     target="_blank"
@@ -140,7 +150,12 @@ export function AnalyticsEngineSetup({
                   </a>
                 </Button>
               ) : (
-                <Button variant="outline" asChild>
+                <Button
+                  variant="outline"
+                  size="default"
+                  className="w-full"
+                  asChild
+                >
                   <Link
                     href={`/${locale}/app/manage/system-settings#analytics-engine`}
                   >
@@ -151,6 +166,7 @@ export function AnalyticsEngineSetup({
               )}
               <SystemSettingsGuideDialog
                 triggerLabel={copy.guide}
+                triggerClassName="w-full"
                 title={settings.analyticsEngineGuideTitle}
                 description={settings.analyticsEngineGuideDescription}
                 steps={settings.analyticsEngineGuideSteps}

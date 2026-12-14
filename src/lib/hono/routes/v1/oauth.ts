@@ -12,23 +12,31 @@ import { createDatabaseRuntime } from "@/lib/db";
 import { createEdgeSiteAnalyticsRuntime } from "@/lib/edge/analytics/composition";
 import { includesSite, siteAccess } from "@/lib/edge/auth/principal";
 import type { Env } from "@/lib/edge/types";
+import { GrantAccessResolver } from "@/lib/oauth/grant-access";
 import { readInstance } from "@/lib/oauth/instance";
-import { OAuthStore } from "@/lib/oauth/store";
+import { UserOAuthStore } from "@/lib/oauth/user-store";
 
 // Deliberately narrow API OAuth boundary. Unknown routes never reach API-key handlers.
-export async function oauthApi(request: Request, env: Env, token: string) {
+export async function oauthApi(
+  request: Request,
+  env: Env,
+  token: string,
+  stagedStore?: UserOAuthStore,
+) {
   const url = new URL(request.url),
-    issuer = (await readInstance(env))?.publicOrigin;
+    instance = await readInstance(env),
+    issuer = instance?.publicOrigin;
   if (!issuer || !issuer.startsWith("https://") || url.origin !== issuer)
     return new Response(null, { status: 401 });
-  const principal = await new OAuthStore(
-    createDatabaseRuntime(env.DB),
-  ).authenticate(token, issuer + "/api/v1");
+  const store =
+    stagedStore ??
+    new UserOAuthStore(createDatabaseRuntime(env.DB), instance?.epoch ?? "");
+  const identity = await store.authenticate(token, issuer + "/api/v1");
   const challenge =
     'Bearer resource_metadata="' +
     issuer +
     '/.well-known/oauth-protected-resource/api/v1"';
-  if (!principal)
+  if (!identity)
     return new Response(null, {
       status: 401,
       headers: { "WWW-Authenticate": challenge },
@@ -48,7 +56,7 @@ export async function oauthApi(request: Request, env: Env, token: string) {
   if (
     !match ||
     !Object.hasOwn(handlers, match[2]) ||
-    !principal.scopes.includes("analytics:read")
+    !identity.scopes.includes("analytics:read")
   )
     return new Response(null, {
       status: 403,
@@ -57,7 +65,11 @@ export async function oauthApi(request: Request, env: Env, token: string) {
       },
     });
   const siteId = match[1];
-  if (!includesSite(siteAccess(principal), siteId))
+  const principal = await new GrantAccessResolver(
+    store.db,
+    identity,
+  ).resolveSite(siteId);
+  if (!principal || !includesSite(siteAccess(principal), siteId))
     return new Response(null, { status: 404 });
   const handler = handlers[match[2] as keyof typeof handlers];
   return handler(

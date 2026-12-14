@@ -1,6 +1,4 @@
 import { useState } from "react";
-import { AutoResizer } from "@insightflare/ui/auto-resizer";
-import { AutoTransition } from "@insightflare/ui/auto-transition";
 import {
   Card,
   CardContent,
@@ -8,9 +6,10 @@ import {
   CardHeader,
   CardTitle,
 } from "@insightflare/ui/card";
+import { Disclosure } from "@insightflare/ui/disclosure";
 import { Spinner } from "@insightflare/ui/spinner";
 import { Switch } from "@insightflare/ui/switch";
-import { RiArrowDownSLine, RiArrowRightUpLine } from "@remixicon/react";
+import { RiArrowRightUpLine } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
@@ -29,7 +28,6 @@ export function AutomaticIssueFeedbackSettingsClient({
   userId: string;
 }) {
   const t = messages.systemSettings.automaticIssueFeedback;
-  const [expanded, setExpanded] = useState(false);
   const [saving, setSaving] = useState(false);
   const config = useQuery({
     queryKey: ["dashboard", "automatic-issue-feedback-config", userId],
@@ -82,37 +80,9 @@ export function AutomaticIssueFeedbackSettingsClient({
         ) : config.data?.enabled && !config.data.effective ? (
           <p className="text-xs text-muted-foreground">{t.inactive}</p>
         ) : null}
-        <div className="border-t border-foreground/10 pt-3">
-          <button
-            type="button"
-            className="flex w-full items-center justify-between gap-2 text-left text-sm font-medium"
-            aria-expanded={expanded}
-            onClick={() => setExpanded(!expanded)}
-          >
-            {t.privacy}
-            <RiArrowDownSLine
-              className={
-                expanded
-                  ? "size-4 rotate-180 transition-transform"
-                  : "size-4 transition-transform"
-              }
-            />
-          </button>
-          <AutoResizer initial={false} duration={0.24}>
-            <AutoTransition
-              initial={false}
-              transitionKey={expanded ? "open" : "closed"}
-              type="fade"
-              duration={0.16}
-            >
-              {expanded ? (
-                <div className="space-y-2 pt-3 text-xs text-muted-foreground">
-                  <p>{t.included}</p>
-                </div>
-              ) : null}
-            </AutoTransition>
-          </AutoResizer>
-        </div>
+        <Disclosure title={t.privacy}>
+          <p>{t.included}</p>
+        </Disclosure>
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-foreground/10 pt-3">
           <p className="text-xs text-muted-foreground">{t.audit}</p>
           <Link

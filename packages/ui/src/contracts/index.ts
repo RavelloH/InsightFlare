@@ -5,6 +5,7 @@ export {
 } from "../components/ui/button.contract";
 export { cardContract } from "../components/ui/card.contract";
 export * from "../components/ui/composites.contract";
+export { disclosureContract } from "../components/ui/disclosure.contract";
 export { inputContract, inputFixtures } from "../components/ui/input.contract";
 export { jsonTreeContract } from "../components/ui/json-tree.contract";
 export { metricSummaryGridContract } from "../components/ui/metric-summary-grid.contract";

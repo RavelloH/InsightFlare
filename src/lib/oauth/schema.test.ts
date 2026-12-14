@@ -23,14 +23,18 @@ for (const mode of ["install", "upgrade"]) {
         for (const migration of migrations)
           if (migration.file >= "0052") db.exec(migration.sql);
       db.exec(`INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('c','client','[]','manual',1);
- INSERT INTO oauth_grants(id,client_id,user_id,team_id,resource,redirect_uri,scope,expires_at) VALUES('g','c','u','t','https://example.org/mcp','https://example.org','analytics:read',1);
- INSERT INTO oauth_grant_sites VALUES('g','s');
+ INSERT INTO oauth_grants(id,client_id,user_id,access_mode,resource,redirect_uri,scope,expires_at) VALUES('g','c','u','sites','https://example.org/mcp','https://example.org','analytics:read',1);
+ INSERT INTO oauth_grant_sites VALUES('g','s','t');
  DELETE FROM sites WHERE id='s';`);
       expect(db.prepare("SELECT * FROM oauth_grant_sites").all()).toEqual([]);
       expect(db.prepare("SELECT id FROM oauth_grants").get()).toEqual({
         id: "g",
       });
       db.exec("DELETE FROM team_members");
+      expect(db.prepare("SELECT id FROM oauth_grants").get()).toEqual({
+        id: "g",
+      });
+      db.exec("DELETE FROM teams WHERE id='t'; DELETE FROM users WHERE id='u'");
       expect(db.prepare("SELECT * FROM oauth_grants").all()).toEqual([]);
       expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     } finally {

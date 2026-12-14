@@ -80,6 +80,7 @@ import {
   type ComponentCategoryId,
   defineComponentContract,
   dialogContract,
+  disclosureContract,
   drawerContract,
   dropdownMenuContract,
   fieldContract,
@@ -357,6 +358,11 @@ const ClickableTableCellGalleryPreview = Object.assign(
 );
 
 const galleryContracts = {
+  disclosure: registerPropCards(disclosureContract, [
+    propCard("open", [propValue(false), propValue(true)]),
+    propCard("disabled", [propValue(false), propValue(true)]),
+    propCard("border", [propValue(false), propValue(true)]),
+  ]),
   asyncContent: registerPropCards(asyncContentContract, [
     propCard("loading", [propValue(false), propValue(true)]),
     propCard("hasContent", [propValue(true), propValue(false)]),
@@ -2433,6 +2439,12 @@ export const uiGalleryRegistry: readonly UiGalleryEntry[] = [
     packageType: "ui",
     apiEntry: "@insightflare/ui/badge",
     contract: galleryContracts.badge,
+  },
+  {
+    slug: "disclosure",
+    packageType: "ui",
+    apiEntry: "@insightflare/ui/disclosure",
+    contract: galleryContracts.disclosure,
   },
   {
     slug: "async-content",

@@ -117,6 +117,11 @@
       "development": "./src/components/ui/dialog.tsx",
       "import": "./dist/components/ui/dialog.js"
     },
+    "./disclosure": {
+      "types": "./dist/components/ui/disclosure.d.ts",
+      "development": "./src/components/ui/disclosure.tsx",
+      "import": "./dist/components/ui/disclosure.js"
+    },
     "./drawer": {
       "types": "./dist/components/ui/drawer.d.ts",
       "development": "./src/components/ui/drawer.tsx",

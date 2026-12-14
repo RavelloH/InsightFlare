@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as LocaleRouteImport } from './routes/$locale'
 import { Route as LocaleAppRouteImport } from './routes/$locale.app'
+import { Route as LocaleAuthorizeRouteImport } from './routes/$locale.authorize'
 import { Route as LocaleInviteRouteImport } from './routes/$locale.invite'
 import { Route as LocaleLoginRouteImport } from './routes/$locale.login'
 import { Route as LocaleResetPasswordRouteImport } from './routes/$locale.reset-password'
@@ -89,6 +90,11 @@ const LocaleRoute = LocaleRouteImport.update({
 const LocaleAppRoute = LocaleAppRouteImport.update({
   id: '/app',
   path: '/app',
+  getParentRoute: () => LocaleRoute,
+} as any)
+const LocaleAuthorizeRoute = LocaleAuthorizeRouteImport.update({
+  id: '/authorize',
+  path: '/authorize',
   getParentRoute: () => LocaleRoute,
 } as any)
 const LocaleInviteRoute = LocaleInviteRouteImport.update({
@@ -453,6 +459,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/$locale': typeof LocaleRouteWithChildren
   '/$locale/app': typeof LocaleAppRouteWithChildren
+  '/$locale/authorize': typeof LocaleAuthorizeRoute
   '/$locale/invite': typeof LocaleInviteRoute
   '/$locale/login': typeof LocaleLoginRoute
   '/$locale/reset-password': typeof LocaleResetPasswordRoute
@@ -520,6 +527,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/$locale': typeof LocaleRouteWithChildren
+  '/$locale/authorize': typeof LocaleAuthorizeRoute
   '/$locale/invite': typeof LocaleInviteRoute
   '/$locale/login': typeof LocaleLoginRoute
   '/$locale/reset-password': typeof LocaleResetPasswordRoute
@@ -585,6 +593,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/$locale': typeof LocaleRouteWithChildren
   '/$locale/app': typeof LocaleAppRouteWithChildren
+  '/$locale/authorize': typeof LocaleAuthorizeRoute
   '/$locale/invite': typeof LocaleInviteRoute
   '/$locale/login': typeof LocaleLoginRoute
   '/$locale/reset-password': typeof LocaleResetPasswordRoute
@@ -655,6 +664,7 @@ export interface FileRouteTypes {
     | '/'
     | '/$locale'
     | '/$locale/app'
+    | '/$locale/authorize'
     | '/$locale/invite'
     | '/$locale/login'
     | '/$locale/reset-password'
@@ -722,6 +732,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/$locale'
+    | '/$locale/authorize'
     | '/$locale/invite'
     | '/$locale/login'
     | '/$locale/reset-password'
@@ -786,6 +797,7 @@ export interface FileRouteTypes {
     | '/'
     | '/$locale'
     | '/$locale/app'
+    | '/$locale/authorize'
     | '/$locale/invite'
     | '/$locale/login'
     | '/$locale/reset-password'
@@ -877,6 +889,13 @@ declare module '@tanstack/react-router' {
       path: '/app'
       fullPath: '/$locale/app'
       preLoaderRoute: typeof LocaleAppRouteImport
+      parentRoute: typeof LocaleRoute
+    }
+    '/$locale/authorize': {
+      id: '/$locale/authorize'
+      path: '/authorize'
+      fullPath: '/$locale/authorize'
+      preLoaderRoute: typeof LocaleAuthorizeRouteImport
       parentRoute: typeof LocaleRoute
     }
     '/$locale/invite': {
@@ -1508,6 +1527,7 @@ const LocaleShareSlugRouteWithChildren = LocaleShareSlugRoute._addFileChildren(
 
 interface LocaleRouteChildren {
   LocaleAppRoute: typeof LocaleAppRouteWithChildren
+  LocaleAuthorizeRoute: typeof LocaleAuthorizeRoute
   LocaleInviteRoute: typeof LocaleInviteRoute
   LocaleLoginRoute: typeof LocaleLoginRoute
   LocaleResetPasswordRoute: typeof LocaleResetPasswordRoute
@@ -1518,6 +1538,7 @@ interface LocaleRouteChildren {
 
 const LocaleRouteChildren: LocaleRouteChildren = {
   LocaleAppRoute: LocaleAppRouteWithChildren,
+  LocaleAuthorizeRoute: LocaleAuthorizeRoute,
   LocaleInviteRoute: LocaleInviteRoute,
   LocaleLoginRoute: LocaleLoginRoute,
   LocaleResetPasswordRoute: LocaleResetPasswordRoute,
