@@ -75,6 +75,7 @@ import {
   pageResult,
   paginationBinding,
 } from "@/lib/pagination";
+import { sha256Hex } from "@/lib/sha256";
 import { DEFAULT_SITE_SCRIPT_SETTINGS } from "@/lib/site-settings";
 type SiteResource = z.infer<typeof SiteResourceSchema>;
 type FunnelResource = z.infer<typeof FunnelResourceSchema>;
@@ -207,6 +208,18 @@ async function funnelResource(row: FunnelRow): Promise<FunnelResource> {
       analysis: `/api/v1/sites/${row.site_id}/analytics/funnel-analysis`,
     },
   };
+}
+export function goalVersion(value: GoalResource) {
+  return sha256Hex(
+    JSON.stringify([
+      value.id,
+      value.siteId,
+      value.name,
+      value.filterDslVersion,
+      value.filterDsl,
+      value.updatedAt,
+    ]),
+  );
 }
 async function goalResource(row: GoalRow): Promise<GoalResource> {
   const config = goalConfig(row);
@@ -915,23 +928,43 @@ export function createResourceApplicationService(
             return failed("invalid_input") as never;
           throw error;
         }
-        const id = crypto.randomUUID();
+        const id = context.goalCreateKey
+          ? "mcp_" +
+            (await sha256Hex(
+              JSON.stringify([context.teamId, site.id, context.goalCreateKey]),
+            ))
+          : crypto.randomUUID();
         const now = Math.floor(Date.now() / 1_000);
-        await database(env).run(
-          compileD1Mutation(
-            insert(schema.analysis_definitions, {
-              id: param(id),
-              site_id: param(site.id),
-              kind: param("goal"),
-              name: param(value.name.trim()),
-              config_json: param(encoded.configJson),
-              config_version: param(encoded.configVersion),
-              created_at: param(now),
-              updated_at: param(now),
-            }),
-            { tag: "api_v1.goals.insert" },
-          ),
-        );
+        try {
+          await database(env).run(
+            compileD1Mutation(
+              insert(schema.analysis_definitions, {
+                id: param(id),
+                site_id: param(site.id),
+                kind: param("goal"),
+                name: param(value.name.trim()),
+                config_json: param(encoded.configJson),
+                config_version: param(encoded.configVersion),
+                created_at: param(now),
+                updated_at: param(now),
+              }),
+              { tag: "api_v1.goals.insert" },
+            ),
+          );
+        } catch (error) {
+          if (!context.goalCreateKey) throw error;
+          // The primary key arbitrates simultaneous retries. Never replace an
+          // existing definition or resurrect an archived goal on a retry.
+          const prior = await goalById(env, site.id, id);
+          if (!prior) throw error;
+          if (
+            prior.name !== value.name.trim() ||
+            prior.config_json !== encoded.configJson ||
+            prior.config_version !== encoded.configVersion
+          )
+            return failed("invalid_input") as never;
+          return ok(await goalResource(prior)) as never;
+        }
         return ok(
           await goalResource({
             id,
@@ -955,9 +988,15 @@ export function createResourceApplicationService(
         if (operation === "goals.get") {
           return ok(await goalResource(goal)) as never;
         }
+        if (
+          context.expectedGoalVersion &&
+          context.expectedGoalVersion !==
+            (await goalVersion(await goalResource(goal)))
+        )
+          return failed("not_found") as never;
         if (operation === "goals.delete") {
           const now = Math.floor(Date.now() / 1_000);
-          await database(env).run(
+          const mutation = await database(env).run(
             compileD1Mutation(
               update(schema.analysis_definitions, (columns) => ({
                 set: {
@@ -968,12 +1007,21 @@ export function createResourceApplicationService(
                   eq(columns.id, param(goal.id)),
                   eq(columns.site_id, param(site.id)),
                   eq(columns.kind, param("goal")),
+                  ...(context.expectedGoalVersion
+                    ? [
+                        eq(columns.name, param(goal.name)),
+                        eq(columns.config_json, param(goal.config_json)),
+                        eq(columns.updated_at, param(goal.updated_at)),
+                      ]
+                    : []),
                   isNull(columns.archived_at),
                 ),
               })),
               { tag: "api_v1.goals.archive" },
             ),
           );
+          if (context.expectedGoalVersion && mutation.meta.changes !== 1)
+            return failed("not_found") as never;
           return ok(undefined) as never;
         }
         const value =
@@ -993,7 +1041,7 @@ export function createResourceApplicationService(
         }
         const now = Math.floor(Date.now() / 1_000);
         const name = value.name?.trim() || goal.name;
-        await database(env).run(
+        const mutation = await database(env).run(
           compileD1Mutation(
             update(schema.analysis_definitions, (columns) => ({
               set: {
@@ -1006,12 +1054,21 @@ export function createResourceApplicationService(
                 eq(columns.id, param(goal.id)),
                 eq(columns.site_id, param(site.id)),
                 eq(columns.kind, param("goal")),
+                ...(context.expectedGoalVersion
+                  ? [
+                      eq(columns.name, param(goal.name)),
+                      eq(columns.config_json, param(goal.config_json)),
+                      eq(columns.updated_at, param(goal.updated_at)),
+                    ]
+                  : []),
                 isNull(columns.archived_at),
               ),
             })),
             { tag: "api_v1.goals.update" },
           ),
         );
+        if (context.expectedGoalVersion && mutation.meta.changes !== 1)
+          return failed("not_found") as never;
         return ok(
           await goalResource({
             ...goal,

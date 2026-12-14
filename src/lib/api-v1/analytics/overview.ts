@@ -38,7 +38,8 @@ import {
   resolveFilterScope,
   savedFilterScopePreferenceFromDocument,
 } from "@/lib/edge/analytics/contract";
-import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
+import type { AnalyticsPrincipal } from "@/lib/edge/auth/principal";
+import { aggregateFilter } from "@/lib/edge/auth/principal";
 import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
 import { filterUsesRequestClock } from "@/lib/filter-contract/filter-types";
 import { sha256Hex } from "@/lib/sha256";
@@ -315,7 +316,7 @@ export async function resolveApiV1Filter(
 }
 export async function executeApiV1SiteOverview(
   input: unknown,
-  principal: ApiKeyPrincipal,
+  principal: AnalyticsPrincipal,
   siteId: string,
   executor: AnalyticsQueryExecutor,
   executionContext: QueryExecutionContext,
@@ -359,6 +360,12 @@ export async function executeApiV1SiteOverview(
     executionContext.signal,
   );
   if (!filter.ok) return filter;
+  if (
+    "kind" in principal &&
+    filter.value.root &&
+    !aggregateFilter(filter.value.root)
+  )
+    return { ok: false, error: { kind: "missing_scope" } };
   const metricCount = parsed.value.metrics?.length ?? 3;
 
   return {

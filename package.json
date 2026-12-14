@@ -103,6 +103,7 @@
     "@iconify/react": "^6.0.3",
     "@insightflare/product-ui": "0.8.0",
     "@insightflare/ui": "0.8.0",
+    "@modelcontextprotocol/server": "2.4.0",
     "@noble/hashes": "^2.4.0",
     "@number-flow/react": "^0.6.2",
     "@remixicon/react": "^4.9.0",
