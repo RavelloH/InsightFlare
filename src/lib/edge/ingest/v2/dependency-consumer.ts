@@ -1,6 +1,5 @@
 import type { DatabaseRuntime, DatabaseStatement } from "@/lib/db";
 import { ORPHAN_CUSTOM_EVENT_TIMEOUT_MS } from "@/lib/edge/ingest/constants";
-import { expandCustomEventDataJson } from "@/lib/edge/ingest/custom-event-json";
 import { toUnixSeconds } from "@/lib/edge/ingest/time";
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 
@@ -16,6 +15,7 @@ import {
   isExpiredVisitPatch,
   persistDependencyOutcomes,
 } from "./deps";
+import { type ExistingEventFact, sameTransportFact } from "./event-preflight";
 import type { LegacyEventRecord } from "./lines";
 import type { ReducerState } from "./state";
 import type { VisitorCandidate } from "./visitor-index";
@@ -195,14 +195,17 @@ export async function consumeDependencies(input: {
   const eventIds = due
     .filter(([, dep]) => dep.kind === "event")
     .map(([key]) => key.slice("event\u0000".length));
-  const existing = new Set<string>();
+  const existing = new Map<string, ExistingEventFact>();
   if (eventIds.length) {
-    const rows = await db.all<{ event_id: string }>({
-      sql: `SELECT event_id FROM events WHERE site_pk = ? AND event_id IN (${eventIds.map(() => "?").join(",")})`,
+    const rows = await db.all<ExistingEventFact>({
+      sql: `SELECT e.event_id, e.event_name_id, n.name, e.occurred_at, e.sequence, e.source,
+          e.visit_id, e.session_id, e.visitor_id, e.user_id, e.properties_json
+        FROM events e JOIN event_names n ON n.id = e.event_name_id
+        WHERE e.site_pk = ? AND e.event_id IN (${eventIds.map(() => "?").join(",")})`,
       bindings: [sitePk, ...eventIds],
       tag: "ingest.v2.dependency.events",
     });
-    for (const row of rows.results) existing.add(row.event_id);
+    for (const row of rows.results) existing.set(row.event_id, row);
   }
   result.statements = probeStatements;
 
@@ -327,14 +330,25 @@ export async function consumeDependencies(input: {
       record = readLegacyEventRecord(storage, dep.seq, id);
       if (record.visitId !== dep.visitId)
         throw new Error("LogDO event dependency parent mismatch");
-      const expanded = existing.has(id)
-        ? undefined
-        : expandCustomEventDataJson(record.eventDataJson);
-      if (expanded && !expanded.ok) {
-        // The event was already in the confirmed main interval, but its
-        // own dependency has not been resolved. Isolate even if the
-        // parent is absent, rather than silently aging out invalid JSON.
-        quarantineInvalidEvent(storage, state, dep.seq, id, now);
+      const converted = m3RecordFromWal(record);
+      const persisted = existing.get(id);
+      const error = !converted.ok
+        ? converted.error
+        : persisted && !sameTransportFact(persisted, converted.record)
+          ? "conflicting_event_id"
+          : null;
+      if (!converted.ok || error !== null) {
+        // The main receipt covers the deferred line, not its fact. A
+        // persisted ID is only proof of a retry when its immutable content
+        // matches. Quarantine a proven conflict without emitting effects.
+        quarantineInvalidEvent(
+          storage,
+          state,
+          dep.seq,
+          id,
+          now,
+          error ?? "invalid_m3_event",
+        );
         input.onEventChange?.(id);
         input.onDependencyResolved?.([id]);
         input.forceKeys?.add(key);
@@ -348,11 +362,6 @@ export async function consumeDependencies(input: {
       // parent, so persist it on the first attempt. The dependency only
       // remains to enrich effects once the parent is known.
       if (!existing.has(id)) {
-        if (!expanded?.ok)
-          throw new Error("LogDO missing validated dependency payload");
-        const converted = m3RecordFromWal(record);
-        if (!converted.ok)
-          throw new Error("LogDO missing validated dependency payload");
         business = writer.planBatch([converted.record], { sitePk });
       }
       if (parent) {

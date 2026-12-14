@@ -32,7 +32,7 @@ export interface PreflightResult {
   conflicts: { seq: number; eventId: string; error: EventConflict }[];
 }
 
-interface ExistingRow {
+export interface ExistingEventFact {
   event_id: string;
   event_name_id: number;
   name: string;
@@ -73,7 +73,10 @@ export function jsonSemanticEqual(left: unknown, right: unknown): boolean {
   );
 }
 
-function sameTransportFact(row: ExistingRow, record: M3EventRecord): boolean {
+export function sameTransportFact(
+  row: ExistingEventFact,
+  record: M3EventRecord,
+): boolean {
   const system = record.systemId !== null;
   return (
     row.name === record.eventName &&
@@ -107,11 +110,11 @@ export async function preflightEvents(
 ): Promise<PreflightResult> {
   const result: PreflightResult = { duplicates: [], conflicts: [] };
   if (!events.length) return result;
-  const existing = new Map<string, ExistingRow>();
+  const existing = new Map<string, ExistingEventFact>();
   for (const chunk of chunks([
     ...new Set(events.map((e) => e.record.eventId)),
   ])) {
-    const rows = await db.all<ExistingRow>({
+    const rows = await db.all<ExistingEventFact>({
       sql: `SELECT e.event_id, e.event_name_id, n.name, e.occurred_at, e.sequence, e.source,
           e.visit_id, e.session_id, e.visitor_id, e.user_id, e.properties_json
         FROM events e JOIN event_names n ON n.id = e.event_name_id

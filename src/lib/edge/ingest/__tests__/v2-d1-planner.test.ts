@@ -1006,6 +1006,63 @@ describe("LogDO dependency flush integration", () => {
     },
   );
 
+  it("compares persisted legacy dependency facts semantically before resolving them", async () => {
+    const { storage, engine, ev } = setup();
+    const { d1, db, seed } = database();
+    try {
+      seed("persisted");
+      d1.db
+        .exec(`INSERT INTO event_names(id,site_pk,name,created_at) VALUES (1,1,'click',1);
+        INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,visit_id,
+          properties_json,node_count,payload_bytes)
+        VALUES (1,'migrated',1,2000,2345,'unknown','persisted','{"button":"buy","n":1.0}',3,24),
+               (1,'conflict',1,2000,2345,'unknown','persisted','{"button":"other"}',2,18);`);
+      const same = ev(
+        event("migrated", "persisted", '{"n":1,"button":"buy"}'),
+      ).line;
+      const conflict = ev(event("conflict", "persisted")).line;
+      ev(event("good", "persisted"));
+      const onDependencyReady = vi.fn();
+      const result = await new D1FlushCoordinator().flush({
+        db,
+        storage,
+        engine,
+        sitePk: 1,
+        now: () => 70_000,
+        onDependencyReady,
+      });
+      expect(result.pending).toBe(false);
+      expect(engine.state.dependencies.size).toBe(0);
+      expect(engine.state.quarantined.has(same.s)).toBe(false);
+      expect(engine.state.quarantined.get(conflict.s)).toBe(
+        "conflicting_event_id",
+      );
+      expect(
+        onDependencyReady.mock.calls.flatMap(([events]) =>
+          events.map((e: { record: LegacyEventRecord }) => e.record.eventId),
+        ),
+      ).toEqual(["good"]);
+      expect(
+        d1.db
+          .prepare(
+            "SELECT event_id,properties_json FROM events ORDER BY event_id",
+          )
+          .all(),
+      ).toEqual([
+        { event_id: "conflict", properties_json: '{"button":"other"}' },
+        { event_id: "good", properties_json: '{"button":"buy"}' },
+        { event_id: "migrated", properties_json: '{"button":"buy","n":1.0}' },
+      ]);
+      const recovered = new LogDoStorageEngine(storage.restart(), () => {});
+      expect(recovered.state.quarantined.get(conflict.s)).toBe(
+        "conflicting_event_id",
+      );
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+
   it("flushes a waiting event when its local parent arrives, then recovers the durable outcome", async () => {
     const { storage, engine, pv, ev } = setup();
     const { d1, db } = database();
