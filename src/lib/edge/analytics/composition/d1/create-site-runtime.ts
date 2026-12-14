@@ -9,6 +9,7 @@ import { registerFunnelProvider } from "./funnels";
 import { registerGoalProviders } from "./goals";
 import { registerJourneyProviders } from "./journeys";
 import { overviewProvider, trendProvider } from "./overview";
+import { payloadObservationMiddleware } from "./payload-observation";
 import { registerRevenueProviders } from "./revenue";
 import type { D1SiteRuntimeBindings } from "./shared";
 import { registerSiteContractProviders } from "./site";
@@ -36,6 +37,9 @@ export function createD1SiteProviderRegistry(options: D1SiteRuntimeBindings) {
   registerGoalProviders(registry, options);
   registry.useMiddleware(
     d1FilterSqlHistoryMiddleware(options.env, diagnostics),
+  );
+  registry.useMiddleware(
+    payloadObservationMiddleware(options.env, options.siteId),
   );
 
   return registry;
