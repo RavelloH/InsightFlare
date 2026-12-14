@@ -189,6 +189,50 @@ describe("Event M3 post-deploy legacy cleanup", () => {
     }
   });
 
+  it.each([
+    ["operator hold", "UPDATE event_m3_upgrade_state SET cleanup_hold = 1"],
+    ["unfence", "UPDATE event_m3_upgrade_state SET phase = 'unfenced'"],
+    ["missing fence", "DROP TRIGGER event_m3_fence_custom_events_insert"],
+    ["missing migration", "DELETE FROM d1_migrations"],
+    [
+      "reset runtime proof",
+      "UPDATE event_m3_upgrade_state SET runtime_first_seen_at = runtime_last_seen_at",
+    ],
+  ])(
+    "keeps every legacy table when %s races the final cleanup transaction",
+    async (_name, mutation) => {
+      const db = upgradedDatabase();
+      try {
+        await ticks(db, NOW, STABLE_TICKS - 1);
+        const runtime = createDatabaseRuntime(createSqliteD1Database(db));
+        let attempted = false;
+        const racing = {
+          ...runtime,
+          batch: (statements: Parameters<typeof runtime.batch>[0]) => {
+            attempted = true;
+            db.exec(mutation);
+            return runtime.batch(statements);
+          },
+        };
+        expect(
+          await runLegacyEventCleanup(racing, NOW + RUNTIME_STABLE_MS),
+        ).toEqual({
+          status: "blocked",
+          reason: "cleanup_precondition_changed",
+        });
+        expect(attempted).toBe(true);
+        for (const table of LEGACY_EVENT_TABLES)
+          expect(tables(db)).toContain(table);
+        expect(tables(db)).toContain("event_m3_upgrade_state");
+        expect(
+          db.prepare("SELECT count(*) AS c FROM event_m3_upgrade_guard").get(),
+        ).toEqual({ c: 0 });
+      } finally {
+        db.close();
+      }
+    },
+  );
+
   it("is a no-op on the generated steady-state schema and removes stray objects", async () => {
     const db = createMigratedDatabase();
     try {

@@ -443,6 +443,8 @@ CREATE TABLE event_m3_upgrade_guard (
     CONSTRAINT event_m3_unfence_requires_fenced_phase CHECK (code <> 'event_m3_unfence_requires_fenced_phase')
     CONSTRAINT event_m3_unfence_refused_m3_only_facts CHECK (code <> 'event_m3_unfence_refused_m3_only_facts')
     CONSTRAINT event_m3_catch_up_incomplete CHECK (code <> 'event_m3_catch_up_incomplete')
+    CONSTRAINT event_m3_cleanup_precondition_changed CHECK (code <> 'event_m3_cleanup_precondition_changed')
+    CONSTRAINT event_m3_cleanup_incomplete CHECK (code <> 'event_m3_cleanup_incomplete')
 );
 -- Hourly Event aggregation runs through the shared scheduled task lifecycle.
 INSERT INTO scheduled_task_schedule_state (task_key, enabled, next_run_at, schedule_anchor_at)

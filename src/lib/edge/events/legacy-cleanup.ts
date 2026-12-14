@@ -29,7 +29,8 @@ export { LEGACY_EVENT_FENCE_TRIGGERS } from "./legacy-recovery";
  * 3. no maintainer hold is set (`tsx scripts/db.ts --action events:hold`);
  * 4. every legacy event and name has an M3 copy.
  *
- * Any failed condition keeps the tables. The drop itself is one transaction.
+ * Any failed condition keeps the tables. The final proof and drop share one
+ * transaction so a concurrent hold, unfence or missing copy cannot race it.
  */
 
 export const EVENT_M3_MIGRATION = "0058_event_m3_foundation.sql";
@@ -49,7 +50,7 @@ export const UPGRADE_TABLES = [
   "event_m3_upgrade_guard",
 ] as const;
 
-/** Production cron interval is 30 minutes; one missed tick is tolerated. */
+/** Production cron interval is 30 minutes; gaps over 45 minutes reset proof. */
 export const MAX_TICK_GAP_MS = 45 * 60 * 1000;
 /** Ticks closer than this (retries, manual triggers) count once. */
 export const MIN_TICK_SPACING_MS = 10 * 60 * 1000;
@@ -82,6 +83,7 @@ export type LegacyCleanupBlockReason =
   | "upgrade_state_missing"
   | "fence_missing"
   | "legacy_facts_not_copied"
+  | "cleanup_precondition_changed"
   | "catch_up_volume_exceeded";
 
 interface UpgradeState {
@@ -167,9 +169,9 @@ export async function runLegacyEventCleanup(
 
   const fenced = LEGACY_FENCED_TABLES.every(
     (table) =>
-      !names.has(table) ||
-      (names.has(`event_m3_fence_${table}_insert`) &&
-        names.has(`event_m3_fence_${table}_update`)),
+      names.has(table) &&
+      names.has(`event_m3_fence_${table}_insert`) &&
+      names.has(`event_m3_fence_${table}_update`),
   );
   if (!fenced) return { status: "blocked", reason: "fence_missing" };
 
@@ -188,13 +190,52 @@ export async function runLegacyEventCleanup(
       detail: observed,
     };
 
-  const missing = await db.first<{ missing: number }>({
-    sql: `SELECT ${LEGACY_ONLY_FACTS} AS missing`,
-    tag: "events.legacy_cleanup.verify_copy",
-  });
-  if (Number(missing?.missing ?? 0) > 0)
-    return { status: "blocked", reason: "legacy_facts_not_copied" };
-
-  await db.batch(legacyCleanupStatements());
+  // Recheck all mutable conditions under the same transaction as the DROP.
+  // The named CHECK failures abort the entire D1 batch, including every DROP.
+  // Avoid a duplicate unbounded history scan outside the transaction.
+  const fences = LEGACY_EVENT_FENCE_TRIGGERS;
+  try {
+    await db.batch([
+      {
+        sql: `INSERT INTO event_m3_upgrade_guard (code)
+          SELECT 'event_m3_cleanup_precondition_changed'
+          WHERE NOT EXISTS (
+            SELECT 1 FROM d1_migrations WHERE name = ?1
+          ) OR NOT EXISTS (
+            SELECT 1 FROM event_m3_upgrade_state WHERE id = 1
+              AND phase = 'fenced' AND cleanup_hold = 0
+              AND runtime_last_seen_at BETWEEN ?2 - ?3 AND ?2
+              AND runtime_last_seen_at - runtime_first_seen_at >= ?4
+          ) OR (SELECT count(*) FROM sqlite_schema
+            WHERE type = 'trigger' AND name IN (${fences.map(() => "?").join(",")})) <> ?
+          OR (SELECT count(*) FROM sqlite_schema
+            WHERE type = 'table' AND name IN (${LEGACY_EVENT_TABLES.map(() => "?").join(",")})) <> ?`,
+        bindings: [
+          EVENT_M3_MIGRATION,
+          now,
+          MAX_TICK_GAP_MS,
+          RUNTIME_STABLE_MS,
+          ...fences,
+          fences.length,
+          ...LEGACY_EVENT_TABLES,
+          LEGACY_EVENT_TABLES.length,
+        ],
+        tag: "events.legacy_cleanup.guard",
+      },
+      {
+        sql: `INSERT INTO event_m3_upgrade_guard (code)
+          SELECT 'event_m3_cleanup_incomplete' WHERE ${LEGACY_ONLY_FACTS}`,
+        tag: "events.legacy_cleanup.verify_copy",
+      },
+      ...legacyCleanupStatements(),
+    ]);
+  } catch (error) {
+    const message = String(error);
+    if (message.includes("event_m3_cleanup_precondition_changed"))
+      return { status: "blocked", reason: "cleanup_precondition_changed" };
+    if (message.includes("event_m3_cleanup_incomplete"))
+      return { status: "blocked", reason: "legacy_facts_not_copied" };
+    throw error;
+  }
   return { status: "dropped", tables: tables.length };
 }
