@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { DatabaseRuntime, DatabaseStatement } from "@/lib/db";
 
 import { currentBinding } from "./cimd";
+import { oauthClientType } from "./client-presentation";
 import { challengePattern, digest, opaque } from "./core";
 import { registered } from "./http";
 import {
@@ -236,6 +237,7 @@ CASE g.access_mode WHEN 'sites' THEN (SELECT json_group_array(site_id) FROM oaut
       return {
         id: row.id,
         clientId: row.client_id,
+        clientType: oauthClientType(row.client_id, row.redirect_uri, row.name),
         name: row.name,
         host: new URL(row.redirect_uri).host,
         resource: row.resource,

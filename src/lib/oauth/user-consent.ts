@@ -12,7 +12,7 @@ import {
 } from "./cimd";
 import { challengePattern, digest, opaque } from "./core";
 import { allow, callback, error, registered, unique } from "./http";
-import { scope, validScopeRequest } from "./scopes";
+import { authorizationScopeHint } from "./scopes";
 import type { UserOAuthStore } from "./user-store";
 export async function beginUserConsent(
   request: Request,
@@ -26,10 +26,12 @@ export async function beginUserConsent(
   if (
     request.headers.has("authorization") ||
     url.search.length > 4096 ||
-    !unique(params)
+    params.size > 24 ||
+    !unique(new URLSearchParams([...params].filter(([key]) => key !== "scope")))
   )
     return error();
   if (request.method !== "GET") return error();
+  const requested = authorizationScopeHint(params);
   const session = await requireSession(request, env);
   const language =
     request.headers
@@ -51,8 +53,7 @@ export async function beginUserConsent(
     // metadata fetches before login. Forward only the protocol parameters.
     const id = params.get("client_id") ?? "",
       redirect = params.get("redirect_uri") ?? "";
-    const resource = params.get("resource") ?? issuer + "/mcp",
-      requested = params.get("scope") ?? scope;
+    const resource = params.get("resource") ?? issuer + "/mcp";
     if (
       !id ||
       id.length > 1024 ||
@@ -61,7 +62,7 @@ export async function beginUserConsent(
       params.get("code_challenge_method") !== "S256" ||
       !challengePattern.test(params.get("code_challenge") ?? "") ||
       ![issuer + "/mcp", issuer + "/api/v1"].includes(resource) ||
-      !validScopeRequest(requested)
+      requested === null
     )
       return error();
     const next = new URLSearchParams();
@@ -75,7 +76,8 @@ export async function beginUserConsent(
       "scope",
       "state",
     ]) {
-      const value = params.get(key);
+      const value =
+        key === "scope" && params.has(key) ? requested : params.get(key);
       if (value !== null) next.set(key, value);
     }
     const path = "/authorize?" + next.toString();
@@ -108,7 +110,7 @@ export async function beginUserConsent(
       params.get("code_challenge_method") !== "S256" ||
       !challengePattern.test(challenge) ||
       ![issuer + "/mcp", issuer + "/api/v1"].includes(resource) ||
-      !validScopeRequest(params.get("scope") ?? scope)
+      requested === null
     )
       return error("invalid_client", 403);
     if (!(await allow(store, request, "cimd-public", 10)))
@@ -145,9 +147,8 @@ export async function beginUserConsent(
     return reject("invalid_request");
   if (![issuer + "/mcp", issuer + "/api/v1"].includes(resource))
     return reject("invalid_target");
-  const requested = params.get("scope") ?? scope;
   // The requested scope is only an untrusted consent preset.
-  if (!validScopeRequest(requested)) return reject("invalid_scope");
+  if (requested === null) return reject("invalid_scope");
 
   const handle = opaque();
   const saved = {

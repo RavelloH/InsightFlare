@@ -65,6 +65,18 @@ export function validScopeRequest(value: string) {
         !value.includes("  ")))
   );
 }
+/** Canonicalize a bounded client request without granting or dropping unknown scopes. */
+export function normalizeScopeRequest(value: string): string | null {
+  if (!validScopeRequest(value)) return null;
+  return [...new Set(value.split(" ").filter(Boolean))].join(" ");
+}
+
+/** Authorization hints may be repeated by clients; all other parameters remain unique. */
+export function authorizationScopeHint(params: URLSearchParams): string | null {
+  const values = params.getAll("scope");
+  return normalizeScopeRequest(values.length ? values.join(" ") : scope);
+}
+
 export const scopeDependencies: Readonly<Record<string, string>> = {
   "journey:read": "analytics_detail:read",
   "analysis:write": "analysis:read",

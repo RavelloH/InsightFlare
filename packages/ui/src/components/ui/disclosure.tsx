@@ -58,7 +58,7 @@ export function Disclosure({
         aria-controls={id}
         onClick={change}
         className={cn(
-          "flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 px-2 py-3 text-left text-xs font-medium transition-colors enabled:hover:bg-muted enabled:hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
+          "flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 py-3 text-left text-xs font-medium transition-colors enabled:hover:text-muted-foreground enabled:hover:[&>svg]:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
           triggerClassName,
         )}
       >
@@ -66,7 +66,7 @@ export function Disclosure({
         <RiArrowDownSLine
           aria-hidden
           className={cn(
-            "size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none",
+            "size-4 shrink-0 text-muted-foreground transition-[color,transform] duration-200 motion-reduce:transition-none",
             expanded && "rotate-180",
           )}
         />

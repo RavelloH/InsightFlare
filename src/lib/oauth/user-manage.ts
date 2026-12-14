@@ -1,16 +1,11 @@
 import { requireSession } from "@/lib/edge/auth/session-auth";
 import type { Env } from "@/lib/edge/types";
 
+import { oauthClientType } from "./client-presentation";
 import { grantSiteAccess } from "./grant-access";
 import { body, error, unique } from "./http";
 import type { UserOAuthStore } from "./user-store";
 
-const clientTypes = new Map([
-  ["https://chatgpt.com/oauth/client.json", "chatgpt"],
-  ["https://chatgpt.com/oauth/codex/client.json", "codex"],
-  ["https://claude.ai/oauth/claude-code-client-metadata", "claude-code"],
-  ["https://claude.ai/oauth/mcp-oauth-client-metadata", "claude"],
-]);
 const reachable = `FROM team_members m JOIN sites s ON s.team_id=m.team_id WHERE m.user_id=g.user_id AND ${grantSiteAccess}`;
 const epoch =
   "EXISTS(SELECT 1 FROM configs WHERE config_key='instance' AND json_extract(value_json,'$.epoch')=? AND json_extract(value_json,'$.publicOrigin')=?)";
@@ -106,7 +101,7 @@ export async function manageUserGrants(
         .slice(0, 50)
         .map(({ client_id, redirect_uri, selected, access_mode, ...r }) => ({
           ...r,
-          clientType: clientTypes.get(client_id) ?? "other",
+          clientType: oauthClientType(client_id, redirect_uri, r.name),
           host: new URL(redirect_uri).host,
           access: { mode: access_mode, ids: JSON.parse(selected) },
         })),

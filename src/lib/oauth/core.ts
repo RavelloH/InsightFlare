@@ -24,7 +24,7 @@ SOFTWARE.
 */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
-import { permitted, validScopes } from "./scopes";
+import { normalizeScopeRequest, permitted, validScopes } from "./scopes";
 
 // S256 validation adapted from wille/mcp-oauth-server 1.1.0 c3c3a1b
 // https://github.com/wille/mcp-oauth-server/blob/c3c3a1b/src/pkce.ts
@@ -115,8 +115,9 @@ export async function exchange(store: ExchangeStore, input: Exchange) {
   const requested =
     input.kind === "code"
       ? effective.join(" ")
-      : (input.scope ?? effective.join(" "));
+      : normalizeScopeRequest(input.scope ?? effective.join(" "));
   if (
+    requested === null ||
     !validScopes(requested) ||
     requested.split(" ").some((s) => !effective.includes(s))
   ) {

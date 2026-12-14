@@ -304,9 +304,31 @@ for (const method of ["none", "client_secret_post"]) {
         const hintedPage = await send(
           "/authorize?" +
             authParams +
-            "&scope=analytics:read+analysis:read+unknown:scope",
+            "&scope=analytics:read+analysis:read+unknown:scope&scope=analytics:read+analysis:read",
           { headers: { cookie } },
         );
+        const unauthenticatedHint = await send(
+          "/authorize?" +
+            authParams +
+            "&scope=analytics:read&scope=analytics:read+analysis:read",
+        );
+        expect(unauthenticatedHint.status).toBe(303);
+        const continuation = new URL(
+          unauthenticatedHint.headers.get("location")!,
+        ).searchParams.get("next")!;
+        expect(
+          new URL(continuation, origin).searchParams.getAll("scope"),
+        ).toEqual(["analytics:read analysis:read"]);
+        expect(
+          (
+            await send(
+              "/authorize?" +
+                authParams +
+                "&scope=analytics:read&state=duplicate",
+              { headers: { cookie } },
+            )
+          ).status,
+        ).toBe(400);
         const requestedHandle = handleOf(hintedPage);
         expect(
           await (
@@ -1487,11 +1509,7 @@ for (const method of ["none", "client_secret_post"]) {
           grant_type: "refresh_token",
           refresh_token: tokenBody.refresh_token,
         };
-        for (const scope of [
-          "",
-          "analytics:read analytics:read",
-          "analytics:read unknown",
-        ]) {
+        for (const scope of ["", "analytics:read unknown"]) {
           expect(
             await (await post("/oauth/token", { ...refresh, scope })).json(),
           ).toMatchObject({ error: "invalid_scope" });
@@ -1499,7 +1517,9 @@ for (const method of ["none", "client_secret_post"]) {
         const rotated = (await (
           await post("/oauth/token", {
             ...refresh,
-            scope: elevated ? "analysis:read analytics:read" : "analytics:read",
+            scope: elevated
+              ? "analysis:read analytics:read analysis:read"
+              : "analytics:read analytics:read",
           })
         ).json()) as { scope: string; refresh_token: string };
         expect(rotated.scope).toBe(
