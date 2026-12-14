@@ -22,7 +22,7 @@ import {
   type Selection,
   selectionValid,
 } from "@/components/dashboard/integrations/grant-selection-editor";
-import { scope, supported } from "@/lib/oauth/scopes";
+import { initialScopeSelection, scope, supported } from "@/lib/oauth/scopes";
 import { dashboardPageTitle } from "@/lib/page-title";
 
 export const Route = createFileRoute("/$locale/authorize")({
@@ -54,6 +54,7 @@ type Info = {
   resource: string;
   account: string;
   allowedScopes: string[];
+  requestedScopes: string[];
   systemAdmin: boolean;
 };
 const demoInfo: Info = {
@@ -62,6 +63,7 @@ const demoInfo: Info = {
   resource: "https://demo.insightflare.net/mcp",
   account: "Demo User",
   allowedScopes: supported,
+  requestedScopes: [scope],
   systemAdmin: true,
 };
 function Page() {
@@ -81,10 +83,23 @@ function Page() {
     },
   });
   const info = demo ? demoInfo : query.data;
-  const [value, setValue] = useState<Selection>({
-    access: { mode: "sites", ids: [] },
-    scope,
-  });
+  // Initialize from the fetched request once per handle; refetches must not overwrite edits.
+  const key = demo ? "demo" : (handle ?? "");
+  const [draft, setDraft] = useState<{ key: string; value: Selection } | null>(
+    null,
+  );
+  const value: Selection =
+    draft?.key === key
+      ? draft.value
+      : {
+          access: { mode: "sites", ids: [] },
+          scope: initialScopeSelection(
+            info?.requestedScopes ?? [],
+            info?.allowedScopes ?? [scope],
+            info?.systemAdmin ?? false,
+          ),
+        };
+  const setValue = (value: Selection) => setDraft({ key, value });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [done, setDone] = useState<"approve" | "deny" | null>(null);

@@ -34,7 +34,26 @@ export function registerSystemLifecycleScenarios(context: E2eContext) {
     const toggle = feedback.getByRole("switch", { name: "启用自动问题反馈" });
     await expect(toggle).toBeEnabled();
     await expect(toggle).toBeChecked();
-    await feedback.getByRole("button", { name: "反馈内容与隐私" }).click();
+    const disclosure = feedback.getByRole("button", { name: "反馈内容与隐私" });
+    await expect(disclosure).toHaveCSS("cursor", "pointer");
+    const background = await disclosure.evaluate(
+      (element) => getComputedStyle(element).backgroundColor,
+    );
+    await disclosure.hover();
+    await expect(disclosure).not.toHaveCSS("background-color", background);
+    const geometry = await disclosure.evaluate((element) => {
+      const row = element.closest('[data-slot="disclosure"]')!;
+      const next = row.nextElementSibling!;
+      const button = element.getBoundingClientRect();
+      const section = row.getBoundingClientRect();
+      const divider = next.getBoundingClientRect();
+      return {
+        top: button.top - section.top,
+        bottom: divider.top - button.bottom,
+      };
+    });
+    expect(Math.abs(geometry.top - geometry.bottom)).toBeLessThanOrEqual(2);
+    await disclosure.click();
     await expect(
       feedback.getByText("系统计划任务的运行次数与耗时统计", { exact: false }),
     ).toBeVisible();

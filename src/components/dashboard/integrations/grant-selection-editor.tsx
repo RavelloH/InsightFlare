@@ -20,6 +20,7 @@ import { formatI18nTemplate } from "@/lib/i18n/template";
 import {
   optionalScopes,
   scope as baseScope,
+  scopeDependencies as dependencies,
   supported,
   validScopes,
 } from "@/lib/oauth/scopes";
@@ -52,11 +53,6 @@ export function selectionValid(value: Selection) {
       : value.access.ids.length > 0 && value.access.ids.length <= 100)
   );
 }
-const dependencies: Record<string, string> = {
-  "journey:read": "analytics_detail:read",
-  "analysis:write": "analysis:read",
-  "analysis:delete": "analysis:read",
-};
 export function updateScope(
   value: string,
   key: string,

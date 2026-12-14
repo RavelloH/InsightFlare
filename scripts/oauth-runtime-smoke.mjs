@@ -221,11 +221,16 @@ INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('c',
     assert.equal(await invoke(access(wins[0])), null);
     console.log(n, input.kind, "1 success, replay revoked grant");
   }
+  const hinted = await invoke({ ...(await issue()), scope: "site:write" });
+  assert.equal(hinted.scope, "analytics:read");
+  assert.equal(
+    await invoke({ ...refresh(hinted), scope: "analytics:read analysis:read" }),
+    null,
+  );
   const code = await issue();
   for (const bad of [
     { clientId: "b" },
     { resource: resource + "x" },
-    { scope: "site:write" },
     { verifier: random() },
     { redirect: "https://other.org/" },
   ])
