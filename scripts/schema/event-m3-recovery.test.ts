@@ -12,7 +12,7 @@ import {
 } from "@/lib/edge/events/legacy-cleanup";
 import {
   LEGACY_MIGRATION_COPY_CHUNKS,
-  legacyMigrationCopyStatement,
+  legacyMigrationCopyView,
 } from "@/lib/edge/events/legacy-copy-sql";
 import {
   LEGACY_EVENT_FENCE_TRIGGERS,
@@ -94,9 +94,10 @@ describe("Event M3 controlled recovery", () => {
       resolve(import.meta.dirname, "../../migrations", EVENT_M3_MIGRATION),
       "utf8",
     ).replaceAll("\r\n", "\n");
-    expect(migration.split(legacyMigrationCopyStatement()).length - 1).toBe(
-      LEGACY_MIGRATION_COPY_CHUNKS,
-    );
+    expect(migration.split(legacyMigrationCopyView()).length - 1).toBe(1);
+    expect(
+      migration.split("SELECT * FROM event_m3_copy_batch;").length - 1,
+    ).toBe(LEGACY_MIGRATION_COPY_CHUNKS);
     for (const statement of legacyFenceStatements())
       expect(migration).toContain(
         `${statement.replace("CREATE TRIGGER IF NOT EXISTS", "CREATE TRIGGER")};`,

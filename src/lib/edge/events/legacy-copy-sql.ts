@@ -1,9 +1,9 @@
 /**
  * Pure SQL rebuild of legacy custom events (Node/Value trees) into M3 JSON
- * facts. Migration 0052 inlines 40 copies of the migration form of this
- * statement (a test keeps them byte-identical); the controlled recovery
- * catch-up reuses the same rebuild for legacy rows written while the fence
- * was lifted. An invalid legacy tree rebuilds to NULL and fails on
+ * facts. Migration 0052 defines the migration form once as the view
+ * `event_m3_copy_batch` and reads it for 40 pages (a test keeps the view body
+ * byte-identical to this module); the controlled recovery catch-up reuses the
+ * same rebuild for legacy rows written while the fence was lifted. An invalid legacy tree rebuilds to NULL and fails on
  * events.properties_json NOT NULL, aborting the whole transaction.
  */
 
@@ -58,16 +58,14 @@ const REBUILD = `rebuilt AS MATERIALIZED (
 )
 `;
 
-/** Copy chunk of migration 0052: keyset by preserved event_pk. */
-export function legacyMigrationCopyStatement(): string {
+/** Body of the 0052 view `event_m3_copy_batch`: keyset by preserved event_pk. */
+export function legacyMigrationCopyView(): string {
   return `WITH chosen AS MATERIALIZED (
   SELECT * FROM custom_events
   WHERE event_pk > (SELECT coalesce(max(event_pk), 0) FROM events)
   ORDER BY event_pk LIMIT ${LEGACY_COPY_CHUNK_ROWS}
 ),
-${REBUILD}INSERT INTO events (event_pk, site_pk, event_id, event_name_id, occurred_at, received_at, sequence, source,
-  visit_id, properties_json, node_count, payload_bytes)
-SELECT r.event_pk, r.site_pk, r.event_id,
+${REBUILD}SELECT r.event_pk, r.site_pk, r.event_id,
   (SELECT n.id FROM event_names n JOIN custom_event_names old ON old.id = r.event_name_id AND old.site_pk = r.site_pk
     WHERE n.owner_scope = r.site_pk AND n.name = old.name),
   r.occurred_at, r.received_at, NULLIF(r.sequence, 0), 'unknown', r.visit_id,
