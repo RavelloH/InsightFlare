@@ -18,6 +18,7 @@ import {
   LEGACY_EVENT_FENCE_TRIGGERS,
   legacyFenceStatements,
   legacyUnfenceSql,
+  runLegacyCatchUp,
 } from "@/lib/edge/events/legacy-recovery";
 import { systemEventRegistry } from "@/lib/events/registry";
 
@@ -240,6 +241,27 @@ describe("Event M3 controlled recovery", () => {
     const dropped = createMigratedDatabase();
     dbs.push(dropped);
     expect(() => atomic(dropped, legacyUnfenceSql())).toThrow(/no such table/);
+  });
+
+  it("refuses an oversized recovery before attempting any copy or fence", async () => {
+    const db = upgraded();
+    atomic(db, legacyUnfenceSql());
+    const runtime = createDatabaseRuntime(createSqliteD1Database(db));
+    const pending = 200_001;
+    const limited = {
+      ...runtime,
+      first: async <T>() => ({ pending }) as T,
+      batch: async () => {
+        throw new Error("unexpected recovery write");
+      },
+    };
+    expect(await runLegacyCatchUp(limited, NOW)).toEqual({
+      status: "blocked",
+      reason: "catch_up_volume_exceeded",
+      detail: pending,
+    });
+    expect(phase(db)).toEqual({ phase: "unfenced", recoveries: 1 });
+    expect(fences(db)).toBe(0);
   });
 
   it("rolls the catch-up back and stays unfenced when a legacy tree is invalid", async () => {

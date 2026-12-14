@@ -103,6 +103,22 @@ describe("extractPayloadFilterShapes", () => {
     expect(extractPayloadFilterShapes(null)).toEqual([]);
   });
 
+  it("rejects empty and non-scalar list predicates", () => {
+    expect(
+      extractPayloadFilterShapes(
+        doc({
+          kind: "and",
+          children: [
+            cond("/empty", "in", []),
+            cond("/bad", "in", ["x", false]),
+            cond("/short", "between", [1]),
+            cond("/null", "between", [null, 2]),
+          ],
+        }),
+      ),
+    ).toEqual([]);
+  });
+
   it("is bounded per query", () => {
     const children = Array.from({ length: 40 }, (_, i) =>
       cond(`/p${i}`, "eq", "x"),
@@ -217,6 +233,35 @@ describe("observePayloadFilterShapes", () => {
     });
     expect(rows(db)).toHaveLength(1);
     expect(rows(db)[0]?.observed_requests).toBe(1);
+  });
+
+  it("evicts old throttle entries while retaining recent samples", async () => {
+    const { runtime, name } = setup();
+    const id = name(1, "buy");
+    const attempts: string[] = [];
+    const metered = {
+      ...runtime,
+      run: async (statement: Parameters<typeof runtime.run>[0]) => {
+        attempts.push(String(statement.bindings?.[2]));
+        return { success: true } as Awaited<ReturnType<typeof runtime.run>>;
+      },
+    };
+    const observe = (path: string) =>
+      observePayloadFilterShapes({
+        db: metered,
+        sitePk: 1,
+        eventNameIds: [id],
+        filter: doc(cond(path, "eq", "x")),
+        now: 1000,
+      });
+    for (let i = 0; i <= OBSERVATION_LIMITS.maxTrackedShapes; i++)
+      await observe("/p" + i);
+    const n = attempts.length;
+    await observe("/p" + OBSERVATION_LIMITS.maxTrackedShapes);
+    expect(attempts).toHaveLength(n);
+    await observe("/p0");
+    expect(attempts).toHaveLength(n + 1);
+    expect(attempts.at(-1)).toBe("/p0");
   });
 
   it("refuses a second write inside the window from another isolate", async () => {

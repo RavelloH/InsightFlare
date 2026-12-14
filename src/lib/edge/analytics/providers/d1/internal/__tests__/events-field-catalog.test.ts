@@ -168,27 +168,26 @@ describe("event field catalog reader", () => {
     const d1 = createSqliteD1Database(db);
     let injected = false;
     const coverageReads: string[] = [];
-    env.DB = {
-      ...d1,
-      prepare(sql: string) {
-        if (
-          /event_hourly_aggregation_state|event_dirty_hours|event_hourly_rollups/.test(
-            sql,
-          )
+    const prepare = d1.prepare.bind(d1);
+    d1.prepare = (sql: string) => {
+      if (
+        /event_hourly_aggregation_state|event_dirty_hours|event_hourly_rollups/.test(
+          sql,
         )
-          coverageReads.push(sql);
-        // At the boundary where the old implementation had already read
-        // the dirty set, but not yet fetched rollups, commit a late fact.
-        if (!injected && sql.includes("event_hourly_rollups")) {
-          injected = true;
-          add(click, 12 * H + 50 * 60_000, { concurrent: "late" });
-          db.prepare(
-            "INSERT INTO event_dirty_hours(site_pk, hour_bucket) VALUES (7, 12)",
-          ).run();
-        }
-        return d1.prepare(sql);
-      },
+      )
+        coverageReads.push(sql);
+      // At the boundary where the old implementation had already read
+      // the dirty set, but not yet fetched rollups, commit a late fact.
+      if (!injected && sql.includes("event_hourly_rollups")) {
+        injected = true;
+        add(click, 12 * H + 50 * 60_000, { concurrent: "late" });
+        db.prepare(
+          "INSERT INTO event_dirty_hours(site_pk, hour_bucket) VALUES (7, 12)",
+        ).run();
+      }
+      return prepare(sql);
     };
+    env.DB = d1;
     const { hybrid, raw } = await both("click");
     expect(injected).toBe(true);
     expect(coverageReads).toHaveLength(1);

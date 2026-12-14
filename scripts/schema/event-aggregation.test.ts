@@ -317,6 +317,59 @@ describe("Event hourly aggregation", () => {
     expect(rollups()[0]).toMatchObject({ event_count: 150 });
   });
 
+  it("handles an empty site and loses claims safely when another invocation wins the CAS", async () => {
+    const { db, runtime, insert, state } = setup();
+    const tokens = new Map<number, string>();
+    const step = (rt: DatabaseRuntime = runtime, now = NOW) =>
+      runAggregationStep({ db: rt, sitePk: 1, now, tokens });
+    expect(await step()).toBe("idle");
+    insert(1, "x", 10 * H, { n: 2 });
+    insert(1, "x", 10 * H + 1, { n: 1 });
+    expect(await step()).toBe("initialized");
+    const racing = {
+      ...runtime,
+      run: async (statement: DatabaseStatement) => {
+        if (statement.tag === "events.aggregation.claim") {
+          await runAggregationStep({
+            db: runtime,
+            sitePk: 1,
+            now: NOW,
+            tokens: new Map(),
+          });
+        }
+        return runtime.run(statement);
+      },
+    };
+    expect(await step(racing)).toBe("stale");
+    expect(tokens.size).toBe(0);
+    const later = NOW + LEASE_MS + 1;
+    const takeover = {
+      ...runtime,
+      run: async (statement: DatabaseStatement) => {
+        if (statement.tag === "events.aggregation.takeover") {
+          db.prepare(
+            "UPDATE event_hourly_aggregation_state SET claim_token='other',lease_expires_at=? WHERE site_pk=1",
+          ).run(later + LEASE_MS);
+        }
+        return runtime.run(statement);
+      },
+    };
+    expect(await step(takeover, later)).toBe("stale");
+    expect(state()?.claim_token).toBe("other");
+    expect(tokens.size).toBe(0);
+    await drain(runtime, later + LEASE_MS + 1);
+    const row = db
+      .prepare(
+        "SELECT event_count,numeric_stats_json FROM event_hourly_rollups WHERE site_pk=1",
+      )
+      .get()!;
+    expect(row.event_count).toBe(2);
+    expect(JSON.parse(String(row.numeric_stats_json))["/n"]).toMatchObject({
+      min: 1,
+      max: 2,
+    });
+  });
+
   it("counts oversized facts without payload and flags caps as incomplete", async () => {
     const { runtime, insert, rollups } = setup();
     insert(1, "huge", 10 * H, { a: 1 }, { nodes: 5000, bytes: 70_000 });
@@ -494,6 +547,37 @@ describe("Event hourly aggregation", () => {
     await expect(
       readEventCounts(runtime, { sitePk: 1, fromMs: 5, toMs: 5 }),
     ).rejects.toThrow("invalid_event_count_window");
+  });
+
+  it("seeks bounded rowid payloads and resumes equal-timestamp slices without loss", async () => {
+    const { db, runtime, insert, rollups } = setup([1, 2]);
+    for (let i = 0; i < 140; i++) insert(1, "same-time", 10 * H + 7, { n: i });
+    for (let i = 0; i < 100; i++) insert(2, "other-site", 10 * H + i);
+    const plans: string[] = [];
+    const traced: DatabaseRuntime = {
+      ...runtime,
+      async all<T extends object>(statement: DatabaseStatement) {
+        if (statement.tag === "events.aggregation.slice_facts") {
+          const result = await runtime.all<{ detail: string }>({
+            ...statement,
+            sql: "EXPLAIN QUERY PLAN " + statement.sql,
+          });
+          plans.push(...(result.results ?? []).map((row) => row.detail));
+        }
+        return runtime.all<T>(statement);
+      },
+    };
+    await drain(traced, NOW, 40);
+    expect(rollups(1)).toHaveLength(1);
+    expect(rollups(1)[0]?.event_count).toBe(140);
+    expect(rollups(2)[0]?.event_count).toBe(100);
+    expect(
+      plans.filter((p) => /SEARCH events USING INTEGER PRIMARY KEY/.test(p))
+        .length,
+    ).toBe(5);
+    expect(plans.some((p) => /SCAN events|idx_events_site_time/.test(p))).toBe(
+      false,
+    );
   });
 
   it("seeks the raw event indexes by time range after resolving coverage", async () => {

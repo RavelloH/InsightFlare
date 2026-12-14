@@ -288,13 +288,12 @@ async function compute(
   }>({
     sql: `SELECT event_pk, occurred_at, node_count, payload_bytes FROM events
       WHERE site_pk = ? AND occurred_at >= ? AND occurred_at < ?
-        AND (occurred_at > ? OR (occurred_at = ? AND event_pk > ?))
+        AND (occurred_at, event_pk) > (?, ?)
       ORDER BY occurred_at, event_pk LIMIT ?`,
     bindings: [
       sitePk,
-      hour * HOUR_MS,
+      Math.max(hour * HOUR_MS, after[0]),
       (hour + 1) * HOUR_MS,
-      after[0],
       after[0],
       after[1],
       AGGREGATION_LIMITS.sliceRows,
@@ -322,13 +321,15 @@ async function compute(
     (chosen[0]!.node_count > AGGREGATION_LIMITS.sliceNodes ||
       chosen[0]!.payload_bytes > AGGREGATION_LIMITS.sliceBytes);
   if (chosen.length) {
+    // Force the bounded rowid lookup: otherwise ORDER BY can make SQLite
+    // choose the site/time index and scan every fact of this site.
     const facts = await db.all<{
       event_pk: number;
       event_name_id: number;
       properties_json: string | null;
     }>({
       sql: `SELECT event_pk, event_name_id, ${oversized ? "NULL" : "properties_json"} AS properties_json
-        FROM events WHERE site_pk = ? AND event_pk IN (${chosen.map(() => "?").join(",")})
+        FROM events NOT INDEXED WHERE site_pk = ? AND event_pk IN (${chosen.map(() => "?").join(",")})
         ORDER BY occurred_at, event_pk`,
       bindings: [sitePk, ...chosen.map((row) => row.event_pk)],
       tag: "events.aggregation.slice_facts",

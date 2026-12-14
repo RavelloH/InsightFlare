@@ -233,6 +233,33 @@ describe("Event M3 post-deploy legacy cleanup", () => {
     },
   );
 
+  it("propagates an unexpected database failure without dropping legacy data", async () => {
+    const db = upgradedDatabase();
+    try {
+      await ticks(db, NOW, STABLE_TICKS - 1);
+      const runtime = createDatabaseRuntime(createSqliteD1Database(db));
+      const failure = new Error("database temporarily unavailable");
+      await expect(
+        runLegacyEventCleanup(
+          {
+            ...runtime,
+            batch: async () => {
+              throw failure;
+            },
+          },
+          NOW + RUNTIME_STABLE_MS,
+        ),
+      ).rejects.toBe(failure);
+      for (const table of LEGACY_EVENT_TABLES)
+        expect(tables(db)).toContain(table);
+      expect(await cleanup(db, NOW + RUNTIME_STABLE_MS + TICK)).toMatchObject({
+        status: "dropped",
+      });
+    } finally {
+      db.close();
+    }
+  });
+
   it("is a no-op on the generated steady-state schema and removes stray objects", async () => {
     const db = createMigratedDatabase();
     try {
