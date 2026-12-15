@@ -576,6 +576,9 @@ describe("resource resolution", () => {
         publicSlug: "docs",
       },
     };
+    await expect(
+      run("create_site", { ...createInput, dryRun: true }),
+    ).resolves.toMatchObject({ valid: true, executed: false });
     const [created, concurrentReplay] = await Promise.all([
       run("create_site", createInput),
       run("create_site", createInput),
@@ -632,6 +635,24 @@ describe("resource resolution", () => {
         data: { publicEnabled: true, publicSlug: "taken" },
       }),
     ).rejects.toThrow("conflict");
+    await expect(
+      run("update_site", {
+        subject,
+        id: siteId,
+        expectedVersion: before.version,
+        dryRun: true,
+        data: { name: "Preview only", publicEnabled: false },
+      }),
+    ).resolves.toMatchObject({
+      valid: true,
+      executed: false,
+      version: before.version,
+    });
+    expect(
+      db
+        .prepare("SELECT name,public_enabled FROM sites WHERE id=?")
+        .get(siteId),
+    ).toEqual({ name: "Docs", public_enabled: 1 });
     const updated = (await run("update_site", {
       subject,
       id: siteId,
@@ -707,6 +728,83 @@ describe("resource resolution", () => {
         dryRun: false,
       }),
     ).rejects.toThrow("conflict");
+
+    const trackingInput = {
+      subject,
+      id: siteId,
+      type: "tracking",
+      expectedVersion: (settingsAfter as { version: string }).version,
+      data: {
+        trackQuery: true,
+        autoTrackOutboundLinks: true,
+        trackingStrength: "smart",
+        allowedDomains: ["docs.example.org", "cdn.example.org"],
+        excludedPaths: ["/internal"],
+        trackWebVitals: false,
+      },
+    };
+    await expect(
+      run("update_site_settings", { ...trackingInput, dryRun: true }),
+    ).resolves.toMatchObject({
+      valid: true,
+      executed: false,
+      version: trackingInput.expectedVersion,
+    });
+    const trackingUpdated = (await run("update_site_settings", {
+      ...trackingInput,
+      dryRun: false,
+    })) as { version: string };
+    expect(trackingUpdated).toMatchObject({ data: trackingInput.data });
+    const privacyInput = {
+      subject,
+      id: siteId,
+      type: "privacy",
+      expectedVersion: trackingUpdated.version,
+      data: { respectDoNotTrack: true, euMode: true },
+    };
+    await expect(
+      run("update_site_settings", { ...privacyInput, dryRun: true }),
+    ).resolves.toMatchObject({
+      valid: true,
+      executed: false,
+      version: trackingUpdated.version,
+    });
+    await expect(
+      run("get_resource", { subject, type: "tracking_settings", id: siteId }),
+    ).resolves.toMatchObject({
+      version: trackingUpdated.version,
+      data: { tracking: { trackingStrength: "smart" } },
+    });
+    const privacyUpdated = (await run("update_site_settings", {
+      ...privacyInput,
+      dryRun: false,
+    })) as { version: string };
+    expect(privacyUpdated).toMatchObject({ data: privacyInput.data });
+    expect(privacyUpdated.version).not.toBe(trackingUpdated.version);
+    await expect(
+      run("get_resource", { subject, type: "tracking_settings", id: siteId }),
+    ).resolves.toMatchObject({
+      version: privacyUpdated.version,
+      data: {
+        privacy: privacyInput.data,
+        tracking: {
+          trackingStrength: "weak",
+          trackQuery: true,
+          autoTrackOutboundLinks: true,
+          allowedDomains: trackingInput.data.allowedDomains,
+        },
+      },
+    });
+    await expect(
+      run("update_site_settings", {
+        ...privacyInput,
+        expectedVersion: privacyUpdated.version,
+        data: { respectDoNotTrack: false, euMode: false },
+        dryRun: false,
+      }),
+    ).resolves.toMatchObject({
+      data: { respectDoNotTrack: false, euMode: false },
+    });
 
     const ruleVersion = (await run("get_resource", {
       subject,

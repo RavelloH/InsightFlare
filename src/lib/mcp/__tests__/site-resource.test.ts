@@ -9,9 +9,11 @@ import {
   resourceOperationScope,
 } from "@/lib/mcp/operations";
 import {
+  createManagedSite,
   readManagedSite,
   readTrackingSettings,
   readTrackingSetup,
+  updateManagedSite,
   updateTrackingSettings,
 } from "@/lib/mcp/site-resource";
 import type { ResolvedGrantAccess } from "@/lib/oauth/grant-access";
@@ -197,5 +199,118 @@ describe("shared site management reads", () => {
       data: null,
       version: null,
     });
+  });
+});
+
+describe("site mutation service failure boundaries", () => {
+  it("rejects scoped site creation and missing or cancelled execution keys", async () => {
+    const data = { name: "Example", domain: "example.org" };
+    const wholeTeam = { ...principal, siteIds: [] };
+    await expect(
+      createManagedSite(
+        env,
+        principal,
+        { data, dryRun: false, idempotencyKey: "retry-001" },
+        signal,
+      ),
+    ).rejects.toThrow("denied");
+    await expect(
+      createManagedSite(env, wholeTeam, { data, dryRun: false }, signal),
+    ).rejects.toThrow("invalid_input");
+    await expect(
+      createManagedSite(
+        env,
+        wholeTeam,
+        { data, dryRun: false, idempotencyKey: "retry-001" },
+        AbortSignal.abort(),
+      ),
+    ).rejects.toThrow("cancelled");
+  });
+
+  it("validates target IDs, write permission and visible tracking versions before writing", async () => {
+    const settings = {
+      id: "s",
+      type: "privacy" as const,
+      data: { euMode: true },
+      expectedVersion: "v1",
+      dryRun: false,
+    };
+    const metadata = {
+      id: "s",
+      data: { name: "Updated" },
+      expectedVersion: "site-version",
+      dryRun: false,
+    };
+    const readOnly = {
+      ...principal,
+      scopes: ["analytics:read", "site:read", "tracking:read"],
+    };
+    upsertVersioned.mockClear();
+    await expect(
+      updateTrackingSettings(env, principal, "s", { ...settings, id: "other" }),
+    ).rejects.toThrow("invalid_input");
+    await expect(
+      updateTrackingSettings(env, readOnly, "s", settings),
+    ).rejects.toThrow("denied");
+    readVersioned.mockResolvedValueOnce({ data: null, version: null });
+    await expect(
+      updateTrackingSettings(env, principal, "s", settings),
+    ).rejects.toThrow("conflict");
+    readVersioned.mockResolvedValueOnce({
+      data: { siteDomain: "example.org" },
+      version: "v1",
+    });
+    await expect(
+      updateTrackingSettings(
+        env,
+        principal,
+        "s",
+        settings,
+        AbortSignal.abort(),
+      ),
+    ).rejects.toThrow("cancelled");
+    expect(upsertVersioned).not.toHaveBeenCalled();
+    await expect(
+      updateManagedSite(
+        env,
+        principal,
+        "s",
+        { ...metadata, id: "other" },
+        signal,
+      ),
+    ).rejects.toThrow("invalid_input");
+    await expect(
+      updateManagedSite(env, readOnly, "s", metadata, signal),
+    ).rejects.toThrow("denied");
+    for (const code of ["conflict", "not_found"]) {
+      execute
+        .mockResolvedValueOnce({
+          ok: true,
+          value: {
+            id: "s",
+            sharing: { publicEnabled: false, publicSlug: null },
+          },
+        })
+        .mockResolvedValueOnce({ ok: false, error: { code } });
+      await expect(
+        updateManagedSite(env, principal, "s", metadata, signal),
+      ).rejects.toThrow(code === "conflict" ? "conflict" : "unavailable");
+    }
+  });
+
+  it("reports missing site revisions or failed script setup as unavailable", async () => {
+    execute.mockResolvedValueOnce({ ok: true, value: { id: "s" } });
+    siteVersionRow.mockResolvedValueOnce(null);
+    await expect(readManagedSite(env, principal, "s", signal)).rejects.toThrow(
+      "unavailable",
+    );
+    execute.mockResolvedValueOnce({ ok: false, error: { code: "not_found" } });
+    await expect(readManagedSite(env, principal, "s", signal)).rejects.toThrow(
+      "unavailable",
+    );
+    execute.mockResolvedValueOnce({ ok: false, error: { code: "not_found" } });
+    await expect(
+      readTrackingSetup(env, principal, "s", "https://example.org", signal),
+    ).rejects.toThrow("unavailable");
   });
 });
