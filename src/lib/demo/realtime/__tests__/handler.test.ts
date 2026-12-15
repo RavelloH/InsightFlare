@@ -35,6 +35,93 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 describe("mock — handleDemoRequest", () => {
+  it("exposes revenue only on private analytics and preserves business event identities", () => {
+    const params = { ...ANALYTICS_PARAMS, siteId: "demo-site-002" };
+    const request = (
+      path: string,
+      extra: Record<string, string | number> = {},
+    ) => handleDemoRequest({ path, params: { ...params, ...extra } });
+    const revenue = asRecord(request("/api/private/revenue-summary"));
+    expect(revenue).toMatchObject({
+      ok: true,
+      data: {
+        currencies: expect.arrayContaining([
+          expect.objectContaining({
+            currency: "USD",
+            grossMinor: expect.any(String),
+          }),
+        ]),
+      },
+    });
+    expect(
+      request("/api/private/revenue-summary", { from: params.to }),
+    ).toMatchObject({ ok: false, error: { message: "Invalid time window" } });
+    expect(
+      request("/api/private/revenue-summary", {
+        __filterDsl: 'page.path eq "/checkout"',
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { message: "Filters are not supported for revenue" },
+    });
+    for (const route of [
+      "revenue-summary",
+      "events-records",
+      "event-record-detail",
+      "events-trend",
+      "events-compare-name",
+    ]) {
+      expect(
+        request("/api/public/share/shopwave-store/" + route),
+      ).toMatchObject({ ok: false, error: { code: "not_found" } });
+    }
+    expect(
+      request("/api/private/events-records", { eventKey: "bogus" }),
+    ).toMatchObject({ ok: false, error: { message: "Invalid eventKey" } });
+    expect(request("/api/private/events-compare-name")).toMatchObject({
+      ok: false,
+    });
+    expect(
+      dataRows(
+        request("/api/private/events-compare-name", { compare: "previous" }),
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          label: "@purchase",
+          key: "system:@purchase",
+          kind: "business",
+          reference: expect.any(Object),
+        }),
+        expect.objectContaining({
+          label: "purchase",
+          key: "purchase",
+          kind: "custom",
+        }),
+      ]),
+    );
+    expect(
+      dataRows(
+        request("/api/private/events-compare-path", { compare: "previous" }),
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(
+      request("/api/private/event-type-fields", {
+        eventKey: "system:@purchase",
+      }),
+    ).toMatchObject({
+      ok: true,
+      data: {
+        items: expect.arrayContaining([
+          expect.objectContaining({
+            path: "/amountMinor",
+            valueType: "number",
+          }),
+        ]),
+      },
+    });
+  });
+
   describe("write operations", () => {
     it("returns user+teams for POST /api/public/session", () => {
       const res = ok(
