@@ -1023,6 +1023,28 @@ for (const method of ["none", "client_secret_post"]) {
                 .isError,
             ).toBe(true);
           }
+          for (const [name, args] of [
+            [
+              "discover",
+              { type: "resource", resourceType: "dashboard", subject },
+            ],
+            [
+              "discover",
+              {
+                type: "resource",
+                resourceType: "goal",
+                subject: { type: "personal" },
+              },
+            ],
+            ["discover", { type: "resource", resourceType: "goal" }],
+            ["get_resource", { subject, type: "dashboard", id: "missing" }],
+            [
+              "get_resource",
+              { subject: { type: "personal" }, type: "goal", id: "missing" },
+            ],
+          ] as const) {
+            expect((await call(name, args)).isError, name).toBe(true);
+          }
           const filterCreate = {
             subject,
             type: "saved_filter",
