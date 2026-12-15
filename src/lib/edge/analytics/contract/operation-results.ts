@@ -114,7 +114,7 @@ export interface CanonicalEventRecordContext {
   readonly utmCampaign: string;
   readonly utmTerm: string;
   readonly utmContent: string;
-  readonly isEU: boolean;
+  readonly isEU?: boolean;
   readonly country: string;
   readonly region: string;
   readonly regionCode: string;
@@ -136,10 +136,10 @@ export interface CanonicalEventRecordContext {
   readonly screenWidth: number | null;
   readonly screenHeight: number | null;
   readonly status: string;
-  readonly startedAt: number;
+  readonly startedAt?: number;
   readonly previousVisitId: string;
   readonly previousVisitStartedAt: number | null;
-  readonly lastActivityAt: number;
+  readonly lastActivityAt?: number;
   readonly endedAt: number | null;
   readonly finalizedAt: number | null;
   readonly durationMs: number | null;

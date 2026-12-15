@@ -4,6 +4,7 @@ import {
   eventTargetIsSystem,
   eventTargetName,
 } from "@/lib/edge/analytics/contract/event-identity";
+import type { CanonicalEventRecordDetailResult } from "@/lib/edge/analytics/contract/operation-results";
 import { readCustomEventDetail } from "@/lib/edge/analytics/providers/d1/internal/custom-event-read";
 import { SITE_PK_FROM_SITE_ID_SQL } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
@@ -178,7 +179,8 @@ function eventRecordCursorFromRow(
         eventPk: row.eventPk,
       }
     : {
-        sortValue: sort.key === "eventName" ? row.eventName : row.pathname,
+        sortValue:
+          sort.key === "eventName" ? row.eventName : (row.pathname ?? ""),
         occurredAt: row.occurredAt,
         eventId: row.eventId,
         eventPk: row.eventPk,
@@ -211,7 +213,8 @@ function eventRecordCursorFilter(
     };
   }
 
-  const primaryColumn = sort.key === "eventName" ? "event_name" : "pathname";
+  const primaryColumn =
+    sort.key === "eventName" ? "event_name" : "COALESCE(pathname, '')";
   const primaryOperator = sort.direction === "asc" ? ">" : "<";
   return {
     clause: `
@@ -275,7 +278,7 @@ SELECT
   session_id AS sessionId,
   visitor_id AS visitorId,
   user_id AS userId,
-  pathname,
+  COALESCE(pathname, '') AS pathname,
   title,
   hostname,
   referrer_host AS referrerHost,
@@ -372,7 +375,7 @@ export async function queryEventRecordDetailFromD1(
   siteId: string,
   eventId: string,
   window?: QueryWindow,
-) {
+): Promise<CanonicalEventRecordDetailResult> {
   const rows = await queryD1All<EventRecordDetailRow>(
     env,
     `
@@ -538,57 +541,61 @@ LIMIT 1
   const record = rows[0];
   if (!record) return null;
   const detail = await readCustomEventDetail(env, siteId, eventId);
+  const event = mapEventRecord(record);
   return {
-    event: { ...mapEventRecord(record), eventKind: "custom_event" as const },
+    event: { ...event, eventKind: "custom_event" as const },
     context: {
-      visitId: record.visitId,
-      sessionId: record.sessionId,
-      visitorId: record.visitorId,
-      userId: record.userId,
-      userName: record.userName,
-      pathname: record.pathname,
-      queryString: record.queryString,
-      hash: record.hash,
-      title: record.title,
-      hostname: record.hostname,
-      referrerUrl: record.referrerUrl,
-      referrerHost: record.referrerHost,
-      utmSource: record.utmSource,
-      utmMedium: record.utmMedium,
-      utmCampaign: record.utmCampaign,
-      utmTerm: record.utmTerm,
-      utmContent: record.utmContent,
-      isEU: record.isEU === true || record.isEU === 1 || record.isEU === "1",
-      country: record.country,
-      region: record.region,
-      regionCode: record.regionCode,
-      city: record.city,
-      continent: record.continent,
+      visitId: event.visitId,
+      sessionId: event.sessionId,
+      visitorId: event.visitorId,
+      userId: record.userId ?? "",
+      userName: record.userName ?? "",
+      pathname: event.pathname,
+      queryString: record.queryString ?? "",
+      hash: record.hash ?? "",
+      title: event.title,
+      hostname: event.hostname,
+      referrerUrl: record.referrerUrl ?? "",
+      referrerHost: event.referrerHost,
+      utmSource: record.utmSource ?? "",
+      utmMedium: record.utmMedium ?? "",
+      utmCampaign: record.utmCampaign ?? "",
+      utmTerm: record.utmTerm ?? "",
+      utmContent: record.utmContent ?? "",
+      isEU:
+        record.isEU == null
+          ? undefined
+          : record.isEU === true || record.isEU === 1 || record.isEU === "1",
+      country: event.country,
+      region: event.region,
+      regionCode: record.regionCode ?? "",
+      city: event.city,
+      continent: record.continent ?? "",
       latitude: record.latitude,
       longitude: record.longitude,
-      postalCode: record.postalCode,
-      metroCode: record.metroCode,
-      timezone: record.timezone,
-      organization: record.organization,
-      browser: record.browser,
-      browserVersion: record.browserVersion,
-      os: record.os,
-      osVersion: record.osVersion,
-      deviceType: record.deviceType,
-      userAgent: record.userAgent,
-      language: record.language,
+      postalCode: record.postalCode ?? "",
+      metroCode: record.metroCode ?? "",
+      timezone: record.timezone ?? "",
+      organization: record.organization ?? "",
+      browser: event.browser,
+      browserVersion: event.browserVersion,
+      os: event.os,
+      osVersion: event.osVersion,
+      deviceType: event.deviceType,
+      userAgent: record.userAgent ?? "",
+      language: record.language ?? "",
       screenWidth: record.screenWidth,
       screenHeight: record.screenHeight,
-      status: record.status,
-      startedAt: record.startedAt,
-      previousVisitId: record.previousVisitId,
+      status: record.status ?? "",
+      startedAt: record.startedAt ?? undefined,
+      previousVisitId: record.previousVisitId ?? "",
       previousVisitStartedAt: record.previousVisitStartedAt,
-      lastActivityAt: record.lastActivityAt,
+      lastActivityAt: record.lastActivityAt ?? undefined,
       endedAt: record.endedAt,
       finalizedAt: record.finalizedAt,
       durationMs: record.durationMs,
-      durationSource: record.durationSource,
-      exitReason: record.exitReason,
+      durationSource: record.durationSource ?? "",
+      exitReason: record.exitReason ?? "",
       performance: mapVisitPerformanceMetrics({
         perfTtfbMs: record.perfTtfbMs,
         perfFcpMs: record.perfFcpMs,

@@ -297,8 +297,8 @@ export const EventDetailDrawer = memo(function EventDetailDrawer({
   const basePath =
     siteBasePathOverride ??
     pathname.replace(/\/(?:events|sessions|visitors)(?:\/detail)?$/, "");
-  const visitorId = detail.context.visitorId.trim();
-  const sessionId = detail.context.sessionId.trim();
+  const visitorId = (detail.context.visitorId ?? "").trim();
+  const sessionId = (detail.context.sessionId ?? "").trim();
   const visitorPathname = `${basePath}/visitors`;
   const sessionPathname = `${basePath}/sessions`;
   const nestedDetailOpen = nestedDetails.length > 0;
