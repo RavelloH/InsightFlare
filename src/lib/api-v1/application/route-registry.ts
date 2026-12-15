@@ -1560,6 +1560,7 @@ export const apiV1ApplicationRouteRegistry = [
     responseSchema: FunnelResourceSchema,
     declaredErrors: [
       "validation_failed",
+      "precondition_failed",
       "payload_too_large",
       "missing_scope",
       "resource_not_found",
@@ -1577,7 +1578,13 @@ export const apiV1ApplicationRouteRegistry = [
     scopes: ["analysis:write"],
     requestSchema: GetFunnelInputSchema,
     responseSchema: z.undefined(),
-    declaredErrors: ["missing_scope", "resource_not_found", "internal_error"],
+    declaredErrors: [
+      "validation_failed",
+      "precondition_failed",
+      "missing_scope",
+      "resource_not_found",
+      "internal_error",
+    ],
   }),
   applicationRoute({
     id: "annotations.list",
@@ -1713,6 +1720,7 @@ export const apiV1ApplicationRouteRegistry = [
     responseSchema: GoalResourceSchema,
     declaredErrors: [
       "validation_failed",
+      "precondition_failed",
       "payload_too_large",
       "missing_scope",
       "resource_not_found",
@@ -1730,7 +1738,13 @@ export const apiV1ApplicationRouteRegistry = [
     scopes: ["analysis:write"],
     requestSchema: GetGoalInputSchema,
     responseSchema: z.undefined(),
-    declaredErrors: ["missing_scope", "resource_not_found", "internal_error"],
+    declaredErrors: [
+      "validation_failed",
+      "precondition_failed",
+      "missing_scope",
+      "resource_not_found",
+      "internal_error",
+    ],
   }),
   applicationRoute({
     id: "site.saved-filters.list",

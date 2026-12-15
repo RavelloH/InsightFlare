@@ -52,4 +52,21 @@ export function registerV1CoreRoutes(
       principal: resolvePrincipal(c),
     }),
   );
+  routes.all("/team/dashboards", (c) =>
+    dispatchApiV1CoreRoute({
+      routeId: "core.team.dashboards.list",
+      request: c.req.raw,
+      env: c.env,
+      principal: resolvePrincipal(c),
+    }),
+  );
+  routes.all("/team/dashboards/:dashboardId", (c) =>
+    dispatchApiV1CoreRoute({
+      routeId: "core.team.dashboards.get",
+      request: c.req.raw,
+      env: c.env,
+      principal: resolvePrincipal(c),
+      dashboardId: c.req.param("dashboardId"),
+    }),
+  );
 }

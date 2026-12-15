@@ -61,7 +61,7 @@ export async function beginUserConsent(
       params.get("response_type") !== "code" ||
       params.get("code_challenge_method") !== "S256" ||
       !challengePattern.test(params.get("code_challenge") ?? "") ||
-      ![issuer + "/mcp", issuer + "/api/v1"].includes(resource) ||
+      resource !== issuer + "/mcp" ||
       requested === null
     )
       return error();
@@ -109,7 +109,7 @@ export async function beginUserConsent(
       params.get("response_type") !== "code" ||
       params.get("code_challenge_method") !== "S256" ||
       !challengePattern.test(challenge) ||
-      ![issuer + "/mcp", issuer + "/api/v1"].includes(resource) ||
+      resource !== issuer + "/mcp" ||
       requested === null
     )
       return error("invalid_client", 403);
@@ -145,8 +145,7 @@ export async function beginUserConsent(
     !challengePattern.test(challenge)
   )
     return reject("invalid_request");
-  if (![issuer + "/mcp", issuer + "/api/v1"].includes(resource))
-    return reject("invalid_target");
+  if (resource !== issuer + "/mcp") return reject("invalid_target");
   // The requested scope is only an untrusted consent preset.
   if (requested === null) return reject("invalid_scope");
 

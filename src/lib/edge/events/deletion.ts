@@ -93,7 +93,7 @@ const LEGACY_DELETE_SQL: Record<(typeof LEGACY_EVENT_TABLES)[number], string> =
   };
 
 /**
- * Between migration 0058 and the post-deploy cleanup the fenced legacy tables
+ * Between migration 0059 and the post-deploy cleanup the fenced legacy tables
  * still hold copies of deleted sites' events; remove them too so deletion
  * never depends on the cleanup succeeding. Deletes are not fenced.
  */

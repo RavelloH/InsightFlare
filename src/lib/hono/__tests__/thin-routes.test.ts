@@ -213,6 +213,59 @@ describe("thin Hono route modules", () => {
       }),
       env as never,
     );
+    const index = await wellKnownRoutes.fetch(
+      request("/.well-known/api-operations.json"),
+      env as never,
+    );
+    expect(index.status).toBe(200);
+    const indexText = await index.text();
+    expect(indexText.length).toBeLessThan(60000);
+    const operations = JSON.parse(indexText).operations;
+    const overview = operations.find(
+      (op: { id: string }) => op.id === "site.analytics.overview",
+    );
+    expect(overview).toMatchObject({
+      method: "POST",
+      scopes: ["analytics:read"],
+      batchEligible: true,
+    });
+    expect(operations.length).toBeGreaterThan(70);
+    for (const op of operations) {
+      const response = await wellKnownRoutes.fetch(
+        request(op.schema),
+        env as never,
+      );
+      expect(response.status, op.id).toBe(200);
+      const document = (await response.json()) as Record<string, unknown>;
+      const walk = (node: unknown) => {
+        if (!node || typeof node !== "object") return;
+        if (
+          "$ref" in node &&
+          typeof node.$ref === "string" &&
+          node.$ref.startsWith("#/")
+        ) {
+          const ref = node.$ref
+            .slice(2)
+            .split("/")
+            .map((key) => key.replaceAll("~1", "/").replaceAll("~0", "~"));
+          const value = ref.reduce<unknown>(
+            (obj, key) =>
+              obj && typeof obj === "object"
+                ? (obj as Record<string, unknown>)[key]
+                : undefined,
+            document,
+          );
+          expect(value, op.id + " " + node.$ref).toBeDefined();
+        }
+        Object.values(node).forEach(walk);
+      };
+      walk(document);
+    }
+    const missing = await wellKnownRoutes.fetch(
+      request("/.well-known/api-operations/not-found.json"),
+      env as never,
+    );
+    expect(missing.status).toBe(404);
     const skillsHead = await wellKnownRoutes.fetch(
       request("/.well-known/skills.json", { method: "HEAD" }),
       env as never,

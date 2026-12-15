@@ -229,7 +229,9 @@
         "core.team.get"
       ],
       "operations": [
-        "core.team.usage"
+        "core.team.usage",
+        "core.team.dashboards.list",
+        "core.team.dashboards.get"
       ],
       "decisionBranches": [
         "If the token lacks the required scope, explain the missing permission."

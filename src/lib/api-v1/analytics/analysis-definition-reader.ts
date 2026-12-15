@@ -7,6 +7,7 @@ import {
   filter,
   join,
   limit,
+  or,
   param,
   project,
   scan,
@@ -98,6 +99,7 @@ export function parseSavedFilterDsl(
 export function createAnalysisDefinitionReader(
   env: Pick<Env, "DB">,
   principal: Pick<ApiKeyPrincipal, "teamId">,
+  actorUserId?: string,
 ): AnalysisDefinitionReader {
   return {
     async resolveTeamVisibleSavedFilter({ siteId, id, signal }) {
@@ -115,7 +117,18 @@ export function createAnalysisDefinitionReader(
         and(
           eq(savedFiltersWithSites.columns.left_site_id, param(siteId)),
           eq(savedFiltersWithSites.columns.left_id, param(id)),
-          eq(savedFiltersWithSites.columns.left_visibility, param("team")),
+          actorUserId
+            ? or(
+                eq(
+                  savedFiltersWithSites.columns.left_visibility,
+                  param("team"),
+                ),
+                eq(
+                  savedFiltersWithSites.columns.left_owner_user_id,
+                  param(actorUserId),
+                ),
+              )
+            : eq(savedFiltersWithSites.columns.left_visibility, param("team")),
           eq(
             savedFiltersWithSites.columns.right_team_id,
             param(principal.teamId),

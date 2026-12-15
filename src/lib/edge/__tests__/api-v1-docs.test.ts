@@ -126,7 +126,40 @@ describe("api v1 public docs", () => {
     expect(raw).not.toContain("RateLimit");
     expect(raw).not.toContain("ComplexFilter");
     expect(raw).not.toContain("EventPayloadFilter");
-    expect(raw).not.toContain("Idempotency-Key");
+    const idempotentOperations: string[] = [];
+    const conditionalOperations: string[] = [];
+    for (const item of Object.values(spec.paths)) {
+      for (const operation of Object.values(item)) {
+        for (const parameter of operation.parameters ?? []) {
+          if (
+            !parameter ||
+            typeof parameter !== "object" ||
+            !("name" in parameter)
+          )
+            continue;
+          if (
+            parameter.name !== "Idempotency-Key" &&
+            parameter.name !== "If-Match"
+          )
+            continue;
+          expect(parameter).toMatchObject({ in: "header", required: false });
+          (parameter.name === "Idempotency-Key"
+            ? idempotentOperations
+            : conditionalOperations
+          ).push(String(operation.operationId));
+        }
+      }
+    }
+    expect(idempotentOperations.sort()).toEqual([
+      "funnels.create",
+      "goals.create",
+    ]);
+    expect(conditionalOperations.sort()).toEqual([
+      "funnels.delete",
+      "funnels.update",
+      "goals.delete",
+      "goals.update",
+    ]);
 
     expect(
       Object.keys(spec.components.schemas).some((name) => name.includes("___")),

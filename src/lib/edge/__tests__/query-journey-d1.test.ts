@@ -666,12 +666,17 @@ describe("edge journey detail D1 queries", () => {
     ).resolves.toBeNull();
 
     expect(calls[0]?.sql).toContain("started_at >= ? AND started_at < ?");
+    expect(calls[0]?.sql).toContain(
+      "ce.occurred_at >= ? AND ce.occurred_at < ?",
+    );
     expect(calls[0]?.bindings).toEqual([
       siteId,
       "visitor-outside",
       baseMs,
       baseMs + 60_000,
       siteId,
+      baseMs,
+      baseMs + 60_000,
     ]);
     expect(calls[1]?.bindings).toEqual([
       siteId,
@@ -679,6 +684,8 @@ describe("edge journey detail D1 queries", () => {
       baseMs,
       baseMs + 60_000,
       siteId,
+      baseMs,
+      baseMs + 60_000,
     ]);
   });
 
@@ -950,6 +957,47 @@ describe("edge journey detail D1 queries", () => {
         userName: "Event User",
       });
       expect(sessionRows[0]?.startedAt).not.toBe(0);
+      const detail = await querySessionDetailFromD1(
+        sqlite.env,
+        siteId,
+        "event-only-session",
+        targetWindow,
+      );
+      expect(detail?.session).toMatchObject({
+        sessionId: "event-only-session",
+        startedAt: eventAt,
+        endedAt: eventAt,
+        views: 0,
+        events: 1,
+        bounce: false,
+      });
+      const visitorDetail = await queryVisitorDetailFromD1(
+        sqlite.env,
+        siteId,
+        "event-only-visitor",
+        "UTC",
+        targetWindow,
+      );
+      expect(visitorDetail?.visitor).toMatchObject({
+        firstSeenAt: eventAt,
+        lastSeenAt: eventAt,
+        views: 0,
+        sessions: 1,
+        events: 1,
+      });
+      const past = await querySessionDetailFromD1(
+        sqlite.env,
+        siteId,
+        "event-only-session",
+        {
+          ...targetWindow,
+          startMs: baseMs - 60 * 60 * 1000,
+          endExclusiveMs: baseMs,
+        },
+      );
+      expect(past?.session).toMatchObject({ views: 1, events: 0 });
+      expect(past?.events.some((event) => event.kind === "custom")).toBe(false);
+
       expect(visitorRows).toHaveLength(1);
       expect(visitorRows[0]).toMatchObject({
         visitorId: "event-only-visitor",

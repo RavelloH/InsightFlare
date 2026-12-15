@@ -106,12 +106,12 @@ export interface ApiV1ApplicationOperationMap {
   "funnels.update": {
     input: z.infer<typeof ResourceContract.UpdateFunnelInputSchema>;
     result: z.infer<typeof ResourceContract.FunnelResourceSchema>;
-    error: "not_found" | "invalid_input" | "internal_error";
+    error: "conflict" | "not_found" | "invalid_input" | "internal_error";
   };
   "funnels.delete": {
     input: z.infer<typeof ResourceContract.GetFunnelInputSchema>;
     result: undefined;
-    error: "not_found" | "internal_error";
+    error: "conflict" | "not_found" | "internal_error";
   };
   "annotations.list": {
     input: z.infer<typeof ResourceContract.ListAnnotationsInputSchema>;
@@ -156,18 +156,20 @@ export interface ApiV1ApplicationOperationMap {
   "goals.update": {
     input: z.infer<typeof ResourceContract.UpdateGoalInputSchema>;
     result: z.infer<typeof ResourceContract.GoalResourceSchema>;
-    error: "not_found" | "invalid_input" | "internal_error";
+    error: "conflict" | "not_found" | "invalid_input" | "internal_error";
   };
   "goals.delete": {
     input: z.infer<typeof ResourceContract.GetGoalInputSchema>;
     result: undefined;
-    error: "not_found" | "internal_error";
+    error: "conflict" | "not_found" | "internal_error";
   };
 }
 export type ApiV1ApplicationOperationId = keyof ApiV1ApplicationOperationMap;
 export interface ApiV1ApplicationContext {
   readonly expectedGoalVersion?: string;
   readonly goalCreateKey?: string;
+  readonly expectedFunnelVersion?: string;
+  readonly funnelCreateKey?: string;
   readonly actorId?: string;
   readonly teamId: string;
   readonly siteIds: readonly string[];

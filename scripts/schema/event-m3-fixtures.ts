@@ -8,7 +8,7 @@ import { loadMigrations } from "./database";
 /** Shared fixtures: a pre-M3 database written by the real legacy encoder. */
 type Binding = string | number | null;
 
-export const M3_MIGRATION = "0058_event_m3_foundation.sql";
+export const M3_MIGRATION = "0059_event_m3_foundation.sql";
 
 export function legacyDatabase(): DatabaseSync {
   const db = new DatabaseSync(":memory:");

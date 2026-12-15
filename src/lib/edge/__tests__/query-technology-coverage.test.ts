@@ -409,6 +409,9 @@ describe("edge technology query coverage", () => {
           visitors: 0,
           sessions: 0,
         },
+        { rowType: "other-primary", views: 3, visitors: 2, sessions: 1 },
+        { rowType: "other-secondary", views: 3, visitors: 2, sessions: 2 },
+        { rowType: "total", views: 25, visitors: 12, sessions: 10 },
       ],
     ]);
 
@@ -437,8 +440,8 @@ describe("edge technology query coverage", () => {
         key: "other",
         label: SHARE_TREND_OTHER_LABEL,
         views: 3,
-        visitors: 3,
-        sessions: 3,
+        visitors: 2,
+        sessions: 2,
         isOther: true,
       },
     ]);
@@ -446,9 +449,9 @@ describe("edge technology query coverage", () => {
       {
         key: "chrome",
         label: "Chrome",
-        views: 7,
-        visitors: 7,
-        sessions: 6,
+        views: 10,
+        visitors: 8,
+        sessions: 5,
         cells: [
           {
             key: "windows",
@@ -478,9 +481,9 @@ describe("edge technology query coverage", () => {
       {
         key: "safari",
         label: "Safari",
-        views: 3,
-        visitors: 3,
-        sessions: 2,
+        views: 7,
+        visitors: 4,
+        sessions: 4,
         cells: [
           {
             key: "windows",
@@ -543,8 +546,8 @@ describe("edge technology query coverage", () => {
         key: "other",
         label: SHARE_TREND_OTHER_LABEL,
         views: 3,
-        visitors: 3,
-        sessions: 2,
+        visitors: 2,
+        sessions: 1,
         isOther: true,
         cells: [
           {
@@ -573,7 +576,7 @@ describe("edge technology query coverage", () => {
         ],
       },
     ]);
-    expect(result.totalVisitors).toBe(16);
+    expect(result.totalVisitors).toBe(12);
     expect(calls[0].bindings.at(-2)).toBe(12);
     expect(calls[0].bindings.at(-1)).toBe(1);
   });
@@ -719,6 +722,9 @@ describe("edge technology query coverage", () => {
           visitors: 1,
           sessions: 1,
         },
+        { rowType: "other-primary", views: 3, visitors: 2, sessions: 1 },
+        { rowType: "other-secondary", views: 3, visitors: 2, sessions: 2 },
+        { rowType: "total", views: 25, visitors: 12, sessions: 10 },
       ],
     ]);
 
@@ -747,8 +753,8 @@ describe("edge technology query coverage", () => {
         key: "other",
         label: SHARE_TREND_OTHER_LABEL,
         views: 3,
-        visitors: 3,
-        sessions: 3,
+        visitors: 2,
+        sessions: 2,
         isOther: true,
       },
     ]);
@@ -788,11 +794,11 @@ describe("edge technology query coverage", () => {
       key: "other",
       label: SHARE_TREND_OTHER_LABEL,
       views: 3,
-      visitors: 3,
-      sessions: 2,
+      visitors: 2,
+      sessions: 1,
       isOther: true,
     });
-    expect(result.totalVisitors).toBe(16);
+    expect(result.totalVisitors).toBe(12);
   });
 
   it("returns empty client cross dimensions when top buckets are missing", async () => {
@@ -867,6 +873,7 @@ describe("edge technology query coverage", () => {
           visitors: 0,
           sessions: 0,
         },
+        { rowType: "total", views: 10, visitors: 6, sessions: 5 },
       ],
     ]);
 
@@ -1428,6 +1435,7 @@ describe("edge technology query coverage", () => {
           visitors: 9,
           sessions: 9,
         },
+        { rowType: "total", views: 0, visitors: 4, sessions: 0 },
       ],
     ]);
 
@@ -1458,7 +1466,7 @@ describe("edge technology query coverage", () => {
           key: "chrome",
           label: "Chrome",
           views: 0,
-          visitors: 2,
+          visitors: 4,
           sessions: 0,
           cells: [
             {
@@ -1472,7 +1480,7 @@ describe("edge technology query coverage", () => {
           ],
         },
       ],
-      totalVisitors: 2,
+      totalVisitors: 4,
     });
   });
 
@@ -1510,6 +1518,7 @@ describe("edge technology query coverage", () => {
           visitors: 9,
           sessions: 9,
         },
+        { rowType: "total", views: 0, visitors: 4, sessions: 0 },
       ],
     ]);
 
@@ -1540,7 +1549,7 @@ describe("edge technology query coverage", () => {
           key: "chrome",
           label: "Chrome",
           views: 0,
-          visitors: 2,
+          visitors: 4,
           sessions: 0,
           cells: [
             {
@@ -1554,7 +1563,7 @@ describe("edge technology query coverage", () => {
           ],
         },
       ],
-      totalVisitors: 2,
+      totalVisitors: 4,
     });
   });
 

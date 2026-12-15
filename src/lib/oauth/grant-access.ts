@@ -44,15 +44,26 @@ AND (
  OR (g.access_mode='teams' AND EXISTS(SELECT 1 FROM oauth_grant_teams r WHERE r.grant_id=g.id AND r.team_id=m.team_id))
  OR (g.access_mode='sites' AND EXISTS(SELECT 1 FROM oauth_grant_sites r WHERE r.grant_id=g.id AND r.site_id=s.id AND r.team_id=m.team_id))
 )`;
-const live = `FROM oauth_grants g
+// Team grants survive an empty team, but explicit site grants never do.
+export const grantTeamAccess = `json_type(${membership})='array'
+AND (
+ ((g.access_mode='all' OR (g.access_mode='teams' AND EXISTS(SELECT 1 FROM oauth_grant_teams r WHERE r.grant_id=g.id AND r.team_id=m.team_id)))
+  AND json_array_length(${membership})=0)
+ OR EXISTS(SELECT 1 FROM sites s WHERE s.team_id=m.team_id AND ${grantSiteAccess})
+)`;
+const liveBase = `FROM oauth_grants g
 JOIN oauth_clients c ON c.id=g.client_id
 JOIN users u ON u.id=g.user_id
 JOIN team_members m ON m.user_id=u.id
-JOIN sites s ON s.team_id=m.team_id
 WHERE g.id=? AND g.user_id=? AND g.version=? AND g.resource=?
 AND g.revoked_at IS NULL AND g.expires_at>unixepoch()
-AND c.disabled=0 AND c.expires_at>unixepoch()
-AND ${grantSiteAccess}`;
+AND c.disabled=0 AND c.expires_at>unixepoch()`;
+const live =
+  liveBase.replace(
+    "WHERE g.id=?",
+    "JOIN sites s ON s.team_id=m.team_id WHERE g.id=?",
+  ) + ` AND ${grantSiteAccess}`;
+const liveTeams = liveBase + ` AND ${grantTeamAccess}`;
 
 function bindings(ctx: GrantAccessContext) {
   return [ctx.grantId, ctx.userId, ctx.version, ctx.resource];
@@ -126,6 +137,10 @@ export class GrantAccessResolver {
  SELECT DISTINCT s.id,e.team_id,e.role,e.system_role,e.scope,e.allowed_scope
  FROM dynamic e CROSS JOIN json_each(e.member_sites) j CROSS JOIN sites s ON s.id=j.value AND s.team_id=e.team_id
  WHERE json_array_length(e.member_sites)>0 AND j.type='text'
+ UNION ALL
+ SELECT '' AS id,e.team_id,e.role,e.system_role,e.scope,e.allowed_scope
+ FROM dynamic e
+ WHERE json_array_length(e.member_sites)=0 AND NOT EXISTS(SELECT 1 FROM sites s WHERE s.team_id=e.team_id)
  ORDER BY id`,
       bindings: [...bindings(this.ctx), target.id],
       tag: "oauth.v2.resolve",
@@ -144,7 +159,7 @@ export class GrantAccessResolver {
       grantId: this.ctx.grantId,
       userId: this.ctx.userId,
       teamId: first.team_id,
-      siteIds: results.map((r) => r.id),
+      siteIds: results.map((r) => r.id).filter(Boolean),
       scopes,
     };
   }
@@ -158,7 +173,7 @@ export class GrantAccessResolver {
 
   async canReadSystem() {
     const row = await this.db.first<AccessRow>({
-      sql: `SELECT ${fields} ${live} AND u.system_role='admin' LIMIT 1`,
+      sql: `SELECT m.team_id AS id,m.team_id,m.role,u.system_role,g.scope,${clientScopeCeilingSql} AS allowed_scope ${liveTeams} AND u.system_role='admin' LIMIT 1`,
       bindings: bindings(this.ctx),
       tag: "oauth.v2.system",
     });
@@ -224,7 +239,7 @@ export class GrantAccessResolver {
   }: { after?: string; limit?: number; search?: string } = {}) {
     limit = pageSize(limit);
     const { results } = await this.db.all<AccessRow & { name: string }>({
-      sql: `SELECT DISTINCT m.team_id AS id,m.team_id,m.role,u.system_role,g.scope,${clientScopeCeilingSql} AS allowed_scope,(SELECT name FROM teams WHERE id=m.team_id) AS name ${live} AND m.team_id>? AND instr(lower((SELECT name FROM teams WHERE id=m.team_id)),lower(?))>0 ORDER BY m.team_id LIMIT ?`,
+      sql: `SELECT DISTINCT m.team_id AS id,m.team_id,m.role,u.system_role,g.scope,${clientScopeCeilingSql} AS allowed_scope,(SELECT name FROM teams WHERE id=m.team_id) AS name ${liveTeams} AND m.team_id>? AND instr(lower((SELECT name FROM teams WHERE id=m.team_id)),lower(?))>0 ORDER BY m.team_id LIMIT ?`,
       bindings: [...bindings(this.ctx), after, search, limit + 1],
       tag: "oauth.v2.discover.teams",
     });

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { createResourceApplicationService } from "@/lib/api-v1/resources/application-service";
+import { handlePlannedResourceRoute } from "@/lib/api-v1/resources/handler";
 import { explainQueryPlan } from "@/lib/db/__tests__/query-plan";
 import {
   createSqliteD1Database,
@@ -266,6 +267,103 @@ describe("API v1 resource Typed DAL differential", () => {
       ok: true,
       value: { items: [{ id: "goal-a" }], pagination: { hasMore: false } },
     });
+  });
+
+  it("supports optional HTTP idempotency and If-Match for goals and funnels", async () => {
+    const { env } = createFixture();
+    const principal = {
+      keyId: "rest-test",
+      teamId: "team-1",
+      prefix: "if_test",
+      scopes: ["analysis:read", "analysis:write"] as (
+        "analysis:read" | "analysis:write"
+      )[],
+      siteIds: ["site-a"],
+    };
+    for (const kind of ["goals", "funnels"] as const) {
+      const definition =
+        kind === "goals"
+          ? { name: "Versioned", filterDsl: 'event.name eq "signup"' }
+          : {
+              name: "Versioned",
+              filterDslVersion: 1,
+              progressionScope: "session",
+              conversionWindowMs: null,
+              steps: [
+                { id: "start", filterDsl: 'page.path eq "/"' },
+                { id: "end", filterDsl: 'event.name eq "signup"' },
+              ],
+            };
+      const call = (
+        action: "create" | "get" | "update" | "delete",
+        id?: string,
+        body?: object,
+        headers: Record<string, string> = {},
+      ) =>
+        handlePlannedResourceRoute({
+          request: new Request(
+            "https://app.test/api/v1/sites/site-a/" +
+              kind +
+              (id ? "/" + id : ""),
+            {
+              method: {
+                create: "POST",
+                get: "GET",
+                update: "PATCH",
+                delete: "DELETE",
+              }[action],
+              headers: { "content-type": "application/json", ...headers },
+              ...(body ? { body: JSON.stringify(body) } : {}),
+            },
+          ),
+          env,
+          principal,
+          routeId: `${kind}.${action}`,
+          siteId: "site-a",
+          ...(kind === "goals" ? { goalId: id } : { funnelId: id }),
+        });
+      const headers = { "Idempotency-Key": "retry-key-01" };
+      const created = await call("create", undefined, definition, headers);
+      expect(created.status).toBe(201);
+      const id = ((await created.json()) as { data: { id: string } }).data.id;
+      const etag = created.headers.get("etag")!;
+      expect(etag).toMatch(/^"[a-f0-9]{64}"$/);
+      const retried = await call("create", undefined, definition, headers);
+      expect(((await retried.json()) as { data: { id: string } }).data.id).toBe(
+        id,
+      );
+      expect(
+        (
+          await call(
+            "create",
+            undefined,
+            { ...definition, name: "Changed" },
+            headers,
+          )
+        ).status,
+      ).toBe(400);
+      expect((await call("get", id)).headers.get("etag")).toBe(etag);
+      const changed = await call(
+        "update",
+        id,
+        { name: "Changed" },
+        { "If-Match": etag },
+      );
+      expect(changed.status).toBe(200);
+      const newTag = changed.headers.get("etag")!;
+      expect(newTag).not.toBe(etag);
+      expect(
+        (await call("update", id, { name: "Stale" }, { "If-Match": etag }))
+          .status,
+      ).toBe(412);
+      expect(
+        (await call("delete", id, undefined, { "If-Match": etag })).status,
+      ).toBe(412);
+      expect(
+        (await call("delete", id, undefined, { "If-Match": newTag })).status,
+      ).toBe(204);
+      expect((await call("get", id)).status).toBe(404);
+    }
   });
 
   it("preserves API resource create/update/archive state through typed mutations", async () => {

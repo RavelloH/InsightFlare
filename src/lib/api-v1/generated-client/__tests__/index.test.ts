@@ -36,6 +36,52 @@ function response(body: unknown, init: ResponseInit = {}): Response {
   });
 }
 describe("API v1 generated client", () => {
+  it("supports shared dashboards and forwards resource-specific conditional headers", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () =>
+      response(
+        {
+          error: { code: "resource_not_found", message: "missing" },
+          meta: { requestId: "req" },
+        },
+        { status: 404 },
+      ),
+    );
+    const client = createApiV1GeneratedClient({
+      baseUrl: "https://api.test",
+      fetch: fetcher,
+      bearer: () => "test-key",
+    });
+    const tag = '"' + "a".repeat(64) + '"';
+    await client.listTeamDashboards({ limit: 5, search: "Traffic" });
+    await client.getTeamDashboard("dashboard", { cardId: "views" });
+    await client.createGoal(
+      "site",
+      { name: "Goal", filterDsl: 'event.name eq "signup"' },
+      { idempotencyKey: "create-goal-01" },
+    );
+    await client.updateGoal("site", "goal", { name: "New" }, { ifMatch: tag });
+    await client.deleteFunnel("site", "funnel", { ifMatch: tag });
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+      "https://api.test/api/v1/team/dashboards?limit=5&search=Traffic",
+      "https://api.test/api/v1/team/dashboards/dashboard?cardId=views",
+      "https://api.test/api/v1/sites/site/goals",
+      "https://api.test/api/v1/sites/site/goals/goal",
+      "https://api.test/api/v1/sites/site/funnels/funnel",
+    ]);
+    expect(
+      new Headers(fetcher.mock.calls[2][1]?.headers).get("Idempotency-Key"),
+    ).toBe("create-goal-01");
+    expect(new Headers(fetcher.mock.calls[3][1]?.headers).get("If-Match")).toBe(
+      tag,
+    );
+    expect(new Headers(fetcher.mock.calls[4][1]?.headers).get("If-Match")).toBe(
+      tag,
+    );
+    expect(
+      new Headers(fetcher.mock.calls[0][1]?.headers).get("If-Match"),
+    ).toBeNull();
+  });
+
   it("routes core and comparison commands through the generated transport", async () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () =>
       response(

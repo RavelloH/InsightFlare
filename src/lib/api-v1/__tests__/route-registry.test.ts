@@ -478,7 +478,7 @@ describe("target API v1 route registry", () => {
 
   it("includes planned saved-filter collection and item contracts", () => {
     expect(apiV1ApplicationRouteRegistry).toHaveLength(29);
-    expect(apiV1RouteRegistry).toHaveLength(82);
+    expect(apiV1RouteRegistry).toHaveLength(84);
     expect(
       apiV1ApplicationRouteRegistry
         .filter((route) => route.id.startsWith("site.saved-filters."))
@@ -501,6 +501,8 @@ describe("target API v1 route registry", () => {
       "core.capabilities",
       "core.team.get",
       "core.team.usage",
+      "core.team.dashboards.list",
+      "core.team.dashboards.get",
     ]);
     for (const route of apiV1CoreRouteRegistry) {
       expect(route.lifecycle).toBe("exposed");

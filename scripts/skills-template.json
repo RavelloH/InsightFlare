@@ -213,7 +213,11 @@
       "scope": "team",
       "requiredContext": [],
       "preparation": ["core.token.get", "core.team.get"],
-      "operations": ["core.team.usage"],
+      "operations": [
+        "core.team.usage",
+        "core.team.dashboards.list",
+        "core.team.dashboards.get"
+      ],
       "decisionBranches": [
         "If the token lacks the required scope, explain the missing permission."
       ],
@@ -474,7 +478,10 @@
       "id": "site_annotation_management",
       "intent": "List, inspect, create, update, or delete site annotations that describe historical context.",
       "scope": "site",
-      "requiredContext": ["site identifier", "annotation identifier for an existing annotation"],
+      "requiredContext": [
+        "site identifier",
+        "annotation identifier for an existing annotation"
+      ],
       "preparation": ["annotations.list"],
       "operations": [
         "annotations.list",

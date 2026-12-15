@@ -1,6 +1,6 @@
 /**
  * Read-only pre-upgrade audit of legacy custom events for the M3 migration
- * (0058). It never writes and can run against any pre-0058 database:
+ * (0059). It never writes and can run against any pre-0059 database:
  *
  *   tsx scripts/db.ts --action audit:events --target cf
  *
