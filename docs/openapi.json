@@ -4792,112 +4792,67 @@
                 },
                 "example": {
                   "data": {
-                    "id": "team_18c70a3c",
-                    "teamId": "teamId_1",
+                    "id": "dashboard_123",
+                    "teamId": "team_123",
                     "visibility": "team",
-                    "name": "Acme Inc.",
-                    "description": "Tracks completed signups",
-                    "icon": "icon_1",
+                    "name": "Traffic overview",
+                    "description": "Weekly website traffic",
+                    "icon": "dashboard",
                     "isOwner": false,
                     "canEdit": false,
                     "canDelete": false,
-                    "revision": 0,
-                    "createdAt": 1773480065000,
-                    "updatedAt": 1795010557000,
-                    "configVersion": 0,
-                    "cardCount": 0,
+                    "revision": 3,
+                    "createdAt": 1797250000,
+                    "updatedAt": 1797250300,
+                    "configVersion": 1,
+                    "cardCount": 1,
                     "config": {
-                      "defaults": {
-                        "range": {
-                          "preset": "30d"
-                        },
-                        "filterDsl": "page.path startsWith \"/blog\"",
-                        "scopePreference": "auto",
-                        "comparison": {
-                          "mode": "off"
-                        }
-                      },
+                      "defaults": {},
                       "cards": [
                         {
-                          "id": "team_18c70a3c",
-                          "title": "Pricing - Acme",
-                          "description": "Tracks completed signups",
+                          "id": "views",
+                          "title": "Views",
                           "visualization": {
                             "type": "metric",
                             "options": {}
                           },
-                          "slots": {}
-                        },
-                        {
-                          "id": "team_107e4cbb",
-                          "title": "Acme - Privacy-friendly analytics",
-                          "description": "Tracks completed signups",
-                          "visualization": {
-                            "type": "metric",
-                            "options": {}
-                          },
-                          "slots": {}
-                        },
-                        {
-                          "id": "team_d3a259ea",
-                          "title": "Getting started - Acme Docs",
-                          "description": "Tracks completed signups",
-                          "visualization": {
-                            "type": "metric",
-                            "options": {}
-                          },
-                          "slots": {}
+                          "slots": {
+                            "value": {
+                              "type": {
+                                "definitionId": "traffic.views",
+                                "shape": "scalar",
+                                "semanticParams": {}
+                              },
+                              "bindings": [
+                                {
+                                  "id": "views-binding",
+                                  "source": {
+                                    "type": "site",
+                                    "siteId": "site_123"
+                                  },
+                                  "context": {
+                                    "filterMode": "inherit"
+                                  }
+                                }
+                              ]
+                            }
+                          }
                         }
                       ],
                       "layout": {
                         "baseColumns": 6,
                         "items": [
                           {
-                            "cardId": "cardId_1",
-                            "size": "cube"
-                          },
-                          {
-                            "cardId": "cardId_1",
-                            "size": "cube"
-                          },
-                          {
-                            "cardId": "cardId_1",
+                            "cardId": "views",
                             "size": "cube"
                           }
                         ],
                         "overrides": {}
                       }
-                    },
-                    "card": {
-                      "id": "team_18c70a3c",
-                      "title": "Pricing - Acme",
-                      "description": "Tracks completed signups",
-                      "visualization": {
-                        "type": "metric",
-                        "options": {}
-                      },
-                      "slots": {}
-                    },
-                    "cards": [
-                      {
-                        "id": "team_18c70a3c",
-                        "title": "Pricing - Acme",
-                        "visualization": "visualization_1"
-                      },
-                      {
-                        "id": "team_107e4cbb",
-                        "title": "Acme - Privacy-friendly analytics",
-                        "visualization": "visualization_1"
-                      },
-                      {
-                        "id": "team_d3a259ea",
-                        "title": "Getting started - Acme Docs",
-                        "visualization": "visualization_1"
-                      }
-                    ]
+                    }
                   },
                   "meta": {
-                    "requestId": "req_d9ecd73d27b1"
+                    "requestId": "req_dashboard_123"
                   }
                 }
               }
