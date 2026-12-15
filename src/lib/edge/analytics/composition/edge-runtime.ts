@@ -23,11 +23,12 @@ export interface EdgeSiteAnalyticsRuntimeOptions {
 export interface EdgeTeamAnalyticsRuntimeOptions {
   readonly env: Env;
   readonly teamId: string;
-  readonly allowedSiteIds: readonly string[];
+  readonly allowedSiteIds?: readonly string[];
 }
 
 export type EdgeAnalyticsRuntime = AnalyticsQueryRuntime & {
   readonly readSiteCount: () => Promise<number>;
+  readonly readAuthorizedSiteIds: () => Promise<readonly string[]>;
 };
 export type EdgeSiteAnalyticsRuntime = EdgeAnalyticsRuntime & {
   readonly resources: {
@@ -46,10 +47,15 @@ export function createEdgeSiteAnalyticsRuntime(
     env: options.env,
     siteId: options.siteId,
   });
-  registerComparisonQueryProviders(providerRegistry, comparisonRuntime);
+  registerComparisonQueryProviders(
+    providerRegistry,
+    comparisonRuntime,
+    options.env,
+  );
   return {
     ...createSiteAnalyticsRuntime(providerRegistry),
     readSiteCount: comparisonRuntime.readSiteCount,
+    readAuthorizedSiteIds: comparisonRuntime.readAuthorizedSiteIds,
     resources: {
       goals: createD1GoalDefinitionResource(options.env),
       funnels: createD1FunnelDefinitionResource(options.env),
@@ -67,9 +73,14 @@ export function createEdgeTeamAnalyticsRuntime(
     teamId: options.teamId,
     allowedSiteIds: options.allowedSiteIds,
   });
-  registerComparisonQueryProviders(providerRegistry, comparisonRuntime);
+  registerComparisonQueryProviders(
+    providerRegistry,
+    comparisonRuntime,
+    options.env,
+  );
   return {
     ...createTeamAnalyticsRuntime(providerRegistry),
     readSiteCount: comparisonRuntime.readSiteCount,
+    readAuthorizedSiteIds: comparisonRuntime.readAuthorizedSiteIds,
   };
 }

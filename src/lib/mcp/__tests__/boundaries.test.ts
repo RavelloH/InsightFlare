@@ -5,13 +5,21 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
+import { parseApiV1FilterDsl } from "@/lib/api-v1/analytics/overview";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import {
+  analyticsPageSnapshot,
+  wrapAnalyticsPage,
+} from "@/lib/edge/analytics/application/page-snapshot";
 import type { AnalyticsDomainError } from "@/lib/edge/analytics/contract";
+import {
+  analyticsFilterFieldsForPrincipal,
+  assertAnalyticsFilterAccess,
+} from "@/lib/edge/analytics/contract/filter-access";
 import type { Env } from "@/lib/edge/types";
 import { runAnnotation } from "@/lib/mcp/annotation-resource";
 import { mcpErrorCode, throwMcpAnalyticsError } from "@/lib/mcp/errors";
 import { runExtra } from "@/lib/mcp/operations";
-import { mcpPageSnapshot, wrapMcpPage } from "@/lib/mcp/page-snapshot";
 import { runSavedFilter } from "@/lib/mcp/saved-filter-resource";
 import {
   encodePageCursor,
@@ -93,23 +101,23 @@ describe("MCP page snapshots", () => {
     ]) {
       const token = await encodePageCursor(secrets, binding, payload);
       await expect(
-        mcpPageSnapshot(secrets, range, now, token, identity),
+        analyticsPageSnapshot(secrets, range, now, token, identity),
       ).rejects.toBeInstanceOf(InvalidCursorError);
     }
   });
   it("freezes the capture time and preserves non-page and absolute responses", async () => {
-    const initial = await mcpPageSnapshot(
+    const initial = await analyticsPageSnapshot(
       secrets,
       range,
       now,
       undefined,
       identity,
     );
-    const page = await wrapMcpPage(
+    const page = await wrapAnalyticsPage(
       { items: [1], pagination: { nextCursor: "provider" } },
       initial,
     );
-    const resumed = await mcpPageSnapshot(
+    const resumed = await analyticsPageSnapshot(
       secrets,
       range,
       now + 3600000,
@@ -118,7 +126,7 @@ describe("MCP page snapshots", () => {
     );
     expect(resumed).toMatchObject({ capturedAtMs: now, cursor: "provider" });
     await expect(
-      mcpPageSnapshot(secrets, range, now, page.pagination.nextCursor, [
+      analyticsPageSnapshot(secrets, range, now, page.pagination.nextCursor, [
         "other",
       ]),
     ).rejects.toBeInstanceOf(InvalidCursorError);
@@ -129,8 +137,8 @@ describe("MCP page snapshots", () => {
       { pagination: null },
       { pagination: { nextCursor: null } },
     ])
-      expect(await wrapMcpPage(value, initial)).toEqual(value);
-    const absolute = await mcpPageSnapshot(
+      expect(await wrapAnalyticsPage(value, initial)).toEqual(value);
+    const absolute = await analyticsPageSnapshot(
       secrets,
       {
         kind: "absolute",
@@ -144,6 +152,55 @@ describe("MCP page snapshots", () => {
     expect(absolute.cursor).toBe("native");
     expect(await absolute.wrapCursor("another")).toBe("another");
     expect(await initial.wrapCursor(null)).toBeNull();
+    const absoluteRange = {
+      kind: "absolute",
+      from: "2026-12-01T00:00:00Z",
+      to: "2026-12-02T00:00:00Z",
+    } as const;
+    const bound = await analyticsPageSnapshot(
+      secrets,
+      absoluteRange,
+      now,
+      undefined,
+      ["key-one"],
+      "test-external-v2",
+      true,
+    );
+    const token = await bound.wrapCursor("native");
+    expect(token).not.toBe("native");
+    expect(
+      await analyticsPageSnapshot(
+        secrets,
+        absoluteRange,
+        now + 5000,
+        token,
+        ["key-one"],
+        "test-external-v2",
+        true,
+      ),
+    ).toMatchObject({ capturedAtMs: now, cursor: "native" });
+    await expect(
+      analyticsPageSnapshot(
+        secrets,
+        absoluteRange,
+        now + 5000,
+        token,
+        ["key-two"],
+        "test-external-v2",
+        true,
+      ),
+    ).rejects.toBeInstanceOf(InvalidCursorError);
+    await expect(
+      analyticsPageSnapshot(
+        secrets,
+        absoluteRange,
+        now + 5000,
+        "native",
+        ["key-one"],
+        "test-external-v2",
+        true,
+      ),
+    ).rejects.toBeInstanceOf(InvalidCursorError);
   });
 });
 describe("MCP resource validation", () => {
@@ -465,5 +522,80 @@ describe("resource concurrency checks", () => {
         context,
       ),
     ).rejects.toThrow("conflict");
+  });
+});
+
+describe("shared analytics filter access", () => {
+  const base = { kind: "oauth", scopes: ["analytics:read"] } as const;
+  const elevated = {
+    kind: "oauth",
+    scopes: ["analytics:read", "event_schema:read", "analytics_detail:read"],
+  } as const;
+  const key = { kind: "apiKey", scopes: ["analytics:read"] } as const;
+  it("allows ordinary page filters but does not expose private identifiers or URL fields to user grants", () => {
+    for (const expression of [
+      'page.path eq "/"',
+      'page.title eq "Home"',
+      'event.name eq "signup"',
+      'geo.country eq "JP"',
+    ]) {
+      expect(() =>
+        assertAnalyticsFilterAccess(parseApiV1FilterDsl(expression), base),
+      ).not.toThrow();
+    }
+    for (const expression of [
+      'user.id eq "secret"',
+      'user.name eq "secret"',
+      'page.query eq "token=secret"',
+      'page.hash eq "secret"',
+    ]) {
+      const doc = parseApiV1FilterDsl(expression);
+      expect(() => assertAnalyticsFilterAccess(doc, base)).toThrow();
+      expect(() => assertAnalyticsFilterAccess(doc, elevated)).toThrow();
+      expect(() => assertAnalyticsFilterAccess(doc, key)).not.toThrow();
+    }
+    const payload = parseApiV1FilterDsl('event.payload("/plan") eq "pro"');
+    for (const scopes of [
+      base.scopes,
+      ["analytics:read", "event_schema:read"],
+      ["analytics:read", "analytics_detail:read"],
+    ]) {
+      expect(() =>
+        assertAnalyticsFilterAccess(payload, { kind: "oauth", scopes }),
+      ).toThrow();
+    }
+    expect(() => assertAnalyticsFilterAccess(payload, elevated)).not.toThrow();
+    expect(analyticsFilterFieldsForPrincipal(base).has("page.path")).toBe(true);
+    expect(analyticsFilterFieldsForPrincipal(base).has("event.payload")).toBe(
+      false,
+    );
+  });
+  it("validates saved filter writes against the same field policy", async () => {
+    const { env } = fixture();
+    const context = {
+      siteId: "s",
+      teamId: "t",
+      actorUserId: "u",
+      grantId: "g",
+      canManage: true,
+      scopes: base.scopes,
+    };
+    const create = (filterDsl: string) =>
+      runSavedFilter(
+        env,
+        "save_resource",
+        { action: "create", dryRun: true, data: { name: "Test", filterDsl } },
+        context,
+      );
+    await expect(create('page.path eq "/"')).resolves.toEqual({
+      valid: true,
+      executed: false,
+    });
+    await expect(create('user.id eq "secret"')).rejects.toThrow(
+      "invalid_filter",
+    );
+    await expect(create('event.payload("/plan") eq "pro"')).rejects.toThrow(
+      "invalid_filter",
+    );
   });
 });

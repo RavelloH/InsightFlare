@@ -247,6 +247,7 @@ export const AnalyticsBreakdownDataSchema = z
   .object({
     dimension: z.string().min(1),
     items: z.array(AnalyticsBreakdownItemSchema),
+    pagination: AnalyticsPaginationSchema.optional(),
   })
   .strict();
 export type AnalyticsBreakdownData = z.infer<
@@ -388,6 +389,7 @@ export const AnalyticsComparisonBreakdownDataV2Schema = z
   .object({
     dimension: z.string().min(1),
     items: z.array(ComparisonBreakdownItemV2Schema),
+    pagination: AnalyticsPaginationSchema.optional(),
     coverage: z
       .object({
         complete: z.boolean(),
@@ -723,6 +725,7 @@ export const AnalyticsPerformanceBreakdownDataSchema = z
     dimension: z.string().min(1),
     metric: z.enum(["ttfb", "fcp", "lcp", "cls", "inp"]),
     items: z.array(AnalyticsPerformanceBreakdownItemSchema),
+    pagination: AnalyticsPaginationSchema.optional(),
   })
   .strict();
 export type AnalyticsPerformanceBreakdownData = z.infer<

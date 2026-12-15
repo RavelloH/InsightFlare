@@ -100,6 +100,8 @@ export function createD1TeamProviderRegistry(options: D1TeamRuntimeBindings) {
             allowedSiteIds:
               "allowedSiteIds" in request ? request.allowedSiteIds : undefined,
             dimension: request.dimension,
+            page: request.page,
+            audience: request.context.policy.audience,
             limit:
               typeof request.limit === "number" &&
               Number.isFinite(request.limit)

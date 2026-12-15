@@ -6,7 +6,10 @@ import {
   type AnalysisDefinitionReader,
 } from "@/lib/api-v1/analytics/analysis-definition-reader";
 import { parseApiV1FilterDsl } from "@/lib/api-v1/analytics/overview";
-import { createApiV1QueryApplicationAdapter } from "@/lib/api-v1/analytics/query-application";
+import {
+  createApiV1QueryApplicationAdapter,
+  prepareApiV1Page,
+} from "@/lib/api-v1/analytics/query-application";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { readBoundedJson } from "@/lib/api-v1/application/request-budget";
 import {
@@ -77,6 +80,7 @@ import {
   fromZodIssues,
 } from "@/lib/api-v1/contract/errors";
 import type { AnalyticsOperationId } from "@/lib/edge/analytics/application/operation-registry";
+import { wrapAnalyticsPage } from "@/lib/edge/analytics/application/page-snapshot";
 import type { AnalyticsQueryExecutor } from "@/lib/edge/analytics/composition/query-runtime";
 import {
   attachSavedFilterScopePreference,
@@ -92,6 +96,8 @@ import {
   aggregateFilter,
   type AnalyticsPrincipal,
 } from "@/lib/edge/auth/principal";
+import type { PageRequest } from "@/lib/pagination";
+import type { SecretSource } from "@/lib/secrets";
 
 import { createApiV1SiteQueryContext } from "./query-context";
 const MAX_BODY_BYTES = 64 * 1024;
@@ -389,6 +395,7 @@ async function resolveFilter(
   }
 }
 interface ExecutionContext {
+  readonly paginationSecrets?: SecretSource;
   readonly signal?: AbortSignal;
   readonly deadlineMs?: number;
   readonly capturedAtMs?: number;
@@ -468,26 +475,6 @@ async function handlePlannedSiteList<
     return errorResponse("missing_scope");
   }
 
-  const resolvedTimeRange = resolveApiV1TimeRange(
-    input.timeRange,
-    execution.capturedAtMs ?? Date.now(),
-  );
-  const startMs = resolvedTimeRange ? Date.parse(resolvedTimeRange.from) : NaN;
-  const endExclusiveMs = resolvedTimeRange
-    ? Date.parse(resolvedTimeRange.to)
-    : NaN;
-  const timeZone = resolvedTimeRange?.timeZone ?? "UTC";
-  if (
-    !Number.isSafeInteger(startMs) ||
-    !Number.isSafeInteger(endExclusiveMs) ||
-    endExclusiveMs <= startMs ||
-    !isReportingTimeZone(timeZone)
-  ) {
-    return errorResponse(
-      "validation_failed",
-      fromInputIssues([{ path: "timeRange", code: "invalid_time_range" }]),
-    );
-  }
   let filters: FilterDocument | null;
   try {
     filters = await resolveFilter(input, siteId, definitions, execution.signal);
@@ -522,11 +509,48 @@ async function handlePlannedSiteList<
   try {
     const queryShape = input as unknown as {
       readonly metrics?: readonly unknown[];
-      readonly page?: { readonly limit?: number };
+      readonly page?: PageRequest;
     };
+    const captured = execution.capturedAtMs ?? Date.now();
+    const snapshot = await prepareApiV1Page(
+      execution.paginationSecrets,
+      principal,
+      operation,
+      siteId,
+      { ...input, ...queryOverrides },
+      queryShape.page,
+      filters,
+      captured,
+    );
+    const capturedAtMs = snapshot?.capturedAtMs ?? captured;
+    const resolvedTimeRange = resolveApiV1TimeRange(
+      input.timeRange,
+      capturedAtMs,
+    );
+    const startMs = resolvedTimeRange
+      ? Date.parse(resolvedTimeRange.from)
+      : NaN;
+    const endExclusiveMs = resolvedTimeRange
+      ? Date.parse(resolvedTimeRange.to)
+      : NaN;
+    const timeZone = resolvedTimeRange?.timeZone ?? "UTC";
+    if (
+      !Number.isSafeInteger(startMs) ||
+      !Number.isSafeInteger(endExclusiveMs) ||
+      endExclusiveMs <= startMs ||
+      !isReportingTimeZone(timeZone)
+    ) {
+      return errorResponse(
+        "validation_failed",
+        fromInputIssues([{ path: "timeRange", code: "invalid_time_range" }]),
+      );
+    }
     const metricCount = Math.max(1, queryShape.metrics?.length ?? 1);
     const query = {
       ...input,
+      ...(snapshot && queryShape.page
+        ? { page: { ...queryShape.page, cursor: snapshot.cursor } }
+        : {}),
       siteId,
       startMs,
       endExclusiveMs,
@@ -540,13 +564,13 @@ async function handlePlannedSiteList<
         operation,
         context: trusted.context,
         query,
-        rawRequest: input,
+        rawRequest: { ...input, ...queryOverrides },
         executor,
       },
       {
         signal: execution.signal,
         deadlineMs: execution.deadlineMs,
-        capturedAtMs: execution.capturedAtMs,
+        capturedAtMs,
         now: execution.now,
         cost: {
           rangeMs: endExclusiveMs - startMs,
@@ -578,7 +602,9 @@ async function handlePlannedSiteList<
       }
       return errorResponse("unsupported_query");
     }
-    const data = serviceResult.value;
+    const data = snapshot
+      ? await wrapAnalyticsPage(serviceResult.value, snapshot)
+      : serviceResult.value;
     const requestId = crypto.randomUUID();
     return response(
       200,

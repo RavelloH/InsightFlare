@@ -76,6 +76,56 @@ describe("team breakdown runtime", () => {
     );
   });
 
+  it("paginates exact team totals across metric ties and rejects changed authorized sites", async () => {
+    vi.mocked(listTeamSites).mockResolvedValue([
+      { id: "site-1" },
+      { id: "site-2" },
+      { id: "site-3" },
+    ] as never);
+    vi.mocked(queryTeamDimensionFromD1).mockResolvedValue([
+      { value: "/z", views: 10, sessions: 4, visitors: 3 },
+      { value: "/a", views: 10, sessions: 2, visitors: 1 },
+      { value: "/b", views: 5, sessions: 2, visitors: 2 },
+    ]);
+    const base = {
+      ...input,
+      env: { MAIN_SECRET: "team-page-test-secret" } as never,
+      page: { limit: 1 },
+    };
+    const first = await readTeamBreakdown(base);
+    expect(first).toMatchObject({
+      items: [{ key: "/a" }],
+      pagination: { limit: 1, returned: 1, hasMore: true },
+    });
+    const cursor = first.pagination?.nextCursor;
+    expect(cursor).toBeTruthy();
+    const second = await readTeamBreakdown({
+      ...base,
+      page: { limit: 2, cursor },
+    });
+    expect(second).toMatchObject({
+      items: [{ key: "/z" }, { key: "/b" }],
+      pagination: { limit: 2, returned: 2, hasMore: false, nextCursor: null },
+    });
+    for (const changed of [
+      { ...base, allowedSiteIds: ["site-1"] },
+      { ...base, dimension: "geo.country" },
+      { ...base, window: { ...base.window, endExclusiveMs: 2 } },
+    ]) {
+      await expect(
+        readTeamBreakdown({ ...changed, page: { limit: 1, cursor } }),
+      ).rejects.toThrow("invalid-cursor");
+    }
+    expect(queryTeamDimensionFromD1).toHaveBeenCalledTimes(2);
+    expect(queryTeamDimensionFromD1).toHaveBeenCalledWith(
+      base.env,
+      ["site-1", "site-2"],
+      base.window,
+      base.filters,
+      "TRIM(COALESCE(pathname, ''))",
+    );
+  });
+
   it("does not query analytics providers for an empty authorized team", async () => {
     vi.mocked(listTeamSites).mockResolvedValue([] as never);
     await expect(readTeamBreakdown(input)).resolves.toEqual({ items: [] });

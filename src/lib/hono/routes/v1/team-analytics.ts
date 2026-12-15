@@ -22,8 +22,29 @@ function analyticsRuntime(c: Context<AppEnv>, principal: ApiKeyPrincipal) {
   return createEdgeTeamAnalyticsRuntime({
     env: c.env,
     teamId: principal.teamId,
-    allowedSiteIds: [...principal.siteIds].sort(),
+    allowedSiteIds: principal.siteIds.length
+      ? [...principal.siteIds].sort()
+      : undefined,
   });
+}
+async function comparisonAccess(
+  c: Context<AppEnv>,
+  principal: ApiKeyPrincipal,
+) {
+  // API Key [] means all; canonical runtime [] means an explicitly empty set.
+  // Resolve live authorized IDs once, then use them for both sides and the
+  // handler's cache/cursor identity. Never turn an empty team into wildcard.
+  const siteIds = [
+    ...(await analyticsRuntime(c, principal).readAuthorizedSiteIds()),
+  ];
+  return {
+    principal: { ...principal, siteIds },
+    runtime: createEdgeTeamAnalyticsRuntime({
+      env: c.env,
+      teamId: principal.teamId,
+      allowedSiteIds: siteIds,
+    }),
+  };
 }
 function typedTeamOverview(
   c: Context<AppEnv>,
@@ -58,7 +79,11 @@ function typedTeamSites(
     c.req.raw,
     principal,
     analyticsRuntime(c, principal),
-    { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+    {
+      signal: c.req.raw.signal,
+      capturedAtMs: apiQueryCapturedAtMs(c),
+      paginationSecrets: c.env,
+    },
   );
 }
 function typedTeamBreakdown(
@@ -73,7 +98,11 @@ function typedTeamBreakdown(
     principal,
     dimension,
     analyticsRuntime(c, principal),
-    { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+    {
+      signal: c.req.raw.signal,
+      capturedAtMs: apiQueryCapturedAtMs(c),
+      paginationSecrets: c.env,
+    },
   );
 }
 export function registerV1TeamAnalyticsRoutes(
@@ -83,25 +112,28 @@ export function registerV1TeamAnalyticsRoutes(
   routes.post("/team/analytics/breakdowns/:dimension", (c) =>
     typedTeamBreakdown(c, deps),
   );
-  routes.post("/team/analytics/comparison", (c) => {
+  routes.post("/team/analytics/comparison", async (c) => {
     const principal = deps.resolvePrincipal(c);
+    const resolved = await comparisonAccess(c, principal);
     return handleTeamComparison(
       c.req.raw,
-      principal,
-      analyticsRuntime(c, principal),
+      resolved.principal,
+      resolved.runtime,
       apiQueryCapturedAtMs(c),
     );
   });
-  routes.post("/team/analytics/comparison/breakdowns/:dimension", (c) => {
+  routes.post("/team/analytics/comparison/breakdowns/:dimension", async (c) => {
     const dimension = c.req.param("dimension");
     if (!dimension) return deps.resourceNotFound(c);
     const principal = deps.resolvePrincipal(c);
+    const resolved = await comparisonAccess(c, principal);
     return handleTeamComparisonBreakdown(
       c.req.raw,
-      principal,
-      analyticsRuntime(c, principal),
+      resolved.principal,
+      resolved.runtime,
       dimension,
       apiQueryCapturedAtMs(c),
+      c.env,
     );
   });
   routes.post("/team/analytics/overview", (c) => typedTeamOverview(c, deps));

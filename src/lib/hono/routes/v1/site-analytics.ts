@@ -62,6 +62,13 @@ function analyticsRuntime(c: Context<AppEnv>, siteId: string) {
     siteId,
   });
 }
+function queryExecution(c: Context<AppEnv>) {
+  return {
+    signal: c.req.raw.signal,
+    capturedAtMs: apiQueryCapturedAtMs(c),
+    paginationSecrets: c.env,
+  };
+}
 function queryExecutor(c: Context<AppEnv>, siteId: string) {
   return analyticsRuntime(c, siteId);
 }
@@ -99,6 +106,7 @@ export function registerV1SiteAnalyticsRoutes(
         dimension,
         createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
         apiQueryCapturedAtMs(c),
+        c.env,
       );
     },
   );
@@ -110,7 +118,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -153,7 +161,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -167,7 +175,7 @@ export function registerV1SiteAnalyticsRoutes(
       siteId,
       dimension,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -179,7 +187,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -191,7 +199,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -203,7 +211,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -215,7 +223,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -227,7 +235,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -239,7 +247,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -252,7 +260,7 @@ export function registerV1SiteAnalyticsRoutes(
       siteId,
       queryExecutor(c, siteId),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
     );
   });
   routes.post("/sites/:siteId/analytics/goals/summary", (c) => {
@@ -266,7 +274,7 @@ export function registerV1SiteAnalyticsRoutes(
       siteId,
       runtime,
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       runtime.resources.goals,
     );
   });
@@ -281,7 +289,7 @@ export function registerV1SiteAnalyticsRoutes(
       siteId,
       runtime,
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       runtime.resources.goals,
     );
   });
@@ -293,7 +301,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -305,7 +313,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -336,7 +344,7 @@ export function registerV1SiteAnalyticsRoutes(
         deps.resolvePrincipal(c),
         siteId,
         queryExecutor(c, siteId),
-        { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+        queryExecution(c),
         createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
         parsedDimension.data,
       );
@@ -361,7 +369,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -373,7 +381,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -385,7 +393,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -397,7 +405,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -409,7 +417,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -421,7 +429,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -433,7 +441,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -445,7 +453,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
     );
   });
   routes.post("/sites/:siteId/analytics/journey-events/detail", (c) => {
@@ -456,7 +464,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
     );
   });
   routes.post("/sites/:siteId/analytics/realtime/snapshot", (c) => {
@@ -467,7 +475,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
     );
   });
   routes.post("/sites/:siteId/analytics/realtime/active-visitors", (c) => {
@@ -478,7 +486,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
     );
   });
   routes.post("/sites/:siteId/analytics/realtime/events", (c) => {
@@ -489,7 +497,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
     );
   });
   routes.post("/sites/:siteId/analytics/realtime/sessions", (c) => {
@@ -500,7 +508,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
     );
   });
   routes.post("/sites/:siteId/analytics/visitors/detail", (c) => {
@@ -511,7 +519,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
     );
   });
   routes.post("/sites/:siteId/analytics/sessions/detail", (c) => {
@@ -522,7 +530,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
     );
   });
   routes.post("/sites/:siteId/analytics/visitors/search", (c) => {
@@ -533,7 +541,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -545,7 +553,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -557,7 +565,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -569,7 +577,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
@@ -581,7 +589,7 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
       createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });

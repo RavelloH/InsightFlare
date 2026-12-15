@@ -27,7 +27,7 @@ import {
   handleTeamComparison as handleTeamComparisonWithRuntime,
   handleTeamComparisonBreakdown as handleTeamComparisonBreakdownWithRuntime,
 } from "@/lib/api-v1/analytics/comparison";
-const env = {} as Env;
+const env = { MAIN_SECRET: "comparison-page-test-secret" } as Env;
 const principal: ApiKeyPrincipal = {
   keyId: "key-1",
   teamId: "team-1",
@@ -60,7 +60,7 @@ function comparisonQueryRuntime(options: {
 }) {
   const comparisonRuntime = createComparisonRuntime({ env, ...options });
   const providerRegistry = new AnalyticsProviderRegistry();
-  registerComparisonQueryProviders(providerRegistry, comparisonRuntime);
+  registerComparisonQueryProviders(providerRegistry, comparisonRuntime, env);
   return {
     ...createAnalyticsQueryRuntime(providerRegistry),
     readSiteCount: comparisonRuntime.readSiteCount,
@@ -425,6 +425,85 @@ describe("API v1 comparison v2 handler", () => {
     expect((await json(trendError)).error?.code).toBe(
       "comparison_alignment_mismatch",
     );
+  });
+
+  it("freezes both comparison datasets, separates cache pages and binds the API actor", async () => {
+    const runtime = comparisonQueryRuntime({ siteId: "site-1" });
+    const body = {
+      version: 2,
+      timeZone: "UTC",
+      current: { timeRange: { kind: "preset", preset: "today" }, filter: null },
+      reference: { timeRange: { kind: "previous_period" }, filter: null },
+      sort: { by: "change.views.relative", direction: "desc" },
+      page: { limit: 1 },
+    };
+    const firstClock = Date.parse("2026-12-14T23:59:59Z");
+    const secondClock = Date.parse("2026-12-15T00:00:01Z");
+    const call = (
+      payload: unknown,
+      clock: number,
+      actor = principal,
+      dimension = "page.path",
+    ) =>
+      handleSiteComparisonBreakdownWithRuntime(
+        request(payload),
+        actor,
+        runtime,
+        "site-1",
+        dimension,
+        undefined,
+        clock,
+        env,
+      );
+    const first = await call(body, firstClock);
+    expect(first.status).toBe(200);
+    const a = (await first.json()) as {
+      data: { items: { key: string }[]; pagination: { nextCursor: string } };
+      meta: { current: unknown; reference: unknown };
+    };
+    expect(a.data.items.map((x) => x.key)).toEqual(["/pricing"]);
+    expect(a.data.pagination.nextCursor).toBeTruthy();
+    const next = {
+      ...body,
+      page: { limit: 2, cursor: a.data.pagination.nextCursor },
+    };
+    const second = await call(next, secondClock);
+    expect(second.status).toBe(200);
+    const b = (await second.json()) as typeof a;
+    expect(b.data.items.map((x) => x.key)).toEqual(["/new"]);
+    expect(b.data.pagination).toMatchObject({
+      hasMore: false,
+      nextCursor: null,
+    });
+    expect(b.meta.current).toEqual(a.meta.current);
+    expect(b.meta.reference).toEqual(a.meta.reference);
+    const replay = await call(next, secondClock);
+    expect(replay.status).toBe(200);
+    expect(((await replay.json()) as typeof a).data).toEqual(b.data);
+    for (const response of [
+      await call(next, secondClock, { ...principal, keyId: "another-key" }),
+      await call(next, secondClock, principal, "geo.country"),
+      await call(
+        {
+          ...next,
+          reference: {
+            timeRange: { kind: "preset", preset: "last_7_days" },
+            filter: null,
+          },
+        },
+        secondClock,
+      ),
+      await call(
+        { ...next, sort: { by: "key", direction: "asc" } },
+        secondClock,
+      ),
+    ]) {
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        error: { code: "invalid_cursor" },
+      });
+    }
+    expect(providerCalls.breakdown).toBe(4);
   });
 
   it("executes team reports with the authorized site count and exact breakdowns", async () => {

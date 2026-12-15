@@ -14,19 +14,23 @@ export interface ComparisonRuntimeOptions {
 export function createComparisonRuntime(
   options: ComparisonRuntimeOptions,
 ): ComparisonRuntime {
+  const readAuthorizedSiteIds = async () => {
+    if (options.siteId) return [options.siteId];
+    if (!options.teamId) return [];
+    const sites = await listTeamSites(options.env, options.teamId);
+    const allowed =
+      options.allowedSiteIds === undefined
+        ? null
+        : new Set(options.allowedSiteIds);
+    return sites
+      .filter((site) => !allowed || allowed.has(site.id))
+      .map((site) => site.id)
+      .sort();
+  };
   return {
     providers: createComparisonProviders(options),
-    readSiteCount: async () => {
-      if (!options.teamId) return 1;
-      const sites = await listTeamSites(options.env, options.teamId);
-      const allowed =
-        options.allowedSiteIds && options.allowedSiteIds.length > 0
-          ? new Set(options.allowedSiteIds)
-          : null;
-      return Math.max(
-        1,
-        sites.filter((site) => !allowed || allowed.has(site.id)).length,
-      );
-    },
+    readAuthorizedSiteIds,
+    readSiteCount: async () =>
+      Math.max(1, (await readAuthorizedSiteIds()).length),
   };
 }

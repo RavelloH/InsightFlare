@@ -412,8 +412,11 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
     summary: "Get site analytics breakdown",
     description:
       "Groups traffic by one dimension (the path parameter), such as pages, countries, or browsers, and returns the top rows with their metrics.",
-    fields: { limit: "Maximum number of rows, 1–200." },
-    requestExample: { timeRange: last7Days, limit: 10 },
+    fields: {
+      limit: "Legacy maximum rows, 1–200. Use page for pagination.",
+      page: "Page limit (1–200) and opaque continuation cursor.",
+    },
+    requestExample: { timeRange: last7Days, page: { limit: 10 } },
   },
   "site.analytics.crossBreakdown": {
     summary: "Get site analytics cross breakdown",
@@ -510,7 +513,8 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
     description:
       "Compares two datasets row by row for one dimension (the path parameter), e.g. which pages gained or lost the most visitors.",
     fields: {
-      limit: "Maximum number of rows, 1–200.",
+      limit: "Legacy maximum rows, 1–200.",
+      page: "Page limit (1–200) and opaque continuation cursor. Both dataset time windows are frozen across pages.",
       sort: "Sort by a current, reference, or change metric, or by `key`.",
     },
     requestExample: {
@@ -518,7 +522,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
       timeZone: "UTC",
       current: { timeRange: { kind: "preset", preset: "this_month" } },
       reference: { timeRange: { kind: "preset", preset: "last_month" } },
-      limit: 10,
+      page: { limit: 10 },
       sort: { by: "change.visitors.absolute", direction: "desc" },
     },
   },
@@ -555,8 +559,12 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "team.analytics.breakdown": {
     summary: "Get team analytics breakdown",
     description:
-      "Groups traffic across all accessible sites by one dimension (the path parameter).",
-    requestExample: { timeRange: last7Days, limit: 10 },
+      "Groups traffic across all accessible sites by one dimension (the path parameter). Results are aggregated across authorized sites before pagination.",
+    fields: {
+      limit: "Legacy maximum rows, 1–200. Use page for pagination.",
+      page: "Page limit (1–200) and opaque continuation cursor.",
+    },
+    requestExample: { timeRange: last7Days, page: { limit: 10 } },
   },
   "team.analytics.comparison": {
     summary: "Compare team datasets",
@@ -574,12 +582,16 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
     summary: "Compare team datasets by dimension",
     description:
       "Compares two team-wide datasets row by row for one dimension (the path parameter).",
+    fields: {
+      limit: "Legacy maximum rows, 1–200.",
+      page: "Page limit (1–200) and opaque continuation cursor. Both datasets are aggregated before pagination.",
+    },
     requestExample: {
       version: 2,
       timeZone: "UTC",
       current: { timeRange: { kind: "preset", preset: "this_week" } },
       reference: { timeRange: { kind: "preset", preset: "last_week" } },
-      limit: 10,
+      page: { limit: 10 },
       sort: { by: "change.views.relative", direction: "desc" },
     },
   },
@@ -905,15 +917,21 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
     description:
       "Breaks down Core Web Vitals by page.path or geo.country. Other dimensions are not supported and return validation_failed.",
     fields: {
-      metric: "Metric used to rank rows. Defaults to `lcp`.",
-      limit: "Maximum number of rows, 1–200.",
+      metric:
+        "Performance metric to calculate; rows are ordered by views. Defaults to `lcp`.",
+      limit: "Legacy maximum rows, 1–200.",
+      page: "Page limit (1–200) and opaque continuation cursor.",
     },
     pathParameters: {
       dimension: {
         description: "Dimension to group by: `page.path` or `geo.country`.",
       },
     },
-    requestExample: { timeRange: last7Days, metric: "lcp", limit: 20 },
+    requestExample: {
+      timeRange: last7Days,
+      metric: "lcp",
+      page: { limit: 20 },
+    },
   },
 
   /* Realtime */

@@ -1,5 +1,8 @@
 import { parseApiV1FilterDsl } from "@/lib/api-v1/analytics/overview";
-import { createApiV1QueryApplicationAdapter } from "@/lib/api-v1/analytics/query-application";
+import {
+  createApiV1QueryApplicationAdapter,
+  prepareApiV1Page,
+} from "@/lib/api-v1/analytics/query-application";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { readBoundedJson } from "@/lib/api-v1/application/request-budget";
 import {
@@ -13,6 +16,7 @@ import {
   fromRequestBodyError,
   fromZodIssues,
 } from "@/lib/api-v1/contract/errors";
+import { wrapAnalyticsPage } from "@/lib/edge/analytics/application/page-snapshot";
 import type { AnalyticsQueryExecutor } from "@/lib/edge/analytics/composition/query-runtime";
 import {
   type BreakdownResult,
@@ -24,6 +28,8 @@ import {
 } from "@/lib/edge/analytics/contract";
 import { ANALYTICS_DIMENSIONS } from "@/lib/edge/analytics/contract/catalog";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
+import { InvalidCursorError } from "@/lib/pagination";
+import type { SecretSource } from "@/lib/secrets";
 const MAX_BODY_BYTES = 64 * 1024;
 const DIMENSIONS = new Set<string>(ANALYTICS_DIMENSIONS);
 export interface TeamBreakdownReaderInput {
@@ -130,6 +136,7 @@ export async function handleTeamBreakdown(
   dimension: string,
   executor: AnalyticsQueryExecutor,
   executionContext: {
+    readonly paginationSecrets?: SecretSource;
     readonly signal?: AbortSignal;
     readonly deadlineMs?: number;
     readonly capturedAtMs?: number;
@@ -185,24 +192,6 @@ export async function handleTeamBreakdown(
   } catch (error) {
     return errorResponse("validation_failed", fromRequestBodyError(error));
   }
-  const range = resolveApiV1TimeRange(
-    input.timeRange,
-    executionContext.capturedAtMs ?? Date.now(),
-  );
-  const startMs = range ? Date.parse(range.from) : NaN;
-  const endExclusiveMs = range ? Date.parse(range.to) : NaN;
-  const timeZone = range?.timeZone ?? "UTC";
-  if (
-    !Number.isSafeInteger(startMs) ||
-    !Number.isSafeInteger(endExclusiveMs) ||
-    endExclusiveMs <= startMs ||
-    !isReportingTimeZone(timeZone)
-  ) {
-    return errorResponse(
-      "validation_failed",
-      fromInputIssues([{ path: "timeRange", code: "invalid_time_range" }]),
-    );
-  }
   const filters = parseFilter(input);
   if (!filters) {
     return errorResponse(
@@ -212,6 +201,34 @@ export async function handleTeamBreakdown(
   }
 
   try {
+    const captured = executionContext.capturedAtMs ?? Date.now();
+    const rawRequest = { ...input, dimension };
+    const snapshot = await prepareApiV1Page(
+      executionContext.paginationSecrets,
+      principal,
+      "team.analytics.breakdown",
+      principal.teamId,
+      rawRequest,
+      input.page,
+      filters,
+      captured,
+    );
+    const capturedAtMs = snapshot?.capturedAtMs ?? captured;
+    const range = resolveApiV1TimeRange(input.timeRange, capturedAtMs);
+    const startMs = range ? Date.parse(range.from) : NaN;
+    const endExclusiveMs = range ? Date.parse(range.to) : NaN;
+    const timeZone = range?.timeZone ?? "UTC";
+    if (
+      !Number.isSafeInteger(startMs) ||
+      !Number.isSafeInteger(endExclusiveMs) ||
+      endExclusiveMs <= startMs ||
+      !isReportingTimeZone(timeZone)
+    ) {
+      return errorResponse(
+        "validation_failed",
+        fromInputIssues([{ path: "timeRange", code: "invalid_time_range" }]),
+      );
+    }
     const query = {
       teamId: principal.teamId,
       allowedSiteIds:
@@ -220,7 +237,15 @@ export async function handleTeamBreakdown(
       startMs,
       endExclusiveMs,
       timeZone,
-      limit: input.limit,
+      limit: input.page?.limit ?? input.limit,
+      ...(input.page
+        ? {
+            page: {
+              ...input.page,
+              cursor: snapshot?.cursor ?? input.page.cursor,
+            },
+          }
+        : {}),
       filters,
       scopePreference: input.scope ?? "auto",
     };
@@ -233,19 +258,20 @@ export async function handleTeamBreakdown(
           principal.siteIds,
         ),
         query,
+        rawRequest,
         executor,
       },
       {
         signal: executionContext.signal,
         deadlineMs: executionContext.deadlineMs,
-        capturedAtMs: executionContext.capturedAtMs,
+        capturedAtMs,
         now: executionContext.now,
         cost: {
           rangeMs: endExclusiveMs - startMs,
           siteCount: principal.siteIds.length || 1,
           metricCount: 3,
-          dimensionCardinality: input.limit,
-          pageLimit: input.limit,
+          dimensionCardinality: input.page?.limit ?? input.limit,
+          pageLimit: input.page?.limit ?? input.limit,
           provider: "d1",
         },
       },
@@ -255,6 +281,8 @@ export async function handleTeamBreakdown(
         return cancelledResponse();
       if (serviceResult.error.kind === "deadline-exceeded")
         return errorResponse("deadline_exceeded");
+      if (serviceResult.error.kind === "invalid-cursor")
+        return errorResponse("invalid_cursor");
       return errorResponse("unsupported_query");
     }
     if (executionContext.signal?.aborted) return cancelledResponse();
@@ -263,14 +291,23 @@ export async function handleTeamBreakdown(
       (executionContext.now?.() ?? Date.now()) >= executionContext.deadlineMs
     )
       return errorResponse("deadline_exceeded");
-    if (!("items" in serviceResult.value)) {
+    const result = snapshot
+      ? await wrapAnalyticsPage(serviceResult.value, snapshot)
+      : serviceResult.value;
+    if (!("items" in result)) {
       return errorResponse("unsupported_query");
     }
     const requestId = crypto.randomUUID();
     return response(
       200,
       {
-        data: { dimension, items: serviceResult.value.items },
+        data: {
+          dimension,
+          items: result.items,
+          ...(input.page && result.pagination
+            ? { pagination: result.pagination }
+            : {}),
+        },
         meta: {
           requestId,
           generatedAt: new Date().toISOString(),
@@ -288,8 +325,10 @@ export async function handleTeamBreakdown(
       },
       requestId,
     );
-  } catch {
+  } catch (error) {
     if (executionContext.signal?.aborted) return cancelledResponse();
+    if (error instanceof InvalidCursorError)
+      return errorResponse("invalid_cursor");
     return errorResponse("internal_error");
   }
 }

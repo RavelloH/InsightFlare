@@ -43,7 +43,11 @@ import {
   querySessionBoundaryDimensionFromD1,
   querySessionPathDimensionPageFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/dimensions";
-import { queryEventTypeAggregate } from "@/lib/edge/analytics/providers/d1/internal/events-summary";
+import {
+  decodeEventTypeCursor,
+  queryEventTypeAggregate,
+  queryEventTypePageFromD1,
+} from "@/lib/edge/analytics/providers/d1/internal/events-summary";
 import { queryFilterValuesPageFromD1 } from "@/lib/edge/analytics/providers/d1/internal/filter-values";
 import {
   parseRetentionGranularity,
@@ -645,6 +649,35 @@ export function registerSiteContractProviders(
             typeof request.search === "string" ? request.search : undefined;
           const dimension = stringField(request, "dimension");
           if (dimension === "event.name") {
+            if (request.page) {
+              const cursor = await decodeEventTypeCursor(
+                options.env,
+                options.siteId,
+                window,
+                filters,
+                search,
+                cursorText,
+                request.context.policy.audience,
+              );
+              if (cursorText && !cursor)
+                throw new InvalidCursorError("event-types");
+              const page = await queryEventTypePageFromD1(
+                options.env,
+                options.siteId,
+                window,
+                filters,
+                limit,
+                search,
+                cursor,
+                request.context.policy.audience,
+              );
+              return {
+                value: {
+                  items: mapDimensionRows([...page.items]),
+                  pagination: page.pagination,
+                },
+              };
+            }
             const rows = await queryEventTypeAggregate(
               options.env,
               options.siteId,
@@ -663,6 +696,43 @@ export function registerSiteContractProviders(
             dimension === "session.entryPath" ||
             dimension === "session.exitPath"
           ) {
+            if (request.page) {
+              const kind = dimension === "session.entryPath" ? "entry" : "exit";
+              const cursor = await decodeSessionPathDimensionCursor(
+                options.env,
+                options.siteId,
+                window,
+                filters,
+                kind,
+                search,
+                cursorText,
+                request.context.policy.audience,
+                sortBy,
+                sortDirection,
+              );
+              if (cursorText && !cursor)
+                throw new InvalidCursorError("session-dimension");
+              const page = await querySessionPathDimensionPageFromD1(
+                options.env,
+                options.siteId,
+                window,
+                filters,
+                limit,
+                kind,
+                undefined,
+                search,
+                cursor,
+                request.context.policy.audience,
+                sortBy,
+                sortDirection,
+              );
+              return {
+                value: {
+                  items: mapDimensionRows([...page.items]),
+                  pagination: page.pagination,
+                },
+              };
+            }
             const rows = await querySessionBoundaryDimensionFromD1(
               options.env,
               options.siteId,
@@ -863,7 +933,9 @@ export function registerSiteContractProviders(
                 filters,
                 dimension: request.dimension,
                 metric: request.metric,
-                limit: request.limit ?? 20,
+                limit: request.page?.limit ?? request.limit ?? 20,
+                page: request.page,
+                audience: request.context.policy.audience,
               }),
             };
           case "dashboard":

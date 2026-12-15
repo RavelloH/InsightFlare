@@ -56,9 +56,11 @@ export function registerEventProviders(
       "event-types",
       typedQueryProviderFor("event-types", async (input) => {
         const request = input;
-        const limit = numberField(request, "limit", 20);
+        const limit = request.page?.limit ?? numberField(request, "limit", 20);
         const search = stringField(request, "search") || undefined;
-        const cursorText = stringField(request, "cursor") || null;
+        const cursorText = request.page
+          ? (request.page.cursor ?? null)
+          : stringField(request, "cursor") || null;
         const window = timeWindow(request.time);
         const filters = request.filters ?? EMPTY_FILTER_DOCUMENT;
         // Public shares only ever listed ordinary names; system (business)
@@ -172,11 +174,13 @@ export function registerEventProviders(
         const eventName = eventTargetField(request);
         const fieldPath = stringField(request, "fieldPath");
         const fieldValueType = stringField(request, "fieldValueType");
-        const limit = numberField(request, "limit", 25);
+        const limit = request.page?.limit ?? numberField(request, "limit", 25);
         const search = stringField(request, "search") || undefined;
         const window = timeWindow(request.time);
         const filters = request.filters ?? EMPTY_FILTER_DOCUMENT;
-        const cursorText = stringField(request, "cursor") || null;
+        const cursorText = request.page
+          ? (request.page.cursor ?? null)
+          : stringField(request, "cursor") || null;
         const cursor = await decodeEventFieldValueCursor(
           options.env,
           options.siteId,
@@ -222,10 +226,12 @@ export function registerEventProviders(
       typedQueryProviderFor("event-fields", async (input) => {
         const request = input;
         const eventName = eventTargetField(request);
-        const limit = numberField(request, "limit", 100);
+        const limit = request.page?.limit ?? numberField(request, "limit", 100);
         const window = timeWindow(request.time);
         const filters = request.filters ?? EMPTY_FILTER_DOCUMENT;
-        const cursorText = stringField(request, "cursor") || null;
+        const cursorText = request.page
+          ? (request.page.cursor ?? null)
+          : stringField(request, "cursor") || null;
         const cursor = await decodeEventFieldCursor(
           options.env,
           options.siteId,

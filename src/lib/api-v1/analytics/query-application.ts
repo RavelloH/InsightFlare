@@ -10,6 +10,7 @@ import type {
 import type { OperationResultCache } from "@/lib/edge/analytics/application/cache";
 import type { OperationCachePolicy } from "@/lib/edge/analytics/application/cache";
 import type { AnalyticsOperationId } from "@/lib/edge/analytics/application/operation-registry";
+import { analyticsPageSnapshot } from "@/lib/edge/analytics/application/page-snapshot";
 import {
   type ApiV1CanonicalResult,
   type ApiV1InvocationQuery,
@@ -27,7 +28,9 @@ import type {
   QueryTime,
 } from "@/lib/edge/analytics/contract";
 import { createQueryTime } from "@/lib/edge/analytics/contract/helpers";
-import { paginationBinding } from "@/lib/pagination";
+import type { AnalyticsPrincipal } from "@/lib/edge/auth/principal";
+import { type PageRequest, paginationBinding } from "@/lib/pagination";
+import type { SecretSource } from "@/lib/secrets";
 
 type ApiV1FunnelAnalysisWireValue<Value> = Value extends {
   readonly funnel: infer Funnel;
@@ -120,6 +123,37 @@ function rawRequestWithoutPaging(value: unknown): unknown {
   const pageRecord = page as Record<string, unknown>;
   const { cursor: _cursor, limit: _limit, ...pageWithoutPaging } = pageRecord;
   return { ...record, page: pageWithoutPaging };
+}
+/** Resolve the first page's clock before constructing the canonical time window. */
+export async function prepareApiV1Page(
+  secrets: SecretSource | undefined,
+  principal: AnalyticsPrincipal,
+  operation: AnalyticsOperationId,
+  subjectId: string,
+  input: { readonly timeRange: { readonly kind: "preset" | "absolute" } },
+  page: PageRequest | undefined,
+  filters: unknown,
+  now: number,
+) {
+  if (!secrets || !page) return null;
+  return analyticsPageSnapshot(
+    secrets,
+    input.timeRange,
+    now,
+    page.cursor,
+    [
+      operation,
+      subjectId,
+      principal.teamId,
+      "kind" in principal ? principal.grantId : principal.keyId,
+      [...principal.siteIds].sort(),
+      [...principal.scopes].sort(),
+      filters,
+      rawRequestWithoutPaging(input),
+    ],
+    "api-v1-page-snapshot-v2",
+    true,
+  );
 }
 async function apiV1RequestPaginationBinding(
   operation: AnalyticsOperationId,

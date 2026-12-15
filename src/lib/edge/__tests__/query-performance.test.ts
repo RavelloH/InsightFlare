@@ -19,6 +19,7 @@ import {
   queryPerformanceSummariesFromD1,
   queryPerformanceTrendFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/performance";
+import { readSitePerformanceBreakdown } from "@/lib/edge/analytics/providers/d1/operations/site-performance";
 import type { Env } from "@/lib/edge/types";
 
 import { filterFixture } from "./filter-fixtures";
@@ -971,6 +972,80 @@ describe("edge query performance D1 helpers", () => {
         },
       });
       expect(d1.calls[7]?.sql).not.toContain("UNION ALL");
+    } finally {
+      d1.close();
+    }
+  });
+
+  it("paginates performance groups before computing percentiles, including ties and empty groups", async () => {
+    const { env: original, d1 } = createSqlitePerformanceEnv();
+    const env = { ...original, MAIN_SECRET: "performance-page-secret" } as Env;
+    try {
+      const insert = d1.database.prepare(
+        "INSERT INTO visits (visit_id,site_id,started_at,pathname,country,perf_lcp_ms,perf_fcp_ms) VALUES(?,?,?,?,?,?,?)",
+      );
+      for (let i = 0; i < 6; i++)
+        insert.run(
+          "empty-" + i,
+          siteId,
+          window.startMs + 1000 + i,
+          "/empty",
+          "ZZ",
+          null,
+          null,
+        );
+      insert.run("a1", siteId, window.startMs + 1000, "/a", "CA", 100, null);
+      insert.run("a2", siteId, window.startMs + 2000, "/a", "CA", 300, null);
+      insert.run("b1", siteId, window.startMs + 3000, "/b", "JP", null, 200);
+      insert.run("b2", siteId, window.startMs + 4000, "/b", "JP", null, 300);
+      insert.run("c1", siteId, window.startMs + 5000, "/c", "US", 400, null);
+      for (const [dimension, keys] of [
+        ["page.path", ["/a", "/b", "/c"]],
+        ["geo.country", ["CA", "JP", "US"]],
+      ] as const) {
+        const base = {
+          env,
+          siteId,
+          window,
+          filters: EMPTY_FILTER_DOCUMENT,
+          dimension,
+          metric: "lcp" as const,
+          limit: 1,
+        };
+        const first = await readSitePerformanceBreakdown({
+          ...base,
+          page: { limit: 1 },
+        });
+        expect(first.items).toMatchObject([
+          { key: keys[0], views: 2, samples: 2, p50: 100, p95: 300 },
+        ]);
+        expect(first.pagination).toMatchObject({ hasMore: true, returned: 1 });
+        const cursor = first.pagination?.nextCursor;
+        expect(cursor).toBeTruthy();
+        const second = await readSitePerformanceBreakdown({
+          ...base,
+          page: { limit: 2, cursor },
+        });
+        expect(second.items).toMatchObject([
+          { key: keys[1], views: 2, samples: 0 },
+          { key: keys[2], views: 1, samples: 1 },
+        ]);
+        expect(second.pagination).toMatchObject({
+          hasMore: false,
+          nextCursor: null,
+          returned: 2,
+        });
+        expect(d1.calls.at(-1)?.sql).toContain(
+          "HAVING MAX(has_any_performance) = 1 AND (count(*) < ?",
+        );
+        await expect(
+          readSitePerformanceBreakdown({
+            ...base,
+            metric: "fcp",
+            page: { limit: 1, cursor },
+          }),
+        ).rejects.toThrow("invalid-cursor");
+      }
     } finally {
       d1.close();
     }
