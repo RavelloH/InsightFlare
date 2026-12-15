@@ -32,6 +32,13 @@ describe("OAuth client presentation", () => {
         "Unknown",
       ),
     ).toBe("claude");
+    expect(
+      oauthClientType(
+        "https://claude.ai/oauth/mcp-oauth-client-metadata/confidential_client",
+        "https://example.test/",
+        "Unknown",
+      ),
+    ).toBe("claude");
   });
   it("recognizes dynamic clients with known callbacks or local CLI hints", () => {
     expect(

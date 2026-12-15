@@ -5,6 +5,10 @@ const reviewedClientTypes = new Map([
   ["https://chatgpt.com/oauth/codex/client.json", "codex"],
   ["https://claude.ai/oauth/claude-code-client-metadata", "claude-code"],
   ["https://claude.ai/oauth/mcp-oauth-client-metadata", "claude"],
+  [
+    "https://claude.ai/oauth/mcp-oauth-client-metadata/confidential_client",
+    "claude",
+  ],
 ]);
 const callbackTypes = new Map([
   ["https://chatgpt.com/connector_platform_oauth_redirect", "chatgpt"],

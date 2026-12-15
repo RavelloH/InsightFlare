@@ -513,3 +513,106 @@ it("guards and registers generic public metadata, rejecting drift", async () => 
     db.close();
   }
 });
+
+it("pins Claude confidential ES256 assertions, rejects replay and algorithm/key drift", async () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(readFileSync("docs/schema.sql", "utf8"));
+    db.exec(
+      `INSERT INTO configs(config_key,value_json) VALUES('instance','{"epoch":"current"}')`,
+    );
+    const store = new UserOAuthStore(
+      createDatabaseRuntime(createSqliteD1Database(db)),
+      "current",
+    );
+    const client =
+      "https://claude.ai/oauth/mcp-oauth-client-metadata/confidential_client";
+    const jwks = "https://claude.ai/v1/mcp/jwks";
+    const issuer = "https://example.org";
+    const { privateKey, publicKey } = generateKeyPairSync("ec", {
+      namedCurve: "P-256",
+    });
+    const key = {
+      ...publicKey.export({ format: "jwk" }),
+      kid: "ec",
+      alg: "ES256",
+      use: "sig",
+    };
+    const metadata = {
+      ...doc,
+      client_id: client,
+      redirect_uris: ["https://claude.ai/api/mcp/auth_callback"],
+      grant_types: [
+        "authorization_code",
+        "refresh_token",
+        "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      ],
+      token_endpoint_auth_method: "private_key_jwt",
+      token_endpoint_auth_signing_alg: "ES256",
+      jwks_uri: jwks,
+    };
+    let remote = metadata;
+    let remoteKeys = [key];
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url === client) return Response.json(remote);
+      if (url === jwks) return Response.json({ keys: remoteKeys });
+      throw Error("unexpected URL");
+    });
+    expect(await ensureDocumentClient(store, client)).toBe(true);
+    const verify = (form: URLSearchParams) =>
+      authenticateDocumentClient(
+        store,
+        client,
+        form,
+        issuer,
+        issuer + "/oauth/token",
+      );
+    const enc = (v: object) =>
+      Buffer.from(JSON.stringify(v)).toString("base64url");
+    function assertion(
+      alg = "ES256",
+      aud = issuer,
+      jti = "once",
+      expOffset = 120,
+    ) {
+      const now = Math.floor(Date.now() / 1000);
+      const body =
+        enc({ alg, kid: "ec" }) +
+        "." +
+        enc({
+          iss: client,
+          sub: client,
+          aud,
+          jti,
+          iat: now,
+          exp: now + expOffset,
+        });
+      const signature = sign("sha256", Buffer.from(body), {
+        key: privateKey,
+        dsaEncoding: "ieee-p1363",
+      });
+      return new URLSearchParams({
+        client_assertion_type:
+          "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+        client_assertion: body + "." + signature.toString("base64url"),
+      });
+    }
+    expect(await verify(new URLSearchParams())).toBe(false);
+    expect(await verify(assertion("RS256"))).toBe(false);
+    expect(await verify(assertion("ES256", issuer + "/other"))).toBe(false);
+    expect(await verify(assertion("ES256", issuer, "expired", -1))).toBe(false);
+    remoteKeys = [{ ...key, crv: "P-384" }];
+    expect(await verify(assertion())).toBe(false);
+    remoteKeys = [key, key];
+    expect(await verify(assertion())).toBe(false);
+    remoteKeys = [key];
+    remote = { ...metadata, jwks_uri: "https://example.org/jwks" };
+    expect(await verify(assertion())).toBe(false);
+    remote = metadata;
+    const valid = assertion();
+    expect(await verify(valid)).toBe(true);
+    expect(await verify(valid)).toBe(false);
+  } finally {
+    db.close();
+  }
+});

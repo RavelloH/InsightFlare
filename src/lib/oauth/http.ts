@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { readBoundedBody } from "@/lib/api-v1/application/request-budget";
 import { hashPassword, verifyPassword } from "@/lib/edge/admin/auth";
+import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 
 import { authenticateDocumentClient } from "./cimd";
 import { digest, exchange, opaque } from "./core";
@@ -99,10 +100,21 @@ export const registration = z
       .enum(["none", "client_secret_post"])
       .default("none"),
     grant_types: z
-      .array(z.enum(["authorization_code", "refresh_token"]))
-      .max(2)
+      .array(
+        z.enum([
+          "authorization_code",
+          "refresh_token",
+          "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        ]),
+      )
+      .max(3)
       .refine(
         (v) => v.includes("authorization_code") && new Set(v).size === v.length,
+      )
+      .transform((grants) =>
+        grants.filter(
+          (grant) => grant !== "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        ),
       )
       .optional(),
     response_types: z.tuple([z.literal("code")]).optional(),
@@ -149,7 +161,7 @@ export async function oauthEndpoint(
     return Response.json({
       issuer,
       client_id_metadata_document_supported: true,
-      token_endpoint_auth_signing_alg_values_supported: ["RS256"],
+      token_endpoint_auth_signing_alg_values_supported: ["RS256", "ES256"],
       authorization_response_iss_parameter_supported: true,
       authorization_endpoint: issuer + "/authorize",
       registration_endpoint: issuer + "/oauth/register",
@@ -192,11 +204,19 @@ export async function oauthEndpoint(
     try {
       input = parseProtocolJson(raw);
     } catch {
+      currentInvocationLogger()?.warn("oauth.registration.rejected", {
+        reason: "invalid_json",
+      });
       return error("invalid_client_metadata");
     }
 
     const parsed = registration.safeParse(input);
-    if (!parsed.success) return error("invalid_client_metadata");
+    if (!parsed.success) {
+      currentInvocationLogger()?.warn("oauth.registration.rejected", {
+        reason: "invalid_metadata",
+      });
+      return error("invalid_client_metadata");
+    }
     const { client_name, redirect_uris, token_endpoint_auth_method } =
       parsed.data;
     const client_id = opaque(),
@@ -249,16 +269,25 @@ export async function oauthEndpoint(
     sql: "SELECT secret_hash,allow_refresh FROM oauth_clients WHERE id=? AND disabled=0 AND expires_at>unixepoch()",
     bindings: [clientId],
   });
+  if (!client) {
+    currentInvocationLogger()?.warn("oauth.client_auth.rejected", {
+      reason: "unknown_or_inactive_client",
+    });
+    return error("invalid_client", 401);
+  }
   if (
-    !client ||
-    (client.secret_hash
+    client.secret_hash
       ? !(await verifyPassword(
           form.get("client_secret") || "",
           client.secret_hash,
         ))
-      : form.has("client_secret"))
-  )
+      : form.has("client_secret")
+  ) {
+    currentInvocationLogger()?.warn("oauth.client_auth.rejected", {
+      reason: "client_secret_mismatch",
+    });
     return error("invalid_client", 401);
+  }
   if (clientId.startsWith("https://")) {
     if (
       !(await authenticateDocumentClient(
@@ -268,10 +297,21 @@ export async function oauthEndpoint(
         issuer,
         issuer + pathname,
       ))
-    )
+    ) {
+      currentInvocationLogger()?.warn("oauth.client_auth.rejected", {
+        reason: "document_authentication_failed",
+      });
       return error("invalid_client", 401);
-  } else if (form.has("client_assertion") || form.has("client_assertion_type"))
+    }
+  } else if (
+    form.has("client_assertion") ||
+    form.has("client_assertion_type")
+  ) {
+    currentInvocationLogger()?.warn("oauth.client_auth.rejected", {
+      reason: "unexpected_assertion",
+    });
     return error("invalid_client", 401);
+  }
   if (pathname === "/oauth/revoke") {
     const token = form.get("token");
     if (!token) return error();

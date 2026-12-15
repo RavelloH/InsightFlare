@@ -18,7 +18,7 @@ import { integrations } from "@/lib/hono/routes/integrations";
 import { v1Routes } from "@/lib/hono/routes/v1";
 
 import { digest, opaque } from "./core";
-import { callback, registered } from "./http";
+import { callback, oauthEndpoint, registered, registration } from "./http";
 import { allSupportedScopes, supported } from "./scopes";
 import { UserOAuthStore } from "./user-store";
 
@@ -2459,3 +2459,92 @@ for (const method of ["none", "client_secret_post"]) {
     30000,
   );
 }
+
+it("negotiates Claude's extra JWT bearer grant without enabling that grant", () => {
+  const input = {
+    client_name: "Claude",
+    redirect_uris: ["https://claude.ai/api/mcp/auth_callback"],
+    grant_types: [
+      "authorization_code",
+      "refresh_token",
+      "urn:ietf:params:oauth:grant-type:jwt-bearer",
+    ],
+  };
+  expect(registration.parse(input).grant_types).toEqual([
+    "authorization_code",
+    "refresh_token",
+  ]);
+  expect(
+    registration.safeParse({
+      ...input,
+      grant_types: ["urn:ietf:params:oauth:grant-type:jwt-bearer"],
+    }).success,
+  ).toBe(false);
+  expect(
+    registration.safeParse({
+      ...input,
+      grant_types: ["authorization_code", "password"],
+    }).success,
+  ).toBe(false);
+});
+
+it("registers the Claude DCR grant set while refusing unsupported JWT bearer exchanges", async () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(readFileSync("docs/schema.sql", "utf8"));
+    const issuer = "https://example.org";
+    db.exec(
+      `INSERT INTO configs(config_key,value_json) VALUES('instance','{"epoch":"current"}')`,
+    );
+    const store = new UserOAuthStore(
+      createDatabaseRuntime(createSqliteD1Database(db)),
+      "current",
+    );
+    const redirect = "https://claude.ai/api/mcp/auth_callback";
+    const grant = "urn:ietf:params:oauth:grant-type:jwt-bearer";
+    const r = await oauthEndpoint(
+      new Request(issuer + "/oauth/register", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          client_name: "Claude",
+          redirect_uris: [redirect],
+          token_endpoint_auth_method: "none",
+          grant_types: ["authorization_code", "refresh_token", grant],
+        }),
+      }),
+      store,
+      issuer,
+    );
+    expect(r.status).toBe(201);
+    const client = (await r.json()) as {
+      client_id: string;
+      grant_types: string[];
+    };
+    expect(client.grant_types).toEqual(["authorization_code", "refresh_token"]);
+    const exchange = (grant_type: string) =>
+      oauthEndpoint(
+        new Request(issuer + "/oauth/token", {
+          method: "POST",
+          body: new URLSearchParams({
+            client_id: client.client_id,
+            grant_type,
+            code: "invalid",
+            redirect_uri: redirect,
+            code_verifier: opaque(),
+            resource: issuer + "/mcp",
+          }),
+        }),
+        store,
+        issuer,
+      );
+    expect(await (await exchange(grant)).json()).toEqual({
+      error: "unsupported_grant_type",
+    });
+    expect(await (await exchange("authorization_code")).json()).toEqual({
+      error: "invalid_grant",
+    });
+  } finally {
+    db.close();
+  }
+});
