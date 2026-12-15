@@ -83,6 +83,27 @@ function annotationProjection() {
   });
 }
 
+export function annotationCreateStatement(
+  row: SiteAnnotation,
+  actorId: string | null,
+) {
+  validatePatch(row);
+  const now = row.createdAt;
+  return compileD1Mutation(
+    insert(schema.annotations, {
+      id: row.id,
+      site_id: row.siteId,
+      occurred_at: row.occurredAt,
+      title: row.title,
+      description: row.description,
+      created_by_user_id: actorId,
+      created_at: now,
+      updated_at: now,
+    }),
+    { tag: "annotations.create" },
+  );
+}
+
 /** Storage only: callers must authorize the site and operation before access. */
 export function createSiteAnnotationsStore(database: D1Database) {
   const client = createD1DatabaseClient(database);
@@ -181,21 +202,7 @@ export function createSiteAnnotationsStore(database: D1Database) {
       createdAt: now,
       updatedAt: now,
     };
-    await client.run(
-      compileD1Mutation(
-        insert(schema.annotations, {
-          id: row.id,
-          site_id: row.siteId,
-          occurred_at: row.occurredAt,
-          title: row.title,
-          description: row.description,
-          created_by_user_id: actorId,
-          created_at: now,
-          updated_at: now,
-        }),
-        { tag: "annotations.create" },
-      ),
-    );
+    await client.run(annotationCreateStatement(row, actorId));
     return row;
   }
 
@@ -203,6 +210,7 @@ export function createSiteAnnotationsStore(database: D1Database) {
     siteId: string,
     id: string,
     input: AnnotationPatch,
+    expected?: SiteAnnotation,
   ): Promise<SiteAnnotation | null> {
     validatePatch(input);
     if (
@@ -228,6 +236,14 @@ export function createSiteAnnotationsStore(database: D1Database) {
           where: and(
             eq(columns.site_id, param(siteId)),
             eq(columns.id, param(id)),
+            ...(expected
+              ? [
+                  eq(columns.occurred_at, param(expected.occurredAt)),
+                  eq(columns.title, param(expected.title)),
+                  eq(columns.description, param(expected.description)),
+                  eq(columns.updated_at, param(expected.updatedAt)),
+                ]
+              : []),
           ),
         })),
         { tag: "annotations.update" },
@@ -236,11 +252,26 @@ export function createSiteAnnotationsStore(database: D1Database) {
     return result.meta.changes > 0 ? get(siteId, id) : null;
   }
 
-  async function remove(siteId: string, id: string): Promise<boolean> {
+  async function remove(
+    siteId: string,
+    id: string,
+    expected?: SiteAnnotation,
+  ): Promise<boolean> {
     const result = await client.run(
       compileD1Mutation(
         deleteFrom(schema.annotations, (columns) =>
-          and(eq(columns.site_id, param(siteId)), eq(columns.id, param(id))),
+          and(
+            eq(columns.site_id, param(siteId)),
+            eq(columns.id, param(id)),
+            ...(expected
+              ? [
+                  eq(columns.occurred_at, param(expected.occurredAt)),
+                  eq(columns.title, param(expected.title)),
+                  eq(columns.description, param(expected.description)),
+                  eq(columns.updated_at, param(expected.updatedAt)),
+                ]
+              : []),
+          ),
         ),
         { tag: "annotations.delete" },
       ),

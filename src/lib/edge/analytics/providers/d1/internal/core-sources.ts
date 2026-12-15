@@ -114,6 +114,7 @@ visit_source AS (
 }
 export function buildDetailCustomEventSourceCte(options?: {
   materialize?: boolean;
+  withinWindow?: boolean;
 }): string {
   return `
 event_source${options?.materialize ? " AS MATERIALIZED" : " AS"} (
@@ -129,13 +130,14 @@ event_source${options?.materialize ? " AS MATERIALIZED" : " AS"} (
     fv.language, fv.timezone, fv.screen_width, fv.screen_height,
     fv.perf_ttfb_ms, fv.perf_fcp_ms, fv.perf_lcp_ms, fv.perf_cls, fv.perf_inp_ms,
     ce.ae_synced_at
-  FROM filtered_visits fv
+  FROM ${options?.withinWindow ? "visit_source" : "filtered_visits"} fv
   CROSS JOIN custom_events ce
   INNER JOIN custom_event_names cen
     ON cen.id = ce.event_name_id
   WHERE ce.site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
     AND ce.site_pk = fv.site_pk
     AND ce.visit_id = fv.visit_id
+    ${options?.withinWindow ? "AND ce.occurred_at >= ? AND ce.occurred_at < ?" : ""}
 )`;
 }
 export function buildEventAnalyticsSourceCte(options?: {

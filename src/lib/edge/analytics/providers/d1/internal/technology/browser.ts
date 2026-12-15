@@ -436,6 +436,38 @@ tagged_rows AS (
     sessions,
     0 AS rowOrder
   FROM pair_rows
+  UNION ALL
+  SELECT
+    'other-primary' AS rowType,
+    '${BROWSER_CROSS_OTHER_BROWSER_TOKEN}' AS browser,
+    NULL AS dimension,
+    count(*) AS views,
+    count(DISTINCT CASE WHEN visitorId != '' THEN visitorId ELSE NULL END) AS visitors,
+    count(DISTINCT CASE WHEN sessionId != '' THEN sessionId ELSE NULL END) AS sessions,
+    0 AS rowOrder
+  FROM normalized_visits
+  WHERE browserBucket = '${BROWSER_CROSS_OTHER_BROWSER_TOKEN}'
+  UNION ALL
+  SELECT
+    'other-secondary' AS rowType,
+    NULL AS browser,
+    '${BROWSER_CROSS_OTHER_DIMENSION_TOKEN}' AS dimension,
+    count(*) AS views,
+    count(DISTINCT CASE WHEN visitorId != '' THEN visitorId ELSE NULL END) AS visitors,
+    count(DISTINCT CASE WHEN sessionId != '' THEN sessionId ELSE NULL END) AS sessions,
+    0 AS rowOrder
+  FROM normalized_visits
+  WHERE dimensionBucket = '${BROWSER_CROSS_OTHER_DIMENSION_TOKEN}'
+  UNION ALL
+  SELECT
+    'total' AS rowType,
+    NULL AS browser,
+    NULL AS dimension,
+    count(*) AS views,
+    count(DISTINCT CASE WHEN visitorId != '' THEN visitorId ELSE NULL END) AS visitors,
+    count(DISTINCT CASE WHEN sessionId != '' THEN sessionId ELSE NULL END) AS sessions,
+    0 AS rowOrder
+  FROM normalized_visits
 )
 SELECT rowType, browser, dimension, views, visitors, sessions
 FROM tagged_rows
@@ -503,52 +535,27 @@ ORDER BY rowType ASC, rowOrder ASC, browser ASC, dimension ASC
 
   const rowBuckets = new Map<
     string,
-    {
-      views: number;
-      visitors: number;
-      sessions: number;
-      cells: Map<string, { views: number; visitors: number; sessions: number }>;
-    }
+    Map<string, { views: number; visitors: number; sessions: number }>
   >();
-  const columnBuckets = new Map<
-    string,
-    { views: number; visitors: number; sessions: number }
-  >();
-
   for (const row of pairRows) {
-    const rowBucket = rowBuckets.get(row.browser) ?? {
-      views: 0,
-      visitors: 0,
-      sessions: 0,
-      cells: new Map<
-        string,
-        { views: number; visitors: number; sessions: number }
-      >(),
-    };
-    rowBucket.views += row.views;
-    rowBucket.visitors += row.visitors;
-    rowBucket.sessions += row.sessions;
-    const existingCell = rowBucket.cells.get(row.dimension) ?? {
-      views: 0,
-      visitors: 0,
-      sessions: 0,
-    };
-    existingCell.views += row.views;
-    existingCell.visitors += row.visitors;
-    existingCell.sessions += row.sessions;
-    rowBucket.cells.set(row.dimension, existingCell);
-    rowBuckets.set(row.browser, rowBucket);
-
-    const columnBucket = columnBuckets.get(row.dimension) ?? {
-      views: 0,
-      visitors: 0,
-      sessions: 0,
-    };
-    columnBucket.views += row.views;
-    columnBucket.visitors += row.visitors;
-    columnBucket.sessions += row.sessions;
-    columnBuckets.set(row.dimension, columnBucket);
+    const cells = rowBuckets.get(row.browser) ?? new Map();
+    cells.set(row.dimension, {
+      views: row.views,
+      visitors: row.visitors,
+      sessions: row.sessions,
+    });
+    rowBuckets.set(row.browser, cells);
   }
+  const totals = (kind: string) => {
+    const row = queryRows.find((row) => row.rowType === kind);
+    return {
+      views: Number(row?.views ?? 0),
+      visitors: Number(row?.visitors ?? 0),
+      sessions: Number(row?.sessions ?? 0),
+    };
+  };
+  const otherRow = totals("other-primary");
+  const otherColumn = totals("other-secondary");
 
   const columnKeySet = new Set<string>(["other", "unknown"]);
   const columnDescriptors: Array<{
@@ -581,14 +588,7 @@ ORDER BY rowType ASC, rowOrder ASC, browser ASC, dimension ASC
     };
   });
 
-  if (columnBuckets.has(BROWSER_CROSS_OTHER_DIMENSION_TOKEN)) {
-    const otherColumn = columnBuckets.get(
-      BROWSER_CROSS_OTHER_DIMENSION_TOKEN,
-    ) ?? {
-      views: 0,
-      visitors: 0,
-      sessions: 0,
-    };
+  if (otherColumn.visitors > 0) {
     columnDescriptors.push({
       bucket: BROWSER_CROSS_OTHER_DIMENSION_TOKEN,
       item: {
@@ -617,16 +617,7 @@ ORDER BY rowType ASC, rowOrder ASC, browser ASC, dimension ASC
     } satisfies BrowserCrossBreakdownItemRow,
   }));
 
-  if (rowBuckets.has(BROWSER_CROSS_OTHER_BROWSER_TOKEN)) {
-    const otherRow = rowBuckets.get(BROWSER_CROSS_OTHER_BROWSER_TOKEN) ?? {
-      views: 0,
-      visitors: 0,
-      sessions: 0,
-      cells: new Map<
-        string,
-        { views: number; visitors: number; sessions: number }
-      >(),
-    };
+  if (otherRow.visitors > 0) {
     rowDescriptors.push({
       bucket: BROWSER_CROSS_OTHER_BROWSER_TOKEN,
       item: {
@@ -643,17 +634,9 @@ ORDER BY rowType ASC, rowOrder ASC, browser ASC, dimension ASC
   const columns = columnDescriptors.map((column) => column.item);
   const rows = rowDescriptors
     .map((row) => {
-      const bucket = rowBuckets.get(row.bucket) ?? {
-        views: row.item.views,
-        visitors: row.item.visitors,
-        sessions: row.item.sessions,
-        cells: new Map<
-          string,
-          { views: number; visitors: number; sessions: number }
-        >(),
-      };
+      const bucket = rowBuckets.get(row.bucket);
       const cells = columnDescriptors.map((column) => {
-        const cell = bucket.cells.get(column.bucket) ?? {
+        const cell = bucket?.get(column.bucket) ?? {
           views: 0,
           visitors: 0,
           sessions: 0,
@@ -671,9 +654,6 @@ ORDER BY rowType ASC, rowOrder ASC, browser ASC, dimension ASC
 
       return {
         ...row.item,
-        views: bucket.views,
-        visitors: bucket.visitors,
-        sessions: bucket.sessions,
         cells,
       } satisfies BrowserCrossBreakdownDimensionRow;
     })
@@ -682,7 +662,7 @@ ORDER BY rowType ASC, rowOrder ASC, browser ASC, dimension ASC
   return {
     columns,
     rows,
-    totalVisitors: rows.reduce((sum, row) => sum + row.visitors, 0),
+    totalVisitors: totals("total").visitors,
   };
 }
 

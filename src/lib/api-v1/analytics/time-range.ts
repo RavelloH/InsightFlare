@@ -12,6 +12,7 @@ import type {
   AnalyticsTimeRangeInputDto,
   ComparisonDatasetTimeRangeDto,
 } from "@/lib/api-v1/contract/dto/analytics";
+import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
 export interface ResolvedApiV1TimeRange extends AbsoluteTimeRangeDto {
   readonly timeZone: string;
 }
@@ -43,6 +44,7 @@ export function resolveApiV1TimeRange(
   capturedAtMs: number,
 ): ResolvedApiV1TimeRange | null {
   const timeZone = input.timeZone ?? "UTC";
+  if (!isReportingTimeZone(timeZone)) return null;
   if (input.kind === "absolute") {
     const fromMs = Date.parse(input.from);
     const toMs = Date.parse(input.to);

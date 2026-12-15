@@ -1,5 +1,10 @@
+import { requireScope } from "@/lib/api-v1/application/auth-helpers";
 import type { ApiV1CoreRouteId } from "@/lib/api-v1/application/core-registry";
-import { TokenCheckSchema } from "@/lib/api-v1/application/core-registry";
+import {
+  DashboardGetQuerySchema,
+  DashboardListQuerySchema,
+  TokenCheckSchema,
+} from "@/lib/api-v1/application/core-registry";
 import {
   fromRequestBodyError,
   fromZodIssues,
@@ -13,8 +18,13 @@ import {
   methodNotAllowed,
 } from "@/lib/api-v1/contract/wire-helpers";
 import {
+  type DashboardAccess,
+  runDashboardResource,
+} from "@/lib/custom-dashboards/server/resource-service";
+import {
   compileD1Query,
   createD1DatabaseClient,
+  createDatabaseRuntime,
   eq,
   filter,
   limit,
@@ -29,7 +39,13 @@ import {
   hasFullSiteAccess,
 } from "@/lib/edge/auth/api-key-auth";
 import type { Env } from "@/lib/edge/types";
+import {
+  decodePageCursor,
+  encodePageCursor,
+  paginationBinding,
+} from "@/lib/pagination";
 export interface CoreDispatchInput {
+  readonly dashboardId?: string;
   readonly routeId: ApiV1CoreRouteId;
   readonly request: Request;
   readonly env: Env;
@@ -216,6 +232,7 @@ export async function dispatchApiV1CoreRoute(
           funnels: has("analytics:read"),
           performance: has("analytics:read"),
           realtime: has("analytics:read"),
+          dashboards: has("analysis:read"),
           exports: false,
           batch: true,
         },
@@ -230,10 +247,190 @@ export async function dispatchApiV1CoreRoute(
           token: "/api/v1/token",
           sites: "/api/v1/sites",
           batch: "/api/v1/batch",
+          operations: "/.well-known/api-operations.json",
         },
       },
       { request },
     );
+  }
+
+  if (
+    routeId === "core.team.dashboards.list" ||
+    routeId === "core.team.dashboards.get"
+  ) {
+    const denied = requireScope(principal.scopes, "analysis:read", request);
+    if (denied) return denied;
+    const params = new URL(request.url).searchParams;
+    const db = createDatabaseRuntime(env.DB);
+    const all = hasFullSiteAccess(principal);
+    const teamId = principal.teamId;
+    const subject = { type: "team" as const, id: teamId };
+    const access: DashboardAccess = {
+      scopes: principal.scopes,
+      allowWholeTeam: all,
+      resolveTeam: async (id) => {
+        if (id !== teamId) return null;
+        const rows = await db.all<{ id: string }>({
+          sql: "SELECT id FROM sites WHERE team_id=?",
+          bindings: [teamId],
+        });
+        return {
+          scopes: principal.scopes,
+          siteIds: rows.results
+            .map((row) => row.id)
+            .filter((id) => all || principal.siteIds.includes(id)),
+        };
+      },
+    };
+    const list = routeId === "core.team.dashboards.list";
+    const raw: Record<string, unknown> = {};
+    for (const [key, value] of params) {
+      if (Object.hasOwn(raw, key))
+        return jsonError(
+          "validation_failed",
+          "Duplicate query parameter",
+          400,
+          undefined,
+          request,
+        );
+      raw[key] =
+        key === "limit"
+          ? Number(value)
+          : key === "includeConfig" && ["true", "false"].includes(value)
+            ? value === "true"
+            : value;
+    }
+    if (list) {
+      const parsed = DashboardListQuerySchema.safeParse(raw);
+      if (!parsed.success)
+        return jsonError(
+          "validation_failed",
+          "Invalid dashboard list query",
+          400,
+          undefined,
+          request,
+          fromZodIssues(parsed.error.issues),
+        );
+      const { limit, search, cursor } = parsed.data;
+      const binding = await paginationBinding([
+        "team-dashboards-v1",
+        principal.keyId,
+        teamId,
+        all ? "all" : [...principal.siteIds].sort(),
+        search,
+      ]);
+      let after: string | null = null;
+      try {
+        after = await decodePageCursor(
+          env,
+          binding,
+          cursor,
+          "team-dashboards",
+          (value) =>
+            typeof value === "string" && value.length > 0 && value.length <= 120
+              ? value
+              : null,
+        );
+      } catch {
+        return jsonError(
+          "invalid_cursor",
+          "Invalid dashboard cursor",
+          400,
+          undefined,
+          request,
+        );
+      }
+      try {
+        const page = await runDashboardResource(env, access, "discover", {
+          subject,
+          limit,
+          search,
+          cursor: after ?? undefined,
+        });
+        if (!("items" in page) || !Array.isArray(page.items))
+          throw Error("internal_error");
+        return jsonSuccess(
+          {
+            items: page.items,
+            pagination: {
+              limit,
+              returned: page.items.length,
+              hasMore: page.hasMore,
+              nextCursor: page.cursor
+                ? await encodePageCursor(env, binding, page.cursor)
+                : null,
+            },
+          },
+          { request },
+        );
+      } catch (error) {
+        if (error instanceof Error && error.message === "query_too_expensive")
+          return jsonError(
+            "query_too_expensive",
+            "Dashboard exceeds the source authorization budget",
+            422,
+            undefined,
+            request,
+          );
+        return jsonError(
+          "internal_error",
+          "Dashboard discovery failed",
+          500,
+          undefined,
+          request,
+        );
+      }
+    }
+    const parsed = DashboardGetQuerySchema.safeParse({
+      ...raw,
+      dashboardId: input.dashboardId,
+    });
+    if (!parsed.success || (parsed.data.includeConfig && parsed.data.cardId))
+      return jsonError(
+        "validation_failed",
+        "Invalid dashboard query",
+        400,
+        undefined,
+        request,
+      );
+    try {
+      const result = await runDashboardResource(env, access, "get_resource", {
+        subject,
+        id: parsed.data.dashboardId,
+        view: "definition",
+        includeConfig: parsed.data.includeConfig,
+        cardId: parsed.data.cardId,
+      });
+      if (!("data" in result)) throw Error("internal_error");
+      return jsonSuccess(result.data, { request });
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        ["unavailable", "denied"].includes(error.message)
+      )
+        return jsonError(
+          "resource_not_found",
+          "Dashboard not found",
+          404,
+          undefined,
+          request,
+        );
+      if (error instanceof Error && error.message === "query_too_expensive")
+        return jsonError(
+          "query_too_expensive",
+          "Dashboard exceeds the source authorization budget",
+          422,
+          undefined,
+          request,
+        );
+      return jsonError(
+        "internal_error",
+        "Dashboard read failed",
+        500,
+        undefined,
+        request,
+      );
+    }
   }
 
   if (routeId === "core.team.get") {
@@ -247,6 +444,7 @@ export async function dispatchApiV1CoreRoute(
           usage: "/api/v1/team/usage",
           sites: "/api/v1/sites",
           analyticsOverview: "/api/v1/team/analytics/overview",
+          dashboards: "/api/v1/team/dashboards",
         },
       },
       { request },

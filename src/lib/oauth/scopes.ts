@@ -1,10 +1,10 @@
 export const scope = "analytics:read";
 export const optionalScopes = {
   "analysis:read": [
-    "Read shared filters, funnel and goal definitions",
-    "读取团队共享筛选器、漏斗和目标定义",
-    "讀取團隊共用篩選器、漏斗及目標定義",
-    "共有フィルター、ファネル、目標の定義を読み取る",
+    "Read all analysis definitions accessible to the authorized identity, including personal and team resources",
+    "读取授权身份有权访问的所有分析定义，包括个人及团队资源",
+    "讀取授權身分有權存取的所有分析定義，包括個人及團隊資源",
+    "認可されたユーザーがアクセスできるすべての分析定義（個人・チームのリソースを含む）を読み取る",
   ],
   "event_schema:read": [
     "Read custom event field names, types and counts. Excludes values.",
@@ -19,22 +19,16 @@ export const optionalScopes = {
     "訪問者とセッションの識別子、活動、イベント履歴を読み取る（イベント詳細の許可が必要）",
   ],
   "analytics_detail:read": [
-    "Read event IDs, names and timestamps",
-    "读取事件 ID、名称与时间",
-    "讀取事件 ID、名稱與時間",
-    "イベント ID、名前、時刻を読み取る",
+    "Read event IDs, names and timestamps; with event schema access, read aggregated event property values",
+    "读取事件 ID、名称与时间；同时授权事件结构时，可读取聚合的事件属性值",
+    "讀取事件 ID、名稱與時間；同時授權事件結構時，可讀取彙總的事件屬性值",
+    "イベント ID、名前、時刻を読み取る。イベント構造の権限と併用すると集計されたプロパティ値も読み取る",
   ],
   "analysis:write": [
-    "Create and edit conversion goals (requires analysis:read)",
-    "创建和编辑转化目标（需读取定义）",
-    "建立和編輯轉換目標（需讀取定義）",
-    "目標を作成、編集する（定義の読み取りが必要）",
-  ],
-  "analysis:delete": [
-    "Archive conversion goals (requires analysis:read)",
-    "归档转化目标（需读取定义）",
-    "封存轉換目標（需讀取定義）",
-    "目標をアーカイブする（定義の読み取りが必要）",
+    "Create, update and delete analysis resources that the authorized identity may manage (requires analysis:read)",
+    "创建、更新和删除授权身份有权管理的分析资源（需读取定义）",
+    "建立、更新和刪除授權身分有權管理的分析資源（需讀取定義）",
+    "認可されたユーザーが管理できる分析リソースを作成、更新、削除する（定義の読み取りが必要）",
   ],
   "system:read": [
     "Read instance-wide scheduled task diagnostics",
@@ -80,7 +74,6 @@ export function authorizationScopeHint(params: URLSearchParams): string | null {
 export const scopeDependencies: Readonly<Record<string, string>> = {
   "journey:read": "analytics_detail:read",
   "analysis:write": "analysis:read",
-  "analysis:delete": "analysis:read",
 };
 export function initialScopeSelection(
   requested: readonly string[],
@@ -108,8 +101,7 @@ export function validScopes(value: string) {
       parts.includes("analytics_detail:read")) &&
     parts.every((s) => supported.includes(s)) &&
     new Set(parts).size === parts.length &&
-    (!parts.some((s) => s === "analysis:write" || s === "analysis:delete") ||
-      parts.includes("analysis:read"))
+    (!parts.includes("analysis:write") || parts.includes("analysis:read"))
   );
 }
 export function permitted(value: string, role: string, systemRole: string) {
@@ -118,7 +110,6 @@ export function permitted(value: string, role: string, systemRole: string) {
     if (
       [
         "analysis:write",
-        "analysis:delete",
         "journey:read",
         "event_schema:read",
         "analytics_detail:read",

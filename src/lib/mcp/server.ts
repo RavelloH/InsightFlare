@@ -23,6 +23,7 @@ import {
   toolsFor,
   visible,
 } from "./analytics";
+import { mcpErrorCode } from "./errors";
 import { type Extra, extra, requiredScopes } from "./operations";
 import { toolsForUser } from "./user-dispatch";
 const limit = 65536;
@@ -199,20 +200,7 @@ export async function mcp(
                 throw Error("response_too_large");
               return output;
             } catch (error) {
-              const code =
-                error instanceof Error &&
-                [
-                  "invalid_range",
-                  "invalid_dimensions",
-                  "invalid_topic",
-                  "invalid_input",
-                  "invalid_filter",
-                  "duplicate_id",
-                  "conflict",
-                  "response_too_large",
-                ].includes(error.message)
-                  ? error.message
-                  : "unavailable";
+              const code = mcpErrorCode(error);
               return {
                 isError: true,
                 content: [

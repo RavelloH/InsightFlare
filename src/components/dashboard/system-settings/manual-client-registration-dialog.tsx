@@ -67,14 +67,12 @@ export function ManualClientRegistrationDialog({
       if (checked) {
         next.add(permission);
         if (permission === "journey:read") next.add("analytics_detail:read");
-        if (permission === "analysis:write" || permission === "analysis:delete")
-          next.add("analysis:read");
+        if (permission === "analysis:write") next.add("analysis:read");
       } else {
         next.delete(permission);
         if (permission === "analytics_detail:read") next.delete("journey:read");
         if (permission === "analysis:read") {
           next.delete("analysis:write");
-          next.delete("analysis:delete");
         }
       }
       return supported.filter((item) => next.has(item));

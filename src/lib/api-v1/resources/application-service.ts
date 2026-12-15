@@ -209,6 +209,20 @@ async function funnelResource(row: FunnelRow): Promise<FunnelResource> {
     },
   };
 }
+export function funnelVersion(value: FunnelResource) {
+  return sha256Hex(
+    JSON.stringify([
+      value.id,
+      value.siteId,
+      value.name,
+      value.filterDslVersion,
+      value.progressionScope,
+      value.conversionWindowMs,
+      value.steps,
+      value.updatedAt,
+    ]),
+  );
+}
 export function goalVersion(value: GoalResource) {
   return sha256Hex(
     JSON.stringify([
@@ -798,23 +812,46 @@ export function createResourceApplicationService(
           }
           throw error;
         }
-        const id = crypto.randomUUID();
+        const id = context.funnelCreateKey
+          ? "mcp_" +
+            (await sha256Hex(
+              JSON.stringify([
+                "funnel",
+                context.teamId,
+                site.id,
+                context.funnelCreateKey,
+              ]),
+            ))
+          : crypto.randomUUID();
         const now = Math.floor(Date.now() / 1_000);
-        await database(env).run(
-          compileD1Mutation(
-            insert(schema.analysis_definitions, {
-              id: param(id),
-              site_id: param(site.id),
-              kind: param("funnel"),
-              name: param(value.name),
-              config_json: param(encoded.configJson),
-              config_version: param(encoded.configVersion),
-              created_at: param(now),
-              updated_at: param(now),
-            }),
-            { tag: "api_v1.funnels.insert" },
-          ),
-        );
+        try {
+          await database(env).run(
+            compileD1Mutation(
+              insert(schema.analysis_definitions, {
+                id: param(id),
+                site_id: param(site.id),
+                kind: param("funnel"),
+                name: param(value.name),
+                config_json: param(encoded.configJson),
+                config_version: param(encoded.configVersion),
+                created_at: param(now),
+                updated_at: param(now),
+              }),
+              { tag: "api_v1.funnels.insert" },
+            ),
+          );
+        } catch (error) {
+          if (!context.funnelCreateKey) throw error;
+          const prior = await funnelById(env, site.id, id);
+          if (!prior) throw error;
+          if (
+            prior.name !== value.name ||
+            prior.config_json !== encoded.configJson ||
+            prior.config_version !== encoded.configVersion
+          )
+            return failed("invalid_input") as never;
+          return ok(await funnelResource(prior)) as never;
+        }
         return ok(
           await funnelResource({
             id,
@@ -993,7 +1030,7 @@ export function createResourceApplicationService(
           context.expectedGoalVersion !==
             (await goalVersion(await goalResource(goal)))
         )
-          return failed("not_found") as never;
+          return failed("conflict") as never;
         if (operation === "goals.delete") {
           const now = Math.floor(Date.now() / 1_000);
           const mutation = await database(env).run(
@@ -1021,7 +1058,7 @@ export function createResourceApplicationService(
             ),
           );
           if (context.expectedGoalVersion && mutation.meta.changes !== 1)
-            return failed("not_found") as never;
+            return failed("conflict") as never;
           return ok(undefined) as never;
         }
         const value =
@@ -1068,7 +1105,7 @@ export function createResourceApplicationService(
           ),
         );
         if (context.expectedGoalVersion && mutation.meta.changes !== 1)
-          return failed("not_found") as never;
+          return failed("conflict") as never;
         return ok(
           await goalResource({
             ...goal,
@@ -1084,9 +1121,15 @@ export function createResourceApplicationService(
       if (!funnel) return failed("not_found") as never;
       if (operation === "funnels.get")
         return ok(await funnelResource(funnel)) as never;
+      if (
+        context.expectedFunnelVersion &&
+        context.expectedFunnelVersion !==
+          (await funnelVersion(await funnelResource(funnel)))
+      )
+        return failed("conflict") as never;
       if (operation === "funnels.delete") {
         const now = Math.floor(Date.now() / 1_000);
-        await database(env).run(
+        const mutation = await database(env).run(
           compileD1Mutation(
             update(schema.analysis_definitions, (columns) => ({
               set: {
@@ -1097,12 +1140,21 @@ export function createResourceApplicationService(
                 eq(columns.id, param(funnel.id)),
                 eq(columns.site_id, param(site.id)),
                 eq(columns.kind, param("funnel")),
+                ...(context.expectedFunnelVersion
+                  ? [
+                      eq(columns.name, param(funnel.name)),
+                      eq(columns.config_json, param(funnel.config_json)),
+                      eq(columns.updated_at, param(funnel.updated_at)),
+                    ]
+                  : []),
                 isNull(columns.archived_at),
               ),
             })),
             { tag: "api_v1.funnels.archive" },
           ),
         );
+        if (context.expectedFunnelVersion && mutation.meta.changes !== 1)
+          return failed("conflict") as never;
         return ok(undefined) as never;
       }
       const value =
@@ -1136,7 +1188,7 @@ export function createResourceApplicationService(
       }
       const now = Math.floor(Date.now() / 1_000);
       const name = value.name ?? funnel.name;
-      await database(env).run(
+      const mutation = await database(env).run(
         compileD1Mutation(
           update(schema.analysis_definitions, (columns) => ({
             set: {
@@ -1149,12 +1201,21 @@ export function createResourceApplicationService(
               eq(columns.id, param(funnel.id)),
               eq(columns.site_id, param(site.id)),
               eq(columns.kind, param("funnel")),
+              ...(context.expectedFunnelVersion
+                ? [
+                    eq(columns.name, param(funnel.name)),
+                    eq(columns.config_json, param(funnel.config_json)),
+                    eq(columns.updated_at, param(funnel.updated_at)),
+                  ]
+                : []),
               isNull(columns.archived_at),
             ),
           })),
           { tag: "api_v1.funnels.update" },
         ),
       );
+      if (context.expectedFunnelVersion && mutation.meta.changes !== 1)
+        return failed("conflict") as never;
       return ok(
         await funnelResource({
           ...funnel,

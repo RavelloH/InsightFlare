@@ -13,6 +13,10 @@ import {
   toolsFor,
   visible,
 } from "./analytics";
+import {
+  type DashboardAccess,
+  runDashboardResource,
+} from "./dashboard-resource";
 import { type Extra, extra, requiredScopes, runExtra } from "./operations";
 
 const baseScope = "analytics:read";
@@ -79,6 +83,13 @@ export function toolsForUser(
       throw Error("denied");
     return toolsFor(env, principal, abort, now)(name, args);
   }
+  const dashboardAccess: DashboardAccess = {
+    userId: identity.userId,
+    grantId: identity.grantId,
+    scopes: identity.scopes,
+    allowWholeTeam: identity.accessMode !== "sites",
+    resolveTeam: (id) => resolver.resolveTeam(id, ["analysis:read"]),
+  };
   return async function execute(name: Tool, args: unknown) {
     if (!visible(name, ceiling)) throw Error("denied");
     if (name === "get_context") {
@@ -95,13 +106,26 @@ export function toolsForUser(
     if (name === "get_help") return describeMcpTool(ceiling, args);
     if (name === "discover") {
       const input = schemas.discover.parse(args);
+      if (input.teamId && input.type !== "site") throw Error("invalid_input");
+      if (input.type === "resource" && input.resourceType === "dashboard") {
+        if (!input.subject || input.subject.type === "site")
+          throw Error("unsupported_subject");
+        return runDashboardResource(env, dashboardAccess, "discover", {
+          ...input,
+          subject: input.subject,
+        });
+      }
+
       const paging = {
         after: input.cursor,
         limit: input.limit,
         search: input.search,
       };
       if (input.type === "site") {
-        const result = await resolver.listSites(paging);
+        const result = await resolver.listSites({
+          ...paging,
+          teamId: input.teamId,
+        });
         return {
           sites: result.items,
           cursor: result.next,
@@ -116,8 +140,11 @@ export function toolsForUser(
           hasMore: result.next !== null,
         };
       }
-      if (input.subject)
+      if (input.subject) {
+        if (input.subject.type === "personal")
+          throw Error("unsupported_subject");
         return executeTarget(name, input, input.subject, signal);
+      }
       if (input.type === "resource") throw Error("denied");
       return {
         ...describeMcpDiscovery(input.type, ceiling),
@@ -156,9 +183,26 @@ export function toolsForUser(
         identity.scopes,
       );
     }
+    if (
+      name === "get_resource" ||
+      name === "save_resource" ||
+      name === "delete_resource"
+    ) {
+      const input = extra[name].schema.parse(args);
+      if (input.type === "dashboard") {
+        if (input.subject.type === "site") throw Error("unsupported_subject");
+        return runDashboardResource(env, dashboardAccess, name, {
+          ...input,
+          subject: input.subject,
+        });
+      }
+    }
     // Parse the tool's strict input schema before selecting an authoritative target.
-    const input = schemas[name].parse(args) as { subject?: Target };
-    if (!input.subject) throw Error("invalid_input");
+    const input = schemas[name].parse(args) as {
+      subject?: Target | { type: "personal" };
+    };
+    if (!input.subject || input.subject.type === "personal")
+      throw Error("invalid_input");
     return executeTarget(name, input, input.subject, signal);
   };
 }

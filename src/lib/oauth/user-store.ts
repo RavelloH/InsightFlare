@@ -12,7 +12,7 @@ import {
   type GrantAccessContext,
   type GrantAccessMode,
   GrantAccessResolver,
-  grantSiteAccess,
+  grantTeamAccess,
 } from "./grant-access";
 import { clientScopeCeilingSql, scope, validScopes } from "./scopes";
 
@@ -42,8 +42,8 @@ WHERE g.revoked_at IS NULL AND g.expires_at>unixepoch()
 AND c.disabled=0 AND c.expires_at>unixepoch()
 AND EXISTS(SELECT 1 FROM configs WHERE config_key='instance'
  AND json_extract(value_json,'$.epoch')=?
- AND g.resource IN (json_extract(value_json,'$.publicOrigin')||'/mcp',json_extract(value_json,'$.publicOrigin')||'/api/v1'))
-AND EXISTS(SELECT 1 FROM team_members m JOIN sites s ON s.team_id=m.team_id WHERE m.user_id=g.user_id AND ${grantSiteAccess})`;
+ AND g.resource=json_extract(value_json,'$.publicOrigin')||'/mcp')
+AND EXISTS(SELECT 1 FROM team_members m WHERE m.user_id=g.user_id AND ${grantTeamAccess})`;
 
 const credential =
   "t.grant_id=g.id AND t.version=g.version AND t.expires_at>unixepoch() AND t.attempts<5";

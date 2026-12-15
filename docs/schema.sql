@@ -274,6 +274,20 @@ CREATE TABLE ingest_streams (
   to_seq INTEGER NOT NULL CHECK (to_seq >= 0)
 );
 
+CREATE TABLE mcp_resource_create_receipts (
+  id TEXT PRIMARY KEY NOT NULL,
+  grant_id TEXT NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
+  site_id TEXT REFERENCES sites(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('saved_filter','annotation','dashboard')),
+  payload_hash TEXT NOT NULL,
+  resource_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  CHECK ((kind='dashboard' AND site_id IS NULL) OR (kind<>'dashboard' AND site_id IS NOT NULL))
+);
+
+CREATE INDEX mcp_resource_receipts_grant ON mcp_resource_create_receipts(grant_id);
+CREATE INDEX mcp_resource_receipts_site ON mcp_resource_create_receipts(site_id);
+
 CREATE TABLE notification_messages (
   id TEXT PRIMARY KEY,
   team_id TEXT NOT NULL,
@@ -803,4 +817,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0054_oauth_login_requests.sql'),
   ('0055_oauth_team_scope.sql'),
   ('0056_oauth_client_bindings.sql'),
-  ('0057_oauth_user_grants.sql');
+  ('0057_oauth_user_grants.sql'),
+  ('0058_analysis_resource_authorization.sql');

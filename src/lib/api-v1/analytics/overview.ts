@@ -186,6 +186,18 @@ export function toApiV1QueryTime(
   input: AnalyticsTimeRangeInputDto,
   capturedAtMs = Date.now(),
 ): ApiV1OverviewAdapterResult<ReturnType<typeof createQueryTime>> {
+  if (!isReportingTimeZone(input.timeZone ?? "UTC")) {
+    return {
+      ok: false,
+      error: {
+        kind: "invalid_input",
+        reason: "invalid_time_zone",
+        issues: fromInputIssues([
+          { path: "timeRange.timeZone", code: "invalid_time_zone" },
+        ]),
+      },
+    };
+  }
   const range = resolveApiV1TimeRange(input, capturedAtMs);
   if (!range) {
     return {
@@ -214,18 +226,6 @@ export function toApiV1QueryTime(
         reason: "invalid_time_range",
         issues: fromInputIssues([
           { path: "timeRange", code: "invalid_time_range" },
-        ]),
-      },
-    };
-  }
-  if (!isReportingTimeZone(timeZone)) {
-    return {
-      ok: false,
-      error: {
-        kind: "invalid_input",
-        reason: "invalid_time_zone",
-        issues: fromInputIssues([
-          { path: "timeRange.timeZone", code: "invalid_time_zone" },
         ]),
       },
     };

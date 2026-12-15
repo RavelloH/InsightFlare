@@ -1228,13 +1228,62 @@ describe("edge query technology D1 mapping", () => {
         totalVisitors: 5,
       });
 
+      // One visitor/session appears in multiple cells and primary groups.
+      insert.run(
+        "chrome-shared-mobile",
+        "chrome-1",
+        "session-1",
+        at(39),
+        "Chrome",
+        "mobile",
+      );
+      insert.run(
+        "edge-shared-desktop",
+        "chrome-1",
+        "session-1",
+        at(40),
+        "Edge",
+        "desktop",
+      );
+      insert.run(
+        "safari-shared-mobile",
+        "chrome-1",
+        "session-1",
+        at(41),
+        "Safari",
+        "mobile",
+      );
+      const deduped = await queryCrossDimensionFromD1(
+        env,
+        "site-1",
+        window,
+        EMPTY_FILTER_DOCUMENT,
+        1,
+        1,
+        clientDimensionDefinition("browser"),
+        clientDimensionDefinition("deviceType"),
+      );
+      expect(deduped.totalVisitors).toBe(5);
+      expect(deduped.rows.find((row) => row.label === "Chrome")).toMatchObject({
+        views: 4,
+        visitors: 3,
+        sessions: 3,
+      });
+      expect(deduped.rows.find((row) => row.isOther)).toMatchObject({
+        views: 4,
+        visitors: 3,
+        sessions: 3,
+      });
+      expect(
+        deduped.columns.find((col) => col.label === "desktop"),
+      ).toMatchObject({ views: 4, visitors: 3, sessions: 3 });
       expect(d1.calls[0].sql).toContain(
         "WHERE (TRIM(COALESCE(browser, ''))) != ''",
       );
       expect(d1.calls[0].sql).not.toContain(
         "FROM filtered_visits\n  WHERE primaryValue != ''",
       );
-      expect(d1.calls).toHaveLength(1);
+      expect(d1.calls).toHaveLength(2);
       const plan = d1.database
         .prepare(`EXPLAIN QUERY PLAN ${d1.calls[0].sql}`)
         .all(...d1.calls[0].bindings) as Array<{ detail: string }>;

@@ -12,6 +12,7 @@ export type ApiV1ErrorCode =
   | "missing_scope"
   | "resource_not_found"
   | "conflict"
+  | "precondition_failed"
   | "unsupported_query"
   | "range_unavailable"
   | "query_too_expensive"
@@ -87,6 +88,11 @@ export const apiV1ErrorRegistry: Readonly<
     status: 409,
     retryable: false,
     message: "The requested resource conflicts with existing state.",
+  },
+  precondition_failed: {
+    status: 412,
+    retryable: false,
+    message: "The resource version no longer matches If-Match.",
   },
   unsupported_query: {
     status: 422,

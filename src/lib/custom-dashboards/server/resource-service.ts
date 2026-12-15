@@ -1,0 +1,476 @@
+import { z } from "zod";
+
+import {
+  cardSchema,
+  DASHBOARD_CONFIG_VERSION,
+  type DashboardConfig,
+  dashboardConfigSchema,
+  parseDashboardConfig,
+} from "@/lib/custom-dashboards/contract/config";
+import {
+  createDashboardInputSchema,
+  updateDashboardInputSchema,
+} from "@/lib/custom-dashboards/contract/resource";
+import {
+  configProblem,
+  configSources,
+  serializeConfig,
+} from "@/lib/custom-dashboards/server/dashboards";
+import { createDatabaseRuntime, D1_MAX_BOUND_PARAMETERS } from "@/lib/db";
+import type { Env } from "@/lib/edge/types";
+import { createWithReceipt } from "@/lib/mcp/resource-receipts";
+
+export type DashboardSubject =
+  { type: "personal" } | { type: "team"; id: string };
+type TeamAccess = { siteIds: readonly string[]; scopes: readonly string[] };
+export type DashboardAccess = {
+  userId?: string;
+  grantId?: string;
+  scopes: readonly string[];
+  resolveTeam: (teamId: string) => Promise<TeamAccess | null>;
+  /** Only a dynamic team authorization can authorize whole-team data sources. */
+  allowWholeTeam: boolean;
+};
+type Row = {
+  id: string;
+  ownerUserId: string;
+  teamId: string | null;
+  visibility: "private" | "team";
+  name: string;
+  description: string;
+  icon: string;
+  configJson: string;
+  configVersion: number;
+  revision: number;
+  createdAt: number;
+  updatedAt: number;
+};
+type Input = {
+  subject?: DashboardSubject;
+  id?: string;
+  view?: string;
+  includeConfig?: boolean;
+  cardId?: string;
+  timeRange?: unknown;
+  action?: "create" | "update";
+  dryRun?: boolean;
+  data?: unknown;
+  idempotencyKey?: string;
+  expectedVersion?: string;
+  confirmId?: string;
+  search?: string;
+  cursor?: string;
+  limit?: number;
+};
+const projection =
+  "id,owner_user_id AS ownerUserId,team_id AS teamId,visibility,name,description,icon,config_json AS configJson,config_version AS configVersion,revision,created_at AS createdAt,updated_at AS updatedAt";
+
+function omitDerivedField(schema: z.ZodType, field: string) {
+  const result = z.toJSONSchema(schema, { io: "input" });
+  if (result.properties && typeof result.properties === "object")
+    result.properties = Object.fromEntries(
+      Object.entries(result.properties).filter(([key]) => key !== field),
+    );
+  if (Array.isArray(result.required))
+    result.required = result.required.filter((key) => key !== field);
+  return result;
+}
+const cardEdit = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("upsert"),
+    card: cardSchema,
+    size: z.enum(["cube", "fat", "tall", "bigCube"]).optional(),
+  }),
+  z.strictObject({
+    action: z.literal("remove"),
+    cardId: z.string().min(1).max(64),
+  }),
+]);
+const cardEdits = z.array(cardEdit).min(1).max(20);
+function applyCardEdits(
+  config: DashboardConfig,
+  edits: z.infer<typeof cardEdits>,
+) {
+  const next = structuredClone(config);
+  const seen = new Set<string>();
+  for (const edit of edits) {
+    const id = edit.action === "upsert" ? edit.card.id : edit.cardId;
+    if (seen.has(id)) throw Error("invalid_input");
+    seen.add(id);
+    const index = next.cards.findIndex((card) => card.id === id);
+    if (edit.action === "remove") {
+      if (index < 0) throw Error("invalid_input");
+      next.cards.splice(index, 1);
+      next.layout.items = next.layout.items.filter(
+        (item) => item.cardId !== id,
+      );
+      for (const override of Object.values(next.layout.overrides)) {
+        if (!override) continue;
+        if (override.order)
+          override.order = override.order.filter((cardId) => cardId !== id);
+        override.sizes = Object.fromEntries(
+          Object.entries(override.sizes).filter(([key]) => key !== id),
+        );
+      }
+    } else {
+      if (index < 0) {
+        if (!edit.size) throw Error("invalid_input");
+        next.cards.push(edit.card);
+        next.layout.items.push({ cardId: id, size: edit.size });
+      } else {
+        next.cards[index] = edit.card;
+        if (edit.size) {
+          const item = next.layout.items.find((item) => item.cardId === id);
+          if (!item) throw Error("invalid_input");
+          item.size = edit.size;
+        }
+      }
+    }
+  }
+  return dashboardConfigSchema.parse(next);
+}
+export const dashboardWriteSchemas = () => ({
+  create: omitDerivedField(createDashboardInputSchema, "teamId"),
+  update: omitDerivedField(updateDashboardInputSchema, "expectedRevision"),
+  cardEdits: z.toJSONSchema(cardEdits, { io: "input" }),
+});
+
+export async function runDashboardResource(
+  env: Env,
+  access: DashboardAccess,
+  operation: "discover" | "get_resource" | "save_resource" | "delete_resource",
+  input: Input,
+) {
+  const db = createDatabaseRuntime(env.DB);
+  const target = input.subject;
+  if (!target || (target.type !== "team" && target.type !== "personal"))
+    throw Error("unsupported_subject");
+  const teamId = target.type === "team" ? target.id : null;
+  const actor = access.userId;
+  if (!access.scopes.includes("analysis:read") || (teamId === null && !actor))
+    throw Error("denied");
+  const team = teamId === null ? null : await access.resolveTeam(teamId);
+  if (teamId !== null && (!team || !team.scopes.includes("analysis:read")))
+    throw Error("denied");
+  const canWrite = Boolean(
+    actor &&
+    access.grantId &&
+    access.scopes.includes("analysis:write") &&
+    (teamId === null || team?.scopes.includes("analysis:write")),
+  );
+  if (
+    (operation === "save_resource" || operation === "delete_resource") &&
+    !canWrite
+  )
+    throw Error("denied");
+  const visible =
+    "team_id IS ? AND (owner_user_id=? OR (team_id IS NOT NULL AND visibility='team'))";
+  const read = (id: string) =>
+    db.first<Row>({
+      sql:
+        "SELECT " + projection + " FROM dashboards WHERE id=? AND " + visible,
+      bindings: [id, teamId, actor ?? ""],
+    });
+  // Resolve authorization once per team, not once per card or site.
+  const resolvedTeams = new Map<string, TeamAccess | null>();
+  if (teamId !== null) resolvedTeams.set(teamId, team);
+  const allowedSites = new Map<string, Set<string>>();
+  const siteTeams = new Map<string, string | null>();
+  const wholeTeams = new Map<string, boolean>();
+  let remaining = 32;
+  function spend() {
+    if (remaining <= 0) throw Error("query_too_expensive");
+    remaining--;
+  }
+  async function teamAccess(id: string) {
+    if (!resolvedTeams.has(id)) {
+      spend();
+      resolvedTeams.set(id, await access.resolveTeam(id));
+    }
+    const resolved = resolvedTeams.get(id);
+    if (!resolved || !resolved.scopes.includes("analysis:read")) return null;
+    if (!allowedSites.has(id)) allowedSites.set(id, new Set(resolved.siteIds));
+    return allowedSites.get(id)!;
+  }
+  async function checkSources(config: DashboardConfig) {
+    const sites = new Set<string>();
+    const teams = new Set<string>();
+    for (const source of configSources(config).values()) {
+      if (source.type === "team") teams.add(source.teamId);
+      else
+        for (const id of source.type === "site"
+          ? [source.siteId]
+          : source.siteIds)
+          sites.add(id);
+    }
+    if (teams.size && !access.allowWholeTeam) return false;
+    if (teamId !== null) {
+      if ([...teams].some((id) => id !== teamId)) return false;
+      const allowed = await teamAccess(teamId);
+      if (!allowed || [...sites].some((id) => !allowed.has(id))) return false;
+    } else {
+      const missing = [...sites].filter((id) => !siteTeams.has(id));
+      for (
+        let offset = 0;
+        offset < missing.length;
+        offset += D1_MAX_BOUND_PARAMETERS
+      ) {
+        spend();
+        const ids = missing.slice(offset, offset + D1_MAX_BOUND_PARAMETERS);
+        const rows = await db.all<{ id: string; teamId: string }>({
+          sql:
+            "SELECT id,team_id AS teamId FROM sites WHERE id IN (" +
+            ids.map(() => "?").join(",") +
+            ")",
+          bindings: ids,
+        });
+        for (const id of ids) siteTeams.set(id, null);
+        for (const row of rows.results) siteTeams.set(row.id, row.teamId);
+      }
+      for (const id of sites) {
+        const owner = siteTeams.get(id);
+        if (!owner || !(await teamAccess(owner))?.has(id)) return false;
+      }
+    }
+    for (const id of teams) {
+      if (!wholeTeams.has(id)) {
+        const allowed = await teamAccess(id);
+        if (!allowed) return false;
+        spend();
+        const rows = await db.all<{ id: string }>({
+          sql: "SELECT id FROM sites WHERE team_id=?",
+          bindings: [id],
+        });
+        wholeTeams.set(
+          id,
+          rows.results.every((row) => allowed.has(row.id)),
+        );
+      }
+      if (!wholeTeams.get(id)) return false;
+    }
+    return true;
+  }
+  async function getConfig(row: Row) {
+    if (row.configVersion !== DASHBOARD_CONFIG_VERSION) return null;
+    const parsed = parseDashboardConfig(row.configJson);
+    return parsed.ok && (await checkSources(parsed.config))
+      ? parsed.config
+      : null;
+  }
+  function summarize(row: Row, config: DashboardConfig) {
+    const isOwner = row.ownerUserId === actor;
+    return {
+      id: row.id,
+      teamId: row.teamId,
+      visibility: row.visibility,
+      name: row.name,
+      description: row.description,
+      icon: row.icon,
+      isOwner,
+      canEdit: canWrite && isOwner,
+      canDelete:
+        canWrite &&
+        (isOwner ||
+          (row.visibility === "team" &&
+            Boolean(team?.scopes.includes("analysis:write")))),
+      revision: row.revision,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      configVersion: row.configVersion,
+      cardCount: config.cards.length,
+    };
+  }
+  function detail(row: Row, config: DashboardConfig) {
+    const base = summarize(row, config);
+    const card = input.cardId
+      ? config.cards.find((card) => card.id === input.cardId)
+      : undefined;
+    if (input.cardId && !card) throw Error("unavailable");
+    return {
+      data: {
+        ...base,
+        ...(input.includeConfig
+          ? { config }
+          : card
+            ? { card }
+            : {
+                cards: config.cards.map(({ id, title, visualization }) => ({
+                  id,
+                  title,
+                  visualization: visualization.type,
+                })),
+              }),
+      },
+      version: String(row.revision),
+    };
+  }
+  if (operation === "discover") {
+    const limit = Math.min(20, input.limit ?? 20);
+    const { results } = await db.all<Row>({
+      sql:
+        "SELECT " +
+        projection +
+        " FROM dashboards WHERE " +
+        visible +
+        " AND id>? AND instr(lower(name),lower(?))>0 ORDER BY id LIMIT ?",
+      bindings: [
+        teamId,
+        actor ?? "",
+        input.cursor ?? "",
+        input.search ?? "",
+        limit + 1,
+      ],
+    });
+    const page = results.slice(0, limit);
+    const items = [];
+    // Advance the cursor even if a restricted grant cannot see any candidate.
+    let processed = 0;
+    for (const row of page) {
+      try {
+        const config = await getConfig(row);
+        if (config) items.push(summarize(row, config));
+        processed++;
+      } catch (error) {
+        if (
+          processed === 0 ||
+          !(error instanceof Error) ||
+          error.message !== "query_too_expensive"
+        )
+          throw error;
+        break;
+      }
+    }
+    const hasMore = results.length > processed;
+    return {
+      items,
+      hasMore,
+      cursor: hasMore ? (page[processed - 1]?.id ?? null) : null,
+    };
+  }
+  async function validate(config: DashboardConfig) {
+    if (configProblem(config)) throw Error("invalid_input");
+    if (!(await checkSources(config))) throw Error("denied");
+    const json = serializeConfig(config);
+    if (json === null) throw Error("response_too_large");
+    return json;
+  }
+  if (operation === "save_resource" && input.action === "create") {
+    if (input.id || input.expectedVersion) throw Error("invalid_input");
+    const body = z.record(z.string(), z.unknown()).parse(input.data);
+    if (Object.hasOwn(body, "teamId")) throw Error("invalid_input");
+    const data = createDashboardInputSchema.parse({ ...body, teamId });
+    const configJson = await validate(data.config);
+    if (input.dryRun) return { valid: true, executed: false };
+    if (!input.idempotencyKey || !access.grantId || !actor)
+      throw Error("invalid_input");
+    const id = await createWithReceipt(
+      db,
+      {
+        grantId: access.grantId,
+        siteId: null,
+        scopeKey: teamId === null ? "personal" : "team:" + teamId,
+        kind: "dashboard",
+        key: input.idempotencyKey,
+      },
+      data,
+      (id) => ({
+        sql: "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,description,icon,config_json,config_version,revision) VALUES(?,?,?,?,?,?,?,?,?,1)",
+        bindings: [
+          id,
+          actor,
+          teamId,
+          data.visibility,
+          data.name,
+          data.description,
+          data.icon,
+          configJson,
+          DASHBOARD_CONFIG_VERSION,
+        ],
+      }),
+    );
+    const row = await read(id);
+    if (!row || row.ownerUserId !== actor) throw Error("conflict");
+    const config = await getConfig(row);
+    if (!config) throw Error("denied");
+    return detail(row, config);
+  }
+  if (!input.id) throw Error("invalid_input");
+  const row = await read(input.id);
+  if (!row) throw Error("unavailable");
+  const config = await getConfig(row);
+  if (!config) throw Error("unavailable");
+  if (operation === "get_resource") {
+    if (
+      input.view !== "definition" ||
+      input.timeRange ||
+      (input.includeConfig && input.cardId)
+    )
+      throw Error("invalid_input");
+    return detail(row, config);
+  }
+  if (operation === "delete_resource") {
+    if (row.ownerUserId !== actor && row.visibility !== "team")
+      throw Error("denied");
+    if (!input.confirmId)
+      return {
+        preview: true,
+        id: row.id,
+        name: row.name,
+        version: String(row.revision),
+      };
+    if (
+      input.confirmId !== row.id ||
+      input.expectedVersion !== String(row.revision)
+    )
+      throw Error("conflict");
+    const result = await db.run({
+      sql: "DELETE FROM dashboards WHERE id=? AND team_id IS ? AND owner_user_id=? AND revision=? AND visibility=?",
+      bindings: [row.id, teamId, row.ownerUserId, row.revision, row.visibility],
+    });
+    if (result.meta.changes !== 1) throw Error("conflict");
+    return { deleted: true, id: row.id };
+  }
+  if (row.ownerUserId !== actor) throw Error("denied");
+  if (input.expectedVersion !== String(row.revision)) throw Error("conflict");
+  const body = z.record(z.string(), z.unknown()).parse(input.data);
+  if (Object.hasOwn(body, "expectedRevision")) throw Error("invalid_input");
+  const { cardEdits: edits, ...metadata } = body;
+  if (edits !== undefined && metadata.config !== undefined)
+    throw Error("invalid_input");
+  const patch = updateDashboardInputSchema.parse({
+    ...metadata,
+    ...(edits === undefined
+      ? {}
+      : { config: applyCardEdits(config, cardEdits.parse(edits)) }),
+    expectedRevision: row.revision,
+  });
+  if (
+    Object.keys(patch).length < 2 ||
+    (teamId === null && patch.visibility === "team")
+  )
+    throw Error("invalid_input");
+  const configJson = patch.config
+    ? await validate(patch.config)
+    : row.configJson;
+  if (input.dryRun) return { valid: true, executed: false };
+  const result = await db.run({
+    sql: "UPDATE dashboards SET name=?,description=?,icon=?,visibility=?,config_json=?,revision=revision+1,updated_at=unixepoch() WHERE id=? AND team_id IS ? AND owner_user_id=? AND revision=?",
+    bindings: [
+      patch.name ?? row.name,
+      patch.description ?? row.description,
+      patch.icon ?? row.icon,
+      patch.visibility ?? row.visibility,
+      configJson,
+      row.id,
+      teamId,
+      row.ownerUserId,
+      row.revision,
+    ],
+  });
+  if (result.meta.changes !== 1) throw Error("conflict");
+  const updated = await read(row.id);
+  if (!updated) throw Error("conflict");
+  const updatedConfig = await getConfig(updated);
+  if (!updatedConfig) throw Error("unavailable");
+  return detail(updated, updatedConfig);
+}

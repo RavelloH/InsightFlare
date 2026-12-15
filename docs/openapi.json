@@ -3347,6 +3347,1747 @@
         "x-api-v1-batch-eligible": false
       }
     },
+    "/api/v1/team/dashboards": {
+      "get": {
+        "operationId": "core.team.dashboards.list",
+        "summary": "List shared team dashboards",
+        "description": "Lists team-visible dashboards whose data sources are covered by the API key. Personal and private dashboards are excluded.",
+        "tags": [
+          "Team"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "default": 20,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "description": "Maximum number of rows to return."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 12288
+            },
+            "description": "cursor query parameter."
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "default": "",
+              "type": "string",
+              "maxLength": 96
+            },
+            "description": "Case-insensitive text search."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "teamId": {
+                                "type": "string"
+                              },
+                              "visibility": {
+                                "type": "string",
+                                "const": "team"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "description": {
+                                "type": "string"
+                              },
+                              "icon": {
+                                "type": "string"
+                              },
+                              "isOwner": {
+                                "type": "boolean",
+                                "const": false
+                              },
+                              "canEdit": {
+                                "type": "boolean",
+                                "const": false
+                              },
+                              "canDelete": {
+                                "type": "boolean",
+                                "const": false
+                              },
+                              "revision": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "createdAt": {
+                                "type": "number"
+                              },
+                              "updatedAt": {
+                                "type": "number"
+                              },
+                              "configVersion": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "cardCount": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "teamId",
+                              "visibility",
+                              "name",
+                              "description",
+                              "icon",
+                              "isOwner",
+                              "canEdit",
+                              "canDelete",
+                              "revision",
+                              "createdAt",
+                              "updatedAt",
+                              "configVersion",
+                              "cardCount"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "pagination": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "returned": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "hasMore": {
+                              "type": "boolean"
+                            },
+                            "nextCursor": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "returned",
+                            "hasMore",
+                            "nextCursor"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "pagination"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "meta": {
+                      "type": "object",
+                      "properties": {
+                        "requestId": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "requestId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "data": {
+                    "items": [
+                      {
+                        "id": "team_18c70a3c",
+                        "teamId": "teamId_1",
+                        "visibility": "team",
+                        "name": "Acme Inc.",
+                        "description": "Tracks completed signups",
+                        "icon": "icon_1",
+                        "isOwner": false,
+                        "canEdit": false,
+                        "canDelete": false,
+                        "revision": 0,
+                        "createdAt": 1773480065000,
+                        "updatedAt": 1795010557000,
+                        "configVersion": 0,
+                        "cardCount": 0
+                      },
+                      {
+                        "id": "team_107e4cbb",
+                        "teamId": "teamId_1",
+                        "visibility": "team",
+                        "name": "Acme Inc.",
+                        "description": "Tracks completed signups",
+                        "icon": "icon_1",
+                        "isOwner": false,
+                        "canEdit": false,
+                        "canDelete": false,
+                        "revision": 0,
+                        "createdAt": 1773220865000,
+                        "updatedAt": 1794837757000,
+                        "configVersion": 0,
+                        "cardCount": 0
+                      },
+                      {
+                        "id": "team_d3a259ea",
+                        "teamId": "teamId_1",
+                        "visibility": "team",
+                        "name": "Acme Inc.",
+                        "description": "Tracks completed signups",
+                        "icon": "icon_1",
+                        "isOwner": false,
+                        "canEdit": false,
+                        "canDelete": false,
+                        "revision": 0,
+                        "createdAt": 1772961665000,
+                        "updatedAt": 1794664957000,
+                        "configVersion": 0,
+                        "cardCount": 0
+                      }
+                    ],
+                    "pagination": {
+                      "limit": 3,
+                      "returned": 3,
+                      "hasMore": true,
+                      "nextCursor": "eyJvZmZzZXQiOjN9"
+                    }
+                  },
+                  "meta": {
+                    "requestId": "req_78213ccb26f0"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "API v1 error: validation_failed, invalid_cursor.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "validation_failed",
+                    "message": "Request validation failed.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API v1 error: missing_scope.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "missing_scope",
+                    "message": "The API key lacks the required scope.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "API v1 error: method_not_allowed.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "method_not_allowed",
+                    "message": "The HTTP method is not allowed for this route.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "API v1 error: query_too_expensive.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "query_too_expensive",
+                    "message": "The requested analytics query is too expensive.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "API v1 error: internal_error.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "internal_error",
+                    "message": "An internal error occurred.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-api-v1-lifecycle": "exposed",
+        "x-api-v1-scopes": [
+          "analysis:read"
+        ],
+        "x-required-scopes": [
+          "analysis:read"
+        ],
+        "x-api-v1-batch-eligible": false
+      }
+    },
+    "/api/v1/team/dashboards/{dashboardId}": {
+      "get": {
+        "operationId": "core.team.dashboards.get",
+        "summary": "Get shared team dashboard",
+        "description": "Returns a shared dashboard and card summaries, or explicitly selected configuration or card. Does not execute dashboard analytics.",
+        "tags": [
+          "Team"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "dashboardId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "description": "dashboardId path parameter."
+          },
+          {
+            "name": "includeConfig",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            },
+            "description": "includeConfig query parameter."
+          },
+          {
+            "name": "cardId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "description": "cardId query parameter."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "teamId": {
+                          "type": "string"
+                        },
+                        "visibility": {
+                          "type": "string",
+                          "const": "team"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "icon": {
+                          "type": "string"
+                        },
+                        "isOwner": {
+                          "type": "boolean",
+                          "const": false
+                        },
+                        "canEdit": {
+                          "type": "boolean",
+                          "const": false
+                        },
+                        "canDelete": {
+                          "type": "boolean",
+                          "const": false
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "createdAt": {
+                          "type": "number"
+                        },
+                        "updatedAt": {
+                          "type": "number"
+                        },
+                        "configVersion": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "cardCount": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "config": {
+                          "type": "object",
+                          "properties": {
+                            "defaults": {
+                              "type": "object",
+                              "properties": {
+                                "range": {
+                                  "default": {
+                                    "preset": "30d"
+                                  },
+                                  "type": "object",
+                                  "properties": {
+                                    "preset": {
+                                      "type": "string",
+                                      "enum": [
+                                        "30m",
+                                        "1h",
+                                        "today",
+                                        "yesterday",
+                                        "thisWeek",
+                                        "thisMonth",
+                                        "thisYear",
+                                        "24h",
+                                        "7d",
+                                        "30d",
+                                        "90d",
+                                        "6m",
+                                        "12m"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "preset"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "filterDsl": {
+                                  "default": "",
+                                  "type": "string",
+                                  "maxLength": 65536
+                                },
+                                "scopePreference": {
+                                  "default": "auto",
+                                  "type": "string",
+                                  "enum": [
+                                    "auto",
+                                    "event",
+                                    "session",
+                                    "visitor"
+                                  ]
+                                },
+                                "comparison": {
+                                  "default": {
+                                    "mode": "off"
+                                  },
+                                  "type": "object",
+                                  "properties": {
+                                    "mode": {
+                                      "type": "string",
+                                      "enum": [
+                                        "off",
+                                        "previous"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "mode"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "range",
+                                "filterDsl",
+                                "scopePreference",
+                                "comparison"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "cards": {
+                              "maxItems": 48,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                  },
+                                  "title": {
+                                    "default": "",
+                                    "type": "string",
+                                    "maxLength": 120
+                                  },
+                                  "description": {
+                                    "default": "",
+                                    "type": "string",
+                                    "maxLength": 500
+                                  },
+                                  "visualization": {
+                                    "type": "object",
+                                    "properties": {
+                                      "type": {
+                                        "type": "string",
+                                        "enum": [
+                                          "metric",
+                                          "metric-list",
+                                          "time-series",
+                                          "category-bar",
+                                          "ranking",
+                                          "donut",
+                                          "ratio-bar",
+                                          "table",
+                                          "funnel",
+                                          "geo-map",
+                                          "heatmap",
+                                          "retention",
+                                          "radar",
+                                          "text"
+                                        ]
+                                      },
+                                      "options": {
+                                        "default": {},
+                                        "type": "object",
+                                        "propertyNames": {
+                                          "type": "string",
+                                          "maxLength": 64
+                                        },
+                                        "additionalProperties": {}
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "options"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "slots": {
+                                    "type": "object",
+                                    "propertyNames": {
+                                      "type": "string",
+                                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                    },
+                                    "additionalProperties": {
+                                      "type": "object",
+                                      "properties": {
+                                        "type": {
+                                          "anyOf": [
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "definitionId": {
+                                                  "type": "string",
+                                                  "pattern": "^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)*$"
+                                                },
+                                                "shape": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "scalar",
+                                                    "time-series",
+                                                    "category-series",
+                                                    "geo-series",
+                                                    "ordered-steps",
+                                                    "matrix",
+                                                    "cohort-matrix",
+                                                    "table"
+                                                  ]
+                                                },
+                                                "semanticParams": {
+                                                  "default": {},
+                                                  "type": "object",
+                                                  "propertyNames": {
+                                                    "type": "string",
+                                                    "maxLength": 64
+                                                  },
+                                                  "additionalProperties": {}
+                                                }
+                                              },
+                                              "required": [
+                                                "definitionId",
+                                                "shape",
+                                                "semanticParams"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "bindings": {
+                                          "maxItems": 8,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "id": {
+                                                "type": "string",
+                                                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                              },
+                                              "label": {
+                                                "type": "string",
+                                                "maxLength": 80
+                                              },
+                                              "source": {
+                                                "oneOf": [
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "type": {
+                                                        "type": "string",
+                                                        "const": "site"
+                                                      },
+                                                      "siteId": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 120
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "type",
+                                                      "siteId"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "type": {
+                                                        "type": "string",
+                                                        "const": "team"
+                                                      },
+                                                      "teamId": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 120
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "type",
+                                                      "teamId"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "type": {
+                                                        "type": "string",
+                                                        "const": "sites"
+                                                      },
+                                                      "siteIds": {
+                                                        "minItems": 2,
+                                                        "maxItems": 50,
+                                                        "type": "array",
+                                                        "items": {
+                                                          "type": "string",
+                                                          "minLength": 1,
+                                                          "maxLength": 120
+                                                        }
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "type",
+                                                      "siteIds"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  }
+                                                ]
+                                              },
+                                              "sourceParams": {
+                                                "default": {},
+                                                "type": "object",
+                                                "propertyNames": {
+                                                  "type": "string",
+                                                  "maxLength": 64
+                                                },
+                                                "additionalProperties": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string",
+                                                      "maxLength": 2000
+                                                    },
+                                                    {
+                                                      "type": "number"
+                                                    },
+                                                    {
+                                                      "type": "boolean"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                }
+                                              },
+                                              "context": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "filterMode": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "inherit",
+                                                      "independent"
+                                                    ]
+                                                  },
+                                                  "filterDsl": {
+                                                    "default": "",
+                                                    "type": "string",
+                                                    "maxLength": 65536
+                                                  },
+                                                  "scopePreference": {
+                                                    "default": "auto",
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "auto",
+                                                      "event",
+                                                      "session",
+                                                      "visitor"
+                                                    ]
+                                                  },
+                                                  "range": {
+                                                    "anyOf": [
+                                                      {
+                                                        "type": "object",
+                                                        "properties": {
+                                                          "preset": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                              "30m",
+                                                              "1h",
+                                                              "today",
+                                                              "yesterday",
+                                                              "thisWeek",
+                                                              "thisMonth",
+                                                              "thisYear",
+                                                              "24h",
+                                                              "7d",
+                                                              "30d",
+                                                              "90d",
+                                                              "6m",
+                                                              "12m"
+                                                            ]
+                                                          }
+                                                        },
+                                                        "required": [
+                                                          "preset"
+                                                        ],
+                                                        "additionalProperties": false
+                                                      },
+                                                      {
+                                                        "type": "object",
+                                                        "properties": {
+                                                          "preset": {
+                                                            "type": "string",
+                                                            "const": "custom"
+                                                          },
+                                                          "from": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 8640000000000000
+                                                          },
+                                                          "to": {
+                                                            "type": "integer",
+                                                            "exclusiveMinimum": 0,
+                                                            "maximum": 8640000000000000
+                                                          }
+                                                        },
+                                                        "required": [
+                                                          "preset",
+                                                          "from",
+                                                          "to"
+                                                        ],
+                                                        "additionalProperties": false
+                                                      }
+                                                    ]
+                                                  }
+                                                },
+                                                "required": [
+                                                  "filterMode",
+                                                  "filterDsl",
+                                                  "scopePreference"
+                                                ],
+                                                "additionalProperties": false
+                                              }
+                                            },
+                                            "required": [
+                                              "id",
+                                              "source",
+                                              "sourceParams",
+                                              "context"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "type",
+                                        "bindings"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "title",
+                                  "description",
+                                  "visualization",
+                                  "slots"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "layout": {
+                              "type": "object",
+                              "properties": {
+                                "baseColumns": {
+                                  "type": "number",
+                                  "const": 6
+                                },
+                                "items": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "cardId": {
+                                        "type": "string",
+                                        "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                      },
+                                      "size": {
+                                        "type": "string",
+                                        "enum": [
+                                          "cube",
+                                          "fat",
+                                          "tall",
+                                          "bigCube"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "cardId",
+                                      "size"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "overrides": {
+                                  "default": {},
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string",
+                                    "enum": [
+                                      "2",
+                                      "4"
+                                    ]
+                                  },
+                                  "additionalProperties": {
+                                    "type": "object",
+                                    "properties": {
+                                      "order": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string",
+                                          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                        }
+                                      },
+                                      "sizes": {
+                                        "default": {},
+                                        "type": "object",
+                                        "propertyNames": {
+                                          "type": "string",
+                                          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                        },
+                                        "additionalProperties": {
+                                          "type": "string",
+                                          "enum": [
+                                            "cube",
+                                            "fat",
+                                            "tall",
+                                            "bigCube"
+                                          ]
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "sizes"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                }
+                              },
+                              "required": [
+                                "baseColumns",
+                                "items",
+                                "overrides"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "defaults",
+                            "cards",
+                            "layout"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "card": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                            },
+                            "title": {
+                              "default": "",
+                              "type": "string",
+                              "maxLength": 120
+                            },
+                            "description": {
+                              "default": "",
+                              "type": "string",
+                              "maxLength": 500
+                            },
+                            "visualization": {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "enum": [
+                                    "metric",
+                                    "metric-list",
+                                    "time-series",
+                                    "category-bar",
+                                    "ranking",
+                                    "donut",
+                                    "ratio-bar",
+                                    "table",
+                                    "funnel",
+                                    "geo-map",
+                                    "heatmap",
+                                    "retention",
+                                    "radar",
+                                    "text"
+                                  ]
+                                },
+                                "options": {
+                                  "default": {},
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string",
+                                    "maxLength": 64
+                                  },
+                                  "additionalProperties": {}
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "options"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "slots": {
+                              "type": "object",
+                              "propertyNames": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                              },
+                              "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "anyOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "definitionId": {
+                                            "type": "string",
+                                            "pattern": "^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)*$"
+                                          },
+                                          "shape": {
+                                            "type": "string",
+                                            "enum": [
+                                              "scalar",
+                                              "time-series",
+                                              "category-series",
+                                              "geo-series",
+                                              "ordered-steps",
+                                              "matrix",
+                                              "cohort-matrix",
+                                              "table"
+                                            ]
+                                          },
+                                          "semanticParams": {
+                                            "default": {},
+                                            "type": "object",
+                                            "propertyNames": {
+                                              "type": "string",
+                                              "maxLength": 64
+                                            },
+                                            "additionalProperties": {}
+                                          }
+                                        },
+                                        "required": [
+                                          "definitionId",
+                                          "shape",
+                                          "semanticParams"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "bindings": {
+                                    "maxItems": 8,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "id": {
+                                          "type": "string",
+                                          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                        },
+                                        "label": {
+                                          "type": "string",
+                                          "maxLength": 80
+                                        },
+                                        "source": {
+                                          "oneOf": [
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "type": {
+                                                  "type": "string",
+                                                  "const": "site"
+                                                },
+                                                "siteId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 120
+                                                }
+                                              },
+                                              "required": [
+                                                "type",
+                                                "siteId"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "type": {
+                                                  "type": "string",
+                                                  "const": "team"
+                                                },
+                                                "teamId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 120
+                                                }
+                                              },
+                                              "required": [
+                                                "type",
+                                                "teamId"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "type": {
+                                                  "type": "string",
+                                                  "const": "sites"
+                                                },
+                                                "siteIds": {
+                                                  "minItems": 2,
+                                                  "maxItems": 50,
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 120
+                                                  }
+                                                }
+                                              },
+                                              "required": [
+                                                "type",
+                                                "siteIds"
+                                              ],
+                                              "additionalProperties": false
+                                            }
+                                          ]
+                                        },
+                                        "sourceParams": {
+                                          "default": {},
+                                          "type": "object",
+                                          "propertyNames": {
+                                            "type": "string",
+                                            "maxLength": 64
+                                          },
+                                          "additionalProperties": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 2000
+                                              },
+                                              {
+                                                "type": "number"
+                                              },
+                                              {
+                                                "type": "boolean"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        "context": {
+                                          "type": "object",
+                                          "properties": {
+                                            "filterMode": {
+                                              "type": "string",
+                                              "enum": [
+                                                "inherit",
+                                                "independent"
+                                              ]
+                                            },
+                                            "filterDsl": {
+                                              "default": "",
+                                              "type": "string",
+                                              "maxLength": 65536
+                                            },
+                                            "scopePreference": {
+                                              "default": "auto",
+                                              "type": "string",
+                                              "enum": [
+                                                "auto",
+                                                "event",
+                                                "session",
+                                                "visitor"
+                                              ]
+                                            },
+                                            "range": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "preset": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "30m",
+                                                        "1h",
+                                                        "today",
+                                                        "yesterday",
+                                                        "thisWeek",
+                                                        "thisMonth",
+                                                        "thisYear",
+                                                        "24h",
+                                                        "7d",
+                                                        "30d",
+                                                        "90d",
+                                                        "6m",
+                                                        "12m"
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "preset"
+                                                  ],
+                                                  "additionalProperties": false
+                                                },
+                                                {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "preset": {
+                                                      "type": "string",
+                                                      "const": "custom"
+                                                    },
+                                                    "from": {
+                                                      "type": "integer",
+                                                      "minimum": 0,
+                                                      "maximum": 8640000000000000
+                                                    },
+                                                    "to": {
+                                                      "type": "integer",
+                                                      "exclusiveMinimum": 0,
+                                                      "maximum": 8640000000000000
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "preset",
+                                                    "from",
+                                                    "to"
+                                                  ],
+                                                  "additionalProperties": false
+                                                }
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "filterMode",
+                                            "filterDsl",
+                                            "scopePreference"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "source",
+                                        "sourceParams",
+                                        "context"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "bindings"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "title",
+                            "description",
+                            "visualization",
+                            "slots"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "cards": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "visualization": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "title",
+                              "visualization"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "teamId",
+                        "visibility",
+                        "name",
+                        "description",
+                        "icon",
+                        "isOwner",
+                        "canEdit",
+                        "canDelete",
+                        "revision",
+                        "createdAt",
+                        "updatedAt",
+                        "configVersion",
+                        "cardCount"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "meta": {
+                      "type": "object",
+                      "properties": {
+                        "requestId": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "requestId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "data": {
+                    "id": "team_18c70a3c",
+                    "teamId": "teamId_1",
+                    "visibility": "team",
+                    "name": "Acme Inc.",
+                    "description": "Tracks completed signups",
+                    "icon": "icon_1",
+                    "isOwner": false,
+                    "canEdit": false,
+                    "canDelete": false,
+                    "revision": 0,
+                    "createdAt": 1773480065000,
+                    "updatedAt": 1795010557000,
+                    "configVersion": 0,
+                    "cardCount": 0,
+                    "config": {
+                      "defaults": {
+                        "range": {
+                          "preset": "30d"
+                        },
+                        "filterDsl": "page.path startsWith \"/blog\"",
+                        "scopePreference": "auto",
+                        "comparison": {
+                          "mode": "off"
+                        }
+                      },
+                      "cards": [
+                        {
+                          "id": "team_18c70a3c",
+                          "title": "Pricing - Acme",
+                          "description": "Tracks completed signups",
+                          "visualization": {
+                            "type": "metric",
+                            "options": {}
+                          },
+                          "slots": {}
+                        },
+                        {
+                          "id": "team_107e4cbb",
+                          "title": "Acme - Privacy-friendly analytics",
+                          "description": "Tracks completed signups",
+                          "visualization": {
+                            "type": "metric",
+                            "options": {}
+                          },
+                          "slots": {}
+                        },
+                        {
+                          "id": "team_d3a259ea",
+                          "title": "Getting started - Acme Docs",
+                          "description": "Tracks completed signups",
+                          "visualization": {
+                            "type": "metric",
+                            "options": {}
+                          },
+                          "slots": {}
+                        }
+                      ],
+                      "layout": {
+                        "baseColumns": 6,
+                        "items": [
+                          {
+                            "cardId": "cardId_1",
+                            "size": "cube"
+                          },
+                          {
+                            "cardId": "cardId_1",
+                            "size": "cube"
+                          },
+                          {
+                            "cardId": "cardId_1",
+                            "size": "cube"
+                          }
+                        ],
+                        "overrides": {}
+                      }
+                    },
+                    "card": {
+                      "id": "team_18c70a3c",
+                      "title": "Pricing - Acme",
+                      "description": "Tracks completed signups",
+                      "visualization": {
+                        "type": "metric",
+                        "options": {}
+                      },
+                      "slots": {}
+                    },
+                    "cards": [
+                      {
+                        "id": "team_18c70a3c",
+                        "title": "Pricing - Acme",
+                        "visualization": "visualization_1"
+                      },
+                      {
+                        "id": "team_107e4cbb",
+                        "title": "Acme - Privacy-friendly analytics",
+                        "visualization": "visualization_1"
+                      },
+                      {
+                        "id": "team_d3a259ea",
+                        "title": "Getting started - Acme Docs",
+                        "visualization": "visualization_1"
+                      }
+                    ]
+                  },
+                  "meta": {
+                    "requestId": "req_d9ecd73d27b1"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "API v1 error: validation_failed.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "validation_failed",
+                    "message": "Request validation failed.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API v1 error: missing_scope.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "missing_scope",
+                    "message": "The API key lacks the required scope.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "API v1 error: resource_not_found.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "resource_not_found",
+                    "message": "Resource not found.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "API v1 error: method_not_allowed.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "method_not_allowed",
+                    "message": "The HTTP method is not allowed for this route.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "API v1 error: query_too_expensive.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "query_too_expensive",
+                    "message": "The requested analytics query is too expensive.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "API v1 error: internal_error.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "internal_error",
+                    "message": "An internal error occurred.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-api-v1-lifecycle": "exposed",
+        "x-api-v1-scopes": [
+          "analysis:read"
+        ],
+        "x-required-scopes": [
+          "analysis:read"
+        ],
+        "x-api-v1-batch-eligible": false
+      }
+    },
     "/api/v1/sites/{siteId}/analytics/comparison": {
       "post": {
         "operationId": "site.analytics.comparison",
@@ -53469,6 +55210,17 @@
               "maxLength": 256
             },
             "description": "ID of the site (see List sites)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Reuse an 8–128 character key to retry the same creation with the same API key and site. Reusing it for a different definition is rejected.",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            }
           }
         ],
         "requestBody": {
@@ -53578,6 +55330,12 @@
           "201": {
             "description": "Successful response.",
             "headers": {
+              "ETag": {
+                "description": "Quoted resource version for conditional writes.",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Request-Id": {
                 "required": true,
                 "schema": {
@@ -53915,6 +55673,12 @@
           "200": {
             "description": "Successful response.",
             "headers": {
+              "ETag": {
+                "description": "Quoted resource version for conditional writes.",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Request-Id": {
                 "required": true,
                 "schema": {
@@ -54128,6 +55892,15 @@
               "maxLength": 256
             },
             "description": "ID of the funnel."
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "Pass the quoted ETag from the latest resource response. A stale version returns HTTP 412; omission retains unconditional writes.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -54207,6 +55980,12 @@
           "200": {
             "description": "Successful response.",
             "headers": {
+              "ETag": {
+                "description": "Quoted resource version for conditional writes.",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Request-Id": {
                 "required": true,
                 "schema": {
@@ -54405,6 +56184,35 @@
               }
             }
           },
+          "412": {
+            "description": "API v1 error: precondition_failed.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "precondition_failed",
+                    "message": "The resource version no longer matches If-Match.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
           "413": {
             "description": "API v1 error: payload_too_large.",
             "headers": {
@@ -54536,11 +56344,49 @@
               "maxLength": 256
             },
             "description": "ID of the funnel."
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "Pass the quoted ETag from the latest resource response. A stale version returns HTTP 412; omission retains unconditional writes.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "204": {
             "description": "Successful response with no content."
+          },
+          "400": {
+            "description": "API v1 error: validation_failed.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "validation_failed",
+                    "message": "Request validation failed.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
           },
           "403": {
             "description": "API v1 error: missing_scope.",
@@ -54620,6 +56466,35 @@
                   "error": {
                     "code": "method_not_allowed",
                     "message": "The HTTP method is not allowed for this route.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "API v1 error: precondition_failed.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "precondition_failed",
+                    "message": "The resource version no longer matches If-Match.",
                     "retryable": false
                   },
                   "meta": {
@@ -56506,6 +58381,17 @@
               "maxLength": 256
             },
             "description": "ID of the site (see List sites)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Reuse an 8–128 character key to retry the same creation with the same API key and site. Reusing it for a different definition is rejected.",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            }
           }
         ],
         "requestBody": {
@@ -56553,6 +58439,12 @@
           "200": {
             "description": "Successful response.",
             "headers": {
+              "ETag": {
+                "description": "Quoted resource version for conditional writes.",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Request-Id": {
                 "required": true,
                 "schema": {
@@ -56873,6 +58765,12 @@
           "200": {
             "description": "Successful response.",
             "headers": {
+              "ETag": {
+                "description": "Quoted resource version for conditional writes.",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Request-Id": {
                 "required": true,
                 "schema": {
@@ -57069,6 +58967,15 @@
               "maxLength": 256
             },
             "description": "ID of the goal."
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "Pass the quoted ETag from the latest resource response. A stale version returns HTTP 412; omission retains unconditional writes.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -57106,6 +59013,12 @@
           "200": {
             "description": "Successful response.",
             "headers": {
+              "ETag": {
+                "description": "Quoted resource version for conditional writes.",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Request-Id": {
                 "required": true,
                 "schema": {
@@ -57287,6 +59200,35 @@
               }
             }
           },
+          "412": {
+            "description": "API v1 error: precondition_failed.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "precondition_failed",
+                    "message": "The resource version no longer matches If-Match.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
           "413": {
             "description": "API v1 error: payload_too_large.",
             "headers": {
@@ -57418,11 +59360,49 @@
               "maxLength": 256
             },
             "description": "ID of the goal."
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "Pass the quoted ETag from the latest resource response. A stale version returns HTTP 412; omission retains unconditional writes.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "204": {
             "description": "Successful response with no content."
+          },
+          "400": {
+            "description": "API v1 error: validation_failed.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "validation_failed",
+                    "message": "Request validation failed.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
           },
           "403": {
             "description": "API v1 error: missing_scope.",
@@ -57502,6 +59482,35 @@
                   "error": {
                     "code": "method_not_allowed",
                     "message": "The HTTP method is not allowed for this route.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "API v1 error: precondition_failed.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "precondition_failed",
+                    "message": "The resource version no longer matches If-Match.",
                     "retryable": false
                   },
                   "meta": {

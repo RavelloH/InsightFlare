@@ -70,11 +70,11 @@ const epochGuard =
   "EXISTS(SELECT 1 FROM configs WHERE config_key='instance' AND json_extract(value_json,'$.epoch')=? AND json_extract(value_json,'$.publicOrigin')=?)";
 const memberJson =
   "CASE WHEN json_valid(m.site_ids_json) THEN m.site_ids_json ELSE 'null' END";
-const eligible = `FROM team_members m JOIN sites s ON s.team_id=m.team_id
+const eligible = `FROM team_members m LEFT JOIN sites s ON s.team_id=m.team_id
 WHERE m.user_id=? AND json_type(${memberJson})='array'
 AND (json_array_length(${memberJson})=0 OR EXISTS(SELECT 1 FROM json_each(${memberJson}) j WHERE j.type='text' AND j.value=s.id))`;
-const selectedSql = `SELECT s.id,s.team_id,m.role ${eligible}
-AND (?='all' OR (?='sites' AND s.id IN(SELECT value FROM json_each(?))) OR (?='teams' AND m.team_id IN(SELECT value FROM json_each(?))))`;
+const selectedSql = `SELECT s.id,m.team_id,m.role ${eligible}
+AND (?='all' OR (?='sites' AND s.id IS NOT NULL AND s.id IN(SELECT value FROM json_each(?))) OR (?='teams' AND m.team_id IN(SELECT value FROM json_each(?))))`;
 function selectionBindings(user: string, s: GrantSelection) {
   const json = JSON.stringify(s.access.ids);
   return [user, s.access.mode, s.access.mode, json, s.access.mode, json];
@@ -101,18 +101,10 @@ AND (?=0 OR EXISTS(SELECT 1 FROM users WHERE id=? AND system_role='admin'))`,
     ],
   };
 }
-function scopeAllowed(selection: string, ceiling: string, resource: string) {
+function scopeAllowed(selection: string, ceiling: string) {
   return (
     validScopes(ceiling) &&
-    selection
-      .split(" ")
-      .every(
-        (s) =>
-          ceiling.split(" ").includes(s) &&
-          (!resource.endsWith("/api/v1") ||
-            s === "analytics:read" ||
-            s === "analysis:read"),
-      )
+    selection.split(" ").every((s) => ceiling.split(" ").includes(s))
   );
 }
 function checkedClient(c: Client, redirect: string) {
@@ -170,7 +162,7 @@ export class UserGrantService {
     readonly epoch: string,
   ) {}
   private resourceAllowed(resource: string) {
-    return [this.issuer + "/mcp", this.issuer + "/api/v1"].includes(resource);
+    return resource === this.issuer + "/mcp";
   }
 
   async consentDetails(user: string, sessionHash: string, handle: string) {
@@ -187,13 +179,7 @@ export class UserGrantService {
       // Do not return state, PKCE challenge, request JSON or full callback URL.
       const allowedScopes = row.scope_ceiling
         .split(" ")
-        .filter(
-          (s) =>
-            supported.includes(s) &&
-            (!p.resource.endsWith("/api/v1") ||
-              s === "analytics:read" ||
-              s === "analysis:read"),
-        );
+        .filter((s) => supported.includes(s));
       return {
         clientId: row.client_id,
         name: row.name,
@@ -257,12 +243,7 @@ CASE g.access_mode WHEN 'sites' THEN (SELECT json_group_array(site_id) FROM oaut
           checkedClient(row, row.redirect_uri),
         allowedScopes: row.scope_ceiling
           .split(" ")
-          .filter(
-            (s) =>
-              !row.resource.endsWith("/api/v1") ||
-              s === "analytics:read" ||
-              s === "analysis:read",
-          ),
+          .filter((s) => supported.includes(s)),
       };
     } catch {
       return null;
@@ -285,8 +266,8 @@ CASE g.access_mode WHEN 'sites' THEN (SELECT json_group_array(site_id) FROM oaut
     const filter =
       kind === "sites" ? "s.name||' '||s.domain||' '||t.name" : "t.name";
     const from = eligible.replace(
-      "JOIN sites s ON s.team_id=m.team_id",
-      "JOIN sites s ON s.team_id=m.team_id JOIN teams t ON t.id=m.team_id",
+      "LEFT JOIN sites s ON s.team_id=m.team_id",
+      "LEFT JOIN sites s ON s.team_id=m.team_id JOIN teams t ON t.id=m.team_id",
     );
     const rows = await this.db.all<{
       id: string;
@@ -332,10 +313,7 @@ CASE g.access_mode WHEN 'sites' THEN (SELECT json_group_array(site_id) FROM oaut
       return null;
     if (selection) {
       const checked = grantSelection.safeParse(selection);
-      if (
-        !checked.success ||
-        !scopeAllowed(selection.scope, row.scope_ceiling, pending.resource)
-      )
+      if (!checked.success || !scopeAllowed(selection.scope, row.scope_ceiling))
         return null;
     }
     const decision = opaque(),
@@ -418,7 +396,7 @@ CASE g.access_mode WHEN 'sites' THEN (SELECT json_group_array(site_id) FROM oaut
     )
       return { status: "not_found" as const };
     if (row.revision !== revision) return { status: "conflict" as const };
-    if (!scopeAllowed(scope, row.scope_ceiling, row.resource))
+    if (!scopeAllowed(scope, row.scope_ceiling))
       return { status: "invalid" as const };
     const check = validateSelection(user, { access, scope }, false),
       expansionCheck = validateSelection(user, { access, scope }),

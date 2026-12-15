@@ -231,6 +231,16 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
     summary: "Get current team",
     description: "Returns the team that owns the API key.",
   },
+  "core.team.dashboards.list": {
+    summary: "List shared team dashboards",
+    description:
+      "Lists team-visible dashboards whose data sources are covered by the API key. Personal and private dashboards are excluded.",
+  },
+  "core.team.dashboards.get": {
+    summary: "Get shared team dashboard",
+    description:
+      "Returns a shared dashboard and card summaries, or explicitly selected configuration or card. Does not execute dashboard analytics.",
+  },
   "core.team.usage": {
     summary: "Get team usage",
     description: "Returns the team's usage, such as the number of sites.",
