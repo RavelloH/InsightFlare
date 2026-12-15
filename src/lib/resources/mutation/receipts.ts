@@ -1,6 +1,6 @@
 import type { DatabaseRuntime, DatabaseStatement } from "@/lib/db";
 
-import { assertSingleMutation,contentVersion } from "./version";
+import { assertSingleMutation, contentVersion } from "./version";
 
 export type ReceiptPrincipal =
   { grantId: string; apiKeyId?: never } | { apiKeyId: string; grantId?: never };
