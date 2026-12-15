@@ -212,7 +212,7 @@ describe("D1 event provider routing", () => {
 
   it("honors canonical page inputs for every event collection", async () => {
     const value = registry(registerEventProviders);
-    const typeKey = { views: 3, sessions: 2, value: "signup" };
+    const typeKey = { views: 3, sessions: 2, value: "signup", system: 0 };
     const fieldKey = { events: 2, occurrences: 3, path: "plan", valueType: 1 };
     const valueKey = {
       occurrences: 3,

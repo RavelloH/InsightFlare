@@ -7,6 +7,8 @@ import {
   generateDemoEventsTrend,
   generateDemoEventTypeDetail,
   generateDemoEventTypeFieldValues,
+  generateDemoEventTypes,
+  generateDemoRevenueSummary,
 } from "@/lib/demo/realtime/events";
 import type * as FactBuilder from "@/lib/demo/realtime/fact-builder";
 import type {
@@ -402,6 +404,123 @@ describe("mock/events coverage", () => {
         path: [{ label: "/signup", views: 2, sessions: 7, visitors: 11 }],
       },
     });
+  });
+
+  it("keeps Demo revenue, business identities and record payloads consistent", () => {
+    const visits = Array.from({ length: 35 }, (_, i) =>
+      makeVisit({
+        visitId: "order-" + i,
+        eventType: "purchase",
+        startedAt: 1000 + i * 100,
+      }),
+    );
+    visits.push(
+      makeVisit({ visitId: "legacy", eventType: "@purchase", startedAt: 6000 }),
+    );
+    const dataset = makeDataset(visits);
+    mockBuildDemoFactDataset.mockReturnValue(dataset);
+    mockApplyDemoFilters.mockReturnValue(makeFiltered(visits));
+    const params = { from: 0, to: 10000 };
+    const site = "demo-site-002";
+    const summary = generateDemoRevenueSummary(site, params) as any;
+    expect(summary.ok).toBe(true);
+    expect(summary.data.currencies).toHaveLength(3);
+    const totals = new Map<
+      string,
+      { gross: bigint; refunds: bigint; orders: number; refundCount: number }
+    >();
+    for (const key of ["system:@purchase", "system:@refund"]) {
+      const records = generateDemoEventsRecords(site, {
+        ...params,
+        eventKey: key,
+        limit: 100,
+      }) as any;
+      expect(records.data.items.length).toBeGreaterThan(0);
+      for (const record of records.data.items) {
+        expect(record).toMatchObject({
+          system: true,
+          kind: "business",
+          eventKey: key,
+        });
+        const detail = generateDemoEventRecordDetail(site, {
+          ...params,
+          eventId: record.eventId,
+        }) as any;
+        const { currency, amountMinor, orderId } = detail.data.eventData;
+        expect(orderId).toEqual(expect.any(String));
+        expect(Number.isSafeInteger(amountMinor)).toBe(true);
+        const row = totals.get(currency) ?? {
+          gross: 0n,
+          refunds: 0n,
+          orders: 0,
+          refundCount: 0,
+        };
+        if (key === "system:@purchase") {
+          row.gross += BigInt(amountMinor);
+          row.orders++;
+        } else {
+          row.refunds += BigInt(amountMinor);
+          row.refundCount++;
+        }
+        totals.set(currency, row);
+      }
+    }
+    for (const row of summary.data.currencies) {
+      const actual = totals.get(row.currency)!;
+      expect(row).toMatchObject({
+        grossMinor: actual.gross.toString(),
+        refundsMinor: actual.refunds.toString(),
+        netMinor: (actual.gross - actual.refunds).toString(),
+        orders: actual.orders,
+        refunds: actual.refundCount,
+      });
+    }
+    expect(generateDemoEventTypes(site, params)).toMatchObject({
+      data: {
+        items: expect.arrayContaining([
+          expect.objectContaining({
+            eventKey: "system:@purchase",
+            kind: "business",
+            views: 35,
+          }),
+          expect.objectContaining({
+            eventKey: "custom:@purchase",
+            kind: "custom",
+            views: 1,
+          }),
+        ]),
+      },
+    });
+    expect(
+      generateDemoEventsRecords(site, { ...params, eventName: "@purchase" }),
+    ).toMatchObject({
+      data: {
+        items: [
+          expect.objectContaining({
+            eventKey: "custom:@purchase",
+            system: false,
+          }),
+        ],
+      },
+    });
+    expect(
+      generateDemoEventTypeDetail(site, {
+        ...params,
+        eventKey: "system:@purchase",
+      }),
+    ).toMatchObject({ eventName: "@purchase", summary: { events: 35 } });
+    expect(generateDemoRevenueSummary("demo-site-001", params)).toMatchObject({
+      ok: true,
+      data: { currencies: [] },
+    });
+    expect(
+      generateDemoRevenueSummary(site, { ...params, currency: "USD" }),
+    ).toMatchObject({
+      data: { currencies: [expect.objectContaining({ currency: "USD" })] },
+    });
+    expect(
+      generateDemoRevenueSummary(site, { ...params, currency: "BAD" }),
+    ).toMatchObject({ ok: false, error: { message: "Invalid currency" } });
   });
 
   it("returns empty event type detail fallbacks for a missing event name", () => {

@@ -6,6 +6,7 @@ import {
 } from "@/lib/demo/realtime/fact-builder";
 import type { DemoFactDataset } from "@/lib/demo/realtime/types";
 import { demoQueryStringForVisit } from "@/lib/demo/realtime/visit-helpers";
+import { eventIdentity } from "@/lib/edge/analytics/contract/event-identity";
 export function demoEventDimensionRows(
   dataset: DemoFactDataset,
   events: DemoCustomEventFact[],
@@ -245,12 +246,7 @@ export function demoEventSummaryCards(
 ) {
   return {
     event: {
-      name: demoEventDimensionRows(
-        dataset,
-        events,
-        limit,
-        (event) => event.eventName,
-      ),
+      name: demoEventIdentityRows(dataset, events, limit),
     },
     page: {
       path: demoEventDimensionRows(
@@ -273,4 +269,23 @@ export function demoEventSummaryCards(
       ),
     },
   };
+}
+
+/** Group by stable identity, not the display name. */
+export function demoEventIdentityRows(
+  dataset: DemoFactDataset,
+  events: DemoCustomEventFact[],
+  limit: number,
+) {
+  const rows = demoEventDimensionRows(
+    dataset,
+    events,
+    limit,
+    (event) => eventIdentity(event.eventName, Boolean(event.system)).eventKey,
+  );
+  return rows.map((row) => {
+    const system = row.label.startsWith("system:");
+    const name = row.label.slice(7);
+    return { ...row, label: name, ...eventIdentity(name, system) };
+  });
 }

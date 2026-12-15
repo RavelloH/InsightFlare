@@ -3,6 +3,7 @@ import type { DemoCustomEventFact } from "@/lib/demo/realtime/events-facts";
 import { parseDemoScreenSize } from "@/lib/demo/realtime/shared";
 
 export function demoEventRecordPayload(event: DemoCustomEventFact) {
+  if (event.properties !== undefined) return event.properties;
   const visit = event.visit;
   if (visit.customEventPayload !== undefined) return visit.customEventPayload;
   const screen = parseDemoScreenSize(visit.screenSize);
