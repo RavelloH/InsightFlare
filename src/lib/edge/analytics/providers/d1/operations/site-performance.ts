@@ -161,7 +161,7 @@ export async function readSitePerformanceBreakdown(
           input.filters,
           limit,
           input.metric,
-          page ? { cursor } : undefined,
+          ...(page ? ([{ cursor }] as const) : []),
         )
       : await queryPerformanceCountriesFromD1(
           input.env,
@@ -170,7 +170,7 @@ export async function readSitePerformanceBreakdown(
           input.filters,
           limit,
           input.metric,
-          page ? { cursor } : undefined,
+          ...(page ? ([{ cursor }] as const) : []),
         );
   const items = result.map((row) => ({
     key: "pathname" in row ? row.pathname : row.country,
