@@ -325,7 +325,7 @@ export class AnalyticsRelationalStorage {
   }
 
   observationEventIdentityRows(): AnalyticsDbRelation {
-    return scan(schema.custom_events);
+    return scan(schema.events);
   }
 
   #sites(): AnalyticsDbRelation {
@@ -368,7 +368,8 @@ export class AnalyticsRelationalStorage {
   }
 
   #siteEventNames(): AnalyticsDbRelation {
-    const names = scan(schema.custom_event_names);
+    // Ordinary site names only: system names have no site_pk.
+    const names = scan(schema.event_names);
     const scoped = semiJoin(
       names,
       this.#sites(),
@@ -524,10 +525,9 @@ export class AnalyticsRelationalStorage {
   #events(domain: SourceNode["temporalDomain"]): AnalyticsDbRelation {
     const existing = this.#eventCarriers.get(domain);
     if (existing) return existing;
-    const source = scan(schema.custom_events);
+    const source = scan(schema.events);
     const events = project(source, {
       site_pk: source.columns.site_pk,
-      site_id: source.columns.site_id,
       event_id: source.columns.event_id,
       visit_id: source.columns.visit_id,
       event_name_id: source.columns.event_name_id,
@@ -545,7 +545,7 @@ export class AnalyticsRelationalStorage {
     );
     const carrier = project(ranged, {
       site_pk: ranged.columns.left_site_pk,
-      site_id: ranged.columns.left_site_id,
+      site_id: ranged.columns.right_site_id,
       event_id: ranged.columns.left_event_id,
       visit_id: ranged.columns.left_visit_id,
       event_name_id: ranged.columns.left_event_name_id,

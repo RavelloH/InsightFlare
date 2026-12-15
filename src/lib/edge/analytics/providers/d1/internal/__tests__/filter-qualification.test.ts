@@ -23,6 +23,11 @@ import {
   parseFilterDsl,
 } from "@/lib/filter-contract";
 
+import {
+  M3_EVENT_FIXTURE_DDL,
+  M3_FIXTURE_STAGING_DDL,
+} from "./m3-event-fixture";
+
 const RAW_SOURCES = `
 scope_raw_visits(site_pk, site_id, visit_id, session_id, visitor_id, pathname, duration_ms, started_at) AS (
   VALUES
@@ -31,12 +36,13 @@ scope_raw_visits(site_pk, site_id, visit_id, session_id, visitor_id, pathname, d
     (1, 'site-a', 'v3', 'other-session', 'other-visitor', '/docs', 30, 30),
     (2, 'site-b', 'v1', 'same-session', 'same-visitor', '/home', 100, 10)
 ),
-scope_raw_events(site_pk, site_id, event_id, event_pk, visit_id, session_id, visitor_id, pathname, event_name, occurred_at) AS (
+scope_raw_events_values(site_pk, site_id, event_id, event_pk, visit_id, session_id, visitor_id, pathname, event_name, occurred_at) AS (
   VALUES
     (1, 'site-a', 'e1', 101, 'v2', 'same-session', 'same-visitor', '/home', 'purchase', 25),
     (1, 'site-a', 'e2', 102, 'v3', 'other-session', 'other-visitor', '/docs', 'view', 35),
     (2, 'site-b', 'e1', 201, 'v1', 'same-session', 'same-visitor', '/home', 'view', 15)
-)`;
+),
+  scope_raw_events AS (SELECT *, 0 AS event_system FROM scope_raw_events_values)`;
 
 type Filter = ReturnType<typeof parseFilterDsl>;
 
@@ -206,24 +212,12 @@ describe("P1 SQL qualification", () => {
     const compiled = composeBoundCtes(qualification.ctes);
     withSqlite((db) => {
       db.exec(`
-        CREATE TABLE custom_event_json_keys(id INTEGER, site_pk INTEGER, key TEXT);
-        CREATE TABLE custom_event_json_nodes(
-          event_pk INTEGER, node_id INTEGER, parent_node_id INTEGER, key_id INTEGER,
-          value_type INTEGER, array_index INTEGER
-        );
-        CREATE TABLE custom_event_json_values(
-          event_pk INTEGER, node_id INTEGER, site_pk INTEGER, value_type INTEGER,
-          string_value TEXT, number_value REAL, boolean_value INTEGER
-        );
-        INSERT INTO custom_event_json_keys VALUES (1, 1, 'plan'), (2, 2, 'plan');
-        INSERT INTO custom_event_json_nodes VALUES
-          (101, 1, NULL, NULL, 4, NULL), (101, 2, 1, 1, 1, NULL),
-          (102, 1, NULL, NULL, 4, NULL), (102, 2, 1, 1, 1, NULL),
-          (201, 1, NULL, NULL, 4, NULL), (201, 2, 1, 2, 1, NULL);
-        INSERT INTO custom_event_json_values VALUES
-          (101, 2, 1, 1, 'pro', NULL, NULL),
-          (102, 2, 1, 1, 'free', NULL, NULL),
-          (201, 2, 2, 1, 'pro', NULL, NULL);
+        CREATE TABLE events(event_pk INTEGER PRIMARY KEY, site_pk INTEGER,
+          properties_json TEXT NOT NULL);
+        INSERT INTO events VALUES
+          (101, 1, '{"plan":"pro"}'),
+          (102, 1, '{"plan":"free"}'),
+          (201, 2, '{"plan":"pro"}');
       `);
       const result = rows(
         db,
@@ -246,17 +240,15 @@ describe("P1 SQL qualification", () => {
         .filter(Boolean);
       database.exec(`CREATE TABLE site_identities(site_pk INTEGER PRIMARY KEY, site_id TEXT NOT NULL);
         CREATE TABLE visits(${columns.map((column) => `${column} ${["site_pk", "started_at", "duration_ms"].includes(column) ? "INTEGER" : "TEXT"}`).join(", ")});
-        CREATE TABLE custom_event_names(id INTEGER PRIMARY KEY, site_pk INTEGER, name TEXT);
-        CREATE TABLE custom_events(event_pk INTEGER PRIMARY KEY, site_id TEXT, site_pk INTEGER,
-          event_id TEXT, visit_id TEXT, event_name_id INTEGER, occurred_at INTEGER,
-          received_at INTEGER, sequence INTEGER, node_count INTEGER, value_count INTEGER);
+        ${M3_EVENT_FIXTURE_DDL}
+        ${M3_FIXTURE_STAGING_DDL}
         INSERT INTO site_identities VALUES(1, 'site-a'), (2, 'site-b');
         INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,duration_ms) VALUES
           (1, 'site-a', 'v1', 's1', 'u1', '/pricing', 10, 20),
           (1, 'site-a', 'v2', 's1', 'u1', '/home', 20, 30),
           (2, 'site-b', 'v1', 's1', 'u1', '/home', 10, 40);
-        INSERT INTO custom_event_names VALUES(1, 1, 'purchase'), (2, 2, 'pageview');
-        INSERT INTO custom_events(event_pk,site_id,site_pk,event_id,visit_id,event_name_id,occurred_at) VALUES
+        INSERT INTO event_names(id, site_pk, name) VALUES(1, 1, 'purchase'), (2, 2, 'pageview');
+        INSERT INTO fixture_events(event_pk,site_id,site_pk,event_id,visit_id,event_name_id,occurred_at) VALUES
           (101,'site-a',1,'e1','v2',1,25),
           (201,'site-b',2,'e1','v1',2,15);
       `);

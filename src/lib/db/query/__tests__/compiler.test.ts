@@ -153,8 +153,8 @@ describe("typed D1 query compiler", () => {
     expect(aggregateQuery.sql).toContain("COUNT(DISTINCT");
     expect(aggregateQuery.sql).toContain("GROUP BY");
 
-    const events = scan(schema.custom_events);
-    const names = scan(schema.custom_event_names);
+    const events = scan(schema.events);
+    const names = scan(schema.event_names);
     const joined = join(
       events,
       names,

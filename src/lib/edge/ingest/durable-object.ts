@@ -420,6 +420,16 @@ export class IngestDurableObject extends DurableObject {
         : this.handleIngest(request, logger);
     }
 
+    if (url.pathname === "/events" && request.method === "POST") {
+      // Trusted server events need the LogDO WAL; the V1 engine has none.
+      return this.logdo
+        ? this.logdo.ingestEvents(request)
+        : new Response("Server events require the LogDO engine", {
+            status: 503,
+            headers: { "retry-after": "60" },
+          });
+    }
+
     if (url.pathname === "/snapshot" && request.method === "GET") {
       return this.logdo
         ? this.logdo.snapshot(url)

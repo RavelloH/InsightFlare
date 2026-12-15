@@ -55,7 +55,7 @@ function pushTable(
   const lines = [
     `${header} (`,
     ...definitions.map((definition) => `  ${definition}`),
-    ");",
+    `)${tableSql.slice(tableSql.lastIndexOf(")") + 1).trim() ? " " + tableSql.slice(tableSql.lastIndexOf(")") + 1).trim() : ""};`,
   ];
   for (let i = 0; i < definitions.length - 1; i++) lines[i + 1] += ",";
   if (indexSql.length > 0) lines.push("", ...indexSql.map((sql) => `${sql};`));
@@ -102,6 +102,30 @@ export function generateSchemaSql(
       .prepare(`SELECT count(*) AS n FROM ${identifier}`)
       .get()?.n;
     if (count === 0) continue;
+    if (object.name === "event_names") {
+      const seeds = db
+        .prepare(
+          "SELECT id, site_pk, name, created_at FROM event_names ORDER BY id",
+        )
+        .all();
+      if (
+        seeds.length !== 2 ||
+        seeds[0]?.id !== -2 ||
+        seeds[0]?.site_pk !== null ||
+        seeds[0]?.name !== "@refund" ||
+        seeds[0]?.created_at !== 0 ||
+        seeds[1]?.id !== -1 ||
+        seeds[1]?.site_pk !== null ||
+        seeds[1]?.name !== "@purchase" ||
+        seeds[1]?.created_at !== 0
+      ) {
+        throw new Error("Unreviewed event name seed data");
+      }
+      sections.push(
+        "INSERT INTO event_names (id, site_pk, name, created_at) VALUES (-2, NULL, '@refund', 0), (-1, NULL, '@purchase', 0);",
+      );
+      continue;
+    }
     if (object.name !== "scheduled_task_schedule_state") {
       throw new Error(`Unreviewed seed data in ${object.name}`);
     }

@@ -129,6 +129,8 @@ export interface ClientCrossAggregateRow {
 }
 export interface DimensionRow {
   value: string;
+  /** 1 only for a system event identity (event name rows). */
+  system?: number;
   views: number;
   sessions: number;
   visitors: number;
@@ -315,10 +317,12 @@ export interface EventRecordRow {
   userId?: string;
   eventId: string;
   eventName: string;
+  /** SQL boolean: 1 for system events. */
+  system?: number | boolean | null;
   occurredAt: number;
   receivedAt: number;
-  sequence: number;
-  visitId: string;
+  sequence: number | null;
+  visitId: string | null;
   sessionId: string;
   visitorId: string;
   pathname: string;
@@ -338,6 +342,10 @@ export interface EventRecordRow {
 }
 export interface EventTrendSeriesRow {
   eventName: string;
+  /** Stable identity key (`custom:<name>` / `system:<name>`). */
+  eventKey?: string;
+  /** 1 only for a system event identity. */
+  system?: number;
   events: number;
   sessions: number;
   visitors: number;

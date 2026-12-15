@@ -35,6 +35,93 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 describe("mock — handleDemoRequest", () => {
+  it("exposes revenue only on private analytics and preserves business event identities", () => {
+    const params = { ...ANALYTICS_PARAMS, siteId: "demo-site-002" };
+    const request = (
+      path: string,
+      extra: Record<string, string | number> = {},
+    ) => handleDemoRequest({ path, params: { ...params, ...extra } });
+    const revenue = asRecord(request("/api/private/revenue-summary"));
+    expect(revenue).toMatchObject({
+      ok: true,
+      data: {
+        currencies: expect.arrayContaining([
+          expect.objectContaining({
+            currency: "USD",
+            grossMinor: expect.any(String),
+          }),
+        ]),
+      },
+    });
+    expect(
+      request("/api/private/revenue-summary", { from: params.to }),
+    ).toMatchObject({ ok: false, error: { message: "Invalid time window" } });
+    expect(
+      request("/api/private/revenue-summary", {
+        __filterDsl: 'page.path eq "/checkout"',
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { message: "Filters are not supported for revenue" },
+    });
+    for (const route of [
+      "revenue-summary",
+      "events-records",
+      "event-record-detail",
+      "events-trend",
+      "events-compare-name",
+    ]) {
+      expect(
+        request("/api/public/share/shopwave-store/" + route),
+      ).toMatchObject({ ok: false, error: { code: "not_found" } });
+    }
+    expect(
+      request("/api/private/events-records", { eventKey: "bogus" }),
+    ).toMatchObject({ ok: false, error: { message: "Invalid eventKey" } });
+    expect(request("/api/private/events-compare-name")).toMatchObject({
+      ok: false,
+    });
+    expect(
+      dataRows(
+        request("/api/private/events-compare-name", { compare: "previous" }),
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          label: "@purchase",
+          key: "system:@purchase",
+          kind: "business",
+          reference: expect.any(Object),
+        }),
+        expect.objectContaining({
+          label: "purchase",
+          key: "purchase",
+          kind: "custom",
+        }),
+      ]),
+    );
+    expect(
+      dataRows(
+        request("/api/private/events-compare-path", { compare: "previous" }),
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(
+      request("/api/private/event-type-fields", {
+        eventKey: "system:@purchase",
+      }),
+    ).toMatchObject({
+      ok: true,
+      data: {
+        items: expect.arrayContaining([
+          expect.objectContaining({
+            path: "/amountMinor",
+            valueType: "number",
+          }),
+        ]),
+      },
+    });
+  });
+
   describe("write operations", () => {
     it("returns user+teams for POST /api/public/session", () => {
       const res = ok(
@@ -669,7 +756,25 @@ describe("mock — handleDemoRequest", () => {
       const tasks = response.tasks as Array<Record<string, unknown>>;
       const taskByKey = new Map(tasks.map((task) => [String(task.key), task]));
 
-      expect(tasks).toHaveLength(4);
+      expect([...taskByKey.keys()]).toEqual([
+        "background_upgrade",
+        "visit_hourly_rollup",
+        "event_hourly_rollup",
+        "notification_tick",
+        "database_maintenance",
+        "performance_report",
+      ]);
+      expect(taskByKey.get("background_upgrade")).toMatchObject({
+        schedule: "Every 30 minutes",
+        runs30d: 1440,
+        skipped30d: 1440,
+        nextRunAt: Date.UTC(2026, 7, 31, 11, 30),
+      });
+      expect(taskByKey.get("event_hourly_rollup")).toMatchObject({
+        schedule: "Every 30 minutes",
+        runs30d: 1440,
+        nextRunAt: Date.UTC(2026, 7, 31, 11, 30),
+      });
       expect(taskByKey.get("notification_tick")).toMatchObject({
         schedule: "Every 30 minutes",
         runs30d: 1440,
@@ -690,16 +795,27 @@ describe("mock — handleDemoRequest", () => {
       const runs = (response.runs as Record<string, unknown>).items as Array<
         Record<string, unknown>
       >;
-      const skippedGroup = runs.find((group) =>
-        (group.runs as Array<Record<string, unknown>>).some(
-          (run) => run.status === "skipped",
-        ),
-      );
+      const skippedGroup = runs.find((group) => group.status === "skipped");
       expect(skippedGroup).toMatchObject({
         status: "skipped",
-        taskCount: 1,
-        skippedCount: 1,
+        taskCount: 3,
+        skippedCount: 3,
         logsCount: 0,
+        runs: expect.arrayContaining([
+          expect.objectContaining({
+            taskKey: "background_upgrade",
+            status: "skipped",
+          }),
+          expect.objectContaining({
+            taskKey: "event_hourly_rollup",
+            status: "skipped",
+            summary: expect.objectContaining({ steps: 0, calls: 0 }),
+          }),
+          expect.objectContaining({
+            taskKey: "notification_tick",
+            status: "skipped",
+          }),
+        ]),
       });
       const selectedResponse = asRecord(
         handleDemoRequest({

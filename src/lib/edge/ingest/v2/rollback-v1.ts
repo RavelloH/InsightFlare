@@ -10,11 +10,12 @@ import { applyAckLine, writeReceiptAck } from "./control";
 import { updateTime } from "./d1-planner";
 import { dependencyKey } from "./deps";
 import type { LogDoStorageEngine } from "./engine-storage";
+import { isEventRecordV4 } from "./lines";
 import { readMigrationMarker, type V1RollbackMarker } from "./migrate-v1";
 import { readD1RetryState } from "./scheduler";
 import { registerStreamEpoch } from "./stream-receipt";
 import {
-  readLegacyEventRecord,
+  readEventRecord,
   readWalMeta,
   readWalRange,
   type WalStorage,
@@ -89,7 +90,7 @@ export async function rollbackToV1(input: {
   for (let start = 0; start < pendingIds.length; start += 80) {
     const ids = pendingIds.slice(start, start + 80);
     const result = await db.all<{ event_id: string }>({
-      sql: `SELECT event_id FROM custom_events WHERE site_pk = ? AND event_id IN (${ids.map(() => "?").join(",")})`,
+      sql: `SELECT event_id FROM events WHERE site_pk = ? AND event_id IN (${ids.map(() => "?").join(",")})`,
       bindings: [sitePk, ...ids],
       tag: "ingest.v2.rollback.events",
     });
@@ -158,7 +159,7 @@ export async function rollbackToV1(input: {
       });
     }
     for (const event of state.events.values()) {
-      const record = readLegacyEventRecord(storage, event.seq, event.eventId);
+      const record = readEventRecord(storage, event.seq, event.eventId);
       if (record.siteId !== siteId)
         throw new Error("Invalid LogDO rollback Event");
       const dep = state.dependencies.get(dependencyKey("event", event.eventId));
@@ -168,9 +169,25 @@ export async function rollbackToV1(input: {
         !persisted.has(event.eventId)
           ? 1
           : 0;
+      // The V1 buffer only represents browser, Visit-linked events. A
+      // standalone or server M3 fact is skipped once persisted in D1 and
+      // defers the rollback (instead of being lost) while still unflushed.
+      if (
+        isEventRecordV4(record) &&
+        (record.visitId === null || record.source !== "browser")
+      ) {
+        if (dirty)
+          throw new Error(
+            "LogDO rollback deferred: unflushed standalone M3 events",
+          );
+        continue;
+      }
       const due = dirty ? Math.max(dep?.nextDueAt ?? now, retryDueAt) : null;
       const error =
-        dirty && dep && !record.suppressDependencyEffects
+        dirty &&
+        dep &&
+        !isEventRecordV4(record) &&
+        !record.suppressDependencyEffects
           ? "waiting_for_visit"
           : dirty
             ? retryError
@@ -185,10 +202,10 @@ export async function rollbackToV1(input: {
         record.visitId,
         record.occurredAt,
         record.receivedAt,
-        record.sequence,
+        record.sequence ?? 0,
         record.eventName,
         record.eventDataJson,
-        record.userId,
+        record.userId ?? "",
         dirty,
         dirty ? Math.max(dep?.attempts ?? 0, streamRetry?.failures ?? 0) : 0,
         error,

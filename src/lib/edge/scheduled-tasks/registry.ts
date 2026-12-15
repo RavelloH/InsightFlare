@@ -2,6 +2,16 @@ import type { ScheduledTaskDefinitionInfo } from "@/lib/scheduled-tasks";
 
 export const SCHEDULED_TASKS = [
   {
+    key: "background_upgrade",
+    name: "Background upgrades",
+    description:
+      "Completes pending database upgrades and safely removes obsolete schema.",
+    schedule: "Every 30 minutes",
+    trigger: "cron",
+    enabled: true,
+    internalSchedule: { kind: "interval", everyMinutes: 30 },
+  },
+  {
     key: "visit_hourly_rollup",
     name: "Hourly visit aggregation",
     description:
@@ -10,6 +20,16 @@ export const SCHEDULED_TASKS = [
     trigger: "cron",
     enabled: true,
     internalSchedule: { kind: "interval", everyMinutes: 60 },
+  },
+  {
+    key: "event_hourly_rollup",
+    name: "Hourly event aggregation",
+    description:
+      "Aggregates closed hours of custom and system events into hourly rollups and the field catalog.",
+    schedule: "Every 30 minutes",
+    trigger: "cron",
+    enabled: true,
+    internalSchedule: { kind: "interval", everyMinutes: 30 },
   },
   {
     key: "notification_tick",

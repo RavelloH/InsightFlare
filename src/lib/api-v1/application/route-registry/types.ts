@@ -35,6 +35,7 @@ import type {
   SiteRealtimeSnapshotQueryDtoSchema,
   SiteReferrersQueryDtoSchema,
   SiteRetentionCohortsQueryDtoSchema,
+  SiteRevenueSummaryQueryDtoSchema,
   SiteSessionDetailQueryDtoSchema,
   SiteSessionEventsQueryDtoSchema,
   SiteSessionsSearchQueryDtoSchema,
@@ -84,6 +85,7 @@ import type {
   AnalyticsRealtimeSnapshotResponseSchema,
   AnalyticsReferrersResponseSchema,
   AnalyticsRetentionCohortsResponseSchema,
+  AnalyticsRevenueSummaryResponseSchema,
   AnalyticsSchemaResponseSchema,
   AnalyticsSessionDetailResponseSchema,
   AnalyticsSessionsSearchResponseSchema,
@@ -322,15 +324,19 @@ export interface ApiV1AnalyticsEventsRouteDescriptor<Id extends string> {
   readonly method: "POST";
   readonly path: string;
   readonly operationId:
-    "site.analytics.eventsSummary" | "site.analytics.eventsTimeseries";
+    | "site.analytics.eventsSummary"
+    | "site.analytics.eventsTimeseries"
+    | "site.analytics.revenueSummary";
   readonly scopes: readonly string[];
   readonly conditionalScopes?: ApiV1AnalyticsRouteDescriptor<string>["conditionalScopes"];
   readonly requestSchema:
     | typeof SiteEventsSummaryQueryDtoSchema
-    | typeof SiteEventsTimeseriesQueryDtoSchema;
+    | typeof SiteEventsTimeseriesQueryDtoSchema
+    | typeof SiteRevenueSummaryQueryDtoSchema;
   readonly responseSchema:
     | typeof AnalyticsEventsSummaryResponseSchema
-    | typeof AnalyticsEventsTimeseriesResponseSchema;
+    | typeof AnalyticsEventsTimeseriesResponseSchema
+    | typeof AnalyticsRevenueSummaryResponseSchema;
   readonly declaredErrors: readonly string[];
 }
 export interface ApiV1AnalyticsEventRecordsRouteDescriptor<Id extends string> {

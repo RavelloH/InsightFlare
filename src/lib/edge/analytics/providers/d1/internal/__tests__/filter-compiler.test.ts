@@ -17,29 +17,14 @@ describe("filter SQL compiler", () => {
     const db = new DatabaseSync(":memory:");
     try {
       db.exec(`
-        CREATE TABLE events(event_pk INTEGER PRIMARY KEY, site_pk INTEGER);
-        CREATE TABLE custom_event_json_keys(id INTEGER PRIMARY KEY, site_pk INTEGER, key TEXT);
-        CREATE TABLE custom_event_json_nodes(
-          event_pk INTEGER, node_id INTEGER, parent_node_id INTEGER, key_id INTEGER,
-          value_type INTEGER, array_index INTEGER, PRIMARY KEY(event_pk, node_id)
-        );
-        CREATE TABLE custom_event_json_values(
-          event_pk INTEGER, node_id INTEGER, site_pk INTEGER, value_type INTEGER,
-          string_value TEXT, number_value REAL, boolean_value INTEGER
-        );
-        INSERT INTO events VALUES (1,1),(2,1),(3,1),(4,1),(5,1);
-        INSERT INTO custom_event_json_keys VALUES (1,1,'sku');
-        INSERT INTO custom_event_json_nodes VALUES
-          (1,1,NULL,NULL,4,NULL),(1,2,1,1,1,NULL),
-          (2,1,NULL,NULL,4,NULL),(2,2,1,1,2,NULL),
-          (3,1,NULL,NULL,4,NULL),(3,2,1,1,3,NULL),
-          (4,1,NULL,NULL,4,NULL),(4,2,1,1,0,NULL),
-          (5,1,NULL,NULL,4,NULL);
-        INSERT INTO custom_event_json_values VALUES
-          (1,2,1,1,'A',NULL,NULL),
-          (2,2,1,2,NULL,1,NULL),
-          (3,2,1,3,NULL,NULL,0),
-          (4,2,1,0,NULL,NULL,NULL);
+        CREATE TABLE events(event_pk INTEGER PRIMARY KEY, site_pk INTEGER,
+          properties_json TEXT NOT NULL);
+        INSERT INTO events VALUES
+          (1,1,'{"sku":"A"}'),
+          (2,1,'{"sku":1}'),
+          (3,1,'{"sku":false}'),
+          (4,1,'{"sku":null}'),
+          (5,1,'{}');
       `);
       const matched = (
         operator: "eq" | "neq" | "in" | "notIn",
@@ -624,7 +609,9 @@ describe("filter SQL compiler", () => {
       { alias: "es", eventAlias: "es" },
     );
     expect(result.clause).toContain("value_type IN (0, 1, 2, 3) AND NOT");
-    expect(result.clause).toContain("string_value IN (?, ?)");
+    expect(result.clause).toContain(
+      "resolved.value_type = 1 AND resolved.value IN (?, ?)",
+    );
     expect(result.bindings).toEqual([
       JSON.stringify([{ member: "plan", arrayIndex: null }]),
       1,
@@ -640,8 +627,12 @@ describe("filter SQL compiler", () => {
         value: ["free", 1],
       }),
     );
-    expect(mixed.clause).toContain("string_value IN (?)");
-    expect(mixed.clause).toContain("number_value IN (?)");
+    expect(mixed.clause).toContain(
+      "resolved.value_type = 1 AND resolved.value IN (?)",
+    );
+    expect(mixed.clause).toContain(
+      "resolved.value_type = 2 AND resolved.value IN (?)",
+    );
     expect(mixed.bindings).toEqual([
       JSON.stringify([{ member: "score", arrayIndex: null }]),
       1,
@@ -751,9 +742,13 @@ describe("filter SQL compiler", () => {
 
     expect(result.clause).toContain("NOT EXISTS");
     expect(result.clause).toContain("value_type = 0");
-    expect(result.clause).toContain("string_value = ''");
-    expect(result.clause).toContain("boolean_value = ?");
-    expect(result.clause).toContain("number_value = ?");
+    expect(result.clause).toContain("resolved.value = ''");
+    expect(result.clause).toContain(
+      "resolved.value_type = 3 AND resolved.value = ?",
+    );
+    expect(result.clause).toContain(
+      "resolved.value_type = 2 AND resolved.value = ?",
+    );
     expect(result.bindings).toEqual([
       JSON.stringify([{ member: "empty", arrayIndex: null }]),
       1,

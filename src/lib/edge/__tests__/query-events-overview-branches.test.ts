@@ -80,6 +80,7 @@ describe("edge query event type overview branch coverage", () => {
         window,
         EMPTY_FILTER_DOCUMENT,
         "signup",
+        { forceRaw: true },
       ),
     ).resolves.toEqual({
       summary: {
@@ -119,6 +120,7 @@ describe("edge query event type overview branch coverage", () => {
         window,
         EMPTY_FILTER_DOCUMENT,
         "signup",
+        { forceRaw: true },
       ),
     ).resolves.toEqual({
       summary: {
@@ -160,6 +162,7 @@ describe("edge query event type overview branch coverage", () => {
         window,
         EMPTY_FILTER_DOCUMENT,
         "signup",
+        { forceRaw: true },
       ),
     ).resolves.toEqual({
       summary: {
@@ -196,6 +199,7 @@ describe("edge query event type overview branch coverage", () => {
         window,
         EMPTY_FILTER_DOCUMENT,
         "signup",
+        { forceRaw: true },
       ),
     ).resolves.toMatchObject({
       summary: {

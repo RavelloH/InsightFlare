@@ -1,7 +1,14 @@
 import type { PaginatedCollection } from "./pagination";
 
+/** Event namespace: ordinary names, "#" observation or "@" business system events. */
+export type EventKind = "custom" | "observation" | "business";
+
 export interface EventDimensionRow {
   label: string;
+  /** Event-name rows only; a stable identity next to the display label. */
+  kind?: EventKind;
+  /** `custom:<name>` or `system:<name>`; same-named events never merge. */
+  eventKey?: string;
   views: number;
   sessions: number;
   visitors: number;
@@ -82,6 +89,8 @@ export interface EventsSummaryData {
 export interface EventTrendSeries {
   key: string;
   eventName: string;
+  kind?: EventKind;
+  eventKey?: string;
   label: string;
   events: number;
   sessions: number;
@@ -117,10 +126,14 @@ export interface EventRecord {
   eventId: string;
   eventName: string;
   eventKind?: "custom_event" | "pageview" | "session_start" | "leave";
+  /** True only for system events such as @purchase. */
+  system?: boolean;
+  kind?: EventKind;
+  eventKey?: string;
   occurredAt: number;
   receivedAt: number;
-  sequence: number;
-  visitId: string;
+  sequence: number | null;
+  visitId: string | null;
   sessionId: string;
   visitorId: string;
   pathname: string;
@@ -215,7 +228,7 @@ export interface JourneyEventDetailData {
 }
 
 export interface EventRecordDetailContext {
-  visitId: string;
+  visitId: string | null;
   sessionId: string;
   visitorId: string;
   userId?: string;
@@ -269,5 +282,30 @@ export interface EventRecordDetailContext {
     lcp: number | null;
     cls: number | null;
     inp: number | null;
+  };
+}
+
+/** Private dashboard revenue summary (`/api/private/revenue-summary`). */
+export interface RevenueCurrencySummaryData {
+  currency: string;
+  exponent: number | null;
+  grossMinor: string;
+  refundsMinor: string;
+  netMinor: string;
+  orders: number;
+  refunds: number;
+  averageOrderValueMinor: string | null;
+  refundRateSameWindow: number | null;
+}
+
+export interface RevenueSummaryData {
+  ok: true;
+  data: {
+    currencies: RevenueCurrencySummaryData[];
+    diagnostics: {
+      unmatchedRefunds: number;
+      currencyMismatchedRefunds: number;
+      overRefundedOrders: number;
+    };
   };
 }

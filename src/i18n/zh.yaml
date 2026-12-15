@@ -1395,6 +1395,23 @@ sessionDetail:
   performanceTitle: 当前会话性能
   range: 范围
 events:
+  revenue:
+    title: "收入"
+    subtitle: "按币种统计服务端上报的已确认购买与退款。为分析口径，并非会计账目。"
+    empty: "此时间范围内没有购买或退款事件。从服务端发送 @purchase 与 @refund 事件即可查看收入。"
+    filtersIgnored: "收入不受仪表盘筛选条件影响。"
+    currency: "币种"
+    gross: "购买总额"
+    refunds: "退款"
+    net: "净收入"
+    orders: "订单数"
+    averageOrderValue: "平均订单价值"
+    refundRate: "退款率（同时间范围）"
+    diagnosticsTitle: "数据检查"
+    unmatchedRefunds: "找不到对应购买的退款"
+    currencyMismatchedRefunds: "币种与原购买不同的退款"
+    overRefundedOrders: "退款超过购买金额的订单"
+    loadFailed: "无法加载收入数据。"
   title: 自定义事件
   subtitle: 查看事件规模、上下文、事件载荷字段与原始触发记录。
   detailTitle: 事件详情
@@ -2818,6 +2835,8 @@ teamManagement:
       siteWrite: 写入站点
       siteConfigRead: 读取配置
       siteConfigWrite: 写入配置
+      eventsWrite: 写入事件
+      eventsSystemWrite: 写入系统事件
     scopeDescriptions:
       analyticsRead: 查看访问量、访客、页面浏览等分析数据
       analysisRead: 查看团队共享的已保存筛选器和漏斗定义
@@ -2826,11 +2845,14 @@ teamManagement:
       siteWrite: 创建、更新或删除站点
       siteConfigRead: 查看站点配置，如跟踪代码、域名白名单等
       siteConfigWrite: 修改站点配置，如跟踪强度、路径黑名单等
+      eventsWrite: 通过事件摄入 API 发送服务端自定义事件
+      eventsSystemWrite: 发送购买、退款等可信系统事件（收入数据）
     scopeGroups:
       analytics: 分析
       analysis: 分析定义
       site: 站点
       siteConfig: 站点配置
+      events: 事件
     columns:
       name: 名称
       scopes: 权限
@@ -3019,6 +3041,14 @@ managementPages:
       failed: 失败
       skipped: 已跳过
     taskDefinitions:
+      background_upgrade:
+        name: "后台升级"
+        description: "完成待处理的数据库升级，并安全清理废弃的数据库结构。"
+        schedule: "每 30 分钟"
+      event_hourly_rollup:
+        name: "每小时事件聚合"
+        description: "将已结束小时的事件聚合为小时汇总与字段目录。"
+        schedule: "每 30 分钟"
       visit_hourly_rollup:
         name: 小时访问聚合
         description: 将已关闭的访问记录聚合为小时汇总，用于仪表盘计数器和趋势。

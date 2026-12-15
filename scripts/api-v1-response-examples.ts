@@ -442,6 +442,12 @@ const STRING_RULES: Record<string, Rule> = {
   domain: ["example.com", "docs.example.com", "blog.example.com"],
   hostname: ["example.com", "example.com", "docs.example.com"],
   publicSlug: ["acme-marketing", "acme-docs", "acme-blog"],
+  // Revenue amounts are exact decimal integer strings in currency minor units.
+  currency: ["USD", "EUR", "JPY"],
+  grossMinor: ["1299000", "468500", "2400000"],
+  refundsMinor: ["45900", "0", "120000"],
+  netMinor: ["1253100", "468500", "2280000"],
+  averageOrderValueMinor: ["8660", "5206", "15000"],
   description: (ctx) =>
     operationFamily(ctx) === "savedFilters"
       ? pick(

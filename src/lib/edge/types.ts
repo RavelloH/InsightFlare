@@ -1,5 +1,11 @@
+import type { AggregationStepBinding } from "@/lib/edge/events/aggregation/loopback";
+
 export interface Env {
   DB: D1Database;
+  /** Same-Worker loopback (`ctx.exports`), injected for Cron only; absent elsewhere. */
+  EVENT_AGGREGATION_STEPS?: AggregationStepBinding;
+  /** Set to 0 to force in-process aggregation steps (A/B drills, rollback). */
+  EVENT_AGGREGATION_LOOPBACK?: string;
   INGEST_DO: DurableObjectNamespace;
   /** Defaults to V2; set v1 for a guarded rollback. */
   INGEST_ENGINE?: "v1" | "v2";

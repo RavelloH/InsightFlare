@@ -36,6 +36,7 @@ export {
   handlePlannedSiteRealtimeSnapshot,
   handlePlannedSiteReferrers,
   handlePlannedSiteRetention,
+  handlePlannedSiteRevenueSummary,
   handlePlannedSiteSessionDetail,
   handlePlannedSiteSessionEvents,
   handlePlannedSiteSessionsSearch,

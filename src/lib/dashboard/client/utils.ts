@@ -90,6 +90,11 @@ export function normalizeOverviewRows(
     const normalized: OverviewTabRows[number] = {
       ...(typeof record.key === "string" ? { key: record.key } : {}),
       ...(typeof record.value === "string" ? { value: record.value } : {}),
+      // Event-name rows: namespace and stable identity next to the label.
+      ...(typeof record.kind === "string" ? { kind: record.kind } : {}),
+      ...(typeof record.eventKey === "string"
+        ? { eventKey: record.eventKey }
+        : {}),
       label:
         String(record.label ?? "").trim() || String(record.value ?? "").trim(),
       views: Number(record.views ?? 0),

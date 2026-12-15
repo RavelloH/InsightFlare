@@ -12,10 +12,9 @@ export interface JsonPointerPredicateSql {
 }
 
 /**
- * Decode *exact* RFC 6901 member tokens. The ingest path dictionary replaces
- * array subscripts with '*', so a path_id alone cannot identify '/items/0'.
- * Array steps are only canonical nonnegative decimal indices; for an Object
- * parent even '*' and '01' remain literal member names.
+ * Decode *exact* RFC 6901 member tokens. Array steps are only canonical
+ * nonnegative decimal indices; for an Object parent even '*' and '01' remain
+ * literal member names.
  */
 export function jsonPointerSegments(
   pointer: string,
@@ -54,10 +53,35 @@ function scalarValue(value: FilterValue): string | number {
 }
 
 function scalarColumn(type: number): string {
-  if (type === 1) return "json_value.string_value";
-  if (type === 2) return "json_value.number_value";
-  if (type === 3) return "json_value.boolean_value";
+  if (type >= 1 && type <= 3) return "resolved.value";
   throw new TypeError("Expected a JSON scalar.");
+}
+
+/**
+ * Recursive CTE resolving an exact RFC 6901 pointer inside the Event's
+ * properties_json. Segments are bound as JSON; no path text reaches SQL.
+ * Each step reads only the current container's direct members. Scalar
+ * values are returned in SQL form (text, number, 1/0 for booleans).
+ */
+export function jsonPointerNodesCte(alias: string): string {
+  return `pointer_nodes(depth, value, value_type) AS (
+      SELECT 0, root.properties_json, 4
+      FROM events root
+      WHERE root.event_pk = ${alias}.event_pk
+      UNION ALL
+      SELECT parent.depth + 1, child.value,
+        CASE child.type WHEN 'null' THEN 0 WHEN 'text' THEN 1
+          WHEN 'integer' THEN 2 WHEN 'real' THEN 2 WHEN 'true' THEN 3
+          WHEN 'false' THEN 3 WHEN 'object' THEN 4 ELSE 5 END
+      FROM pointer_nodes parent
+      INNER JOIN json_each(?) segment
+        ON CAST(segment.key AS INTEGER) = parent.depth
+      CROSS JOIN json_each(CASE WHEN parent.value_type IN (4, 5) THEN parent.value ELSE '[]' END) child
+      WHERE (parent.value_type = 4
+          AND child.key = json_extract(segment.value, '$.member'))
+        OR (parent.value_type = 5
+          AND child.key = json_extract(segment.value, '$.arrayIndex'))
+    )`;
 }
 
 function isValue(value: unknown): value is FilterValue {
@@ -70,11 +94,9 @@ function isValue(value: unknown): value is FilterValue {
 }
 
 /**
- * Returns a single correlated SQLite predicate. A recursive traversal walks
- * actual parent/child node IDs (and site-bound key IDs) rather than matching
- * the lossy normalized path dictionary.
- *
- * This has no imposed limits on the number of read rows or matching nodes.
+ * Returns a single correlated SQLite predicate over the Event JSON object.
+ * The traversal follows actual object members and array indexes; the event
+ * alias only needs an `event_pk` column.
  */
 export function compileExactJsonPointerPredicate(
   condition: FilterCondition,
@@ -108,11 +130,9 @@ export function compileExactJsonPointerPredicate(
     test = "resolved.value_type != 0";
   } else if (operator === "isEmpty" || operator === "notEmpty") {
     const empty = `(
-      (resolved.value_type = 1 AND json_value.string_value = '')
+      (resolved.value_type = 1 AND resolved.value = '')
       OR (resolved.value_type IN (4, 5) AND NOT EXISTS (
-        SELECT 1 FROM custom_event_json_nodes child
-        WHERE child.event_pk = ${alias}.event_pk
-          AND child.parent_node_id = resolved.node_id
+        SELECT 1 FROM json_each(resolved.value)
       ))
     )`;
     test = operator === "isEmpty" ? empty : `NOT ${empty}`;
@@ -177,16 +197,15 @@ export function compileExactJsonPointerPredicate(
     }
     if (operator === "contains") {
       bindings.push(input);
-      test =
-        "resolved.value_type = 1 AND INSTR(json_value.string_value, ?) > 0";
+      test = "resolved.value_type = 1 AND INSTR(resolved.value, ?) > 0";
     } else if (operator === "startsWith") {
       bindings.push(input, input);
       test =
-        "resolved.value_type = 1 AND SUBSTR(json_value.string_value, 1, LENGTH(?)) = ?";
+        "resolved.value_type = 1 AND SUBSTR(resolved.value, 1, LENGTH(?)) = ?";
     } else {
       bindings.push(input, input, input);
       test =
-        "resolved.value_type = 1 AND (LENGTH(?) = 0 OR SUBSTR(json_value.string_value, -LENGTH(?)) = ?)";
+        "resolved.value_type = 1 AND (LENGTH(?) = 0 OR SUBSTR(resolved.value, -LENGTH(?)) = ?)";
     }
   } else {
     const input = scalar(value);
@@ -217,36 +236,9 @@ export function compileExactJsonPointerPredicate(
   }
 
   const exists = `EXISTS (
-    WITH RECURSIVE pointer_nodes(node_id, depth, value_type) AS (
-      SELECT root.node_id, 0, root.value_type
-      FROM custom_event_json_nodes root
-      WHERE root.event_pk = ${alias}.event_pk AND root.parent_node_id IS NULL
-      UNION ALL
-      SELECT child.node_id, parent.depth + 1, child.value_type
-      FROM pointer_nodes parent
-      INNER JOIN json_each(?) segment
-        ON CAST(segment.key AS INTEGER) = parent.depth
-      -- Keep recursive parent before child so the (event_pk, parent_node_id)
-      -- index constrains each step instead of scanning all nodes per Event.
-      CROSS JOIN custom_event_json_nodes child
-      LEFT JOIN custom_event_json_keys key_name
-        ON key_name.id = child.key_id
-       AND key_name.site_pk = ${alias}.site_pk
-      WHERE child.event_pk = ${alias}.event_pk
-        AND child.parent_node_id = parent.node_id
-        AND (
-          (parent.value_type = 4
-           AND key_name.key = json_extract(segment.value, '$.member'))
-          OR (parent.value_type = 5
-           AND child.array_index = json_extract(segment.value, '$.arrayIndex'))
-        )
-    )
+    WITH RECURSIVE ${jsonPointerNodesCte(alias)}
     SELECT 1
     FROM pointer_nodes resolved
-    LEFT JOIN custom_event_json_values json_value
-      ON json_value.event_pk = ${alias}.event_pk
-     AND json_value.node_id = resolved.node_id
-     AND json_value.site_pk = ${alias}.site_pk
     WHERE resolved.depth = ?
       AND ${test}
   )`;

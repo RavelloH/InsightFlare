@@ -17,6 +17,13 @@ export interface SequenceMatchCollection {
 }
 
 /** Full stable timeline. Match predicates never remove intervening activities. */
+/**
+ * Timeline boundary for standalone Events (visit_id NULL): an Event with its
+ * own visitor_id joins that visitor's timeline, one with its own session_id
+ * joins that session's. An Event without the anchoring identity has a NULL
+ * session_key / visitor_id, and NULL never equals NULL in the sequence
+ * constraints, so it can never be matched into anyone's sequence.
+ */
 export function timelineCte(
   visitRelation: string,
   eventRelation: string,

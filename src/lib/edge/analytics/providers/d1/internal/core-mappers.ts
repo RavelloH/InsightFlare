@@ -1,3 +1,5 @@
+import { eventIdentity } from "@/lib/edge/analytics/contract/event-identity";
+
 import { parseGeoFilterValue } from "./core-filters";
 import { avgDuration, bounceRate } from "./core-time";
 import {
@@ -88,6 +90,31 @@ export function mapTabs(rows: readonly DimensionRow[] | null | undefined) {
     visitors: row.visitors,
   }));
 }
+/** Event-name rows carry a stable identity next to the display label. */
+export function mapEventTabs(rows: readonly DimensionRow[] | null | undefined) {
+  return (Array.isArray(rows) ? rows : []).map((row) => ({
+    label: row.value,
+    ...eventIdentity(row.value, row.system === 1),
+    views: row.views,
+    sessions: row.sessions,
+    visitors: row.visitors,
+  }));
+}
+export function mapEventDimensionRows(rows: DimensionRow[]) {
+  return rows.map((row) => {
+    const identity = eventIdentity(row.value, row.system === 1);
+    return {
+      // Ordinary rows keep the legacy key (the name); system rows use the
+      // tagged identity so they never collide with a same-named ordinary row.
+      key: row.system === 1 ? identity.eventKey : row.value,
+      label: row.value,
+      ...identity,
+      views: row.views,
+      sessions: row.sessions,
+      visitors: row.visitors,
+    };
+  });
+}
 export function mapDimensionRows(rows: DimensionRow[]) {
   return rows.map((row) => ({
     key: row.value,
@@ -142,7 +169,7 @@ export function mapEventAnalyticsContextCards(
 export function mapEventSummaryCards(cards: EventSummaryCards) {
   return {
     event: {
-      name: mapTabs(cards?.event?.name),
+      name: mapEventTabs(cards?.event?.name),
     },
     page: {
       path: mapTabs(cards?.page?.path),
@@ -156,12 +183,15 @@ export function mapEventRecord(row: EventRecordRow) {
     ...(row.userId?.trim() ? { userId: row.userId } : {}),
     eventId: row.eventId,
     eventName: row.eventName,
+    ...(row.system ? { system: true } : {}),
+    ...eventIdentity(row.eventName, Boolean(row.system)),
     occurredAt: row.occurredAt,
     receivedAt: row.receivedAt,
-    sequence: row.sequence,
-    visitId: row.visitId,
-    sessionId: row.sessionId,
-    visitorId: row.visitorId,
+    sequence: row.sequence ?? null,
+    visitId: row.visitId ?? null,
+    // Standalone events may have no session/visitor identity.
+    sessionId: row.sessionId ?? "",
+    visitorId: row.visitorId ?? "",
     pathname: row.pathname,
     title: row.title,
     hostname: row.hostname,

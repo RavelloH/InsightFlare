@@ -14,6 +14,19 @@ export interface CanonicalAnalyticsTab {
   readonly visitors: number;
 }
 
+/** Product namespace of an event identity (ordinary, "#" observation, "@" business). */
+export type CanonicalEventKind = "custom" | "observation" | "business";
+
+/**
+ * Event-name row with a stable identity. `label` is the display name only;
+ * `eventKey` (`custom:<name>` / `system:<name>`) is what identifies the row,
+ * so a historical ordinary "@purchase" never merges with the system one.
+ */
+export interface CanonicalEventTab extends CanonicalAnalyticsTab {
+  readonly kind: CanonicalEventKind;
+  readonly eventKey: string;
+}
+
 export interface CanonicalGeoAnalyticsTab extends CanonicalAnalyticsTab {
   readonly value: string;
 }
@@ -51,10 +64,16 @@ export interface CanonicalEventContextCards {
 export interface CanonicalEventRecord {
   readonly eventId: string;
   readonly eventName: string;
+  /** Present and true only for system events (e.g. @purchase). */
+  readonly system?: boolean;
+  readonly kind: CanonicalEventKind;
+  readonly eventKey: string;
   readonly occurredAt: number;
   readonly receivedAt: number;
-  readonly sequence: number;
-  readonly visitId: string;
+  /** Browser sequence; null for events without a client sequence. */
+  readonly sequence: number | null;
+  /** Null for standalone events without a linked Visit. */
+  readonly visitId: string | null;
   readonly sessionId: string;
   readonly visitorId: string;
   readonly pathname: string;
@@ -78,7 +97,7 @@ export interface CanonicalEventRecordDetail extends CanonicalEventRecord {
 }
 
 export interface CanonicalEventRecordContext {
-  readonly visitId: string;
+  readonly visitId: string | null;
   readonly sessionId: string;
   readonly visitorId: string;
   readonly userId: string;
@@ -129,6 +148,32 @@ export interface CanonicalEventRecordContext {
   readonly performance: Readonly<Record<PerformanceMetricKey, number | null>>;
 }
 
+/**
+ * Revenue from trusted @purchase/@refund system facts, per currency. Amounts
+ * are exact decimal strings of integer minor units; currencies never mix.
+ */
+export interface CanonicalRevenueCurrencySummary {
+  readonly currency: string;
+  /** Minor-unit exponent (JPY 0, USD 2, KWD 3); null if unknown. */
+  readonly exponent: number | null;
+  readonly grossMinor: string;
+  readonly refundsMinor: string;
+  readonly netMinor: string;
+  readonly orders: number;
+  readonly refunds: number;
+  readonly averageOrderValueMinor: string | null;
+  readonly refundRateSameWindow: number | null;
+}
+
+export interface CanonicalRevenueSummaryResult {
+  readonly currencies: readonly CanonicalRevenueCurrencySummary[];
+  readonly diagnostics: {
+    readonly unmatchedRefunds: number;
+    readonly currencyMismatchedRefunds: number;
+    readonly overRefundedOrders: number;
+  };
+}
+
 export interface CanonicalEventSummaryResult {
   readonly summary: {
     readonly events: number;
@@ -138,7 +183,7 @@ export interface CanonicalEventSummaryResult {
     readonly avgEventsPerSession: number;
   };
   readonly cards: {
-    readonly event: { readonly name: readonly CanonicalAnalyticsTab[] };
+    readonly event: { readonly name: readonly CanonicalEventTab[] };
     readonly page: {
       readonly path: readonly CanonicalAnalyticsTab[];
       readonly title: readonly CanonicalAnalyticsTab[];
@@ -152,6 +197,9 @@ export interface CanonicalEventTrendResult {
   readonly series: readonly {
     readonly key: string;
     readonly eventName: string;
+    /** Absent only for the aggregated "Other" series. */
+    readonly kind?: CanonicalEventKind;
+    readonly eventKey?: string;
     readonly label: string;
     readonly events: number;
     readonly sessions: number;
@@ -167,7 +215,7 @@ export interface CanonicalEventTrendResult {
 }
 
 export interface CanonicalEventTypeResult {
-  readonly items: readonly CanonicalAnalyticsTab[];
+  readonly items: readonly CanonicalEventTab[];
   readonly pagination: PaginationMeta;
 }
 

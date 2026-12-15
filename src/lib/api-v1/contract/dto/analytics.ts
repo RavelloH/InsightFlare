@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { isRevenueCurrency } from "@/lib/events/currencies";
 import { FILTER_DSL_MAX_LENGTH } from "@/lib/filter-contract";
 import { analyticsFilterDefinition } from "@/lib/filter-contract/filter-registry";
 import type {
@@ -663,6 +664,16 @@ export const SitePerformanceBreakdownQueryDtoSchema =
   }).strict();
 
 export const SiteEventsSummaryQueryDtoSchema = SiteAnalyticsQueryBaseDtoSchema;
+/** Revenue reads trusted system facts only; filters are not accepted. */
+export const SiteRevenueSummaryQueryDtoSchema = z
+  .object({
+    timeRange: AnalyticsTimeRangeInputDtoSchema,
+    currency: z
+      .string()
+      .refine(isRevenueCurrency, "Expected a supported ISO 4217 currency code")
+      .optional(),
+  })
+  .strict();
 export const SiteEventsTimeseriesQueryDtoSchema =
   SiteAnalyticsQueryBaseDtoSchema.extend({
     interval: z.enum(["minute", "hour", "day", "week", "month"]),
@@ -975,6 +986,9 @@ export type SitePerformanceBreakdownQueryDto = z.infer<
 >;
 export type SitePerformanceBreakdownQueryDtoInput = z.input<
   typeof SitePerformanceBreakdownQueryDtoSchema
+>;
+export type SiteRevenueSummaryQueryDto = z.infer<
+  typeof SiteRevenueSummaryQueryDtoSchema
 >;
 export type SiteEventsSummaryQueryDto = z.infer<
   typeof SiteEventsSummaryQueryDtoSchema

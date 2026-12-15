@@ -2,6 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { legacyCleanupStatements } from "../../src/lib/edge/events/legacy-cleanup";
+
 // These numbers were skipped in main before sequence validation was introduced.
 // They must remain unused: backfilling would change the migration execution order
 // between fresh installations and existing databases.
@@ -62,6 +64,7 @@ export function createMigratedDatabase(root?: string): DatabaseSync {
   const db = new DatabaseSync(":memory:");
   try {
     for (const migration of loadMigrations(root)) db.exec(migration.sql);
+    for (const statement of legacyCleanupStatements()) db.exec(statement.sql);
     return db;
   } catch (error) {
     db.close();

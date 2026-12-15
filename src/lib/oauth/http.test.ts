@@ -7,6 +7,7 @@ import { expect, it } from "vitest";
 
 import { createDatabaseRuntime } from "@/lib/db";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import { insertFixtureEvent } from "@/lib/edge/analytics/providers/d1/internal/__tests__/m3-event-fixture";
 import {
   generateApiKeySecret,
   hashApiKeySecret,
@@ -1919,11 +1920,15 @@ for (const method of ["none", "client_secret_post"]) {
           ] as const) {
             db.exec(`INSERT INTO site_identities(site_pk,site_id) VALUES(${pk},'${site}');
               INSERT INTO visits(visit_id,site_id,visitor_id,session_id,status,started_at,last_activity_at,pathname,query_string,hostname,site_pk) VALUES('v${pk}','${site}','person${pk}','session${pk}','complete',${stamp},${stamp},'/shop','private-query','example.org',${pk});
-              INSERT INTO custom_event_names(id,site_id,name,last_seen_at,site_pk) VALUES(${pk},'${site}','signup',${stamp},${pk});
-              INSERT INTO custom_events(event_pk,event_id,site_id,visit_id,event_name_id,occurred_at,received_at,node_count,value_count,site_pk) VALUES(${pk},'event${pk}','${site}','v${pk}',${pk},${stamp},${stamp},1,1,${pk});
-              INSERT INTO custom_event_json_paths(id,site_id,path,last_seen_at,site_pk) VALUES(${pk},'${site}','/tier${pk}',${stamp},${pk});
-              INSERT INTO custom_event_json_nodes(event_pk,node_id,path_id,value_type,depth) VALUES(${pk},1,${pk},1,1);
-              INSERT INTO custom_event_json_values(event_pk,node_id,site_id,event_name_id,path_id,occurred_at,value_type,string_value,site_pk) VALUES(${pk},1,'${site}',${pk},${pk},${stamp},1,'private-value',${pk});`);
+              INSERT INTO event_names(id,site_pk,name) VALUES(${pk},${pk},'signup');`);
+            insertFixtureEvent(db, {
+              sitePk: pk,
+              eventNameId: pk,
+              eventId: `event${pk}`,
+              visitId: `v${pk}`,
+              occurredAt: stamp,
+              properties: { [`tier${pk}`]: "private-value" },
+            });
           }
           const populated = await callResult("query", {
             subject,
@@ -2013,7 +2018,7 @@ for (const method of ["none", "client_secret_post"]) {
           }
           // A later page must use the first page's resolved calendar range.
           db.exec(`INSERT INTO visits(visit_id,site_id,visitor_id,session_id,status,started_at,last_activity_at,pathname,query_string,hostname,site_pk) VALUES('v103','s','person103','session103','complete',${stamp - 1000},${stamp - 1000},'/second','','example.org',101);
-            INSERT INTO custom_events(event_pk,event_id,site_id,visit_id,event_name_id,occurred_at,received_at,node_count,value_count,site_pk) VALUES(103,'event103','s','v103',101,${stamp - 1000},${stamp - 1000},0,0,101);`);
+            INSERT INTO events(event_pk,event_id,site_pk,visit_id,event_name_id,occurred_at,received_at,source,properties_json,node_count,payload_bytes) VALUES(103,'event103',101,'v103',101,${stamp - 1000},${stamp - 1000},'browser','{}',1,2);`);
           const timeRange = { kind: "preset", preset: "last_7_days" };
           const pagesRequest = { subject, type: "pages", timeRange };
           const p1 = await callResult("query", {

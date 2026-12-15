@@ -1396,6 +1396,23 @@ sessionDetail:
   performanceTitle: 現在のセッションパフォーマンス
   range: 範囲
 events:
+  revenue:
+    title: "収益"
+    subtitle: "サーバーから報告された確定済みの購入と返金を通貨別に集計します。会計帳簿ではなく分析用の値です。"
+    empty: "この期間に購入または返金イベントはありません。サーバーから @purchase と @refund イベントを送信すると収益が表示されます。"
+    filtersIgnored: "収益にはダッシュボードのフィルターは適用されません。"
+    currency: "通貨"
+    gross: "購入総額"
+    refunds: "返金"
+    net: "純収益"
+    orders: "注文数"
+    averageOrderValue: "平均注文額"
+    refundRate: "返金率（同期間）"
+    diagnosticsTitle: "データチェック"
+    unmatchedRefunds: "対応する購入がない返金"
+    currencyMismatchedRefunds: "購入と異なる通貨の返金"
+    overRefundedOrders: "購入額を超えて返金された注文"
+    loadFailed: "収益を読み込めませんでした。"
   title: カスタムイベント
   subtitle: イベント数、コンテキスト、ペイロードフィールド、元の発火記録を確認します。
   detailTitle: イベント詳細
@@ -2829,6 +2846,8 @@ teamManagement:
       siteWrite: サイトの書き込み
       siteConfigRead: 設定の読み取り
       siteConfigWrite: 設定の書き込み
+      eventsWrite: イベントの書き込み
+      eventsSystemWrite: システムイベントの書き込み
     scopeDescriptions:
       analyticsRead: 訪問、訪問者、ページビュー、その他の分析データを表示
       analysisRead: 共有保存フィルターとファネル定義を表示
@@ -2837,11 +2856,14 @@ teamManagement:
       siteWrite: サイトを作成、更新、削除
       siteConfigRead: トラッキングコードやドメイン許可リストなどのサイト設定を表示
       siteConfigWrite: トラッキング強度やパスブロックリストなどのサイト設定を変更
+      eventsWrite: イベント取り込み API でサーバー側のカスタムイベントを送信
+      eventsSystemWrite: 購入や返金などの信頼されたシステムイベント（収益データ）を送信
     scopeGroups:
       analytics: 分析
       analysis: 分析定義
       site: サイト
       siteConfig: サイト設定
+      events: イベント
     columns:
       name: 名前
       scopes: 権限
@@ -3030,6 +3052,14 @@ managementPages:
       failed: 失敗
       skipped: スキップ
     taskDefinitions:
+      background_upgrade:
+        name: "バックグラウンドアップグレード"
+        description: "保留中のデータベースアップグレードを完了し、不要なスキーマを安全に削除します。"
+        schedule: "30 分ごと"
+      event_hourly_rollup:
+        name: "毎時イベント集計"
+        description: "終了した時間帯のイベントを時間別集計とフィールドカタログに集約します。"
+        schedule: "30 分ごと"
       visit_hourly_rollup:
         name: 時間別訪問集計
         description: 閉じた訪問行を時間別ロールアップに集計し、ダッシュボードのカウンターと推移に使用します。

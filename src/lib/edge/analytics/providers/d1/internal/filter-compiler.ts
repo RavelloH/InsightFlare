@@ -121,7 +121,10 @@ function directColumn(
   compiler: Compiler,
   strategy: FilterCompilerStrategy,
 ): string {
-  if (strategy === "event.name") return `${compiler.eventAlias}.event_name`;
+  // Name strings address ordinary site names only; system events (negative
+  // ids) are never matched by a name, even a historical "@purchase".
+  if (strategy === "event.name")
+    return `CASE WHEN ${compiler.eventAlias}.event_system = 0 THEN ${compiler.eventAlias}.event_name END`;
   if (strategy === "derived.trafficChannel") {
     if (compiler.sessionAttribution) {
       const channel = (alias: string) =>

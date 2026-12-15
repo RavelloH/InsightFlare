@@ -444,6 +444,26 @@
       "result": "Report event metrics, trend, selected event context, and any pagination limitation."
     },
     {
+      "id": "revenue_analysis",
+      "intent": "Report revenue, refunds, net revenue, orders, average order value, and refund rate from trusted purchase and refund events.",
+      "scope": "site",
+      "requiredContext": [
+        "site identifier",
+        "time range when not using the default",
+        "currency when the user asks about one currency"
+      ],
+      "preparation": [
+        "site.analytics.schema"
+      ],
+      "operations": [
+        "site.analytics.revenueSummary"
+      ],
+      "decisionBranches": [
+        "Report each currency separately and never add or convert amounts across currencies; mention non-zero diagnostics such as unmatched or over-refunded orders."
+      ],
+      "result": "Report per-currency amounts formatted with the currency exponent, the order count, and any data-quality diagnostics."
+    },
+    {
       "id": "event_schema_exploration",
       "intent": "Discover event types, payload fields, values, and a type-specific summary.",
       "scope": "site",

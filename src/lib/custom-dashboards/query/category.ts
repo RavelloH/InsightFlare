@@ -1,3 +1,4 @@
+import { eventDisplayLabel } from "@/lib/dashboard/event-display";
 import type { OverviewTableRow } from "@/lib/dashboard-api/contract/types";
 
 /**
@@ -172,7 +173,12 @@ export function projectCategory(
   if (!measure) return null;
   const items = rows.map((row) => ({
     key: row.key ?? row.value ?? row.label,
-    label: row.label,
+    // Event names show the plain name plus a system marker, never the
+    // identity key; the key itself stays the stable alignment key.
+    label:
+      dimension === "event.name"
+        ? eventDisplayLabel(row.label, row.kind)
+        : row.label,
     value: row[measure],
   }));
   const sum = items.reduce((total, item) => total + item.value, 0);

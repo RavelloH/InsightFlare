@@ -313,8 +313,8 @@ describe("logical query plan validation", () => {
       } as LogicalQueryNode),
     );
 
-    const events = scan(schema.custom_events);
-    const names = scan(schema.custom_event_names);
+    const events = scan(schema.events);
+    const names = scan(schema.event_names);
     const joined = join(
       events,
       names,

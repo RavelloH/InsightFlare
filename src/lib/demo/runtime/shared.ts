@@ -6,6 +6,7 @@ import {
   demoPage,
   type DemoPagination,
 } from "@/lib/demo/realtime/pagination";
+import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 
 export const demoNotFoundResponse = () => demoNotFound();
 
@@ -279,6 +280,11 @@ export function validateDemoAnalyticsRequest(
   if (!isAnalyticsRequest) return null;
   if (invalidDemoTimeWindow(params))
     return demoBadRequest("Invalid time window");
+  if (params.eventKey !== undefined) {
+    const key = String(params.eventKey).trim();
+    if (key && (key.length > 130 || !parseEventKey(key)))
+      return demoBadRequest("Invalid eventKey");
+  }
 
   if (path.includes("/client-dimension-trend")) {
     const dimension = String(params.dimension ?? "").trim();
@@ -306,7 +312,10 @@ export function validateDemoAnalyticsRequest(
     }
   }
   if (path.includes("/event-type-context")) {
-    if (!demoRequiredParam(params, "eventName")) {
+    if (
+      !demoRequiredParam(params, "eventName") &&
+      !demoRequiredParam(params, "eventKey")
+    ) {
       return demoBadRequest("eventName is required");
     }
     const cards = [
@@ -327,7 +336,8 @@ export function validateDemoAnalyticsRequest(
   }
   if (
     path.includes("/event-type-detail") &&
-    !demoRequiredParam(params, "eventName")
+    !demoRequiredParam(params, "eventName") &&
+    !demoRequiredParam(params, "eventKey")
   ) {
     return demoBadRequest("eventName is required");
   }

@@ -603,6 +603,13 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
       "Returns totals for custom events in the range (events, event types, sessions, visitors, and events per session) and the top event and page.",
     requestExample: { timeRange: last7Days },
   },
+  "site.analytics.revenueSummary": {
+    summary: "Get revenue summary",
+    description:
+      "Returns revenue from trusted server-side @purchase and @refund system events, grouped by currency (currencies are never mixed or converted). Amounts are exact decimal strings in integer minor units of each currency; `exponent` gives the currency's minor-unit digits. grossMinor and refundsMinor are the confirmed purchase and refund amounts whose occurredAt falls in the range; netMinor is their difference (analytic net, not accounting revenue). averageOrderValueMinor is rounded half up to a minor unit. refundRateSameWindow divides same-range refunds by same-range purchases and can exceed 1. Ordinary events named like system events are never counted. Filters are not supported.",
+    fields: { currency: "Only this ISO 4217 currency code." },
+    requestExample: { timeRange: last7Days, currency: "USD" },
+  },
   "site.analytics.eventsTimeseries": {
     summary: "Get events time series",
     description:

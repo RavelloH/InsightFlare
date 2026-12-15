@@ -27,6 +27,8 @@ import {
   generateDemoEventTypeContext,
   generateDemoEventTypeDetail,
   generateDemoEventTypeFieldValues,
+  generateDemoEventTypes,
+  generateDemoRevenueSummary,
 } from "@/lib/demo/realtime/events";
 import { parseDemoInterval } from "@/lib/demo/realtime/filters";
 import { generateDemoFunnels } from "@/lib/demo/realtime/funnels";
@@ -56,6 +58,7 @@ import {
   generateDemoUtmDimension,
   generateDemoUtmTrend,
 } from "@/lib/demo/realtime/utm-overview";
+import { isPublicDashboardQueryPath } from "@/lib/edge/analytics/interfaces/dashboard/protocol/router";
 
 import type { DemoRuntimeContext } from "./context";
 import {
@@ -91,6 +94,15 @@ export function handleDemoAnalyticsRoutes(
   context: DemoRuntimeContext,
 ): unknown | undefined {
   const { path, params, siteId, teamId } = context;
+  // Public shares must not expose private event facts or business data.
+  if (
+    path.includes("/api/public/share/") &&
+    /\/(?:events-(?:summary|trend|records|compare-[^/]+)|event-(?:type-[^/]+|record-detail)|revenue-summary)$/.test(
+      path,
+    ) &&
+    !isPublicDashboardQueryPath(path.split("/").at(-1) ?? "")
+  )
+    return demoNotFoundResponse();
   // Analytics query routes
   const analyticsValidationError = validateDemoAnalyticsRequest(path, params);
   if (analyticsValidationError) return analyticsValidationError;
@@ -300,6 +312,9 @@ export function handleDemoAnalyticsRoutes(
       params,
     );
   }
+  if (path.includes("/api/private/") && path.endsWith("/revenue-summary")) {
+    return generateDemoRevenueSummary(siteId, params);
+  }
   if (path.includes("/event-record-detail")) {
     return generateDemoEventRecordDetail(siteId, params);
   }
@@ -465,6 +480,8 @@ export function handleDemoAnalyticsRoutes(
     return generateDemoDimension(siteId, "page-query", params);
   }
   if (path.includes("/event-types")) {
+    if (path.includes("/api/private/"))
+      return generateDemoEventTypes(siteId, params);
     return generateDemoDimension(siteId, "event-types", params);
   }
   return undefined;

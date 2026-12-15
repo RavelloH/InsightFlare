@@ -1398,6 +1398,23 @@ sessionDetail:
   performanceTitle: 目前工作階段效能
   range: 範圍
 events:
+  revenue:
+    title: "收入"
+    subtitle: "依幣別統計伺服器回報的已確認購買與退款。為分析口徑，並非會計帳目。"
+    empty: "此時間範圍內沒有購買或退款事件。從伺服器傳送 @purchase 與 @refund 事件即可檢視收入。"
+    filtersIgnored: "收入不受儀表板篩選條件影響。"
+    currency: "幣別"
+    gross: "購買總額"
+    refunds: "退款"
+    net: "淨收入"
+    orders: "訂單數"
+    averageOrderValue: "平均訂單價值"
+    refundRate: "退款率（同時間範圍）"
+    diagnosticsTitle: "資料檢查"
+    unmatchedRefunds: "找不到對應購買的退款"
+    currencyMismatchedRefunds: "幣別與原購買不同的退款"
+    overRefundedOrders: "退款超過購買金額的訂單"
+    loadFailed: "無法載入收入資料。"
   title: 自訂事件
   subtitle: 檢視事件規模、上下文、事件載荷欄位與原始觸發記錄。
   detailTitle: 事件詳情
@@ -2821,6 +2838,8 @@ teamManagement:
       siteWrite: 寫入站點
       siteConfigRead: 讀取設定
       siteConfigWrite: 寫入設定
+      eventsWrite: 寫入事件
+      eventsSystemWrite: 寫入系統事件
     scopeDescriptions:
       analyticsRead: 檢視造訪量、訪客、頁面瀏覽等分析資料
       analysisRead: 檢視團隊共享的已儲存篩選器和漏斗定義
@@ -2829,11 +2848,14 @@ teamManagement:
       siteWrite: 建立、更新或刪除站點
       siteConfigRead: 檢視站點設定，如追蹤程式碼、網域允許清單等
       siteConfigWrite: 修改站點設定，如追蹤強度、路徑黑名單等
+      eventsWrite: 透過事件擷取 API 傳送伺服器端自訂事件
+      eventsSystemWrite: 傳送購買、退款等可信系統事件（收入資料）
     scopeGroups:
       analytics: 分析
       analysis: 分析定義
       site: 站點
       siteConfig: 站點設定
+      events: 事件
     columns:
       name: 名稱
       scopes: 權限
@@ -3022,6 +3044,14 @@ managementPages:
       failed: 失敗
       skipped: 已跳過
     taskDefinitions:
+      background_upgrade:
+        name: "背景升級"
+        description: "完成待處理的資料庫升級，並安全清理廢棄的資料庫結構。"
+        schedule: "每 30 分鐘"
+      event_hourly_rollup:
+        name: "每小時事件彙總"
+        description: "將已結束小時的事件彙總為小時統計與欄位目錄。"
+        schedule: "每 30 分鐘"
       visit_hourly_rollup:
         name: 小時造訪聚合
         description: 將已關閉的造訪記錄聚合為小時彙總，用於儀表盤計數器和趨勢。

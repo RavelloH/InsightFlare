@@ -1,8 +1,11 @@
+import { fnv1a } from "@/lib/demo/generators/utils";
 import type { DemoVisitFact } from "@/lib/demo/realtime/types";
 
 export interface DemoCustomEventFact {
   eventId: string;
   eventName: string;
+  system?: boolean;
+  properties?: Readonly<Record<string, unknown>>;
   occurredAt: number;
   receivedAt: number;
   sequence: number;
@@ -44,4 +47,55 @@ export function createDemoCustomEventFacts(
         right.occurredAt - left.occurredAt ||
         right.eventId.localeCompare(left.eventId),
     );
+}
+
+/** Trusted business facts for the e-commerce demo. These are separate events
+ * associated with existing visits, never additional page views. The ordinary
+ * browser purchase remains an ordinary event. */
+export function createDemoSiteEventFacts(
+  siteId: string,
+  visits: DemoVisitFact[],
+  from: number,
+  to: number,
+  includeSystem = true,
+): DemoCustomEventFact[] {
+  const events = createDemoCustomEventFacts(visits);
+  if (siteId !== "demo-site-002" || !includeSystem) return events;
+  for (const purchase of [...events]) {
+    if (purchase.eventName !== "purchase") continue;
+    const score = fnv1a(purchase.eventId);
+    const currency = ["USD", "EUR", "JPY"][score % 3]!;
+    const amountMinor =
+      currency === "JPY" ? 3000 + (score % 27000) : 2000 + (score % 18000);
+    const orderId = "order-" + purchase.visit.visitId;
+    const fact = {
+      ...purchase,
+      eventId: purchase.eventId + ":system:purchase",
+      eventName: "@purchase",
+      system: true,
+      properties: { orderId, currency, amountMinor },
+    };
+    if (fact.occurredAt >= from && fact.occurredAt < to) events.push(fact);
+    if (score % 7 === 0) {
+      const occurredAt = fact.occurredAt + 120;
+      if (occurredAt >= from && occurredAt < to)
+        events.push({
+          ...fact,
+          eventId: purchase.eventId + ":system:refund",
+          eventName: "@refund",
+          occurredAt,
+          receivedAt: occurredAt + 120,
+          sequence: fact.sequence + 1,
+          properties: {
+            orderId,
+            currency,
+            amountMinor: Math.floor(amountMinor / 2),
+            refundId: "refund-" + purchase.visit.visitId,
+          },
+        });
+    }
+  }
+  return events.sort(
+    (a, b) => b.occurredAt - a.occurredAt || b.eventId.localeCompare(a.eventId),
+  );
 }

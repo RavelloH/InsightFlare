@@ -20,6 +20,7 @@ import {
   parseFilterUrlForAudience,
   queryWindowToTime,
 } from "@/lib/edge/analytics/contract";
+import { parseEventKey as parseEventIdentityKey } from "@/lib/edge/analytics/contract/event-identity";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import { coerceNumber, ONE_DAY_MS } from "@/lib/edge/utils";
 type FilterOptionKey = Exclude<AnalyticsFilterFieldId, "event.payload">;
@@ -172,6 +173,17 @@ export function parseEventName(url: URL): string | undefined {
   if (typeof raw !== "string") return undefined;
   const normalized = raw.trim().slice(0, 120);
   return normalized.length > 0 ? normalized : undefined;
+}
+/**
+ * Stable event identity (`custom:<name>` / `system:<name>`). `undefined` when
+ * absent, `null` when malformed. Wins over `eventName`, which only ever
+ * addresses ordinary per-site names.
+ */
+export function parseEventKeyParam(url: URL): string | null | undefined {
+  const raw = url.searchParams.get("eventKey")?.trim();
+  if (!raw) return undefined;
+  const key = raw.slice(0, 130);
+  return key.length === raw.length && parseEventIdentityKey(key) ? key : null;
 }
 export function parseEventFieldPath(url: URL): string | undefined {
   const raw = url.searchParams.get("fieldPath");

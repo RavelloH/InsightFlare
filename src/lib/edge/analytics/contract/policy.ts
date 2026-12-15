@@ -42,6 +42,7 @@ const ALL_OPERATIONS: readonly QueryOperation[] = [
   "performance",
   "realtime",
   "event-summary",
+  "revenue-summary",
   "event-trend",
   "event-types",
   "event-type-detail",

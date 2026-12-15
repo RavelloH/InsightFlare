@@ -24,19 +24,12 @@ describe("authenticated analytics pagination across real D1-compatible SQLite", 
         INSERT INTO teams(id,name,slug,owner_user_id) VALUES('t','Team','team','u');
         INSERT INTO sites(id,team_id,name,domain) VALUES('s','t','Site','example.test'),('s2','t','Other','other.test');
         INSERT INTO site_identities(site_pk,site_id) VALUES(1,'s'),(2,'s2');
-        INSERT INTO custom_event_names(id,site_id,name,last_seen_at,site_pk) VALUES(1,'s','signup',${firstClock},1),(2,'s','purchase',${firstClock},1);
-        INSERT INTO custom_event_json_paths(id,site_id,path,last_seen_at,site_pk) VALUES(1,'s','/plan',${firstClock},1),(2,'s','/tier',${firstClock},1);`);
+        INSERT INTO event_names(id,site_pk,name) VALUES(1,1,'signup'),(2,1,'purchase');`);
       const visit = db.prepare(
         "INSERT INTO visits(visit_id,site_id,visitor_id,session_id,status,started_at,last_activity_at,pathname,hostname,referrer_url,referrer_host,country,perf_lcp_ms,site_pk) VALUES(?,?,?,?, 'complete',?,?,?,?,?,?,?,?,1)",
       );
       const event = db.prepare(
-        "INSERT INTO custom_events(event_pk,event_id,site_id,visit_id,event_name_id,occurred_at,received_at,node_count,value_count,site_pk) VALUES(?,?,'s',?,?,?,?,2,2,1)",
-      );
-      const node = db.prepare(
-        "INSERT INTO custom_event_json_nodes(event_pk,node_id,path_id,value_type,depth) VALUES(?,?,?,1,1)",
-      );
-      const val = db.prepare(
-        "INSERT INTO custom_event_json_values(event_pk,node_id,site_id,event_name_id,path_id,occurred_at,value_type,string_value,site_pk) VALUES(?,?,'s',?,?,?,1,?,1)",
+        "INSERT INTO events(event_pk,event_id,site_pk,visit_id,event_name_id,occurred_at,received_at,source,properties_json,node_count,payload_bytes) VALUES(?,?,1,?,?,?,?,'browser',?,3,?)",
       );
       for (let i = 1; i <= 8; i++) {
         const stamp = firstClock - i * 1000;
@@ -55,11 +48,20 @@ describe("authenticated analytics pagination across real D1-compatible SQLite", 
           100 + i,
         );
         const name = i <= 6 ? 1 : 2;
-        event.run(i, "e" + i, "v" + i, name, stamp, stamp);
-        for (const field of [1, 2]) {
-          node.run(i, field, field);
-          val.run(i, field, name, field, stamp, "value" + i);
-        }
+        const payload = JSON.stringify({
+          plan: "value" + i,
+          tier: "value" + i,
+        });
+        event.run(
+          i,
+          "e" + i,
+          "v" + i,
+          name,
+          stamp,
+          stamp,
+          payload,
+          Buffer.byteLength(payload),
+        );
       }
       const env = {
         DB: createSqliteD1Database(db),

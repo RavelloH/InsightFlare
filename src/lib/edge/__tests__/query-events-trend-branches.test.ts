@@ -42,9 +42,11 @@ describe("edge query events trend defensive branches", () => {
 
   it("falls back to trend-row totals when Other series aggregate values are empty", async () => {
     queryD1AllMock
-      .mockResolvedValueOnce([{ eventName: "signup", events: 1 }])
       .mockResolvedValueOnce([
-        { bucket: null, seriesKey: "signup", events: 100 },
+        { eventKey: "custom:signup", eventName: "signup", events: 1 },
+      ])
+      .mockResolvedValueOnce([
+        { bucket: null, seriesKey: "custom:signup", events: 100 },
         { bucket: 0, seriesKey: null, events: null },
         { bucket: 1, seriesKey: SHARE_TREND_OTHER_TOKEN, events: undefined },
         { bucket: 1, seriesKey: SHARE_TREND_OTHER_TOKEN, events: 3 },
@@ -71,6 +73,8 @@ describe("edge query events trend defensive branches", () => {
       {
         key: "signup",
         eventName: "signup",
+        kind: "custom",
+        eventKey: "custom:signup",
         label: "signup",
         events: 1,
         sessions: undefined,

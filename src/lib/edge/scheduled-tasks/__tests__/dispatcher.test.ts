@@ -222,6 +222,62 @@ describe("internal scheduled task dispatcher", () => {
     d1.close();
   });
 
+  it("registers background upgrades before Event aggregation and honours disable", async () => {
+    const d1 = new FakeD1Database();
+    const now = Date.UTC(2026, 7, 31, 10, 30);
+    seed(d1, "background_upgrade", 0, 0);
+    seed(d1, "event_hourly_rollup", 0);
+    await dispatchInternalScheduledTasks(createEnv(d1), now, observability());
+    expect(runScheduledTask.mock.calls.map((call) => call[1].key)).toEqual([
+      "event_hourly_rollup",
+    ]);
+    expect(d1.calls.some((call) => call.sql.includes("sqlite_schema"))).toBe(
+      false,
+    );
+    runScheduledTask.mockClear();
+    d1.db.exec(
+      "UPDATE scheduled_task_schedule_state SET enabled=1, next_run_at=0",
+    );
+    await dispatchInternalScheduledTasks(
+      createEnv(d1),
+      now + 1800000,
+      observability(),
+    );
+    expect(runScheduledTask.mock.calls.map((call) => call[1].key)).toEqual([
+      "background_upgrade",
+      "event_hourly_rollup",
+    ]);
+    d1.close();
+  });
+
+  it("records a skipped background upgrade on a database without legacy tables", async () => {
+    const d1 = new FakeD1Database();
+    const now = Date.UTC(2026, 7, 31, 10, 30);
+    seed(d1, "background_upgrade", 0);
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    runScheduledTask.mockImplementationOnce(
+      async (env, _definition, scheduledTime, handler) => {
+        expect(
+          await handler({ env, scheduledTime, startedAt: now, logger }),
+        ).toEqual({
+          status: "skipped",
+          summary: { status: "absent" },
+        });
+      },
+    );
+    await dispatchInternalScheduledTasks(createEnv(d1), now, observability());
+    expect(logger.info).toHaveBeenCalledWith(
+      "background_upgrade_checked",
+      "Background upgrade checked",
+      { status: "absent" },
+    );
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(
+      d1.calls.filter((call) => call.sql.includes("sqlite_schema")),
+    ).toHaveLength(1);
+    d1.close();
+  });
+
   it("allows only one concurrent tick to claim the same task", async () => {
     const d1 = new FakeD1Database();
     const now = Date.UTC(2026, 7, 31, 10, 30);

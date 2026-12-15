@@ -202,13 +202,14 @@ export class LogDoRealtimeView {
         if (!event || line.k !== "ev" || line.r.eventId !== entry.id)
           throw new Error("Invalid LogDO realtime event reference");
         const r = line.r;
-        const visit = this.readVisit(r.visitId, cold);
+        const visit = r.visitId ? this.readVisit(r.visitId, cold) : undefined;
         const ctx = visit
           ? snapshotContext(this.pageview(visit), visit)
           : blank;
-        const previous = visit
-          ? this.index.previous(r.visitId, visit.pageview.startedAt)
-          : { previousVisitId: "", previousVisitStartedAt: null };
+        const previous =
+          visit && r.visitId
+            ? this.index.previous(r.visitId, visit.pageview.startedAt)
+            : { previousVisitId: "", previousVisitStartedAt: null };
         return toRealtimePayload({
           ...ctx,
           ...previous,
@@ -218,7 +219,7 @@ export class LogDoRealtimeView {
           eventAt: r.occurredAt,
           siteId: r.siteId,
           receivedAt: r.receivedAt,
-          sequence: r.sequence,
+          sequence: r.sequence ?? 0,
           eventName: r.eventName,
           eventDataJson: r.eventDataJson,
           userId: r.userId || ("userId" in ctx ? ctx.userId : ""),

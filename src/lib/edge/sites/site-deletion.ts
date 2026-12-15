@@ -3,22 +3,15 @@ import {
   type CompiledMutation,
   deleteFrom,
   eq,
-  filter,
-  inSubquery,
   param,
-  project,
-  scan,
   schema,
 } from "@/lib/db";
+import { eventDeletionMutations } from "@/lib/edge/events/deletion";
 import { sitePkForSiteId } from "@/lib/edge/sites/identity-query";
 
+/** Legacy custom event copies are removed separately by deleteLegacyEventCopies. */
 export function siteDeletionMutations(siteId: string): CompiledMutation[] {
   const sitePk = sitePkForSiteId(siteId);
-  const events = scan(schema.custom_events);
-  const matchingEvents = filter(events, eq(events.columns.site_pk, sitePk));
-  const eventPks = project(matchingEvents, {
-    event_pk: matchingEvents.columns.event_pk,
-  });
 
   return [
     compileD1Mutation(
@@ -27,42 +20,7 @@ export function siteDeletionMutations(siteId: string): CompiledMutation[] {
       ),
       { tag: "admin.sites.delete_config" },
     ),
-    compileD1Mutation(
-      deleteFrom(schema.custom_event_json_values, (columns) =>
-        eq(columns.site_pk, sitePk),
-      ),
-      { tag: "admin.sites.delete_custom_event_json_values" },
-    ),
-    compileD1Mutation(
-      deleteFrom(schema.custom_event_json_nodes, (columns) =>
-        inSubquery(columns.event_pk, eventPks),
-      ),
-      { tag: "admin.sites.delete_custom_event_json_nodes" },
-    ),
-    compileD1Mutation(
-      deleteFrom(schema.custom_events, (columns) =>
-        eq(columns.site_pk, sitePk),
-      ),
-      { tag: "admin.sites.delete_custom_events" },
-    ),
-    compileD1Mutation(
-      deleteFrom(schema.custom_event_names, (columns) =>
-        eq(columns.site_pk, sitePk),
-      ),
-      { tag: "admin.sites.delete_custom_event_names" },
-    ),
-    compileD1Mutation(
-      deleteFrom(schema.custom_event_json_keys, (columns) =>
-        eq(columns.site_pk, sitePk),
-      ),
-      { tag: "admin.sites.delete_custom_event_json_keys" },
-    ),
-    compileD1Mutation(
-      deleteFrom(schema.custom_event_json_paths, (columns) =>
-        eq(columns.site_pk, sitePk),
-      ),
-      { tag: "admin.sites.delete_custom_event_json_paths" },
-    ),
+    ...eventDeletionMutations([siteId], "admin.sites.delete"),
     compileD1Mutation(
       deleteFrom(schema.visits, (columns) => eq(columns.site_pk, sitePk)),
       { tag: "admin.sites.delete_visits" },

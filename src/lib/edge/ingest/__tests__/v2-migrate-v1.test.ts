@@ -131,12 +131,12 @@ describe("LogDO initial V1 migration", () => {
         )
         .run(NOW - 6000, NOW - 1000, NOW + 1_800_000);
       f.d1.db.exec(
-        "INSERT INTO custom_event_names(id,site_id,site_pk,name,last_seen_at) VALUES(1,'site',1,'click',123)",
+        "INSERT INTO event_names(id,site_pk,name,created_at) VALUES(1,1,'click',123)",
       );
       f.d1.db
         .prepare(
-          `INSERT INTO custom_events(event_id,site_id,site_pk,visit_id,event_name_id,occurred_at,received_at,node_count,value_count)
-        VALUES('clean-event','site',1,'clean',1,?,?,0,0)`,
+          `INSERT INTO events(event_id,site_pk,visit_id,event_name_id,occurred_at,received_at,source,properties_json,node_count,payload_bytes)
+        VALUES('clean-event',1,'clean',1,?,?,'browser','{}',1,2)`,
         )
         .run(NOW - 900, NOW - 800);
       const prepared = await f.prepare();
@@ -209,10 +209,13 @@ describe("LogDO initial V1 migration", () => {
         updated_at: NOW / 1000 - 1,
       });
       expect(
-        f.d1.db
-          .prepare("SELECT event_id FROM custom_events ORDER BY event_id")
-          .all(),
-      ).toEqual([{ event_id: "clean-event" }, { event_id: "dirty-event" }]);
+        f.d1.db.prepare("SELECT event_id FROM events ORDER BY event_id").all(),
+      ).toEqual([
+        { event_id: "clean-event" },
+        { event_id: "dirty-event" },
+        // An M3 fact does not wait for its Visit; only effects stay pending.
+        { event_id: "waiting-event" },
+      ]);
       expect(engine.state.dirtyWatermark.size).toBe(0);
       expect(engine.state.dependencies.size).toBe(1);
     } finally {
@@ -462,8 +465,8 @@ describe("LogDO rollback and re-entry", () => {
         { visit_id: "new-v1" },
       ]);
       expect(
-        f.d1.db.prepare("SELECT event_id FROM custom_events").all(),
-      ).toEqual([{ event_id: "pending" }]);
+        f.d1.db.prepare("SELECT event_id FROM events ORDER BY event_id").all(),
+      ).toEqual([{ event_id: "pending" }, { event_id: "waiting" }]);
       expect(recovered.state.dependencies.size).toBe(1);
     } finally {
       f.close();
@@ -491,9 +494,9 @@ describe("LogDO rollback and re-entry", () => {
         }),
       ).rejects.toThrow("ack failure");
       f.storage.db.exec("DROP TRIGGER fail_ack");
-      expect(
-        f.d1.db.prepare("SELECT event_id FROM custom_events").all(),
-      ).toEqual([{ event_id: "event" }]);
+      expect(f.d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
+        { event_id: "event" },
+      ]);
       const recovered = new LogDoStorageEngine(f.storage.restart(), () => {});
       const back = await rollbackToV1(input(f, recovered, NOW + 1));
       expect(back.cursor).toBe(4);
@@ -583,12 +586,12 @@ describe("LogDO rollback dependency reconciliation", () => {
       const engine = new LogDoStorageEngine(f.storage, () => {});
       // Simulate a committed dependency whose local outcome did not survive.
       f.d1.db.exec(
-        "INSERT INTO custom_event_names(id,site_id,site_pk,name,last_seen_at) VALUES(1,'site',1,'click',123)",
+        "INSERT INTO event_names(id,site_pk,name,created_at) VALUES(1,1,'click',123)",
       );
       f.d1.db
         .prepare(
-          `INSERT INTO custom_events(event_id,site_id,site_pk,visit_id,event_name_id,occurred_at,received_at,node_count,value_count)
-        VALUES('waiting','site',1,'parent',1,?,?,0,0)`,
+          `INSERT INTO events(event_id,site_pk,visit_id,event_name_id,occurred_at,received_at,source,properties_json,node_count,payload_bytes)
+        VALUES('waiting',1,'parent',1,?,?,'browser','{}',1,2)`,
         )
         .run(NOW - 900, NOW - 800);
       const args = {
@@ -620,8 +623,8 @@ describe("LogDO rollback dependency reconciliation", () => {
           .get(),
       ).toEqual({ dirty: 0, last_flush_error: null });
       expect(
-        f.d1.db.prepare("SELECT last_seen_at FROM custom_event_names").get(),
-      ).toEqual({ last_seen_at: 123 });
+        f.d1.db.prepare("SELECT created_at FROM event_names WHERE id=1").get(),
+      ).toEqual({ created_at: 123 });
     } finally {
       f.close();
     }
@@ -734,9 +737,9 @@ describe("LogDO deterministic historical payload isolation", () => {
         sitePk: 1,
         now: () => NOW,
       });
-      expect(
-        f.d1.db.prepare("SELECT event_id FROM custom_events").all(),
-      ).toEqual([{ event_id: "good" }]);
+      expect(f.d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
+        { event_id: "good" },
+      ]);
       expect(engine.state.dirtyWatermark.size).toBe(0);
       engine.checkpoint();
       engine.collect({

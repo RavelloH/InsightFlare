@@ -38,8 +38,10 @@ export function prepareColdContext(
       break;
     case "vis":
     case "id":
-    case "ev":
       ids.push(line.r.visitId);
+      break;
+    case "ev":
+      if (line.r.visitId) ids.push(line.r.visitId);
       break;
     case "leave":
       ids.push(line.r.visitId, line.r.performanceVisitId);

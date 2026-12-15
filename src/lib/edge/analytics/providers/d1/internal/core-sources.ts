@@ -1,6 +1,11 @@
 import { createDatabaseRuntime } from "@/lib/db";
 import { scopedFilterMetadata } from "@/lib/edge/analytics/contract";
 import {
+  type EventTargetInput,
+  eventTargetIsSystem,
+  eventTargetName,
+} from "@/lib/edge/analytics/contract/event-identity";
+import {
   type QueryVariant,
   runWithStaticSqlTemplate,
   type StaticSqlTemplateId,
@@ -40,18 +45,43 @@ visit_source AS (
     AND started_at >= ? AND started_at < ?
 )`;
 }
+/**
+ * Event identity: linked events (visit_id set) take session/visitor/user from
+ * the same-site Visit; standalone events carry their own optional identity.
+ */
+export const EVENT_SESSION_ID_SQL =
+  "CASE WHEN ce.visit_id IS NULL THEN ce.session_id ELSE v.session_id END";
+export const EVENT_VISITOR_ID_SQL =
+  "CASE WHEN ce.visit_id IS NULL THEN ce.visitor_id ELSE v.visitor_id END";
+export const EVENT_USER_ID_SQL =
+  "CASE WHEN ce.visit_id IS NULL THEN ce.user_id ELSE v.user_id END";
+/** Events joined to their names, site and (optional) linked Visit. */
+export const EVENT_RELATION_SQL = `events ce
+  INNER JOIN event_names cen
+    ON cen.id = ce.event_name_id
+  INNER JOIN site_identities ce_site
+    ON ce_site.site_pk = ce.site_pk
+  LEFT JOIN visits v
+    ON v.site_pk = ce.site_pk
+   AND v.visit_id = ce.visit_id`;
+/** Scalar JSON node count, matching the legacy value_count meaning. */
+export function eventValueCountSql(propertiesColumn: string): string {
+  return `(SELECT count(*) FROM json_tree(${propertiesColumn}) WHERE type NOT IN ('object', 'array'))`;
+}
 export function buildCustomEventSourceCte(): string {
   return `
 event_source AS (
   SELECT
+    ce.event_pk,
     ce.event_id,
-    ce.site_id,
+    ce_site.site_id,
     ce.site_pk,
     ce.visit_id,
-    v.visitor_id,
-    v.session_id,
+    ${EVENT_VISITOR_ID_SQL} AS visitor_id,
+    ${EVENT_SESSION_ID_SQL} AS session_id,
     ce.occurred_at,
     cen.name AS event_name,
+    (ce.event_name_id < 0) AS event_system,
     '{}' AS event_data_json,
     v.pathname,
     v.query_string,
@@ -66,7 +96,7 @@ event_source AS (
     v.utm_term,
     v.utm_content,
     v.duration_ms,
-    v.user_id,
+    ${EVENT_USER_ID_SQL} AS user_id,
     v.user_name,
     v.is_eu,
     v.country,
@@ -89,13 +119,8 @@ event_source AS (
     v.perf_lcp_ms,
     v.perf_cls,
     v.perf_inp_ms,
-    ce.ae_synced_at
-  FROM custom_events ce
-  INNER JOIN custom_event_names cen
-    ON cen.id = ce.event_name_id
-  INNER JOIN visits v
-    ON v.site_pk = ce.site_pk
-   AND v.visit_id = ce.visit_id
+    NULL AS ae_synced_at
+  FROM ${EVENT_RELATION_SQL}
   WHERE ce.site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
     AND ce.occurred_at >= ? AND ce.occurred_at < ?
 )`;
@@ -116,10 +141,11 @@ export function buildDetailCustomEventSourceCte(options?: {
   materialize?: boolean;
   withinWindow?: boolean;
 }): string {
+  // Visit-scoped detail: the linked events of the filtered visits.
   return `
 event_source${options?.materialize ? " AS MATERIALIZED" : " AS"} (
   SELECT
-    ce.event_id, ce.site_id, ce.site_pk, ce.visit_id, fv.visitor_id, fv.session_id,
+    ce.event_id, ce_site.site_id, ce.site_pk, ce.visit_id, fv.visitor_id, fv.session_id,
     ce.occurred_at, cen.name AS event_name, '{}' AS event_data_json,
     fv.pathname, fv.query_string,
     fv.hash_fragment,
@@ -129,11 +155,13 @@ event_source${options?.materialize ? " AS MATERIALIZED" : " AS"} (
     fv.browser, fv.browser_version, fv.os, fv.os_version, fv.device_type,
     fv.language, fv.timezone, fv.screen_width, fv.screen_height,
     fv.perf_ttfb_ms, fv.perf_fcp_ms, fv.perf_lcp_ms, fv.perf_cls, fv.perf_inp_ms,
-    ce.ae_synced_at
+    NULL AS ae_synced_at
   FROM ${options?.withinWindow ? "visit_source" : "filtered_visits"} fv
-  CROSS JOIN custom_events ce
-  INNER JOIN custom_event_names cen
+  CROSS JOIN events ce
+  INNER JOIN event_names cen
     ON cen.id = ce.event_name_id
+  INNER JOIN site_identities ce_site
+    ON ce_site.site_pk = ce.site_pk
   WHERE ce.site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
     AND ce.site_pk = fv.site_pk
     AND ce.visit_id = fv.visit_id
@@ -141,11 +169,18 @@ event_source${options?.materialize ? " AS MATERIALIZED" : " AS"} (
 )`;
 }
 export function buildEventAnalyticsSourceCte(options?: {
-  eventName?: string;
+  /** One event target; a bare string is an ordinary name. */
+  eventName?: EventTargetInput;
   eventNames?: string[];
   cteName?: string;
   selectColumns?: string;
   visitTarget?: "session" | "visitor";
+  /**
+   * Exclude system (negative id) events. Only for consumers that address
+   * ordinary names (e.g. `event.name` filter suggestions); generic event
+   * analytics keeps system events as separate identities.
+   */
+  ordinaryOnly?: boolean;
 }): string {
   const cteName = options?.cteName ?? "event_source";
   const selectColumns =
@@ -153,18 +188,18 @@ export function buildEventAnalyticsSourceCte(options?: {
     `
     ce.event_pk,
     ce.event_id,
-    ce.site_id,
+    ce_site.site_id,
     ce.site_pk,
     ce.visit_id,
     '{}' AS event_data_json,
     cen.name AS event_name,
+    (ce.event_name_id < 0) AS event_system,
     ce.occurred_at,
     ce.received_at,
     ce.sequence,
     ce.node_count,
-    ce.value_count,
-    v.visitor_id,
-    v.session_id,
+    ${EVENT_VISITOR_ID_SQL} AS visitor_id,
+    ${EVENT_SESSION_ID_SQL} AS session_id,
     v.pathname,
     v.query_string,
     v.hash_fragment,
@@ -178,7 +213,7 @@ export function buildEventAnalyticsSourceCte(options?: {
     v.utm_term,
     v.utm_content,
     v.duration_ms,
-    v.user_id,
+    ${EVENT_USER_ID_SQL} AS user_id,
     v.user_name,
     v.is_eu,
     v.country,
@@ -205,15 +240,19 @@ export function buildEventAnalyticsSourceCte(options?: {
     ? `
 target_event_name AS MATERIALIZED (
   SELECT id
-  FROM custom_event_names
-  WHERE site_pk = ${SITE_PK_FROM_SITE_ID_SQL} AND name = ?
+  FROM event_names
+  WHERE ${
+    eventTargetIsSystem(options.eventName)
+      ? `${SITE_PK_FROM_SITE_ID_SQL} IS NOT NULL AND owner_scope = 0`
+      : `owner_scope = ${SITE_PK_FROM_SITE_ID_SQL}`
+  } AND name = ?
 ),`
     : options?.eventNames?.length
       ? `
 target_event_names AS MATERIALIZED (
   SELECT id
-  FROM custom_event_names
-  WHERE site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
+  FROM event_names
+  WHERE owner_scope = ${SITE_PK_FROM_SITE_ID_SQL}
     AND name IN (${options.eventNames.map(() => "?").join(", ")})
 ),`
       : "";
@@ -221,31 +260,38 @@ target_event_names AS MATERIALIZED (
     ? "ce.event_name_id = (SELECT id FROM target_event_name) AND"
     : options?.eventNames?.length
       ? "ce.event_name_id IN (SELECT id FROM target_event_names) AND"
-      : "";
+      : options?.ordinaryOnly
+        ? // Unary + keeps the (site_pk, occurred_at) window index as the entry.
+          "+ce.event_name_id > 0 AND"
+        : "";
+  const targetIdentity =
+    options?.visitTarget === "session"
+      ? EVENT_SESSION_ID_SQL
+      : EVENT_VISITOR_ID_SQL;
   return `
 ${eventNameSource}
 ${cteName} AS (
   SELECT ${selectColumns}
-  FROM custom_events ce
-  INNER JOIN custom_event_names cen
-    ON cen.id = ce.event_name_id
-  INNER JOIN visits v
-    ON v.site_pk = ce.site_pk
-   AND v.visit_id = ce.visit_id
+  FROM ${EVENT_RELATION_SQL}
   WHERE ${eventNamePredicate} ce.site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
     AND ce.occurred_at >= ? AND ce.occurred_at < ?
-    ${options?.visitTarget ? "AND v." + (options.visitTarget === "session" ? "session_id" : "visitor_id") + " = ?" : ""}
+    ${options?.visitTarget ? `AND ${targetIdentity} = ?` : ""}
 )`;
 }
 export function buildEventFilteredSourceCte(
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
-  eventName?: string,
+  eventName?: EventTargetInput,
   options?: {
     materialize?: boolean;
     summaryProjection?: boolean;
     inlineVisitEvidence?: boolean;
+    /**
+     * Restrict to ordinary site names. Generic event analytics includes system
+     * events as separate identities; only ordinary-name consumers set this.
+     */
+    ordinaryOnly?: boolean;
   },
 ): {
   cte: string;
@@ -261,20 +307,22 @@ export function buildEventFilteredSourceCte(
       inlineVisitEvidence: options?.inlineVisitEvidence,
     });
     const eventNameClause = eventName
-      ? "WHERE TRIM(COALESCE(es.event_name, '')) = ?"
-      : "";
+      ? `WHERE es.event_system = ${eventTargetIsSystem(eventName) ? 1 : 0} AND TRIM(COALESCE(es.event_name, '')) = ?`
+      : options?.ordinaryOnly
+        ? "WHERE es.event_system = 0"
+        : "";
     return {
       cte: `
 WITH
 ${dataset.ctes},
 filtered_events ${options?.materialize ? "AS MATERIALIZED" : "AS"} (
-  SELECT ${options?.summaryProjection ? "event_name, pathname, title, hostname, session_id, visitor_id" : "*"}
+  SELECT ${options?.summaryProjection ? "event_name, event_system, pathname, title, hostname, session_id, visitor_id" : "*"}
   FROM ${dataset.eventRelation} es
   ${eventNameClause}
 )`,
       bindings: [
         ...dataset.bindings.map((binding) => binding.value),
-        ...(eventName ? [eventName] : []),
+        ...(eventName ? [eventTargetName(eventName)] : []),
       ],
     };
   }
@@ -284,7 +332,10 @@ filtered_events ${options?.materialize ? "AS MATERIALIZED" : "AS"} (
   });
   const sourceCtes = [
     needsVisitSource ? buildVisitSourceCte() : "",
-    buildEventAnalyticsSourceCte({ eventName }),
+    buildEventAnalyticsSourceCte({
+      eventName,
+      ordinaryOnly: options?.ordinaryOnly,
+    }),
   ]
     .filter(Boolean)
     .join(",\n");
@@ -293,7 +344,7 @@ filtered_events ${options?.materialize ? "AS MATERIALIZED" : "AS"} (
 WITH
 ${sourceCtes},
 filtered_events ${options?.materialize ? "AS MATERIALIZED" : "AS"} (
-  SELECT ${options?.summaryProjection ? "event_name, pathname, title, hostname, session_id, visitor_id" : "*"}
+  SELECT ${options?.summaryProjection ? "event_name, event_system, pathname, title, hostname, session_id, visitor_id" : "*"}
   FROM event_source es
   ${filter.clause}
 )`,
@@ -310,13 +361,24 @@ export function visitSourceBindings(
 ): Array<string | number> {
   return [siteId, window.startMs, window.endExclusiveMs];
 }
+function isEventTarget(
+  value: EventTargetInput | string[] | undefined,
+): value is EventTargetInput {
+  return typeof value === "string" || (!!value && !Array.isArray(value));
+}
 export function eventSourceBindings(
   siteId: string,
   window: QueryWindow,
-  eventName?: string | string[],
+  eventName?: EventTargetInput | string[],
 ): Array<string | number> {
-  return typeof eventName === "string"
-    ? [siteId, eventName, siteId, window.startMs, window.endExclusiveMs]
+  return isEventTarget(eventName)
+    ? [
+        siteId,
+        eventTargetName(eventName),
+        siteId,
+        window.startMs,
+        window.endExclusiveMs,
+      ]
     : eventName?.length
       ? [siteId, ...eventName, siteId, window.startMs, window.endExclusiveMs]
       : [siteId, window.startMs, window.endExclusiveMs];

@@ -22919,24 +22919,7 @@ paths:
                             type: object
                             properties:
                               name:
-                                type: array
-                                items:
-                                  type: object
-                                  properties:
-                                    label:
-                                      type: string
-                                    views:
-                                      type: number
-                                    sessions:
-                                      type: number
-                                    visitors:
-                                      type: number
-                                  required:
-                                    - label
-                                    - views
-                                    - sessions
-                                    - visitors
-                                  additionalProperties: false
+                                $ref: "#/components/schemas/SiteAnalyticsValue4"
                             required:
                               - name
                             additionalProperties: false
@@ -22944,62 +22927,11 @@ paths:
                             type: object
                             properties:
                               path:
-                                type: array
-                                items:
-                                  type: object
-                                  properties:
-                                    label:
-                                      type: string
-                                    views:
-                                      type: number
-                                    sessions:
-                                      type: number
-                                    visitors:
-                                      type: number
-                                  required:
-                                    - label
-                                    - views
-                                    - sessions
-                                    - visitors
-                                  additionalProperties: false
+                                $ref: "#/components/schemas/SiteAnalyticsValue4"
                               title:
-                                type: array
-                                items:
-                                  type: object
-                                  properties:
-                                    label:
-                                      type: string
-                                    views:
-                                      type: number
-                                    sessions:
-                                      type: number
-                                    visitors:
-                                      type: number
-                                  required:
-                                    - label
-                                    - views
-                                    - sessions
-                                    - visitors
-                                  additionalProperties: false
+                                $ref: "#/components/schemas/SiteAnalyticsValue4"
                               hostname:
-                                type: array
-                                items:
-                                  type: object
-                                  properties:
-                                    label:
-                                      type: string
-                                    views:
-                                      type: number
-                                    sessions:
-                                      type: number
-                                    visitors:
-                                      type: number
-                                  required:
-                                    - label
-                                    - views
-                                    - sessions
-                                    - visitors
-                                  additionalProperties: false
+                                $ref: "#/components/schemas/SiteAnalyticsValue4"
                             required:
                               - path
                               - title
@@ -23031,54 +22963,78 @@ paths:
                     event:
                       name:
                         - label: /pricing
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 5393
                           sessions: 2188
                           visitors: 1672
                         - label: /
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 3467
                           sessions: 1407
                           visitors: 1075
                         - label: /docs/getting-started
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 2054
                           sessions: 834
                           visitors: 637
                     page:
                       path:
                         - label: /pricing
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 5393
                           sessions: 2188
                           visitors: 1672
                         - label: /
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 3467
                           sessions: 1407
                           visitors: 1075
                         - label: /docs/getting-started
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 2054
                           sessions: 834
                           visitors: 637
                       title:
                         - label: /pricing
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 5393
                           sessions: 2188
                           visitors: 1672
                         - label: /
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 3467
                           sessions: 1407
                           visitors: 1075
                         - label: /docs/getting-started
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 2054
                           sessions: 834
                           visitors: 637
                       hostname:
                         - label: /pricing
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 5393
                           sessions: 2188
                           visitors: 1672
                         - label: /
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 3467
                           sessions: 1407
                           visitors: 1075
                         - label: /docs/getting-started
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 2054
                           sessions: 834
                           visitors: 637
@@ -23854,6 +23810,14 @@ paths:
                               type: string
                             eventName:
                               type: string
+                            kind:
+                              type: string
+                              enum:
+                                - custom
+                                - observation
+                                - business
+                            eventKey:
+                              type: string
                             label:
                               type: string
                             events:
@@ -23916,6 +23880,8 @@ paths:
                   series:
                     - key: overview
                       eventName: signup_completed
+                      kind: custom
+                      eventKey: eventKey_1
                       label: overview
                       events: 2427
                       sessions: 730
@@ -23923,6 +23889,8 @@ paths:
                       isOther: false
                     - key: pages
                       eventName: pageview
+                      kind: custom
+                      eventKey: eventKey_1
                       label: pages
                       events: 2773
                       sessions: 834
@@ -23930,6 +23898,8 @@ paths:
                       isOther: false
                     - key: referrers
                       eventName: pageview
+                      kind: custom
+                      eventKey: eventKey_1
                       label: referrers
                       events: 2600
                       sessions: 782
@@ -24131,6 +24101,376 @@ paths:
           scopes:
             - analytics:read
             - analysis:read
+  /api/v1/sites/{siteId}/analytics/revenue/summary:
+    post:
+      operationId: site.analytics.revenueSummary
+      summary: Get revenue summary
+      description: Returns revenue from trusted server-side @purchase and @refund
+        system events, grouped by currency (currencies are never mixed or
+        converted). Amounts are exact decimal strings in integer minor units of
+        each currency; `exponent` gives the currency's minor-unit digits.
+        grossMinor and refundsMinor are the confirmed purchase and refund
+        amounts whose occurredAt falls in the range; netMinor is their
+        difference (analytic net, not accounting revenue).
+        averageOrderValueMinor is rounded half up to a minor unit.
+        refundRateSameWindow divides same-range refunds by same-range purchases
+        and can exceed 1. Ordinary events named like system events are never
+        counted. Filters are not supported.
+      tags:
+        - Analytics
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+          description: ID of the site (see List sites).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                timeRange:
+                  $ref: "#/components/schemas/AnalyticsTimeRange6"
+                currency:
+                  type: string
+                  description: Only this ISO 4217 currency code.
+              required:
+                - timeRange
+              additionalProperties: false
+            example:
+              timeRange:
+                kind: preset
+                preset: last_7_days
+                timeZone: UTC
+              currency: USD
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      currencies:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            currency:
+                              type: string
+                              minLength: 3
+                              maxLength: 3
+                            exponent:
+                              anyOf:
+                                - type: integer
+                                  minimum: 0
+                                  maximum: 9007199254740991
+                                - type: "null"
+                            grossMinor:
+                              type: string
+                              pattern: ^-?(?:0|[1-9][0-9]*)$
+                            refundsMinor:
+                              type: string
+                              pattern: ^-?(?:0|[1-9][0-9]*)$
+                            netMinor:
+                              type: string
+                              pattern: ^-?(?:0|[1-9][0-9]*)$
+                            orders:
+                              type: integer
+                              minimum: 0
+                              maximum: 9007199254740991
+                            refunds:
+                              type: integer
+                              minimum: 0
+                              maximum: 9007199254740991
+                            averageOrderValueMinor:
+                              anyOf:
+                                - type: string
+                                  pattern: ^-?(?:0|[1-9][0-9]*)$
+                                - type: "null"
+                            refundRateSameWindow:
+                              anyOf:
+                                - type: number
+                                  minimum: 0
+                                - type: "null"
+                          required:
+                            - currency
+                            - exponent
+                            - grossMinor
+                            - refundsMinor
+                            - netMinor
+                            - orders
+                            - refunds
+                            - averageOrderValueMinor
+                            - refundRateSameWindow
+                          additionalProperties: false
+                      diagnostics:
+                        type: object
+                        properties:
+                          unmatchedRefunds:
+                            type: integer
+                            minimum: 0
+                            maximum: 9007199254740991
+                          currencyMismatchedRefunds:
+                            type: integer
+                            minimum: 0
+                            maximum: 9007199254740991
+                          overRefundedOrders:
+                            type: integer
+                            minimum: 0
+                            maximum: 9007199254740991
+                        required:
+                          - unmatchedRefunds
+                          - currencyMismatchedRefunds
+                          - overRefundedOrders
+                        additionalProperties: false
+                    required:
+                      - currencies
+                      - diagnostics
+                    additionalProperties: false
+                  meta:
+                    $ref: "#/components/schemas/AnalyticsMeta"
+                required:
+                  - data
+                  - meta
+                additionalProperties: false
+              example:
+                data:
+                  currencies:
+                    - currency: USD
+                      exponent: 0
+                      grossMinor: "1299000"
+                      refundsMinor: "45900"
+                      netMinor: "1253100"
+                      orders: 0
+                      refunds: 0
+                      averageOrderValueMinor: "8660"
+                      refundRateSameWindow: 0
+                    - currency: EUR
+                      exponent: 0
+                      grossMinor: "468500"
+                      refundsMinor: "0"
+                      netMinor: "468500"
+                      orders: 0
+                      refunds: 0
+                      averageOrderValueMinor: "5206"
+                      refundRateSameWindow: 0
+                    - currency: JPY
+                      exponent: 0
+                      grossMinor: "2400000"
+                      refundsMinor: "120000"
+                      netMinor: "2280000"
+                      orders: 0
+                      refunds: 0
+                      averageOrderValueMinor: "15000"
+                      refundRateSameWindow: 0
+                  diagnostics:
+                    unmatchedRefunds: 0
+                    currencyMismatchedRefunds: 0
+                    overRefundedOrders: 0
+                meta:
+                  requestId: req_e01a998bec9f
+                  generatedAt: 2026-11-22T08:30:12Z
+                  timeRange:
+                    from: 2026-11-15T00:00:00Z
+                    to: 2026-11-22T00:00:00Z
+                    timeZone: UTC
+                  source: raw
+                  accuracy: exact
+                  filterScope:
+                    requested: auto
+                    resolved: event
+        "400":
+          description: "API v1 error: validation_failed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: validation_failed
+                  message: Request validation failed.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "403":
+          description: "API v1 error: missing_scope."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: missing_scope
+                  message: The API key lacks the required scope.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "404":
+          description: "API v1 error: resource_not_found."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: resource_not_found
+                  message: Resource not found.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "405":
+          description: "API v1 error: method_not_allowed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: method_not_allowed
+                  message: The HTTP method is not allowed for this route.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "406":
+          description: "API v1 error: not_acceptable."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: not_acceptable
+                  message: The requested response media type is not acceptable.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "415":
+          description: "API v1 error: unsupported_media_type."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: unsupported_media_type
+                  message: The request media type is unsupported.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "500":
+          description: "API v1 error: internal_error."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: internal_error
+                  message: An internal error occurred.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "503":
+          description: "API v1 error: data_unavailable."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: data_unavailable
+                  message: Analytics data is temporarily unavailable.
+                  retryable: true
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "504":
+          description: "API v1 error: deadline_exceeded."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: deadline_exceeded
+                  message: The analytics query exceeded its deadline.
+                  retryable: true
+                meta:
+                  requestId: req_01J7EXAMPLE
+      x-api-v1-lifecycle: exposed
+      x-api-v1-scopes: &a36
+        - analytics:read
+      x-required-scopes: *a36
+      x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/analytics/events/search:
     post:
       operationId: site.analytics.eventsSearch
@@ -24746,14 +25086,28 @@ paths:
                             eventKind:
                               type: string
                               const: custom_event
+                            system:
+                              type: boolean
+                            kind:
+                              type: string
+                              enum:
+                                - custom
+                                - observation
+                                - business
+                            eventKey:
+                              type: string
                             occurredAt:
                               type: number
                             receivedAt:
                               type: number
                             sequence:
-                              type: number
+                              type:
+                                - number
+                                - "null"
                             visitId:
-                              type: string
+                              type:
+                                - string
+                                - "null"
                             sessionId:
                               type: string
                             visitorId:
@@ -24829,6 +25183,9 @@ paths:
                       eventId: evt_f1c986cf
                       eventName: signup_completed
                       eventKind: custom_event
+                      system: false
+                      kind: custom
+                      eventKey: eventKey_1
                       occurredAt: 1795334667000
                       receivedAt: 1795334667450
                       sequence: 1
@@ -24853,6 +25210,9 @@ paths:
                       eventId: evt_fb286960
                       eventName: pageview
                       eventKind: custom_event
+                      system: false
+                      kind: custom
+                      eventKey: eventKey_1
                       occurredAt: 1795331987000
                       receivedAt: 1795331987450
                       sequence: 2
@@ -24877,6 +25237,9 @@ paths:
                       eventId: evt_9b7b1085
                       eventName: pageview
                       eventKind: custom_event
+                      system: false
+                      kind: custom
+                      eventKey: eventKey_1
                       occurredAt: 1795327987000
                       receivedAt: 1795327987450
                       sequence: 3
@@ -25067,9 +25430,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a36
+      x-api-v1-scopes: &a37
         - analytics:read
-      x-required-scopes: *a36
+      x-required-scopes: *a37
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -25146,14 +25509,28 @@ paths:
                           eventKind:
                             type: string
                             const: custom_event
+                          system:
+                            type: boolean
+                          kind:
+                            type: string
+                            enum:
+                              - custom
+                              - observation
+                              - business
+                          eventKey:
+                            type: string
                           occurredAt:
                             type: number
                           receivedAt:
                             type: number
                           sequence:
-                            type: number
+                            type:
+                              - number
+                              - "null"
                           visitId:
-                            type: string
+                            type:
+                              - string
+                              - "null"
                           sessionId:
                             type: string
                           visitorId:
@@ -25235,6 +25612,9 @@ paths:
                     eventId: evt_f1c986cf
                     eventName: signup_completed
                     eventKind: custom_event
+                    system: false
+                    kind: custom
+                    eventKey: eventKey_1
                     occurredAt: 1795334667000
                     receivedAt: 1795334667450
                     sequence: 1
@@ -25479,9 +25859,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a37
+      x-api-v1-scopes: &a38
         - analytics:read
-      x-required-scopes: *a37
+      x-required-scopes: *a38
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/event-types:
     post:
@@ -26059,6 +26439,14 @@ paths:
                               type: string
                             label:
                               type: string
+                            kind:
+                              type: string
+                              enum:
+                                - custom
+                                - observation
+                                - business
+                            eventKey:
+                              type: string
                             events:
                               type: number
                             sessions:
@@ -26089,16 +26477,22 @@ paths:
                   items:
                     - key: /pricing
                       label: /pricing
+                      kind: custom
+                      eventKey: eventKey_1
                       events: 7281
                       sessions: 2188
                       visitors: 1672
                     - key: /
                       label: /
+                      kind: custom
+                      eventKey: eventKey_1
                       events: 4680
                       sessions: 1407
                       visitors: 1075
                     - key: /docs/getting-started
                       label: /docs/getting-started
+                      kind: custom
+                      eventKey: eventKey_1
                       events: 2773
                       sessions: 834
                       visitors: 637
@@ -26272,9 +26666,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a38
+      x-api-v1-scopes: &a39
         - analytics:read
-      x-required-scopes: *a38
+      x-required-scopes: *a39
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -26915,81 +27309,13 @@ paths:
                         type: object
                         properties:
                           pages:
-                            type: array
-                            items:
-                              type: object
-                              properties:
-                                label:
-                                  type: string
-                                views:
-                                  type: number
-                                sessions:
-                                  type: number
-                                visitors:
-                                  type: number
-                              required:
-                                - label
-                                - views
-                                - sessions
-                                - visitors
-                              additionalProperties: false
+                            $ref: "#/components/schemas/SiteAnalyticsValue4"
                           countries:
-                            type: array
-                            items:
-                              type: object
-                              properties:
-                                label:
-                                  type: string
-                                views:
-                                  type: number
-                                sessions:
-                                  type: number
-                                visitors:
-                                  type: number
-                              required:
-                                - label
-                                - views
-                                - sessions
-                                - visitors
-                              additionalProperties: false
+                            $ref: "#/components/schemas/SiteAnalyticsValue4"
                           devices:
-                            type: array
-                            items:
-                              type: object
-                              properties:
-                                label:
-                                  type: string
-                                views:
-                                  type: number
-                                sessions:
-                                  type: number
-                                visitors:
-                                  type: number
-                              required:
-                                - label
-                                - views
-                                - sessions
-                                - visitors
-                              additionalProperties: false
+                            $ref: "#/components/schemas/SiteAnalyticsValue4"
                           browsers:
-                            type: array
-                            items:
-                              type: object
-                              properties:
-                                label:
-                                  type: string
-                                views:
-                                  type: number
-                                sessions:
-                                  type: number
-                                visitors:
-                                  type: number
-                              required:
-                                - label
-                                - views
-                                - sessions
-                                - visitors
-                              additionalProperties: false
+                            $ref: "#/components/schemas/SiteAnalyticsValue4"
                         required:
                           - pages
                           - countries
@@ -27003,119 +27329,17 @@ paths:
                             type: object
                             properties:
                               path:
-                                type: array
-                                items:
-                                  type: object
-                                  properties:
-                                    label:
-                                      type: string
-                                    views:
-                                      type: number
-                                    sessions:
-                                      type: number
-                                    visitors:
-                                      type: number
-                                  required:
-                                    - label
-                                    - views
-                                    - sessions
-                                    - visitors
-                                  additionalProperties: false
+                                $ref: "#/components/schemas/SiteAnalyticsValue4"
                               query:
-                                type: array
-                                items:
-                                  type: object
-                                  properties:
-                                    label:
-                                      type: string
-                                    views:
-                                      type: number
-                                    sessions:
-                                      type: number
-                                    visitors:
-                                      type: number
-                                  required:
-                                    - label
-                                    - views
-                                    - sessions
-                                    - visitors
-                                  additionalProperties: false
+                                $ref: "#/components/schemas/SiteAnalyticsValue4"
                               title:
-                                type: array
-                                items:
-                                  type: object
-                                  properties:
-                                    label:
-                                      type: string
-                                    views:
-                                      type: number
-                                    sessions:
-                                      type: number
-                                    visitors:
-                                      type: number
-                                  required:
-                                    - label
-                                    - views
-                                    - sessions
-                                    - visitors
-                                  additionalProperties: false
+                                $ref: "#/components/schemas/SiteAnalyticsValue4"
                               hostname:
-                                type: array
-                                items:
-                                  type: object
-                                  properties:
-                                    label:
-                                      type: string
-                                    views:
-                                      type: number
-                                    sessions:
-                                      type: number
-                                    visitors:
-                                      type: number
-                                  required:
-                                    - label
-                                    - views
-                                    - sessions
-                                    - visitors
-                                  additionalProperties: false
+                                $ref: "#/components/schemas/SiteAnalyticsValue4"
                               entry:
-                                type: array
-                                items:
-                                  type: object
-                                  properties:
-                                    label:
-                                      type: string
-                                    views:
-                                      type: number
-                                    sessions:
-                                      type: number
-                                    visitors:
-                                      type: number
-                                  required:
-                                    - label
-                                    - views
-                                    - sessions
-                                    - visitors
-                                  additionalProperties: false
+                                $ref: "#/components/schemas/SiteAnalyticsValue4"
                               exit:
-                                type: array
-                                items:
-                                  type: object
-                                  properties:
-                                    label:
-                                      type: string
-                                    views:
-                                      type: number
-                                    sessions:
-                                      type: number
-                                    visitors:
-                                      type: number
-                                  required:
-                                    - label
-                                    - views
-                                    - sessions
-                                    - visitors
-                                  additionalProperties: false
+                                $ref: "#/components/schemas/SiteAnalyticsValue4"
                             required:
                               - path
                               - query
@@ -27128,43 +27352,9 @@ paths:
                             type: object
                             properties:
                               domain:
-                                type: array
-                                items:
-                                  type: object
-                                  properties:
-                                    label:
-                                      type: string
-                                    views:
-                                      type: number
-                                    sessions:
-                                      type: number
-                                    visitors:
-                                      type: number
-                                  required:
-                                    - label
-                                    - views
-                                    - sessions
-                                    - visitors
-                                  additionalProperties: false
+                                $ref: "#/components/schemas/SiteAnalyticsValue4"
                               link:
-                                type: array
-                                items:
-                                  type: object
-                                  properties:
-                                    label:
-                                      type: string
-                                    views:
-                                      type: number
-                                    sessions:
-                                      type: number
-                                    visitors:
-                                      type: number
-                                  required:
-                                    - label
-                                    - views
-                                    - sessions
-                                    - visitors
-                                  additionalProperties: false
+                                $ref: "#/components/schemas/SiteAnalyticsValue4"
                             required:
                               - domain
                               - link
@@ -27173,100 +27363,15 @@ paths:
                             type: object
                             properties:
                               browser:
-                                type: array
-                                items:
-                                  type: object
-                                  properties:
-                                    label:
-                                      type: string
-                                    views:
-                                      type: number
-                                    sessions:
-                                      type: number
-                                    visitors:
-                                      type: number
-                                  required:
-                                    - label
-                                    - views
-                                    - sessions
-                                    - visitors
-                                  additionalProperties: false
+                                $ref: "#/components/schemas/SiteAnalyticsValue4"
                               osVersion:
-                                type: array
-                                items:
-                                  type: object
-                                  properties:
-                                    label:
-                                      type: string
-                                    views:
-                                      type: number
-                                    sessions:
-                                      type: number
-                                    visitors:
-                                      type: number
-                                  required:
-                                    - label
-                                    - views
-                                    - sessions
-                                    - visitors
-                                  additionalProperties: false
+                                $ref: "#/components/schemas/SiteAnalyticsValue4"
                               deviceType:
-                                type: array
-                                items:
-                                  type: object
-                                  properties:
-                                    label:
-                                      type: string
-                                    views:
-                                      type: number
-                                    sessions:
-                                      type: number
-                                    visitors:
-                                      type: number
-                                  required:
-                                    - label
-                                    - views
-                                    - sessions
-                                    - visitors
-                                  additionalProperties: false
+                                $ref: "#/components/schemas/SiteAnalyticsValue4"
                               language:
-                                type: array
-                                items:
-                                  type: object
-                                  properties:
-                                    label:
-                                      type: string
-                                    views:
-                                      type: number
-                                    sessions:
-                                      type: number
-                                    visitors:
-                                      type: number
-                                  required:
-                                    - label
-                                    - views
-                                    - sessions
-                                    - visitors
-                                  additionalProperties: false
+                                $ref: "#/components/schemas/SiteAnalyticsValue4"
                               screenSize:
-                                type: array
-                                items:
-                                  type: object
-                                  properties:
-                                    label:
-                                      type: string
-                                    views:
-                                      type: number
-                                    sessions:
-                                      type: number
-                                    visitors:
-                                      type: number
-                                  required:
-                                    - label
-                                    - views
-                                    - sessions
-                                    - visitors
-                                  additionalProperties: false
+                                $ref: "#/components/schemas/SiteAnalyticsValue4"
                             required:
                               - browser
                               - osVersion
@@ -27343,53 +27448,77 @@ paths:
                   breakdowns:
                     pages:
                       - label: /pricing
+                        kind: custom
+                        eventKey: eventKey_1
                         views: 9
                         sessions: 3
                         visitors: 2
                       - label: /
+                        kind: custom
+                        eventKey: eventKey_1
                         views: 5
                         sessions: 2
                         visitors: 2
                       - label: /docs/getting-started
+                        kind: custom
+                        eventKey: eventKey_1
                         views: 2
                         sessions: 1
                         visitors: 1
                     countries:
                       - label: /pricing
+                        kind: custom
+                        eventKey: eventKey_1
                         views: 9
                         sessions: 3
                         visitors: 2
                       - label: /
+                        kind: custom
+                        eventKey: eventKey_1
                         views: 5
                         sessions: 2
                         visitors: 2
                       - label: /docs/getting-started
+                        kind: custom
+                        eventKey: eventKey_1
                         views: 2
                         sessions: 1
                         visitors: 1
                     devices:
                       - label: /pricing
+                        kind: custom
+                        eventKey: eventKey_1
                         views: 9
                         sessions: 3
                         visitors: 2
                       - label: /
+                        kind: custom
+                        eventKey: eventKey_1
                         views: 5
                         sessions: 2
                         visitors: 2
                       - label: /docs/getting-started
+                        kind: custom
+                        eventKey: eventKey_1
                         views: 2
                         sessions: 1
                         visitors: 1
                     browsers:
                       - label: /pricing
+                        kind: custom
+                        eventKey: eventKey_1
                         views: 9
                         sessions: 3
                         visitors: 2
                       - label: /
+                        kind: custom
+                        eventKey: eventKey_1
                         views: 5
                         sessions: 2
                         visitors: 2
                       - label: /docs/getting-started
+                        kind: custom
+                        eventKey: eventKey_1
                         views: 2
                         sessions: 1
                         visitors: 1
@@ -27397,172 +27526,250 @@ paths:
                     page:
                       path:
                         - label: /pricing
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 9
                           sessions: 3
                           visitors: 2
                         - label: /
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 5
                           sessions: 2
                           visitors: 2
                         - label: /docs/getting-started
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 2
                           sessions: 1
                           visitors: 1
                       query:
                         - label: /pricing
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 9
                           sessions: 3
                           visitors: 2
                         - label: /
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 5
                           sessions: 2
                           visitors: 2
                         - label: /docs/getting-started
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 2
                           sessions: 1
                           visitors: 1
                       title:
                         - label: /pricing
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 9
                           sessions: 3
                           visitors: 2
                         - label: /
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 5
                           sessions: 2
                           visitors: 2
                         - label: /docs/getting-started
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 2
                           sessions: 1
                           visitors: 1
                       hostname:
                         - label: /pricing
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 9
                           sessions: 3
                           visitors: 2
                         - label: /
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 5
                           sessions: 2
                           visitors: 2
                         - label: /docs/getting-started
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 2
                           sessions: 1
                           visitors: 1
                       entry:
                         - label: /pricing
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 9
                           sessions: 3
                           visitors: 2
                         - label: /
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 5
                           sessions: 2
                           visitors: 2
                         - label: /docs/getting-started
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 2
                           sessions: 1
                           visitors: 1
                       exit:
                         - label: /pricing
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 9
                           sessions: 3
                           visitors: 2
                         - label: /
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 5
                           sessions: 2
                           visitors: 2
                         - label: /docs/getting-started
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 2
                           sessions: 1
                           visitors: 1
                     source:
                       domain:
                         - label: /pricing
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 9
                           sessions: 3
                           visitors: 2
                         - label: /
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 5
                           sessions: 2
                           visitors: 2
                         - label: /docs/getting-started
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 2
                           sessions: 1
                           visitors: 1
                       link:
                         - label: /pricing
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 9
                           sessions: 3
                           visitors: 2
                         - label: /
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 5
                           sessions: 2
                           visitors: 2
                         - label: /docs/getting-started
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 2
                           sessions: 1
                           visitors: 1
                     client:
                       browser:
                         - label: /pricing
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 9
                           sessions: 3
                           visitors: 2
                         - label: /
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 5
                           sessions: 2
                           visitors: 2
                         - label: /docs/getting-started
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 2
                           sessions: 1
                           visitors: 1
                       osVersion:
                         - label: /pricing
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 9
                           sessions: 3
                           visitors: 2
                         - label: /
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 5
                           sessions: 2
                           visitors: 2
                         - label: /docs/getting-started
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 2
                           sessions: 1
                           visitors: 1
                       deviceType:
                         - label: /pricing
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 9
                           sessions: 3
                           visitors: 2
                         - label: /
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 5
                           sessions: 2
                           visitors: 2
                         - label: /docs/getting-started
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 2
                           sessions: 1
                           visitors: 1
                       language:
                         - label: /pricing
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 9
                           sessions: 3
                           visitors: 2
                         - label: /
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 5
                           sessions: 2
                           visitors: 2
                         - label: /docs/getting-started
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 2
                           sessions: 1
                           visitors: 1
                       screenSize:
                         - label: /pricing
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 9
                           sessions: 3
                           visitors: 2
                         - label: /
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 5
                           sessions: 2
                           visitors: 2
                         - label: /docs/getting-started
+                          kind: custom
+                          eventKey: eventKey_1
                           views: 2
                           sessions: 1
                           visitors: 1
@@ -27828,9 +28035,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a39
+      x-api-v1-scopes: &a40
         - analytics:read
-      x-required-scopes: *a39
+      x-required-scopes: *a40
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -28674,9 +28881,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a40
+      x-api-v1-scopes: &a41
         - analytics:read
-      x-required-scopes: *a40
+      x-required-scopes: *a41
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -29540,9 +29747,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a41
+      x-api-v1-scopes: &a42
         - analytics:read
-      x-required-scopes: *a41
+      x-required-scopes: *a42
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -30034,9 +30241,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a42
+      x-api-v1-scopes: &a43
         - analytics:read
-      x-required-scopes: *a42
+      x-required-scopes: *a43
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/sessions/detail:
     post:
@@ -30541,9 +30748,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a43
+      x-api-v1-scopes: &a44
         - analytics:read
-      x-required-scopes: *a43
+      x-required-scopes: *a44
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/journey-events/detail:
     post:
@@ -30622,14 +30829,28 @@ paths:
                             type: string
                           eventName:
                             type: string
+                          system:
+                            type: boolean
+                          kind:
+                            type: string
+                            enum:
+                              - custom
+                              - observation
+                              - business
+                          eventKey:
+                            type: string
                           occurredAt:
                             type: number
                           receivedAt:
                             type: number
                           sequence:
-                            type: number
+                            type:
+                              - number
+                              - "null"
                           visitId:
-                            type: string
+                            type:
+                              - string
+                              - "null"
                           sessionId:
                             type: string
                           visitorId:
@@ -30711,6 +30932,9 @@ paths:
                     userId: user_1042
                     eventId: evt_f1c986cf
                     eventName: signup_completed
+                    system: false
+                    kind: custom
+                    eventKey: eventKey_1
                     occurredAt: 1795334667000
                     receivedAt: 1795334667450
                     sequence: 1
@@ -30953,9 +31177,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a44
+      x-api-v1-scopes: &a45
         - analytics:read
-      x-required-scopes: *a44
+      x-required-scopes: *a45
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/visitors/search:
     post:
@@ -31880,9 +32104,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a45
+      x-api-v1-scopes: &a46
         - analytics:read
-      x-required-scopes: *a45
+      x-required-scopes: *a46
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -32753,9 +32977,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a46
+      x-api-v1-scopes: &a47
         - analytics:read
-      x-required-scopes: *a46
+      x-required-scopes: *a47
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -33591,9 +33815,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a47
+      x-api-v1-scopes: &a48
         - analytics:read
-      x-required-scopes: *a47
+      x-required-scopes: *a48
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -34440,9 +34664,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a48
+      x-api-v1-scopes: &a49
         - analytics:read
-      x-required-scopes: *a48
+      x-required-scopes: *a49
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -35277,9 +35501,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a49
+      x-api-v1-scopes: &a50
         - analytics:read
-      x-required-scopes: *a49
+      x-required-scopes: *a50
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -35922,9 +36146,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a50
+      x-api-v1-scopes: &a51
         - analytics:read
-      x-required-scopes: *a50
+      x-required-scopes: *a51
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/realtime/active-visitors:
     post:
@@ -36159,9 +36383,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a51
+      x-api-v1-scopes: &a52
         - analytics:read
-      x-required-scopes: *a51
+      x-required-scopes: *a52
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/realtime/events:
     post:
@@ -36604,9 +36828,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a52
+      x-api-v1-scopes: &a53
         - analytics:read
-      x-required-scopes: *a52
+      x-required-scopes: *a53
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/realtime/sessions:
     post:
@@ -37001,9 +37225,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a53
+      x-api-v1-scopes: &a54
         - analytics:read
-      x-required-scopes: *a53
+      x-required-scopes: *a54
       x-api-v1-batch-eligible: true
   /api/v1/sites:
     get:
@@ -37259,9 +37483,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a54
+      x-api-v1-scopes: &a55
         - site:read
-      x-required-scopes: *a54
+      x-required-scopes: *a55
       x-api-v1-batch-eligible: false
     post:
       operationId: sites.create
@@ -37492,9 +37716,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a55
+      x-api-v1-scopes: &a56
         - site:write
-      x-required-scopes: *a55
+      x-required-scopes: *a56
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}:
     get:
@@ -37624,9 +37848,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a56
+      x-api-v1-scopes: &a57
         - site:read
-      x-required-scopes: *a56
+      x-required-scopes: *a57
       x-api-v1-batch-eligible: false
     patch:
       operationId: sites.update
@@ -37874,9 +38098,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a57
+      x-api-v1-scopes: &a58
         - site:write
-      x-required-scopes: *a57
+      x-required-scopes: *a58
       x-api-v1-batch-eligible: false
     delete:
       operationId: sites.delete
@@ -37975,9 +38199,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a58
+      x-api-v1-scopes: &a59
         - site:write
-      x-required-scopes: *a58
+      x-required-scopes: *a59
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/settings/tracking:
     get:
@@ -38109,9 +38333,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a59
+      x-api-v1-scopes: &a60
         - site_config:read
-      x-required-scopes: *a59
+      x-required-scopes: *a60
       x-api-v1-batch-eligible: false
     patch:
       operationId: settings.tracking.update
@@ -38356,9 +38580,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a60
+      x-api-v1-scopes: &a61
         - site_config:write
-      x-required-scopes: *a60
+      x-required-scopes: *a61
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/settings/privacy:
     get:
@@ -38479,9 +38703,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a61
+      x-api-v1-scopes: &a62
         - site_config:read
-      x-required-scopes: *a61
+      x-required-scopes: *a62
       x-api-v1-batch-eligible: false
     patch:
       operationId: settings.privacy.update
@@ -38690,9 +38914,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a62
+      x-api-v1-scopes: &a63
         - site_config:write
-      x-required-scopes: *a62
+      x-required-scopes: *a63
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/settings/sharing:
     get:
@@ -38808,9 +39032,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a63
+      x-api-v1-scopes: &a64
         - site_config:read
-      x-required-scopes: *a63
+      x-required-scopes: *a64
       x-api-v1-batch-eligible: false
     patch:
       operationId: settings.sharing.update
@@ -39038,9 +39262,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a64
+      x-api-v1-scopes: &a65
         - site_config:write
-      x-required-scopes: *a64
+      x-required-scopes: *a65
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/settings/tracking-script:
     get:
@@ -39190,9 +39414,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a65
+      x-api-v1-scopes: &a66
         - site_config:read
-      x-required-scopes: *a65
+      x-required-scopes: *a66
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/funnels:
     get:
@@ -39509,9 +39733,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a66
+      x-api-v1-scopes: &a67
         - analysis:read
-      x-required-scopes: *a66
+      x-required-scopes: *a67
       x-api-v1-batch-eligible: false
     post:
       operationId: funnels.create
@@ -39815,9 +40039,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a67
+      x-api-v1-scopes: &a68
         - analysis:write
-      x-required-scopes: *a67
+      x-required-scopes: *a68
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/funnels/{funnelId}:
     get:
@@ -39965,9 +40189,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a68
+      x-api-v1-scopes: &a69
         - analysis:read
-      x-required-scopes: *a68
+      x-required-scopes: *a69
       x-api-v1-batch-eligible: false
     patch:
       operationId: funnels.update
@@ -40267,9 +40491,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a69
+      x-api-v1-scopes: &a70
         - analysis:write
-      x-required-scopes: *a69
+      x-required-scopes: *a70
       x-api-v1-batch-eligible: false
     delete:
       operationId: funnels.delete
@@ -40421,9 +40645,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a70
+      x-api-v1-scopes: &a71
         - analysis:write
-      x-required-scopes: *a70
+      x-required-scopes: *a71
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/annotations:
     get:
@@ -40682,9 +40906,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a71
+      x-api-v1-scopes: &a72
         - analysis:read
-      x-required-scopes: *a71
+      x-required-scopes: *a72
       x-api-v1-batch-eligible: false
     post:
       operationId: annotations.create
@@ -40905,9 +41129,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a72
+      x-api-v1-scopes: &a73
         - analysis:write
-      x-required-scopes: *a72
+      x-required-scopes: *a73
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/annotations/{annotationId}:
     get:
@@ -41036,9 +41260,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a73
+      x-api-v1-scopes: &a74
         - analysis:read
-      x-required-scopes: *a73
+      x-required-scopes: *a74
       x-api-v1-batch-eligible: false
     patch:
       operationId: annotations.update
@@ -41263,9 +41487,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a74
+      x-api-v1-scopes: &a75
         - analysis:write
-      x-required-scopes: *a74
+      x-required-scopes: *a75
       x-api-v1-batch-eligible: false
     delete:
       operationId: annotations.delete
@@ -41372,9 +41596,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a75
+      x-api-v1-scopes: &a76
         - analysis:write
-      x-required-scopes: *a75
+      x-required-scopes: *a76
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/goals:
     get:
@@ -41643,9 +41867,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a76
+      x-api-v1-scopes: &a77
         - analysis:read
-      x-required-scopes: *a76
+      x-required-scopes: *a77
       x-api-v1-batch-eligible: false
     post:
       operationId: goals.create
@@ -41892,9 +42116,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a77
+      x-api-v1-scopes: &a78
         - analysis:write
-      x-required-scopes: *a77
+      x-required-scopes: *a78
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/goals/{goalId}:
     get:
@@ -42032,9 +42256,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a78
+      x-api-v1-scopes: &a79
         - analysis:read
-      x-required-scopes: *a78
+      x-required-scopes: *a79
       x-api-v1-batch-eligible: false
     patch:
       operationId: goals.update
@@ -42295,9 +42519,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a79
+      x-api-v1-scopes: &a80
         - analysis:write
-      x-required-scopes: *a79
+      x-required-scopes: *a80
       x-api-v1-batch-eligible: false
     delete:
       operationId: goals.delete
@@ -42449,9 +42673,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a80
+      x-api-v1-scopes: &a81
         - analysis:write
-      x-required-scopes: *a80
+      x-required-scopes: *a81
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/saved-filters:
     get:
@@ -42797,9 +43021,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a81
+      x-api-v1-scopes: &a82
         - analysis:read
-      x-required-scopes: *a81
+      x-required-scopes: *a82
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/saved-filters/{savedFilterId}:
     get:
@@ -43058,9 +43282,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a82
+      x-api-v1-scopes: &a83
         - analysis:read
-      x-required-scopes: *a82
+      x-required-scopes: *a83
       x-api-v1-batch-eligible: true
   /api/v1/batch:
     post:
@@ -43358,9 +43582,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a83
+      x-api-v1-scopes: &a84
         - analytics:read
-      x-required-scopes: *a83
+      x-required-scopes: *a84
       x-api-v1-batch-eligible: false
   /collect:
     post:
@@ -43370,7 +43594,7 @@ paths:
       tags:
         - Ingestion
       x-required-scopes: []
-      security: &a84 []
+      security: &a85 []
       requestBody:
         description: Tracker event payload. The tracker SDK is the authoritative
           producer for this ingestion protocol.
@@ -43381,7 +43605,7 @@ paths:
               additionalProperties: true
             example: {}
       responses:
-        "200": &a85
+        "200": &a86
           description: JSON response. The response shape is owned by the dashboard
             protocol and is not part of the public API v1 contract.
           content:
@@ -43389,7 +43613,7 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
-        "400": &a86
+        "400": &a87
           description: Error response.
           content:
             application/json:
@@ -43403,7 +43627,7 @@ paths:
       tags:
         - Ingestion
       x-required-scopes: []
-      security: *a84
+      security: *a85
       parameters:
         - name: siteId
           in: query
@@ -43451,10 +43675,10 @@ paths:
       tags:
         - Discovery
       x-required-scopes: []
-      security: *a84
+      security: *a85
       responses:
-        "200": *a85
-        "400": *a86
+        "200": *a86
+        "400": *a87
   /.well-known/skills.json:
     get:
       operationId: wellKnown.skills
@@ -43463,10 +43687,10 @@ paths:
       tags:
         - Discovery
       x-required-scopes: []
-      security: *a84
+      security: *a85
       responses:
-        "200": *a85
-        "400": *a86
+        "200": *a86
+        "400": *a87
   /.well-known/health:
     get:
       operationId: wellKnown.health
@@ -43475,10 +43699,10 @@ paths:
       tags:
         - Health
       x-required-scopes: []
-      security: *a84
+      security: *a85
       responses:
-        "200": *a85
-        "400": *a86
+        "200": *a86
+        "400": *a87
 components:
   schemas:
     Meta:
@@ -44261,7 +44485,9 @@ components:
       type: object
       properties:
         visitId:
-          type: string
+          type:
+            - string
+            - "null"
         sessionId:
           type: string
         visitorId:
@@ -46869,6 +47095,33 @@ components:
           - label
           - type
           - description
+        additionalProperties: false
+    SiteAnalyticsValue4:
+      type: array
+      items:
+        type: object
+        properties:
+          label:
+            type: string
+          kind:
+            type: string
+            enum:
+              - custom
+              - observation
+              - business
+          eventKey:
+            type: string
+          views:
+            type: number
+          sessions:
+            type: number
+          visitors:
+            type: number
+        required:
+          - label
+          - views
+          - sessions
+          - visitors
         additionalProperties: false
     FunnelsSteps:
       minItems: 1

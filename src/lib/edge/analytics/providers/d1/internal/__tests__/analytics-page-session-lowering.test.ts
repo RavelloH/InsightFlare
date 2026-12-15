@@ -276,7 +276,7 @@ function setupSites(db: DatabaseSync): {
     "INSERT INTO site_identities (site_id) VALUES (?)",
   );
   const insertEventName = db.prepare(
-    "INSERT INTO custom_event_names (site_id, name, last_seen_at, site_pk) VALUES (?, ?, ?, ?)",
+    "INSERT INTO event_names (site_pk, name, created_at) SELECT ?4, ?2, ?3 FROM site_identities WHERE site_id = ?1 AND site_pk = ?4",
   );
   const makeSite = (id: string): SiteSeed => {
     insertSite.run(id);
@@ -285,7 +285,9 @@ function setupSites(db: DatabaseSync): {
       .get(id) as { site_pk: number };
     insertEventName.run(id, "activity", 1, row.site_pk);
     const name = db
-      .prepare("SELECT id FROM custom_event_names WHERE site_id = ?")
+      .prepare(
+        "SELECT n.id FROM event_names n JOIN site_identities s ON s.site_pk = n.site_pk WHERE s.site_id = ?",
+      )
       .get(id) as { id: number };
     return { id, key: row.site_pk, eventNameId: name.id };
   };
@@ -312,10 +314,11 @@ function insertPage(db: DatabaseSync, page: PageSeed): void {
 
 function insertEvent(db: DatabaseSync, event: EventSeed): void {
   db.prepare(
-    `INSERT INTO custom_events (
-      event_id, site_id, site_pk, visit_id, event_name_id, occurred_at,
-      received_at, node_count, value_count
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)`,
+    // ?2 (site_id) is implied by site_pk in the M3 events table.
+    `INSERT INTO events (
+      event_id, site_pk, visit_id, event_name_id, occurred_at, received_at,
+      source, properties_json, node_count, payload_bytes
+    ) VALUES (?1, ?3, ?4, ?5, ?6, ?7, 'browser', '{}', 1, 2)`,
   ).run(
     event.eventId,
     event.site.id,
@@ -363,10 +366,10 @@ function ensureEventNameId(
   name: string,
 ): number {
   db.prepare(
-    "INSERT INTO custom_event_names (site_id, name, last_seen_at, site_pk) VALUES (?, ?, ?, ?) ON CONFLICT(site_pk, name) DO NOTHING",
+    "INSERT INTO event_names (site_pk, name, created_at) SELECT ?4, ?2, ?3 FROM site_identities WHERE site_id = ?1 AND site_pk = ?4 ON CONFLICT(owner_scope, name) DO NOTHING",
   ).run(site.id, name, 1, site.key);
   const row = db
-    .prepare("SELECT id FROM custom_event_names WHERE site_pk = ? AND name = ?")
+    .prepare("SELECT id FROM event_names WHERE owner_scope = ? AND name = ?")
     .get(site.key, name) as { readonly id: number };
   return row.id;
 }
@@ -2024,11 +2027,10 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
         occurredAt: 130,
       });
 
-      // The event table has a valid foreign key to the other site's name, but
-      // the D1 native Event carrier is site scoped and requires a same-site
-      // dictionary match. Projecting away event.name must keep that source
-      // row domain instead of dropping the join with the dead value slot.
-      const dictionaryOwner = addPage(
+      // An Event referencing another site's name is rejected by the M3
+      // composite owner foreign key, so cross-site dictionary rows cannot
+      // exist; the page remains as a same-site row without events.
+      addPage(
         db,
         siteA,
         "project-dictionary-owner",
@@ -2036,13 +2038,15 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
         30,
         "/dictionary",
       );
-      insertEvent(db, {
-        eventId: "project-cross-site-name",
-        site: siteA,
-        visit: dictionaryOwner,
-        occurredAt: 30,
-        eventNameId: siteB.eventNameId,
-      });
+      expect(() =>
+        insertEvent(db, {
+          eventId: "project-cross-site-name",
+          site: siteA,
+          visit: { visitId: "project-dictionary-owner" } as never,
+          occurredAt: 30,
+          eventNameId: siteB.eventNameId,
+        }),
+      ).toThrow(/FOREIGN KEY/);
 
       // The event is site A data whose FK points at a site B visit. Projecting
       // away observation.session must not remove the declared owner carrier
@@ -2353,7 +2357,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
         .prepare("PRAGMA table_info(visits)")
         .all() as Array<{ readonly name: string; readonly notnull: number }>;
       const eventNameNullability = db
-        .prepare("PRAGMA table_info(custom_event_names)")
+        .prepare("PRAGMA table_info(event_names)")
         .all() as Array<{ readonly name: string; readonly notnull: number }>;
       for (const [column, schemaColumn] of [
         ["pathname", schema.visits.columns.pathname],
@@ -2369,7 +2373,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
           `${column} migrated nullability`,
         ).toBe(1);
       }
-      expect(schema.custom_event_names.columns.name.nullable).toBe(false);
+      expect(schema.event_names.columns.name.nullable).toBe(false);
       expect(
         eventNameNullability.find((item) => item.name === "name")?.notnull,
       ).toBe(1);
@@ -2660,7 +2664,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
         /SEARCH \w+ USING INDEX idx_visits_site_pk_started_at \(site_pk=\? AND started_at>\? AND started_at<\?\)/u,
       );
       expect(explain).toMatch(
-        /SEARCH \w+ USING INDEX idx_custom_events_site_pk_time \(site_pk=\? AND occurred_at>\? AND occurred_at<\?\)/u,
+        /SEARCH \w+ USING INDEX idx_events_site_time \(site_pk=\? AND occurred_at>\? AND occurred_at<\?\)/u,
       );
       expect(explain).toMatch(
         /SEARCH \w+ USING INDEX sqlite_autoindex_visits_1 \(visit_id=\?\)/u,
@@ -3546,7 +3550,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
           /SEARCH \w+ USING INDEX idx_visits_site_pk_started_at \(site_pk=\? AND started_at>\? AND started_at<\?\)/u,
         );
         expect(explainText).toMatch(
-          /SEARCH \w+ USING INDEX idx_custom_events_site_pk_time \(site_pk=\? AND occurred_at>\? AND occurred_at<\?\)/u,
+          /SEARCH \w+ USING INDEX idx_events_site_time \(site_pk=\? AND occurred_at>\? AND occurred_at<\?\)/u,
         );
         const countExplain = (pattern: RegExp) =>
           explain.filter((line) => pattern.test(line)).length;
@@ -3562,7 +3566,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
               /SEARCH \w+ USING INDEX idx_visits_site_pk_started_at \(site_pk=\? AND started_at>\? AND started_at<\?\)/u,
             ),
             eventRangeIndexSearches: countExplain(
-              /SEARCH \w+ USING INDEX idx_custom_events_site_pk_time \(site_pk=\? AND occurred_at>\? AND occurred_at<\?\)/u,
+              /SEARCH \w+ USING INDEX idx_events_site_time \(site_pk=\? AND occurred_at>\? AND occurred_at<\?\)/u,
             ),
             visitPrimaryKeyLookups: countExplain(
               /SEARCH \w+ USING INTEGER PRIMARY KEY \(rowid=\?\)/u,
@@ -3659,14 +3663,15 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
             pageRangeIndexSearches: count(
               /idx_visits_site_pk_started_at \(site_pk=\? AND started_at>\? AND started_at<\?\)/u,
             ),
+            // Name-bounded branches may seek the (site, name, time) index.
             eventRangeIndexSearches: count(
-              /idx_custom_events_site_pk_time \(site_pk=\? AND occurred_at>\? AND occurred_at<\?\)/u,
+              /idx_events_site_(?:name_)?time \(site_pk=\? AND (?:event_name_id=\? AND )?occurred_at>\? AND occurred_at<\?\)/u,
             ),
             visitIdUniqueIndexSearches: count(
               /sqlite_autoindex_visits_1 \(visit_id=\?\)/u,
             ),
             eventIdUniqueIndexSearches: count(
-              /sqlite_autoindex_custom_events_1 \(event_id=\?\)/u,
+              /sqlite_autoindex_events_1 \(site_pk=\? AND event_id=\?\)/u,
             ),
           },
         });
@@ -3685,23 +3690,28 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
         { leafCount: 12, kind: "supported" },
       ]);
       expect(boundaryCosts[0]).toMatchObject({
-        sqlBytes: 49_629,
+        // M3 baseline: shorter events/event_names SQL; the uniqueness lookup
+        // is now (site_pk, event_id). Without ANALYZE statistics SQLite seeks
+        // some set-operation carriers by the (site_pk, event_id) unique prefix
+        // (already sorted for the set operation) instead of the time range;
+        // they stay site-bounded (no SCAN). No production caller uses this.
+        sqlBytes: 49_370,
         bindings: 54,
         cteCount: 12,
         explain: {
           pageRangeIndexSearches: 5,
-          eventRangeIndexSearches: 5,
+          eventRangeIndexSearches: 4,
           visitIdUniqueIndexSearches: 17,
           eventIdUniqueIndexSearches: 8,
         },
       });
       expect(boundaryCosts[1]).toMatchObject({
-        sqlBytes: 67_403,
+        sqlBytes: 67_116,
         bindings: 74,
         cteCount: 16,
         explain: {
           pageRangeIndexSearches: 7,
-          eventRangeIndexSearches: 7,
+          eventRangeIndexSearches: 4,
           visitIdUniqueIndexSearches: 25,
           eventIdUniqueIndexSearches: 12,
         },
@@ -3712,7 +3722,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
         and: {
           statements: 1,
           bindings: 21,
-          sqlBytes: 20_574,
+          sqlBytes: 20_486,
           explain: {
             visitPrimaryKeyLookups: 1,
           },
@@ -3720,7 +3730,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
         or: {
           statements: 1,
           bindings: 17,
-          sqlBytes: 16_145,
+          sqlBytes: 16_063,
           explain: {
             visitPrimaryKeyLookups: 1,
           },
@@ -3728,7 +3738,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
         not: {
           statements: 1,
           bindings: 16,
-          sqlBytes: 16_765,
+          sqlBytes: 16_684,
           explain: {
             visitPrimaryKeyLookups: 1,
           },
@@ -3736,7 +3746,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
         "nested-and-not": {
           statements: 1,
           bindings: 21,
-          sqlBytes: 21_104,
+          sqlBytes: 21_016,
           explain: {
             visitPrimaryKeyLookups: 1,
           },
@@ -3744,7 +3754,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
         "or-set-operation": {
           statements: 1,
           bindings: 21,
-          sqlBytes: 20_927,
+          sqlBytes: 20_839,
           explain: {
             visitPrimaryKeyLookups: 1,
           },
@@ -3753,7 +3763,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
       expect(costs["six-leaf-mixed"]).toMatchObject({
         statements: 1,
         bindings: 44,
-        sqlBytes: 41_187,
+        sqlBytes: 40_942,
         cteCount: 10,
         explain: {
           pageRangeIndexSearches: 4,
@@ -3983,7 +3993,8 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
         390,
         "/owner",
       );
-      event("purchase-at-read-start", siteA, readStartOwner, 0, "purchase");
+      // M3 requires occurred_at > 0: the earliest representable read-range instant.
+      event("purchase-at-read-start", siteA, readStartOwner, 1, "purchase");
       page(siteA, "read-start-candidate", "s-read-start", 160, "/other");
 
       const readEndOwner = page(
@@ -4072,14 +4083,17 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
         396,
         "/owner",
       );
-      event(
-        "site-a-event-with-site-b-name-id",
-        siteA,
-        crossNameOwner,
-        63,
-        "purchase",
-        siteBPurchaseId,
-      );
+      // M3 composite owner FK: a site A Event cannot reference a site B name.
+      expect(() =>
+        event(
+          "site-a-event-with-site-b-name-id",
+          siteA,
+          crossNameOwner,
+          63,
+          "purchase",
+          siteBPurchaseId,
+        ),
+      ).toThrow(/FOREIGN KEY/);
       void crossNameCandidate;
 
       page(siteA, "cross-owner-candidate", "s-cross-owner", 175, "/other");
@@ -4282,10 +4296,10 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
                 /SEARCH \w+ USING INDEX idx_visits_site_pk_started_at \(site_pk=\? AND started_at>\? AND started_at<\?\)/u,
               ),
               eventRangeIndexSearches: countExplain(
-                /SEARCH \w+ USING INDEX idx_custom_events_site_pk_time \(site_pk=\? AND occurred_at>\? AND occurred_at<\?\)/u,
+                /SEARCH \w+ USING INDEX idx_events_site_time \(site_pk=\? AND occurred_at>\? AND occurred_at<\?\)/u,
               ),
               eventTimeRangeSearches: countExplain(
-                /SEARCH \w+ USING INDEX idx_custom_events_site_pk_time \(site_pk=\? AND occurred_at>\? AND occurred_at<\?\)/u,
+                /SEARCH \w+ USING INDEX idx_events_site_time \(site_pk=\? AND occurred_at>\? AND occurred_at<\?\)/u,
               ),
               integerPrimaryKeyLookups: countExplain(
                 /USING INTEGER PRIMARY KEY \(rowid=\?\)/u,
@@ -4301,7 +4315,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
             "char(9, 10, 11, 12, 13, 32, 160",
           );
           expect(explain).toMatch(
-            /SEARCH \w+ USING INDEX idx_custom_events_site_pk_time \(site_pk=\? AND occurred_at>\? AND occurred_at<\?\)/u,
+            /SEARCH \w+ USING INDEX idx_events_site_time \(site_pk=\? AND occurred_at>\? AND occurred_at<\?\)/u,
           );
           expect(
             countExplain(/USING INTEGER PRIMARY KEY \(rowid=\?\)/u),
@@ -4316,7 +4330,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
       expect(observedCosts["event-only"]).toMatchObject({
         statements: 1,
         bindings: 16,
-        sqlLength: 13_940,
+        sqlLength: 13_730,
         explain: {
           eventTimeRangeSearches: 2,
           integerPrimaryKeyLookups: 3,

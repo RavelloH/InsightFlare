@@ -23,6 +23,7 @@ import {
   handlePagesDashboardContract as handlePagesDashboard,
   handleReferrersContract as handleReferrers,
 } from "@/lib/edge/analytics/interfaces/dashboard/protocol/pages";
+import { installLegacyEventWriteThrough } from "@/lib/edge/analytics/providers/d1/internal/__tests__/m3-event-fixture";
 import {
   buildTimeBuckets,
   mapDimensionRows,
@@ -136,6 +137,7 @@ function installDirectEventFilterTables(database: DatabaseSync): void {
       occurred_at INTEGER NOT NULL
     );
   `);
+  installLegacyEventWriteThrough(database);
 }
 function createScopedOverviewSqliteEnv(): {
   env: Env;
@@ -174,6 +176,7 @@ function createScopedOverviewSqliteEnv(): {
       WHERE event_pk = NEW.event_pk;
     END;
   `);
+  installLegacyEventWriteThrough(database);
   const env = {
     DB: {
       prepare: (sql: string) => ({

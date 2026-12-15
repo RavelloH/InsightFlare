@@ -15,10 +15,15 @@ import {
   buildDemoComparisonRows,
   resolveDemoComparison,
 } from "@/lib/demo/realtime/comparison";
+import { demoBadRequest } from "@/lib/demo/realtime/envelope";
+import { demoEventIdentityRows } from "@/lib/demo/realtime/events-context";
+import {
+  createDemoSiteEventFacts,
+  type DemoCustomEventFact,
+} from "@/lib/demo/realtime/events-facts";
 import {
   collectDemoEventFields,
   collectDemoEventFieldValues,
-  createDemoCustomEventFacts,
   demoEventContextCards,
   demoEventDimensionRows,
   demoEventRecordFromFact,
@@ -57,6 +62,13 @@ import {
   findDemoTimeBucketIndex,
   parseDemoTimeZone,
 } from "@/lib/demo/realtime/shared";
+import {
+  eventIdentity,
+  eventTargetFromKey,
+  eventTargetIsSystem,
+  eventTargetName,
+} from "@/lib/edge/analytics/contract/event-identity";
+import { currencyExponent, isRevenueCurrency } from "@/lib/events/currencies";
 export function generateDemoEventsSummary(
   siteId: string,
   params: Record<string, string | number>,
@@ -67,13 +79,17 @@ export function generateDemoEventsSummary(
   const dataset = buildDemoFactDataset(siteId, from, to);
   const filtered = applyDemoFilters(dataset, filters);
   const events = filterDemoCustomEventsByPayload(
-    createDemoCustomEventFacts(filtered.visits),
+    createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
     { allVisits: dataset.visits },
   );
   const sessions = new Set(events.map((event) => event.visit.sessionId));
   const visitors = new Set(events.map((event) => event.visit.visitorId));
-  const eventNames = new Set(events.map((event) => event.eventName));
+  const eventNames = new Set(
+    events.map(
+      (event) => eventIdentity(event.eventName, Boolean(event.system)).eventKey,
+    ),
+  );
   const sessionCount = Math.max(
     0,
     Math.round(weightedSessionCount(dataset, sessions)),
@@ -112,7 +128,7 @@ export function generateDemoEventComparison(
     const dataset = buildDemoFactDataset(siteId, start, end);
     const filtered = applyDemoFilters(dataset, periodFilters);
     const events = filterDemoCustomEventsByPayload(
-      createDemoCustomEventFacts(filtered.visits),
+      createDemoSiteEventFacts(siteId, filtered.visits, start, end),
       periodFilters,
       { allVisits: dataset.visits },
     );
@@ -122,7 +138,7 @@ export function generateDemoEventComparison(
       Number.MAX_SAFE_INTEGER,
       (event) =>
         tab === "name"
-          ? event.eventName
+          ? eventIdentity(event.eventName, Boolean(event.system)).eventKey
           : tab === "path"
             ? event.visit.pathname
             : tab === "title"
@@ -134,7 +150,19 @@ export function generateDemoEventComparison(
     collect(from, to, filters),
     collect(comparison.from, comparison.to, comparison.filters),
     params,
-  ).map((row) => ({ ...row, key: row.label, value: row.label }));
+  ).map((row) => {
+    const target = tab === "name" ? eventTargetFromKey(row.label) : null;
+    if (!target) return { ...row, key: row.label, value: row.label };
+    const name = eventTargetName(target);
+    const system = eventTargetIsSystem(target);
+    return {
+      ...row,
+      ...eventIdentity(name, system),
+      label: name,
+      key: system ? row.label : name,
+      value: name,
+    };
+  });
   return {
     ok: true,
     data: demoPage(
@@ -155,28 +183,24 @@ export function generateDemoEventsTrend(
   const interval = parseDemoInterval(params.interval);
   const limit = parseDemoLimit(params.limit, 8, 1, 18);
   const filters = parseDemoFilters(params);
-  const eventName = normalizeDemoFilterValue(params.eventName);
   const timeZone = parseDemoTimeZone(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
   const filtered = applyDemoFilters(dataset, filters);
   const allEvents = filterDemoCustomEventsByPayload(
-    createDemoCustomEventFacts(filtered.visits),
+    createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
     { allVisits: dataset.visits },
-  ).filter((event) => !eventName || event.eventName === eventName);
+  ).filter((event) => matchesDemoTarget(event, params));
   const buckets = buildDemoTimeBuckets(from, to, interval, timeZone);
-  const seriesRows = demoEventDimensionRows(
-    dataset,
-    allEvents,
-    limit,
-    (event) => event.eventName,
-  );
-  const topNames = new Set(seriesRows.map((row) => row.label));
+  const seriesRows = demoEventIdentityRows(dataset, allEvents, limit);
+  const topNames = new Set(seriesRows.map((row) => row.eventKey));
   const usedKeys = new Set<string>([DEMO_SHARE_TREND_OTHER_KEY]);
   const keyByName = new Map<string, string>();
   const series: Array<{
     key: string;
     eventName: string;
+    eventKey?: string;
+    kind?: string;
     label: string;
     events: number;
     sessions: number;
@@ -184,10 +208,12 @@ export function generateDemoEventsTrend(
     isOther?: boolean;
   }> = seriesRows.map((row) => {
     const key = createDemoShareTrendSeriesKey(row.label, usedKeys, "event");
-    keyByName.set(row.label, key);
+    keyByName.set(row.eventKey, key);
     return {
       key,
       eventName: row.label,
+      eventKey: row.eventKey,
+      kind: row.kind,
       label: row.label,
       events: row.views,
       sessions: row.sessions,
@@ -195,10 +221,18 @@ export function generateDemoEventsTrend(
     };
   });
 
-  const hasOther = allEvents.some((event) => !topNames.has(event.eventName));
+  const hasOther = allEvents.some(
+    (event) =>
+      !topNames.has(
+        eventIdentity(event.eventName, Boolean(event.system)).eventKey,
+      ),
+  );
   if (hasOther) {
     const otherEvents = allEvents.filter(
-      (event) => !topNames.has(event.eventName),
+      (event) =>
+        !topNames.has(
+          eventIdentity(event.eventName, Boolean(event.system)).eventKey,
+        ),
     );
     const otherSessions = new Set(
       otherEvents.map((event) => event.visit.sessionId),
@@ -234,8 +268,9 @@ export function generateDemoEventsTrend(
     const bucket = findDemoTimeBucketIndex(buckets, event.occurredAt);
     if (bucket === null) continue;
     const key =
-      keyByName.get(event.eventName) ??
-      (hasOther ? DEMO_SHARE_TREND_OTHER_KEY : null);
+      keyByName.get(
+        eventIdentity(event.eventName, Boolean(event.system)).eventKey,
+      ) ?? (hasOther ? DEMO_SHARE_TREND_OTHER_KEY : null);
     if (!key) continue;
     const point = data[bucket];
     if (!point) continue;
@@ -259,16 +294,16 @@ export function generateDemoEventsRecords(
   const from = parseDemoNumber(params.from, 0);
   const to = parseDemoNumber(params.to, Date.now());
   const filters = parseDemoFilters(params);
-  const eventName = normalizeDemoFilterValue(params.eventName);
+  const eventName = demoTargetName(params);
   const search = normalizeDemoSearch(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
   const filtered = applyDemoFilters(dataset, filters);
   const events = filterDemoCustomEventsByPayload(
-    createDemoCustomEventFacts(filtered.visits),
+    createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
     { allVisits: dataset.visits },
   ).filter((event) => {
-    if (eventName && event.eventName !== eventName) return false;
+    if (!matchesDemoTarget(event, params)) return false;
     return demoValuesIncludeSearch(search, [
       event.eventName,
       event.eventId,
@@ -291,6 +326,7 @@ export function generateDemoEventsRecords(
       to,
       filters: demoCursorFilterBinding(filters),
       eventName,
+      eventKey: params.eventKey ?? null,
       search,
       sort: parseDemoEventRecordSort(params),
     },
@@ -308,18 +344,20 @@ export function generateDemoEventTypeDetail(
   siteId: string,
   params: Record<string, string | number>,
 ): Record<string, unknown> {
-  const eventName = normalizeDemoFilterValue(params.eventName) ?? "";
+  const eventName = demoTargetName(params) ?? "";
   const from = parseDemoNumber(params.from, 0);
   const to = parseDemoNumber(params.to, Date.now());
   const filters = parseDemoFilters(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
   const filtered = applyDemoFilters(dataset, filters);
   const allEvents = filterDemoCustomEventsByPayload(
-    createDemoCustomEventFacts(filtered.visits),
+    createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
     { allVisits: dataset.visits },
   );
-  const events = allEvents.filter((event) => event.eventName === eventName);
+  const events = allEvents.filter(
+    (event) => Boolean(eventName) && matchesDemoTarget(event, params),
+  );
   const sessions = new Set(events.map((event) => event.visit.sessionId));
   const visitors = new Set(events.map((event) => event.visit.visitorId));
   const includeContext =
@@ -413,17 +451,17 @@ export function generateDemoEventTypeContext(
   siteId: string,
   params: Record<string, string | number>,
 ): Record<string, unknown> {
-  const eventName = normalizeDemoFilterValue(params.eventName) ?? "";
+  const eventName = demoTargetName(params) ?? "";
   const from = parseDemoNumber(params.from, 0);
   const to = parseDemoNumber(params.to, Date.now());
   const filters = parseDemoFilters(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
   const filtered = applyDemoFilters(dataset, filters);
   const events = filterDemoCustomEventsByPayload(
-    createDemoCustomEventFacts(filtered.visits),
+    createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
     { allVisits: dataset.visits },
-  ).filter((event) => event.eventName === eventName);
+  ).filter((event) => Boolean(eventName) && matchesDemoTarget(event, params));
 
   const cards = demoEventContextCards(dataset, events, 100);
   if (params.cards !== undefined) {
@@ -472,7 +510,7 @@ export function generateDemoEventFields(
   siteId: string,
   params: Record<string, string | number>,
 ): Record<string, unknown> {
-  const eventName = normalizeDemoFilterValue(params.eventName) ?? "";
+  const eventName = demoTargetName(params) ?? "";
 
   const from = parseDemoNumber(params.from, 0);
   const to = parseDemoNumber(params.to, Date.now());
@@ -480,10 +518,10 @@ export function generateDemoEventFields(
   const dataset = buildDemoFactDataset(siteId, from, to);
   const filtered = applyDemoFilters(dataset, filters);
   const events = filterDemoCustomEventsByPayload(
-    createDemoCustomEventFacts(filtered.visits),
+    createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
     { allVisits: dataset.visits },
-  ).filter((event) => !eventName || event.eventName === eventName);
+  ).filter((event) => matchesDemoTarget(event, params));
   const binding = {
     operation: "event-fields",
     siteId,
@@ -491,6 +529,7 @@ export function generateDemoEventFields(
     to,
     filters: demoCursorFilterBinding(filters),
     eventName,
+    eventKey: params.eventKey ?? null,
     sort: "events:desc,occurrences:desc,path:asc,valueType:asc",
   };
 
@@ -510,7 +549,7 @@ export function generateDemoEventTypeFieldValues(
   siteId: string,
   params: Record<string, string | number>,
 ): Record<string, unknown> {
-  const eventName = normalizeDemoFilterValue(params.eventName) ?? "";
+  const eventName = demoTargetName(params) ?? "";
   const fieldPath = String(params.fieldPath ?? "");
   const fieldValueType = normalizeDemoFilterValue(params.fieldValueType) ?? "";
   const from = parseDemoNumber(params.from, 0);
@@ -524,6 +563,7 @@ export function generateDemoEventTypeFieldValues(
     to,
     filters: demoCursorFilterBinding(filters),
     eventName,
+    eventKey: params.eventKey ?? null,
     fieldPath,
     fieldValueType,
     search,
@@ -540,10 +580,10 @@ export function generateDemoEventTypeFieldValues(
   const dataset = buildDemoFactDataset(siteId, from, to);
   const filtered = applyDemoFilters(dataset, filters);
   const events = filterDemoCustomEventsByPayload(
-    createDemoCustomEventFacts(filtered.visits),
+    createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
     { allVisits: dataset.visits },
-  ).filter((event) => !eventName || event.eventName === eventName);
+  ).filter((event) => matchesDemoTarget(event, params));
 
   const rows = collectDemoEventFieldValues(
     events,
@@ -566,7 +606,7 @@ export function generateDemoEventRecordDetail(
   const to = parseDemoNumber(params.to, Date.now());
   const eventId = normalizeDemoFilterValue(params.eventId) ?? "";
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const event = createDemoCustomEventFacts(dataset.visits).find(
+  const event = createDemoSiteEventFacts(siteId, dataset.visits, from, to).find(
     (item) => item.eventId === eventId,
   );
   if (!event) return { ok: true, data: null };
@@ -680,6 +720,143 @@ export function generateDemoEventRecordDetail(
         performance,
       },
       eventData: demoEventRecordPayload(event),
+    },
+  };
+}
+
+function demoTargetName(params: Record<string, string | number>) {
+  const target =
+    typeof params.eventKey === "string"
+      ? eventTargetFromKey(params.eventKey)
+      : null;
+  return target
+    ? eventTargetName(target)
+    : normalizeDemoFilterValue(params.eventName);
+}
+function matchesDemoTarget(
+  event: DemoCustomEventFact,
+  params: Record<string, string | number>,
+) {
+  const target =
+    typeof params.eventKey === "string"
+      ? eventTargetFromKey(params.eventKey)
+      : null;
+  if (target)
+    return (
+      event.eventName === eventTargetName(target) &&
+      Boolean(event.system) === eventTargetIsSystem(target)
+    );
+  const name = normalizeDemoFilterValue(params.eventName);
+  return !name || (!event.system && event.eventName === name);
+}
+export function generateDemoEventTypes(
+  siteId: string,
+  params: Record<string, string | number>,
+) {
+  const from = parseDemoNumber(params.from, 0),
+    to = parseDemoNumber(params.to, Date.now());
+  const filters = parseDemoFilters(params);
+  const dataset = buildDemoFactDataset(siteId, from, to);
+  const filtered = applyDemoFilters(dataset, filters);
+  const events = filterDemoCustomEventsByPayload(
+    createDemoSiteEventFacts(siteId, filtered.visits, from, to),
+    filters,
+    { allVisits: dataset.visits },
+  );
+  const search = normalizeDemoSearch(params);
+  const rows = demoEventIdentityRows(dataset, events, Number.MAX_SAFE_INTEGER)
+    .filter((row) => demoValuesIncludeSearch(search, [row.label]))
+    .map((row) => ({ ...row, value: row.label }));
+  return {
+    ok: true,
+    data: demoPage(
+      rows,
+      params,
+      {
+        operation: "event-types-m3",
+        siteId,
+        from,
+        to,
+        filters: demoCursorFilterBinding(filters),
+        search,
+      },
+      20,
+      200,
+    ),
+  };
+}
+
+export function generateDemoRevenueSummary(
+  siteId: string,
+  params: Record<string, string | number>,
+) {
+  const now = Date.now();
+  const from = Number(params.from ?? now - 86400000),
+    to = Number(params.to ?? now);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || from < 0 || to <= from)
+    return demoBadRequest("Invalid time window");
+  const currency = params.currency;
+  if (currency !== undefined && !isRevenueCurrency(currency))
+    return demoBadRequest("Invalid currency");
+  if (parseDemoFilters(params).filterDocument?.root)
+    return demoBadRequest("Filters are not supported for revenue");
+  const dataset = buildDemoFactDataset(siteId, from, to);
+  const facts = createDemoSiteEventFacts(
+    siteId,
+    dataset.visits,
+    from,
+    to,
+  ).filter((event) => event.system);
+  const rows = new Map<
+    string,
+    { gross: bigint; refunds: bigint; orders: number; refundCount: number }
+  >();
+  for (const event of facts) {
+    const code = String(event.properties?.currency);
+    if (currency !== undefined && code !== currency) continue;
+    const amount = BigInt(Number(event.properties?.amountMinor));
+    const row = rows.get(code) ?? {
+      gross: 0n,
+      refunds: 0n,
+      orders: 0,
+      refundCount: 0,
+    };
+    if (event.eventName === "@purchase") {
+      row.gross += amount;
+      row.orders++;
+    } else {
+      row.refunds += amount;
+      row.refundCount++;
+    }
+    rows.set(code, row);
+  }
+  return {
+    ok: true,
+    data: {
+      currencies: [...rows]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([code, row]) => ({
+          currency: code,
+          exponent: currencyExponent(code),
+          grossMinor: row.gross.toString(),
+          refundsMinor: row.refunds.toString(),
+          netMinor: (row.gross - row.refunds).toString(),
+          orders: row.orders,
+          refunds: row.refundCount,
+          averageOrderValueMinor: row.orders
+            ? (
+                (row.gross * 2n + BigInt(row.orders)) /
+                (2n * BigInt(row.orders))
+              ).toString()
+            : null,
+          refundRateSameWindow:
+            row.gross > 0n ? Number(row.refunds) / Number(row.gross) : null,
+        })),
+      diagnostics: {
+        unmatchedRefunds: 0,
+        currencyMismatchedRefunds: 0,
+        overRefundedOrders: 0,
+      },
     },
   };
 }

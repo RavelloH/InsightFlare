@@ -8,12 +8,15 @@ describe("typed site deletion statements", () => {
 
     expect(mutations.map(({ tag }) => tag)).toEqual([
       "admin.sites.delete_config",
-      "admin.sites.delete_custom_event_json_values",
-      "admin.sites.delete_custom_event_json_nodes",
-      "admin.sites.delete_custom_events",
-      "admin.sites.delete_custom_event_names",
-      "admin.sites.delete_custom_event_json_keys",
-      "admin.sites.delete_custom_event_json_paths",
+      "admin.sites.delete.event_property_value_catalog",
+      "admin.sites.delete.event_property_definitions",
+      "admin.sites.delete.event_property_paths",
+      "admin.sites.delete.event_hourly_rollups",
+      "admin.sites.delete.event_dirty_hours",
+      "admin.sites.delete.event_hourly_aggregation_state",
+      "admin.sites.delete.event_payload_indexes",
+      "admin.sites.delete.events",
+      "admin.sites.delete.event_names",
       "admin.sites.delete_visits",
       "admin.sites.delete_hourly_rollups",
       "admin.sites.delete_hourly_aggregation_state",
@@ -21,18 +24,9 @@ describe("typed site deletion statements", () => {
     ]);
     expect(mutations.map(({ bindings }) => bindings)).toEqual([
       ["site:site-a"],
-      ["site-a"],
-      ["site-a"],
-      ["site-a"],
-      ["site-a"],
-      ["site-a"],
-      ["site-a"],
-      ["site-a"],
-      ["site-a"],
-      ["site-a"],
-      ["site-a"],
+      ...Array.from({ length: 13 }, () => ["site-a"]),
     ]);
-    expect(mutations[2]?.sql).toContain(" IN (SELECT ");
+    expect(mutations[8]?.sql).toContain(" IN (SELECT ");
     expect(mutations.every(({ kind }) => kind === "mutation")).toBe(true);
   });
 });

@@ -7,6 +7,7 @@ vi.mock("@/lib/edge/analytics/providers/d1/internal/core", () => ({
   mapEventRecord: vi.fn((value) => value),
   mapEventSummaryCards: vi.fn((value) => value),
   mapTabs: vi.fn((value) => value),
+  mapEventTabs: vi.fn((value) => value),
   mapVisitors: vi.fn((value) => value),
 }));
 vi.mock("@/lib/edge/analytics/providers/d1/internal/events-context", () => ({
@@ -211,7 +212,7 @@ describe("D1 event provider routing", () => {
 
   it("honors canonical page inputs for every event collection", async () => {
     const value = registry(registerEventProviders);
-    const typeKey = { views: 3, sessions: 2, value: "signup" };
+    const typeKey = { views: 3, sessions: 2, value: "signup", system: 0 };
     const fieldKey = { events: 2, occurrences: 3, path: "plan", valueType: 1 };
     const valueKey = {
       occurrences: 3,
@@ -274,6 +275,7 @@ describe("D1 event provider routing", () => {
       views: 3,
       sessions: 2,
       value: "signup",
+      system: 0,
     });
     await value
       .resolve("event-types")!
@@ -570,5 +572,42 @@ describe("D1 journey provider routing", () => {
     await expect(
       value.resolve("session-detail")!.execute(input({ sessionId: "missing" })),
     ).resolves.toEqual({ value: null });
+  });
+
+  it("lists system event identities only for private audiences", async () => {
+    const value = registry(registerEventProviders);
+    await value.resolve("event-types")!.execute(input());
+    expect(vi.mocked(queryEventTypePageFromD1).mock.calls[0]?.[8]).toEqual({
+      ordinaryOnly: true,
+    });
+    const privateContext = siteQueryContext(siteId, "private-dashboard");
+    await value
+      .resolve("event-types")!
+      .execute(input({ context: privateContext }));
+    expect(vi.mocked(queryEventTypePageFromD1).mock.calls[1]?.[8]).toEqual({
+      ordinaryOnly: false,
+    });
+  });
+
+  it("routes a system event identity by eventKey, never by eventName", async () => {
+    const value = registry(registerEventProviders);
+    await value.resolve("event-trend")!.execute(
+      input({
+        interval: "day",
+        limit: 2,
+        eventName: "@purchase",
+        eventKey: "system:@purchase",
+      }),
+    );
+    expect(vi.mocked(queryEventsTrendFromD1).mock.calls[0]?.[6]).toEqual({
+      system: true,
+      name: "@purchase",
+    });
+    await value
+      .resolve("event-trend")!
+      .execute(input({ interval: "day", limit: 2, eventName: "@purchase" }));
+    expect(vi.mocked(queryEventsTrendFromD1).mock.calls[1]?.[6]).toBe(
+      "@purchase",
+    );
   });
 });

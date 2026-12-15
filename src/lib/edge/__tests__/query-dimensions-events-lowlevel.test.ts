@@ -21,6 +21,7 @@ import {
   handleEventTypeFieldsContract as handleEventTypeFields,
   handleEventTypesContract as handleEventTypes,
 } from "@/lib/edge/analytics/interfaces/dashboard/protocol/events";
+import { installLegacyEventWriteThrough } from "@/lib/edge/analytics/providers/d1/internal/__tests__/m3-event-fixture";
 import type {
   EventRecordRow,
   QueryWindow,
@@ -443,6 +444,7 @@ describe("edge query dimensions low-level coverage", () => {
         occurred_at INTEGER NOT NULL
       );
     `);
+    installLegacyEventWriteThrough(database);
     const calls: Array<{ sql: string; bindings: QueryBinding[] }> = [];
     const env = {
       DB: {
@@ -811,6 +813,7 @@ describe("edge query event fields and records low-level coverage", () => {
         EMPTY_FILTER_DOCUMENT,
         "Signup",
         9,
+        { forceRaw: true },
       ),
     ).resolves.toEqual([
       {
@@ -889,7 +892,7 @@ describe("edge query event fields and records low-level coverage", () => {
       },
     ]);
 
-    expect(calls[0].sql).toContain("WHERE p.path = ? AND v.value_type = ?");
+    expect(calls[0].sql).toContain("WHERE v.path = ? AND v.valueType = ?");
     expect(calls[0].sql).toContain("LIKE ? ESCAPE '\\'");
     expect(calls[0].bindings).toEqual([
       siteId,
@@ -1013,7 +1016,7 @@ describe("edge query event handlers low-level coverage", () => {
     });
     await expect(missingDetailName.json()).resolves.toMatchObject({
       ok: false,
-      error: { message: "eventName is required" },
+      error: { message: "eventName or eventKey is required" },
     });
     await expect(invalidDetailWindow.json()).resolves.toMatchObject({
       ok: false,
@@ -1162,7 +1165,16 @@ describe("edge query event handlers low-level coverage", () => {
     await expect(response.json()).resolves.toEqual({
       ok: true,
       data: {
-        items: [{ label: "Signup", views: 6, sessions: 3, visitors: 2 }],
+        items: [
+          {
+            label: "Signup",
+            kind: "custom",
+            eventKey: "custom:Signup",
+            views: 6,
+            sessions: 3,
+            visitors: 2,
+          },
+        ],
         pagination: {
           limit: 4,
           returned: 1,
@@ -1318,6 +1330,7 @@ describe("edge query event handlers low-level coverage", () => {
       eventId: "evt-1",
       visitId: "visit-1",
       eventName: "Signup",
+      system: false,
       occurredAt: baseMs + 100,
       receivedAt: baseMs + 200,
       sequence: 1,
@@ -1405,6 +1418,7 @@ describe("edge query event type overview low-level coverage", () => {
         window,
         EMPTY_FILTER_DOCUMENT,
         "Signup",
+        { forceRaw: true },
       ),
     ).resolves.toEqual({
       summary: {
@@ -1460,7 +1474,12 @@ describe("edge paginated event types low-level coverage", () => {
       page.pagination.nextCursor,
       "public-share",
     );
-    expect(cursor).toEqual({ views: 7, sessions: 5, value: "signup" });
+    expect(cursor).toEqual({
+      views: 7,
+      sessions: 5,
+      value: "signup",
+      system: 0,
+    });
 
     const last = createD1Env([[]]);
     await expect(
@@ -1517,6 +1536,7 @@ describe("edge paginated event fields low-level coverage", () => {
       1,
       null,
       "public-share",
+      { forceRaw: true },
     );
     expect(page).toMatchObject({
       items: [{ path: "plan", valueType: 1 }],
@@ -1548,6 +1568,8 @@ describe("edge paginated event fields low-level coverage", () => {
         "Signup",
         1,
         cursor,
+        "private-dashboard",
+        { forceRaw: true },
       ),
     ).resolves.toMatchObject({
       items: [],
@@ -1616,7 +1638,7 @@ describe("edge paginated event fields low-level coverage", () => {
       items: [{ numberValue: 42 }],
       pagination: { hasMore: true, nextCursor: expect.any(String) },
     });
-    expect(numeric.calls[0].sql).toContain("CAST(v.number_value AS TEXT)");
+    expect(numeric.calls[0].sql).toContain("CAST(v.numberValue AS TEXT)");
     expect(numeric.calls[0].bindings).toContain("%42\\_\\%%");
 
     const valueCursor = await decodeEventFieldValueCursor(
@@ -1667,7 +1689,7 @@ describe("edge paginated event fields low-level coverage", () => {
       items: [{ booleanValue: 1 }],
       pagination: { hasMore: false },
     });
-    expect(boolean.calls[0].sql).toContain("CASE v.boolean_value");
+    expect(boolean.calls[0].sql).toContain("CASE v.booleanValue");
   });
 });
 describe("edge paginated dimensions low-level coverage", () => {

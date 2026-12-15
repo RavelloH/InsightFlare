@@ -169,13 +169,13 @@ function setupSite(db: DatabaseSync, id: string): SiteSeed {
     .prepare("SELECT site_pk FROM site_identities WHERE site_id = ?")
     .get(id) as { readonly site_pk: number };
   const insertName = db.prepare(
-    "INSERT INTO custom_event_names (site_id, name, last_seen_at, site_pk) VALUES (?, ?, ?, ?)",
+    "INSERT INTO event_names (site_pk, name, created_at) SELECT ?4, ?2, ?3 FROM site_identities WHERE site_id = ?1 AND site_pk = ?4",
   );
   insertName.run(id, "signup", 1, identity.site_pk);
   insertName.run(id, "other", 1, identity.site_pk);
   const signup = db
     .prepare(
-      "SELECT id FROM custom_event_names WHERE site_pk = ? AND name = 'signup'",
+      "SELECT id FROM event_names WHERE owner_scope = ? AND name = 'signup'",
     )
     .get(identity.site_pk) as { readonly id: number };
   return { id, key: identity.site_pk, signupEventNameId: signup.id };
@@ -218,15 +218,16 @@ function addEvent(
       : (
           db
             .prepare(
-              "SELECT id FROM custom_event_names WHERE site_pk = ? AND name = 'other'",
+              "SELECT id FROM event_names WHERE owner_scope = ? AND name = 'other'",
             )
             .get(event.site.key) as { readonly id: number }
         ).id;
   db.prepare(
-    `INSERT INTO custom_events (
-      event_id, site_id, site_pk, visit_id, event_name_id, occurred_at,
-      received_at, node_count, value_count
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)`,
+    // ?2 (site_id) is implied by site_pk in the M3 events table.
+    `INSERT INTO events (
+      event_id, site_pk, visit_id, event_name_id, occurred_at, received_at,
+      source, properties_json, node_count, payload_bytes
+    ) VALUES (?1, ?3, ?4, ?5, ?6, ?7, 'browser', '{}', 1, 2)`,
   ).run(
     event.eventId,
     event.site.id,
@@ -507,7 +508,7 @@ describe("semantic sessions aggregate → filtered Session D1 count", () => {
       ).toBe(true);
       expect(
         andExplain.some((line) =>
-          /SEARCH \w+ USING INDEX idx_custom_events_site_pk_time \(site_pk=\? AND occurred_at>\? AND occurred_at<\?\)/u.test(
+          /SEARCH \w+ USING INDEX idx_events_site_time \(site_pk=\? AND occurred_at>\? AND occurred_at<\?\)/u.test(
             line,
           ),
         ),

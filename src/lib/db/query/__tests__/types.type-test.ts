@@ -58,8 +58,8 @@ export function compileTimeDatabaseTypeAssertions(): void {
   ];
   void projectionChecks;
 
-  const events = scan(schema.custom_events);
-  const names = scan(schema.custom_event_names);
+  const events = scan(schema.events);
+  const names = scan(schema.event_names);
   const left = join(
     events,
     names,

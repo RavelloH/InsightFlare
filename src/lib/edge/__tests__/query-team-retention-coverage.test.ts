@@ -13,6 +13,7 @@ import {
   parseVisitorListSort,
 } from "@/lib/edge/analytics/interfaces/dashboard/protocol/parsers";
 import { badRequest } from "@/lib/edge/analytics/interfaces/dashboard/protocol/responses";
+import { installLegacyEventWriteThrough } from "@/lib/edge/analytics/providers/d1/internal/__tests__/m3-event-fixture";
 import { normalizePathname } from "@/lib/edge/analytics/providers/d1/internal/core";
 import {
   browserMajorVersionExpr,
@@ -784,6 +785,7 @@ describe("edge journey retention coverage", () => {
       ALTER TABLE custom_event_names ADD COLUMN site_pk INTEGER;
       ALTER TABLE custom_events ADD COLUMN site_pk INTEGER;
     `);
+    installLegacyEventWriteThrough(database);
     addSiteIdentityFixture(database, [siteId]);
     const calls: Array<{ sql: string; bindings: QueryBinding[] }> = [];
     const env = {

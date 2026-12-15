@@ -15,7 +15,10 @@ import {
   unixepoch,
   update,
 } from "@/lib/db";
+import { createDatabaseRuntime } from "@/lib/db";
 import { schema } from "@/lib/db/schema";
+import { runEventAggregationTask } from "@/lib/edge/events/aggregation/task";
+import { runLegacyEventCleanup } from "@/lib/edge/events/legacy-cleanup";
 import type { InvocationLogger } from "@/lib/edge/observability/logger";
 import { readAutomaticIssueFeedbackConfig } from "@/lib/edge/performance-report/config";
 import {
@@ -43,9 +46,11 @@ import {
 
 const TASK_HANDLERS = {
   notification_tick: runNotificationTick,
+  background_upgrade: runBackgroundUpgrade,
   visit_hourly_rollup: ({ env, scheduledTime, startedAt, logger }) =>
     runHourlyAggregation(env, scheduledTime ?? startedAt, { logger }),
   database_maintenance: runDatabaseMaintenance,
+  event_hourly_rollup: runEventAggregationTask,
   performance_report: runAutomaticIssueFeedback,
 } satisfies Record<
   ScheduledTaskKey,
@@ -219,6 +224,37 @@ async function executeTask(
     }
     observability.error("scheduled_task.handler_failed");
   }
+}
+
+/** Background upgrades use the same schedule, claim and run log as other tasks. */
+async function runBackgroundUpgrade(
+  context: ScheduledTaskContext,
+): Promise<ScheduledTaskOutcome> {
+  const outcome = await runLegacyEventCleanup(
+    createDatabaseRuntime(context.env.DB),
+    context.scheduledTime ?? context.startedAt,
+  );
+  const summary = { ...outcome };
+  if (outcome.status === "blocked") {
+    await context.logger.warn(
+      "background_upgrade_blocked",
+      "Background upgrade blocked",
+      summary,
+    );
+    return { status: "partial", summary };
+  }
+  await context.logger.info(
+    "background_upgrade_checked",
+    "Background upgrade checked",
+    summary,
+  );
+  return {
+    status:
+      outcome.status === "absent" || outcome.status === "waiting"
+        ? "skipped"
+        : "success",
+    summary,
+  };
 }
 
 export async function dispatchInternalScheduledTasks(

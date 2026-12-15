@@ -17,6 +17,7 @@ import {
 } from "@/components/dashboard/site-pages/events/metrics-components";
 import { EventPageHeader } from "@/components/dashboard/site-pages/events/page-header";
 import { EventRecordsSection } from "@/components/dashboard/site-pages/events/records-section";
+import { RevenueSection } from "@/components/dashboard/site-pages/events/revenue-section";
 import { parseOverviewCardFilters } from "@/components/dashboard/site-pages/overview/overview-filter-model";
 import { OverviewPagesSection } from "@/components/dashboard/site-pages/overview/pages-section";
 import { type OverviewPagesSectionCardData } from "@/components/dashboard/site-pages/overview/types";
@@ -220,7 +221,10 @@ export function eventsAnalyticsQueryOptions(input: {
               observeLoadedDimension(
                 siteId,
                 "event.name",
-                summary.cards.event.name.map((row) => row.label),
+                // `event.name` filters address ordinary names only.
+                summary.cards.event.name
+                  .filter((row) => !row.kind || row.kind === "custom")
+                  .map((row) => row.label),
                 observationGuard,
               );
             return summary;
@@ -328,8 +332,13 @@ export function EventsClientPage({
   );
   const initialLoading = summaryQuery.isPending && !summaryQuery.data;
 
+  // System events (kind != custom) are separate identities; their drill-down
+  // is not routed by name, so a name click must never open the same-named
+  // ordinary event.
+  const systemEventLabels = useRef(new Set<string>());
   const openEventType = useCallback(
     (eventName: string) => {
+      if (systemEventLabels.current.has(eventName)) return;
       const target = detailQueryTarget(pathname, searchParams, eventName);
       if (!target) return;
       openedDetailFromListRef.current = true;
@@ -356,10 +365,12 @@ export function EventsClientPage({
     () => pathname.replace(/\/events$/, ""),
     [pathname],
   );
-  const eventCardDataOverride = useMemo<OverviewPagesSectionCardData>(
-    () => buildEventCardDataOverride(summary.cards.event.name),
-    [summary.cards.event.name],
-  );
+  const eventCardDataOverride = useMemo<OverviewPagesSectionCardData>(() => {
+    for (const row of summary.cards.event.name)
+      if (row.kind && row.kind !== "custom")
+        systemEventLabels.current.add(row.label);
+    return buildEventCardDataOverride(summary.cards.event.name);
+  }, [summary.cards.event.name]);
   const contextCardDataOverride = useMemo<OverviewPagesSectionCardData>(
     () => buildContextCardDataOverride(summary.cards.page),
     [summary.cards.page],
@@ -378,6 +389,14 @@ export function EventsClientPage({
           ...options,
           resolvedScope: scope,
           transport,
+        }).then((page) => {
+          if (tab === "name")
+            for (const row of page.items)
+              if ((row as { kind?: string }).kind !== undefined) {
+                const kind = (row as { kind?: string }).kind;
+                if (kind !== "custom") systemEventLabels.current.add(row.label);
+              }
+          return page;
         });
     return {
       event: { path: make("name") },
@@ -492,6 +511,15 @@ export function EventsClientPage({
           sectionClassName="xl:grid-cols-1"
         />
       </div>
+
+      <RevenueSection
+        locale={locale}
+        labels={messages.events.revenue}
+        siteId={siteId}
+        window={timeWindow}
+        transport={transport}
+        enabled={queryReady}
+      />
 
       <EventRecordsSection
         locale={locale}

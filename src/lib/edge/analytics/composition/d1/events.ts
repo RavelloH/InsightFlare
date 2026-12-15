@@ -1,11 +1,13 @@
 import type { AnalyticsProviderRegistry } from "@/lib/edge/analytics/application/provider-registry";
 import { typedQueryProviderFor } from "@/lib/edge/analytics/application/provider-registry";
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
+import { eventTargetName } from "@/lib/edge/analytics/contract/event-identity";
 import {
   mapEventAnalyticsContextCards,
   mapEventField,
   mapEventFieldValue,
   mapEventSummaryCards,
+  mapEventTabs,
   mapTabs,
 } from "@/lib/edge/analytics/providers/d1/internal/core";
 import {
@@ -38,6 +40,7 @@ import {
   arrayField,
   type D1SiteRuntimeBindings,
   emptyEventContextCards,
+  eventTargetField,
   measured,
   numberField,
   stringField,
@@ -60,6 +63,11 @@ export function registerEventProviders(
           : stringField(request, "cursor") || null;
         const window = timeWindow(request.time);
         const filters = request.filters ?? EMPTY_FILTER_DOCUMENT;
+        // Public shares only ever listed ordinary names; system (business)
+        // events would expose new facts such as order counts.
+        const typeOptions = {
+          ordinaryOnly: request.context.policy.audience === "public-share",
+        };
         const cursor = await decodeEventTypeCursor(
           options.env,
           options.siteId,
@@ -68,6 +76,7 @@ export function registerEventProviders(
           search,
           cursorText,
           request.context.policy.audience,
+          typeOptions,
         );
         if (cursorText && !cursor) throw new InvalidCursorError("event-types");
         const page = await queryEventTypePageFromD1(
@@ -79,10 +88,11 @@ export function registerEventProviders(
           search,
           cursor,
           request.context.policy.audience,
+          typeOptions,
         );
         return {
           value: {
-            items: mapTabs([...page.items]),
+            items: mapEventTabs([...page.items]),
             pagination: page.pagination,
           },
         };
@@ -129,7 +139,7 @@ export function registerEventProviders(
               interval,
               request.filters ?? EMPTY_FILTER_DOCUMENT,
               numberField(request, "limit", 8),
-              stringField(request, "eventName") || undefined,
+              eventTargetField(request),
             )),
           },
         };
@@ -151,7 +161,7 @@ export function registerEventProviders(
               direction: request.sort?.direction ?? "desc",
             },
             search: stringField(request, "search") || undefined,
-            eventName: stringField(request, "eventName") || undefined,
+            eventName: eventTargetField(request),
             page: request.page ?? { limit: request.limit ?? 80, cursor: null },
           }),
         };
@@ -161,7 +171,7 @@ export function registerEventProviders(
       "event-field-values",
       typedQueryProviderFor("event-field-values", async (input) => {
         const request = input;
-        const eventName = stringField(request, "eventName") || undefined;
+        const eventName = eventTargetField(request);
         const fieldPath = stringField(request, "fieldPath");
         const fieldValueType = stringField(request, "fieldValueType");
         const limit = request.page?.limit ?? numberField(request, "limit", 25);
@@ -200,7 +210,7 @@ export function registerEventProviders(
         );
         return {
           value: {
-            eventName,
+            eventName: eventName ? eventTargetName(eventName) : undefined,
             fieldPath,
             fieldValueType,
             data: {
@@ -215,7 +225,7 @@ export function registerEventProviders(
       "event-fields",
       typedQueryProviderFor("event-fields", async (input) => {
         const request = input;
-        const eventName = stringField(request, "eventName") || undefined;
+        const eventName = eventTargetField(request);
         const limit = request.page?.limit ?? numberField(request, "limit", 100);
         const window = timeWindow(request.time);
         const filters = request.filters ?? EMPTY_FILTER_DOCUMENT;
@@ -244,7 +254,7 @@ export function registerEventProviders(
         );
         return {
           value: {
-            eventName,
+            eventName: eventName ? eventTargetName(eventName) : undefined,
             data: {
               items: page.items.map(mapEventField),
               pagination: page.pagination,
@@ -257,7 +267,7 @@ export function registerEventProviders(
       "event-context",
       typedQueryProviderFor("event-context", async (input) => {
         const request = input;
-        const eventName = stringField(request, "eventName");
+        const eventName = eventTargetField(request) ?? "";
         const selectedKeys = arrayField(request, "selectedKeys").filter(
           (key): key is (typeof EVENT_CONTEXT_CARD_KEYS)[number] =>
             typeof key === "string" &&
@@ -267,7 +277,7 @@ export function registerEventProviders(
         );
         return {
           value: {
-            eventName,
+            eventName: eventTargetName(eventName),
             cards: mapEventAnalyticsContextCards(
               await measured("event_type_context", () =>
                 queryEventAnalyticsContextCardsFromD1(
@@ -289,7 +299,7 @@ export function registerEventProviders(
       "event-type-detail",
       typedQueryProviderFor("event-type-detail", async (input) => {
         const request = input;
-        const eventName = stringField(request, "eventName");
+        const eventName = eventTargetField(request) ?? "";
         const includeContext = request.includeContext !== false;
         const includeBreakdowns = request.includeBreakdowns !== false;
         const [overview, trend, cards] = await Promise.all([
@@ -328,7 +338,7 @@ export function registerEventProviders(
         ]);
         return {
           value: {
-            eventName,
+            eventName: eventTargetName(eventName),
             summary: overview.summary,
             trend,
             breakdowns: {

@@ -4,6 +4,10 @@ import {
   filterFingerprint,
   type QueryAudience,
 } from "@/lib/edge/analytics/contract";
+import {
+  type EventTargetInput,
+  eventTargetKey,
+} from "@/lib/edge/analytics/contract/event-identity";
 import type { Env } from "@/lib/edge/types";
 
 import type {
@@ -12,6 +16,10 @@ import type {
   FilterDocument,
   QueryWindow,
 } from "./core";
+import {
+  type FieldCatalogOptions,
+  queryEventFieldRowsFromCatalog,
+} from "./events-field-catalog";
 import {
   decodePageCursor,
   encodePageCursor,
@@ -84,7 +92,7 @@ function eventFieldBinding(
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
-  eventName?: string,
+  eventName?: EventTargetInput,
   fieldPath?: string,
   fieldValueType?: string,
   search?: string,
@@ -99,7 +107,7 @@ function eventFieldBinding(
     window.timeZone,
     filterFingerprint(filters, analyticsFilterRegistry),
     effectiveScopeForPagination(filters),
-    eventName ?? "",
+    eventName === undefined ? "" : eventTargetKey(eventName),
     fieldPath ?? "",
     fieldValueType ?? "",
     search?.trim().toLowerCase() ?? "",
@@ -111,14 +119,117 @@ import {
   queryD1All,
 } from "./core";
 
+/**
+ * Scalar JSON nodes of the filtered events, keyed by the field-discovery
+ * path: RFC 6901 member escaping (~0, ~1) with every array step written as
+ * "*" (the established discovery format). Containers are not values.
+ */
+function eventScalarRowsCte(): string {
+  return `event_json_nodes(event_pk, occurred_at, value, type, path) AS (
+  SELECT fe.event_pk, fe.occurred_at, e.properties_json, 'object', ''
+  FROM filtered_events fe
+  INNER JOIN events e ON e.event_pk = fe.event_pk
+  UNION ALL
+  SELECT n.event_pk, n.occurred_at, child.value, child.type,
+    n.path || '/' || CASE WHEN n.type = 'array' THEN '*'
+      ELSE replace(replace(child.key, '~', '~0'), '/', '~1') END
+  FROM event_json_nodes n
+  CROSS JOIN json_each(CASE WHEN n.type IN ('object', 'array') THEN n.value ELSE '[]' END) child
+),
+field_scalars AS (
+  SELECT
+    path,
+    CASE type WHEN 'null' THEN 0 WHEN 'text' THEN 1 WHEN 'integer' THEN 2
+      WHEN 'real' THEN 2 ELSE 3 END AS valueType,
+    event_pk,
+    occurred_at,
+    CASE WHEN type = 'text' THEN value END AS stringValue,
+    CASE WHEN type IN ('integer', 'real') THEN value END AS numberValue,
+    CASE WHEN type IN ('true', 'false') THEN value END AS booleanValue
+  FROM event_json_nodes
+  WHERE type NOT IN ('object', 'array')
+)`;
+}
+
+/** The raw reader's order: events, occurrences desc, then path, valueType. */
+function sortFieldRows(rows: readonly EventFieldRow[]): EventFieldRow[] {
+  return [...rows].sort(
+    (a, b) =>
+      b.events - a.events ||
+      b.occurrences - a.occurrences ||
+      (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) ||
+      a.valueType - b.valueType,
+  );
+}
+
+function isAfterCursor(row: EventFieldRow, cursor: EventFieldCursor): boolean {
+  if (row.events !== cursor.events) return row.events < cursor.events;
+  if (row.occurrences !== cursor.occurrences)
+    return row.occurrences < cursor.occurrences;
+  if (row.path !== cursor.path) return row.path > cursor.path;
+  return row.valueType > cursor.valueType;
+}
+
+async function fieldRowsPage(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+  eventName: EventTargetInput | undefined,
+  limit: number,
+  sortedAfterCursor: readonly EventFieldRow[],
+  audience: QueryAudience,
+): Promise<PageResult<EventFieldRow>> {
+  const page = pageResult([...sortedAfterCursor.slice(0, limit + 1)], limit);
+  const binding = await eventFieldBinding(
+    "event-fields",
+    siteId,
+    window,
+    filters,
+    eventName,
+    undefined,
+    undefined,
+    undefined,
+    audience,
+  );
+  const nextCursor =
+    page.hasMore && page.last
+      ? await encodePageCursor(env, binding, {
+          events: Number(page.last.events),
+          occurrences: Number(page.last.occurrences),
+          path: page.last.path,
+          valueType: page.last.valueType,
+        })
+      : null;
+  return {
+    items: page.rows,
+    pagination: {
+      limit,
+      returned: page.rows.length,
+      hasMore: page.hasMore,
+      nextCursor,
+    },
+  };
+}
+
 export async function queryEventFieldsFromD1(
   env: Env,
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
-  eventName: string | undefined,
+  eventName: EventTargetInput | undefined,
   limit: number,
+  options?: FieldCatalogOptions,
 ): Promise<EventFieldRow[]> {
+  const catalogRows = await queryEventFieldRowsFromCatalog(
+    env,
+    siteId,
+    window,
+    filters,
+    eventName,
+    options,
+  );
+  if (catalogRows) return sortFieldRows(catalogRows).slice(0, limit);
   const source = buildEventFilteredSourceCte(
     siteId,
     window,
@@ -127,21 +238,8 @@ export async function queryEventFieldsFromD1(
   );
   const sql = `
 ${source.cte},
-field_rows AS (
-  SELECT
-    p.path,
-    v.value_type AS valueType,
-    v.event_pk,
-    v.occurred_at,
-    v.string_value AS stringValue,
-    v.number_value AS numberValue,
-    v.boolean_value AS booleanValue
-  FROM custom_event_json_values v
-  INNER JOIN custom_event_json_paths p
-    ON p.id = v.path_id
-  INNER JOIN filtered_events fe
-    ON fe.event_pk = v.event_pk
-)
+${eventScalarRowsCte()},
+field_rows AS (SELECT * FROM field_scalars)
 SELECT
   path,
   valueType,
@@ -165,11 +263,35 @@ export async function queryEventFieldsPageFromD1(
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
-  eventName: string | undefined,
+  eventName: EventTargetInput | undefined,
   limit: number,
   cursor?: EventFieldCursor | null,
   audience: QueryAudience = "private-dashboard",
+  options?: FieldCatalogOptions,
 ): Promise<PageResult<EventFieldRow>> {
+  const catalogRows = await queryEventFieldRowsFromCatalog(
+    env,
+    siteId,
+    window,
+    filters,
+    eventName,
+    options,
+  );
+  if (catalogRows) {
+    const after = cursor
+      ? sortFieldRows(catalogRows).filter((row) => isAfterCursor(row, cursor))
+      : sortFieldRows(catalogRows);
+    return fieldRowsPage(
+      env,
+      siteId,
+      window,
+      filters,
+      eventName,
+      limit,
+      after,
+      audience,
+    );
+  }
   const source = buildEventFilteredSourceCte(
     siteId,
     window,
@@ -185,19 +307,8 @@ WHERE events < ?
     : "";
   const sql = `
 ${source.cte},
-field_rows AS (
-  SELECT
-    p.path,
-    v.value_type AS valueType,
-    v.event_pk,
-    v.occurred_at,
-    v.string_value AS stringValue,
-    v.number_value AS numberValue,
-    v.boolean_value AS booleanValue
-  FROM custom_event_json_values v
-  INNER JOIN custom_event_json_paths p ON p.id = v.path_id
-  INNER JOIN filtered_events fe ON fe.event_pk = v.event_pk
-),
+${eventScalarRowsCte()},
+field_rows AS (SELECT * FROM field_scalars),
 rollup AS (
   SELECT
     path,
@@ -275,7 +386,7 @@ export async function decodeEventFieldCursor(
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
-  eventName?: string,
+  eventName?: EventTargetInput,
   cursor?: string | null,
   audience: QueryAudience = "private-dashboard",
 ): Promise<EventFieldCursor | null> {
@@ -298,12 +409,15 @@ export async function decodeEventFieldCursor(
   );
 }
 
+// Field VALUE lists (value + exact in-window counts) stay a raw scan: the
+// value catalog is capped, sampled and has no counts, so it can never prove an
+// exact count or the absence of a value. Filters compile from the path.
 export async function queryEventFieldValuesFromD1(
   env: Env,
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
-  eventName: string | undefined,
+  eventName: EventTargetInput | undefined,
   fieldPath: string,
   fieldValueType: string,
   limit: number,
@@ -320,31 +434,22 @@ export async function queryEventFieldValuesFromD1(
   const normalizedSearch = search?.trim().toLowerCase();
   const searchExpression =
     valueTypeCode === 1
-      ? "v.string_value"
+      ? "v.stringValue"
       : valueTypeCode === 2
-        ? "CAST(v.number_value AS TEXT)"
+        ? "CAST(v.numberValue AS TEXT)"
         : valueTypeCode === 3
-          ? "CASE v.boolean_value WHEN 1 THEN 'true' ELSE 'false' END"
+          ? "CASE v.booleanValue WHEN 1 THEN 'true' ELSE 'false' END"
           : "''";
   const searchPattern = normalizedSearch
     ? `%${normalizedSearch.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_")}%`
     : null;
   const sql = `
 ${source.cte},
+${eventScalarRowsCte()},
 field_rows AS (
-  SELECT
-    v.value_type AS valueType,
-    v.event_pk,
-    v.occurred_at,
-    v.string_value AS stringValue,
-    v.number_value AS numberValue,
-    v.boolean_value AS booleanValue
-  FROM custom_event_json_values v
-  INNER JOIN custom_event_json_paths p
-    ON p.id = v.path_id
-  INNER JOIN filtered_events fe
-    ON fe.event_pk = v.event_pk
-  WHERE p.path = ? AND v.value_type = ?
+  SELECT valueType, event_pk, occurred_at, stringValue, numberValue, booleanValue
+  FROM field_scalars v
+  WHERE v.path = ? AND v.valueType = ?
   ${searchPattern ? `AND LOWER(TRIM(COALESCE(${searchExpression}, ''))) LIKE ? ESCAPE '\\'` : ""}
 )
 SELECT
@@ -375,7 +480,7 @@ export async function queryEventFieldValuesPageFromD1(
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
-  eventName: string | undefined,
+  eventName: EventTargetInput | undefined,
   fieldPath: string,
   fieldValueType: string,
   limit: number,
@@ -399,11 +504,11 @@ export async function queryEventFieldValuesPageFromD1(
   const normalizedSearch = search?.trim().toLowerCase();
   const searchExpression =
     valueTypeCode === 1
-      ? "v.string_value"
+      ? "v.stringValue"
       : valueTypeCode === 2
-        ? "CAST(v.number_value AS TEXT)"
+        ? "CAST(v.numberValue AS TEXT)"
         : valueTypeCode === 3
-          ? "CASE v.boolean_value WHEN 1 THEN 'true' ELSE 'false' END"
+          ? "CASE v.booleanValue WHEN 1 THEN 'true' ELSE 'false' END"
           : "''";
   const searchPattern = normalizedSearch
     ? `%${normalizedSearch.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_")}%`
@@ -420,18 +525,11 @@ AND (
     : "";
   const sql = `
 ${source.cte},
+${eventScalarRowsCte()},
 field_rows AS (
-  SELECT
-    v.value_type AS valueType,
-    v.event_pk,
-    v.occurred_at,
-    v.string_value AS stringValue,
-    v.number_value AS numberValue,
-    v.boolean_value AS booleanValue
-  FROM custom_event_json_values v
-  INNER JOIN custom_event_json_paths p ON p.id = v.path_id
-  INNER JOIN filtered_events fe ON fe.event_pk = v.event_pk
-  WHERE p.path = ? AND v.value_type = ?
+  SELECT valueType, event_pk, occurred_at, stringValue, numberValue, booleanValue
+  FROM field_scalars v
+  WHERE v.path = ? AND v.valueType = ?
   ${searchPattern ? `AND LOWER(TRIM(COALESCE(${searchExpression}, ''))) LIKE ? ESCAPE '\\'` : ""}
 ),
 rollup AS (
@@ -523,7 +621,7 @@ export async function decodeEventFieldValueCursor(
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
-  eventName: string | undefined,
+  eventName: EventTargetInput | undefined,
   fieldPath: string,
   fieldValueType: string,
   search?: string,

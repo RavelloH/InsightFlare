@@ -1,11 +1,14 @@
 import type { DemoCustomEventFact } from "@/lib/demo/realtime/events-facts";
 import { demoOperatingSystemLabel } from "@/lib/demo/realtime/visit-helpers";
+import { eventIdentity } from "@/lib/edge/analytics/contract/event-identity";
 
 export function demoEventRecordFromFact(event: DemoCustomEventFact) {
   const visit = event.visit;
   return {
     eventId: event.eventId,
     eventName: event.eventName,
+    system: Boolean(event.system),
+    ...eventIdentity(event.eventName, Boolean(event.system)),
     occurredAt: event.occurredAt,
     receivedAt: event.receivedAt,
     sequence: event.sequence,
@@ -25,7 +28,7 @@ export function demoEventRecordFromFact(event: DemoCustomEventFact) {
     os: demoOperatingSystemLabel(visit.osVersion),
     osVersion: visit.osVersion,
     deviceType: visit.deviceType,
-    nodeCount: 18,
-    valueCount: 13,
+    nodeCount: event.properties ? Object.keys(event.properties).length + 1 : 18,
+    valueCount: event.properties ? Object.keys(event.properties).length : 13,
   };
 }

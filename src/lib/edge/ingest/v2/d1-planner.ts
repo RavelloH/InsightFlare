@@ -1,8 +1,14 @@
 import type { DatabaseStatement } from "@/lib/db";
-import { expandCustomEventDataJson } from "@/lib/edge/ingest/custom-event-json";
 
 import { LegacyDictionaryBatch } from "./writers/dictionary-batch";
-import { LegacyEventWriter } from "./writers/event-writer";
+import {
+  M3_BATCH_PAYLOAD_BYTES,
+  M3_BATCH_ROWS,
+  m3BatchStatements,
+  type M3EventRecord,
+  M3EventWriter,
+  m3RecordFromWal,
+} from "./writers/event-writer";
 import { buildV1VisitBindingRow, planLogDoVisit } from "./writers/visit-writer";
 import { ColdVisitReader } from "./cold-tier";
 import { dependencyKey } from "./deps";
@@ -16,12 +22,51 @@ const DEFAULT_BATCH_STATEMENTS = 100;
 const DEFAULT_FLUSH_STATEMENTS = 400;
 const DEFAULT_LINE_BUDGET = 256;
 
+export interface PlannedEvent {
+  readonly seq: number;
+  readonly record: M3EventRecord;
+}
+
 export interface D1FlushPlan {
   readonly horizon: number;
   readonly batches: readonly StreamBatchPlan[];
   readonly nextSeq: number;
   readonly statements: number;
-  readonly invalidEvent?: { seq: number; eventId: string };
+  /** Every M3 fact written by these batches, for the D1 pre-flight check. */
+  readonly events: readonly PlannedEvent[];
+  readonly invalidEvent?: { seq: number; eventId: string; error: string };
+}
+
+/** Facts of one D1 batch, coalesced into bounded multi-row statements. */
+class M3EventBatch {
+  readonly records: PlannedEvent[] = [];
+  private readonly names = new Set<string>();
+  private bytes = 0;
+
+  get cost(): number {
+    return m3BatchStatements(this.records.length, this.names.size);
+  }
+
+  costWith(record: M3EventRecord): number {
+    const name = record.systemId === null && !this.names.has(record.eventName);
+    return m3BatchStatements(
+      this.records.length + 1,
+      this.names.size + (name ? 1 : 0),
+    );
+  }
+
+  fits(record: M3EventRecord): boolean {
+    return (
+      this.records.length < M3_BATCH_ROWS &&
+      this.bytes + record.payloadBytes <= M3_BATCH_PAYLOAD_BYTES
+    );
+  }
+
+  add(event: PlannedEvent): void {
+    this.records.push(event);
+    if (event.record.systemId === null) this.names.add(event.record.eventName);
+    this.bytes += event.record.payloadBytes;
+  }
 }
 
 function affectedVisits(line: LogLine): readonly string[] {
@@ -30,8 +75,9 @@ function affectedVisits(line: LogLine): readonly string[] {
       return [line.r.visitId, line.r.previousVisitId];
     case "vis":
     case "id":
-    case "ev":
       return [line.r.visitId];
+    case "ev":
+      return line.r.visitId ? [line.r.visitId] : [];
     case "leave":
       return [line.r.visitId, line.r.performanceVisitId];
     case "fin":
@@ -71,7 +117,10 @@ export function hasPendingD1Work(state: ReducerState): boolean {
  * rows before events. A write can cover state newer than its physical batch,
  * but the receipt/ack only confirms the actual log interval; its dirty
  * watermark remains pending until that sequence is consumed.
- * Unknown parents stay pinned in the durable dependency queue.
+ * M3 facts never wait for a parent Visit; only pre-M3 WAL events still pinned
+ * in the durable dependency queue are written by the dependency consumer.
+ * `skip` lists event sequences already proven present in D1 (transport or
+ * business duplicates): their lines are acknowledged without a write.
  */
 export function planD1Flush(input: {
   storage: WalStorage;
@@ -81,6 +130,7 @@ export function planD1Flush(input: {
   flushStatements?: number;
   lineBudget?: number;
   retireControlTail?: boolean;
+  skip?: ReadonlySet<number>;
 }): D1FlushPlan {
   const { storage, state, sitePk } = input;
   const batchLimit = input.batchStatements ?? DEFAULT_BATCH_STATEMENTS;
@@ -100,17 +150,14 @@ export function planD1Flush(input: {
   const horizon = state.seq;
   const start = state.cursor + 1;
   const batches: StreamBatchPlan[] = [];
-  const result = (
-    nextSeq: number,
-    statements: number,
-    invalidEvent?: D1FlushPlan["invalidEvent"],
-  ): D1FlushPlan =>
+  const planned: PlannedEvent[] = [];
+  const result = (nextSeq: number, statements: number): D1FlushPlan =>
     Object.freeze({
       horizon,
       batches: Object.freeze(batches),
       nextSeq,
       statements,
-      ...(invalidEvent ? { invalidEvent } : {}),
+      events: Object.freeze(planned),
     });
   if (!hasPendingD1Work(state) && !input.retireControlTail)
     return result(start, 0);
@@ -129,26 +176,39 @@ export function planD1Flush(input: {
     return line;
   };
   const cold = new ColdVisitReader(storage);
-  const writer = new LegacyEventWriter();
+  const writer = new M3EventWriter();
   const emittedVisits = new Set<string>();
   let from = start;
   let to = start - 1;
   let business = new LegacyDictionaryBatch();
+  let events = new M3EventBatch();
   let committedCost = 0;
 
   const seal = () => {
     if (to < from) return;
+    // Facts follow the batch's Visit rows; both commit with the receipt.
+    const statements = events.records.length
+      ? [
+          ...business.statements,
+          ...writer.planBatch(
+            events.records.map((event) => event.record),
+            { sitePk },
+          ),
+        ]
+      : business.statements;
     const plan = makeStreamBatchPlan({
       sitePk,
       epoch: state.epoch,
       from,
       to,
-      business: business.statements,
+      business: statements,
     });
     batches.push(plan);
+    planned.push(...events.records);
     committedCost += plan.statements.length;
     from = to + 1;
     business = new LegacyDictionaryBatch();
+    events = new M3EventBatch();
   };
 
   for (const line of window.lines) {
@@ -191,23 +251,33 @@ export function planD1Flush(input: {
       visitIds.push(id);
     }
 
+    let event: PlannedEvent | undefined;
     if (
       line.k === "ev" &&
       !line.duplicate &&
       !line.importedClean &&
-      !state.quarantined.has(line.s)
+      !state.quarantined.has(line.s) &&
+      !input.skip?.has(line.s)
     ) {
-      const event = state.events.get(line.r.eventId);
-      if (!event)
+      const retained = state.events.get(line.r.eventId);
+      if (!retained)
         throw new Error("LogDO unconfirmed event lacks a retained reference");
       if (
-        event?.seq === line.s &&
+        retained.seq === line.s &&
         !state.dependencies.has(dependencyKey("event", line.r.eventId))
       ) {
-        if (event.waitingForVisit)
+        if (retained.waitingForVisit)
           throw new Error("LogDO waiting event lacks a dependency reference");
-        const expanded = expandCustomEventDataJson(line.r.eventDataJson);
-        if (!expanded.ok) {
+        const converted = m3RecordFromWal(line.r);
+        let error = converted.ok ? null : converted.error;
+        if (converted.ok) {
+          try {
+            writer.planBatch([converted.record], { sitePk });
+          } catch (cause) {
+            error = cause instanceof Error ? cause.message : "invalid_m3_event";
+          }
+        }
+        if (error !== null || !converted.ok) {
           // Discard the uncommitted plan. The coordinator must durably
           // isolate this exact revision before planning any skipped interval.
           return Object.freeze({
@@ -215,20 +285,30 @@ export function planD1Flush(input: {
             batches: Object.freeze([]),
             nextSeq: start,
             statements: 0,
-            invalidEvent: { seq: line.s, eventId: line.r.eventId },
+            events: Object.freeze([]),
+            invalidEvent: {
+              seq: line.s,
+              eventId: line.r.eventId,
+              error: error ?? "invalid_m3_event",
+            },
           });
         }
-        group.push(...writer.plan(line.r, { sitePk, expanded: expanded.data }));
+        event = { seq: line.s, record: converted.record };
       }
     }
+    const eventCost = (batch: M3EventBatch) =>
+      event ? batch.costWith(event.record) - batch.cost : 0;
 
     // Keep indivisible log groups atomic. In particular a legal LegacyEvent
     // may exceed the ordinary batch budget; execute it in a dedicated batch.
     if (
       to >= from &&
       (group.length + RECEIPT_STATEMENTS > batchLimit ||
+        (event !== undefined && !events.fits(event.record)) ||
         business.statements.length +
           business.additionalCost(group) +
+          events.cost +
+          eventCost(events) +
           RECEIPT_STATEMENTS >
           batchLimit)
     )
@@ -236,6 +316,8 @@ export function planD1Flush(input: {
     const nextCost =
       business.statements.length +
       business.additionalCost(group) +
+      events.cost +
+      eventCost(events) +
       RECEIPT_STATEMENTS;
     if (
       committedCost + nextCost > flushLimit &&
@@ -245,6 +327,7 @@ export function planD1Flush(input: {
       break;
     }
     business.append(group);
+    if (event) events.add(event);
     for (const id of visitIds) emittedVisits.add(id);
     to = line.s;
     if (nextCost >= batchLimit) seal();

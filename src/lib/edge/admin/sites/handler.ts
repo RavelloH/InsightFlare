@@ -4,6 +4,7 @@ import {
   compileD1Mutation,
   compileD1Query,
   createD1DatabaseClient,
+  createDatabaseRuntime,
   deleteFrom,
   eq,
   filter,
@@ -37,6 +38,7 @@ import {
   parseJson,
 } from "@/lib/edge/admin/response";
 import { readTeamAccessForIdentity } from "@/lib/edge/auth/site-access";
+import { deleteLegacyEventCopies } from "@/lib/edge/events/deletion";
 import {
   deleteSiteScriptSettings,
   readSiteTrackingConfig,
@@ -130,6 +132,7 @@ export async function createSiteWithDefaultSettings(
 }
 export async function deleteSiteData(env: Env, siteId: string): Promise<void> {
   const client = database(env);
+  await deleteLegacyEventCopies(createDatabaseRuntime(env.DB), [siteId]);
   for (const mutation of siteDeletionMutations(siteId))
     await client.run(mutation);
   try {

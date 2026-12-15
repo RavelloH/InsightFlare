@@ -4,7 +4,10 @@ import {
   type BreakdownResult,
   type FilterDocument,
 } from "@/lib/edge/analytics/contract";
-import type { QueryWindow } from "@/lib/edge/analytics/providers/d1/internal/core";
+import {
+  mapEventDimensionRows,
+  type QueryWindow,
+} from "@/lib/edge/analytics/providers/d1/internal/core";
 import { resolveCrossBreakdownDimension } from "@/lib/edge/analytics/providers/d1/internal/core-dimensions";
 import {
   queryDimensionFromD1,
@@ -72,6 +75,8 @@ export async function readSiteBreakdown(
                 { excludeEmpty: true },
               );
             })();
+  if (input.dimension === "event.name")
+    return { items: mapEventDimensionRows(rows) };
   return {
     items: rows.map((row) => ({
       key: row.value,

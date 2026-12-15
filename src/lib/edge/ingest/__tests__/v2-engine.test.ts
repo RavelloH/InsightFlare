@@ -223,6 +223,62 @@ describe("LogDO host engine", () => {
     }
   });
 
+  it("writes browser events as Visit-independent M3 records and reserves the # and @ namespaces", async () => {
+    const f = fixture();
+    try {
+      expect(
+        await (
+          await f.engine.ingest(
+            request({ ...ev("visit", "forged"), eventName: "@purchase" }),
+          )
+        ).text(),
+      ).toBe("ignored:reserved_event_name");
+      // Unregistered "#" observations are reserved as well.
+      expect(
+        await (
+          await f.engine.ingest(
+            request({ ...ev("visit", "forged-hash"), eventName: "#scroll" }),
+          )
+        ).text(),
+      ).toBe("ignored:reserved_event_name");
+      expect(f.engine.storageEngine.state.seq).toBe(0);
+      expect(
+        await (
+          await f.engine.ingest(
+            request({
+              ...ev("unknown-visit", "e1"),
+              eventData: { b: 1, a: [true] },
+            }),
+          )
+        ).text(),
+      ).toBe("ok");
+      const line = f.engine.storageEngine.state.events.get("e1");
+      expect(line).toMatchObject({
+        waitingForVisit: false,
+        visitId: "unknown-visit",
+      });
+      expect(f.engine.storageEngine.state.dependencies.size).toBe(0);
+      const { readWalRange } = await import("@/lib/edge/ingest/v2/wal");
+      expect(readWalRange(f.storage, 1, 1, 1).lines[0]).toMatchObject({
+        k: "ev",
+        r: {
+          v: 4,
+          eventId: "e1",
+          eventDataJson: '{"b":1,"a":[true]}',
+          nodeCount: 4,
+          payloadBytes: 18,
+          sequence: null,
+          source: "browser",
+          systemId: null,
+          visitId: "unknown-visit",
+          userId: null,
+        },
+      });
+    } finally {
+      f.close();
+    }
+  });
+
   it("accepts normalized requests, retains ignored response semantics and resolves D1 only from maintenance", async () => {
     const f = fixture();
     try {
@@ -238,18 +294,20 @@ describe("LogDO host engine", () => {
         await (await f.engine.ingest(request({ kind: "unsupported" }))).text(),
       ).toBe("ignored:unsupported_kind");
       expect(f.engine.storageEngine.state.seq).toBe(0);
+      // M3 facts never wait for their Visit; a retry is a durable duplicate.
       expect(
         await (await f.engine.ingest(request(ev("late", "event")))).text(),
-      ).toBe("ignored:waiting_for_visit");
+      ).toBe("ok");
       expect(
         await (await f.engine.ingest(request(ev("late", "event")))).text(),
-      ).toBe("ignored:waiting_for_visit");
+      ).toBe("ok");
       expect(f.engine.storageEngine.state.seq).toBe(1);
       expect(await (await f.engine.ingest(request(pv("late")))).text()).toBe(
         "ok",
       );
       expect(f.resolveDatabase).not.toHaveBeenCalled();
-      expect(f.writeDataPoint).toHaveBeenCalledTimes(1);
+      // The Visit-less event is delivered to AE at ingest, before its Visit.
+      expect(f.writeDataPoint).toHaveBeenCalledTimes(2);
       expect(await f.engine.active().json()).toEqual({
         ok: true,
         activeNow: 1,
@@ -270,7 +328,7 @@ describe("LogDO host engine", () => {
         ok: true,
         visits: { total: 1, byStatus: { open: 1 }, dirty: { total: 1 } },
         customEvents: { total: 1, dirty: 1 },
-        logdo: { cursorLag: 2, dependencies: 1, hotVisits: 1, coldVisits: 0 },
+        logdo: { cursorLag: 2, dependencies: 0, hotVisits: 1, coldVisits: 0 },
       });
       expect((await f.engine.reconcile()).status).toBe(200);
       f.setTime(now + 60_000);
@@ -280,9 +338,9 @@ describe("LogDO host engine", () => {
       expect(f.d1.db.prepare("SELECT visit_id FROM visits").all()).toEqual([
         { visit_id: "late" },
       ]);
-      expect(
-        f.d1.db.prepare("SELECT event_id FROM custom_events").all(),
-      ).toEqual([{ event_id: "event" }]);
+      expect(f.d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
+        { event_id: "event" },
+      ]);
       expect(f.writeDataPoint).toHaveBeenCalledTimes(2);
       expect(f.abort).not.toHaveBeenCalled();
       expect(f.report).not.toHaveBeenCalled();
@@ -650,7 +708,7 @@ describe("LogDO formal Durable Object routing", () => {
         f.get(v2, "/diagnostic"),
       ]);
       expect(responses[0].status).toBe(202);
-      expect(await responses[1].text()).toBe("ignored:waiting_for_visit");
+      expect(await responses[1].text()).toBe("ok");
       expect(await responses[2].json()).toHaveProperty("logdo");
       expect(readMigrationMarker(f.storage)?.phase).toBe("v2");
       expect(await (await f.get(v2, "/active")).json()).toEqual({
@@ -674,7 +732,7 @@ describe("LogDO formal Durable Object routing", () => {
       const reconstructed = f.open();
       expect(
         await (await f.get(reconstructed, "/diagnostic")).json(),
-      ).toMatchObject({ logdo: { dependencies: 1 } });
+      ).toMatchObject({ logdo: { dependencies: 0 } });
       f.clock.mockReturnValue(now + 60_000);
       f.storage.alarmAt = null;
       await reconstructed.alarm();
@@ -1390,7 +1448,7 @@ describe("LogDO sustained outage recovery", () => {
         ).toEqual(expected.sort().map((visit_id) => ({ visit_id })));
         expect(
           f.d1.db
-            .prepare("SELECT event_id FROM custom_events ORDER BY event_id")
+            .prepare("SELECT event_id FROM events ORDER BY event_id")
             .all(),
         ).toEqual(expectedEvents.sort().map((event_id) => ({ event_id })));
         expect(
@@ -1739,7 +1797,7 @@ describe("LogDO full retention-window cost", () => {
           f.d1.db.prepare("SELECT count(*) AS n FROM visits").get(),
         ).toEqual({ n: count });
         expect(
-          f.d1.db.prepare("SELECT count(*) AS n FROM custom_events").get(),
+          f.d1.db.prepare("SELECT count(*) AS n FROM events").get(),
         ).toEqual({ n: count * events });
         expect(
           state.visits.size +

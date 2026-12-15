@@ -473,14 +473,26 @@ WHERE EXISTS (
 OR EXISTS (
   SELECT 1
   FROM visits v
-  INNER JOIN custom_events ce
+  INNER JOIN events ce
     ON ce.site_pk = v.site_pk AND ce.visit_id = v.visit_id
   WHERE v.site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
     AND v.${targetColumn} = ?
     AND ce.occurred_at >= ? AND ce.occurred_at < ?
 )
+OR EXISTS (
+  SELECT 1
+  FROM events ce
+  WHERE ce.site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
+    AND ce.visit_id IS NULL
+    AND ce.${targetColumn} = ?
+    AND ce.occurred_at >= ? AND ce.occurred_at < ?
+)
 `,
     [
+      siteId,
+      target.value,
+      window.startMs,
+      window.endExclusiveMs,
       siteId,
       target.value,
       window.startMs,
@@ -993,7 +1005,12 @@ export async function queryJourneyEventsPageFromD1(
         column: targetColumn,
         value: target.value,
       });
-  const eventTargetClause = scopedDataset ? `WHERE es.${targetColumn} = ?` : "";
+  // Linked events follow the filtered visits; standalone events (no Visit)
+  // carry their own identity and only qualify while no Visit filter applies.
+  const eventTargetClause = scopedDataset
+    ? `WHERE es.${targetColumn} = ?`
+    : `WHERE fv.visit_id IS NOT NULL
+    OR (es.visit_id IS NULL AND es.${targetColumn} = ? AND ${filter?.clause ? 0 : 1})`;
   const customEventProjection = scopedDataset
     ? `
     es.session_id AS sessionId,
@@ -1021,8 +1038,8 @@ export async function queryJourneyEventsPageFromD1(
     NULL AS perfCls,
     NULL AS perfInpMs`
     : `
-    fv.session_id AS sessionId,
-    fv.visitor_id AS visitorId,
+    COALESCE(fv.session_id, es.session_id) AS sessionId,
+    COALESCE(fv.visitor_id, es.visitor_id) AS visitorId,
     COALESCE(NULLIF(es.pathname, ''), fv.pathname) AS pathname,
     COALESCE(NULLIF(es.hash_fragment, ''), fv.hash_fragment) AS hash,
     COALESCE(NULLIF(es.title, ''), fv.title) AS title,
@@ -1099,7 +1116,7 @@ custom_event_rows AS (
     es.visit_id AS visitId,
     ${customEventProjection}
   FROM event_source es
-  ${scopedDataset ? "" : "INNER JOIN filtered_visits fv ON fv.visit_id = es.visit_id"}
+  ${scopedDataset ? "" : "LEFT JOIN filtered_visits fv ON fv.visit_id = es.visit_id"}
   ${eventTargetClause}
 )
 SELECT *
@@ -1122,7 +1139,7 @@ LIMIT ?
         ]),
     target.value,
     ...(filter?.bindings ?? []),
-    ...(scopedDataset ? [target.value] : []),
+    target.value,
     ...(cursor ? [cursor.occurredAt, cursor.occurredAt, cursor.id] : []),
     limit + 1,
   ]);

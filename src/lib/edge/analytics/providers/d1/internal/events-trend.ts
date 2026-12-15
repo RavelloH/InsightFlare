@@ -1,5 +1,10 @@
 import { D1_MAX_BOUND_PARAMETERS, D1_MAX_SQL_UTF8_BYTES } from "@/lib/db";
 import { scopedFilterMetadata } from "@/lib/edge/analytics/contract";
+import {
+  eventIdentity,
+  eventKeySql,
+  type EventTargetInput,
+} from "@/lib/edge/analytics/contract/event-identity";
 import type { Env } from "@/lib/edge/types";
 
 import type {
@@ -73,20 +78,22 @@ async function querySharedEventTrendRows(
 ): Promise<EventTrendRows | null> {
   const sql = `${source.cte},
 trend_observations AS MATERIALIZED (
-  SELECT event_name, session_id, visitor_id, occurred_at FROM filtered_events
+  SELECT event_name, event_system, ${eventKeySql()} AS event_key,
+    session_id, visitor_id, occurred_at FROM filtered_events
 ),
 top_rows AS MATERIALIZED (
-  SELECT event_name AS eventName, count(*) AS events,
+  SELECT event_key AS eventKey, min(event_name) AS displayName, min(event_system) AS system,
+    count(*) AS events,
     count(DISTINCT CASE WHEN session_id != '' THEN session_id END) AS sessions,
     count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id END) AS visitors
   FROM trend_observations
-  GROUP BY event_name
-  ORDER BY events DESC, sessions DESC, eventName ASC
+  GROUP BY event_key
+  ORDER BY events DESC, sessions DESC, eventKey ASC
   LIMIT ?
 ),
 bucketed AS (
   SELECT ${bucket.sql} AS bucket,
-    CASE WHEN event_name IN (SELECT eventName FROM top_rows) THEN event_name
+    CASE WHEN event_key IN (SELECT eventKey FROM top_rows) THEN event_key
       ELSE '${SHARE_TREND_OTHER_TOKEN}' END AS seriesKey,
     count(*) AS events
   FROM trend_observations
@@ -97,13 +104,13 @@ other_counts AS (
     count(DISTINCT CASE WHEN session_id != '' THEN session_id END) AS sessions,
     count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id END) AS visitors
   FROM trend_observations
-  WHERE event_name NOT IN (SELECT eventName FROM top_rows)
+  WHERE event_key NOT IN (SELECT eventKey FROM top_rows)
   HAVING count(*) > 0
 )
-SELECT 'top' AS rowType, eventName, NULL AS bucket, events, sessions, visitors FROM top_rows
-UNION ALL SELECT 'bucket', seriesKey, bucket, events, NULL, NULL FROM bucketed WHERE bucket IS NOT NULL
-UNION ALL SELECT 'other', '${SHARE_TREND_OTHER_TOKEN}', NULL, events, sessions, visitors FROM other_counts
-ORDER BY rowType, events DESC, sessions DESC, eventName ASC, bucket ASC`;
+SELECT 'top' AS rowType, eventKey, displayName, system, NULL AS bucket, events, sessions, visitors FROM top_rows
+UNION ALL SELECT 'bucket', seriesKey, NULL, NULL, bucket, events, NULL, NULL FROM bucketed WHERE bucket IS NOT NULL
+UNION ALL SELECT 'other', '${SHARE_TREND_OTHER_TOKEN}', NULL, NULL, NULL, events, sessions, visitors FROM other_counts
+ORDER BY rowType, events DESC, sessions DESC, eventKey ASC, bucket ASC`;
   const bindings = [...source.bindings, limit, ...bucket.bindings];
   if (
     bindings.length > D1_MAX_BOUND_PARAMETERS ||
@@ -111,15 +118,22 @@ ORDER BY rowType, events DESC, sessions DESC, eventName ASC, bucket ASC`;
   )
     return null;
   const rows = await queryD1All<
-    EventTrendSeriesRow & { rowType: string; bucket: number | null }
+    EventTrendSeriesRow & {
+      rowType: string;
+      bucket: number | null;
+      eventKey: string;
+      displayName: string | null;
+    }
   >(env, sql, bindings);
   return {
-    seriesRows: rows.filter((row) => row.rowType === "top"),
+    seriesRows: rows
+      .filter((row) => row.rowType === "top")
+      .map((row) => ({ ...row, eventName: row.displayName ?? "" })),
     trendRows: rows
       .filter((row) => row.rowType === "bucket")
       .map((row) => ({
         bucket: row.bucket!,
-        seriesKey: row.eventName,
+        seriesKey: row.eventKey,
         events: row.events,
       })),
     otherSeriesRow: rows.find((row) => row.rowType === "other"),
@@ -133,7 +147,7 @@ export async function queryEventsTrendFromD1(
   interval: Interval,
   filters: FilterDocument,
   limit: number,
-  eventName?: string,
+  eventName?: EventTargetInput,
 ) {
   const buckets = buildTimeBuckets(window, interval);
   const bucket = timeBucketCase(buckets, "occurred_at", {
@@ -170,21 +184,23 @@ export async function queryEventsTrendFromD1(
       env,
       `${baseCte}
 SELECT
-  event_name AS eventName,
+  ${eventKeySql()} AS eventKey,
+  min(event_name) AS eventName,
+  min(event_system) AS system,
   count(*) AS events,
   count(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS sessions,
   count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors
 FROM filtered_events
-GROUP BY event_name
-ORDER BY events DESC, sessions DESC, eventName ASC
+GROUP BY eventKey
+ORDER BY events DESC, sessions DESC, eventKey ASC
 LIMIT ?
 `,
       [...fallbackSource.bindings, limit],
     );
-    const seriesNames = seriesRows.map((row) => row.eventName);
+    const seriesNames = seriesRows.map((row) => row.eventKey!);
     const namesClause =
       seriesNames.length > 0
-        ? `CASE WHEN event_name IN (${seriesNames.map(() => "?").join(", ")}) THEN event_name ELSE ? END`
+        ? `CASE WHEN ${eventKeySql()} IN (${seriesNames.map(() => "?").join(", ")}) THEN ${eventKeySql()} ELSE ? END`
         : "?";
     const trendRows = await queryD1All<EventTrendPointRow>(
       env,
@@ -220,7 +236,7 @@ SELECT
   count(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS sessions,
   count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors
 FROM filtered_events
-${seriesNames.length > 0 ? `WHERE event_name NOT IN (${seriesNames.map(() => "?").join(", ")})` : ""}
+${seriesNames.length > 0 ? `WHERE ${eventKeySql()} NOT IN (${seriesNames.map(() => "?").join(", ")})` : ""}
   `,
           [...fallbackSource.bindings, SHARE_TREND_OTHER_LABEL, ...seriesNames],
         )
@@ -236,21 +252,24 @@ ${seriesNames.length > 0 ? `WHERE event_name NOT IN (${seriesNames.map(() => "?"
   const usedKeys = new Set<string>();
   for (const row of seriesRows) {
     seriesKeyByName.set(
-      row.eventName,
+      row.eventKey!,
       shareTrendSeriesKey(row.eventName, usedKeys, "event"),
     );
   }
   const series: Array<{
     key: string;
     eventName: string;
+    kind?: ReturnType<typeof eventIdentity>["kind"];
+    eventKey?: string;
     label: string;
     events: number;
     sessions: number;
     visitors: number;
     isOther?: boolean;
   }> = seriesRows.map((row) => ({
-    key: seriesKeyByName.get(row.eventName)!,
+    key: seriesKeyByName.get(row.eventKey!)!,
     eventName: row.eventName,
+    ...eventIdentity(row.eventName, row.system === 1),
     label: row.eventName,
     events: row.events,
     sessions: row.sessions,
@@ -299,7 +318,7 @@ export async function queryEventTypeTrendFromD1(
   window: QueryWindow,
   interval: Interval,
   filters: FilterDocument,
-  eventName: string,
+  eventName: EventTargetInput,
 ) {
   const source = buildEventFilteredSourceCte(
     siteId,

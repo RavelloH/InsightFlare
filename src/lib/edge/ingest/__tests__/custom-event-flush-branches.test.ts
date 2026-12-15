@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FLUSHED_BUFFER_RETENTION_MS } from "@/lib/edge/ingest/constants";
 import { flushCustomEventRowIndividually } from "@/lib/edge/ingest/custom-event-flush";
-import { hashCustomEventStringValue } from "@/lib/edge/ingest/custom-event-json";
 import type { IngestFlushContext } from "@/lib/edge/ingest/flush-types";
 import type { BufferedCustomEventRow } from "@/lib/edge/ingest/types";
 import type { InvocationPerformanceCounter } from "@/lib/edge/observability/logger";
@@ -69,7 +68,7 @@ function createFlushContext(options: {
         if (sql.includes("FROM visits")) {
           return options.visitExists === false ? null : { ok: 1 };
         }
-        if (sql.includes("FROM custom_events")) {
+        if (sql.includes("FROM events")) {
           return options.eventExists === false ? null : { ok: 1 };
         }
         if (sql.includes("FROM custom_event_names")) return { id: 10 };
@@ -139,30 +138,21 @@ describe("custom event individual flush branch coverage", () => {
     vi.restoreAllMocks();
   });
 
-  it("backs off buffered custom events while waiting for their visit", async () => {
+  it("flushes a buffered event without waiting for a persisted Visit", async () => {
     const context = createFlushContext({ visitExists: false });
 
     await expect(
       flushCustomEventRowIndividually(context, bufferedCustomEvent()),
-    ).resolves.toBe(false);
+    ).resolves.toBe(true);
 
-    expect(context.batch).not.toHaveBeenCalled();
-    expect(context.sqlRun).toHaveBeenCalledWith(
-      "UPDATE buffered_custom_events SET flush_attempts = ?, last_flush_error = 'waiting_for_visit', flush_due_at = ?, next_due_at = ? WHERE event_id = ? AND buffer_revision = ? AND flush_attempts = ? AND last_flush_error IS ?",
-      1,
-      NOW + 60_000,
-      NOW + 60_000,
-      "event-1",
-      1,
-      0,
-      null,
+    expect(context.batch).toHaveBeenCalledTimes(1);
+    expect(context.calls.some((call) => call.sql.includes("FROM visits"))).toBe(
+      false,
     );
-    expect(context.observability.warn).toHaveBeenCalledWith(
-      "do.flush.custom_event_waiting_for_visit",
-    );
+    expect(context.observability.warn).not.toHaveBeenCalled();
   });
 
-  it("flushes custom events, resolves dictionaries, and deletes old flushed rows", async () => {
+  it("flushes custom events into M3 facts and deletes old flushed rows", async () => {
     const context = createFlushContext({});
     const row = bufferedCustomEvent({
       occurredAt: NOW - FLUSHED_BUFFER_RETENTION_MS - 1,
@@ -174,78 +164,32 @@ describe("custom event individual flush branch coverage", () => {
     );
 
     expect(context.batch).toHaveBeenCalledTimes(1);
-    expect(context.batch.mock.calls[0]![0]).toHaveLength(4);
-    const batchCalls = context.calls.slice(-5, -1);
-    expect(
-      batchCalls.map(
-        (call) => call.sql.match(/INSERT OR IGNORE INTO ([a-z_]+)/u)?.[1],
-      ),
-    ).toEqual([
-      "custom_events",
-      "custom_event_json_nodes",
-      "custom_event_json_nodes",
-      "custom_event_json_values",
+    const statements = context.batch.mock.calls[0]![0] as unknown[];
+    expect(statements).toHaveLength(5);
+    const insert = context.calls.find((call) =>
+      call.sql.includes("INSERT INTO events("),
+    )!;
+    // The event-time userId snapshot is not persisted for a linked event.
+    expect(insert.bindings).toEqual([
+      "event-1",
+      1,
+      "Signup",
+      row.occurredAt,
+      NOW,
+      7,
+      "browser",
+      "visit-1",
+      null,
+      null,
+      null,
+      '{"plan":"pro"}',
+      2,
+      14,
+      1,
     ]);
-    const createdAt = Math.floor(NOW / 1000);
-    expect(batchCalls.map((call) => call.bindings)).toEqual([
-      [
-        "event-1",
-        "site-1",
-        1,
-        "visit-1",
-        10,
-        row.occurredAt,
-        NOW,
-        7,
-        2,
-        1,
-        "user-1",
-        createdAt,
-        1,
-        "visit-1",
-      ],
-      [1, null, null, 30, 4, null, null, 0, "event-1"],
-      [2, 1, 20, 31, 1, 0, null, 1, "event-1"],
-      [
-        2,
-        "site-1",
-        1,
-        10,
-        31,
-        row.occurredAt,
-        null,
-        1,
-        "pro",
-        hashCustomEventStringValue("pro"),
-        null,
-        null,
-        "event-1",
-      ],
-    ]);
-    expect(context.dictionaryIds).toEqual(
-      new Map([
-        ["name:site-1:Signup", 10],
-        ["key:site-1:plan", 20],
-        ["path:site-1:/", 30],
-        ["path:site-1:/plan", 31],
-      ]),
-    );
-    expect(
-      context.calls.some((call) => call.sql.includes("event_name_id")),
-    ).toBe(true);
     expect(context.calls).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ bindings: [1, "visit-1"] }),
-        expect.objectContaining({
-          bindings: ["site-1", 1, "Signup", createdAt, createdAt],
-        }),
-        expect.objectContaining({
-          bindings: ["site-1", 1, "plan", createdAt, createdAt],
-        }),
-        expect.objectContaining({
-          bindings: ["site-1", 1, "/", createdAt, createdAt],
-        }),
-        expect.objectContaining({ bindings: ["event-1"] }),
+        expect.objectContaining({ bindings: [1, "event-1"] }),
       ]),
     );
     expect(context.sqlRun).toHaveBeenNthCalledWith(
@@ -311,31 +255,27 @@ describe("custom event individual flush branch coverage", () => {
     );
   });
 
-  it("uses cached dictionary ids without re-querying dictionary tables", async () => {
-    const context = createFlushContext({
-      dictionaryIds: {
-        "name:site-1:Signup": 10,
-        "key:site-1:plan": 20,
-        "path:site-1:/": 30,
-        "path:site-1:/plan": 31,
-      },
-    });
+  it("schedules a retry for an invalid buffered payload without writing", async () => {
+    const context = createFlushContext({});
 
     await expect(
-      flushCustomEventRowIndividually(context, bufferedCustomEvent()),
-    ).resolves.toBe(true);
+      flushCustomEventRowIndividually(
+        context,
+        bufferedCustomEvent({ eventDataJson: "{" }),
+      ),
+    ).resolves.toBe(false);
 
-    expect(
-      context.calls.some((call) => call.sql.includes("custom_event_json_keys")),
-    ).toBe(false);
-    expect(context.batch).toHaveBeenCalledTimes(1);
+    expect(context.batch).not.toHaveBeenCalled();
+    expect(context.observability.error).toHaveBeenCalledWith(
+      "do.flush.custom_event_failed",
+    );
   });
 
   it("uses the documented exponential retry sequence", async () => {
     const delays = [60_000, 120_000, 240_000, 480_000, 900_000, 900_000];
 
     for (const [previousAttempts, delay] of delays.entries()) {
-      const context = createFlushContext({ visitExists: false });
+      const context = createFlushContext({ eventExists: false });
       const row = bufferedCustomEvent({
         flushAttempts: previousAttempts,
         flushDueAt: NOW,
@@ -345,8 +285,9 @@ describe("custom event individual flush branch coverage", () => {
       await flushCustomEventRowIndividually(context, row);
 
       expect(context.sqlRun).toHaveBeenCalledWith(
-        "UPDATE buffered_custom_events SET flush_attempts = ?, last_flush_error = 'waiting_for_visit', flush_due_at = ?, next_due_at = ? WHERE event_id = ? AND buffer_revision = ? AND flush_attempts = ? AND last_flush_error IS ?",
+        "UPDATE buffered_custom_events SET flush_attempts = ?, last_flush_error = ?, flush_due_at = ?, next_due_at = ? WHERE event_id = ? AND buffer_revision = ? AND flush_attempts = ? AND last_flush_error IS ?",
         previousAttempts + 1,
+        "insert_did_not_create_event",
         NOW + delay,
         NOW + delay,
         "event-1",
