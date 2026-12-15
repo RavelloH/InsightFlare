@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { readBoundedBody } from "@/lib/api-v1/application/request-budget";
+import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 
 import { digest } from "./core";
 import { callback } from "./http";
@@ -12,8 +13,16 @@ import type { UserOAuthStore } from "./user-store";
 // Generic public clients use a separate, runtime-gated metadata path.
 const chat = "https://chatgpt.com/oauth/client.json";
 const keys = "https://chatgpt.com/oauth/jwks.json";
+const claudeConfidential =
+  "https://claude.ai/oauth/mcp-oauth-client-metadata/confidential_client";
+type JwtAuthentication = { alg: "RS256" | "ES256"; jwks: string };
+type ReviewedClient = {
+  name: string;
+  redirects: string[];
+  jwt?: JwtAuthentication;
+};
 const loopback = ["http://localhost/callback", "http://127.0.0.1/callback"];
-const trusted = new Map<string, { name: string; redirects: string[] }>([
+const trusted = new Map<string, ReviewedClient>([
   [
     "https://claude.ai/oauth/claude-code-client-metadata",
     { name: "Claude Code", redirects: loopback },
@@ -21,6 +30,14 @@ const trusted = new Map<string, { name: string; redirects: string[] }>([
   [
     "https://claude.ai/oauth/mcp-oauth-client-metadata",
     { name: "Claude", redirects: ["https://claude.ai/api/mcp/auth_callback"] },
+  ],
+  [
+    claudeConfidential,
+    {
+      name: "Claude",
+      redirects: ["https://claude.ai/api/mcp/auth_callback"],
+      jwt: { alg: "ES256", jwks: "https://claude.ai/v1/mcp/jwks" },
+    },
   ],
   [
     "https://chatgpt.com/oauth/codex/client.json",
@@ -31,6 +48,7 @@ const trusted = new Map<string, { name: string; redirects: string[] }>([
     {
       name: "ChatGPT",
       redirects: ["https://chatgpt.com/connector_platform_oauth_redirect"],
+      jwt: { alg: "RS256", jwks: keys },
     },
   ],
 ]);
@@ -74,11 +92,20 @@ export function publicDocumentId(id: string) {
     return false;
   }
 }
+// Only fixed stage/reason codes and HTTP status enter telemetry. Never log
+// arbitrary client URLs, metadata, claims, assertions or credentials.
+function documentFailure(stage: string, reason: string, status?: number) {
+  currentInvocationLogger()?.warn("oauth.cimd.failed", {
+    stage,
+    reason,
+    ...(status === undefined ? {} : { status }),
+  });
+}
 const cache = new Map<string, { expires: number; data: unknown }>();
 async function readDocument(url: string) {
   if (
     !trusted.has(url) &&
-    url !== keys &&
+    !Array.from(trusted.values()).some((client) => client.jwt?.jwks === url) &&
     !(publicMetadataEnabled() && publicDocumentId(url))
   )
     throw Error("untrusted_client");
@@ -87,13 +114,19 @@ async function readDocument(url: string) {
   if (hit && hit.expires > now) return hit.data;
   cache.delete(url);
   const signal = AbortSignal.timeout(4000);
-  const response = await fetch(url, {
-    headers: { Accept: "application/json" },
-    signal,
-    redirect: "error",
-    credentials: "omit",
-    cache: "no-store",
-  });
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers: { Accept: "application/json" },
+      signal,
+      redirect: "error",
+      credentials: "omit",
+      cache: "no-store",
+    });
+  } catch (error) {
+    documentFailure("fetch", "transport");
+    throw error;
+  }
   if (
     response.status !== 200 ||
     response.redirected ||
@@ -102,6 +135,7 @@ async function readDocument(url: string) {
       response.headers.get("content-type") ?? "",
     )
   ) {
+    documentFailure("fetch", "invalid_response", response.status);
     await response.body?.cancel();
     throw Error("invalid_metadata");
   }
@@ -202,10 +236,10 @@ export async function verifiedClient(id: string) {
   )
     return null;
   if (
-    id === chat
+    pin.jwt
       ? doc.token_endpoint_auth_method !== "private_key_jwt" ||
-        doc.jwks_uri !== keys ||
-        doc.token_endpoint_auth_signing_alg !== "RS256"
+        doc.jwks_uri !== pin.jwt.jwks ||
+        doc.token_endpoint_auth_signing_alg !== pin.jwt.alg
       : doc.token_endpoint_auth_method !== "none"
   )
     return null;
@@ -220,11 +254,12 @@ export const documentClients = Array.from(trusted, ([id, { name }]) => ({
 }));
 const scope = [...supported].sort().join(" ");
 function binding(id: string, redirects: string[]) {
+  const jwt = trusted.get(id)?.jwt;
   return digest(
     JSON.stringify([
       id,
       [...redirects].sort(),
-      id === chat ? ["private_key_jwt", "RS256", keys] : ["none"],
+      jwt ? ["private_key_jwt", jwt.alg, jwt.jwks] : ["none"],
     ]),
   );
 }
@@ -405,14 +440,23 @@ async function synchronizeGeneric(
   );
 }
 export async function ensureDocumentClient(store: UserOAuthStore, id: string) {
+  let stage = "metadata";
   try {
-    if (!trusted.has(id)) {
-      const client = await genericClient(id);
-      return !!client && (await synchronizeGeneric(store, id, client));
+    const pin = trusted.has(id);
+    const client = pin ? await verifiedClient(id) : await genericClient(id);
+    if (!client) {
+      documentFailure(stage, "rejected");
+      return false;
     }
-    const pin = await verifiedClient(id);
-    return !!pin && (await synchronize(store, id, pin));
+    stage = "registration";
+    const registered = pin
+      ? await synchronize(store, id, client)
+      : "allowRefresh" in client &&
+        (await synchronizeGeneric(store, id, client));
+    if (!registered) documentFailure(stage, "rejected");
+    return registered;
   } catch {
+    documentFailure(stage, "exception");
     return false;
   }
 }
@@ -434,7 +478,8 @@ export async function authenticateDocumentClient(
   try {
     if (form.has("client_secret") || !(await ensureDocumentClient(store, id)))
       return false;
-    if (id !== chat)
+    const jwt = trusted.get(id)?.jwt;
+    if (!jwt)
       return (
         !form.has("client_assertion") && !form.has("client_assertion_type")
       );
@@ -447,7 +492,7 @@ export async function authenticateDocumentClient(
     if (parts.length !== 3 || !/^[A-Za-z0-9_-]+$/.test(parts[2])) return false;
     const header = z
       .strictObject({
-        alg: z.literal("RS256"),
+        alg: z.literal(jwt.alg),
         typ: z.literal("JWT").optional(),
         kid: z.string().min(1).max(128),
       })
@@ -476,32 +521,43 @@ export async function authenticateDocumentClient(
       return false;
     const jwks = z
       .object({
-        keys: z
-          .array(
-            z.object({
-              kid: z.string(),
+        keys: z.array(z.object({ kid: z.string() }).passthrough()).max(12),
+      })
+      .parse(await readDocument(jwt.jwks));
+    const matched = jwks.keys.filter((k) => k.kid === header.kid);
+    if (matched.length !== 1) return false;
+    const shared = { kid: z.string(), use: z.literal("sig") };
+    const jwk =
+      jwt.alg === "RS256"
+        ? z
+            .object({
+              ...shared,
               kty: z.literal("RSA"),
-              use: z.literal("sig"),
               alg: z.literal("RS256"),
               n: z.string(),
               e: z.string(),
-            }),
-          )
-          .max(12),
-      })
-      .parse(await readDocument(keys));
-    const matched = jwks.keys.filter((k) => k.kid === header.kid);
-    if (matched.length !== 1) return false;
-    const key = await crypto.subtle.importKey(
-      "jwk",
-      matched[0],
-      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-      false,
-      ["verify"],
-    );
+            })
+            .parse(matched[0])
+        : z
+            .object({
+              ...shared,
+              kty: z.literal("EC"),
+              alg: z.literal("ES256"),
+              crv: z.literal("P-256"),
+              x: z.string(),
+              y: z.string(),
+            })
+            .parse(matched[0]);
+    const algorithm =
+      jwt.alg === "RS256"
+        ? { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }
+        : { name: "ECDSA", namedCurve: "P-256", hash: "SHA-256" };
+    const key = await crypto.subtle.importKey("jwk", jwk, algorithm, false, [
+      "verify",
+    ]);
     if (
       !(await crypto.subtle.verify(
-        "RSASSA-PKCS1-v1_5",
+        algorithm,
         key,
         new Uint8Array(Buffer.from(parts[2], "base64url")),
         new TextEncoder().encode(parts[0] + "." + parts[1]),
