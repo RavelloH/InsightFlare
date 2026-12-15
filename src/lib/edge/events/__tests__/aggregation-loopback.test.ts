@@ -245,6 +245,8 @@ describe("Event aggregation loopback runner", () => {
       runner,
     });
     expect(summary.failed).toBe(1);
+    expect(summary.unmeteredCalls).toBe(1);
+    expect(summary.coordinatorStatements).toBe(3);
     expect(state(db, 2)).toMatchObject({ last_error: null });
     expect(Number(state(db, 2)?.aggregated_until_hour)).toBeGreaterThan(17);
     expect(state(db, 1)).toMatchObject({ last_error: "rpc exceeded cpu" });
@@ -255,7 +257,7 @@ describe("Event aggregation loopback runner", () => {
     const { runtime } = setup([1]);
     const broken = {
       ...runtime,
-      first: async () => {
+      all: async () => {
         throw new Error("boom");
       },
     };
@@ -267,6 +269,7 @@ describe("Event aggregation loopback runner", () => {
     });
     expect(response.error).toBe("boom");
     expect(response.results).toEqual([]);
+    expect(response.metrics.unmeteredStatements).toBe(1);
   });
 
   it("caps steps per call and meters D1 usage", async () => {
@@ -297,6 +300,82 @@ describe("Event aggregation loopback runner", () => {
       statements: 5,
       rowsRead: 6,
       rowsWritten: 7,
+      unmeteredStatements: 2,
+    });
+  });
+
+  it("marks failed writes and missing batch metadata as unmetered", async () => {
+    const { runtime } = setup([1]);
+    const failure = new Error("D1 unavailable");
+    const metered = meterDatabase({
+      ...runtime,
+      all: async () => ({ meta: { rows_read: 2 } }) as never,
+      run: async () => {
+        throw failure;
+      },
+      batch: async (statements) => {
+        if (statements[0]?.sql === "fail") throw failure;
+        return [{ meta: { rows_read: 1, rows_written: 2 } }] as never;
+      },
+    });
+    await metered.db.all({ sql: "partial" });
+    await expect(metered.db.run({ sql: "fail" })).rejects.toBe(failure);
+    await expect(
+      metered.db.batch([{ sql: "fail" }, { sql: "other" }]),
+    ).rejects.toBe(failure);
+    await metered.db.batch([{ sql: "available" }, { sql: "missing" }]);
+    expect(metered.read()).toEqual({
+      statements: 6,
+      rowsRead: 3,
+      rowsWritten: 2,
+      unmeteredStatements: 5,
+    });
+  });
+
+  it("includes coordinator reads and metered one-row queries exactly once", async () => {
+    const { runtime } = setup([1]);
+    const tags: string[] = [];
+    const measured = {
+      ...runtime,
+      first: async () => {
+        throw new Error("aggregation must not discard row metadata");
+      },
+      all: async <T extends object>(
+        statement: Parameters<typeof runtime.all>[0],
+      ) => {
+        tags.push(statement.tag ?? "");
+        const result = await runtime.all<T>(statement);
+        return {
+          ...result,
+          meta: { ...result.meta, rows_read: 3, rows_written: 0 },
+        };
+      },
+      run: async (statement: Parameters<typeof runtime.run>[0]) => {
+        tags.push(statement.tag ?? "");
+        const result = await runtime.run(statement);
+        return {
+          ...result,
+          meta: { ...result.meta, rows_read: 1, rows_written: 2 },
+        };
+      },
+    };
+    const result = await runEventAggregation({ db: measured, now: NOW });
+    expect(tags).toEqual([
+      "events.aggregation.sites",
+      "events.aggregation.new_sites",
+      "events.aggregation.state",
+      "events.aggregation.first_fact",
+      "events.aggregation.init",
+    ]);
+    expect(result).toMatchObject({
+      statements: 5,
+      rowsRead: 13,
+      rowsWritten: 2,
+      coordinatorStatements: 2,
+      coordinatorRowsRead: 6,
+      coordinatorRowsWritten: 0,
+      unmeteredStatements: 0,
+      unmeteredCalls: 0,
     });
   });
 

@@ -8,6 +8,7 @@ import type {
 import {
   type AggregationStepRunner,
   createInProcessStepRunner,
+  meterDatabase,
   resolveStepRunner,
 } from "./loopback";
 import { HOUR_MS, recordAggregationFailure } from "./pipeline";
@@ -48,6 +49,13 @@ export interface AggregationRunSummary {
   statements: number;
   rowsRead: number;
   rowsWritten: number;
+  /** Coordinator usage is included in the totals above. */
+  coordinatorStatements: number;
+  coordinatorRowsRead: number;
+  coordinatorRowsWritten: number;
+  unmeteredStatements: number;
+  /** Rejected calls with no returned usage metadata. */
+  unmeteredCalls: number;
   /** Total wall time of the run, and the slowest single call. */
   durationMs: number;
   maxCallMs: number;
@@ -140,11 +148,18 @@ export async function runEventAggregation(input: {
     statements: 0,
     rowsRead: 0,
     rowsWritten: 0,
+    coordinatorStatements: 0,
+    coordinatorRowsRead: 0,
+    coordinatorRowsWritten: 0,
+    unmeteredStatements: 0,
+    unmeteredCalls: 0,
     durationMs: 0,
     maxCallMs: 0,
     budgetExhausted: 0,
   };
-  let active = await candidateSites(input.db, input.now);
+  // Only wrap coordinator SQL here: each step runner meters its own SQL.
+  const coordinator = meterDatabase(input.db);
+  let active = await candidateSites(coordinator.db, input.now);
   summary.sites = active.length;
   const tokens = new Map<number, string>();
   const failures = new Map<number, number>();
@@ -177,6 +192,7 @@ export async function runEventAggregation(input: {
         summary.statements += response.metrics.statements;
         summary.rowsRead += response.metrics.rowsRead;
         summary.rowsWritten += response.metrics.rowsWritten;
+        summary.unmeteredStatements += response.metrics.unmeteredStatements;
         summary.maxCallMs = Math.max(
           summary.maxCallMs,
           response.metrics.durationMs,
@@ -194,6 +210,7 @@ export async function runEventAggregation(input: {
         }
       } catch (error) {
         // A rejected RPC (platform limit, crash) is isolated like a step error.
+        summary.unmeteredCalls += 1;
         summary.steps += 1;
         failure = error;
       }
@@ -203,7 +220,7 @@ export async function runEventAggregation(input: {
         failures.set(sitePk, attempt);
         try {
           await recordAggregationFailure(
-            input.db,
+            coordinator.db,
             sitePk,
             input.now,
             failure,
@@ -218,6 +235,14 @@ export async function runEventAggregation(input: {
     }
     active = next;
   }
+  const usage = coordinator.read();
+  summary.coordinatorStatements = usage.statements;
+  summary.coordinatorRowsRead = usage.rowsRead;
+  summary.coordinatorRowsWritten = usage.rowsWritten;
+  summary.statements += usage.statements;
+  summary.rowsRead += usage.rowsRead;
+  summary.rowsWritten += usage.rowsWritten;
+  summary.unmeteredStatements += usage.unmeteredStatements;
   summary.durationMs = clock() - startedAt;
   return summary;
 }

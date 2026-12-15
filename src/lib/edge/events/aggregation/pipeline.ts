@@ -76,11 +76,20 @@ function hourOf(ms: number): number {
   return Math.floor(ms / HOUR_MS);
 }
 
+/** All four callers return at most one row (PK, aggregate, or LIMIT 1).
+ * Use all() to retain D1 metadata without a second query. */
+async function readOne<T extends object>(
+  db: DatabaseRuntime,
+  statement: DatabaseStatement,
+): Promise<T | null> {
+  return (await db.all<T>(statement)).results?.[0] ?? null;
+}
+
 async function readState(
   db: DatabaseRuntime,
   sitePk: number,
 ): Promise<StateRow | null> {
-  return db.first<StateRow>({
+  return readOne<StateRow>(db, {
     sql: `SELECT site_pk, aggregated_until_hour, lag_hours, claim_hour, claim_mode, claim_token,
         lease_expires_at, fact_revision, step, phase, cursor_occurred_at, cursor_event_pk,
         checkpoint_json, backoff_until
@@ -131,7 +140,7 @@ function lastClosedHour(now: number, lagHours: number): number {
 }
 
 async function initialize(ctx: StepContext): Promise<StepResult> {
-  const first = await ctx.db.first<{ t: number | null }>({
+  const first = await readOne<{ t: number | null }>(ctx.db, {
     sql: "SELECT min(occurred_at) AS t FROM events WHERE site_pk = ?",
     bindings: [ctx.sitePk],
     tag: "events.aggregation.first_fact",
@@ -149,7 +158,7 @@ async function initialize(ctx: StepContext): Promise<StepResult> {
 async function claim(ctx: StepContext, state: StateRow): Promise<StepResult> {
   const { db, sitePk, now } = ctx;
   const token = ctx.newToken?.() ?? crypto.randomUUID();
-  const dirty = await db.first<{ h: number | null }>({
+  const dirty = await readOne<{ h: number | null }>(db, {
     sql: "SELECT min(hour_bucket) AS h FROM event_dirty_hours WHERE site_pk = ?",
     bindings: [sitePk],
     tag: "events.aggregation.dirty",
@@ -164,7 +173,7 @@ async function claim(ctx: StepContext, state: StateRow): Promise<StepResult> {
     const target = watermark + 1;
     const limit = lastClosedHour(now, state.lag_hours);
     if (target > limit) return "idle";
-    const next = await db.first<{ t: number | null }>({
+    const next = await readOne<{ t: number | null }>(db, {
       sql: `SELECT occurred_at AS t FROM events WHERE site_pk = ? AND occurred_at >= ?
         ORDER BY occurred_at LIMIT 1`,
       bindings: [sitePk, target * HOUR_MS],

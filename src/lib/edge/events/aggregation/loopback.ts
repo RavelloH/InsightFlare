@@ -27,6 +27,8 @@ export interface AggregationStepMetrics {
   statements: number;
   rowsRead: number;
   rowsWritten: number;
+  /** Attempts for which complete D1 row metadata was unavailable. */
+  unmeteredStatements: number;
   durationMs: number;
 }
 
@@ -60,34 +62,62 @@ export function meterDatabase(db: DatabaseRuntime): {
   db: DatabaseRuntime;
   read(): Omit<AggregationStepMetrics, "durationMs">;
 } {
-  const totals = { statements: 0, rowsRead: 0, rowsWritten: 0 };
+  const totals = {
+    statements: 0,
+    rowsRead: 0,
+    rowsWritten: 0,
+    unmeteredStatements: 0,
+  };
   const add = (result: { meta?: unknown } | undefined) => {
-    totals.rowsRead += metaNumber(result?.meta, "rows_read");
-    totals.rowsWritten += metaNumber(result?.meta, "rows_written");
+    const meta = result?.meta as Record<string, unknown> | undefined;
+    if (
+      !["rows_read", "rows_written"].every(
+        (key) => typeof meta?.[key] === "number" && Number.isFinite(meta[key]),
+      )
+    )
+      totals.unmeteredStatements += 1;
+    totals.rowsRead += metaNumber(meta, "rows_read");
+    totals.rowsWritten += metaNumber(meta, "rows_written");
   };
   const metered: DatabaseRuntime = {
     async all<T extends object>(statement: DatabaseStatement) {
       totals.statements += 1;
-      const result = await db.all<T>(statement);
-      add(result);
-      return result;
+      try {
+        const result = await db.all<T>(statement);
+        add(result);
+        return result;
+      } catch (error) {
+        totals.unmeteredStatements += 1;
+        throw error;
+      }
     },
     first(statement, columnName) {
       // D1 `first()` exposes no meta; the statement is counted, rows are not.
       totals.statements += 1;
+      totals.unmeteredStatements += 1;
       return db.first(statement, columnName as never);
     },
     async run(statement) {
       totals.statements += 1;
-      const result = await db.run(statement);
-      add(result);
-      return result;
+      try {
+        const result = await db.run(statement);
+        add(result);
+        return result;
+      } catch (error) {
+        totals.unmeteredStatements += 1;
+        throw error;
+      }
     },
     async batch(statements) {
       totals.statements += statements.length;
-      const results = await db.batch(statements);
-      for (const result of results) add(result);
-      return results;
+      try {
+        const results = await db.batch(statements);
+        for (let i = 0; i < statements.length; i++) add(results[i]);
+        return results;
+      } catch (error) {
+        totals.unmeteredStatements += statements.length;
+        throw error;
+      }
     },
     exec: (sql) => db.exec(sql),
   };

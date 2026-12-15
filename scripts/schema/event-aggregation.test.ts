@@ -827,13 +827,13 @@ describe("Event hourly aggregation", () => {
       expect(state(site)).toMatchObject({ aggregated_until_hour: 17 });
     const failing: DatabaseRuntime = {
       ...runtime,
-      first: async (statement, column) => {
+      all: async <T extends object>(statement: DatabaseStatement) => {
         if (
           statement.tag === "events.aggregation.state" &&
           statement.bindings?.[0] === 2
         )
           throw new Error("boom");
-        return runtime.first(statement as never, column as never);
+        return runtime.all<T>(statement);
       },
     };
     insert(2, "x", 20 * H);
