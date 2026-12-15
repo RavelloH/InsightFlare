@@ -101,7 +101,7 @@ export function legacyMissingSelection(limit: number): string {
   if (
     !Number.isSafeInteger(limit) ||
     limit < 1 ||
-    limit > LEGACY_COPY_CHUNK_ROWS
+    limit > LEGACY_COPY_CHUNK_ROWS + 1
   )
     throw new Error("Invalid legacy copy limit");
   return `SELECT * FROM custom_events c

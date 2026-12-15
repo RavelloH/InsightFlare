@@ -258,10 +258,16 @@ describe("Event M3 controlled recovery", () => {
     db.exec(`INSERT INTO event_hourly_aggregation_state(site_pk,aggregated_until_hour,claim_hour,claim_mode,claim_token,lease_expires_at,phase,step,checkpoint_json)
       VALUES (1,${Math.floor(NOW / HOUR)},${Math.floor(NOW / HOUR) - 10},'repair','claim',${NOW + HOUR},'publish',3,'{}')`);
     const runtime = createDatabaseRuntime(createSqliteD1Database(db));
+    await expect(runLegacyRepair(runtime, 0)).rejects.toThrow(
+      "Invalid legacy repair limit",
+    );
     expect(await runLegacyRepair(runtime, 1)).toEqual({
       copied: 1,
       pending: true,
     });
+    expect(
+      db.prepare("SELECT repair_batch_json FROM event_m3_upgrade_state").get(),
+    ).toEqual({ repair_batch_json: null });
     expect(db.prepare("SELECT count(*) AS c FROM events").get()).toEqual({
       c: 1,
     });
@@ -283,6 +289,9 @@ describe("Event M3 controlled recovery", () => {
       copied: 0,
       pending: false,
     });
+    expect(
+      db.prepare("SELECT repair_batch_json FROM event_m3_upgrade_state").get(),
+    ).toEqual({ repair_batch_json: null });
     expect(db.prepare("SELECT count(*) AS c FROM events").get()).toEqual({
       c: 2,
     });
@@ -495,6 +504,13 @@ describe("Event M3 controlled recovery", () => {
     db.exec("DELETE FROM custom_event_json_values");
     const runtime = createDatabaseRuntime(createSqliteD1Database(db));
     await expect(runLegacyRepair(runtime, 1)).rejects.toThrow();
+    expect(
+      db
+        .prepare(
+          "SELECT repair_batch_json,verification_cursor FROM event_m3_upgrade_state",
+        )
+        .get(),
+    ).toEqual({ repair_batch_json: null, verification_cursor: null });
     expect(db.prepare("SELECT count(*) AS c FROM events").get()).toEqual({
       c: 0,
     });

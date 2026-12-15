@@ -434,6 +434,7 @@ CREATE TABLE event_m3_upgrade_state (
   cleanup_hold INTEGER NOT NULL DEFAULT 0 CHECK (cleanup_hold IN (0, 1)),
   recoveries INTEGER NOT NULL DEFAULT 0 CHECK (recoveries >= 0),
   verification_cursor INTEGER CHECK (verification_cursor >= 0),
+  repair_batch_json TEXT CHECK (repair_batch_json IS NULL OR json_valid(repair_batch_json)),
   CHECK ((runtime_first_seen_at IS NULL) = (runtime_last_seen_at IS NULL))
 );
 INSERT INTO event_m3_upgrade_state (id, phase, phase_changed_at) VALUES (1, 'fenced', unixepoch() * 1000);

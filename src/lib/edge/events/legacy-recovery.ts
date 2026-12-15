@@ -179,7 +179,20 @@ export const LEGACY_REPAIR_ROWS = 200;
 export function legacyRepairStatements(
   limit = LEGACY_REPAIR_ROWS,
 ): DatabaseStatement[] {
-  const chosen = legacyMissingSelection(limit);
+  // Snapshot limit + 1 missing keys once inside the transaction. The extra
+  // key proves whether more work remains. The scratch list is cleared before
+  // commit, so no persisted copy cursor or scratch state is needed to resume.
+  if (
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > LEGACY_COPY_CHUNK_ROWS
+  )
+    throw new Error("Invalid legacy repair limit");
+  const selection = legacyMissingSelection(limit + 1);
+  const chosen = `SELECT c.* FROM json_each(
+    (SELECT repair_batch_json FROM event_m3_upgrade_state WHERE id=1)
+  ) j CROSS JOIN custom_events c
+    WHERE j.key < ${limit} AND c.event_pk = j.value`;
   const fences = LEGACY_EVENT_FENCE_TRIGGERS.map(
     (name) => "'" + name + "'",
   ).join(",");
@@ -195,9 +208,17 @@ export function legacyRepairStatements(
       tag: "events.legacy_repair.guard",
     },
     {
+      sql: `UPDATE event_m3_upgrade_state SET repair_batch_json=(
+        SELECT json_group_array(event_pk) FROM (${selection})
+      ) WHERE id=1`,
+      tag: "events.legacy_repair.select",
+    },
+    {
       sql: `UPDATE event_m3_upgrade_state SET runtime_first_seen_at=NULL,
         runtime_last_seen_at=NULL,runtime_ticks=0,verification_cursor=0
-        WHERE id=1 AND (${LEGACY_ONLY_FACTS})`,
+        WHERE id=1 AND (json_array_length(repair_batch_json)>0
+          OR EXISTS(SELECT 1 FROM custom_event_names o WHERE NOT EXISTS (
+            SELECT 1 FROM event_names n WHERE n.owner_scope=o.site_pk AND n.name=o.name)))`,
       tag: "events.legacy_repair.reset_observation",
     },
     {
@@ -237,10 +258,16 @@ export function legacyRepairStatements(
       tag: "events.legacy_repair.copy",
     },
     {
-      sql: `SELECT changes() AS copied, EXISTS(SELECT 1 FROM (${chosen})) AS pending_events,
+      sql: `SELECT changes() AS copied,
+        (SELECT json_array_length(repair_batch_json) > ${limit}
+          FROM event_m3_upgrade_state WHERE id=1) AS pending_events,
         EXISTS(SELECT 1 FROM custom_event_names o WHERE NOT EXISTS (
           SELECT 1 FROM event_names n WHERE n.owner_scope=o.site_pk AND n.name=o.name)) AS pending_names`,
       tag: "events.legacy_repair.result",
+    },
+    {
+      sql: "UPDATE event_m3_upgrade_state SET repair_batch_json=NULL WHERE id=1",
+      tag: "events.legacy_repair.clear_selection",
     },
   ];
 }
@@ -250,7 +277,7 @@ export async function runLegacyRepair(
   limit = LEGACY_REPAIR_ROWS,
 ) {
   const results = await db.batch(legacyRepairStatements(limit));
-  const summary = results.at(-1)?.results?.[0] as
+  const summary = results.at(-2)?.results?.[0] as
     | { copied: number; pending_events: number; pending_names: number }
     | undefined;
   if (!summary || !Number.isSafeInteger(summary.copied))

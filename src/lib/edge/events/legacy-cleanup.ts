@@ -186,7 +186,7 @@ export async function runLegacyEventCleanup(
   // resets the window, so the next scheduled run probes again.
   if (
     state.runtime_first_seen_at === null &&
-    (state.verification_cursor === null || state.verification_cursor === 0)
+    state.verification_cursor === null
   ) {
     const missing = await db.first<{ pending: number }>({
       sql: `SELECT 1 AS pending WHERE ${LEGACY_ONLY_FACTS}`,
@@ -196,6 +196,15 @@ export async function runLegacyEventCleanup(
       const result = await runLegacyRepair(db);
       return { status: "repairing", ...result };
     }
+  }
+
+  // At the start of exceptional verification, the repair batch itself
+  // determines whether missing facts remain. Don't repeat its history scan
+  // with a separate EXISTS probe on every repair tick.
+  if (state.verification_cursor === 0) {
+    const result = await runLegacyRepair(db);
+    if (result.copied > 0 || result.pending)
+      return { status: "repairing", ...result };
   }
 
   if (state.verification_cursor !== null) {
