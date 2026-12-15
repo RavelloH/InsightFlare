@@ -19,7 +19,7 @@ const bundle = await build({
 import {exchange} from "./src/lib/oauth/core";
 import {UserOAuthStore} from "./src/lib/oauth/user-store";
 import {UserGrantService} from "./src/lib/oauth/user-grants";
-import {publicMetadataEnabled} from "./src/lib/oauth/cimd";
+import {publicMetadataEnabled,verifiedClient} from "./src/lib/oauth/cimd";
 import {createDatabaseRuntime} from "./src/lib/db/d1-runtime";
 export default {async fetch(request,env){
 const db=createDatabaseRuntime(env.DB);
@@ -28,6 +28,21 @@ const input=await request.json();
 try {
 const service=new UserGrantService(db,"https://example.org","smoke");
 if(input.kind==="runtimeFlags")return Response.json({publicMetadata:publicMetadataEnabled()});
+if(input.kind==="cimdRedirectCompatibility"){
+ const original=globalThis.fetch;
+ const id="https://claude.ai/oauth/mcp-oauth-client-metadata";
+ let mode=null;
+ globalThis.fetch=async(url,init)=>{
+  // Exercise the actual workerd Request constructor with production compatibility flags.
+  const req=new Request(url,init);
+  mode=req.redirect;
+  if(input.redirect)return new Response(null,{status:302,headers:{Location:"https://example.org/"}});
+  return Response.json({client_id:id,redirect_uris:["https://claude.ai/api/mcp/auth_callback"],token_endpoint_auth_method:"none",grant_types:["authorization_code","refresh_token"],response_types:["code"]},{headers:{"cache-control":"no-store"}});
+ };
+ try{const client=await verifiedClient(id);return Response.json({mode,accepted:!!client});}
+ catch{return Response.json({mode,accepted:false});}
+ finally{globalThis.fetch=original;}
+}
 if(input.kind==="consent")return Response.json(await service.consent(input.user,input.session,input.handle,input.selection));
 if(input.kind==="edit")return Response.json(await service.edit(input.user,input.edit));
 if(input.kind==="measure"){
@@ -110,6 +125,14 @@ INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('c',
     resource,
   });
   assert.equal((await invoke({ kind: "runtimeFlags" })).publicMetadata, true);
+  assert.deepEqual(await invoke({ kind: "cimdRedirectCompatibility" }), {
+    mode: "manual",
+    accepted: true,
+  });
+  assert.deepEqual(
+    await invoke({ kind: "cimdRedirectCompatibility", redirect: true }),
+    { mode: "manual", accepted: false },
+  );
   await run(
     "UPDATE oauth_clients SET redirects=? WHERE id='c'",
     JSON.stringify(["https://client.org/"]),

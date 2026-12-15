@@ -49,7 +49,7 @@ it("never fetches caller URLs or follows metadata redirects; rejects mismatches,
   );
   await expect(verifiedClient(id)).rejects.toThrow();
   expect(fetcher.mock.calls[0][1]).toMatchObject({
-    redirect: "error",
+    redirect: "manual",
     credentials: "omit",
   });
   fetcher.mockResolvedValueOnce(

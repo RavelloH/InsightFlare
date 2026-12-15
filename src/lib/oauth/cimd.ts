@@ -119,7 +119,9 @@ async function readDocument(url: string) {
     response = await fetch(url, {
       headers: { Accept: "application/json" },
       signal,
-      redirect: "error",
+      // Workers with older compatibility dates reject redirect: "error".
+      // Manual mode never follows a redirect; the status check below rejects it.
+      redirect: "manual",
       credentials: "omit",
       cache: "no-store",
     });
