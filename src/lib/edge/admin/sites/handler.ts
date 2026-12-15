@@ -1,5 +1,6 @@
 import { BlockingRulesValidationError } from "@/lib/blocking";
 import {
+  add,
   and,
   compileD1Mutation,
   compileD1Query,
@@ -283,6 +284,7 @@ export async function handleSitesAdmin(
           public_enabled: pub ? 1 : 0,
           public_slug: pub ? pubSlug : null,
           updated_at: unixepoch(),
+          site_version: add(columns.site_version, param(1)),
         },
         where: eq(columns.id, param(siteId)),
       })),

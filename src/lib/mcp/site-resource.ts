@@ -1,0 +1,386 @@
+import {
+  CreateSiteInputSchema,
+  UpdatePrivacySettingsBodySchema,
+  UpdateSiteBodySchema,
+  UpdateTrackingSettingsBodySchema,
+} from "@/lib/api-v1/contract/resources";
+import {
+  createResourceApplicationService,
+  privacySettings,
+  siteVersion,
+  trackingSettings,
+} from "@/lib/api-v1/resources/application-service";
+import {
+  applyBlockingRulesPatch,
+  BLOCKING_FIELD_IDS,
+  parseBlockingRules,
+} from "@/lib/blocking";
+import { createDatabaseRuntime } from "@/lib/db";
+import { ensurePublicSlugAvailable } from "@/lib/edge/admin/sites/handler";
+import {
+  readSiteTrackingConfigDirect,
+  readSiteTrackingConfigVersioned,
+  upsertSiteTrackingConfig,
+  upsertSiteTrackingConfigVersioned,
+} from "@/lib/edge/sites/settings-store";
+import type { Env } from "@/lib/edge/types";
+import { canonicalOrigin } from "@/lib/instance-origin";
+import type { ResolvedGrantAccess } from "@/lib/oauth/grant-access";
+import { createWithReceipt } from "@/lib/resources/mutation/receipts";
+import { assertExpectedVersion } from "@/lib/resources/mutation/version";
+import { normalizeSiteScriptSettings } from "@/lib/site-settings";
+
+function siteContext(principal: ResolvedGrantAccess, siteId: string) {
+  if (!principal.siteIds.includes(siteId)) throw Error("denied");
+  return { teamId: principal.teamId, siteIds: [siteId] };
+}
+
+function siteIdFromDigest(digest: string): string {
+  const chars = digest.slice(0, 32).split("");
+  chars[12] = "4";
+  chars[16] = ((Number.parseInt(chars[16]!, 16) & 3) | 8).toString(16);
+  const value = chars.join("");
+  return [
+    value.slice(0, 8),
+    value.slice(8, 12),
+    value.slice(12, 16),
+    value.slice(16, 20),
+    value.slice(20, 32),
+  ].join("-");
+}
+
+async function getCreatedSite(
+  env: Env,
+  principal: ResolvedGrantAccess,
+  siteId: string,
+  signal: AbortSignal,
+) {
+  const result = await createResourceApplicationService(env).execute(
+    { teamId: principal.teamId, siteIds: [] },
+    "sites.get",
+    { siteId },
+    { signal },
+  );
+  if (!result.ok) throw Error("conflict");
+  const revision = await createDatabaseRuntime(env.DB).first<{
+    site_version: number;
+  }>({
+    sql: "SELECT site_version FROM sites WHERE id=? AND team_id=?",
+    bindings: [siteId, principal.teamId],
+    tag: "mcp.site_create.version",
+  });
+  if (!revision) throw Error("conflict");
+  return {
+    data: result.value,
+    version: await siteVersion(result.value, revision.site_version),
+  };
+}
+
+export async function createManagedSite(
+  env: Env,
+  principal: ResolvedGrantAccess,
+  input: {
+    data: unknown;
+    idempotencyKey?: string;
+    dryRun: boolean;
+  },
+  signal: AbortSignal,
+) {
+  if (
+    principal.siteIds.length !== 0 ||
+    !principal.scopes.includes("site:write")
+  )
+    throw Error("denied");
+  const data = CreateSiteInputSchema.parse(input.data);
+  const publicSlug = data.publicEnabled ? (data.publicSlug ?? null) : null;
+  if (input.dryRun) {
+    if (publicSlug && !(await ensurePublicSlugAvailable(env, publicSlug)))
+      throw Error("conflict");
+    return { valid: true, executed: false };
+  }
+  if (!input.idempotencyKey) throw Error("invalid_input");
+  if (signal.aborted) throw Error("cancelled");
+
+  const db = createDatabaseRuntime(env.DB);
+  const payload = {
+    name: data.name,
+    domain: data.domain,
+    publicEnabled: data.publicEnabled,
+    publicSlug,
+  };
+  const siteId = await createWithReceipt(
+    db,
+    {
+      grantId: principal.grantId,
+      siteId: null,
+      scopeKey: "team:" + principal.teamId,
+      kind: "site",
+      key: input.idempotencyKey,
+    },
+    payload,
+    (id) => ({
+      sql: "INSERT INTO sites(id,team_id,name,domain,public_enabled,public_slug,created_at,updated_at) VALUES(?,?,?,?,?,?,unixepoch(),unixepoch())",
+      bindings: [
+        id,
+        principal.teamId,
+        data.name,
+        data.domain,
+        data.publicEnabled ? 1 : 0,
+        publicSlug,
+      ],
+      tag: "mcp.site_create.insert",
+    }),
+    {
+      resourceId: siteIdFromDigest,
+      mapCreateError: async (error) => {
+        if (publicSlug && !(await ensurePublicSlugAvailable(env, publicSlug)))
+          throw Error("conflict");
+        throw error;
+      },
+      initialize: async (id) => {
+        const site = await db.first<{ domain: string }>({
+          sql: "SELECT domain FROM sites WHERE id=? AND team_id=?",
+          bindings: [id, principal.teamId],
+          tag: "mcp.site_create.verify",
+        });
+        if (!site) throw Error("conflict");
+        const settings = await readSiteTrackingConfigDirect(env, id);
+        if (!settings) {
+          await upsertSiteTrackingConfig(env, id, {
+            siteDomain: site.domain,
+          });
+        }
+      },
+    },
+  );
+  return getCreatedSite(env, principal, siteId, signal);
+}
+
+export async function readManagedSite(
+  env: Env,
+  principal: ResolvedGrantAccess,
+  siteId: string,
+  signal: AbortSignal,
+) {
+  const result = await createResourceApplicationService(env).execute(
+    siteContext(principal, siteId),
+    "sites.get",
+    { siteId },
+    { signal },
+  );
+  if (!result.ok) throw Error("unavailable");
+  const revision = await createDatabaseRuntime(env.DB).first<{
+    site_version: number;
+  }>({
+    sql: "SELECT site_version FROM sites WHERE id=? AND team_id=?",
+    bindings: [siteId, principal.teamId],
+    tag: "mcp.site_read.version",
+  });
+  if (!revision) throw Error("unavailable");
+  return {
+    data: result.value,
+    version: await siteVersion(result.value, revision.site_version),
+  };
+}
+
+export async function updateManagedSite(
+  env: Env,
+  principal: ResolvedGrantAccess,
+  siteId: string,
+  input: {
+    id: string;
+    data: unknown;
+    expectedVersion: string;
+    dryRun: boolean;
+  },
+  signal: AbortSignal,
+) {
+  const data = UpdateSiteBodySchema.parse(input.data);
+  if (input.id !== siteId) throw Error("invalid_input");
+  if (!principal.scopes.includes("site:write")) throw Error("denied");
+  const current = await readManagedSite(env, principal, siteId, signal);
+  assertExpectedVersion(input.expectedVersion, current.version);
+  if (input.dryRun) {
+    const enabled = data.publicEnabled ?? current.data.sharing.publicEnabled;
+    const slug = enabled
+      ? (data.publicSlug ?? current.data.sharing.publicSlug)
+      : null;
+    if (slug && !(await ensurePublicSlugAvailable(env, slug, siteId)))
+      throw Error("conflict");
+    return { valid: true, executed: false, version: current.version };
+  }
+  const result = await createResourceApplicationService(env).execute(
+    {
+      ...siteContext(principal, siteId),
+      expectedSiteVersion: input.expectedVersion,
+    },
+    "sites.update",
+    { siteId, ...data },
+    { signal },
+  );
+  if (!result.ok)
+    throw Error(result.error.code === "conflict" ? "conflict" : "unavailable");
+  return readManagedSite(env, principal, siteId, signal);
+}
+
+function blockingSettings(config: unknown) {
+  const parsed = parseBlockingRules(config);
+  return {
+    valid: parsed.ok,
+    fields: Object.fromEntries(
+      BLOCKING_FIELD_IDS.map((field) => [
+        field,
+        {
+          source: parsed.fields[field].source,
+          lines: parsed.fields[field].lines,
+        },
+      ]),
+    ),
+    errors: parsed.errors,
+  };
+}
+
+export async function readTrackingSettings(
+  env: Env,
+  principal: ResolvedGrantAccess,
+  siteId: string,
+) {
+  siteContext(principal, siteId);
+  const current = await readSiteTrackingConfigVersioned(env, siteId);
+  if (!current.data) return current;
+  const normalized = normalizeSiteScriptSettings(current.data);
+  return {
+    data: {
+      tracking: trackingSettings(normalized, current.data.siteDomain),
+      privacy: privacySettings(normalized),
+      blocking: blockingSettings(current.data),
+    },
+    version: current.version,
+  };
+}
+
+export async function updateTrackingSettings(
+  env: Env,
+  principal: ResolvedGrantAccess,
+  siteId: string,
+  input: {
+    id: string;
+    type: "tracking" | "privacy" | "blocking";
+    data: unknown;
+    expectedVersion: string;
+    dryRun: boolean;
+  },
+  signal?: AbortSignal,
+) {
+  siteContext(principal, siteId);
+  if (input.id !== siteId) throw Error("invalid_input");
+  if (!principal.scopes.includes("tracking:write")) throw Error("denied");
+  const current = await readSiteTrackingConfigVersioned(env, siteId);
+  if (!current.data) throw Error("conflict");
+  assertExpectedVersion(input.expectedVersion, current.version);
+  if (signal?.aborted) throw Error("cancelled");
+
+  if (input.type === "blocking") {
+    // Use exactly the Web settings rule parser. Do not silently truncate,
+    // flatten or reinterpret rule layers.
+    try {
+      applyBlockingRulesPatch(current.data, input.data);
+    } catch {
+      throw Error("validation_failed");
+    }
+    if (input.dryRun)
+      return { valid: true, executed: false, version: current.version };
+    const next = await upsertSiteTrackingConfigVersioned(
+      env,
+      siteId,
+      { blockingPatch: input.data },
+      input.expectedVersion,
+    );
+    return { data: blockingSettings(next.data), version: next.version };
+  }
+
+  if (input.type === "tracking") {
+    const data = UpdateTrackingSettingsBodySchema.parse(input.data);
+    const rules = parseBlockingRules(current.data);
+    if (
+      data.allowedDomains !== undefined &&
+      data.allowedDomains[0] !== current.data.siteDomain
+    )
+      throw Error("invalid_input");
+    if (
+      (data.allowedDomains !== undefined &&
+        rules.fields.domains.source === "versioned") ||
+      (data.excludedPaths !== undefined &&
+        rules.fields.paths.source === "versioned")
+    )
+      throw Error("invalid_input");
+    if (input.dryRun)
+      return { valid: true, executed: false, version: current.version };
+    if (signal?.aborted) throw Error("cancelled");
+    const settings: Record<string, unknown> = {};
+    if (data.trackQuery !== undefined)
+      settings.trackQueryParams = data.trackQuery;
+    if (data.trackHash !== undefined) settings.trackHash = data.trackHash;
+    if (data.autoTrackOutboundLinks !== undefined)
+      settings.autoTrackOutboundLinks = data.autoTrackOutboundLinks;
+    if (data.trackingStrength !== undefined)
+      settings.trackingStrength = data.trackingStrength;
+    if (data.allowedDomains !== undefined)
+      settings.domainWhitelist = data.allowedDomains.slice(1);
+    if (data.excludedPaths !== undefined)
+      settings.pathBlacklist = data.excludedPaths;
+    if (data.trackWebVitals !== undefined)
+      settings.performanceSampleRate = data.trackWebVitals ? 100 : 0;
+    const next = await upsertSiteTrackingConfigVersioned(
+      env,
+      siteId,
+      { siteDomain: current.data.siteDomain, settings },
+      input.expectedVersion,
+    );
+    return {
+      data: trackingSettings(
+        normalizeSiteScriptSettings(next.data),
+        next.data.siteDomain,
+      ),
+      version: next.version,
+    };
+  }
+
+  const data = UpdatePrivacySettingsBodySchema.parse(input.data);
+  if (input.dryRun)
+    return { valid: true, executed: false, version: current.version };
+  if (signal?.aborted) throw Error("cancelled");
+  const settings: Record<string, unknown> = {};
+  if (data.respectDoNotTrack !== undefined)
+    settings.ignoreDoNotTrack = !data.respectDoNotTrack;
+  if (data.euMode !== undefined)
+    settings.trackingStrength = data.euMode ? "weak" : "strong";
+  const next = await upsertSiteTrackingConfigVersioned(
+    env,
+    siteId,
+    { siteDomain: current.data.siteDomain, settings },
+    input.expectedVersion,
+  );
+  return {
+    data: privacySettings(normalizeSiteScriptSettings(next.data)),
+    version: next.version,
+  };
+}
+
+export async function readTrackingSetup(
+  env: Env,
+  principal: ResolvedGrantAccess,
+  siteId: string,
+  origin: string,
+  signal: AbortSignal,
+) {
+  if (!canonicalOrigin(origin)) throw Error("unavailable");
+  const result = await createResourceApplicationService(env).execute(
+    siteContext(principal, siteId),
+    "settings.trackingScript.get",
+    { siteId, origin },
+    { signal },
+  );
+  if (!result.ok) throw Error("unavailable");
+  return { data: { type: "script", ...result.value } };
+}

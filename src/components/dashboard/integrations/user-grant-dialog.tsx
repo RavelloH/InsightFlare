@@ -79,6 +79,7 @@ export function demoGrantExpansion(before: Selection, after: Selection) {
   );
 }
 export function UserGrantDialog({
+  open,
   id,
   name,
   clientType,
@@ -90,6 +91,7 @@ export function UserGrantDialog({
   onRevoke,
   close,
 }: {
+  open: boolean;
   id: string;
   name: string;
   clientType?: string;
@@ -106,7 +108,7 @@ export function UserGrantDialog({
   const endpoint = "/oauth/grant?id=" + encodeURIComponent(id);
   const query = useQuery({
     queryKey: ["oauth-grant-detail", id],
-    enabled: !demoDetail,
+    enabled: open && !demoDetail,
     retry: false,
     queryFn: async ({ signal }) => {
       const res = await fetch(endpoint, { signal, cache: "no-store" });
@@ -229,7 +231,7 @@ export function UserGrantDialog({
     : (...args) => fetchChoices(endpoint, ...args);
   return (
     <ResponsiveDialog
-      open
+      open={open}
       onOpenChange={(v) => {
         if (!v && !busy && !confirm) close();
       }}

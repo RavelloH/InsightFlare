@@ -452,12 +452,22 @@ export async function handlePlannedResourceRoute(input: {
       ...(kind === "goal"
         ? {
             ...(version ? { expectedGoalVersion: version } : {}),
-            ...(createKey ? { goalCreateKey: createKey } : {}),
+            ...(createKey
+              ? {
+                  goalCreateKey: createKey,
+                  creationPrincipal: { apiKeyId: principal.keyId },
+                }
+              : {}),
           }
         : kind === "funnel"
           ? {
               ...(version ? { expectedFunnelVersion: version } : {}),
-              ...(createKey ? { funnelCreateKey: createKey } : {}),
+              ...(createKey
+                ? {
+                    funnelCreateKey: createKey,
+                    creationPrincipal: { apiKeyId: principal.keyId },
+                  }
+                : {}),
             }
           : {}),
     },

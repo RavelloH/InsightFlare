@@ -29,18 +29,7 @@ for (const path of [
     if (request.method === "POST" && origin !== null && origin !== here)
       return new Response(null, { status: 403 });
     try {
-      if (
-        path === "/authorize" &&
-        new URL(request.url).searchParams.has("preview")
-      ) {
-        if (
-          import.meta.env.VITE_DEMO_MODE !== "1" ||
-          new URL(request.url).searchParams.get("preview") !== "1"
-        )
-          return new Response(null, {
-            status: 404,
-            headers: { "Cache-Control": "no-store" },
-          });
+      if (path === "/authorize" && import.meta.env.VITE_DEMO_MODE === "1") {
         if (request.method !== "GET")
           return new Response(null, {
             status: 405,
@@ -53,12 +42,21 @@ for (const path of [
             Location:
               "/" +
               (["en", "zh", "zh-tw", "ja"].includes(locale) ? locale : "en") +
-              "/authorize?preview=1",
+              "/authorize",
             "Cache-Control": "no-store",
             "Referrer-Policy": "no-referrer",
           },
         });
       }
+      // The old preview flag must never enable a simulated consent in production.
+      if (
+        path === "/authorize" &&
+        new URL(request.url).searchParams.has("preview")
+      )
+        return new Response(null, {
+          status: 404,
+          headers: { "Cache-Control": "no-store" },
+        });
       const key = path === "/mcp" && !!parseApiKey(extractApiKeyToken(request));
       const admin = path === "/oauth/instance";
       const instance = admin || key ? null : await readInstance(c.env);

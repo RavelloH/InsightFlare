@@ -676,6 +676,7 @@ describe("admin handler low branches", () => {
       "docs.example.test",
       1,
       "docs",
+      1,
       "site-1",
     );
 

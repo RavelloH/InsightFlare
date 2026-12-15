@@ -18,7 +18,12 @@ import {
 } from "@/lib/custom-dashboards/server/dashboards";
 import { createDatabaseRuntime, D1_MAX_BOUND_PARAMETERS } from "@/lib/db";
 import type { Env } from "@/lib/edge/types";
-import { createWithReceipt } from "@/lib/mcp/resource-receipts";
+import { createWithReceipt } from "@/lib/resources/mutation/receipts";
+import {
+  assertExpectedVersion,
+  assertSingleMutation,
+  revisionVersion,
+} from "@/lib/resources/mutation/version";
 
 export type DashboardSubject =
   { type: "personal" } | { type: "team"; id: string };
@@ -301,7 +306,7 @@ export async function runDashboardResource(
                 })),
               }),
       },
-      version: String(row.revision),
+      version: revisionVersion(row.revision),
     };
   }
   if (operation === "discover") {
@@ -416,22 +421,22 @@ export async function runDashboardResource(
         preview: true,
         id: row.id,
         name: row.name,
-        version: String(row.revision),
+        version: revisionVersion(row.revision),
       };
     if (
       input.confirmId !== row.id ||
-      input.expectedVersion !== String(row.revision)
+      input.expectedVersion !== revisionVersion(row.revision)
     )
       throw Error("conflict");
     const result = await db.run({
       sql: "DELETE FROM dashboards WHERE id=? AND team_id IS ? AND owner_user_id=? AND revision=? AND visibility=?",
       bindings: [row.id, teamId, row.ownerUserId, row.revision, row.visibility],
     });
-    if (result.meta.changes !== 1) throw Error("conflict");
+    assertSingleMutation(result.meta.changes);
     return { deleted: true, id: row.id };
   }
   if (row.ownerUserId !== actor) throw Error("denied");
-  if (input.expectedVersion !== String(row.revision)) throw Error("conflict");
+  assertExpectedVersion(input.expectedVersion, revisionVersion(row.revision));
   const body = z.record(z.string(), z.unknown()).parse(input.data);
   if (Object.hasOwn(body, "expectedRevision")) throw Error("invalid_input");
   const { cardEdits: edits, ...metadata } = body;
@@ -467,7 +472,7 @@ export async function runDashboardResource(
       row.revision,
     ],
   });
-  if (result.meta.changes !== 1) throw Error("conflict");
+  assertSingleMutation(result.meta.changes);
   const updated = await read(row.id);
   if (!updated) throw Error("conflict");
   const updatedConfig = await getConfig(updated);

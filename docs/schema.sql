@@ -350,17 +350,22 @@ CREATE TABLE ingest_streams (
   to_seq INTEGER NOT NULL CHECK (to_seq >= 0)
 );
 
-CREATE TABLE mcp_resource_create_receipts (
+CREATE TABLE "mcp_resource_create_receipts" (
   id TEXT PRIMARY KEY NOT NULL,
-  grant_id TEXT NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
+  grant_id TEXT REFERENCES oauth_grants(id) ON DELETE CASCADE,
+  api_key_id TEXT REFERENCES api_keys(id) ON DELETE CASCADE,
   site_id TEXT REFERENCES sites(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL CHECK(kind IN ('saved_filter','annotation','dashboard')),
+  kind TEXT NOT NULL CHECK(kind IN ('saved_filter','annotation','dashboard','site','goal','funnel')),
   payload_hash TEXT NOT NULL,
   resource_id TEXT NOT NULL,
   created_at INTEGER NOT NULL DEFAULT (unixepoch()),
-  CHECK ((kind='dashboard' AND site_id IS NULL) OR (kind<>'dashboard' AND site_id IS NOT NULL))
+  status TEXT NOT NULL DEFAULT 'ready' CHECK(status IN ('pending','ready')),
+  CHECK ((grant_id IS NOT NULL AND api_key_id IS NULL) OR (grant_id IS NULL AND api_key_id IS NOT NULL)),
+  CHECK ((kind IN ('dashboard','site') AND site_id IS NULL) OR
+         (kind IN ('saved_filter','annotation','goal','funnel') AND site_id IS NOT NULL))
 );
 
+CREATE INDEX mcp_resource_receipts_api_key ON mcp_resource_create_receipts(api_key_id);
 CREATE INDEX mcp_resource_receipts_grant ON mcp_resource_create_receipts(grant_id);
 CREATE INDEX mcp_resource_receipts_site ON mcp_resource_create_receipts(site_id);
 
@@ -651,6 +656,7 @@ CREATE TABLE sites (
   public_slug TEXT UNIQUE,
   created_at INTEGER NOT NULL DEFAULT (unixepoch()),
   updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  site_version INTEGER NOT NULL DEFAULT 1 CHECK(site_version > 0),
   FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
 );
 
@@ -901,4 +907,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0056_oauth_client_bindings.sql'),
   ('0057_oauth_user_grants.sql'),
   ('0058_analysis_resource_authorization.sql'),
-  ('0059_event_m3_foundation.sql');
+  ('0059_event_m3_foundation.sql'),
+  ('0060_mcp_site_onboarding.sql');

@@ -1,6 +1,5 @@
 import { useEffect, useId, useState } from "react";
 import { Button } from "@insightflare/ui/button";
-import { Checkbox } from "@insightflare/ui/checkbox";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 import {
@@ -15,9 +14,10 @@ import {
 import { Spinner } from "@insightflare/ui/spinner";
 import { RiAddLine } from "@remixicon/react";
 
-import { type Locale, SUPPORTED_LOCALES } from "@/lib/i18n/config";
+import { PermissionSelector } from "@/components/dashboard/integrations/permission-selector";
+import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
-import { optionalScopes, scope, supported } from "@/lib/oauth/scopes";
+import { scope, supported } from "@/lib/oauth/scopes";
 
 export type ManualOAuthClient = {
   client_id: string;
@@ -59,26 +59,6 @@ export function ManualClientRegistrationDialog({
       setSelected([scope]);
     }
   }, [open]);
-  const localeIndex = SUPPORTED_LOCALES.indexOf(locale);
-
-  function toggle(permission: string, checked: boolean) {
-    setSelected((current) => {
-      const next = new Set(current);
-      if (checked) {
-        next.add(permission);
-        if (permission === "journey:read") next.add("analytics_detail:read");
-        if (permission === "analysis:write") next.add("analysis:read");
-      } else {
-        next.delete(permission);
-        if (permission === "analytics_detail:read") next.delete("journey:read");
-        if (permission === "analysis:read") {
-          next.delete("analysis:write");
-        }
-      }
-      return supported.filter((item) => next.has(item));
-    });
-  }
-
   return (
     <ResponsiveDialog
       open={open}
@@ -161,34 +141,14 @@ export function ManualClientRegistrationDialog({
               <p className="text-xs text-muted-foreground">
                 {t.manualScopeHint}
               </p>
-              {supported.map((permission) => {
-                const label =
-                  permission === scope
-                    ? t.summary
-                    : optionalScopes[permission as keyof typeof optionalScopes][
-                        localeIndex
-                      ];
-                const id = formId + "-" + permission;
-                return (
-                  <div key={permission} className="flex items-start gap-2">
-                    <Checkbox
-                      id={id}
-                      className="mt-0.5 shrink-0"
-                      checked={selected.includes(permission)}
-                      disabled={busy || permission === scope}
-                      onCheckedChange={(checked) =>
-                        toggle(permission, checked === true)
-                      }
-                    />
-                    <Label
-                      htmlFor={id}
-                      className="min-w-0 flex-1 leading-relaxed"
-                    >
-                      {label}
-                    </Label>
-                  </div>
-                );
-              })}
+              <PermissionSelector
+                value={selected.join(" ")}
+                onChange={(value) => setSelected(value.split(" "))}
+                locale={locale}
+
+                allowedScopes={supported}
+                disabled={busy}
+              />
             </fieldset>
           </form>
         </ResponsiveDialogBody>

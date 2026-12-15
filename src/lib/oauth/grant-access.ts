@@ -171,6 +171,43 @@ export class GrantAccessResolver {
     return this.resolve({ type: "team", id }, required);
   }
 
+  /**
+   * A site-restricted grant can resolve its containing team, but must never
+   * authorize creation of new sites or other team-wide mutations.
+   * Re-check the live grant, client ceiling, membership and current role.
+   */
+  async resolveWholeTeam(
+    id: string,
+    required: readonly string[] = [scope],
+  ): Promise<ResolvedGrantAccess | null> {
+    if (!id || id.length > 120) return null;
+    const row = await this.db.first<AccessRow>({
+      sql: `SELECT m.team_id AS id,m.team_id,m.role,u.system_role,g.scope,${clientScopeCeilingSql} AS allowed_scope
+        ${liveBase}
+        AND m.team_id=? AND m.role IN ('owner','admin')
+        AND json_type(${membership})='array' AND json_array_length(${membership})=0
+        AND (g.access_mode='all' OR (g.access_mode='teams' AND EXISTS(
+          SELECT 1 FROM oauth_grant_teams r WHERE r.grant_id=g.id AND r.team_id=m.team_id
+        ))) LIMIT 1`,
+      bindings: [...bindings(this.ctx), id],
+      tag: "oauth.v2.resolve_whole_team",
+    });
+    if (!row) return null;
+    const scopes = effectiveScopes(row, this.ctx.issuedScopes);
+    if (!scopes.includes(scope) || required.some((s) => !scopes.includes(s)))
+      return null;
+    // Empty siteIds here is the explicit, checked whole-team sentinel used by
+    // the shared application service. Never derive it from resolveTeam().
+    return {
+      kind: "oauth",
+      grantId: this.ctx.grantId,
+      userId: this.ctx.userId,
+      teamId: id,
+      siteIds: [],
+      scopes,
+    };
+  }
+
   async canReadSystem() {
     const row = await this.db.first<AccessRow>({
       sql: `SELECT m.team_id AS id,m.team_id,m.role,u.system_role,g.scope,${clientScopeCeilingSql} AS allowed_scope ${liveTeams} AND u.system_role='admin' LIMIT 1`,

@@ -2643,6 +2643,7 @@ describe("private admin edge handler", () => {
         "new.example.test",
         0,
         null,
+        1,
         "site-1",
       );
       expect(upsertSiteScriptSettingsMock).toHaveBeenCalledWith(env, "site-1", {
@@ -2697,6 +2698,7 @@ describe("private admin edge handler", () => {
         "docs.example.test",
         1,
         "docs",
+        1,
         "site-1",
       );
     });
