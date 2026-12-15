@@ -669,7 +669,25 @@ describe("mock — handleDemoRequest", () => {
       const tasks = response.tasks as Array<Record<string, unknown>>;
       const taskByKey = new Map(tasks.map((task) => [String(task.key), task]));
 
-      expect(tasks).toHaveLength(4);
+      expect([...taskByKey.keys()]).toEqual([
+        "background_upgrade",
+        "visit_hourly_rollup",
+        "event_hourly_rollup",
+        "notification_tick",
+        "database_maintenance",
+        "performance_report",
+      ]);
+      expect(taskByKey.get("background_upgrade")).toMatchObject({
+        schedule: "Every 30 minutes",
+        runs30d: 1440,
+        skipped30d: 1440,
+        nextRunAt: Date.UTC(2026, 7, 31, 11, 30),
+      });
+      expect(taskByKey.get("event_hourly_rollup")).toMatchObject({
+        schedule: "Every 30 minutes",
+        runs30d: 1440,
+        nextRunAt: Date.UTC(2026, 7, 31, 11, 30),
+      });
       expect(taskByKey.get("notification_tick")).toMatchObject({
         schedule: "Every 30 minutes",
         runs30d: 1440,
@@ -690,16 +708,27 @@ describe("mock — handleDemoRequest", () => {
       const runs = (response.runs as Record<string, unknown>).items as Array<
         Record<string, unknown>
       >;
-      const skippedGroup = runs.find((group) =>
-        (group.runs as Array<Record<string, unknown>>).some(
-          (run) => run.status === "skipped",
-        ),
-      );
+      const skippedGroup = runs.find((group) => group.status === "skipped");
       expect(skippedGroup).toMatchObject({
         status: "skipped",
-        taskCount: 1,
-        skippedCount: 1,
+        taskCount: 3,
+        skippedCount: 3,
         logsCount: 0,
+        runs: expect.arrayContaining([
+          expect.objectContaining({
+            taskKey: "background_upgrade",
+            status: "skipped",
+          }),
+          expect.objectContaining({
+            taskKey: "event_hourly_rollup",
+            status: "skipped",
+            summary: expect.objectContaining({ steps: 0, calls: 0 }),
+          }),
+          expect.objectContaining({
+            taskKey: "notification_tick",
+            status: "skipped",
+          }),
+        ]),
       });
       const selectedResponse = asRecord(
         handleDemoRequest({

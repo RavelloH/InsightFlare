@@ -156,15 +156,16 @@ function demoScheduledRuns(now: number): ScheduledTaskRun[] {
       (task) => task.key === "event_hourly_rollup",
     )!;
     const eventRng = mulberry32(fnv1a(`event-run:${index}`));
-    const steps = sInt(eventRng, 1, 8),
+    const eventIdle = index > 0 && index % 11 === 0;
+    const steps = eventIdle ? 0 : sInt(eventRng, 1, 8),
       published = sInt(eventRng, 0, Math.floor(steps / 2));
-    const eventDuration = sInt(eventRng, 30, 120);
+    const eventDuration = eventIdle ? 2 : sInt(eventRng, 30, 120);
     pushRun({
       definition: events,
       index,
       scheduledAt,
       startedAt: scheduledAt + tickOffset + 3_000,
-      status: "success",
+      status: eventIdle ? "skipped" : "success",
       durationMs: eventDuration,
       summary: {
         sites: Math.min(steps, 3),
@@ -184,7 +185,7 @@ function demoScheduledRuns(now: number): ScheduledTaskRun[] {
         unmeteredStatements: 0,
         unmeteredCalls: 0,
         durationMs: eventDuration,
-        maxCallMs: Math.ceil(eventDuration / steps),
+        maxCallMs: steps ? Math.ceil(eventDuration / steps) : 0,
         budgetExhausted: Number(steps === 8),
       },
     });
