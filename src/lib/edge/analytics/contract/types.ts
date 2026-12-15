@@ -315,6 +315,7 @@ export type ComparisonBreakdownSortBy =
 export interface ComparisonBreakdownQuery extends ComparisonQuery {
   readonly dimension: AnalyticsDimension;
   readonly limit: number;
+  readonly page?: PageRequest;
   readonly sort: {
     readonly by: ComparisonBreakdownSortBy;
     readonly direction: SortDirection;
@@ -383,6 +384,7 @@ export interface ComparisonBreakdownItem {
   readonly change: ComparisonDelta;
 }
 export interface ComparisonBreakdownResult {
+  readonly pagination?: PaginationMeta;
   readonly items: readonly ComparisonBreakdownItem[];
   readonly complete: boolean;
   readonly dimension?: AnalyticsDimension;
@@ -659,6 +661,7 @@ export type PerformanceQuery =
       readonly dimension: string;
       readonly metric: PerformanceMetricKey;
       readonly limit?: number;
+      readonly page?: PageRequest;
     });
 export interface PerformanceSummaryResult {
   readonly metrics: Record<PerformanceMetricKey, PerformanceSummaryRow>;
@@ -671,6 +674,7 @@ export interface PerformanceTimeseriesResult {
   >;
 }
 export interface PerformanceBreakdownResult {
+  readonly pagination?: PaginationMeta;
   readonly dimension: string;
   readonly metric: PerformanceMetricKey;
   readonly items: readonly (PerformanceRouteMetricRow & {
@@ -693,6 +697,7 @@ export interface BreakdownItem {
 }
 export interface BreakdownResult {
   readonly items: readonly BreakdownItem[];
+  readonly pagination?: PaginationMeta;
 }
 export interface CrossBreakdownRow extends BreakdownItem {
   readonly cells: readonly BreakdownItem[];

@@ -177,25 +177,49 @@ function sortValue(
   return null;
 }
 
+export interface ComparisonBreakdownSortKey {
+  readonly key: string;
+  readonly value: number | string | null;
+}
+export function comparisonBreakdownSortKey(
+  item: ComparisonBreakdownItem,
+  query: ComparisonBreakdownQuery,
+): ComparisonBreakdownSortKey {
+  return { key: item.key, value: sortValue(item, query.sort.by) };
+}
+export function compareBreakdownSortKeys(
+  left: ComparisonBreakdownSortKey,
+  right: ComparisonBreakdownSortKey,
+  query: ComparisonBreakdownQuery,
+): number {
+  const leftValue = left.value;
+  const rightValue = right.value;
+  if (leftValue === null && rightValue !== null) return 1;
+  if (leftValue !== null && rightValue === null) return -1;
+  let result = 0;
+  if (typeof leftValue === "string" && typeof rightValue === "string") {
+    result =
+      leftValue.localeCompare(rightValue) ||
+      (leftValue < rightValue ? -1 : leftValue > rightValue ? 1 : 0);
+  } else if (typeof leftValue === "number" && typeof rightValue === "number") {
+    result = leftValue - rightValue;
+  }
+  if (result !== 0) return query.sort.direction === "desc" ? -result : result;
+  return (
+    left.key.localeCompare(right.key) ||
+    (left.key < right.key ? -1 : left.key > right.key ? 1 : 0)
+  );
+}
 function compareBreakdownItems(
   left: ComparisonBreakdownItem,
   right: ComparisonBreakdownItem,
   query: ComparisonBreakdownQuery,
 ): number {
-  const leftValue = sortValue(left, query.sort.by);
-  const rightValue = sortValue(right, query.sort.by);
-  if (leftValue === null && rightValue !== null) return 1;
-  if (leftValue !== null && rightValue === null) return -1;
-  let result = 0;
-  if (typeof leftValue === "string" && typeof rightValue === "string") {
-    result = leftValue.localeCompare(rightValue);
-  } else if (typeof leftValue === "number" && typeof rightValue === "number") {
-    result = leftValue - rightValue;
-  }
-  if (result !== 0) {
-    return query.sort.direction === "desc" ? -result : result;
-  }
-  return left.key.localeCompare(right.key);
+  return compareBreakdownSortKeys(
+    comparisonBreakdownSortKey(left, query),
+    comparisonBreakdownSortKey(right, query),
+    query,
+  );
 }
 
 function emptyRawMetrics(): ComparisonRawMetrics {
@@ -217,6 +241,7 @@ export async function executeComparisonBreakdown(
     ComparisonBreakdownQuery
   >,
   signal?: AbortSignal,
+  after?: ComparisonBreakdownSortKey | null,
 ): Promise<ComparisonProviderResult<ComparisonBreakdownResult>> {
   const [current, reference] = await both(query, provider, signal);
   const currentByKey = new Map(
@@ -250,7 +275,17 @@ export async function executeComparisonBreakdown(
   items.sort((left, right) => compareBreakdownItems(left, right, query));
   return {
     value: {
-      items: items.slice(0, query.limit),
+      items: (after
+        ? items.filter(
+            (item) =>
+              compareBreakdownSortKeys(
+                comparisonBreakdownSortKey(item, query),
+                after,
+                query,
+              ) > 0,
+          )
+        : items
+      ).slice(0, query.limit),
       complete: current.value.complete && reference.value.complete,
     },
     ...combineProvenance(current, reference),

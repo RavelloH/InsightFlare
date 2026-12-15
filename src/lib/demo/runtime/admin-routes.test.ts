@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { generateDemoNotificationMessages } from "@/lib/demo/admin/notifications";
 import { getDemoSites, getDemoTeams } from "@/lib/demo/admin/users";
@@ -67,27 +67,34 @@ describe("demo admin route dispatch", () => {
   });
 
   it("filters demo inbox messages by rule without changing the account attention count", () => {
-    const messages = generateDemoNotificationMessages(teamId, "en");
-    const ruleId = messages.find((message) => message.ruleId)?.ruleId;
-    expect(ruleId).toBeTruthy();
-    const attention = messages.filter(
-      (message) => message.requiresAttention && message.readAt === null,
-    ).length;
-    expect(
-      call("/api/private/notifications", "GET", {}, { ruleId: ruleId! }),
-    ).toMatchObject({
-      ok: true,
-      data: {
-        messages: messages.filter((message) => message.ruleId === ruleId),
-        unreadAttentionCount: attention,
-      },
-    });
-    expect(
-      call("/api/private/notifications", "GET", {}, { ruleId: "not-found" }),
-    ).toMatchObject({
-      ok: true,
-      data: { messages: [], unreadAttentionCount: attention },
-    });
+    const clock = vi
+      .spyOn(Date, "now")
+      .mockReturnValue(Date.parse("2026-12-15T03:13:08Z"));
+    try {
+      const messages = generateDemoNotificationMessages(teamId, "en");
+      const ruleId = messages.find((message) => message.ruleId)?.ruleId;
+      expect(ruleId).toBeTruthy();
+      const attention = messages.filter(
+        (message) => message.requiresAttention && message.readAt === null,
+      ).length;
+      expect(
+        call("/api/private/notifications", "GET", {}, { ruleId: ruleId! }),
+      ).toMatchObject({
+        ok: true,
+        data: {
+          messages: messages.filter((message) => message.ruleId === ruleId),
+          unreadAttentionCount: attention,
+        },
+      });
+      expect(
+        call("/api/private/notifications", "GET", {}, { ruleId: "not-found" }),
+      ).toMatchObject({
+        ok: true,
+        data: { messages: [], unreadAttentionCount: attention },
+      });
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("handles scheduled tasks, config changes, funnels, goals, and profile updates", () => {

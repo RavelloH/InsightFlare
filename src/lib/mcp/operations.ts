@@ -16,6 +16,10 @@ import {
   goalVersion,
 } from "@/lib/api-v1/resources/application-service";
 import { createDatabaseRuntime } from "@/lib/db";
+import {
+  analyticsPageSnapshot,
+  wrapAnalyticsPage,
+} from "@/lib/edge/analytics/application/page-snapshot";
 import { createEdgeSiteAnalyticsRuntime } from "@/lib/edge/analytics/composition";
 import { validateD1FunnelConfigForWrite } from "@/lib/edge/analytics/composition/d1";
 import {
@@ -34,7 +38,6 @@ import {
 
 import { runAnnotation } from "./annotation-resource";
 import { throwMcpAnalyticsError } from "./errors";
-import { mcpPageSnapshot, wrapMcpPage } from "./page-snapshot";
 import {
   createSavedFilterSchema,
   runSavedFilter,
@@ -201,6 +204,7 @@ export async function runExtra(
   grantId?: string,
   scopes: readonly string[] = [],
   actorUserId?: string,
+  keyId?: string,
 ) {
   if (name === "query_system") {
     const input = extra.query_system.schema.parse(args);
@@ -282,7 +286,7 @@ export async function runExtra(
   if ("timeRange" in parsed && !("view" in parsed)) {
     const related = "relatedTo" in parsed ? parsed.relatedTo : undefined;
     const requestedPage = "page" in parsed ? parsed.page : undefined;
-    const snapshot = await mcpPageSnapshot(
+    const snapshot = await analyticsPageSnapshot(
       env,
       parsed.timeRange,
       now,
@@ -293,9 +297,11 @@ export async function runExtra(
         siteId,
         parsed.type,
         related,
-        grantId ?? "apiKey",
+        grantId ?? keyId ?? "apiKey",
         [...scopes].sort(),
       ],
+      "mcp-record-page-v2",
+      true,
     );
     if (!isReportingTimeZone(parsed.timeRange.timeZone ?? "UTC"))
       throw Error("invalid_time_zone");
@@ -398,7 +404,7 @@ export async function runExtra(
         if (!r.ok) throwMcpAnalyticsError(r.error);
         return {
           data: r.data.items.map(visitor),
-          pagination: (await wrapMcpPage(r.data, snapshot)).pagination,
+          pagination: (await wrapAnalyticsPage(r.data, snapshot)).pagination,
           range,
         };
       }
@@ -413,7 +419,7 @@ export async function runExtra(
         if (!r.ok) throwMcpAnalyticsError(r.error);
         return {
           data: r.data.items.map(session),
-          pagination: (await wrapMcpPage(r.data, snapshot)).pagination,
+          pagination: (await wrapAnalyticsPage(r.data, snapshot)).pagination,
           range,
         };
       }
@@ -437,7 +443,7 @@ export async function runExtra(
           kind,
           occurredAt,
         })),
-        pagination: (await wrapMcpPage(r.data, snapshot)).pagination,
+        pagination: (await wrapAnalyticsPage(r.data, snapshot)).pagination,
         range,
       };
     }
@@ -468,7 +474,7 @@ export async function runExtra(
     if (!page.ok) throwMcpAnalyticsError(page.error);
     return {
       data: page.data.items.map(redact),
-      pagination: (await wrapMcpPage(page.data, snapshot)).pagination,
+      pagination: (await wrapAnalyticsPage(page.data, snapshot)).pagination,
       range,
     };
   }
@@ -606,6 +612,7 @@ export async function runExtra(
       actorUserId,
       grantId,
       canManage: scopes.includes("analysis:write"),
+      scopes,
     });
   }
   if ("action" in parsed && parsed.action === "create") {

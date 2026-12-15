@@ -94,6 +94,90 @@ describe("planned site breakdown HTTP adapter", () => {
     );
   });
 
+  it("returns signed continuation metadata and freezes rolling ranges for explicit page requests", async () => {
+    const provider = reader();
+    provider.mockResolvedValueOnce({
+      items: [
+        { key: "/first", label: "/first", views: 10, sessions: 4, visitors: 3 },
+      ],
+      pagination: {
+        limit: 1,
+        returned: 1,
+        hasMore: true,
+        nextCursor: "native",
+      },
+    });
+    provider.mockResolvedValueOnce({
+      items: [
+        {
+          key: "/second",
+          label: "/second",
+          views: 9,
+          sessions: 3,
+          visitors: 2,
+        },
+      ],
+      pagination: { limit: 2, returned: 1, hasMore: false, nextCursor: null },
+    });
+    const executor = createTestProviderRegistry(provider);
+    const paginationSecrets = { MAIN_SECRET: "test-page-secret" };
+    const body = {
+      timeRange: { kind: "preset", preset: "today", timeZone: "UTC" },
+      page: { limit: 1 },
+    };
+    const first = await handlePlannedSiteBreakdown(
+      request(JSON.stringify(body)),
+      principal,
+      "site-1",
+      "page.path",
+      executor,
+      { capturedAtMs: Date.parse("2026-12-14T23:59:59Z"), paginationSecrets },
+    );
+    expect(first.status).toBe(200);
+    const a = AnalyticsBreakdownResponseSchema.parse(await first.json());
+    expect(a.data.pagination?.nextCursor).toBeTruthy();
+    const next = {
+      ...body,
+      page: { limit: 2, cursor: a.data.pagination?.nextCursor },
+    };
+    const opts = {
+      capturedAtMs: Date.parse("2026-12-15T00:00:01Z"),
+      paginationSecrets,
+    };
+    const bad = await handlePlannedSiteBreakdown(
+      request(JSON.stringify(next)),
+      principal,
+      "site-1",
+      "geo.country",
+      executor,
+      opts,
+    );
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toMatchObject({
+      error: { code: "invalid_cursor" },
+    });
+    const second = await handlePlannedSiteBreakdown(
+      request(JSON.stringify(next)),
+      principal,
+      "site-1",
+      "page.path",
+      executor,
+      opts,
+    );
+    expect(second.status).toBe(200);
+    const b = AnalyticsBreakdownResponseSchema.parse(await second.json());
+    expect(b.meta.timeRange).toEqual(a.meta.timeRange);
+    expect(b.data).toMatchObject({
+      items: [{ key: "/second" }],
+      pagination: { hasMore: false, nextCursor: null },
+    });
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(provider.mock.calls[1]?.[0]).toMatchObject({
+      limit: 2,
+      page: { limit: 2, cursor: "native" },
+    });
+  });
+
   it("fails closed before the provider for protocol, scope, site, dimension, and time failures", async () => {
     const provider = reader();
     for (const candidate of [

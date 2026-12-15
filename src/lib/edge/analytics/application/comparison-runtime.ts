@@ -22,4 +22,5 @@ export interface ComparisonProviderSet {
 export interface ComparisonRuntime {
   readonly providers: ComparisonProviderSet;
   readonly readSiteCount: () => Promise<number>;
+  readonly readAuthorizedSiteIds: () => Promise<readonly string[]>;
 }

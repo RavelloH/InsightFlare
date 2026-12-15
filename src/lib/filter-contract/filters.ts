@@ -1861,6 +1861,7 @@ export function assertFilterAudience(
   document: FilterDocument,
   registry: FilterFieldRegistry,
   audience: FilterAudience,
+  allowedFields?: ReadonlySet<string>,
 ): void {
   const normalized = normalizeFilterDocument(document, registry);
   const advancedFieldForTarget = (
@@ -1904,7 +1905,11 @@ export function assertFilterAudience(
   };
   const assertFieldAudience = (field: string, operator?: FilterOperator) => {
     const definition = registry.get(field);
-    if (!definition || !definition.audiences.has(audience)) {
+    if (
+      !definition ||
+      !definition.audiences.has(audience) ||
+      (allowedFields && !allowedFields.has(field))
+    ) {
       fail(
         "field_not_allowed",
         "filters",
@@ -1974,7 +1979,8 @@ export function assertFilterAudience(
           target.steps.some(
             (step) => step.kind === "entity-root" && step.entity === "event",
           ) &&
-          audience === "public-share"
+          (audience === "public-share" ||
+            (allowedFields && !allowedFields.has("event.name")))
         ) {
           fail(
             "field_not_allowed",
@@ -1991,7 +1997,8 @@ export function assertFilterAudience(
         if (
           target.excluded.kind === "entity-root" &&
           target.excluded.entity === "event" &&
-          audience === "public-share"
+          (audience === "public-share" ||
+            (allowedFields && !allowedFields.has("event.name")))
         ) {
           fail(
             "field_not_allowed",
@@ -2003,7 +2010,11 @@ export function assertFilterAudience(
         visitTarget(target.excluded);
         break;
       case "entity-root":
-        if (target.entity === "event" && audience === "public-share") {
+        if (
+          target.entity === "event" &&
+          (audience === "public-share" ||
+            (allowedFields && !allowedFields.has("event.name")))
+        ) {
           fail(
             "field_not_allowed",
             "filters",

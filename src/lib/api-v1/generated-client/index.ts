@@ -96,7 +96,7 @@ import {
   SiteVisitorSessionsQueryDtoSchema,
   type SiteVisitorsSearchQueryDtoInput,
   SiteVisitorsSearchQueryDtoSchema,
-  type TeamBreakdownQueryDto,
+  type TeamBreakdownQueryDtoInput,
   TeamBreakdownQueryDtoSchema,
   type TeamComparisonBreakdownV2QueryDtoInput,
   TeamComparisonBreakdownV2QueryDtoSchema,
@@ -859,7 +859,7 @@ export interface ApiV1GeneratedClient {
   ): Promise<ApiV1GeneratedResult<TeamAnalyticsSitesData>>;
   teamAnalyticsBreakdown(
     dimension: string,
-    input: TeamBreakdownQueryDto,
+    input: TeamBreakdownQueryDtoInput,
     options?: ApiV1GeneratedRequestOptions,
   ): Promise<ApiV1GeneratedResult<AnalyticsBreakdownData>>;
   listSavedFilters(

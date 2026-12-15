@@ -926,6 +926,38 @@ for (const method of ["none", "client_secret_post"]) {
               subject,
             }),
           ).toContain("geo.country");
+          const pageFilter = { type: "dsl", expression: 'page.path eq "/"' };
+          expect(
+            (
+              await call("process_filter", {
+                subject,
+                action: "normalize",
+                filter: pageFilter,
+              })
+            ).isError,
+          ).not.toBe(true);
+          expect(
+            (
+              await call("query", {
+                subject,
+                type: "overview",
+                filter: pageFilter,
+              })
+            ).isError,
+          ).not.toBe(true);
+          expect(
+            (
+              await call("process_filter", {
+                subject,
+                action: "normalize",
+                filter: { type: "dsl", expression: 'user.id eq "secret"' },
+              })
+            ).isError,
+          ).toBe(true);
+          expect(
+            (await call("discover", { type: "filter_field" })).structuredContent
+              .fields,
+          ).toContain("page.path");
           const saved = { type: "saved", id: "us" };
           const dsl = { type: "dsl", expression: 'geo.country eq "US"' };
           const inline = {
@@ -1996,6 +2028,42 @@ for (const method of ["none", "client_secret_post"]) {
           expect(p2.meta.resolvedRange).toEqual(p1.meta.resolvedRange);
           expect(p2.data.items[0]).not.toEqual(p1.data.items[0]);
           expect(p2.data.pagination.hasMore).toBe(false);
+          db.exec(
+            "UPDATE visits SET country='JP',perf_lcp_ms=100 WHERE visit_id='v101'; UPDATE visits SET country='US',perf_lcp_ms=200 WHERE visit_id='v103'",
+          );
+          for (const [type, params] of [
+            ["filter_values", { field: "geo.country" }],
+            ["breakdown", { dimension: "geo.country" }],
+            [
+              "performance_breakdown",
+              { dimension: "geo.country", metric: "lcp" },
+            ],
+            [
+              "comparison_breakdown",
+              {
+                dimension: "geo.country",
+                reference: { kind: "preset", preset: "yesterday" },
+              },
+            ],
+          ] as const) {
+            const input = {
+              subject,
+              type,
+              timeRange,
+              params: { ...params, limit: 1 },
+            };
+            const a = await callResult("query", input);
+            const p = type === "filter_values" ? a.data.data : a.data;
+            expect(p.pagination.hasMore, type).toBe(true);
+            const b = await callResult("query", {
+              ...input,
+              params: { ...input.params, cursor: p.pagination.nextCursor },
+            });
+            const q = type === "filter_values" ? b.data.data : b.data;
+            expect(q.items[0], type).not.toEqual(p.items[0]);
+            expect(q.pagination.hasMore, type).toBe(false);
+            expect(b.meta.resolvedRange).toEqual(a.meta.resolvedRange);
+          }
           const recordRequest = { subject, type: "event", timeRange };
           const e1 = await callResult("search_records", {
             ...recordRequest,

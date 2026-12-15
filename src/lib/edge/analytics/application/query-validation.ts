@@ -25,6 +25,7 @@ function invalidFilterError(
       filters,
       analyticsFilterRegistry,
       input.context.policy.audience,
+      input.context.policy.allowedFilters,
     );
   } catch {
     return {

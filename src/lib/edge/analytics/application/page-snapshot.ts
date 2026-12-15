@@ -1,4 +1,3 @@
-import type { AnalyticsTimeRangeInputDto } from "@/lib/api-v1/contract/dto/analytics";
 import {
   decodePageCursor,
   encodePageCursor,
@@ -22,21 +21,21 @@ function snapshotKey(value: unknown): SnapshotKey | null {
     : null;
 }
 
-/** Freeze calendar presets across continuations, without bypassing provider cursor validation. */
-export async function mcpPageSnapshot(
+/** Freeze the request clock and bind external continuations, without bypassing provider cursor validation. */
+export async function analyticsPageSnapshot<
+  Range extends { readonly kind: "preset" | "absolute" },
+>(
   env: SecretSource,
-  timeRange: AnalyticsTimeRangeInputDto,
+  timeRange: Range,
   now: number,
   cursor: string | null | undefined,
   identity: readonly unknown[],
+  namespace = "mcp-page-snapshot-v1",
+  bindAbsolute = false,
 ) {
   const binding =
-    timeRange.kind === "preset"
-      ? await paginationBinding([
-          "mcp-page-snapshot-v1",
-          timeRange,
-          ...identity,
-        ])
+    bindAbsolute || timeRange.kind === "preset"
+      ? await paginationBinding([namespace, timeRange, ...identity])
       : null;
   const snapshot =
     binding && cursor
@@ -44,12 +43,12 @@ export async function mcpPageSnapshot(
           env,
           binding,
           cursor,
-          "mcp-snapshot",
+          "analytics-snapshot",
           snapshotKey,
         )
       : null;
   if (snapshot && (snapshot.capturedAtMs < 0 || snapshot.capturedAtMs > now))
-    throw new InvalidCursorError("mcp-snapshot");
+    throw new InvalidCursorError("analytics-snapshot");
   const capturedAtMs = snapshot?.capturedAtMs ?? now;
   return {
     capturedAtMs,
@@ -64,9 +63,9 @@ export async function mcpPageSnapshot(
   };
 }
 
-export async function wrapMcpPage<T>(
+export async function wrapAnalyticsPage<T>(
   value: T,
-  snapshot: Awaited<ReturnType<typeof mcpPageSnapshot>>,
+  snapshot: Awaited<ReturnType<typeof analyticsPageSnapshot>>,
 ): Promise<T> {
   if (!value || typeof value !== "object") return value;
   const page = value as Record<string, unknown>;

@@ -40,6 +40,10 @@ import {
   exceedsQueryCost,
   type QueryCostInput,
 } from "@/lib/edge/analytics/application/cost";
+import {
+  analyticsPageSnapshot,
+  wrapAnalyticsPage,
+} from "@/lib/edge/analytics/application/page-snapshot";
 import type { QueryExecutionContext } from "@/lib/edge/analytics/application/service";
 import type { AnalyticsQueryRuntime } from "@/lib/edge/analytics/composition/query-runtime";
 import {
@@ -67,6 +71,8 @@ import { ANALYTICS_DIMENSIONS } from "@/lib/edge/analytics/contract/catalog";
 import { buildCalendarBucketPlan } from "@/lib/edge/analytics/contract/helpers";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
 import { filterUsesRequestClock } from "@/lib/filter-contract/filter-types";
+import { InvalidCursorError, type PageRequest } from "@/lib/pagination";
+import type { SecretSource } from "@/lib/secrets";
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_COMPARISON_RANGE_MS = 366 * 24 * 60 * 60 * 1000;
 const comparisonCache = new OperationResultCache();
@@ -345,6 +351,7 @@ function domainErrorCode(error: { readonly kind: string }): ApiV1ErrorCode {
   }
   if (error.kind === "capability-denied") return "dimension_not_supported";
   if (error.kind === "invalid-input") return "validation_failed";
+  if (error.kind === "invalid-cursor") return "invalid_cursor";
   if (error.kind === "data-unavailable") return "data_unavailable";
   return "internal_error";
 }
@@ -404,6 +411,7 @@ function cacheQuery(input: {
   readonly dimension?: string;
   readonly sort?: unknown;
   readonly limit?: number;
+  readonly page?: PageRequest;
 }) {
   const scopeSemantics = (side: ResolvedSide) => {
     try {
@@ -463,6 +471,9 @@ function cacheQuery(input: {
       dimension: input.dimension ?? null,
       sort: input.sort ?? null,
       limit: input.limit ?? null,
+      page: input.page
+        ? { limit: input.page.limit, cursor: input.page.cursor ?? null }
+        : null,
     },
   });
 }
@@ -579,6 +590,7 @@ async function executeBreakdown(
     "site.analytics.comparisonBreakdown" | "team.analytics.comparisonBreakdown",
   executionContext: QueryExecutionContext,
   cacheKey: string,
+  page?: PageRequest,
 ) {
   const query: ComparisonBreakdownQuery = {
     context,
@@ -589,6 +601,7 @@ async function executeBreakdown(
     dimension,
     limit,
     sort,
+    ...(page ? { page } : {}),
   };
   return createApiV1QueryApplicationAdapter(comparisonCache).execute(
     {
@@ -890,6 +903,7 @@ async function breakdownHandler(
   dimension: string,
   operation:
     "site.analytics.comparisonBreakdown" | "team.analytics.comparisonBreakdown",
+  snapshot?: Awaited<ReturnType<typeof analyticsPageSnapshot>>,
 ): Promise<Response> {
   if (
     !ANALYTICS_DIMENSIONS.includes(
@@ -907,13 +921,17 @@ async function breakdownHandler(
       request,
       sideIssue("current.timeRange", "range_too_wide"),
     );
+  const page = input.page
+    ? { ...input.page, cursor: snapshot?.cursor ?? input.page.cursor }
+    : undefined;
+  const limit = page?.limit ?? input.limit;
   const cost = queryCost({
     current: sides.current,
     reference: sides.reference,
     context,
     metricCount: 3,
     trendBuckets: 0,
-    breakdownLimit: input.limit,
+    breakdownLimit: limit,
     siteCount: await runtime.readSiteCount(),
   });
   if (exceedsQueryCost(cost))
@@ -930,7 +948,8 @@ async function breakdownHandler(
     operation,
     dimension,
     sort: input.sort,
-    limit: input.limit,
+    limit,
+    page,
   });
   let result;
   try {
@@ -939,7 +958,7 @@ async function breakdownHandler(
       context,
       sides,
       dimension,
-      input.limit,
+      limit,
       input.sort,
       operation,
       {
@@ -947,8 +966,11 @@ async function breakdownHandler(
         cost,
       },
       cacheKey,
+      page,
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof InvalidCursorError)
+      return errorResponse("invalid_cursor", request);
     return errorResponse("internal_error", request);
   }
   if (!result.ok) {
@@ -956,20 +978,22 @@ async function breakdownHandler(
       return domainErrorResponse(result.error.error, request);
     }
     const code =
-      result.error.kind === "query-cost-exceeded"
-        ? "query_too_expensive"
-        : result.error.kind === "request-cancelled"
-          ? "request_cancelled"
-          : result.error.kind === "deadline-exceeded"
-            ? "deadline_exceeded"
-            : result.error.kind === "invalid-input" &&
-                result.error.issues.some(
-                  (issue) => issue.code === "scope_conflict",
-                )
-              ? "conflict"
-              : result.error.kind === "invalid-input"
-                ? "validation_failed"
-                : "internal_error";
+      result.error.kind === "invalid-cursor"
+        ? "invalid_cursor"
+        : result.error.kind === "query-cost-exceeded"
+          ? "query_too_expensive"
+          : result.error.kind === "request-cancelled"
+            ? "request_cancelled"
+            : result.error.kind === "deadline-exceeded"
+              ? "deadline_exceeded"
+              : result.error.kind === "invalid-input" &&
+                  result.error.issues.some(
+                    (issue) => issue.code === "scope_conflict",
+                  )
+                ? "conflict"
+                : result.error.kind === "invalid-input"
+                  ? "validation_failed"
+                  : "internal_error";
     return errorResponse(
       code,
       request,
@@ -978,7 +1002,9 @@ async function breakdownHandler(
         : undefined,
     );
   }
-  const domain = result.value;
+  const domain = snapshot
+    ? await wrapAnalyticsPage(result.value, snapshot)
+    : result.value;
   const requestId = crypto.randomUUID();
   return response(
     200,
@@ -986,6 +1012,7 @@ async function breakdownHandler(
       data: {
         dimension,
         items: domain.items,
+        ...(domain.pagination ? { pagination: domain.pagination } : {}),
         coverage: {
           complete: domain.complete,
           strategy: "full_comparison_aggregate",
@@ -1069,6 +1096,37 @@ export async function handleTeamComparison(
     "team.analytics.comparison",
   );
 }
+async function comparisonPageSnapshot(
+  secrets: SecretSource | undefined,
+  principal: ApiKeyPrincipal,
+  input: SiteBreakdownInput | TeamBreakdownInput,
+  dimension: string,
+  subject: string,
+  now: number,
+) {
+  if (!input.page || !secrets) return undefined;
+  const { page: _page, limit: _limit, ...identity } = input;
+  return analyticsPageSnapshot(
+    secrets,
+    {
+      kind: "preset",
+      current: input.current.timeRange,
+      reference: input.reference.timeRange,
+    },
+    now,
+    input.page.cursor,
+    [
+      principal.keyId,
+      principal.teamId,
+      [...principal.siteIds].sort(),
+      [...principal.scopes].sort(),
+      subject,
+      dimension,
+      identity,
+    ],
+    "api-v1-comparison-page-v1",
+  );
+}
 export async function handleSiteComparisonBreakdown(
   request: Request,
   principal: ApiKeyPrincipal,
@@ -1077,12 +1135,30 @@ export async function handleSiteComparisonBreakdown(
   dimension: string,
   definitions?: AnalysisDefinitionReader,
   capturedAtMs?: number,
+  paginationSecrets?: SecretSource,
 ): Promise<Response> {
   const parsed = await parseBody<SiteBreakdownInput>(
     request,
     SiteComparisonBreakdownV2QueryDtoSchema,
   );
   if (isResponse(parsed)) return parsed;
+  let snapshot;
+  try {
+    snapshot = await comparisonPageSnapshot(
+      paginationSecrets,
+      principal,
+      parsed,
+      dimension,
+      siteId,
+      capturedAtMs ?? Date.now(),
+    );
+  } catch (error) {
+    return errorResponse(
+      error instanceof InvalidCursorError ? "invalid_cursor" : "internal_error",
+      request,
+    );
+  }
+  capturedAtMs = snapshot?.capturedAtMs ?? capturedAtMs;
   const prepared = await prepareSiteReport(
     parsed,
     principal,
@@ -1099,6 +1175,7 @@ export async function handleSiteComparisonBreakdown(
     prepared.sides,
     dimension,
     "site.analytics.comparisonBreakdown",
+    snapshot,
   );
 }
 export async function handleTeamComparisonBreakdown(
@@ -1107,12 +1184,30 @@ export async function handleTeamComparisonBreakdown(
   runtime: ComparisonQueryRuntime,
   dimension: string,
   capturedAtMs?: number,
+  paginationSecrets?: SecretSource,
 ): Promise<Response> {
   const parsed = await parseBody<TeamBreakdownInput>(
     request,
     TeamComparisonBreakdownV2QueryDtoSchema,
   );
   if (isResponse(parsed)) return parsed;
+  let snapshot;
+  try {
+    snapshot = await comparisonPageSnapshot(
+      paginationSecrets,
+      principal,
+      parsed,
+      dimension,
+      principal.teamId,
+      capturedAtMs ?? Date.now(),
+    );
+  } catch (error) {
+    return errorResponse(
+      error instanceof InvalidCursorError ? "invalid_cursor" : "internal_error",
+      request,
+    );
+  }
+  capturedAtMs = snapshot?.capturedAtMs ?? capturedAtMs;
   const prepared = prepareTeamSides(
     parsed,
     principal,
@@ -1128,5 +1223,6 @@ export async function handleTeamComparisonBreakdown(
     prepared.sides,
     dimension,
     "team.analytics.comparisonBreakdown",
+    snapshot,
   );
 }

@@ -263,6 +263,7 @@ export const apiV1AnalyticsComparisonRouteRegistry = [
     requestSchema: SiteComparisonBreakdownV2QueryDtoSchema,
     responseSchema: AnalyticsComparisonBreakdownV2ResponseSchema,
     declaredErrors: [
+      "invalid_cursor",
       "validation_failed",
       "missing_scope",
       "resource_not_found",
@@ -311,6 +312,7 @@ export const apiV1AnalyticsComparisonRouteRegistry = [
     requestSchema: TeamComparisonBreakdownV2QueryDtoSchema,
     responseSchema: AnalyticsComparisonBreakdownV2ResponseSchema,
     declaredErrors: [
+      "invalid_cursor",
       "validation_failed",
       "missing_scope",
       "query_too_expensive",
@@ -447,6 +449,7 @@ export const apiV1AnalyticsBreakdownRouteRegistry = [
     requestSchema: SiteBreakdownQueryDtoSchema,
     responseSchema: AnalyticsBreakdownResponseSchema,
     declaredErrors: [
+      "invalid_cursor",
       "validation_failed",
       "missing_scope",
       "resource_not_found",
@@ -469,6 +472,7 @@ export const apiV1AnalyticsTeamBreakdownRouteRegistry = [
     requestSchema: TeamBreakdownQueryDtoSchema,
     responseSchema: AnalyticsBreakdownResponseSchema,
     declaredErrors: [
+      "invalid_cursor",
       "validation_failed",
       "missing_scope",
       "unsupported_query",
@@ -799,6 +803,7 @@ export const apiV1AnalyticsPerformanceRouteRegistry = [
     requestSchema: SitePerformanceBreakdownQueryDtoSchema,
     responseSchema: AnalyticsPerformanceBreakdownResponseSchema,
     declaredErrors: [
+      "invalid_cursor",
       "validation_failed",
       "missing_scope",
       "resource_not_found",

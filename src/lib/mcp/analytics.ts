@@ -13,6 +13,10 @@ import {
 } from "@/lib/api-v1/contract/dto/analytics";
 import { createDatabaseRuntime } from "@/lib/db";
 import {
+  analyticsPageSnapshot,
+  wrapAnalyticsPage,
+} from "@/lib/edge/analytics/application/page-snapshot";
+import {
   createEdgeSiteAnalyticsRuntime,
   createEdgeTeamAnalyticsRuntime,
   runWithDimensionPageBatch,
@@ -26,10 +30,13 @@ import {
   siteQueryContext,
   teamQueryContext,
 } from "@/lib/edge/analytics/contract";
+import {
+  analyticsFilterFieldsForPrincipal,
+  assertAnalyticsFilterAccess,
+} from "@/lib/edge/analytics/contract/filter-access";
 import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
 import {
   aggregateFields,
-  aggregateFilter,
   includesSite,
   siteAccess,
 } from "@/lib/edge/auth/principal";
@@ -52,11 +59,11 @@ import {
   runExtra,
   subject,
 } from "./operations";
-import { mcpPageSnapshot, wrapMcpPage } from "./page-snapshot";
 
 export interface Principal {
   kind: "oauth" | "apiKey";
   grantId?: string;
+  keyId?: string;
   userId?: string;
   teamId: string;
   siteIds: string[];
@@ -64,6 +71,9 @@ export interface Principal {
 }
 const dimension = z.enum(aggregateFields);
 const fields = dimension.options;
+function filterFields(principal: ScopePrincipal) {
+  return [...analyticsFilterFieldsForPrincipal(principal)];
+}
 const registry = {
   team_sites: {
     operation: "team-sites",
@@ -230,12 +240,12 @@ const options = {
   }),
   comparison_breakdown: comparisonParams.extend({
     dimension,
-    limit: pageLimit,
+    ...list,
   }),
   performance_breakdown: z.strictObject({
     dimension: z.literal("geo.country"),
     metric: performanceMetric,
-    limit: pageLimit,
+    ...list,
   }),
   pages: z.strictObject(list),
   referrers: z.strictObject({
@@ -277,7 +287,7 @@ const options = {
     mode: z.enum(["summary", "timeseries"]).default("summary"),
   }),
   events: z.strictObject({}),
-  breakdown: z.strictObject({ dimension, limit: pageLimit }),
+  breakdown: z.strictObject({ dimension, ...list }),
   cross_breakdown: z.strictObject({
     primaryDimension: dimension,
     secondaryDimension: dimension,
@@ -583,7 +593,10 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
     description: help[topic],
     ...(detail === "full" ? toolGuides[topic] : {}),
     ...(topic === "query" || topic === "process_filter"
-      ? { fields, savedFilters: principal.scopes.includes("analysis:read") }
+      ? {
+          fields: filterFields(principal),
+          savedFilters: principal.scopes.includes("analysis:read"),
+        }
       : {}),
     ...(detail === "schema"
       ? {
@@ -614,7 +627,7 @@ export function describeMcpDiscovery(type: string, principal: ScopePrincipal) {
       comparison: comparisonParams.shape.metrics.unwrap().element.options,
       performance: performanceMetric.options,
     };
-  if (type === "filter_field") return { fields };
+  if (type === "filter_field") return { fields: filterFields(principal) };
   if (type === "capability") {
     const allowedTypes = allowedQueryTypes(principal);
     return {
@@ -747,20 +760,22 @@ export function toolsFor(
         id: filter.id,
         signal: abort,
       });
-      if (
-        !saved ||
-        (saved.document.root && !aggregateFilter(saved.document.root))
-      )
+      if (!saved) throw Error("invalid_filter");
+      try {
+        assertAnalyticsFilterAccess(saved.document, principal);
+      } catch {
         throw Error("invalid_filter");
+      }
       fingerprints.set(saved.document, saved.fingerprint);
       return saved.document;
     }
     const result = await resolveApiV1Filter(id, filter, definitions, abort);
-    if (
-      !result.ok ||
-      (result.value.root && !aggregateFilter(result.value.root))
-    )
+    if (!result.ok) throw Error("invalid_filter");
+    try {
+      assertAnalyticsFilterAccess(result.value, principal);
+    } catch {
       throw Error("invalid_filter");
+    }
     return result.value;
   }
   async function run(input: z.infer<typeof query>, abort: AbortSignal) {
@@ -792,7 +807,7 @@ export function toolsFor(
       limit: _pageLimit,
       ...pageIdentity
     } = validated as Record<string, unknown>;
-    const snapshot = await mcpPageSnapshot(
+    const snapshot = await analyticsPageSnapshot(
       env,
       input.timeRange,
       now,
@@ -802,12 +817,14 @@ export function toolsFor(
         input.subject,
         teamId,
         allowedSiteIds,
-        principal.grantId ?? principal.kind,
+        principal.grantId ?? principal.keyId ?? principal.kind,
         [...principal.scopes].sort(),
         document,
         input.scope,
         pageIdentity,
       ],
+      "mcp-query-page-v2",
+      true,
     );
     if (!isReportingTimeZone(input.timeRange.timeZone ?? "UTC"))
       throw Error("invalid_time_zone");
@@ -855,7 +872,7 @@ export function toolsFor(
     )
       throw Error("invalid_time_zone");
     const reference = comparison
-      ? resolveApiV1TimeRange(comparison.reference, now)
+      ? resolveApiV1TimeRange(comparison.reference, snapshot.capturedAtMs)
       : null;
     if (
       comparison &&
@@ -897,13 +914,13 @@ export function toolsFor(
       ...base,
       policy: {
         ...base.policy,
-        revision: base.policy.revision + ":mcp-read-v1",
+        revision: base.policy.revision + ":mcp-read-v2",
         allowedOperations: new Set(
           allowedTypes.map((type) => registry[type].operation),
         ),
         allowedDimensions: new Set(fields),
         allowedDetails: new Set<never>(),
-        allowedFilters: new Set(fields),
+        allowedFilters: analyticsFilterFieldsForPrincipal(principal),
       },
     };
     const runtime = team
@@ -916,7 +933,7 @@ export function toolsFor(
       scopePreference,
       ...(team ? { teamId, allowedSiteIds } : {}),
     };
-    const execution = { signal: abort, capturedAtMs: now };
+    const execution = { signal: abort, capturedAtMs: snapshot.capturedAtMs };
     async function dispatch() {
       switch (op) {
         case "comparison-breakdown":
@@ -931,7 +948,7 @@ export function toolsFor(
                 Date.parse(reference.from),
                 Date.parse(reference.to),
                 reference.timeZone,
-                now,
+                snapshot.capturedAtMs,
               ),
               filters: referenceDocument,
               scopePreference: referenceScope,
@@ -947,7 +964,7 @@ export function toolsFor(
               : {}),
           };
           if (op === "comparison-breakdown") {
-            const { dimension, limit } =
+            const { dimension, limit, cursor } =
               options.comparison_breakdown.parse(params);
             return runtime.execute(
               op,
@@ -956,6 +973,7 @@ export function toolsFor(
                 dimension,
                 limit,
                 sort: { by: "current.views", direction: "desc" },
+                page: { limit, cursor },
               },
               execution,
             );
@@ -1128,16 +1146,21 @@ export function toolsFor(
             execution,
           );
         case "performance":
-          if (input.type === "performance_breakdown")
+          if (input.type === "performance_breakdown") {
+            const { limit, cursor, ...other } =
+              options.performance_breakdown.parse(params);
             return runtime.execute(
               op,
               {
                 ...baseQuery,
                 mode: "breakdown",
-                ...options.performance_breakdown.parse(params),
+                ...other,
+                limit,
+                page: { limit, cursor },
               },
               execution,
             );
+          }
           return runtime.execute(
             op,
             params.mode === "timeseries"
@@ -1145,16 +1168,20 @@ export function toolsFor(
               : { ...baseQuery, mode: "summary" },
             execution,
           );
-        case "dimension":
+        case "dimension": {
+          const { limit, cursor, ...other } = options.breakdown.parse(params);
           return runtime.execute(
             op,
             {
               ...baseQuery,
               mode: "breakdown",
-              ...options.breakdown.parse(params),
+              ...other,
+              page: { limit, cursor },
+              limit,
             },
             execution,
           );
+        }
         case "cross-dimension":
           return runtime.execute(
             op,
@@ -1187,7 +1214,16 @@ export function toolsFor(
           }
         : result.meta;
     return {
-      data: await wrapMcpPage(result.data, snapshot),
+      data:
+        op === "filter-values" &&
+        result.data &&
+        typeof result.data === "object" &&
+        "data" in result.data
+          ? {
+              ...result.data,
+              data: await wrapAnalyticsPage(result.data.data, snapshot),
+            }
+          : await wrapAnalyticsPage(result.data, snapshot),
       meta: {
         ...meta,
         resolvedRange: op === "realtime" ? undefined : range,
@@ -1262,6 +1298,7 @@ export function toolsFor(
           principal.grantId,
           principal.scopes,
           actorUserId,
+          principal.keyId,
         );
         if (view === "definition") return definition;
         const data = await run(
@@ -1292,6 +1329,7 @@ export function toolsFor(
           principal.grantId,
           principal.scopes,
           actorUserId,
+          principal.keyId,
         );
       case "get_help":
         return describeMcpTool(principal, args);
@@ -1377,7 +1415,7 @@ export function toolsFor(
             comparison: comparisonParams.shape.metrics.unwrap().element.options,
             performance: performanceMetric.options,
           };
-        if (type === "filter_field") return { fields };
+        if (type === "filter_field") return { fields: filterFields(principal) };
         if (type === "capability")
           return {
             queries: allowedTypes,
