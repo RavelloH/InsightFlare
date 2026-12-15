@@ -1,5 +1,6 @@
 import { fnv1a, mulberry32, sInt } from "@/lib/demo/generators/utils";
 import { demoPage } from "@/lib/demo/realtime/pagination";
+import { SCHEDULED_TASKS } from "@/lib/edge/scheduled-tasks/registry";
 import {
   DEFAULT_RETENTION_CONFIG,
   normalizeRetentionConfig,
@@ -20,55 +21,7 @@ import {
 } from "@/lib/scheduled-tasks";
 
 import { DAY_MS } from "./users";
-const DEMO_SCHEDULED_TASK_DEFINITIONS = [
-  {
-    key: "visit_hourly_rollup",
-    name: "Hourly visit aggregation",
-    description:
-      "Aggregates closed visit rows into hourly rollups for dashboard counters and trends.",
-    schedule: "Every hour",
-    trigger: "cron" as const,
-    enabled: true,
-    internalSchedule: { kind: "interval" as const, everyMinutes: 60 as const },
-  },
-  {
-    key: "notification_tick",
-    name: "Notification dispatch",
-    description: "Evaluates notification rules and dispatches messages.",
-    schedule: "Every 30 minutes",
-    trigger: "cron" as const,
-    enabled: true,
-    internalSchedule: { kind: "interval" as const, everyMinutes: 30 as const },
-  },
-  {
-    key: "database_maintenance",
-    name: "Database maintenance",
-    description:
-      "Removes expired operational records, marks stale runs, and optimizes D1 query statistics.",
-    schedule: "Every day",
-    trigger: "cron" as const,
-    enabled: true,
-    internalSchedule: {
-      kind: "daily" as const,
-      timezone: "UTC" as const,
-      time: "00:00" as const,
-    },
-  },
-  {
-    key: "performance_report",
-    name: "Automatic issue feedback",
-    description:
-      "Automatically shares anonymized instance performance and error diagnostics when enabled.",
-    schedule: "Every day",
-    trigger: "cron" as const,
-    enabled: true,
-    internalSchedule: {
-      kind: "daily" as const,
-      timezone: "UTC" as const,
-      time: "instance" as const,
-    },
-  },
-];
+const DEMO_SCHEDULED_TASK_DEFINITIONS = SCHEDULED_TASKS;
 let demoScheduledTaskRetention = { ...DEFAULT_RETENTION_CONFIG };
 const demoScheduledTaskEnabled = new Map<string, boolean>();
 const demoDailyTimes = new Map<string, string>();
@@ -187,7 +140,57 @@ function demoScheduledRuns(now: number): ScheduledTaskRun[] {
       8_000,
       90_000,
     );
-    const notification = DEMO_SCHEDULED_TASK_DEFINITIONS[1]!;
+    const upgrade = DEMO_SCHEDULED_TASK_DEFINITIONS.find(
+      (task) => task.key === "background_upgrade",
+    )!;
+    pushRun({
+      definition: upgrade,
+      index,
+      scheduledAt,
+      startedAt: scheduledAt + tickOffset,
+      status: "skipped",
+      durationMs: 2,
+      summary: { status: "absent" },
+    });
+    const events = DEMO_SCHEDULED_TASK_DEFINITIONS.find(
+      (task) => task.key === "event_hourly_rollup",
+    )!;
+    const eventRng = mulberry32(fnv1a(`event-run:${index}`));
+    const steps = sInt(eventRng, 1, 8),
+      published = sInt(eventRng, 0, Math.floor(steps / 2));
+    const eventDuration = sInt(eventRng, 30, 120);
+    pushRun({
+      definition: events,
+      index,
+      scheduledAt,
+      startedAt: scheduledAt + tickOffset + 3_000,
+      status: "success",
+      durationMs: eventDuration,
+      summary: {
+        sites: Math.min(steps, 3),
+        steps,
+        published,
+        skipped: 0,
+        stale: 0,
+        failed: 0,
+        loopback: 1,
+        calls: steps,
+        statements: steps * 6 + 2,
+        rowsRead: steps * 120 + 4,
+        rowsWritten: steps * 3,
+        coordinatorStatements: 2,
+        coordinatorRowsRead: 4,
+        coordinatorRowsWritten: 0,
+        unmeteredStatements: 0,
+        unmeteredCalls: 0,
+        durationMs: eventDuration,
+        maxCallMs: Math.ceil(eventDuration / steps),
+        budgetExhausted: Number(steps === 8),
+      },
+    });
+    const notification = DEMO_SCHEDULED_TASK_DEFINITIONS.find(
+      (task) => task.key === "notification_tick",
+    )!;
     const notificationStatus = demoScheduledTaskStatus(notification.key, index);
     const notificationRng = mulberry32(fnv1a(`notification-run:${index}`));
     const rulesScanned =
@@ -215,7 +218,9 @@ function demoScheduledRuns(now: number): ScheduledTaskRun[] {
     });
 
     if (scheduledAt % (60 * 60 * 1000) === 0) {
-      const hourly = DEMO_SCHEDULED_TASK_DEFINITIONS[0]!;
+      const hourly = DEMO_SCHEDULED_TASK_DEFINITIONS.find(
+        (task) => task.key === "visit_hourly_rollup",
+      )!;
       const hourlyStatus = demoScheduledTaskStatus(hourly.key, index);
       const hourlyRng = mulberry32(fnv1a(`hourly-run:${index}`));
       const processedSites =
@@ -252,7 +257,9 @@ function demoScheduledRuns(now: number): ScheduledTaskRun[] {
     }
 
     if (scheduledAt % DAY_MS === 0) {
-      const maintenance = DEMO_SCHEDULED_TASK_DEFINITIONS[2]!;
+      const maintenance = DEMO_SCHEDULED_TASK_DEFINITIONS.find(
+        (task) => task.key === "database_maintenance",
+      )!;
       const maintenanceIndex = Math.floor(
         index / (DAY_MS / DEMO_SCHEDULED_TICK_MS),
       );
@@ -326,13 +333,17 @@ function demoScheduledLogs(run: ScheduledTaskRun): ScheduledTaskRunLog[] {
           ? "notification_candidates"
           : run.taskKey === "database_maintenance"
             ? "database_maintenance_finish"
-            : "aggregation_candidates",
+            : run.taskKey === "event_hourly_rollup"
+              ? "event_aggregation_completed"
+              : "aggregation_candidates",
       message:
         run.taskKey === "notification_tick"
           ? "Loaded due notification rules"
           : run.taskKey === "database_maintenance"
             ? "Database maintenance finished"
-            : "Aggregation candidates loaded",
+            : run.taskKey === "event_hourly_rollup"
+              ? "Event hourly aggregation completed"
+              : "Aggregation candidates loaded",
       data:
         run.taskKey === "notification_tick"
           ? { count: summary.rulesScanned ?? 0 }
@@ -342,11 +353,13 @@ function demoScheduledLogs(run: ScheduledTaskRun): ScheduledTaskRunLog[] {
                 runsDeleted: summary.runsDeleted,
                 notificationsDeleted: summary.notificationsDeleted,
               }
-            : {
-                candidateSites: summary.candidateSites ?? 0,
-                lagHours: 12,
-                maxHoursPerSite: 168,
-              },
+            : run.taskKey === "event_hourly_rollup"
+              ? run.summary
+              : {
+                  candidateSites: summary.candidateSites ?? 0,
+                  lagHours: 12,
+                  maxHoursPerSite: 168,
+                },
       createdAt: base + 120,
     },
   ];

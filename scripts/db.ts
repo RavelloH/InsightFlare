@@ -164,7 +164,7 @@ async function repairQuery(
     results.some((result) => result.success !== true)
   )
     throw new Error("Invalid repair query result");
-  const row = results.findLast((result) => result.results?.length)
+  const row = results.filter((result) => result.results?.length).at(-1)
     ?.results?.[0];
   if (!row) throw new Error("Missing repair summary");
   return row;

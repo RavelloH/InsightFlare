@@ -182,6 +182,44 @@ describe("mock/admin branch coverage", () => {
           runId: firstPage.runs.items[0]?.id ?? "",
         });
 
+        expect(firstPage.tasks.map((task) => task.key)).toEqual([
+          "background_upgrade",
+          "visit_hourly_rollup",
+          "event_hourly_rollup",
+          "notification_tick",
+          "database_maintenance",
+          "performance_report",
+        ]);
+        expect(
+          firstPage.tasks.find((task) => task.key === "background_upgrade"),
+        ).toMatchObject({
+          enabled: true,
+          internalSchedule: { kind: "interval", everyMinutes: 30 },
+          lastRun: { status: "skipped", summary: { status: "absent" } },
+        });
+        expect(
+          firstPage.tasks.find((task) => task.key === "event_hourly_rollup"),
+        ).toMatchObject({
+          enabled: true,
+          internalSchedule: { kind: "interval", everyMinutes: 30 },
+          lastRun: { summary: { loopback: 1 } },
+        });
+        admin.updateDemoScheduledTasks({
+          taskKey: "background_upgrade",
+          enabled: false,
+        });
+        try {
+          expect(
+            admin
+              .generateDemoScheduledTasks({ limit: 1 })
+              .tasks.find((task) => task.key === "background_upgrade"),
+          ).toMatchObject({ enabled: false, nextRunAt: null });
+        } finally {
+          admin.updateDemoScheduledTasks({
+            taskKey: "background_upgrade",
+            enabled: true,
+          });
+        }
         expect(firstPage.runs.items).toHaveLength(3);
         expect(firstPage.runs.pagination).toEqual({
           limit: 3,
