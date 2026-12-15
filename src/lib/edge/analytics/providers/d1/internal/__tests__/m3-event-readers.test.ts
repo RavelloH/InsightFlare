@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
+import { mapEventRecord } from "@/lib/edge/analytics/providers/d1/internal/core-mappers";
 import { queryEventFieldsFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-fields";
 import { queryEventTypeOverviewFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-overview";
 import {
@@ -176,7 +177,7 @@ describe("M3 event readers", () => {
       pathname: "/checkout",
       country: "DE",
     });
-    expect(page.rows[3]).toMatchObject({ pathname: null, country: null });
+    expect(page.rows[3]).toMatchObject({ pathname: "", country: null });
   });
 
   it("never lets an event name string match a system event", async () => {
@@ -374,6 +375,86 @@ describe("M3 event readers", () => {
     expect(systemTrend.data.reduce((sum, point) => sum + point.events, 0)).toBe(
       1,
     );
+  });
+
+  it("normalizes missing Visit context on both list and detail wire records", async () => {
+    const page = await recordPage();
+    const missing = {
+      pathname: "",
+      title: "",
+      hostname: "",
+      referrerHost: "",
+      country: "",
+      region: "",
+      city: "",
+      browser: "",
+      browserVersion: "",
+      os: "",
+      osVersion: "",
+      deviceType: "",
+    };
+    const standalone = page.rows.find(
+      (row) => row.eventId === "standalone-click",
+    )!;
+    expect(standalone.referrerHost).toBeNull();
+    expect(mapEventRecord(standalone)).toMatchObject({
+      ...missing,
+      visitId: null,
+      sessionId: "server-session",
+      visitorId: "",
+    });
+    const detail = await queryEventRecordDetailFromD1(
+      env,
+      SITE,
+      "standalone-click",
+    );
+    expect(detail?.event).toMatchObject(missing);
+    expect(detail?.context).toMatchObject({
+      ...missing,
+      visitId: null,
+      sessionId: "server-session",
+      visitorId: "",
+    });
+    expect(detail?.context.startedAt).toBeUndefined();
+    expect(detail?.context.isEU).toBeUndefined();
+    expect(
+      mapEventRecord(page.rows.find((row) => row.eventId === "linked-click")!),
+    ).toMatchObject({
+      pathname: "/checkout",
+      hostname: "shop.test",
+      country: "DE",
+    });
+  });
+
+  it("paginates nullable paths in both directions without losing standalone events", async () => {
+    for (const direction of ["asc", "desc"] as const) {
+      const sort = { key: "pathname" as const, direction };
+      const expected = await queryEventRecordPageFromD1(
+        env,
+        SITE,
+        WINDOW,
+        EMPTY_FILTER_DOCUMENT,
+        { limit: 20, sort },
+      );
+      const received: string[] = [];
+      let cursor = null;
+      for (let i = 0; i < 5; i++) {
+        const page = await queryEventRecordPageFromD1(
+          env,
+          SITE,
+          WINDOW,
+          EMPTY_FILTER_DOCUMENT,
+          { limit: 1, sort, cursor },
+        );
+        received.push(...page.rows.map((row) => row.eventId));
+        cursor = page.nextCursor;
+        if (!cursor) break;
+        expect(typeof cursor.sortValue).toBe("string");
+      }
+      expect(cursor).toBeNull();
+      expect(received).toHaveLength(4);
+      expect(received).toEqual(expected.rows.map((row) => row.eventId));
+    }
   });
 
   it("reads standalone and system event detail without a Visit", async () => {

@@ -232,10 +232,16 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
   columns: readonly EventRecordTableColumnId[];
 }) {
   const visitorDisplayId = row.visitorId || row.sessionId || row.visitId;
-  const visitorIdentifier = row.visitorId.trim()
-    ? { label: messages.realtime.visitorId, value: row.visitorId.trim() }
-    : row.sessionId.trim()
-      ? { label: messages.sessionDetail.sessionId, value: row.sessionId.trim() }
+  const visitorIdentifier = (row.visitorId ?? "").trim()
+    ? {
+        label: messages.realtime.visitorId,
+        value: (row.visitorId ?? "").trim(),
+      }
+    : (row.sessionId ?? "").trim()
+      ? {
+          label: messages.sessionDetail.sessionId,
+          value: (row.sessionId ?? "").trim(),
+        }
       : { label: labels.visit, value: (row.visitId ?? "").trim() };
   const cells: ReactNode[] = [];
   for (const columnId of columns) {
@@ -370,14 +376,20 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
                     items: [
                       {
                         label: labels.page,
-                        value: formatPath(row.pathname),
-                        copyValue: formatPath(row.pathname),
+                        value: row.pathname
+                          ? formatPath(row.pathname)
+                          : messages.common.noData,
+                        copyValue: row.pathname
+                          ? formatPath(row.pathname)
+                          : messages.common.noData,
                       },
                     ],
                   }}
                 >
                   <span className="block truncate font-mono">
-                    {formatPath(row.pathname)}
+                    {row.pathname
+                      ? formatPath(row.pathname)
+                      : messages.common.noData}
                   </span>
                 </AnalyticsDetailsTooltipTarget>
               </TableCell>
@@ -386,7 +398,7 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
         );
         break;
       case "referrer": {
-        const referrerHost = row.referrerHost.trim();
+        const referrerHost = (row.referrerHost ?? "").trim();
         cells.push(
           <Fragment key={columnId}>
             {
@@ -405,14 +417,20 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
                           }
                         : {
                             label: messages.common.referrer,
-                            value: messages.overview.direct,
+                            value: row.visitId
+                              ? messages.overview.direct
+                              : messages.common.noData,
                           },
                     ],
                   }}
                 >
                   <ReferrerMeta
                     referrerHost={row.referrerHost || ""}
-                    directLabel={messages.overview.direct}
+                    directLabel={
+                      row.visitId
+                        ? messages.overview.direct
+                        : messages.common.noData
+                    }
                     className="w-full"
                   />
                 </AnalyticsDetailsTooltipTarget>
@@ -440,8 +458,8 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
                             locale={locale}
                             messages={messages}
                             country={row.country || ""}
-                            region={row.region}
-                            city={row.city}
+                            region={row.region ?? ""}
+                            city={row.city ?? ""}
                             className="max-w-none text-background [&_.text-foreground]:text-background"
                           />
                         ),
@@ -453,7 +471,7 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
                     locale={locale}
                     messages={messages}
                     country={row.country || ""}
-                    region={row.region}
+                    region={row.region ?? ""}
                     className="w-full"
                   />
                 </AnalyticsDetailsTooltipTarget>
@@ -469,7 +487,7 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
               <TableCell adjustCheckboxPadding={false} className="max-w-40">
                 <OsMeta
                   os={row.os || ""}
-                  version={row.osVersion}
+                  version={row.osVersion ?? ""}
                   unknownLabel={messages.common.unknown}
                   className="w-full"
                 />
@@ -485,7 +503,7 @@ const EventRecordTableRowContent = memo(function EventRecordTableRowContent({
               <TableCell adjustCheckboxPadding={false} className="max-w-40">
                 <BrowserMeta
                   browser={row.browser || ""}
-                  version={row.browserVersion}
+                  version={row.browserVersion ?? ""}
                   unknownLabel={messages.common.unknown}
                   className="w-full"
                 />
