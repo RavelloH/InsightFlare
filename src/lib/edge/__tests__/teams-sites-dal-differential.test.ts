@@ -1497,7 +1497,7 @@ describe("Teams and Sites admin Typed DAL differential checks", () => {
     ).toEqual({ domain: "updated.example.test" });
     legacy.database
       .prepare(
-        "UPDATE sites SET team_id=?,name=?,domain=?,public_enabled=?,public_slug=?,updated_at=unixepoch() WHERE id=?",
+        "UPDATE sites SET team_id=?,name=?,domain=?,public_enabled=?,public_slug=?,updated_at=unixepoch(),site_version=site_version+1 WHERE id=?",
       )
       .run(
         "team-1",
