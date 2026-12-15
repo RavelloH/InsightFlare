@@ -32,7 +32,6 @@ export const Route = createFileRoute("/$locale/authorize")({
       /^[A-Za-z0-9_-]{43}$/.test(search.handle)
         ? search.handle
         : undefined,
-    preview: search.preview === 1 || search.preview === "1" ? 1 : undefined,
   }),
   head: ({ match }) => ({
     meta: [
@@ -69,12 +68,12 @@ const demoInfo: Info = {
 function Page() {
   const { locale, messages } = Route.useRouteContext();
   const t = messages.integrations;
-  const { handle, preview } = Route.useSearch();
-  const demo = import.meta.env.VITE_DEMO_MODE === "1" && preview === 1;
+  const { handle } = Route.useSearch();
+  const demo = import.meta.env.VITE_DEMO_MODE === "1";
   const endpoint = "/oauth/consent?handle=" + encodeURIComponent(handle ?? "");
   const query = useQuery({
     queryKey: ["oauth-consent", handle],
-    enabled: !!handle && !demo && preview !== 1,
+    enabled: !!handle && !demo,
     retry: false,
     queryFn: async ({ signal }) => {
       const res = await fetch(endpoint, { signal, cache: "no-store" });
@@ -100,14 +99,15 @@ function Page() {
           ),
         };
   const setValue = (value: Selection) => setDraft({ key, value });
-  const [busy, setBusy] = useState(false);
+  const [submitting, setSubmitting] = useState<"approve" | "deny" | null>(null);
+  const busy = submitting !== null;
   const [error, setError] = useState(false);
   const [done, setDone] = useState<"approve" | "deny" | null>(null);
   async function submit(decision: "approve" | "deny") {
     if (busy || !info || (decision === "approve" && !selectionValid(value)))
       return;
     setError(false);
-    setBusy(true);
+    setSubmitting(decision);
     try {
       if (demo) {
         setDone(decision);
@@ -128,7 +128,7 @@ function Page() {
     } catch {
       setError(true);
     } finally {
-      setBusy(false);
+      setSubmitting(null);
     }
   }
   return (
@@ -150,10 +150,10 @@ function Page() {
                 buildHref={(lang) =>
                   "/" +
                   lang +
-                  "/authorize?" +
-                  (demo
-                    ? "preview=1"
-                    : "handle=" + encodeURIComponent(handle ?? ""))
+                  "/authorize" +
+                  (demo || !handle
+                    ? ""
+                    : "?handle=" + encodeURIComponent(handle))
                 }
               />
             </div>
@@ -221,30 +221,69 @@ function Page() {
                       }
                       queryId={demo ? "demo-consent" : (handle ?? "")}
                     />
-                    {error ? (
-                      <p role="alert" className="text-xs text-destructive">
-                        {t.failed}
-                      </p>
-                    ) : null}
-                    <div className="grid grid-cols-2 gap-2 border-t pt-4">
-                      <Button
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() => void submit("deny")}
-                      >
-                        {t.grantDeny}
-                      </Button>
-                      <Button
-                        disabled={busy || !selectionValid(value)}
-                        onClick={() => void submit("approve")}
-                      >
-                        {busy ? <Spinner /> : null}
-                        {t.grantAllow}
-                      </Button>
+                    <div className="border-t pt-4">
+                      <AutoResizer initial={false} duration={0.2}>
+                        <AutoTransition
+                          initial={false}
+                          type="fade"
+                          duration={0.15}
+                          transitionKey={error ? "error" : "idle"}
+                        >
+                          {error ? (
+                            <p
+                              role="alert"
+                              className="pb-3 text-xs text-destructive"
+                            >
+                              {t.failed}
+                            </p>
+                          ) : null}
+                        </AutoTransition>
+                      </AutoResizer>
+                      <div className="grid grid-cols-2 gap-2">
+                        <Button
+                          variant="outline"
+                          disabled={busy}
+                          aria-busy={submitting === "deny"}
+                          onClick={() => void submit("deny")}
+                        >
+                          <AutoTransition
+                            as="span"
+                            initial={false}
+                            type="fade"
+                            duration={0.15}
+                            transitionKey={
+                              submitting === "deny" ? "loading" : "ready"
+                            }
+                            className="inline-flex items-center justify-center gap-1.5"
+                          >
+                            {submitting === "deny" ? <Spinner /> : null}
+                            <span>{t.grantDeny}</span>
+                          </AutoTransition>
+                        </Button>
+                        <Button
+                          disabled={busy || !selectionValid(value)}
+                          aria-busy={submitting === "approve"}
+                          onClick={() => void submit("approve")}
+                        >
+                          <AutoTransition
+                            as="span"
+                            initial={false}
+                            type="fade"
+                            duration={0.15}
+                            transitionKey={
+                              submitting === "approve" ? "loading" : "ready"
+                            }
+                            className="inline-flex items-center justify-center gap-1.5"
+                          >
+                            {submitting === "approve" ? <Spinner /> : null}
+                            <span>{t.grantAllow}</span>
+                          </AutoTransition>
+                        </Button>
+                      </div>
                     </div>
                   </>
-                ) : handle && preview !== 1 && query.isPending ? (
-                  <div className="flex justify-center py-6">
+                ) : handle && query.isPending ? (
+                  <div className="flex min-h-14 items-center justify-center py-6">
                     <Spinner />
                   </div>
                 ) : (

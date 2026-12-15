@@ -6,15 +6,20 @@ import {
   CreateAnnotationBodySchema,
   CreateFunnelBodySchema,
   CreateGoalBodySchema,
+  CreateSiteInputSchema,
   UpdateAnnotationBodySchema,
   UpdateFunnelBodySchema,
   UpdateGoalBodySchema,
+  UpdatePrivacySettingsBodySchema,
+  UpdateSiteBodySchema,
+  UpdateTrackingSettingsBodySchema,
 } from "@/lib/api-v1/contract/resources";
 import {
   createResourceApplicationService,
   funnelVersion,
   goalVersion,
 } from "@/lib/api-v1/resources/application-service";
+import { BLOCKING_FIELD_IDS } from "@/lib/blocking";
 import { createDatabaseRuntime } from "@/lib/db";
 import {
   analyticsPageSnapshot,
@@ -35,6 +40,7 @@ import {
   encodePageCursor,
   paginationBinding,
 } from "@/lib/pagination";
+import { assertExpectedVersion } from "@/lib/resources/mutation/version";
 
 import { runAnnotation } from "./annotation-resource";
 import { throwMcpAnalyticsError } from "./errors";
@@ -65,11 +71,12 @@ export const extra = {
   get_resource: {
     scope: "analysis:read",
     description:
-      "Read a definition, data or both. Use a site ID matching subject.id for site overview. Data returns goal summary, funnel analysis or overview with the shared filter applied.",
+      "Read a definition, data or both. Use a site ID matching subject.id for site overview. Use includeConfig=true for site management metadata, or tracking_settings for the current tracking configuration. Data returns goal summary, funnel analysis or overview with the shared filter applied.",
     schema: z.strictObject({
       subject: resourceSubject,
       type: z.enum([
         "site",
+        "tracking_settings",
         "goal",
         "funnel",
         "saved_filter",
@@ -107,6 +114,77 @@ export const extra = {
       confirmId: id.optional(),
       expectedVersion: id.optional(),
     }),
+  },
+  create_site: {
+    scope: "site:write",
+    description:
+      "Create a site in a fully authorized team. Use dryRun first; execution requires a stable idempotencyKey.",
+    schema: z.strictObject({
+      teamId: id,
+      idempotencyKey: z.string().min(8).max(128).optional(),
+      dryRun: z.boolean().default(true),
+      data: CreateSiteInputSchema,
+    }),
+  },
+  update_site: {
+    scope: "site:write",
+    description:
+      "Update site metadata using the version returned by get_resource(type=site, includeConfig=true).",
+    schema: z.strictObject({
+      subject,
+      id,
+      expectedVersion: id,
+      dryRun: z.boolean().default(true),
+      data: UpdateSiteBodySchema,
+    }),
+  },
+  update_site_settings: {
+    scope: "tracking:write",
+    description:
+      "Update tracking, privacy or blocking rules with the current version returned by get_resource(type=tracking_settings). KV version checks are best-effort, not atomic CAS.",
+    schema: z.discriminatedUnion("type", [
+      z.strictObject({
+        subject,
+        id,
+        expectedVersion: id,
+        dryRun: z.boolean().default(true),
+        type: z.literal("tracking"),
+        data: UpdateTrackingSettingsBodySchema,
+      }),
+      z.strictObject({
+        subject,
+        id,
+        expectedVersion: id,
+        dryRun: z.boolean().default(true),
+        type: z.literal("privacy"),
+        data: UpdatePrivacySettingsBodySchema,
+      }),
+      z.strictObject({
+        subject,
+        id,
+        expectedVersion: id,
+        dryRun: z.boolean().default(true),
+        type: z.literal("blocking"),
+        data: z
+          .partialRecord(
+            z.enum(BLOCKING_FIELD_IDS),
+            z.array(z.string().max(1024)).max(200),
+          )
+          .refine((value) => Object.keys(value).length > 0),
+      }),
+    ]),
+  },
+  get_tracking_setup: {
+    scope: "tracking:read",
+    description:
+      "Get the supported tracking script and installation information for an authorized site.",
+    schema: z.strictObject({ subject }),
+  },
+  verify_tracking: {
+    scope: "tracking:read",
+    description:
+      "Read tracking configuration status and recent aggregate evidence. Does not send test traffic or verify client code.",
+    schema: z.strictObject({ subject }),
   },
   search_records: {
     scope: "analytics_detail:read",
@@ -179,18 +257,34 @@ export function requiredScopes(scope: string) {
       "analytics:read",
       ...(scope === "journey:read" ? ["analytics_detail:read"] : []),
       ...(scope === "analysis:write" ? ["analysis:read"] : []),
+      ...(scope === "site:write" ? ["site:read"] : []),
+      ...(scope === "tracking:write" ? ["tracking:read"] : []),
       scope,
     ]),
   ];
 }
 export type Extra = keyof typeof extra;
+export function resourceOperationScope(name: Extra, args: unknown): string {
+  const input = args as { type?: unknown; includeConfig?: unknown } | null;
+  if (name === "get_resource") {
+    if (input?.type === "tracking_settings") return "tracking:read";
+    if (input?.type === "site" && input.includeConfig === true)
+      return "site:read";
+  }
+  return extra[name].scope;
+}
+
 export function canUse(
   name: Extra,
   principal: { kind: string; scopes: readonly string[] },
 ) {
   return (
     (principal.kind === "oauth" || name === "get_resource") &&
-    principal.scopes.includes(extra[name].scope)
+    (principal.scopes.includes(extra[name].scope) ||
+      (principal.kind === "oauth" &&
+        name === "get_resource" &&
+        (principal.scopes.includes("site:read") ||
+          principal.scopes.includes("tracking:read"))))
   );
 }
 export async function runExtra(
@@ -279,7 +373,24 @@ export async function runExtra(
     if (!data) throw Error("unavailable");
     return { data };
   }
+  // Management reads require the user-scoped dispatcher and a resolved site.
+  if (
+    name === "get_tracking_setup" ||
+    name === "verify_tracking" ||
+    name === "create_site" ||
+    name === "update_site" ||
+    name === "update_site_settings"
+  )
+    throw Error("denied");
   const parsed = extra[name].schema.parse(args);
+  if (
+    parsed.type === "tracking_settings" ||
+    (name === "get_resource" &&
+      parsed.type === "site" &&
+      "includeConfig" in parsed &&
+      parsed.includeConfig === true)
+  )
+    throw Error("denied");
   if (parsed.subject.type !== "site") throw Error("unsupported_subject");
   const siteId = parsed.subject.id;
   await authorize(siteId);
@@ -510,6 +621,7 @@ export async function runExtra(
         {
           ...context,
           funnelCreateKey: JSON.stringify([grantId, parsed.idempotencyKey]),
+          creationPrincipal: { grantId },
         },
         "funnels.create",
         { ...data, siteId },
@@ -555,7 +667,7 @@ export async function runExtra(
       return { archived: true, id: input.id };
     }
     const input = extra.save_resource.schema.parse(args);
-    if (input.expectedVersion !== version) throw Error("conflict");
+    assertExpectedVersion(input.expectedVersion, version);
     const data = UpdateFunnelBodySchema.parse(input.data);
     try {
       validateD1FunnelConfigForWrite({
@@ -628,6 +740,7 @@ export async function runExtra(
       {
         ...context,
         goalCreateKey: JSON.stringify([grantId, parsed.idempotencyKey]),
+        creationPrincipal: { grantId },
       },
       "goals.create",
       { ...data, siteId },
@@ -658,7 +771,7 @@ export async function runExtra(
     return { archived: true, id: input.id };
   }
   const input = extra.save_resource.schema.parse(args);
-  if (input.expectedVersion !== version) throw Error("conflict");
+  assertExpectedVersion(input.expectedVersion, version);
   const data = UpdateGoalBodySchema.parse(input.data);
   validateGoalConfigForWrite({
     filterDslVersion: 1,

@@ -5,8 +5,10 @@ import {
   normalizeSiteSettingsKey,
   readSiteScriptSettings,
   readSiteTrackingConfig,
+  readSiteTrackingConfigVersioned,
   upsertSiteScriptSettings,
   upsertSiteTrackingConfig,
+  upsertSiteTrackingConfigVersioned,
 } from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
 function envWithKv(kv: Partial<KVNamespace>): Env {
@@ -240,5 +242,58 @@ describe("edge site settings store", () => {
     expect((cache.delete.mock.calls[0]![0] as Request).url).toBe(
       "https://insightflare.internal/__site-settings/site%2F1",
     );
+  });
+});
+
+describe("KV-only management versions", () => {
+  it("bypasses Edge Cache, rejects a stale visible version, and preserves unrelated fields", async () => {
+    let raw = JSON.stringify({
+      siteDomain: "example.org",
+      trackHash: true,
+      trackQueryParams: false,
+    });
+    const kv = {
+      get: vi.fn(async () => raw),
+      put: vi.fn(async (_id: string, value: string) => {
+        raw = value;
+      }),
+    };
+    const env = {
+      ...envWithKv(kv as unknown as Partial<KVNamespace>),
+      DB: {
+        prepare: vi.fn(() => {
+          throw Error("D1 must not be used");
+        }),
+      },
+    } as unknown as Env;
+    const first = await readSiteTrackingConfigVersioned(env, "site-1");
+    const next = await upsertSiteTrackingConfigVersioned(
+      env,
+      "site-1",
+      { settings: { trackHash: false, trackQueryParams: undefined } },
+      first.version!,
+    );
+    expect(next.data).toMatchObject({
+      trackHash: false,
+      trackQueryParams: false,
+    });
+    expect(next.version).not.toBe(first.version);
+    await expect(
+      upsertSiteTrackingConfigVersioned(
+        env,
+        "site-1",
+        { settings: { trackQueryParams: true } },
+        first.version!,
+      ),
+    ).rejects.toThrow("conflict");
+    const noOp = await upsertSiteTrackingConfigVersioned(
+      env,
+      "site-1",
+      { settings: { trackHash: false } },
+      next.version,
+    );
+    expect(noOp.version).toBe(next.version);
+    expect(kv.put).toHaveBeenCalledTimes(1);
+    expect(env.DB.prepare).not.toHaveBeenCalled();
   });
 });

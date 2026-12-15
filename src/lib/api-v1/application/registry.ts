@@ -8,6 +8,7 @@ import {
   normalizeFilterDocument,
 } from "@/lib/edge/analytics/contract";
 import { analyzeFilterDocument } from "@/lib/filter-contract/filter-semantics";
+import type { ReceiptPrincipal } from "@/lib/resources/mutation/receipts";
 export type ApiV1ApplicationErrorCode =
   "not_found" | "internal_error" | "invalid_cursor";
 export interface ApiV1ApplicationSuccess<Result, Meta = undefined> {
@@ -166,7 +167,9 @@ export interface ApiV1ApplicationOperationMap {
 }
 export type ApiV1ApplicationOperationId = keyof ApiV1ApplicationOperationMap;
 export interface ApiV1ApplicationContext {
+  readonly creationPrincipal?: ReceiptPrincipal;
   readonly expectedGoalVersion?: string;
+  readonly expectedSiteVersion?: string;
   readonly goalCreateKey?: string;
   readonly expectedFunnelVersion?: string;
   readonly funnelCreateKey?: string;

@@ -4,8 +4,13 @@ import {
   authorizationScopeHint,
   initialScopeSelection,
   normalizeScopeRequest,
+  permissionDescription,
+  permissionGroups,
+  permissionLabels,
   scope,
+  scopeDependencies,
   supported,
+  updateScope,
   validScopeRequest,
   validScopes,
 } from "./scopes";
@@ -65,5 +70,54 @@ describe("client scope hints", () => {
     expect(initialScopeSelection(["system:read"], supported, true)).toBe(
       "analytics:read system:read",
     );
+    expect(initialScopeSelection(["site:write"], supported, false)).toBe(
+      "analytics:read site:read site:write",
+    );
+    expect(initialScopeSelection(["tracking:write"], supported, false)).toBe(
+      "analytics:read tracking:read tracking:write",
+    );
+    expect(validScopes("analytics:read site:write")).toBe(false);
+    expect(validScopes("analytics:read site:read site:write")).toBe(true);
+    expect(validScopes("analytics:read tracking:read tracking:write")).toBe(
+      true,
+    );
+  });
+});
+
+describe("localized OAuth permission presentation", () => {
+  it("groups every supported permission exactly once and supplies four localized names", () => {
+    const grouped = permissionGroups.flatMap((group) => [...group.scopes]);
+    expect([...grouped].sort()).toEqual([...supported].sort());
+    for (const key of grouped) {
+      expect(permissionLabels[key]).toHaveLength(4);
+      for (const label of permissionLabels[key]) expect(label).not.toBe(key);
+    }
+  });
+  it("references the localized permission names for dependencies and combined access", () => {
+    for (let locale = 0; locale < 4; locale++) {
+      for (const [child, parent] of Object.entries(scopeDependencies)) {
+        expect(
+          permissionDescription(child as keyof typeof permissionLabels, locale),
+        ).toContain(
+          permissionLabels[parent as keyof typeof permissionLabels][locale],
+        );
+      }
+      expect(permissionDescription("analytics_detail:read", locale)).toContain(
+        permissionLabels["event_schema:read"][locale],
+      );
+      expect(permissionDescription(scope, locale)).toBeTruthy();
+    }
+  });
+  it("shares all dependency rules for grant and manual client selectors", () => {
+    for (const [child, parent] of Object.entries(scopeDependencies)) {
+      const selected = updateScope(scope, child, true, supported);
+      expect(selected.split(" ")).toEqual(
+        expect.arrayContaining([scope, child, parent]),
+      );
+      expect(validScopes(selected)).toBe(true);
+      expect(updateScope(selected, parent, false, supported)).toBe(scope);
+      expect(updateScope(scope, child, true, [scope, child])).toBe(scope);
+    }
+    expect(updateScope(scope, scope, false, supported)).toBe(scope);
   });
 });

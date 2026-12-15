@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { Hono } from "hono";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { createDatabaseRuntime } from "@/lib/db";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
@@ -40,6 +40,41 @@ it("keeps integrations disabled on unconfigured or secondary origins", async () 
     }
   } finally {
     db.close();
+  }
+});
+it("opens demo consent without a preview flag and keeps production consent isolated", async () => {
+  const origin = "https://app.example.org";
+  const env = {} as Env;
+  try {
+    vi.stubEnv("VITE_DEMO_MODE", "1");
+    for (const [path, target] of [
+      ["/authorize", "/en/authorize"],
+      ["/authorize?locale=zh", "/zh/authorize"],
+      ["/authorize?preview=1&locale=ja", "/ja/authorize"],
+      ["/authorize?preview=0&locale=zh-tw", "/zh-tw/authorize"],
+      ["/authorize?locale=invalid", "/en/authorize"],
+    ]) {
+      const response = await integrations.request(origin + path, {}, env);
+      expect(response.status).toBe(303);
+      expect(response.headers.get("Location")).toBe(target);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+    }
+    expect(
+      (
+        await integrations.request(
+          origin + "/authorize",
+          { method: "POST" },
+          env,
+        )
+      ).status,
+    ).toBe(405);
+    vi.stubEnv("VITE_DEMO_MODE", "0");
+    expect(
+      (await integrations.request(origin + "/authorize?preview=1", {}, env))
+        .status,
+    ).toBe(404);
+  } finally {
+    vi.unstubAllEnvs();
   }
 });
 it("checks exact HTTPS and loopback registrations", () => {
@@ -150,8 +185,20 @@ for (const method of ["none", "client_secret_post"]) {
  INSERT INTO team_members(team_id,user_id) VALUES('t','u');
  INSERT INTO sites(id,team_id,name,domain) VALUES('s','t','Site','example.org');`);
         const origin = "https://insight.example.org";
+        const settings = new Map<string, string>([
+          ["s", JSON.stringify({ siteDomain: "example.org" })],
+        ]);
         const env = {
           DB: createSqliteD1Database(db),
+          SITE_SETTINGS_KV: {
+            get: async (id: string) => settings.get(id) ?? null,
+            put: async (id: string, value: string) => {
+              settings.set(id, value);
+            },
+            delete: async (id: string) => {
+              settings.delete(id);
+            },
+          } as unknown as Env["SITE_SETTINGS_KV"],
           INGEST_DO: {
             idFromName: (s: string) => s,
             get: () => ({ fetch: async () => Response.json({ activeNow: 3 }) }),
@@ -169,6 +216,10 @@ for (const method of ["none", "client_secret_post"]) {
           "journey:read",
           "system:read",
           "analysis:write",
+          "site:read",
+          "site:write",
+          "tracking:read",
+          "tracking:write",
         ];
         if (elevated)
           db.exec(
@@ -605,7 +656,7 @@ for (const method of ["none", "client_secret_post"]) {
         );
         expect(await auth(teamToken)).toBeNull();
         db.exec(
-          "UPDATE team_members SET site_ids_json='[]'; DELETE FROM oauth_grants WHERE access_mode='teams'; DELETE FROM sites WHERE id='s3'",
+          "UPDATE team_members SET site_ids_json='[]'; DELETE FROM sites WHERE id='s3'",
         );
         const api = new Hono().route("/api/v1", v1Routes);
         const invokeApi = (
@@ -752,7 +803,7 @@ for (const method of ["none", "client_secret_post"]) {
         const list = await rpc("tools/list", {});
         const names = await list.text();
         expect(names).toContain("query_batch");
-        expect(JSON.parse(names).result.tools.length).toBe(elevated ? 13 : 6);
+        expect(JSON.parse(names).result.tools.length).toBe(elevated ? 18 : 6);
         expect(
           await (
             await rpc(
@@ -768,6 +819,125 @@ for (const method of ["none", "client_secret_post"]) {
         ).toContain("serverInfo");
         const tool = async (name: string, args: object) =>
           (await rpc("tools/call", { name, arguments: args })).text();
+        if (elevated) {
+          const listed = JSON.parse(names).result.tools as {
+            name: string;
+            annotations?: { readOnlyHint?: boolean };
+          }[];
+          for (const name of [
+            "create_site",
+            "update_site",
+            "update_site_settings",
+          ]) {
+            expect(
+              listed.find((entry) => entry.name === name)?.annotations
+                ?.readOnlyHint,
+            ).toBe(false);
+          }
+          const subject = { type: "site", id: "s" };
+          const call = async (name: string, args: object) =>
+            JSON.parse(await tool(name, args)).result;
+          const setup = await call("get_tracking_setup", { subject });
+          expect(setup.structuredContent).toMatchObject({
+            data: { siteId: "s", src: origin + "/script.js?siteId=s" },
+          });
+          const config = await call("get_resource", {
+            subject,
+            type: "tracking_settings",
+            id: "s",
+          });
+          expect(config.structuredContent).toMatchObject({
+            data: { tracking: { allowedDomains: ["example.org"] } },
+            version: expect.any(String),
+          });
+          const settings = await call("update_site_settings", {
+            subject,
+            id: "s",
+            type: "tracking",
+            expectedVersion: config.structuredContent.version,
+            dryRun: false,
+            data: { trackHash: false },
+          });
+          expect(settings.structuredContent).toMatchObject({
+            data: { trackHash: false },
+            version: expect.any(String),
+          });
+          const forbidden = await call("create_site", {
+            teamId: "t",
+            dryRun: false,
+            idempotencyKey: "explicit-denied-001",
+            data: { name: "Denied", domain: "denied.example.org" },
+          });
+          expect(forbidden.isError).toBe(true);
+          const diagnosis = await call("verify_tracking", { subject });
+          expect(diagnosis.structuredContent).toMatchObject({
+            siteId: "s",
+            configuration: "present",
+            clientInstallation: "unverified",
+            testTrafficSent: false,
+            recentAnalyticsStatus: "available",
+          });
+          const teamCall = async (name: string, args: object) =>
+            JSON.parse(
+              await (
+                await rpc(
+                  "tools/call",
+                  {
+                    name,
+                    arguments: args,
+                  },
+                  "2026-07-28",
+                  "tools/call",
+                  teamToken,
+                )
+              ).text(),
+            ).result;
+          const create = {
+            teamId: "t",
+            idempotencyKey: "real-http-onboarding-001",
+            data: { name: "Onboarding test", domain: "onboarding.example.org" },
+          };
+          const preview = await teamCall("create_site", {
+            ...create,
+            dryRun: true,
+          });
+          expect(preview.structuredContent).toMatchObject({
+            valid: true,
+            executed: false,
+          });
+          const created = await teamCall("create_site", {
+            ...create,
+            dryRun: false,
+          });
+          expect(created.structuredContent).toMatchObject({
+            data: { domain: "onboarding.example.org" },
+            version: expect.any(String),
+          });
+          expect(
+            (await teamCall("create_site", { ...create, dryRun: false }))
+              .structuredContent,
+          ).toEqual(created.structuredContent);
+          const newId = created.structuredContent.data.id as string;
+          const newSubject = { type: "site", id: newId };
+          const renamed = await teamCall("update_site", {
+            subject: newSubject,
+            id: newId,
+            dryRun: false,
+            expectedVersion: created.structuredContent.version,
+            data: { name: "Onboarding verified" },
+          });
+          expect(renamed.structuredContent).toMatchObject({
+            data: { id: newId, name: "Onboarding verified" },
+          });
+          const newSetup = await teamCall("get_tracking_setup", {
+            subject: newSubject,
+          });
+          expect(newSetup.structuredContent).toMatchObject({
+            data: { siteId: newId, src: origin + "/script.js?siteId=" + newId },
+          });
+          db.prepare("DELETE FROM sites WHERE id=?").run(newId);
+        }
+        db.exec("DELETE FROM oauth_grants WHERE access_mode='teams'");
         const brief = await tool("get_help", {});
         const listBytes = Buffer.byteLength(names);
         const helpBytes = Buffer.byteLength(brief);
@@ -775,7 +945,7 @@ for (const method of ["none", "client_secret_post"]) {
         expect(helpBytes).toBeLessThan(16384);
         console.info(
           "MCP discovery bytes",
-          elevated ? 13 : 6,
+          elevated ? 18 : 6,
           listBytes,
           helpBytes,
         );

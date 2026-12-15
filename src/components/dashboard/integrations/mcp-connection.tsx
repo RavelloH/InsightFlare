@@ -494,7 +494,7 @@ export function McpConnection({
             {demo ? (
               <Button variant="outline" asChild>
                 <a
-                  href={"/authorize?preview=1&locale=" + locale}
+                  href={"/" + locale + "/authorize"}
                   target="_blank"
                   rel="noopener noreferrer"
                 >

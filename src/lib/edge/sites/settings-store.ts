@@ -1,6 +1,10 @@
 import { applyBlockingRulesPatch, parseBlockingRules } from "@/lib/blocking";
 import type { Env } from "@/lib/edge/types";
 import {
+  assertExpectedVersion,
+  contentVersion,
+} from "@/lib/resources/mutation/version";
+import {
   DEFAULT_SITE_SCRIPT_SETTINGS,
   normalizeSiteScriptSettings,
   normalizeSiteTrackingConfig,
@@ -146,25 +150,60 @@ export async function readSiteTrackingConfig(
   const cached = await readSettingsFromCache(normalizedSiteId);
   if (cached) return cached;
 
-  const kv = siteSettingsBinding(env);
-  const raw = await kv.get(normalizedSiteId);
-  if (raw == null) return null;
+  const normalized = await readSiteTrackingConfigDirect(env, normalizedSiteId);
+  if (normalized) await writeSettingsToCache(normalizedSiteId, normalized);
+  return normalized;
+}
 
+/** Bypass our edge cache; Workers KV itself is still eventually consistent. */
+export async function readSiteTrackingConfigDirect(
+  env: Env,
+  siteId: string,
+): Promise<SiteTrackingConfig | null> {
+  const normalizedSiteId = normalizeSiteSettingsKey(siteId);
+  if (!normalizedSiteId) return null;
+  const raw = await siteSettingsBinding(env).get(normalizedSiteId);
+  if (raw === null) return null;
   let parsed: unknown = {};
   try {
     parsed = JSON.parse(raw) as unknown;
   } catch {
     parsed = {};
   }
-
-  const normalized = normalizeSiteTrackingConfig({
+  return normalizeSiteTrackingConfig({
     ...(parsed && typeof parsed === "object"
       ? (parsed as Record<string, unknown>)
       : {}),
     siteId: normalizedSiteId,
   });
-  await writeSettingsToCache(normalizedSiteId, normalized);
-  return normalized;
+}
+
+function settingsVersion(config: SiteTrackingConfig) {
+  return contentVersion([config.siteId, serializeSiteTrackingConfig(config)]);
+}
+
+export async function readSiteTrackingConfigVersioned(
+  env: Env,
+  siteId: string,
+) {
+  const data = await readSiteTrackingConfigDirect(env, siteId);
+  return { data, version: data ? await settingsVersion(data) : null };
+}
+
+/** Best-effort version check, not atomic CAS. */
+export async function upsertSiteTrackingConfigVersioned(
+  env: Env,
+  siteId: string,
+  input: { siteDomain?: unknown; settings?: unknown; blockingPatch?: unknown },
+  expectedVersion: string,
+) {
+  const data = await upsertSiteTrackingConfig(
+    env,
+    siteId,
+    input,
+    expectedVersion,
+  );
+  return { data, version: await settingsVersion(data) };
 }
 export async function upsertSiteTrackingConfig(
   env: Env,
@@ -174,17 +213,28 @@ export async function upsertSiteTrackingConfig(
     settings?: unknown;
     blockingPatch?: unknown;
   },
+  expectedVersion?: string,
 ): Promise<SiteTrackingConfig> {
   const normalizedSiteId = normalizeSiteSettingsKey(siteId);
   if (!normalizedSiteId) {
     throw new Error("siteId is required");
   }
 
-  const existing = await readSiteTrackingConfig(env, normalizedSiteId);
+  const existing = await readSiteTrackingConfigDirect(env, normalizedSiteId);
+  if (expectedVersion !== undefined) {
+    assertExpectedVersion(
+      expectedVersion,
+      existing ? await settingsVersion(existing) : null,
+    );
+  }
   let source: Record<string, unknown> = {
     ...(existing ?? {}),
     ...(input.settings && typeof input.settings === "object"
-      ? (input.settings as Record<string, unknown>)
+      ? Object.fromEntries(
+          Object.entries(input.settings).filter(
+            ([, value]) => value !== undefined,
+          ),
+        )
       : {}),
     siteId: normalizedSiteId,
     siteDomain: input.siteDomain ?? existing?.siteDomain ?? "",
@@ -196,12 +246,17 @@ export async function upsertSiteTrackingConfig(
   if (!normalized.siteDomain) {
     throw new Error("siteDomain is required");
   }
-  const kv = siteSettingsBinding(env);
-  await kv.put(
-    normalizedSiteId,
-    JSON.stringify(serializeSiteTrackingConfig(normalized)),
+  const serialized = JSON.stringify(serializeSiteTrackingConfig(normalized));
+  if (
+    !existing ||
+    serialized !== JSON.stringify(serializeSiteTrackingConfig(existing))
+  ) {
+    const kv = siteSettingsBinding(env);
+    await kv.put(normalizedSiteId, serialized);
+  }
+  await writeSettingsToCache(normalizedSiteId, normalized).catch(
+    () => undefined,
   );
-  await writeSettingsToCache(normalizedSiteId, normalized);
   return normalized;
 }
 export async function upsertSiteScriptSettings(

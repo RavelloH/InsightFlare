@@ -9,9 +9,11 @@ import {
   type SiteAnnotation,
 } from "@/lib/edge/sites/annotations-store";
 import type { Env } from "@/lib/edge/types";
-import { sha256Hex } from "@/lib/sha256";
-
-import { createWithReceipt } from "./resource-receipts";
+import { createWithReceipt } from "@/lib/resources/mutation/receipts";
+import {
+  assertExpectedVersion,
+  contentVersion,
+} from "@/lib/resources/mutation/version";
 
 type Input = {
   id?: string;
@@ -23,17 +25,15 @@ type Input = {
   expectedVersion?: string;
 };
 function version(row: SiteAnnotation) {
-  return sha256Hex(
-    JSON.stringify([
-      row.id,
-      row.siteId,
-      row.occurredAt,
-      row.title,
-      row.description,
-      row.createdAt,
-      row.updatedAt,
-    ]),
-  );
+  return contentVersion([
+    row.id,
+    row.siteId,
+    row.occurredAt,
+    row.title,
+    row.description,
+    row.createdAt,
+    row.updatedAt,
+  ]);
 }
 async function resource(row: SiteAnnotation) {
   return {
@@ -100,7 +100,7 @@ export async function runAnnotation(
     if (!(await store.remove(siteId, row.id, row))) throw Error("conflict");
     return { deleted: true, id: row.id };
   }
-  if (input.expectedVersion !== currentVersion) throw Error("conflict");
+  assertExpectedVersion(input.expectedVersion, currentVersion);
   const data = UpdateAnnotationBodySchema.parse(input.data);
   if (input.dryRun) return { valid: true, executed: false };
   const updated = await store.patch(siteId, row.id, data, row);

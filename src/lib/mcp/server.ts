@@ -24,7 +24,12 @@ import {
   visible,
 } from "./analytics";
 import { mcpErrorCode } from "./errors";
-import { type Extra, extra, requiredScopes } from "./operations";
+import {
+  type Extra,
+  extra,
+  requiredScopes,
+  resourceOperationScope,
+} from "./operations";
 import { toolsForUser } from "./user-dispatch";
 const limit = 65536;
 export async function mcp(
@@ -126,7 +131,8 @@ export async function mcp(
       (tool === "discover" && type === "resource")
     )
       needed.push("analysis:read");
-    if (Object.hasOwn(extra, tool)) needed.push(extra[tool as Extra].scope);
+    if (Object.hasOwn(extra, tool))
+      needed.push(resourceOperationScope(tool as Extra, args));
     if (
       (tool === "get_record" || tool === "search_records") &&
       (type === "session" || type === "visitor" || args?.relatedTo)
@@ -161,6 +167,7 @@ export async function mcp(
           principal,
           new GrantAccessResolver(store.db, principal),
           request.signal,
+          issuer,
         )
       : toolsFor(env, principal, request.signal);
   const handler = createMcpHandler(
@@ -181,10 +188,20 @@ export async function mcp(
             description: help[name],
             inputSchema: schemas[name],
             annotations: {
-              readOnlyHint:
-                name !== "save_resource" && name !== "delete_resource",
-              destructiveHint:
-                name === "save_resource" || name === "delete_resource",
+              readOnlyHint: ![
+                "save_resource",
+                "delete_resource",
+                "create_site",
+                "update_site",
+                "update_site_settings",
+              ].includes(name),
+              destructiveHint: [
+                "save_resource",
+                "delete_resource",
+                "create_site",
+                "update_site",
+                "update_site_settings",
+              ].includes(name),
             },
           },
           async (args: unknown) => {

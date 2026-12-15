@@ -17,7 +17,21 @@ import {
   type DashboardAccess,
   runDashboardResource,
 } from "./dashboard-resource";
-import { type Extra, extra, requiredScopes, runExtra } from "./operations";
+import {
+  type Extra,
+  extra,
+  requiredScopes,
+  resourceOperationScope,
+  runExtra,
+} from "./operations";
+import {
+  createManagedSite,
+  readManagedSite,
+  readTrackingSettings,
+  readTrackingSetup,
+  updateManagedSite,
+  updateTrackingSettings,
+} from "./site-resource";
 
 const baseScope = "analytics:read";
 type Target = { type: "site" | "team"; id: string };
@@ -31,7 +45,8 @@ function requiredFor(name: Tool, args: unknown): string[] {
   };
   const needed = [baseScope];
   if (name === "query") needed.push(...queryScopes(args));
-  if (Object.hasOwn(extra, name)) needed.push(extra[name as Extra].scope);
+  if (Object.hasOwn(extra, name))
+    needed.push(resourceOperationScope(name as Extra, args));
   if (
     (name === "process_filter" &&
       (input.filter?.type === "saved" || input.other?.type === "saved")) ||
@@ -52,6 +67,7 @@ export function toolsForUser(
   identity: UserOAuthIdentity,
   resolver: GrantAccessResolver,
   signal: AbortSignal,
+  issuer = "",
 ) {
   const now = Date.now();
   const ceiling = { kind: "oauth" as const, scopes: identity.scopes };
@@ -183,12 +199,115 @@ export function toolsForUser(
         identity.scopes,
       );
     }
+    if (name === "create_site") {
+      const input = extra.create_site.schema.parse(args);
+      const principal = await resolver.resolveWholeTeam(
+        input.teamId,
+        requiredFor(name, args),
+      );
+      if (!principal || signal.aborted) throw Error("denied");
+      return createManagedSite(env, principal, input, signal);
+    }
+    if (name === "update_site") {
+      const input = extra.update_site.schema.parse(args);
+      const principal = await resolver.resolveSite(
+        input.subject.id,
+        requiredFor(name, args),
+      );
+      if (!principal || signal.aborted) throw Error("denied");
+      return updateManagedSite(env, principal, input.subject.id, input, signal);
+    }
+    if (name === "update_site_settings") {
+      const input = extra.update_site_settings.schema.parse(args);
+      const principal = await resolver.resolveSite(
+        input.subject.id,
+        requiredFor(name, args),
+      );
+      if (!principal || signal.aborted) throw Error("denied");
+      return updateTrackingSettings(
+        env,
+        principal,
+        input.subject.id,
+        input,
+        signal,
+      );
+    }
+    if (name === "get_tracking_setup" || name === "verify_tracking") {
+      const { subject } = extra[name].schema.parse(args);
+      const principal = await resolver.resolveSite(
+        subject.id,
+        requiredFor(name, args),
+      );
+      if (!principal || signal.aborted) throw Error("denied");
+      if (name === "get_tracking_setup")
+        return readTrackingSetup(env, principal, subject.id, issuer, signal);
+      const settings = await readTrackingSettings(env, principal, subject.id);
+      let recentAnalytics: unknown = null;
+      let recentAnalyticsStatus:
+        "available" | "unavailable" | "not_authorized" = "not_authorized";
+      if (principal.scopes.includes("analysis:read")) {
+        try {
+          recentAnalytics = await executeTarget(
+            "query",
+            {
+              subject,
+              type: "overview",
+              timeRange: {
+                kind: "preset",
+                preset: "last_7_days",
+                timeZone: "UTC",
+              },
+            },
+            subject,
+            signal,
+          );
+          recentAnalyticsStatus = "available";
+        } catch (error) {
+          if (signal.aborted) throw error;
+          recentAnalyticsStatus = "unavailable";
+        }
+      }
+      return {
+        siteId: subject.id,
+        configuration: settings.data === null ? "missing" : "present",
+        recentAnalytics,
+        recentAnalyticsStatus,
+        clientInstallation: "unverified",
+        testTrafficSent: false,
+      };
+    }
     if (
       name === "get_resource" ||
       name === "save_resource" ||
       name === "delete_resource"
     ) {
       const input = extra[name].schema.parse(args);
+      if (name === "get_resource") {
+        const read = extra.get_resource.schema.parse(args);
+        if (
+          read.type === "tracking_settings" ||
+          (read.type === "site" && read.includeConfig === true)
+        ) {
+          if (
+            read.subject.type !== "site" ||
+            read.id !== read.subject.id ||
+            read.view !== "definition" ||
+            read.timeRange !== undefined ||
+            read.cardId !== undefined ||
+            (read.type === "tracking_settings" &&
+              read.includeConfig !== undefined)
+          )
+            throw Error("invalid_input");
+          const principal = await resolver.resolveSite(
+            read.subject.id,
+            requiredFor(name, args),
+          );
+          if (!principal || signal.aborted) throw Error("denied");
+          return read.type === "site"
+            ? readManagedSite(env, principal, read.id, signal)
+            : readTrackingSettings(env, principal, read.id);
+        }
+      }
       if (input.type === "dashboard") {
         if (input.subject.type === "site") throw Error("unsupported_subject");
         return runDashboardResource(env, dashboardAccess, name, {

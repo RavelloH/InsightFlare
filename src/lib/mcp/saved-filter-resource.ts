@@ -8,9 +8,11 @@ import {
   FILTER_DSL_MAX_LENGTH,
   FILTER_DSL_VERSION,
 } from "@/lib/filter-contract";
-import { sha256Hex } from "@/lib/sha256";
-
-import { createWithReceipt } from "./resource-receipts";
+import { createWithReceipt } from "@/lib/resources/mutation/receipts";
+import {
+  assertExpectedVersion,
+  contentVersion,
+} from "@/lib/resources/mutation/version";
 
 const fields = z.strictObject({
   name: z.string().trim().min(1).max(120),
@@ -48,21 +50,19 @@ type Input = {
   expectedVersion?: string;
 };
 function version(row: Row) {
-  return sha256Hex(
-    JSON.stringify([
-      row.id,
-      row.siteId,
-      row.ownerUserId,
-      row.name,
-      row.description,
-      row.visibility,
-      row.scopePreference,
-      row.filterDsl,
-      row.filterDslVersion,
-      row.createdAt,
-      row.updatedAt,
-    ]),
-  );
+  return contentVersion([
+    row.id,
+    row.siteId,
+    row.ownerUserId,
+    row.name,
+    row.description,
+    row.visibility,
+    row.scopePreference,
+    row.filterDsl,
+    row.filterDslVersion,
+    row.createdAt,
+    row.updatedAt,
+  ]);
 }
 function validate(data: Fields, scopes: readonly string[]) {
   try {
@@ -198,7 +198,7 @@ export async function runSavedFilter(
     return { deleted: true, id: row.id };
   }
   if (row.ownerUserId !== actorUserId) throw Error("denied");
-  if (input.expectedVersion !== currentVersion) throw Error("conflict");
+  assertExpectedVersion(input.expectedVersion, currentVersion);
   const patch = updateSavedFilterSchema.parse(input.data);
   const data = fields.parse({
     name: row.name,

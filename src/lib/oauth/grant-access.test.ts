@@ -9,6 +9,7 @@ import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import { createSessionToken } from "@/lib/edge/auth/session-auth";
 import type { Env } from "@/lib/edge/types";
 import { mcp } from "@/lib/mcp/server";
+import { toolsForUser } from "@/lib/mcp/user-dispatch";
 
 import { loadMigrations } from "../../../scripts/schema/database";
 import { digest, exchange, opaque } from "./core";
@@ -23,10 +24,14 @@ import { UserOAuthStore } from "./user-store";
 
 const resource = "https://instance.example.org/mcp";
 const allScopes =
-  "analytics:read analysis:read analysis:write analytics_detail:read journey:read system:read";
+  "analytics:read analysis:read analysis:write analytics_detail:read journey:read site:read site:write tracking:read tracking:write system:read";
 const migration = readFileSync("migrations/0057_oauth_user_grants.sql", "utf8");
 const resourceMigration = readFileSync(
   "migrations/0058_analysis_resource_authorization.sql",
+  "utf8",
+);
+const siteOnboardingMigration = readFileSync(
+  "migrations/0060_mcp_site_onboarding.sql",
   "utf8",
 );
 const databases: DatabaseSync[] = [];
@@ -84,7 +89,9 @@ function seed(db: DatabaseSync) {
 function fixture() {
   const db = oldDatabase();
   migrate(db);
+  db.exec(resourceMigration);
   seed(db);
+  db.exec(siteOnboardingMigration);
   const runtime = createDatabaseRuntime(createSqliteD1Database(db));
   const resolver = (
     grantId: string,
@@ -148,6 +155,102 @@ describe("Analysis resource authorization migration", () => {
         )
         .get(),
     ).toBeTruthy();
+  });
+});
+
+describe("unified creation receipt migration", () => {
+  it("retries incomplete initialization without creating another resource", async () => {
+    const { db } = fixture();
+    const runtime = createDatabaseRuntime(createSqliteD1Database(db));
+    const { createWithReceipt } =
+      await import("@/lib/resources/mutation/receipts");
+    const context = {
+      grantId: "selected",
+      siteId: null,
+      scopeKey: "team:a",
+      kind: "site" as const,
+      key: "retry-site",
+    };
+    let fail = true;
+    const initialize = async () => {
+      if (fail) throw Error("temporary KV failure");
+    };
+    const create = () =>
+      createWithReceipt(
+        runtime,
+        context,
+        { name: "Pending" },
+        (id) => ({
+          sql: "INSERT INTO sites(id,team_id,name,domain) VALUES(?,?,?,?)",
+          bindings: [id, "a", "Pending", "pending.example.org"],
+        }),
+        { initialize },
+      );
+    await expect(create()).rejects.toThrow("temporary KV failure");
+    expect(
+      db
+        .prepare(
+          "SELECT status FROM mcp_resource_create_receipts WHERE kind='site'",
+        )
+        .get(),
+    ).toEqual({ status: "pending" });
+    fail = false;
+    const id = await create();
+    expect(await create()).toBe(id);
+    expect(
+      db.prepare("SELECT count(*) AS n FROM sites WHERE name='Pending'").get(),
+    ).toEqual({ n: 1 });
+    expect(
+      db
+        .prepare(
+          "SELECT status FROM mcp_resource_create_receipts WHERE kind='site'",
+        )
+        .get(),
+    ).toEqual({ status: "ready" });
+  });
+
+  it("preserves existing receipt identity, payload, lifecycle and foreign keys", () => {
+    const db = oldDatabase();
+    migrate(db);
+    db.exec(resourceMigration);
+    seed(db);
+    db.prepare(
+      "INSERT INTO mcp_resource_create_receipts(id,grant_id,site_id,kind,payload_hash,resource_id,created_at) VALUES(?,?,?,?,?,?,?)",
+    ).run(
+      "historical",
+      "explicit",
+      "a1",
+      "annotation",
+      "payload",
+      "resource",
+      123,
+    );
+    db.exec(siteOnboardingMigration);
+    expect(
+      db
+        .prepare(
+          "SELECT * FROM mcp_resource_create_receipts WHERE id='historical'",
+        )
+        .get(),
+    ).toMatchObject({
+      grant_id: "explicit",
+      site_id: "a1",
+      kind: "annotation",
+      payload_hash: "payload",
+      resource_id: "resource",
+      created_at: 123,
+      status: "ready",
+      api_key_id: null,
+    });
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    db.exec("DELETE FROM oauth_grants WHERE id='explicit'");
+    expect(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM mcp_resource_create_receipts WHERE id='historical'",
+        )
+        .get(),
+    ).toEqual({ n: 0 });
   });
 });
 
@@ -240,7 +343,7 @@ describe("resource resolution", () => {
     expect(await r.resolveSite("b1")).toMatchObject({
       teamId: "b",
       siteIds: ["b1"],
-      scopes: ["analytics:read", "analysis:read"],
+      scopes: ["analytics:read", "analysis:read", "site:read", "tracking:read"],
     });
     expect(await r.resolveSite("b1", ["analysis:write"])).toBeNull();
     expect(await r.resolveSite("a2")).toBeNull();
@@ -263,6 +366,407 @@ describe("resource resolution", () => {
     expect(await resolver("empty-teams").resolveTeam("a")).toBeNull();
     expect((await resolver("empty-sites").listSites()).items).toEqual([]);
   });
+  it("requires dynamic whole-team authorization and a live management role for team-wide writes", async () => {
+    const { db, resolver } = fixture();
+    for (const grant of ["selected", "everything"]) {
+      expect(
+        await resolver(grant).resolveWholeTeam("a", ["analysis:write"]),
+      ).toMatchObject({
+        teamId: "a",
+        siteIds: [],
+      });
+    }
+    for (const grant of ["explicit", "empty-sites", "empty-teams"]) {
+      expect(await resolver(grant).resolveWholeTeam("a")).toBeNull();
+    }
+    expect(await resolver("everything").resolveWholeTeam("b")).toBeNull();
+    expect(await resolver("everything").resolveWholeTeam("c")).toBeNull();
+    db.exec("UPDATE users SET system_role='admin' WHERE id='u'");
+    expect(await resolver("everything").resolveWholeTeam("b")).toBeNull();
+    expect(await resolver("everything").resolveWholeTeam("c")).toBeNull();
+    db.exec(
+      "UPDATE team_members SET site_ids_json='[\"a1\"]' WHERE user_id='u' AND team_id='a'",
+    );
+    expect(await resolver("everything").resolveWholeTeam("a")).toBeNull();
+    db.exec(
+      "UPDATE team_members SET site_ids_json='[]', role='member' WHERE user_id='u' AND team_id='a'",
+    );
+    expect(await resolver("everything").resolveWholeTeam("a")).toBeNull();
+  });
+
+  it("dispatches management reads using live grants without analysis permissions", async () => {
+    const { db, resolver } = fixture();
+    const scopes = [
+      "analytics:read",
+      "site:read",
+      "site:write",
+      "tracking:read",
+      "tracking:write",
+    ];
+    db.prepare(
+      "UPDATE oauth_clients SET allowed_scope=? WHERE id='client'",
+    ).run(scopes.join(" "));
+    db.prepare("UPDATE oauth_grants SET scope=? WHERE id='explicit'").run(
+      scopes.join(" "),
+    );
+    const kv = new Map<string, string>([
+      [
+        "a1",
+        JSON.stringify({ siteDomain: "a1.example.org", trackHash: false }),
+      ],
+    ]);
+    const env = {
+      DB: createSqliteD1Database(db),
+      SITE_SETTINGS_KV: {
+        get: async (id: string) => kv.get(id) ?? null,
+        put: async (id: string, value: string) => {
+          kv.set(id, value);
+        },
+      },
+    } as unknown as Env;
+    const run = toolsForUser(
+      env,
+      {
+        kind: "oauth-user",
+        accessMode: "sites",
+        grantId: "explicit",
+        userId: "u",
+        version: 1,
+        resource,
+        issuedScopes: scopes,
+        scopes,
+      },
+      resolver("explicit", { issuedScopes: scopes }),
+      new AbortController().signal,
+      "https://instance.example.org",
+    );
+    const subject = { type: "site", id: "a1" };
+    const siteState = (await run("get_resource", {
+      subject,
+      type: "site",
+      id: "a1",
+      includeConfig: true,
+    })) as { version: string };
+    expect(siteState).toMatchObject({
+      data: { id: "a1", name: "A1", domain: "a1.example.org" },
+      version: expect.any(String),
+    });
+    await expect(
+      run("update_site", {
+        subject,
+        id: "a1",
+        expectedVersion: siteState.version,
+        dryRun: false,
+        data: { name: "A1 Updated" },
+      }),
+    ).resolves.toMatchObject({ data: { id: "a1", name: "A1 Updated" } });
+    await expect(
+      run("update_site", {
+        subject,
+        id: "a1",
+        expectedVersion: siteState.version,
+        dryRun: false,
+        data: { name: "Stale" },
+      }),
+    ).rejects.toThrow("conflict");
+    const settingsState = (await run("get_resource", {
+      subject,
+      type: "tracking_settings",
+      id: "a1",
+    })) as { version: string };
+    expect(settingsState).toMatchObject({
+      data: {
+        tracking: { trackHash: false, allowedDomains: ["a1.example.org"] },
+        privacy: { respectDoNotTrack: false, anonymizeIp: true },
+      },
+      version: expect.any(String),
+    });
+    await expect(
+      run("update_site_settings", {
+        subject,
+        id: "a1",
+        type: "tracking",
+        expectedVersion: settingsState.version,
+        dryRun: false,
+        data: { trackHash: true },
+      }),
+    ).resolves.toMatchObject({ data: { trackHash: true } });
+    await expect(
+      run("create_site", {
+        teamId: "a",
+        idempotencyKey: "explicit-grant-create-001",
+        dryRun: false,
+        data: { name: "Blocked", domain: "blocked.example.org" },
+      }),
+    ).rejects.toThrow("denied");
+    await expect(
+      run("update_site", {
+        subject: { type: "site", id: "b1" },
+        id: "b1",
+        expectedVersion: "not-used",
+        dryRun: false,
+        data: { name: "Forbidden" },
+      }),
+    ).rejects.toThrow("denied");
+    await expect(
+      run("get_resource", { subject, type: "site", id: "a1" }),
+    ).rejects.toThrow("denied");
+    await expect(
+      run("get_resource", { subject, type: "tracking_settings", id: "a2" }),
+    ).rejects.toThrow("invalid_input");
+    for (const name of ["get_tracking_setup", "verify_tracking"] as const) {
+      await expect(
+        run(name, { subject: { type: "site", id: "a2" } }),
+      ).rejects.toThrow("denied");
+    }
+    db.exec("DELETE FROM team_members WHERE user_id='u' AND team_id='a'");
+    await expect(run("get_tracking_setup", { subject })).rejects.toThrow(
+      "denied",
+    );
+  });
+
+  it("creates sites idempotently and applies versioned site and settings updates", async () => {
+    const { db, resolver } = fixture();
+    const scopes = [
+      "analytics:read",
+      "site:read",
+      "site:write",
+      "tracking:read",
+      "tracking:write",
+    ];
+    const team = await resolver("selected").resolveWholeTeam("a", [
+      "site:write",
+    ]);
+    expect(team).toMatchObject({ teamId: "a", siteIds: [] });
+    const kv = new Map<string, string>();
+    const env = {
+      DB: createSqliteD1Database(db),
+      SITE_SETTINGS_KV: {
+        get: async (id: string) => kv.get(id) ?? null,
+        put: async (id: string, value: string) => {
+          kv.set(id, value);
+        },
+      },
+    } as unknown as Env;
+    const signal = new AbortController().signal;
+    const run = toolsForUser(
+      env,
+      {
+        kind: "oauth-user",
+        accessMode: "teams",
+        grantId: "selected",
+        userId: "u",
+        version: 1,
+        resource,
+        issuedScopes: scopes,
+        scopes,
+      },
+      resolver("selected", { issuedScopes: scopes }),
+      signal,
+      "https://instance.example.org",
+    );
+    const createInput = {
+      teamId: "a",
+      idempotencyKey: "docs-site-create-001",
+      dryRun: false,
+      data: {
+        name: "Docs",
+        domain: "docs.example.org",
+        publicEnabled: true,
+        publicSlug: "docs",
+      },
+    };
+    const [created, concurrentReplay] = await Promise.all([
+      run("create_site", createInput),
+      run("create_site", createInput),
+    ]);
+    expect(concurrentReplay).toEqual(created);
+    expect(created).toMatchObject({
+      data: {
+        name: "Docs",
+        domain: "docs.example.org",
+        sharing: { publicEnabled: true, publicSlug: "docs" },
+      },
+      version: expect.any(String),
+    });
+    const replay = await run("create_site", createInput);
+    expect(replay).toEqual(created);
+    expect(
+      db
+        .prepare(
+          "SELECT count(*) AS count FROM sites WHERE team_id='a' AND name='Docs'",
+        )
+        .get(),
+    ).toEqual({ count: 1 });
+    await expect(
+      run("create_site", {
+        ...createInput,
+        data: { name: "Different", domain: "docs.example.org" },
+      }),
+    ).rejects.toThrow("conflict");
+    expect(
+      db
+        .prepare(
+          "SELECT status FROM mcp_resource_create_receipts WHERE kind='site'",
+        )
+        .get(),
+    ).toEqual({ status: "ready" });
+
+    const siteId = (created as { data: { id: string } }).data.id;
+    const subject = { type: "site" as const, id: siteId };
+    const before = (await run("get_resource", {
+      subject,
+      type: "site",
+      id: siteId,
+      includeConfig: true,
+    })) as { version: string };
+    db.prepare(
+      "UPDATE sites SET public_enabled=1,public_slug='taken' WHERE id='a1'",
+    ).run();
+    await expect(
+      run("update_site", {
+        subject,
+        id: siteId,
+        expectedVersion: before.version,
+        dryRun: true,
+        data: { publicEnabled: true, publicSlug: "taken" },
+      }),
+    ).rejects.toThrow("conflict");
+    const updated = (await run("update_site", {
+      subject,
+      id: siteId,
+      expectedVersion: before.version,
+      dryRun: false,
+      data: { name: "Docs v2" },
+    })) as { version: string };
+    expect(updated).toMatchObject({
+      data: { id: siteId, name: "Docs v2" },
+      version: expect.any(String),
+    });
+    const editedReplay = await run("create_site", createInput);
+    expect(editedReplay).toEqual(updated);
+    const restored = (await run("update_site", {
+      subject,
+      id: siteId,
+      expectedVersion: updated.version,
+      dryRun: false,
+      data: { name: "Docs" },
+    })) as { version: string };
+    expect(restored).toMatchObject({
+      data: { id: siteId, name: "Docs" },
+      version: expect.any(String),
+    });
+    expect(restored.version).not.toBe(before.version);
+    await expect(
+      run("update_site", {
+        subject,
+        id: siteId,
+        expectedVersion: before.version,
+        dryRun: false,
+        data: { name: "Stale" },
+      }),
+    ).rejects.toThrow("conflict");
+
+    const settingsBefore = (await run("get_resource", {
+      subject,
+      type: "tracking_settings",
+      id: siteId,
+    })) as { version: string };
+    expect(settingsBefore.version).toBeTruthy();
+    for (const dryRun of [true, false]) {
+      await expect(
+        run("update_site_settings", {
+          subject,
+          id: siteId,
+          type: "tracking",
+          expectedVersion: settingsBefore.version,
+          dryRun,
+          data: { allowedDomains: ["cdn.example.org"] },
+        }),
+      ).rejects.toThrow("invalid_input");
+    }
+    const settingsAfter = await run("update_site_settings", {
+      subject,
+      id: siteId,
+      type: "tracking",
+      data: { trackHash: false },
+      expectedVersion: settingsBefore.version,
+      dryRun: false,
+    });
+    expect(settingsAfter).toMatchObject({
+      data: { trackHash: false },
+      version: expect.any(String),
+    });
+    await expect(
+      run("update_site_settings", {
+        subject,
+        id: siteId,
+        type: "tracking",
+        data: { trackQuery: true },
+        expectedVersion: settingsBefore.version,
+        dryRun: false,
+      }),
+    ).rejects.toThrow("conflict");
+
+    const ruleVersion = (await run("get_resource", {
+      subject,
+      type: "tracking_settings",
+      id: siteId,
+    })) as { version: string };
+    const ruleInput = {
+      subject,
+      id: siteId,
+      type: "blocking",
+      expectedVersion: ruleVersion.version,
+      data: { paths: ["/private/*"], countries: ["DE"] },
+    };
+    await expect(
+      run("update_site_settings", { ...ruleInput, dryRun: true }),
+    ).resolves.toMatchObject({ valid: true, executed: false });
+    const rules = (await run("update_site_settings", {
+      ...ruleInput,
+      dryRun: false,
+    })) as { version: string };
+    expect(rules).toMatchObject({
+      data: {
+        valid: true,
+        fields: {
+          paths: { source: "versioned", lines: ["/private/*"] },
+          countries: { source: "versioned", lines: ["DE"] },
+        },
+      },
+    });
+    await expect(
+      run("update_site_settings", {
+        subject,
+        id: siteId,
+        type: "tracking",
+        expectedVersion: rules.version,
+        dryRun: false,
+        data: { excludedPaths: ["/other"] },
+      }),
+    ).rejects.toThrow("invalid_input");
+    await expect(
+      run("get_resource", { subject, id: siteId, type: "tracking_settings" }),
+    ).resolves.toMatchObject({
+      version: rules.version,
+      data: {
+        blocking: {
+          fields: {
+            paths: { lines: ["/private/*"] },
+            countries: { lines: ["DE"] },
+          },
+        },
+      },
+    });
+
+    db.prepare("DELETE FROM sites WHERE id=?").run(siteId);
+    await expect(run("create_site", createInput)).rejects.toThrow("conflict");
+    expect(
+      db.prepare("SELECT count(*) AS count FROM sites WHERE id=?").get(siteId),
+    ).toEqual({ count: 0 });
+  });
+
   it("applies membership removal, restrictions, invalid membership JSON and role changes immediately", async () => {
     const { db, resolver } = fixture();
     const r = resolver("everything");
@@ -685,7 +1189,16 @@ describe("V2 user-owned token exchange", () => {
     const sites = await call("discover", { type: "site", search: "B1" });
     expect(sites.body.result?.structuredContent).toMatchObject({
       sites: [
-        { id: "b1", teamId: "b", scopes: ["analytics:read", "analysis:read"] },
+        {
+          id: "b1",
+          teamId: "b",
+          scopes: [
+            "analytics:read",
+            "analysis:read",
+            "site:read",
+            "tracking:read",
+          ],
+        },
       ],
       hasMore: false,
     });

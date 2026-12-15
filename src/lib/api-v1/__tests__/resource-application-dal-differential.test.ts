@@ -270,7 +270,12 @@ describe("API v1 resource Typed DAL differential", () => {
   });
 
   it("supports optional HTTP idempotency and If-Match for goals and funnels", async () => {
-    const { env } = createFixture();
+    const { env, database } = createFixture();
+    database
+      .prepare(
+        "INSERT INTO api_keys(id,team_id,name,key_prefix,key_hash) VALUES(?,?,?,?,?)",
+      )
+      .run("rest-test", "team-1", "Test", "if_test", "test-hash");
     const principal = {
       keyId: "rest-test",
       teamId: "team-1",
@@ -322,6 +327,41 @@ describe("API v1 resource Typed DAL differential", () => {
           siteId: "site-a",
           ...(kind === "goals" ? { goalId: id } : { funnelId: id }),
         });
+      const legacyKey = JSON.stringify([
+        "api-v1",
+        principal.keyId,
+        "legacy-retry-01",
+      ]);
+      const legacyContext = {
+        teamId: principal.teamId,
+        siteIds: principal.siteIds,
+        ...(kind === "goals"
+          ? { goalCreateKey: legacyKey }
+          : { funnelCreateKey: legacyKey }),
+      };
+      const legacy = await createResourceApplicationService(env).execute(
+        legacyContext,
+        kind === "goals" ? "goals.create" : "funnels.create",
+        { ...definition, siteId: "site-a", filterDslVersion: 1 } as never,
+        {},
+      );
+      expect(legacy.ok).toBe(true);
+      if (!legacy.ok) throw Error("legacy create failed");
+      const legacyId = legacy.value.id;
+      const legacyRetry = await call("create", undefined, definition, {
+        "Idempotency-Key": "legacy-retry-01",
+      });
+      expect(legacyRetry.status).toBe(201);
+      expect(await legacyRetry.json()).toMatchObject({
+        data: { id: legacyId },
+      });
+      expect(
+        database
+          .prepare(
+            "SELECT count(*) AS n FROM mcp_resource_create_receipts WHERE resource_id=?",
+          )
+          .get(legacyId),
+      ).toEqual({ n: 0 });
       const headers = { "Idempotency-Key": "retry-key-01" };
       const created = await call("create", undefined, definition, headers);
       expect(created.status).toBe(201);
@@ -352,6 +392,18 @@ describe("API v1 resource Typed DAL differential", () => {
       expect(changed.status).toBe(200);
       const newTag = changed.headers.get("etag")!;
       expect(newTag).not.toBe(etag);
+      const afterEdit = await call("create", undefined, definition, headers);
+      expect(afterEdit.status).toBe(201);
+      expect((await afterEdit.json()) as object).toMatchObject({
+        data: { id, name: "Changed" },
+      });
+      expect(
+        database
+          .prepare(
+            "SELECT api_key_id,status FROM mcp_resource_create_receipts WHERE resource_id=?",
+          )
+          .get(id),
+      ).toEqual({ api_key_id: "rest-test", status: "ready" });
       expect(
         (await call("update", id, { name: "Stale" }, { "If-Match": etag }))
           .status,
@@ -362,6 +414,10 @@ describe("API v1 resource Typed DAL differential", () => {
       expect(
         (await call("delete", id, undefined, { "If-Match": newTag })).status,
       ).toBe(204);
+      expect((await call("get", id)).status).toBe(404);
+      expect(
+        (await call("create", undefined, definition, headers)).status,
+      ).toBe(400);
       expect((await call("get", id)).status).toBe(404);
     }
   });

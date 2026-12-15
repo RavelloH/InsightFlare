@@ -55,6 +55,7 @@ import {
   extra,
   goalWriteSchemas,
   requiredScopes,
+  resourceOperationScope,
   resourceSubject,
   runExtra,
   subject,
@@ -372,6 +373,12 @@ export const help = {
   process_filter:
     "Validate, normalize, explain, combine or convert site filters. DSL, inline and accessible saved references are accepted for permitted fields.",
   get_help: "List tools or request a tool schema by topic.",
+  create_site:
+    "Create a site in an explicitly authorized whole team. Preview with dryRun, then execute with an idempotencyKey.",
+  update_site:
+    "Update site metadata with optimistic concurrency using the version from get_resource.",
+  update_site_settings:
+    "Update tracking, privacy or blocking rules using a best-effort KV version check from get_resource; this is not atomic CAS.",
 };
 export type Tool = keyof typeof schemas;
 type ScopePrincipal = Pick<Principal, "kind" | "scopes">;
@@ -407,6 +414,13 @@ export function mcpAuthorizationHints() {
       ]),
     ),
     journeyScopes: requiredScopes("journey:read"),
+    resourceScopes: {
+      "get_resource.site.includeConfig": requiredScopes("site:read"),
+      "get_resource.tracking_settings": requiredScopes("tracking:read"),
+      create_site: requiredScopes("site:write"),
+      update_site: requiredScopes("site:write"),
+      update_site_settings: requiredScopes("tracking:write"),
+    },
     scopesByTool: Object.fromEntries(
       Object.entries(extra).map(([tool, entry]) => [
         tool,
@@ -478,6 +492,7 @@ const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
     },
     notes: [
       "Discover resource IDs first. Use data or both with timeRange to request analysis results.",
+      "For site management metadata pass includeConfig=true with view=definition (site:read). For tracking and privacy settings use type=tracking_settings, id=subject.id, view=definition (tracking:read). The result contains tracking, privacy and canonical blocking-rule fields plus a shared version.",
     ],
   },
   save_resource: {
@@ -496,6 +511,58 @@ const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
     example: { subject: helpSite, type: "goal", id: "<goal id>" },
     notes: [
       "First request returns a preview. Repeat with confirmId and expectedVersion to delete or archive.",
+    ],
+  },
+  create_site: {
+    example: {
+      teamId: "<team id>",
+      idempotencyKey: "<unique key>",
+      dryRun: true,
+      data: { name: "Documentation", domain: "docs.example.org" },
+    },
+    notes: [
+      "Requires a whole-team grant and owner/admin role. Execution requires idempotencyKey; retry with the same key and payload after an interrupted response.",
+      "A site-only grant cannot create a site, even when it covers every currently existing site.",
+    ],
+  },
+  update_site: {
+    example: {
+      subject: helpSite,
+      id: helpSite.id,
+      expectedVersion: "<version from get_resource>",
+      dryRun: true,
+      data: { name: "Documentation" },
+    },
+    notes: [
+      "Read the site with includeConfig=true first. A stale version returns conflict; fetch the latest version and review before retrying.",
+    ],
+  },
+  update_site_settings: {
+    example: {
+      subject: helpSite,
+      id: helpSite.id,
+      type: "tracking",
+      expectedVersion: "<version from get_resource>",
+      dryRun: true,
+      data: { trackHash: false },
+    },
+    notes: [
+      "Read type=tracking_settings first. Tracking, privacy and blocking writes share one content version. The check bypasses Edge Cache but KV is eventually consistent; concurrent writes can still race.",
+      "When updating allowedDomains, pass the complete list returned in tracking.allowedDomains, including the primary site domain as the first entry.",
+      "For versioned domain/path rules use type=blocking instead of legacy allowedDomains/excludedPaths. Patch only the desired fields; each supplied field replaces its complete rule list. Read blocking.fields for canonical lines and sources. A leading '-' is an allow exception.",
+      "Dry runs validate the patch and visible version without changing settings. A dry run does not reserve a version.",
+    ],
+  },
+  get_tracking_setup: {
+    example: { subject: helpSite },
+    notes: [
+      "Returns only installation methods supported by the running server.",
+    ],
+  },
+  verify_tracking: {
+    example: { subject: helpSite },
+    notes: [
+      "Recent aggregate evidence is best-effort and included only with analysis:read. It does not prove the SDK is installed; no synthetic traffic is sent.",
     ],
   },
   search_records: {
@@ -1251,6 +1318,13 @@ export function toolsFor(
   };
   return async (name: Tool, args: unknown) => {
     if (!visible(name, principal)) throw Error("denied");
+    if (
+      Object.hasOwn(extra, name) &&
+      !requiredScopes(resourceOperationScope(name as Extra, args)).every((s) =>
+        principal.scopes.includes(s),
+      )
+    )
+      throw Error("denied");
     if (principal.kind === "apiKey") {
       if (name === "get_resource") {
         const input = extra.get_resource.schema.parse(args);

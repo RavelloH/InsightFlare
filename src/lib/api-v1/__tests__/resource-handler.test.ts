@@ -45,6 +45,7 @@ const siteRow = {
   publicSlug: null,
   createdAt: 1_700_000_000,
   updatedAt: 1_700_000_001,
+  siteVersion: 1,
 };
 function envWithSite() {
   const first = vi.fn().mockResolvedValue(siteRow);
@@ -90,7 +91,9 @@ function resourceEnv(
     readonly funnels: readonly (typeof funnelRow)[];
   } = { sites: [siteRow], funnels: [funnelRow] },
 ) {
-  const runs = vi.fn().mockResolvedValue({ success: true });
+  const runs = vi
+    .fn()
+    .mockResolvedValue({ success: true, meta: { changes: 1 } });
   const prepare = vi.fn((sql: string) => ({
     bind: vi.fn((...parameters: unknown[]) => ({
       first: vi

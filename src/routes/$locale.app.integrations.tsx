@@ -251,7 +251,11 @@ function Management({
     next.searchParams.delete("tab");
     pushUrlWithoutNavigation(next.href);
   };
-  const [detail, open] = useState("");
+  const [detail, setDetail] = useState<{
+    grant: Grant;
+    open: boolean;
+    session: number;
+  } | null>(null);
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState({
     q: "",
@@ -331,7 +335,22 @@ function Management({
       : Boolean(
           currentUrl && new URL(data.url).origin !== new URL(currentUrl).origin,
         ));
-  const selected = data?.grants.find((g) => g.id === detail);
+  const selected = detail
+    ? (data?.grants.find((g) => g.id === detail.grant.id) ?? detail.grant)
+    : null;
+  function open(id: string) {
+    if (!id) {
+      setDetail((previous) => (previous ? { ...previous, open: false } : null));
+      return;
+    }
+    const grant = data?.grants.find((item) => item.id === id);
+    if (grant)
+      setDetail((previous) => ({
+        grant,
+        open: true,
+        session: (previous?.session ?? 0) + 1,
+      }));
+  }
   async function save(change: Change) {
     if (!selected) throw Error();
     if (demo) setRows(changeExample(rows, selected, change));
@@ -670,9 +689,10 @@ function Management({
           )}
         </AutoTransition>
       </AutoResizer>
-      {selected ? (
+      {selected && detail ? (
         <UserGrantDialog
-          key={selected.id}
+          key={detail.session}
+          open={detail.open}
           id={selected.id}
           name={selected.name}
           clientType={selected.clientType}
