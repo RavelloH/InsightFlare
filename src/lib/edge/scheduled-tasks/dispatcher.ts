@@ -46,6 +46,7 @@ import {
 
 const TASK_HANDLERS = {
   notification_tick: runNotificationTick,
+  background_upgrade: runBackgroundUpgrade,
   visit_hourly_rollup: ({ env, scheduledTime, startedAt, logger }) =>
     runHourlyAggregation(env, scheduledTime ?? startedAt, { logger }),
   database_maintenance: runDatabaseMaintenance,
@@ -225,37 +226,35 @@ async function executeTask(
   }
 }
 
-/**
- * Post-deploy schema cleanups run by the live Worker itself, so every install
- * channel converges without an extra upgrade step. Failures never block tasks.
- */
-async function runPostDeployCleanups(
-  env: Env,
-  scheduledTime: number,
-  observability: InvocationLogger,
-): Promise<void> {
-  try {
-    const outcome = await runLegacyEventCleanup(
-      createDatabaseRuntime(env.DB),
-      scheduledTime,
+/** Background upgrades use the same schedule, claim and run log as other tasks. */
+async function runBackgroundUpgrade(
+  context: ScheduledTaskContext,
+): Promise<ScheduledTaskOutcome> {
+  const outcome = await runLegacyEventCleanup(
+    createDatabaseRuntime(context.env.DB),
+    context.scheduledTime ?? context.startedAt,
+  );
+  const summary = { ...outcome };
+  if (outcome.status === "blocked") {
+    await context.logger.warn(
+      "background_upgrade_blocked",
+      "Background upgrade blocked",
+      summary,
     );
-    if (outcome.status === "dropped") {
-      observability.info("scheduled.event_legacy_cleanup_dropped", {
-        tables: outcome.tables,
-      });
-    } else if (outcome.status === "recovered") {
-      observability.info("scheduled.event_legacy_recovery_caught_up", {
-        copied: outcome.copied,
-      });
-    } else if (outcome.status === "blocked") {
-      observability.warn("scheduled.event_legacy_cleanup_blocked", {
-        reason: outcome.reason,
-        ...(outcome.detail === undefined ? {} : { detail: outcome.detail }),
-      });
-    }
-  } catch {
-    observability.warn("scheduled.event_legacy_cleanup_failed");
+    return { status: "partial", summary };
   }
+  await context.logger.info(
+    "background_upgrade_checked",
+    "Background upgrade checked",
+    summary,
+  );
+  return {
+    status:
+      outcome.status === "absent" || outcome.status === "waiting"
+        ? "skipped"
+        : "success",
+    summary,
+  };
 }
 
 export async function dispatchInternalScheduledTasks(
@@ -285,7 +284,6 @@ export async function dispatchInternalScheduledTasks(
     collector?.finish();
   });
   try {
-    await runPostDeployCleanups(env, scheduledTime, observability);
     const dueStates = await loadDueStates(env, nowSeconds(scheduledTime));
     const reportState = dueStates.find(
       (state) => state.taskKey === "performance_report",

@@ -80,11 +80,11 @@ FROM rebuilt r ORDER BY r.event_pk;`;
  * so the copy assigns fresh keys; an event replayed by both writers is
  * copied once.
  */
-export function legacyCatchUpCopyStatement(): string {
+export function legacyCatchUpCopyStatement(
+  chosen = legacyMissingSelection(LEGACY_COPY_CHUNK_ROWS),
+): string {
   return `WITH chosen AS MATERIALIZED (
-  SELECT * FROM custom_events c
-  WHERE NOT EXISTS (SELECT 1 FROM events x WHERE x.site_pk = c.site_pk AND x.event_id = c.event_id)
-  ORDER BY c.event_pk LIMIT ${LEGACY_COPY_CHUNK_ROWS}
+  ${chosen}
 ),
 ${REBUILD}INSERT INTO events (site_pk, event_id, event_name_id, occurred_at, received_at, sequence, source,
   visit_id, properties_json, node_count, payload_bytes)
@@ -94,4 +94,47 @@ SELECT r.site_pk, r.event_id,
   r.occurred_at, r.received_at, NULLIF(r.sequence, 0), 'unknown', r.visit_id,
   r.payload, r.node_count, length(CAST(r.payload AS BLOB))
 FROM rebuilt r ORDER BY r.event_pk`;
+}
+
+/** Stable selection of missing legacy facts within a write transaction. */
+export function legacyMissingSelection(limit: number): string {
+  if (
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > LEGACY_COPY_CHUNK_ROWS
+  )
+    throw new Error("Invalid legacy copy limit");
+  return `SELECT * FROM custom_events c
+    WHERE NOT EXISTS (SELECT 1 FROM events x WHERE x.site_pk = c.site_pk AND x.event_id = c.event_id)
+    ORDER BY c.event_pk LIMIT ${limit}`;
+}
+
+/** The original atomic migration already proves its own copies. For an
+ * exceptional repair/recovery, reconstruct a bounded fenced legacy page
+ * and compare the complete immutable fact, not merely its identity.
+ * Compare exact JSON first, then compare JSON trees ignoring object order
+ * and numeric textual representation. Embedded NUL requires exact bytes:
+ * some SQLite JSON accessors cannot faithfully compare decoded NUL strings. */
+export function legacyRepairConflictExists(chosen: string): string {
+  const tree = (payload: string) => `SELECT fullkey,
+    CASE WHEN type IN ('integer','real') THEN 'number' ELSE type END AS kind,
+    CASE WHEN type='text' THEN hex(CAST(atom AS BLOB)) ELSE atom END AS value,
+    count(*) AS occurrences FROM json_tree(${payload}) GROUP BY 1,2,3`;
+  return `WITH chosen AS MATERIALIZED (${chosen}), ${REBUILD}
+    SELECT 1 FROM rebuilt r
+    LEFT JOIN events e ON e.site_pk=r.site_pk AND e.event_id=r.event_id
+    LEFT JOIN custom_event_names o ON o.id=r.event_name_id AND o.site_pk=r.site_pk
+    LEFT JOIN event_names n ON n.id=e.event_name_id AND n.owner_scope=e.site_pk
+    WHERE e.event_pk IS NULL OR o.id IS NULL OR n.id IS NULL
+      OR n.id <= 0 OR n.name IS NOT o.name
+      OR e.occurred_at IS NOT r.occurred_at OR e.sequence IS NOT NULLIF(r.sequence,0)
+      OR e.visit_id IS NOT r.visit_id OR e.session_id IS NOT NULL
+      OR e.visitor_id IS NOT NULL OR e.user_id IS NOT NULL
+      OR r.payload IS NULL OR e.node_count IS NOT r.node_count
+      OR (CAST(r.payload AS BLOB) IS NOT CAST(e.properties_json AS BLOB)
+        AND (instr(lower(r.payload),'\\u0000')>0
+          OR instr(lower(e.properties_json),'\\u0000')>0
+          OR EXISTS (${tree("r.payload")} EXCEPT ${tree("e.properties_json")})
+          OR EXISTS (${tree("e.properties_json")} EXCEPT ${tree("r.payload")})))
+    LIMIT 1`;
 }

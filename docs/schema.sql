@@ -830,6 +830,8 @@ CREATE INDEX idx_widgets_site_type ON widgets(site_id, type);
 
 INSERT INTO event_names (id, site_pk, name, created_at) VALUES (-2, NULL, '@refund', 0), (-1, NULL, '@purchase', 0);
 
+INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error", "schedule_json", "schedule_anchor_at") VALUES ('background_upgrade', 1, 0, NULL, NULL, NULL, NULL, '{}', unixepoch());
+
 INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error", "schedule_json", "schedule_anchor_at") VALUES ('database_maintenance', 1, 0, NULL, NULL, NULL, NULL, '{}', unixepoch());
 
 INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error", "schedule_json", "schedule_anchor_at") VALUES ('event_hourly_rollup', 1, 0, NULL, NULL, NULL, NULL, '{}', unixepoch());

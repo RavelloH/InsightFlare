@@ -364,12 +364,11 @@ describe("Event aggregation loopback runner", () => {
       "events.aggregation.sites",
       "events.aggregation.new_sites",
       "events.aggregation.state",
-      "events.aggregation.first_fact",
       "events.aggregation.init",
     ]);
     expect(result).toMatchObject({
-      statements: 5,
-      rowsRead: 13,
+      statements: 4,
+      rowsRead: 10,
       rowsWritten: 2,
       coordinatorStatements: 2,
       coordinatorRowsRead: 6,

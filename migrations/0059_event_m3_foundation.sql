@@ -433,6 +433,7 @@ CREATE TABLE event_m3_upgrade_state (
   runtime_ticks INTEGER NOT NULL DEFAULT 0 CHECK (runtime_ticks >= 0),
   cleanup_hold INTEGER NOT NULL DEFAULT 0 CHECK (cleanup_hold IN (0, 1)),
   recoveries INTEGER NOT NULL DEFAULT 0 CHECK (recoveries >= 0),
+  verification_cursor INTEGER CHECK (verification_cursor >= 0),
   CHECK ((runtime_first_seen_at IS NULL) = (runtime_last_seen_at IS NULL))
 );
 INSERT INTO event_m3_upgrade_state (id, phase, phase_changed_at) VALUES (1, 'fenced', unixepoch() * 1000);
@@ -445,7 +446,9 @@ CREATE TABLE event_m3_upgrade_guard (
     CONSTRAINT event_m3_catch_up_incomplete CHECK (code <> 'event_m3_catch_up_incomplete')
     CONSTRAINT event_m3_cleanup_precondition_changed CHECK (code <> 'event_m3_cleanup_precondition_changed')
     CONSTRAINT event_m3_cleanup_incomplete CHECK (code <> 'event_m3_cleanup_incomplete')
+    CONSTRAINT event_m3_repair_conflict CHECK (code <> 'event_m3_repair_conflict')
 );
 -- Hourly Event aggregation runs through the shared scheduled task lifecycle.
 INSERT INTO scheduled_task_schedule_state (task_key, enabled, next_run_at, schedule_anchor_at)
-VALUES ('event_hourly_rollup', 1, 0, unixepoch());
+VALUES ('event_hourly_rollup', 1, 0, unixepoch()),
+       ('background_upgrade', 1, 0, unixepoch());

@@ -3041,6 +3041,10 @@ managementPages:
       failed: 失败
       skipped: 已跳过
     taskDefinitions:
+      background_upgrade:
+        name: "后台升级"
+        description: "完成待处理的数据库升级，并安全清理废弃的数据库结构。"
+        schedule: "每 30 分钟"
       event_hourly_rollup:
         name: "每小时事件聚合"
         description: "将已结束小时的事件聚合为小时汇总与字段目录。"

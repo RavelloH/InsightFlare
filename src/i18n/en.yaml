@@ -3137,6 +3137,10 @@ managementPages:
       failed: Failed
       skipped: Skipped
     taskDefinitions:
+      background_upgrade:
+        name: "Background upgrades"
+        description: "Completes pending database upgrades and safely removes obsolete schema."
+        schedule: "Every 30 minutes"
       event_hourly_rollup:
         name: "Hourly event aggregation"
         description: "Aggregates closed hours of events into hourly rollups and the field catalog."

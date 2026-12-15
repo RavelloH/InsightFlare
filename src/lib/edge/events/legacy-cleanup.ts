@@ -5,6 +5,8 @@ import {
   LEGACY_FENCED_TABLES,
   LEGACY_ONLY_FACTS,
   runLegacyCatchUp,
+  runLegacyRepair,
+  runLegacyVerification,
 } from "./legacy-recovery";
 
 export { LEGACY_EVENT_FENCE_TRIGGERS } from "./legacy-recovery";
@@ -74,6 +76,8 @@ export type LegacyCleanupOutcome =
   | { status: "waiting"; reason: LegacyCleanupWaitReason; detail?: number }
   | { status: "blocked"; reason: LegacyCleanupBlockReason; detail?: number }
   | { status: "recovered"; copied: number }
+  | { status: "repairing"; copied: number; pending: boolean }
+  | { status: "verifying"; pending: boolean }
   | { status: "dropped"; tables: number };
 
 export type LegacyCleanupWaitReason =
@@ -84,7 +88,8 @@ export type LegacyCleanupBlockReason =
   | "fence_missing"
   | "legacy_facts_not_copied"
   | "cleanup_precondition_changed"
-  | "catch_up_volume_exceeded";
+  | "catch_up_volume_exceeded"
+  | "legacy_fact_conflict";
 
 interface UpgradeState {
   phase: "fenced" | "unfenced";
@@ -92,11 +97,12 @@ interface UpgradeState {
   runtime_last_seen_at: number | null;
   runtime_ticks: number;
   cleanup_hold: number;
+  verification_cursor: number | null;
 }
 
 async function readState(db: DatabaseRuntime): Promise<UpgradeState | null> {
   return db.first<UpgradeState>({
-    sql: `SELECT phase, runtime_first_seen_at, runtime_last_seen_at, runtime_ticks, cleanup_hold
+    sql: `SELECT phase, runtime_first_seen_at, runtime_last_seen_at, runtime_ticks, cleanup_hold, verification_cursor
       FROM event_m3_upgrade_state WHERE id = 1`,
     tag: "events.legacy_cleanup.state",
   });
@@ -175,6 +181,30 @@ export async function runLegacyEventCleanup(
   );
   if (!fenced) return { status: "blocked", reason: "fence_missing" };
 
+  // Probe on entry to the observation window. A normal atomic migration
+  // need not scan all historical facts every half-hour. A successful repair
+  // resets the window, so the next scheduled run probes again.
+  if (
+    state.runtime_first_seen_at === null &&
+    (state.verification_cursor === null || state.verification_cursor === 0)
+  ) {
+    const missing = await db.first<{ pending: number }>({
+      sql: `SELECT 1 AS pending WHERE ${LEGACY_ONLY_FACTS}`,
+      tag: "events.legacy_repair.pending",
+    });
+    if (missing) {
+      const result = await runLegacyRepair(db);
+      return { status: "repairing", ...result };
+    }
+  }
+
+  if (state.verification_cursor !== null) {
+    const verification = await runLegacyVerification(db);
+    if (verification.status === "conflict")
+      return { status: "blocked", reason: "legacy_fact_conflict" };
+    return { status: "verifying", pending: verification.pending };
+  }
+
   await recordTick(db, now);
   state = (await readState(db)) ?? state;
   if (state.cleanup_hold === 1)
@@ -203,7 +233,7 @@ export async function runLegacyEventCleanup(
             SELECT 1 FROM d1_migrations WHERE name = ?1
           ) OR NOT EXISTS (
             SELECT 1 FROM event_m3_upgrade_state WHERE id = 1
-              AND phase = 'fenced' AND cleanup_hold = 0
+              AND phase = 'fenced' AND cleanup_hold = 0 AND verification_cursor IS NULL
               AND runtime_last_seen_at BETWEEN ?2 - ?3 AND ?2
               AND runtime_last_seen_at - runtime_first_seen_at >= ?4
           ) OR (SELECT count(*) FROM sqlite_schema
@@ -233,8 +263,12 @@ export async function runLegacyEventCleanup(
     const message = String(error);
     if (message.includes("event_m3_cleanup_precondition_changed"))
       return { status: "blocked", reason: "cleanup_precondition_changed" };
-    if (message.includes("event_m3_cleanup_incomplete"))
-      return { status: "blocked", reason: "legacy_facts_not_copied" };
+    if (message.includes("event_m3_cleanup_incomplete")) {
+      // The DROP transaction rolled back. Repair only through the fenced
+      // batch guard, never by weakening the final completeness check.
+      const result = await runLegacyRepair(db);
+      return { status: "repairing", ...result };
+    }
     throw error;
   }
   return { status: "dropped", tables: tables.length };

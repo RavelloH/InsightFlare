@@ -76,7 +76,7 @@ function hourOf(ms: number): number {
   return Math.floor(ms / HOUR_MS);
 }
 
-/** All four callers return at most one row (PK, aggregate, or LIMIT 1).
+/** All callers return at most one row (PK, aggregate, or LIMIT 1).
  * Use all() to retain D1 metadata without a second query. */
 async function readOne<T extends object>(
   db: DatabaseRuntime,
@@ -140,19 +140,18 @@ function lastClosedHour(now: number, lagHours: number): number {
 }
 
 async function initialize(ctx: StepContext): Promise<StepResult> {
-  const first = await readOne<{ t: number | null }>(ctx.db, {
-    sql: "SELECT min(occurred_at) AS t FROM events WHERE site_pk = ?",
-    bindings: [ctx.sitePk],
-    tag: "events.aggregation.first_fact",
-  });
-  if (first?.t === null || first?.t === undefined) return "idle";
-  await ctx.db.run({
+  // Choose the first fact and initialize in one statement: a historical
+  // repair (or normal insert) racing initialization must not be below an
+  // incorrectly advanced watermark without a dirty marker.
+  const result = await ctx.db.run({
     sql: `INSERT INTO event_hourly_aggregation_state(site_pk, aggregated_until_hour)
-      VALUES (?, ?) ON CONFLICT(site_pk) DO NOTHING`,
-    bindings: [ctx.sitePk, hourOf(first.t) - 1],
+      SELECT ?, CAST(occurred_at / ${HOUR_MS} AS INTEGER) - 1
+      FROM events WHERE site_pk = ? ORDER BY occurred_at LIMIT 1
+      ON CONFLICT(site_pk) DO NOTHING`,
+    bindings: [ctx.sitePk, ctx.sitePk],
     tag: "events.aggregation.init",
   });
-  return "initialized";
+  return Number(result.meta?.changes ?? 0) > 0 ? "initialized" : "idle";
 }
 
 async function claim(ctx: StepContext, state: StateRow): Promise<StepResult> {

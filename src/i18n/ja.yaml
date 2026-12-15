@@ -3052,6 +3052,10 @@ managementPages:
       failed: 失敗
       skipped: スキップ
     taskDefinitions:
+      background_upgrade:
+        name: "バックグラウンドアップグレード"
+        description: "保留中のデータベースアップグレードを完了し、不要なスキーマを安全に削除します。"
+        schedule: "30 分ごと"
       event_hourly_rollup:
         name: "毎時イベント集計"
         description: "終了した時間帯のイベントを時間別集計とフィールドカタログに集約します。"

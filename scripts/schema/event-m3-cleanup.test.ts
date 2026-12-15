@@ -162,7 +162,7 @@ describe("Event M3 post-deploy legacy cleanup", () => {
     }
   });
 
-  it("keeps legacy tables when a legacy-only fact exists", async () => {
+  it("keeps legacy tables and rolls back repair when a legacy-only tree is invalid", async () => {
     const db = upgradedDatabase();
     try {
       db.exec(`
@@ -180,10 +180,14 @@ describe("Event M3 post-deploy legacy cleanup", () => {
         CREATE TRIGGER event_m3_fence_custom_events_insert BEFORE INSERT ON custom_events
           BEGIN SELECT RAISE(ABORT, 'event_m3_legacy_writer_fenced'); END;
       `);
-      expect(await ticks(db, NOW, STABLE_TICKS)).toEqual({
-        status: "blocked",
-        reason: "legacy_facts_not_copied",
+      await expect(cleanup(db, NOW)).rejects.toThrow("NOT NULL");
+      expect(tables(db)).toContain("custom_events");
+      expect(db.prepare("SELECT count(*) AS c FROM events").get()).toEqual({
+        c: 0,
       });
+      expect(
+        db.prepare("SELECT count(*) AS c FROM custom_events").get(),
+      ).toEqual({ c: 1 });
     } finally {
       db.close();
     }

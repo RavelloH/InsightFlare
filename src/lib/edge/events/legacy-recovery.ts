@@ -4,6 +4,8 @@ import {
   LEGACY_COPY_CHUNK_ROWS,
   LEGACY_MIGRATION_COPY_CHUNKS,
   legacyCatchUpCopyStatement,
+  legacyMissingSelection,
+  legacyRepairConflictExists,
 } from "./legacy-copy-sql";
 
 /**
@@ -78,6 +80,7 @@ export function legacyUnfenceStatements(): string[] {
   SELECT 'event_m3_unfence_refused_m3_only_facts' WHERE ${M3_ONLY_FACTS}`,
     `UPDATE event_m3_upgrade_state SET phase = 'unfenced', phase_changed_at = unixepoch() * 1000,
   runtime_first_seen_at = NULL, runtime_last_seen_at = NULL, runtime_ticks = 0,
+  verification_cursor = 0,
   recoveries = recoveries + 1 WHERE id = 1`,
     ...LEGACY_EVENT_FENCE_TRIGGERS.map(
       (name) => `DROP TRIGGER IF EXISTS ${name}`,
@@ -159,7 +162,8 @@ export async function runLegacyCatchUp(
     },
     {
       sql: `UPDATE event_m3_upgrade_state SET phase = 'fenced', phase_changed_at = ?,
-        runtime_first_seen_at = NULL, runtime_last_seen_at = NULL, runtime_ticks = 0
+        runtime_first_seen_at = NULL, runtime_last_seen_at = NULL, runtime_ticks = 0,
+        verification_cursor = 0
         WHERE id = 1 AND phase = 'unfenced'`,
       bindings: [now],
       tag: "events.legacy_recovery.state",
@@ -167,4 +171,135 @@ export async function runLegacyCatchUp(
   ];
   await db.batch(statements);
   return { status: "caught_up", copied: count };
+}
+
+/** Bounded repair for a fully installed, fenced M3 schema. */
+export const LEGACY_REPAIR_ROWS = 200;
+
+export function legacyRepairStatements(
+  limit = LEGACY_REPAIR_ROWS,
+): DatabaseStatement[] {
+  const chosen = legacyMissingSelection(limit);
+  const fences = LEGACY_EVENT_FENCE_TRIGGERS.map(
+    (name) => "'" + name + "'",
+  ).join(",");
+  const tables = LEGACY_FENCED_TABLES.map((name) => "'" + name + "'").join(",");
+  return [
+    {
+      sql: `INSERT INTO event_m3_upgrade_guard(code)
+        SELECT 'event_m3_cleanup_precondition_changed'
+        WHERE NOT EXISTS (SELECT 1 FROM d1_migrations WHERE name='0059_event_m3_foundation.sql')
+          OR NOT EXISTS (SELECT 1 FROM event_m3_upgrade_state WHERE id=1 AND phase='fenced')
+          OR (SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name IN (${fences})) <> ${LEGACY_EVENT_FENCE_TRIGGERS.length}
+          OR (SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN (${tables})) <> ${LEGACY_FENCED_TABLES.length}`,
+      tag: "events.legacy_repair.guard",
+    },
+    {
+      sql: `UPDATE event_m3_upgrade_state SET runtime_first_seen_at=NULL,
+        runtime_last_seen_at=NULL,runtime_ticks=0,verification_cursor=0
+        WHERE id=1 AND (${LEGACY_ONLY_FACTS})`,
+      tag: "events.legacy_repair.reset_observation",
+    },
+    {
+      sql: `WITH chosen AS MATERIALIZED (${chosen}),
+        missing_names AS MATERIALIZED (
+          SELECT o.id FROM custom_event_names o WHERE NOT EXISTS (
+            SELECT 1 FROM event_names n WHERE n.owner_scope=o.site_pk AND n.name=o.name)
+          ORDER BY o.id LIMIT ${limit}
+        )
+        INSERT INTO event_names(site_pk,name,created_at)
+        SELECT o.site_pk,o.name,o.created_at FROM custom_event_names o
+        WHERE o.id IN (SELECT event_name_id FROM chosen UNION SELECT id FROM missing_names)
+          AND NOT EXISTS (SELECT 1 FROM event_names n WHERE n.owner_scope=o.site_pk AND n.name=o.name)
+        ORDER BY o.id`,
+      tag: "events.legacy_repair.names",
+    },
+    {
+      sql: `WITH chosen AS MATERIALIZED (${chosen})
+        INSERT INTO event_dirty_hours(site_pk,hour_bucket)
+        SELECT DISTINCT c.site_pk,c.occurred_at / ${HOUR_MS}
+        FROM chosen c JOIN event_hourly_aggregation_state s ON s.site_pk=c.site_pk
+        WHERE s.aggregated_until_hour>=c.occurred_at / ${HOUR_MS}
+        ON CONFLICT(site_pk,hour_bucket) DO NOTHING`,
+      tag: "events.legacy_repair.dirty",
+    },
+    {
+      sql: `WITH chosen AS MATERIALIZED (${chosen})
+        UPDATE event_hourly_aggregation_state SET fact_revision=fact_revision+1,step=0,
+          cursor_occurred_at=NULL,cursor_event_pk=NULL,checkpoint_json='{}',phase='compute'
+        WHERE claim_token IS NOT NULL AND EXISTS (
+          SELECT 1 FROM chosen c WHERE c.site_pk=event_hourly_aggregation_state.site_pk
+            AND c.occurred_at / ${HOUR_MS}=claim_hour)`,
+      tag: "events.legacy_repair.invalidate_claim",
+    },
+    {
+      sql: legacyCatchUpCopyStatement(chosen),
+      tag: "events.legacy_repair.copy",
+    },
+    {
+      sql: `SELECT changes() AS copied, EXISTS(SELECT 1 FROM (${chosen})) AS pending_events,
+        EXISTS(SELECT 1 FROM custom_event_names o WHERE NOT EXISTS (
+          SELECT 1 FROM event_names n WHERE n.owner_scope=o.site_pk AND n.name=o.name)) AS pending_names`,
+      tag: "events.legacy_repair.result",
+    },
+  ];
+}
+
+export async function runLegacyRepair(
+  db: DatabaseRuntime,
+  limit = LEGACY_REPAIR_ROWS,
+) {
+  const results = await db.batch(legacyRepairStatements(limit));
+  const summary = results.at(-1)?.results?.[0] as
+    | { copied: number; pending_events: number; pending_names: number }
+    | undefined;
+  if (!summary || !Number.isSafeInteger(summary.copied))
+    throw new Error("Missing legacy repair result");
+  return {
+    copied: summary.copied,
+    pending: Boolean(summary.pending_events || summary.pending_names),
+  };
+}
+
+/** Verification progress is cleanup-only, not a copy cursor or a business
+ * read/write dependency. Under the fence, old events are immutable except
+ * for deletions, and normal M3 ingestion never updates existing facts. */
+export function legacyVerificationStatements(): DatabaseStatement[] {
+  const chosen = `SELECT c.* FROM custom_events c
+    WHERE c.event_pk > (SELECT verification_cursor FROM event_m3_upgrade_state WHERE id=1)
+    ORDER BY c.event_pk LIMIT ${LEGACY_REPAIR_ROWS}`;
+  const guard = legacyRepairStatements(1)[0]!;
+  return [
+    guard,
+    {
+      sql: `INSERT INTO event_m3_upgrade_guard(code)
+          SELECT 'event_m3_repair_conflict' WHERE EXISTS (${legacyRepairConflictExists(chosen)})`,
+      tag: "events.legacy_repair.verify_semantics",
+    },
+    {
+      sql: `WITH chosen AS MATERIALIZED (${chosen})
+          UPDATE event_m3_upgrade_state SET verification_cursor =
+            (SELECT CASE WHEN count(*) < ${LEGACY_REPAIR_ROWS} THEN NULL ELSE max(event_pk) END FROM chosen)
+          WHERE id=1 AND verification_cursor IS NOT NULL`,
+      tag: "events.legacy_repair.verify_advance",
+    },
+    {
+      sql: "SELECT verification_cursor AS cursor FROM event_m3_upgrade_state WHERE id=1",
+      tag: "events.legacy_repair.verify_result",
+    },
+  ];
+}
+
+export async function runLegacyVerification(db: DatabaseRuntime) {
+  try {
+    const result = await db.batch(legacyVerificationStatements());
+    const row = result.at(-1)?.results?.[0] as
+      { cursor: number | null } | undefined;
+    if (!row) throw new Error("Missing legacy verification result");
+    return { status: "verified" as const, pending: row.cursor !== null };
+  } catch (error) {
+    if (String(error).includes("event_m3_repair_conflict"))
+      return { status: "conflict" as const };
+    throw error;
+  }
 }
