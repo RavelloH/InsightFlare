@@ -417,6 +417,13 @@ describe("M3 event readers", () => {
     });
     expect(detail?.context.startedAt).toBeUndefined();
     expect(detail?.context.isEU).toBeUndefined();
+    expect(detail?.context).toMatchObject({
+      userName: "",
+      referrerUrl: "",
+      queryString: "",
+      status: "",
+      durationSource: "",
+    });
     expect(
       mapEventRecord(page.rows.find((row) => row.eventId === "linked-click")!),
     ).toMatchObject({
