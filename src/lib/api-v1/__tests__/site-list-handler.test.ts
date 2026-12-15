@@ -138,6 +138,79 @@ function request(
   });
 }
 describe("planned site list analytics adapters", () => {
+  it("restores the initial range across midnight and binds continuations to the API key", async () => {
+    const pages = vi.fn<SitePagesReader>().mockResolvedValue({
+      items: [],
+      pagination: {
+        limit: 2,
+        returned: 0,
+        hasMore: true,
+        nextCursor: "provider-keyset",
+      },
+    });
+    const executor = createTestProviderRegistry(pages);
+    const timeRange = {
+      kind: "preset",
+      preset: "last_7_days",
+      timeZone: "UTC",
+    };
+    const firstClock = Date.parse("2026-09-06T23:59:59Z");
+    const secondClock = Date.parse("2026-09-07T00:01:00Z");
+    const paginationSecrets = { MAIN_SECRET: "pagination-test-secret" };
+    const first = await handlePlannedSitePages(
+      request("pages", { timeRange, page: { limit: 2 } }),
+      principal,
+      "site-1",
+      executor,
+      { capturedAtMs: firstClock, paginationSecrets },
+    );
+    expect(first.status).toBe(200);
+    const a = (await first.json()) as {
+      data: { pagination: { nextCursor: string } };
+      meta: { timeRange: unknown };
+    };
+    expect(a.data.pagination.nextCursor).not.toBe("provider-keyset");
+    const body = {
+      timeRange,
+      page: { limit: 3, cursor: a.data.pagination.nextCursor },
+    };
+    const second = await handlePlannedSitePages(
+      request("pages", body),
+      principal,
+      "site-1",
+      executor,
+      { capturedAtMs: secondClock, paginationSecrets },
+    );
+    expect(second.status).toBe(200);
+    const b = (await second.json()) as { meta: { timeRange: unknown } };
+    expect(b.meta.timeRange).toEqual(a.meta.timeRange);
+    expect(pages.mock.calls[1]?.[0]).toMatchObject({
+      page: { limit: 3, cursor: "provider-keyset" },
+      time: { capturedAtMs: firstClock },
+    });
+    for (const [actor, changedBody] of [
+      [{ ...principal, keyId: "another-key" }, body],
+      [principal, { ...body, timeRange: { ...timeRange, preset: "today" } }],
+      [
+        principal,
+        { ...body, page: { ...body.page, cursor: body.page.cursor + "x" } },
+      ],
+    ] as const) {
+      const denied = await handlePlannedSitePages(
+        request("pages", changedBody),
+        actor,
+        "site-1",
+        executor,
+        { capturedAtMs: secondClock, paginationSecrets },
+      );
+      expect(denied.status).toBe(400);
+      expect(await denied.json()).toMatchObject({
+        error: { code: "invalid_cursor" },
+      });
+    }
+    expect(pages).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps API v1 preset cursors stable across captured times", async () => {
     const pages = vi.fn<SitePagesReader>().mockResolvedValue({
       items: [],

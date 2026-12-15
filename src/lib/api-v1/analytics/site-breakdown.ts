@@ -4,7 +4,10 @@ import {
   type AnalysisDefinitionReader,
 } from "@/lib/api-v1/analytics/analysis-definition-reader";
 import { parseApiV1FilterDsl } from "@/lib/api-v1/analytics/overview";
-import { createApiV1QueryApplicationAdapter } from "@/lib/api-v1/analytics/query-application";
+import {
+  createApiV1QueryApplicationAdapter,
+  prepareApiV1Page,
+} from "@/lib/api-v1/analytics/query-application";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { readBoundedJson } from "@/lib/api-v1/application/request-budget";
 import {
@@ -18,6 +21,7 @@ import {
   fromRequestBodyError,
   fromZodIssues,
 } from "@/lib/api-v1/contract/errors";
+import { wrapAnalyticsPage } from "@/lib/edge/analytics/application/page-snapshot";
 import type { AnalyticsQueryExecutor } from "@/lib/edge/analytics/composition/query-runtime";
 import {
   attachSavedFilterScopePreference,
@@ -32,6 +36,8 @@ import {
   type ApiKeyPrincipal,
   canAccessSiteId,
 } from "@/lib/edge/auth/api-key-auth";
+import { InvalidCursorError } from "@/lib/pagination";
+import type { SecretSource } from "@/lib/secrets";
 const MAX_BODY_BYTES = 64 * 1024;
 const DIMENSIONS = new Set<string>(ANALYTICS_DIMENSIONS);
 export interface SiteBreakdownReaderInput {
@@ -160,6 +166,7 @@ export async function handlePlannedSiteBreakdown(
   dimension: string,
   executor: AnalyticsQueryExecutor,
   executionContext: {
+    readonly paginationSecrets?: SecretSource;
     readonly signal?: AbortSignal;
     readonly deadlineMs?: number;
     readonly capturedAtMs?: number;
@@ -229,26 +236,6 @@ export async function handlePlannedSiteBreakdown(
     );
   }
 
-  const resolvedTimeRange = resolveApiV1TimeRange(
-    input.timeRange,
-    executionContext.capturedAtMs ?? Date.now(),
-  );
-  const startMs = resolvedTimeRange ? Date.parse(resolvedTimeRange.from) : NaN;
-  const endExclusiveMs = resolvedTimeRange
-    ? Date.parse(resolvedTimeRange.to)
-    : NaN;
-  const timeZone = resolvedTimeRange?.timeZone ?? "UTC";
-  if (
-    !Number.isSafeInteger(startMs) ||
-    !Number.isSafeInteger(endExclusiveMs) ||
-    endExclusiveMs <= startMs ||
-    !isReportingTimeZone(timeZone)
-  ) {
-    return errorResponse(
-      "validation_failed",
-      fromInputIssues([{ path: "timeRange", code: "invalid_time_range" }]),
-    );
-  }
   let filters: FilterDocument | null;
   try {
     filters = await resolveFilter(
@@ -277,13 +264,56 @@ export async function handlePlannedSiteBreakdown(
     );
   }
   try {
+    const captured = executionContext.capturedAtMs ?? Date.now();
+    const rawRequest = { ...input, dimension };
+    const snapshot = await prepareApiV1Page(
+      executionContext.paginationSecrets,
+      principal,
+      "site.analytics.breakdown",
+      siteId,
+      rawRequest,
+      input.page,
+      filters,
+      captured,
+    );
+    const capturedAtMs = snapshot?.capturedAtMs ?? captured;
+    const resolvedTimeRange = resolveApiV1TimeRange(
+      input.timeRange,
+      capturedAtMs,
+    );
+    const startMs = resolvedTimeRange
+      ? Date.parse(resolvedTimeRange.from)
+      : NaN;
+    const endExclusiveMs = resolvedTimeRange
+      ? Date.parse(resolvedTimeRange.to)
+      : NaN;
+    const timeZone = resolvedTimeRange?.timeZone ?? "UTC";
+    if (
+      !Number.isSafeInteger(startMs) ||
+      !Number.isSafeInteger(endExclusiveMs) ||
+      endExclusiveMs <= startMs ||
+      !isReportingTimeZone(timeZone)
+    ) {
+      return errorResponse(
+        "validation_failed",
+        fromInputIssues([{ path: "timeRange", code: "invalid_time_range" }]),
+      );
+    }
     const query = {
       siteId,
       dimension,
       startMs,
       endExclusiveMs,
       timeZone,
-      limit: input.limit,
+      limit: input.page?.limit ?? input.limit,
+      ...(input.page
+        ? {
+            page: {
+              ...input.page,
+              cursor: snapshot?.cursor ?? input.page.cursor,
+            },
+          }
+        : {}),
       filters,
       scopePreference: input.scope ?? "auto",
     };
@@ -292,19 +322,20 @@ export async function handlePlannedSiteBreakdown(
         operation: "site.analytics.breakdown",
         context: siteQueryContext(siteId, "api-v1"),
         query,
+        rawRequest,
         executor,
       },
       {
         signal: executionContext.signal,
         deadlineMs: executionContext.deadlineMs,
-        capturedAtMs: executionContext.capturedAtMs,
+        capturedAtMs,
         now: executionContext.now,
         cost: {
           rangeMs: endExclusiveMs - startMs,
           siteCount: 1,
           metricCount: 1,
-          dimensionCardinality: input.limit,
-          pageLimit: input.limit,
+          dimensionCardinality: input.page?.limit ?? input.limit,
+          pageLimit: input.page?.limit ?? input.limit,
           provider: "d1",
         },
       },
@@ -314,9 +345,13 @@ export async function handlePlannedSiteBreakdown(
         return cancelledResponse();
       if (serviceResult.error.kind === "deadline-exceeded")
         return errorResponse("deadline_exceeded");
+      if (serviceResult.error.kind === "invalid-cursor")
+        return errorResponse("invalid_cursor");
       return errorResponse("unsupported_query");
     }
-    const result = serviceResult.value;
+    const result = snapshot
+      ? await wrapAnalyticsPage(serviceResult.value, snapshot)
+      : serviceResult.value;
     if (!("items" in result)) return errorResponse("unsupported_query");
     if (executionContext.signal?.aborted) return cancelledResponse();
     if (
@@ -329,7 +364,13 @@ export async function handlePlannedSiteBreakdown(
     return response(
       200,
       {
-        data: { dimension, items: result.items },
+        data: {
+          dimension,
+          items: result.items,
+          ...(input.page && result.pagination
+            ? { pagination: result.pagination }
+            : {}),
+        },
         meta: {
           requestId,
           generatedAt: new Date().toISOString(),
@@ -347,8 +388,10 @@ export async function handlePlannedSiteBreakdown(
       },
       requestId,
     );
-  } catch {
+  } catch (error) {
     if (executionContext.signal?.aborted) return cancelledResponse();
+    if (error instanceof InvalidCursorError)
+      return errorResponse("invalid_cursor");
     return errorResponse("internal_error");
   }
 }

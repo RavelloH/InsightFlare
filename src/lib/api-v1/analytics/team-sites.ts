@@ -1,5 +1,8 @@
 import { parseApiV1FilterDsl } from "@/lib/api-v1/analytics/overview";
-import { createApiV1QueryApplicationAdapter } from "@/lib/api-v1/analytics/query-application";
+import {
+  createApiV1QueryApplicationAdapter,
+  prepareApiV1Page,
+} from "@/lib/api-v1/analytics/query-application";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { readBoundedJson } from "@/lib/api-v1/application/request-budget";
 import {
@@ -13,6 +16,7 @@ import {
   fromRequestBodyError,
   fromZodIssues,
 } from "@/lib/api-v1/contract/errors";
+import { wrapAnalyticsPage } from "@/lib/edge/analytics/application/page-snapshot";
 import type { AnalyticsQueryExecutor } from "@/lib/edge/analytics/composition/query-runtime";
 import {
   type FilterDocument,
@@ -22,6 +26,8 @@ import {
   type TeamSitesQueryResult,
 } from "@/lib/edge/analytics/contract";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
+import { InvalidCursorError } from "@/lib/pagination";
+import type { SecretSource } from "@/lib/secrets";
 const MAX_BODY_BYTES = 64 * 1024;
 export interface TeamSitesReaderInput {
   readonly teamId: string;
@@ -125,6 +131,7 @@ export async function handlePlannedTeamSites(
   principal: ApiKeyPrincipal,
   executor: AnalyticsQueryExecutor,
   executionContext: {
+    readonly paginationSecrets?: SecretSource;
     readonly signal?: AbortSignal;
     readonly deadlineMs?: number;
     readonly capturedAtMs?: number;
@@ -169,26 +176,6 @@ export async function handlePlannedTeamSites(
   } catch (error) {
     return errorResponse("validation_failed", fromRequestBodyError(error));
   }
-  const resolvedTimeRange = resolveApiV1TimeRange(
-    input.timeRange,
-    executionContext.capturedAtMs ?? Date.now(),
-  );
-  const startMs = resolvedTimeRange ? Date.parse(resolvedTimeRange.from) : NaN;
-  const endExclusiveMs = resolvedTimeRange
-    ? Date.parse(resolvedTimeRange.to)
-    : NaN;
-  const timeZone = resolvedTimeRange?.timeZone ?? "UTC";
-  if (
-    !Number.isSafeInteger(startMs) ||
-    !Number.isSafeInteger(endExclusiveMs) ||
-    endExclusiveMs <= startMs ||
-    !isReportingTimeZone(timeZone)
-  ) {
-    return errorResponse(
-      "validation_failed",
-      fromInputIssues([{ path: "timeRange", code: "invalid_time_range" }]),
-    );
-  }
   const filters = filter(input);
   if (!filters) {
     return errorResponse(
@@ -197,6 +184,40 @@ export async function handlePlannedTeamSites(
     );
   }
   try {
+    const captured = executionContext.capturedAtMs ?? Date.now();
+    const snapshot = await prepareApiV1Page(
+      executionContext.paginationSecrets,
+      principal,
+      "team.analytics.sites",
+      principal.teamId,
+      input,
+      input.page,
+      filters,
+      captured,
+    );
+    const capturedAtMs = snapshot?.capturedAtMs ?? captured;
+    const resolvedTimeRange = resolveApiV1TimeRange(
+      input.timeRange,
+      capturedAtMs,
+    );
+    const startMs = resolvedTimeRange
+      ? Date.parse(resolvedTimeRange.from)
+      : NaN;
+    const endExclusiveMs = resolvedTimeRange
+      ? Date.parse(resolvedTimeRange.to)
+      : NaN;
+    const timeZone = resolvedTimeRange?.timeZone ?? "UTC";
+    if (
+      !Number.isSafeInteger(startMs) ||
+      !Number.isSafeInteger(endExclusiveMs) ||
+      endExclusiveMs <= startMs ||
+      !isReportingTimeZone(timeZone)
+    ) {
+      return errorResponse(
+        "validation_failed",
+        fromInputIssues([{ path: "timeRange", code: "invalid_time_range" }]),
+      );
+    }
     const query = {
       teamId: principal.teamId,
       allowedSiteIds:
@@ -205,7 +226,7 @@ export async function handlePlannedTeamSites(
       endExclusiveMs,
       timeZone,
       interval: input.interval,
-      page: input.page,
+      page: snapshot ? { ...input.page, cursor: snapshot.cursor } : input.page,
       filters,
       scopePreference: input.scope ?? "auto",
     };
@@ -224,7 +245,7 @@ export async function handlePlannedTeamSites(
       {
         signal: executionContext.signal,
         deadlineMs: executionContext.deadlineMs,
-        capturedAtMs: executionContext.capturedAtMs,
+        capturedAtMs,
         now: executionContext.now,
         cost: {
           rangeMs: endExclusiveMs - startMs,
@@ -244,7 +265,9 @@ export async function handlePlannedTeamSites(
         return errorResponse("invalid_cursor");
       return errorResponse("unsupported_query");
     }
-    const result = serviceResult.value;
+    const result = snapshot
+      ? await wrapAnalyticsPage(serviceResult.value, snapshot)
+      : serviceResult.value;
     if (executionContext.signal?.aborted) return cancelledResponse();
     if (
       typeof executionContext.deadlineMs === "number" &&
@@ -328,8 +351,10 @@ export async function handlePlannedTeamSites(
       },
       requestId,
     );
-  } catch {
+  } catch (error) {
     if (executionContext.signal?.aborted) return cancelledResponse();
+    if (error instanceof InvalidCursorError)
+      return errorResponse("invalid_cursor");
     return errorResponse("internal_error");
   }
 }

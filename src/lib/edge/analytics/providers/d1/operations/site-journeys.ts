@@ -473,12 +473,13 @@ export async function readSiteVisitorSessions(
   const target = { type: "visitor" as const, value: input.visitorId };
   await assertJourneyTargetInWindow(input, target);
   const sort = { key: "startedAt", direction: "desc" } as const;
-  const cursor = await readTrajectoryCursor<SessionListCursor>(
-    input,
+  const typedCursor = await decodePageCursor(
+    input.env,
+    await trajectoryBinding(input, "visitor-sessions", target.value),
+    input.page.cursor,
     "visitor-sessions",
-    target.value,
+    (value) => sessionCursor(value, { field: "startedAt", direction: "desc" }),
   );
-  const typedCursor = cursor as SessionListCursor | null;
   const page = await querySessionListPageFromD1(
     input.env,
     input.siteId,

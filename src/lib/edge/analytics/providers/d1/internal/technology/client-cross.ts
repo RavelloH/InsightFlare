@@ -142,7 +142,8 @@ pair_rows AS (
   FROM normalized_visits
   GROUP BY primaryBucket, secondaryBucket
 ),
-tagged_rows AS (
+-- Keep each compound SELECT within the D1 term limit.
+ranked_tagged_rows AS (
   SELECT
     'primary' AS rowType,
     primaryValue,
@@ -172,7 +173,8 @@ tagged_rows AS (
     sessions,
     0 AS rowOrder
   FROM pair_rows
-  UNION ALL
+),
+summary_tagged_rows AS (
   SELECT
     'other-primary' AS rowType,
     '${CLIENT_CROSS_OTHER_PRIMARY_TOKEN}' AS primaryValue,
@@ -204,6 +206,11 @@ tagged_rows AS (
     count(DISTINCT CASE WHEN sessionId != '' THEN sessionId ELSE NULL END) AS sessions,
     0 AS rowOrder
   FROM normalized_visits
+),
+tagged_rows AS (
+  SELECT * FROM ranked_tagged_rows
+  UNION ALL
+  SELECT * FROM summary_tagged_rows
 )
 SELECT rowType, primaryValue, secondaryValue, views, visitors, sessions
 FROM tagged_rows

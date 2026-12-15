@@ -39,6 +39,7 @@ vi.mock("@/lib/edge/analytics/providers/d1/operations/site-breakdown", () => ({
   readSiteBreakdown: mocks.readSiteBreakdown,
 }));
 
+import { createComparisonRuntime } from "@/lib/edge/analytics/composition/comparison-runtime";
 import { createComparisonProviders } from "@/lib/edge/analytics/providers/d1/comparison";
 
 const env = {} as Env;
@@ -191,6 +192,30 @@ describe("comparison providers", () => {
       } satisfies ComparisonTrendQuery,
     });
     expect(trend.value.points[0]).toMatchObject({ views: 300 });
+  });
+
+  it("distinguishes unrestricted team access from a deliberately empty authorized set", async () => {
+    const query = providerQuery(teamContext);
+    for (const [allowedSiteIds, ids, views] of [
+      [undefined, ["site-1", "site-2"], 300],
+      [[], [], 0],
+      [["site-1", "removed-site"], ["site-1"], 100],
+    ] as const) {
+      const runtime = createComparisonRuntime({
+        env,
+        teamId: "team-1",
+        allowedSiteIds,
+      });
+      expect(await runtime.readAuthorizedSiteIds()).toEqual(ids);
+      expect(await runtime.readSiteCount()).toBe(Math.max(1, ids.length));
+      const data = await runtime.providers.overview({
+        side: "current",
+        context: teamContext,
+        query: query.current,
+        comparison: query,
+      });
+      expect(data.value.views).toBe(views);
+    }
   });
 
   it("only reads events for requested comparison projections", async () => {

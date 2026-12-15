@@ -4752,7 +4752,26 @@ paths:
                   type: integer
                   minimum: 1
                   maximum: 200
-                  description: Maximum number of rows, 1–200.
+                  description: Legacy maximum rows, 1–200.
+                page:
+                  type: object
+                  properties:
+                    limit:
+                      default: 20
+                      type: integer
+                      minimum: 1
+                      maximum: 200
+                    cursor:
+                      anyOf:
+                        - type: string
+                          minLength: 1
+                          maxLength: 12288
+                        - type: "null"
+                  required:
+                    - limit
+                  additionalProperties: false
+                  description: Page limit (1–200) and opaque continuation cursor. Both dataset
+                    time windows are frozen across pages.
                 sort:
                   default:
                     by: current.views
@@ -5237,7 +5256,8 @@ paths:
                 timeRange:
                   kind: preset
                   preset: last_month
-              limit: 10
+              page:
+                limit: 10
               sort:
                 by: change.visitors.absolute
                 direction: desc
@@ -5423,6 +5443,11 @@ paths:
                         events:
                           absolute: 361
                           relative: 0.1497
+                  pagination:
+                    limit: 3
+                    returned: 3
+                    hasMore: true
+                    nextCursor: eyJvZmZzZXQiOjN9
                   coverage:
                     complete: true
                     strategy: full_comparison_aggregate
@@ -5444,7 +5469,7 @@ paths:
                     source: raw
                     accuracy: exact
         "400":
-          description: "API v1 error: validation_failed."
+          description: "API v1 error: invalid_cursor, validation_failed."
           headers:
             X-Request-Id:
               required: true
@@ -5457,8 +5482,8 @@ paths:
                 $ref: "#/components/schemas/ApiV1ErrorEnvelope"
               example:
                 error:
-                  code: validation_failed
-                  message: Request validation failed.
+                  code: invalid_cursor
+                  message: The cursor is invalid for this query.
                   retryable: false
                 meta:
                   requestId: req_01J7EXAMPLE
@@ -6751,7 +6776,26 @@ paths:
                   type: integer
                   minimum: 1
                   maximum: 200
-                  description: Maximum number of rows to return.
+                  description: Legacy maximum rows, 1–200.
+                page:
+                  type: object
+                  properties:
+                    limit:
+                      default: 20
+                      type: integer
+                      minimum: 1
+                      maximum: 200
+                    cursor:
+                      anyOf:
+                        - type: string
+                          minLength: 1
+                          maxLength: 12288
+                        - type: "null"
+                  required:
+                    - limit
+                  additionalProperties: false
+                  description: Page limit (1–200) and opaque continuation cursor. Both datasets
+                    are aggregated before pagination.
                 sort:
                   default:
                     by: current.views
@@ -7236,7 +7280,8 @@ paths:
                 timeRange:
                   kind: preset
                   preset: last_week
-              limit: 10
+              page:
+                limit: 10
               sort:
                 by: change.views.relative
                 direction: desc
@@ -7422,6 +7467,11 @@ paths:
                         events:
                           absolute: 361
                           relative: 0.1497
+                  pagination:
+                    limit: 3
+                    returned: 3
+                    hasMore: true
+                    nextCursor: eyJvZmZzZXQiOjN9
                   coverage:
                     complete: true
                     strategy: full_comparison_aggregate
@@ -7443,7 +7493,7 @@ paths:
                     source: raw
                     accuracy: exact
         "400":
-          description: "API v1 error: validation_failed."
+          description: "API v1 error: invalid_cursor, validation_failed."
           headers:
             X-Request-Id:
               required: true
@@ -7456,8 +7506,8 @@ paths:
                 $ref: "#/components/schemas/ApiV1ErrorEnvelope"
               example:
                 error:
-                  code: validation_failed
-                  message: Request validation failed.
+                  code: invalid_cursor
+                  message: The cursor is invalid for this query.
                   retryable: false
                 meta:
                   requestId: req_01J7EXAMPLE
@@ -10804,7 +10854,9 @@ paths:
                   type: integer
                   minimum: 1
                   maximum: 200
-                  description: Maximum number of rows, 1–200.
+                  description: Legacy maximum rows, 1–200. Use page for pagination.
+                page:
+                  $ref: "#/components/schemas/AnalyticsPage"
               required:
                 - timeRange
                 - limit
@@ -11260,7 +11312,8 @@ paths:
                 kind: preset
                 preset: last_7_days
                 timeZone: UTC
-              limit: 10
+              page:
+                limit: 10
       responses:
         "200":
           description: Successful response.
@@ -11293,6 +11346,11 @@ paths:
                       views: 2054
                       sessions: 834
                       visitors: 637
+                  pagination:
+                    limit: 3
+                    returned: 3
+                    hasMore: true
+                    nextCursor: eyJvZmZzZXQiOjN9
                 meta:
                   requestId: req_45df873a965d
                   generatedAt: 2026-11-22T08:30:12Z
@@ -11306,7 +11364,7 @@ paths:
                     requested: auto
                     resolved: event
         "400":
-          description: "API v1 error: validation_failed."
+          description: "API v1 error: invalid_cursor, validation_failed."
           headers:
             X-Request-Id:
               required: true
@@ -11319,8 +11377,8 @@ paths:
                 $ref: "#/components/schemas/ApiV1ErrorEnvelope"
               example:
                 error:
-                  code: validation_failed
-                  message: Request validation failed.
+                  code: invalid_cursor
+                  message: The cursor is invalid for this query.
                   retryable: false
                 meta:
                   requestId: req_01J7EXAMPLE
@@ -11472,7 +11530,8 @@ paths:
       operationId: team.analytics.breakdown
       summary: Get team analytics breakdown
       description: Groups traffic across all accessible sites by one dimension (the
-        path parameter).
+        path parameter). Results are aggregated across authorized sites before
+        pagination.
       tags:
         - Analytics
       security:
@@ -11546,7 +11605,9 @@ paths:
                   type: integer
                   minimum: 1
                   maximum: 200
-                  description: Maximum number of rows to return.
+                  description: Legacy maximum rows, 1–200. Use page for pagination.
+                page:
+                  $ref: "#/components/schemas/AnalyticsPage"
               required:
                 - timeRange
                 - limit
@@ -12002,7 +12063,8 @@ paths:
                 kind: preset
                 preset: last_7_days
                 timeZone: UTC
-              limit: 10
+              page:
+                limit: 10
       responses:
         "200":
           description: Successful response.
@@ -12035,6 +12097,11 @@ paths:
                       views: 2054
                       sessions: 834
                       visitors: 637
+                  pagination:
+                    limit: 3
+                    returned: 3
+                    hasMore: true
+                    nextCursor: eyJvZmZzZXQiOjN9
                 meta:
                   requestId: req_bb6499386ae0
                   generatedAt: 2026-11-22T08:30:12Z
@@ -12048,7 +12115,7 @@ paths:
                     requested: auto
                     resolved: event
         "400":
-          description: "API v1 error: validation_failed."
+          description: "API v1 error: invalid_cursor, validation_failed."
           headers:
             X-Request-Id:
               required: true
@@ -12061,8 +12128,8 @@ paths:
                 $ref: "#/components/schemas/ApiV1ErrorEnvelope"
               example:
                 error:
-                  code: validation_failed
-                  message: Request validation failed.
+                  code: invalid_cursor
+                  message: The cursor is invalid for this query.
                   retryable: false
                 meta:
                   requestId: req_01J7EXAMPLE
@@ -21508,13 +21575,16 @@ paths:
                     - lcp
                     - cls
                     - inp
-                  description: Metric used to rank rows. Defaults to `lcp`.
+                  description: Performance metric to calculate; rows are ordered by views.
+                    Defaults to `lcp`.
                 limit:
                   default: 100
                   type: integer
                   minimum: 1
                   maximum: 200
-                  description: Maximum number of rows, 1–200.
+                  description: Legacy maximum rows, 1–200.
+                page:
+                  $ref: "#/components/schemas/AnalyticsPage"
               required:
                 - timeRange
                 - metric
@@ -21972,7 +22042,8 @@ paths:
                 preset: last_7_days
                 timeZone: UTC
               metric: lcp
-              limit: 20
+              page:
+                limit: 20
       responses:
         "200":
           description: Successful response.
@@ -22042,6 +22113,8 @@ paths:
                             - p95
                             - samples
                           additionalProperties: false
+                      pagination:
+                        $ref: "#/components/schemas/AnalyticsPagination"
                     required:
                       - dimension
                       - metric
@@ -22082,6 +22155,11 @@ paths:
                       p75: 2394
                       p95: 3420
                       samples: 2950
+                  pagination:
+                    limit: 3
+                    returned: 3
+                    hasMore: true
+                    nextCursor: eyJvZmZzZXQiOjN9
                 meta:
                   requestId: req_1d715ed2acc6
                   generatedAt: 2026-11-22T08:30:12Z
@@ -22095,7 +22173,7 @@ paths:
                     requested: auto
                     resolved: event
         "400":
-          description: "API v1 error: validation_failed."
+          description: "API v1 error: invalid_cursor, validation_failed."
           headers:
             X-Request-Id:
               required: true
@@ -22108,8 +22186,8 @@ paths:
                 $ref: "#/components/schemas/ApiV1ErrorEnvelope"
               example:
                 error:
-                  code: validation_failed
-                  message: Request validation failed.
+                  code: invalid_cursor
+                  message: The cursor is invalid for this query.
                   retryable: false
                 meta:
                   requestId: req_01J7EXAMPLE
@@ -43566,6 +43644,24 @@ components:
       additionalProperties: false
       description: Cursor pagination. Pass `limit`, then send `cursor` from the
         previous response's `pagination.nextCursor` to fetch the next page.
+    AnalyticsPage:
+      type: object
+      properties:
+        limit:
+          default: 20
+          type: integer
+          minimum: 1
+          maximum: 200
+        cursor:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 12288
+            - type: "null"
+      required:
+        - limit
+      additionalProperties: false
+      description: Page limit (1–200) and opaque continuation cursor.
     AnalyticsComparisonSelect:
       type: object
       properties:
@@ -44472,6 +44568,8 @@ components:
           minLength: 1
         items:
           $ref: "#/components/schemas/AnalyticsComparisonBreakdownItems"
+        pagination:
+          $ref: "#/components/schemas/AnalyticsPagination"
         coverage:
           type: object
           properties:
@@ -44915,6 +45013,8 @@ components:
           minLength: 1
         items:
           $ref: "#/components/schemas/AnalyticsValue3"
+        pagination:
+          $ref: "#/components/schemas/AnalyticsPagination"
       required:
         - dimension
         - items

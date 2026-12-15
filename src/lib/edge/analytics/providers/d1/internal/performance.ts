@@ -405,6 +405,29 @@ ORDER BY metric ASC, bucket ASC
   ]);
   return mapPerformanceTrends(rows, buckets);
 }
+export interface PerformanceBreakdownKey {
+  readonly views: number;
+  readonly key: string;
+}
+type PerformancePageOptions = {
+  readonly cursor: PerformanceBreakdownKey | null;
+};
+function performancePageHaving(
+  key: "pathname" | "country",
+  page?: PerformancePageOptions,
+) {
+  if (!page) return "";
+  return (
+    "HAVING MAX(has_any_performance) = 1" +
+    (page.cursor ? ` AND (count(*) < ? OR (count(*) = ? AND ${key} > ?))` : "")
+  );
+}
+function performancePageBindings(page?: PerformancePageOptions) {
+  return page?.cursor
+    ? [page.cursor.views, page.cursor.views, page.cursor.key]
+    : [];
+}
+
 export async function queryPerformanceRoutesFromD1(
   env: Env,
   siteId: string,
@@ -412,6 +435,7 @@ export async function queryPerformanceRoutesFromD1(
   filters: FilterDocument,
   limit: number,
   metric?: PerformanceMetricKey,
+  page?: PerformancePageOptions,
 ): Promise<PerformanceRouteRow[]> {
   const source = performanceVisitSource(siteId, window, filters);
   const selectedMetrics = metric ? [metric] : PERFORMANCE_METRIC_KEYS;
@@ -434,6 +458,7 @@ path_views AS (
     MAX(has_any_performance) AS has_any_performance
   FROM filtered_visits
   GROUP BY pathname
+  ${performancePageHaving("pathname", page)}
   ORDER BY views DESC, pathname ASC
   LIMIT ?
 ),
@@ -473,6 +498,7 @@ ORDER BY path_views.views DESC, path_views.pathname ASC, metric_aggregates.metri
   const rows = await queryD1All<Record<string, unknown>>(env, sql, [
     ...source.bindings,
     ...source.filterBindings,
+    ...performancePageBindings(page),
     limit,
     ...(metric ? [metric] : []),
   ]);
@@ -485,6 +511,7 @@ export async function queryPerformanceCountriesFromD1(
   filters: FilterDocument,
   limit: number,
   metric?: PerformanceMetricKey,
+  page?: PerformancePageOptions,
 ): Promise<PerformanceCountryRow[]> {
   const source = performanceVisitSource(siteId, window, filters);
   const selectedMetrics = metric ? [metric] : PERFORMANCE_METRIC_KEYS;
@@ -508,6 +535,7 @@ country_views AS (
   FROM filtered_visits
   WHERE country != ''
   GROUP BY country
+  ${performancePageHaving("country", page)}
   ORDER BY views DESC, country ASC
   LIMIT ?
 ),
@@ -547,6 +575,7 @@ ORDER BY country_views.views DESC, country_views.country ASC, metric_aggregates.
   const rows = await queryD1All<Record<string, unknown>>(env, sql, [
     ...source.bindings,
     ...source.filterBindings,
+    ...performancePageBindings(page),
     limit,
     ...(metric ? [metric] : []),
   ]);

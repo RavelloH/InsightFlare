@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { parseSavedFilterDsl } from "@/lib/api-v1/analytics/analysis-definition-reader";
 import { createDatabaseRuntime } from "@/lib/db";
+import { assertAnalyticsFilterAccess } from "@/lib/edge/analytics/contract/filter-access";
 import type { Env } from "@/lib/edge/types";
 import {
   FILTER_DSL_MAX_LENGTH,
@@ -63,15 +64,14 @@ function version(row: Row) {
     ]),
   );
 }
-function validate(data: Fields) {
+function validate(data: Fields, scopes: readonly string[]) {
   try {
-    if (
-      !parseSavedFilterDsl({
-        filterDsl: data.filterDsl,
-        filterDslVersion: FILTER_DSL_VERSION,
-      }).root
-    )
-      throw Error("empty");
+    const document = parseSavedFilterDsl({
+      filterDsl: data.filterDsl,
+      filterDslVersion: FILTER_DSL_VERSION,
+    });
+    if (!document.root) throw Error("empty");
+    assertAnalyticsFilterAccess(document, { kind: "oauth", scopes });
   } catch {
     throw Error("invalid_filter");
   }
@@ -86,6 +86,7 @@ export async function runSavedFilter(
     actorUserId?: string;
     grantId?: string;
     canManage: boolean;
+    scopes?: readonly string[];
   },
 ) {
   const db = createDatabaseRuntime(env.DB);
@@ -125,7 +126,7 @@ export async function runSavedFilter(
   if (operation === "save_resource" && input.action === "create") {
     if (input.id || input.expectedVersion) throw Error("invalid_input");
     const data = createSavedFilterSchema.parse(input.data);
-    validate(data);
+    validate(data, context.scopes ?? []);
     if (input.dryRun) return { valid: true, executed: false };
     if (!input.idempotencyKey || !grantId || !actorUserId)
       throw Error("invalid_input");
@@ -207,7 +208,7 @@ export async function runSavedFilter(
     filterDsl: row.filterDsl,
     ...patch,
   });
-  validate(data);
+  validate(data, context.scopes ?? []);
   if (input.dryRun) return { valid: true, executed: false };
   const result = await db.run({
     sql:

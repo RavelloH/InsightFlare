@@ -406,7 +406,8 @@ pair_rows AS (
   FROM normalized_visits
   GROUP BY browserBucket, dimensionBucket
 ),
-tagged_rows AS (
+-- Keep each compound SELECT within the D1 term limit.
+ranked_tagged_rows AS (
   SELECT
     'browser' AS rowType,
     browser,
@@ -436,7 +437,8 @@ tagged_rows AS (
     sessions,
     0 AS rowOrder
   FROM pair_rows
-  UNION ALL
+),
+summary_tagged_rows AS (
   SELECT
     'other-primary' AS rowType,
     '${BROWSER_CROSS_OTHER_BROWSER_TOKEN}' AS browser,
@@ -468,6 +470,11 @@ tagged_rows AS (
     count(DISTINCT CASE WHEN sessionId != '' THEN sessionId ELSE NULL END) AS sessions,
     0 AS rowOrder
   FROM normalized_visits
+),
+tagged_rows AS (
+  SELECT * FROM ranked_tagged_rows
+  UNION ALL
+  SELECT * FROM summary_tagged_rows
 )
 SELECT rowType, browser, dimension, views, visitors, sessions
 FROM tagged_rows

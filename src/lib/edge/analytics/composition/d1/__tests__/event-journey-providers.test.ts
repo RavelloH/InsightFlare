@@ -209,6 +209,63 @@ describe("D1 event provider routing", () => {
     } as never);
   });
 
+  it("honors canonical page inputs for every event collection", async () => {
+    const value = registry(registerEventProviders);
+    const typeKey = { views: 3, sessions: 2, value: "signup" };
+    const fieldKey = { events: 2, occurrences: 3, path: "plan", valueType: 1 };
+    const valueKey = {
+      occurrences: 3,
+      events: 2,
+      stringValue: "pro",
+      numberValue: 0,
+      booleanValue: 0,
+    };
+    vi.mocked(decodeEventTypeCursor).mockResolvedValue(typeKey);
+    vi.mocked(decodeEventFieldCursor).mockResolvedValue(fieldKey);
+    vi.mocked(decodeEventFieldValueCursor).mockResolvedValue(valueKey);
+    const page = { limit: 2, cursor: "second-page" };
+    await value
+      .resolve("event-types")!
+      .execute(input({ page, limit: 99, cursor: "legacy" }));
+    await value
+      .resolve("event-fields")!
+      .execute(
+        input({ page, eventName: "signup", limit: 99, cursor: "legacy" }),
+      );
+    await value.resolve("event-field-values")!.execute(
+      input({
+        page,
+        eventName: "signup",
+        fieldPath: "plan",
+        fieldValueType: "string",
+        limit: 99,
+        cursor: "legacy",
+      }),
+    );
+    for (const decode of [
+      decodeEventTypeCursor,
+      decodeEventFieldCursor,
+      decodeEventFieldValueCursor,
+    ]) {
+      expect(vi.mocked(decode).mock.calls[0]).toContain("second-page");
+      expect(vi.mocked(decode).mock.calls[0]).not.toContain("legacy");
+    }
+    expect(vi.mocked(queryEventTypePageFromD1).mock.calls[0]).toContain(2);
+    expect(vi.mocked(queryEventTypePageFromD1).mock.calls[0]).toContain(
+      typeKey,
+    );
+    expect(vi.mocked(queryEventFieldsPageFromD1).mock.calls[0]).toContain(2);
+    expect(vi.mocked(queryEventFieldsPageFromD1).mock.calls[0]).toContain(
+      fieldKey,
+    );
+    expect(vi.mocked(queryEventFieldValuesPageFromD1).mock.calls[0]).toContain(
+      2,
+    );
+    expect(vi.mocked(queryEventFieldValuesPageFromD1).mock.calls[0]).toContain(
+      valueKey,
+    );
+  });
+
   it("routes event collections and optional event detail work", async () => {
     const value = registry(registerEventProviders);
 
