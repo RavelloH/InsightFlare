@@ -485,14 +485,13 @@ async function queryDetailSourceFromD1(
 ): Promise<VisitorDetailSourceRow[]> {
   const sql = `
 WITH
-${buildTargetVisitSourceCte(detailTargetColumn(target), {
-  withinWindow: Boolean(window),
-})},
+${buildTargetVisitSourceCte(detailTargetColumn(target))},
 filtered_visits AS MATERIALIZED (
   SELECT *
   FROM visit_source
+  ${window ? "WHERE started_at >= ? AND started_at < ?" : ""}
 ),
-${buildDetailCustomEventSourceCte({ materialize: true })}
+${buildDetailCustomEventSourceCte({ materialize: true, withinWindow: Boolean(window) })}
 SELECT
   'visit' AS sourceType,
   visit_id AS visitId,
@@ -578,21 +577,38 @@ FROM event_source
   return queryD1All<VisitorDetailSourceRow>(env, sql, [
     ...targetVisitSourceBindings(siteId, target.value, window),
     ...detailCustomEventSourceBindings(siteId),
+    ...(window ? [window.startMs, window.endExclusiveMs] : []),
   ]);
 }
-function deriveVisitorDetailRows(rows: VisitorDetailSourceRow[]): {
+function deriveVisitorDetailRows(
+  rows: VisitorDetailSourceRow[],
+  bounded = false,
+): {
   visitor: VisitorRow | null;
   sessions: SessionRow[];
   events: JourneyEventRow[];
 } {
   const visits = rows.filter((row) => row.sourceType === "visit");
-  if (visits.length === 0) return { visitor: null, sessions: [], events: [] };
-
-  visits.sort(compareDetailVisits);
   const customEvents = rows.filter((row) => row.sourceType === "custom");
-  const firstVisit = visits[0]!;
-  const latestVisit = visits.at(-1)!;
-  const identityVisit = latestIdentityVisit(visits);
+  // Event observations supply identity and timestamps only when the entity has
+  // no pageview within the window, matching the journey list aggregation.
+  const observation = (
+    event: VisitorDetailSourceRow,
+  ): VisitorDetailSourceRow => ({
+    ...event,
+    startedAt: event.occurredAt,
+    endedAt: event.occurredAt,
+    lastActivityAt: event.occurredAt,
+  });
+  const visitorObservations =
+    visits.length || !bounded ? visits : customEvents.map(observation);
+  if (visitorObservations.length === 0)
+    return { visitor: null, sessions: [], events: [] };
+  visits.sort(compareDetailVisits);
+  visitorObservations.sort(compareDetailVisits);
+  const firstVisit = visitorObservations[0]!;
+  const latestVisit = visitorObservations.at(-1)!;
+  const identityVisit = latestIdentityVisit(visitorObservations);
   const sessionsById = new Map<string, Record<string, unknown>[]>();
   const eventCountBySession = new Map<string, number>();
 
@@ -612,6 +628,16 @@ function deriveVisitorDetailRows(rows: VisitorDetailSourceRow[]): {
     sessionsById.set(sessionId, sessionVisits);
   }
 
+  const visitSessionIds = new Set(sessionsById.keys());
+  if (bounded) {
+    for (const event of customEvents) {
+      const sessionId = detailText(event, "sessionId");
+      if (!sessionId.trim() || visitSessionIds.has(sessionId)) continue;
+      const observations = sessionsById.get(sessionId) ?? [];
+      observations.push(observation(event));
+      sessionsById.set(sessionId, observations);
+    }
+  }
   const visitor = mapVisitorRow({
     visitorId: detailText(firstVisit, "visitorId"),
     sessionId: detailText(latestVisit, "sessionId"),
@@ -620,7 +646,7 @@ function deriveVisitorDetailRows(rows: VisitorDetailSourceRow[]): {
     firstSeenAt: detailNumber(firstVisit, "startedAt"),
     lastSeenAt: detailNumber(latestVisit, "startedAt"),
     views: visits.length,
-    sessions: sessionsById.size,
+    sessions: visits.length ? visitSessionIds.size : sessionsById.size,
     events: customEvents.length,
     country: detailText(latestVisit, "country"),
     region: detailText(latestVisit, "region"),
@@ -652,6 +678,7 @@ function deriveVisitorDetailRows(rows: VisitorDetailSourceRow[]): {
           Math.abs(longitude) <= 180
         );
       });
+      const views = visitSessionIds.has(sessionId) ? sessionVisits.length : 0;
       return mapSessionRow({
         sessionId,
         visitorId: detailText(first, "visitorId"),
@@ -674,9 +701,9 @@ function deriveVisitorDetailRows(rows: VisitorDetailSourceRow[]): {
         )
           ? 1
           : 0,
-        views: sessionVisits.length,
+        views,
         events: eventCountBySession.get(sessionId) ?? 0,
-        bounce: sessionVisits.length <= 1 ? 1 : 0,
+        bounce: views === 1 ? 1 : 0,
         entryPath: detailText(first, "pathname"),
         exitPath: detailText(latest, "pathname"),
         referrerHost: detailText(first, "referrerHost"),
@@ -817,6 +844,7 @@ export async function queryVisitorDetailFromD1(
       },
       window,
     ),
+    Boolean(window),
   );
   if (!visitor) return null;
 
@@ -881,7 +909,10 @@ export async function querySessionDetailFromD1(
     },
     window,
   );
-  const { sessions, events: baseEvents } = deriveVisitorDetailRows(sourceRows);
+  const { sessions, events: baseEvents } = deriveVisitorDetailRows(
+    sourceRows,
+    Boolean(window),
+  );
   const locationPoints = deriveSessionLocationPoints(sourceRows);
   const session = sessions.find((item) => item.sessionId === sessionId);
   if (!session) return null;

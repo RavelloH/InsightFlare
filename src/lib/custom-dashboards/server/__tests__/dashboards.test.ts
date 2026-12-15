@@ -3,9 +3,16 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
+import { dispatchApiV1CoreRoute } from "@/lib/api-v1/application/core-dispatcher";
+import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
 import { demoOverviewConfig } from "@/lib/custom-dashboards/demo/store";
 import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
+import {
+  type DashboardAccess,
+  runDashboardResource,
+} from "@/lib/custom-dashboards/server/resource-service";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
 import type { EdgeSessionClaims } from "@/lib/edge/auth/session-auth";
 import type { Env } from "@/lib/edge/types";
 
@@ -620,5 +627,446 @@ describe("dashboard resource API", () => {
       (await call(env, "member", "GET", { query: "?teamId=team-a" })).json
         .items,
     ).toHaveLength(1);
+  });
+});
+
+describe("shared dashboard application service", () => {
+  const personal = { type: "personal" } as const;
+  const team = { type: "team", id: "team-a" } as const;
+  const scopes = ["analysis:read", "analysis:write"];
+  const access: DashboardAccess = {
+    userId: "owner",
+    grantId: "grant",
+    scopes,
+    allowWholeTeam: true,
+    resolveTeam: async (id) =>
+      id === "team-a" ? { siteIds: ["site-a1", "site-a2"], scopes } : null,
+  };
+  function metricConfig(teamIds: string[]) {
+    return dashboardConfigSchema.parse({
+      defaults: {},
+      cards: teamIds.map((teamId, i) => ({
+        id: "card-" + i,
+        title: "Views",
+        visualization: { type: "metric", options: {} },
+        slots: {
+          value: {
+            type: {
+              definitionId: "traffic.views",
+              shape: "scalar",
+              semanticParams: {},
+            },
+            bindings: [
+              {
+                id: "binding-" + i,
+                source: { type: "team", teamId },
+                context: { filterMode: "inherit" },
+              },
+            ],
+          },
+        },
+      })),
+      layout: {
+        baseColumns: 6,
+        items: teamIds.map((_, i) => ({ cardId: "card-" + i, size: "cube" })),
+        overrides: {},
+      },
+    });
+  }
+  it("requires the correct principal, resource subject and explicit detail selection", async () => {
+    const { env } = fixture();
+    const shared = await createTeamDashboard(env, "owner", "team");
+    const read = { subject: team, id: shared.id, view: "definition" } as const;
+    await expect(
+      runDashboardResource(env, access, "get_resource", {}),
+    ).rejects.toThrow("unsupported_subject");
+    await expect(
+      runDashboardResource(
+        env,
+        { ...access, scopes: [] },
+        "get_resource",
+        read,
+      ),
+    ).rejects.toThrow("denied");
+    await expect(
+      runDashboardResource(
+        env,
+        { ...access, resolveTeam: async () => null },
+        "get_resource",
+        read,
+      ),
+    ).rejects.toThrow("denied");
+    await expect(
+      runDashboardResource(env, { ...access, userId: undefined }, "discover", {
+        subject: personal,
+      }),
+    ).rejects.toThrow("denied");
+    await expect(
+      runDashboardResource(
+        env,
+        { ...access, scopes: ["analysis:read"] },
+        "save_resource",
+        { subject: team, action: "create" },
+      ),
+    ).rejects.toThrow("denied");
+    await expect(
+      runDashboardResource(env, access, "get_resource", {
+        ...read,
+        cardId: "missing",
+      }),
+    ).rejects.toThrow("unavailable");
+    await expect(
+      runDashboardResource(env, access, "get_resource", {
+        ...read,
+        includeConfig: true,
+        cardId: "missing",
+      }),
+    ).rejects.toThrow("invalid_input");
+    await expect(
+      runDashboardResource(env, access, "save_resource", {
+        subject: personal,
+        action: "create",
+        data: { teamId: "team-a" },
+      }),
+    ).rejects.toThrow("invalid_input");
+    const config = metricConfig(["team-a"]);
+    await expect(
+      runDashboardResource(env, access, "save_resource", {
+        subject: personal,
+        action: "create",
+        data: { name: "Test", config },
+      }),
+    ).rejects.toThrow("invalid_input");
+    await expect(
+      runDashboardResource(env, access, "save_resource", {
+        subject: team,
+        action: "create",
+        dryRun: true,
+        data: { name: "Test", config: metricConfig(["team-b"]) },
+      }),
+    ).rejects.toThrow("denied");
+    await expect(
+      runDashboardResource(
+        env,
+        {
+          ...access,
+          resolveTeam: async () => ({ scopes, siteIds: ["site-a1"] }),
+        },
+        "save_resource",
+        {
+          subject: personal,
+          action: "create",
+          dryRun: true,
+          data: { name: "Test", config },
+        },
+      ),
+    ).rejects.toThrow("denied");
+    await expect(
+      runDashboardResource(env, access, "save_resource", {
+        subject: personal,
+        action: "create",
+        dryRun: true,
+        data: { name: "Test", config },
+      }),
+    ).resolves.toEqual({ valid: true, executed: false });
+    await expect(
+      runDashboardResource(
+        env,
+        { ...access, userId: "admin" },
+        "save_resource",
+        {
+          subject: team,
+          id: shared.id,
+          action: "update",
+          expectedVersion: "1",
+          data: { name: "Not owner" },
+        },
+      ),
+    ).rejects.toThrow("denied");
+    await expect(
+      runDashboardResource(env, access, "save_resource", {
+        subject: team,
+        id: shared.id,
+        action: "update",
+        expectedVersion: "1",
+        data: { expectedRevision: 1 },
+      }),
+    ).rejects.toThrow("invalid_input");
+    await expect(
+      runDashboardResource(env, access, "save_resource", {
+        subject: team,
+        id: shared.id,
+        action: "update",
+        expectedVersion: "1",
+        data: { config, cardEdits: [] },
+      }),
+    ).rejects.toThrow("invalid_input");
+  });
+  it("checks whole-team sources and advances discovery on a per-request budget", async () => {
+    const { env, database } = fixture();
+    const ids = Array.from({ length: 17 }, (_, i) => "budget-" + i);
+    const insertTeam = database.prepare(
+      "INSERT INTO teams(id,name,slug,owner_user_id) VALUES(?,?,?,'owner')",
+    );
+    for (const id of ids) insertTeam.run(id, id, id);
+    const insertDashboard = database.prepare(
+      "INSERT INTO dashboards(id,owner_user_id,visibility,name,config_json) VALUES(?,'owner','private',?,?)",
+    );
+    insertDashboard.run(
+      "a-budget",
+      "Budget A",
+      JSON.stringify(metricConfig(ids.slice(0, 16))),
+    );
+    insertDashboard.run(
+      "b-budget",
+      "Budget B",
+      JSON.stringify(metricConfig(ids.slice(16))),
+    );
+    insertDashboard.run(
+      "c-budget",
+      "Budget C",
+      JSON.stringify(metricConfig(ids)),
+    );
+    const full = {
+      ...access,
+      resolveTeam: async (id: string) =>
+        ids.includes(id) ? { scopes, siteIds: [] } : null,
+    };
+    const page = await runDashboardResource(env, full, "discover", {
+      subject: personal,
+      limit: 20,
+    });
+    expect(page).toMatchObject({
+      items: [{ id: "a-budget" }],
+      hasMore: true,
+      cursor: "a-budget",
+    });
+    const next = await runDashboardResource(env, full, "discover", {
+      subject: personal,
+      cursor: "a-budget",
+      limit: 1,
+    });
+    expect(next).toMatchObject({
+      items: [{ id: "b-budget" }],
+      hasMore: true,
+      cursor: "b-budget",
+    });
+    await expect(
+      runDashboardResource(env, full, "discover", {
+        subject: personal,
+        cursor: "b-budget",
+      }),
+    ).rejects.toThrow("query_too_expensive");
+    await expect(
+      runDashboardResource(env, full, "get_resource", {
+        subject: personal,
+        id: "c-budget",
+        view: "definition",
+      }),
+    ).rejects.toThrow("query_too_expensive");
+    await expect(
+      runDashboardResource(
+        env,
+        { ...full, resolveTeam: async () => null },
+        "get_resource",
+        { subject: personal, id: "b-budget", view: "definition" },
+      ),
+    ).rejects.toThrow("unavailable");
+    database
+      .prepare("UPDATE dashboards SET config_version=999 WHERE id='b-budget'")
+      .run();
+    await expect(
+      runDashboardResource(env, full, "get_resource", {
+        subject: personal,
+        id: "b-budget",
+        view: "definition",
+      }),
+    ).rejects.toThrow("unavailable");
+  });
+  it("edits responsive layouts without leaving stale card references", async () => {
+    const { env, database } = fixture();
+    const config = metricConfig(["team-a", "team-a"]);
+    config.layout.overrides = {
+      "2": { order: ["card-1", "card-0"], sizes: { "card-0": "cube" } },
+    };
+    database
+      .prepare(
+        "INSERT INTO dashboards(id,owner_user_id,visibility,name,config_json) VALUES('layout','owner','private','Layout',?)",
+      )
+      .run(JSON.stringify(config));
+    const base = {
+      subject: personal,
+      id: "layout",
+      action: "update",
+      expectedVersion: "1",
+    } as const;
+    await expect(
+      runDashboardResource(env, access, "save_resource", {
+        ...base,
+        data: { cardEdits: [{ action: "remove", cardId: "missing" }] },
+      }),
+    ).rejects.toThrow("invalid_input");
+    await expect(
+      runDashboardResource(env, access, "save_resource", {
+        ...base,
+        data: {
+          cardEdits: [
+            { action: "remove", cardId: "card-0" },
+            { action: "remove", cardId: "card-0" },
+          ],
+        },
+      }),
+    ).rejects.toThrow("invalid_input");
+    await expect(
+      runDashboardResource(env, access, "save_resource", {
+        ...base,
+        data: {
+          cardEdits: [
+            { action: "upsert", card: { ...config.cards[0], id: "new" } },
+          ],
+        },
+      }),
+    ).rejects.toThrow("invalid_input");
+    const updated = await runDashboardResource(env, access, "save_resource", {
+      ...base,
+      data: {
+        cardEdits: [
+          { action: "remove", cardId: "card-0" },
+          { action: "upsert", card: config.cards[1], size: "fat" },
+        ],
+      },
+    });
+    expect(updated).toMatchObject({ version: "2", data: { cardCount: 1 } });
+    const detail = await runDashboardResource(env, access, "get_resource", {
+      subject: personal,
+      id: "layout",
+      view: "definition",
+      includeConfig: true,
+    });
+    expect(detail).toMatchObject({
+      data: {
+        config: {
+          layout: {
+            items: [{ cardId: "card-1", size: "fat" }],
+            overrides: { "2": { order: ["card-1"], sizes: {} } },
+          },
+        },
+      },
+    });
+  });
+  it("maps failed database reads to safe REST errors and rejects lost revisions", async () => {
+    const { env, database } = fixture();
+    const dashboard = await createTeamDashboard(env, "owner", "team");
+    const base = {
+      subject: team,
+      id: dashboard.id,
+      expectedVersion: String(dashboard.revision),
+    };
+    database.exec(
+      "CREATE TRIGGER ignore_dashboard_update BEFORE UPDATE ON dashboards BEGIN SELECT RAISE(IGNORE); END; CREATE TRIGGER ignore_dashboard_delete BEFORE DELETE ON dashboards BEGIN SELECT RAISE(IGNORE); END;",
+    );
+    await expect(
+      runDashboardResource(env, access, "save_resource", {
+        ...base,
+        action: "update",
+        data: { name: "Lost" },
+      }),
+    ).rejects.toThrow("conflict");
+    await expect(
+      runDashboardResource(env, access, "delete_resource", {
+        ...base,
+        confirmId: dashboard.id,
+      }),
+    ).rejects.toThrow("conflict");
+    const key: ApiKeyPrincipal = {
+      keyId: "key",
+      teamId: "team-a",
+      prefix: "prefix",
+      name: "Key",
+      scopes: ["analysis:read"],
+      siteIds: ["site-a1"],
+      status: "active",
+    };
+    const failEnv = {
+      ...env,
+      MAIN_SECRET: "test-secret",
+      DB: {
+        prepare() {
+          throw Error("private database diagnostic");
+        },
+      } as unknown as D1Database,
+    };
+    for (const routeId of [
+      "core.team.dashboards.list",
+      "core.team.dashboards.get",
+    ] as const) {
+      const response = await dispatchApiV1CoreRoute({
+        routeId,
+        request: new Request("https://app.test/api/v1/team/dashboards"),
+        env: failEnv,
+        principal: key,
+        dashboardId: dashboard.id,
+      });
+      expect(response.status).toBe(500);
+      const body = await response.text();
+      expect(body).toContain("internal_error");
+      expect(body).not.toContain("private database diagnostic");
+    }
+  });
+  it("enforces REST query validation, signed pagination, and key-bound cursors", async () => {
+    const { env: baseEnv } = fixture();
+    const env = {
+      ...baseEnv,
+      MAIN_SECRET: "dashboard-cursor-test-secret",
+    } as Env;
+    await createTeamDashboard(env, "owner", "team");
+    await createTeamDashboard(env, "member", "team");
+    const key: ApiKeyPrincipal = {
+      keyId: "key",
+      teamId: "team-a",
+      prefix: "prefix",
+      name: "Key",
+      scopes: ["analysis:read"],
+      siteIds: ["site-a1"],
+      status: "active",
+    };
+    const rest = (query: string, principal = key, id?: string) =>
+      dispatchApiV1CoreRoute({
+        routeId: id ? "core.team.dashboards.get" : "core.team.dashboards.list",
+        request: new Request(
+          "https://app.test/api/v1/team/dashboards" +
+            (id ? "/" + id : "") +
+            query,
+        ),
+        env,
+        principal,
+        dashboardId: id,
+      });
+    expect(
+      (await rest("", { ...key, scopes: ["analytics:read"] })).status,
+    ).toBe(403);
+    expect((await rest("?limit=1&limit=2")).status).toBe(400);
+    expect((await rest("?limit=0")).status).toBe(400);
+    expect((await rest("?cursor=malformed")).status).toBe(400);
+    expect(
+      (await rest("?includeConfig=true&cardId=card", key, "missing")).status,
+    ).toBe(400);
+    const first = await rest("?limit=1");
+    expect(first.status).toBe(200);
+    const p = (await first.json()) as {
+      data: { items: { id: string }[]; pagination: { nextCursor: string } };
+    };
+    expect(p.data.pagination.nextCursor).toBeTruthy();
+    const q =
+      "?limit=1&cursor=" + encodeURIComponent(p.data.pagination.nextCursor);
+    expect((await rest(q, { ...key, keyId: "other" })).status).toBe(400);
+    const second = await rest(q);
+    expect(second.status).toBe(200);
+    expect(await second.json()).toMatchObject({
+      data: {
+        pagination: { hasMore: false, nextCursor: null },
+        items: [{ id: expect.not.stringMatching(p.data.items[0].id) }],
+      },
+    });
   });
 });

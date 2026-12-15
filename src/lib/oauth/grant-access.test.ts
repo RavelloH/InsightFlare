@@ -8,7 +8,6 @@ import { createDatabaseRuntime } from "@/lib/db";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import { createSessionToken } from "@/lib/edge/auth/session-auth";
 import type { Env } from "@/lib/edge/types";
-import { oauthApi } from "@/lib/hono/routes/v1/oauth";
 import { mcp } from "@/lib/mcp/server";
 
 import { loadMigrations } from "../../../scripts/schema/database";
@@ -26,6 +25,10 @@ const resource = "https://instance.example.org/mcp";
 const allScopes =
   "analytics:read analysis:read analysis:write analytics_detail:read journey:read system:read";
 const migration = readFileSync("migrations/0057_oauth_user_grants.sql", "utf8");
+const resourceMigration = readFileSync(
+  "migrations/0058_analysis_resource_authorization.sql",
+  "utf8",
+);
 const databases: DatabaseSync[] = [];
 afterEach(() => {
   for (const db of databases.splice(0)) db.close();
@@ -36,7 +39,7 @@ function oldDatabase(mode: "install" | "upgrade" = "install") {
   databases.push(db);
   void mode;
   for (const item of loadMigrations())
-    if (!item.file.startsWith("0057_")) db.exec(item.sql);
+    if (item.file < "0057_") db.exec(item.sql);
   db.exec(`PRAGMA foreign_keys=ON;
     INSERT INTO users(id,email,system_role) VALUES('u','u@example.org','user'),('other','other@example.org','user');
     INSERT INTO teams(id,name,slug,owner_user_id) VALUES('a','A','a','u'),('b','B','b','other'),('c','C','c','other');
@@ -97,6 +100,56 @@ function fixture() {
     });
   return { db, resolver };
 }
+
+describe("Analysis resource authorization migration", () => {
+  it("revokes expanded old grants without touching basic tokens or team API keys", () => {
+    const db = oldDatabase();
+    migrate(db);
+    const insert = db.prepare(
+      "INSERT INTO oauth_grants(id,client_id,user_id,resource,redirect_uri,scope,access_mode,expires_at) VALUES(?,'client','u',?,'https://client.example.org/cb',?,'all',unixepoch()+3600)",
+    );
+    insert.run("basic", resource, "analytics:read");
+    insert.run("read", resource, "analytics:read analysis:read");
+    insert.run(
+      "delete",
+      resource,
+      "analytics:read analysis:read analysis:delete",
+    );
+    insert.run("schema", resource, "analytics:read event_schema:read");
+    insert.run(
+      "values",
+      resource,
+      "analytics:read event_schema:read analytics_detail:read",
+    );
+    insert.run("api", resource.replace("/mcp", "/api/v1"), "analytics:read");
+    db.exec(
+      "UPDATE oauth_clients SET allowed_scope='analytics:read analysis:read analysis:delete' WHERE id='client'",
+    );
+    db.exec(resourceMigration);
+    expect(
+      db
+        .prepare(
+          "SELECT id FROM oauth_grants WHERE revoked_at IS NULL ORDER BY id",
+        )
+        .all(),
+    ).toEqual([{ id: "basic" }, { id: "schema" }]);
+    expect(
+      db
+        .prepare("SELECT allowed_scope FROM oauth_clients WHERE id='client'")
+        .get(),
+    ).toEqual({ allowed_scope: "analytics:read analysis:read" });
+    expect(db.prepare("SELECT id FROM api_keys WHERE id='key'").get()).toEqual({
+      id: "key",
+    });
+    expect(
+      db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE name='mcp_resource_create_receipts'",
+        )
+        .get(),
+    ).toBeTruthy();
+  });
+});
 
 describe("OAuth user grant V2 migration", () => {
   it("preserves legacy confidential registrations but disables their obsolete secrets", () => {
@@ -489,6 +542,30 @@ describe("V2 user-owned token exchange", () => {
       await store.authenticate(newToken!.access_token, resource),
     ).toBeNull();
   });
+  it("keeps dynamic grants usable when a team has no sites without widening explicit site access", async () => {
+    const { db, store } = tokenFixture();
+    const token = await exchange(store, issueCode(db));
+    expect(token).not.toBeNull();
+    db.exec("DELETE FROM sites WHERE team_id IN ('a','b')");
+    const identity = await store.authenticate(token!.access_token, resource);
+    expect(identity).not.toBeNull();
+    const resolver = store.resolver(identity!);
+    expect((await resolver.listTeams()).items.map((t) => t.id)).toEqual([
+      "a",
+      "b",
+    ]);
+    expect((await resolver.listSites()).items).toEqual([]);
+    expect(await resolver.resolveTeam("a")).toMatchObject({ siteIds: [] });
+    expect(await resolver.resolveSite("c1")).toBeNull();
+    expect(await resolver.resolveSite("a1")).toBeNull();
+    expect(await exchange(store, issueCode(db, "explicit"))).toBeNull();
+    expect(await exchange(store, issueCode(db, "selected"))).not.toBeNull();
+    db.exec(
+      "INSERT INTO sites(id,team_id,name,domain) VALUES('a3','a','A3','a3.example.org')",
+    );
+    expect(await resolver.resolveTeam("a")).toMatchObject({ siteIds: ["a3"] });
+  });
+
   it("rejects inaccessible and expired grants, stale epochs and disabled clients", async () => {
     const { db, store } = tokenFixture();
     expect(await exchange(store, issueCode(db, "empty-sites"))).toBeNull();
@@ -612,6 +689,20 @@ describe("V2 user-owned token exchange", () => {
       ],
       hasMore: false,
     });
+    expect(
+      (await call("discover", { type: "site", teamId: "a" })).body.result
+        ?.structuredContent,
+    ).toMatchObject({
+      sites: [{ id: "a1" }, { id: "a2" }],
+      hasMore: false,
+    });
+    expect(
+      (await call("discover", { type: "site", teamId: "c" })).body.result
+        ?.structuredContent,
+    ).toMatchObject({
+      sites: [],
+      hasMore: false,
+    });
     const query = (id: string, type: "site" | "team" = "site") => ({
       type: "overview",
       mode: "validate",
@@ -648,6 +739,63 @@ describe("V2 user-owned token exchange", () => {
         { id: "c", ok: false },
       ],
     });
+    const invalidBatch = await call("query_batch", {
+      queries: [
+        { id: "valid", ...query("a1") },
+        { id: "bad", ...query("a1"), params: { unexpected: true } },
+        { id: "denied", ...query("c1") },
+      ],
+    });
+    expect(invalidBatch.body.result?.structuredContent).toMatchObject({
+      partial: true,
+      results: [
+        { id: "valid", ok: true },
+        { id: "bad", ok: false, error: "invalid_params" },
+        { id: "denied", ok: false, error: "unavailable" },
+      ],
+    });
+    const teamSitesQuery = {
+      type: "team_sites",
+      mode: "validate",
+      subject: { type: "team", id: "a" },
+    };
+    const withoutTrend = await call("query", teamSitesQuery);
+    expect(withoutTrend.body.result?.structuredContent).toMatchObject({
+      executed: false,
+      params: { limit: 20 },
+    });
+    expect(withoutTrend.body.result?.structuredContent).not.toHaveProperty(
+      "params.interval",
+    );
+    const withTrend = await call("query", {
+      ...teamSitesQuery,
+      params: { interval: "week" },
+    });
+    expect(withTrend.body.result?.structuredContent).toMatchObject({
+      executed: false,
+      params: { interval: "week", limit: 20 },
+    });
+    const invalidZone = await call("query", {
+      ...query("a1"),
+      timeRange: { kind: "preset", preset: "today", timeZone: "Mars/Olympus" },
+    });
+    expect(invalidZone.body.result?.isError).toBe(true);
+    db.exec(
+      "INSERT INTO teams(id,name,slug,owner_user_id) VALUES('empty','Empty','empty','u'); INSERT INTO team_members(team_id,user_id,role) VALUES('empty','u','owner')",
+    );
+    expect(
+      (await call("discover", { type: "team", search: "Empty" })).body.result
+        ?.structuredContent,
+    ).toMatchObject({
+      teams: [{ id: "empty" }],
+    });
+    const empty = await call("query", {
+      type: "team_sites",
+      subject: { type: "team", id: "empty" },
+    });
+    expect(empty.body.result?.structuredContent).toMatchObject({
+      data: { items: [], pagination: { hasMore: false } },
+    });
     // Every comparison costs four units; across two teams the fourth is rejected.
     const heavy = [0, 1, 2, 3].map((i) => ({
       id: "q" + i,
@@ -683,52 +831,14 @@ describe("V2 user-owned token exchange", () => {
     expect(revoked.status).toBe(401);
   });
 
-  it("resolves REST OAuth requests to the target team and preserves the resource/endpoint boundary", async () => {
+  it("rejects legacy REST OAuth grants at token exchange", async () => {
     const { db, store } = tokenFixture();
     const api = resource.replace("/mcp", "/api/v1");
     db.prepare(
       "INSERT INTO oauth_grants(id,client_id,user_id,resource,redirect_uri,scope,access_mode,expires_at) VALUES('api-all','client','u',?,'https://client.example.org/cb','analytics:read','all',unixepoch()+3600)",
     ).run(api);
-    const token = await exchange(store, issueCode(db, "api-all", api));
-    const mcpToken = await exchange(store, issueCode(db));
-    expect(token).not.toBeNull();
-    const env = {
-      DB: createSqliteD1Database(db),
-      INGEST_DO: {
-        idFromName: (s: string) => s,
-        get: () => ({ fetch: async () => Response.json({ activeNow: 0 }) }),
-      } as unknown as Env["INGEST_DO"],
-    } as Env;
-    const call = (
-      site: string,
-      path = "overview",
-      bearer = token!.access_token,
-    ) =>
-      oauthApi(
-        new Request(api + "/sites/" + site + "/analytics/" + path, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            authorization: "Bearer " + bearer,
-          },
-          body: JSON.stringify({
-            timeRange: { kind: "preset", preset: "last_7_days" },
-          }),
-        }),
-        env,
-        bearer,
-        store,
-      );
-    for (const site of ["a1", "b1"])
-      expect((await call(site)).status).toBe(200);
-    expect((await call("c1")).status).toBe(404);
-    expect((await call("a1", "events/search")).status).toBe(403);
-    expect((await call("a1", "overview", mcpToken!.access_token)).status).toBe(
-      401,
-    );
-    db.exec("DELETE FROM team_members WHERE team_id='b' AND user_id='u'");
-    expect((await call("b1")).status).toBe(404);
-    expect((await call("a1")).status).toBe(200);
+    expect(await exchange(store, issueCode(db, "api-all", api))).toBeNull();
+    expect(await exchange(store, issueCode(db))).not.toBeNull();
   });
 });
 
@@ -1241,9 +1351,7 @@ describe("V2 consent creation and editing", () => {
     expect(await (await call("?q=missing")).json()).toMatchObject({
       grants: [],
     });
-    expect(await (await call("?resourceType=api")).json()).toMatchObject({
-      grants: [],
-    });
+    expect((await call("?resourceType=api")).status).toBe(400);
     expect(
       await (await call("?status=active", otherToken)).json(),
     ).toMatchObject({ grants: [] });

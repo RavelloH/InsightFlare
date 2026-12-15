@@ -14,10 +14,12 @@ import {
   CreateGoalInputSchema,
   CreateSiteInputSchema,
   DeleteSiteInputSchema,
+  FunnelResourceSchema,
   GetAnnotationInputSchema,
   GetFunnelInputSchema,
   GetGoalInputSchema,
   GetSiteInputSchema,
+  GoalResourceSchema,
   ListAnnotationsInputSchema,
   ListFunnelsInputSchema,
   ListGoalsInputSchema,
@@ -37,7 +39,11 @@ import {
   jsonSuccess,
   methodNotAllowed,
 } from "@/lib/api-v1/contract/wire-helpers";
-import { createResourceApplicationService } from "@/lib/api-v1/resources/application-service";
+import {
+  createResourceApplicationService,
+  funnelVersion,
+  goalVersion,
+} from "@/lib/api-v1/resources/application-service";
 import { validateD1FunnelConfigForWrite } from "@/lib/edge/analytics/composition/d1";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
 import { canAccessSiteId } from "@/lib/edge/auth/api-key-auth";
@@ -281,7 +287,8 @@ function error(
     | "invalid_cursor"
     | "invalid_input"
     | "internal_error"
-    | "conflict",
+    | "conflict"
+    | "precondition_failed",
   issues?: readonly ApiV1ErrorIssue[],
 ): Response {
   const map = {
@@ -298,6 +305,10 @@ function error(
     invalid_input: [400, "The analysis configuration is invalid"],
     internal_error: [500, "An internal error occurred"],
     conflict: [409, "The resource conflicts with an existing resource"],
+    precondition_failed: [
+      412,
+      "The resource version no longer matches If-Match",
+    ],
   } as const;
   const [status, message] = map[code];
   return jsonError(code, message, status, undefined, request, issues);
@@ -413,8 +424,43 @@ export async function handlePlannedResourceRoute(input: {
   const service = createResourceApplicationService(input.env, {
     validateFunnelConfigForStorage: validateD1FunnelConfigForWrite,
   });
+  const kind = config.operation.startsWith("goals.")
+    ? "goal"
+    : config.operation.startsWith("funnels.")
+      ? "funnel"
+      : null;
+  const conditional =
+    kind !== null && (config.method === "PATCH" || config.method === "DELETE");
+  const idempotent = kind !== null && config.method === "POST";
+  const match = conditional ? request.headers.get("if-match") : null;
+  const idempotency = idempotent
+    ? request.headers.get("idempotency-key")
+    : null;
+  if (match !== null && !/^"[a-f0-9]{64}"$/.test(match))
+    return error(request, "validation_failed");
+  if (idempotency !== null && !/^[!-~]{8,128}$/.test(idempotency))
+    return error(request, "validation_failed");
+  const version = match?.slice(1, -1);
+  const createKey =
+    idempotency === null
+      ? undefined
+      : JSON.stringify(["api-v1", principal.keyId, idempotency]);
   const result = await service.execute(
-    { teamId: principal.teamId, siteIds: principal.siteIds },
+    {
+      teamId: principal.teamId,
+      siteIds: principal.siteIds,
+      ...(kind === "goal"
+        ? {
+            ...(version ? { expectedGoalVersion: version } : {}),
+            ...(createKey ? { goalCreateKey: createKey } : {}),
+          }
+        : kind === "funnel"
+          ? {
+              ...(version ? { expectedFunnelVersion: version } : {}),
+              ...(createKey ? { funnelCreateKey: createKey } : {}),
+            }
+          : {}),
+    },
     config.operation as ApiV1ApplicationOperationId,
     parsed.data as never,
     { signal: request.signal },
@@ -426,7 +472,9 @@ export async function handlePlannedResourceRoute(input: {
       code === "not_found"
         ? "resource_not_found"
         : code === "conflict"
-          ? "conflict"
+          ? version
+            ? "precondition_failed"
+            : "conflict"
           : code === "forbidden"
             ? "missing_scope"
             : code === "invalid_cursor"
@@ -446,7 +494,14 @@ export async function handlePlannedResourceRoute(input: {
     );
   }
   if (config.successStatus === 204) return new Response(null, { status: 204 });
+  const etag =
+    kind === "goal" && !config.operation.endsWith(".list")
+      ? await goalVersion(GoalResourceSchema.parse(result.value))
+      : kind === "funnel" && !config.operation.endsWith(".list")
+        ? await funnelVersion(FunnelResourceSchema.parse(result.value))
+        : undefined;
   return jsonSuccess(result.value, {
+    ...(etag ? { headers: { etag: '"' + etag + '"' } } : {}),
     request,
     status: config.successStatus,
     includeGeneratedAt: !config.operation.startsWith("annotations."),

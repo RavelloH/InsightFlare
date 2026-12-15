@@ -243,6 +243,11 @@ export const GetAnnotationInputSchema = z
     annotationId: SiteIdSchema,
   })
   .strict();
+export const CreateAnnotationBodySchema = AnnotationFieldsSchema;
+export const UpdateAnnotationBodySchema =
+  AnnotationFieldsSchema.partial().refine(
+    (value) => Object.keys(value).length > 0,
+  );
 export const CreateAnnotationInputSchema = AnnotationFieldsSchema.extend({
   siteId: SiteIdSchema,
 }).strict();

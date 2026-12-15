@@ -6,12 +6,7 @@ import { hashPassword, verifyPassword } from "@/lib/edge/admin/auth";
 import { authenticateDocumentClient } from "./cimd";
 import { digest, exchange, opaque } from "./core";
 import { parseProtocolJson } from "./json";
-import {
-  allSupportedScopes,
-  scope,
-  supported,
-  validScopeRequest,
-} from "./scopes";
+import { allSupportedScopes, supported, validScopeRequest } from "./scopes";
 import type { UserOAuthStore } from "./user-store";
 export function error(code = "invalid_request", status = 400) {
   return Response.json({ error: code }, { status });
@@ -146,8 +141,7 @@ export async function oauthEndpoint(
   issuer: string,
 ) {
   const { pathname } = new URL(request.url);
-  const api = pathname === "/.well-known/oauth-protected-resource/api/v1";
-  const resource = issuer + (api ? "/api/v1" : "/mcp");
+  const resource = issuer + "/mcp";
   if (
     request.method === "GET" &&
     pathname === "/.well-known/oauth-authorization-server"
@@ -178,13 +172,13 @@ export async function oauthEndpoint(
     });
   if (
     request.method === "GET" &&
-    (api || pathname === "/.well-known/oauth-protected-resource/mcp")
+    pathname === "/.well-known/oauth-protected-resource/mcp"
   )
     return Response.json({
       resource,
       authorization_servers: [issuer],
       bearer_methods_supported: ["header"],
-      scopes_supported: api ? [scope, "analysis:read"] : supported,
+      scopes_supported: supported,
     });
   if (request.method !== "POST" || request.headers.has("authorization"))
     return error();
@@ -292,7 +286,7 @@ export async function oauthEndpoint(
     },
     clientId,
     resource: form.get("resource") ?? undefined,
-    allowedResources: [issuer + "/mcp", issuer + "/api/v1"],
+    allowedResources: [issuer + "/mcp"],
     scope: form.get("scope") ?? undefined,
   };
   const grant = form.get("grant_type");

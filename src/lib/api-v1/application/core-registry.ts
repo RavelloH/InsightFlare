@@ -2,6 +2,10 @@ import { z } from "zod";
 
 import type { ApiV1ErrorCode } from "@/lib/api-v1/contract/errors";
 import { apiV1SuccessEnvelopeSchema } from "@/lib/api-v1/contract/wire";
+import {
+  cardSchema,
+  dashboardConfigSchema,
+} from "@/lib/custom-dashboards/contract/config";
 
 export type ApiV1CoreRouteId =
   | "core.root"
@@ -9,7 +13,9 @@ export type ApiV1CoreRouteId =
   | "core.token.check"
   | "core.capabilities"
   | "core.team.get"
-  | "core.team.usage";
+  | "core.team.usage"
+  | "core.team.dashboards.list"
+  | "core.team.dashboards.get";
 
 export interface ApiV1CoreRouteDescriptor<Id extends ApiV1CoreRouteId> {
   readonly id: Id;
@@ -108,6 +114,54 @@ export const TeamUsageDataSchema = z
   .object({ sites: z.number().int().nonnegative() })
   .strict();
 
+export const DashboardListQuerySchema = z.strictObject({
+  limit: z.number().int().min(1).max(20).default(20),
+  cursor: z.string().min(1).max(12288).optional(),
+  search: z.string().max(96).default(""),
+});
+export const DashboardGetQuerySchema = z.strictObject({
+  dashboardId: z.string().min(1).max(120),
+  includeConfig: z.boolean().default(false),
+  cardId: z.string().min(1).max(64).optional(),
+});
+export const TeamDashboardSummarySchema = z.strictObject({
+  id: z.string(),
+  teamId: z.string(),
+  visibility: z.literal("team"),
+  name: z.string(),
+  description: z.string(),
+  icon: z.string(),
+  isOwner: z.literal(false),
+  canEdit: z.literal(false),
+  canDelete: z.literal(false),
+  revision: z.number().int(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+  configVersion: z.number().int(),
+  cardCount: z.number().int(),
+});
+export const TeamDashboardDetailSchema = TeamDashboardSummarySchema.extend({
+  config: dashboardConfigSchema.optional(),
+  card: cardSchema.optional(),
+  cards: z
+    .array(
+      z.strictObject({
+        id: z.string(),
+        title: z.string(),
+        visualization: z.string(),
+      }),
+    )
+    .optional(),
+});
+export const TeamDashboardPageSchema = z.strictObject({
+  items: z.array(TeamDashboardSummarySchema),
+  pagination: z.strictObject({
+    limit: z.number().int(),
+    returned: z.number().int(),
+    hasMore: z.boolean(),
+    nextCursor: z.string().nullable(),
+  }),
+});
 export type TokenCheckInput = z.input<typeof TokenCheckSchema>;
 export type RootData = z.infer<typeof RootDataSchema>;
 export type TokenCheckData = z.infer<typeof TokenCheckDataSchema>;
@@ -181,5 +235,39 @@ export const apiV1CoreRouteRegistry = [
     requestSchema: z.undefined(),
     responseSchema: apiV1SuccessEnvelopeSchema(TeamUsageDataSchema),
     declaredErrors: ["method_not_allowed", "internal_error"],
+  },
+  {
+    id: "core.team.dashboards.list",
+    lifecycle: "exposed",
+    method: "GET",
+    path: "/api/v1/team/dashboards",
+    scopes: ["analysis:read"],
+    requestSchema: DashboardListQuerySchema,
+    responseSchema: apiV1SuccessEnvelopeSchema(TeamDashboardPageSchema),
+    declaredErrors: [
+      "validation_failed",
+      "missing_scope",
+      "invalid_cursor",
+      "method_not_allowed",
+      "query_too_expensive",
+      "internal_error",
+    ],
+  },
+  {
+    id: "core.team.dashboards.get",
+    lifecycle: "exposed",
+    method: "GET",
+    path: "/api/v1/team/dashboards/{dashboardId}",
+    scopes: ["analysis:read"],
+    requestSchema: DashboardGetQuerySchema,
+    responseSchema: apiV1SuccessEnvelopeSchema(TeamDashboardDetailSchema),
+    declaredErrors: [
+      "validation_failed",
+      "missing_scope",
+      "resource_not_found",
+      "method_not_allowed",
+      "query_too_expensive",
+      "internal_error",
+    ],
   },
 ] as const satisfies readonly ApiV1CoreRouteDescriptor<ApiV1CoreRouteId>[];

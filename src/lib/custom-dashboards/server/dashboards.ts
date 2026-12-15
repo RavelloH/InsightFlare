@@ -232,7 +232,9 @@ function sourceKey(source: DataSource): string {
 /** A stale reference is grandfathered only at its original identity.
  * Another binding cannot borrow the exemption just because the same site
  * already appears elsewhere in the dashboard. */
-function configSources(config: DashboardConfig): Map<string, DataSource> {
+export function configSources(
+  config: DashboardConfig,
+): Map<string, DataSource> {
   const sources = new Map<string, DataSource>();
   for (const card of config.cards)
     for (const [slotId, slot] of Object.entries(card.slots)) {
@@ -331,7 +333,9 @@ async function validateNewSources(
 }
 
 /** Shared write-time checks for complete configs. */
-function configProblem(config: DashboardConfig): DashboardErrorCode | null {
+export function configProblem(
+  config: DashboardConfig,
+): DashboardErrorCode | null {
   if (incompleteCardIds(config).length > 0) return "dashboard_incomplete_card";
   if (unsupportedSizeCardIds(config).length > 0) return "invalid_dashboard";
   if (!parseBindingFilter(config.defaults.filterDsl))
@@ -414,7 +418,7 @@ async function readBody(request: Request): Promise<unknown | Response> {
   }
 }
 
-function serializeConfig(config: DashboardConfig): string | null {
+export function serializeConfig(config: DashboardConfig): string | null {
   const json = JSON.stringify(config);
   return new TextEncoder().encode(json).byteLength >
     DASHBOARD_LIMITS.configBytes

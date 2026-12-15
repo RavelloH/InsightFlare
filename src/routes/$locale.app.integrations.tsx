@@ -128,7 +128,7 @@ function demoSummary(access: Selection["access"]) {
 function examples() {
   const now = Math.floor(Date.now() / 1000);
   const samples = [
-    ["ChatGPT", "chatgpt.com", "analysis:read analysis:write analysis:delete"],
+    ["ChatGPT", "chatgpt.com", "analysis:read analysis:write"],
     ["Claude Code", "localhost", "analytics_detail:read journey:read"],
     ["Codex", "localhost", "analysis:read"],
     ["Claude", "claude.ai", ""],
@@ -168,7 +168,7 @@ function examples() {
       ...demoSummary(access),
       revision: 1,
       access,
-      resource: i === 4 ? "https://demo.insightflare.net/api/v1" : demoUrl,
+      resource: demoUrl,
       scope: [baseScope, extra].filter(Boolean).join(" "),
       active: Number(i < 3 || i === 4),
       revoked: Number(i === 5),
@@ -257,10 +257,9 @@ function Management({
     q: "",
     team: "",
     status: "",
-    resourceType: "",
     offset: 0,
   });
-  const { q, team, status, offset, resourceType } = filters;
+  const { q, team, status, offset } = filters;
   useEffect(() => {
     const id = setTimeout(
       () =>
@@ -289,7 +288,6 @@ function Management({
         q,
         team,
         status,
-        resourceType,
       });
       const response = await fetch(endpoint + "?" + params, {
         signal,
@@ -320,10 +318,6 @@ function Management({
                           )),
                     )) &&
                   (!status || Boolean(g.active) === (status === "active")) &&
-                  (!resourceType ||
-                    g.resource.endsWith(
-                      resourceType === "api" ? "/api/v1" : "/mcp",
-                    )) &&
                   g.name.toLowerCase().includes(q.toLowerCase()),
               ),
         next: null,
@@ -353,7 +347,7 @@ function Management({
     toast.success(t.revoked);
   }
   const options = demo ? demoTeams : root.teams;
-  const filtered = q || status || team || resourceType || offset;
+  const filtered = q || status || team || offset;
   const hint = failed
     ? t.unavailable
     : mismatch
@@ -363,7 +357,7 @@ function Management({
         : t.addressHint;
   const reset = () => {
     setSearch("");
-    setFilters({ team: "", status: "", resourceType: "", q: "", offset: 0 });
+    setFilters({ team: "", status: "", q: "", offset: 0 });
   };
   return (
     <div className="space-y-4">
@@ -433,22 +427,6 @@ function Management({
                         setFilters({
                           ...filters,
                           team: v === "*" ? "" : v,
-                          offset: 0,
-                        })
-                      }
-                    />
-                    <Picker
-                      label={t.allResources}
-                      value={resourceType || "*"}
-                      options={[
-                        { id: "*", name: t.allResources },
-                        { id: "mcp", name: "MCP" },
-                        { id: "api", name: "REST API" },
-                      ]}
-                      change={(v) =>
-                        setFilters({
-                          ...filters,
-                          resourceType: v === "*" ? "" : v,
                           offset: 0,
                         })
                       }
@@ -617,10 +595,7 @@ function Management({
                                   </div>
                                 </TableCell>
                                 <TableCell className="hidden md:table-cell">
-                                  {g.resource.endsWith("/mcp")
-                                    ? "MCP"
-                                    : "REST API"}{" "}
-                                  · {access}
+                                  MCP · {access}
                                 </TableCell>
                                 <TableCell className="hidden text-muted-foreground lg:table-cell">
                                   {g.last_used_at
@@ -724,9 +699,7 @@ function Management({
                   createdAt: selected.created_at,
                   lastUsedAt: selected.last_used_at,
                   expiresAt: selected.expires_at,
-                  allowedScopes: selected.resource.endsWith("/api/v1")
-                    ? ["analytics:read", "analysis:read"]
-                    : supported,
+                  allowedScopes: supported,
                   systemAdmin: true,
                 }
               : undefined

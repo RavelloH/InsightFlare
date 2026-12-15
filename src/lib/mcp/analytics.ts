@@ -8,6 +8,7 @@ import { executeBoundedBatch } from "@/lib/api-v1/batch/scheduler";
 import {
   AnalyticsTimeRangeInputDtoSchema,
   FilterScopePreferenceDtoSchema,
+  SiteEventFieldValuesQueryDtoSchema,
   SiteQueryFilterDtoSchema,
 } from "@/lib/api-v1/contract/dto/analytics";
 import { createDatabaseRuntime } from "@/lib/db";
@@ -25,6 +26,7 @@ import {
   siteQueryContext,
   teamQueryContext,
 } from "@/lib/edge/analytics/contract";
+import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
 import {
   aggregateFields,
   aggregateFilter,
@@ -35,17 +37,27 @@ import type { Env } from "@/lib/edge/types";
 import { formatFilterDsl } from "@/lib/filter-contract/filter-dsl";
 
 import {
+  type DashboardAccess,
+  dashboardWriteSchemas,
+  runDashboardResource,
+} from "./dashboard-resource";
+import { mcpErrorCode, throwMcpAnalyticsError } from "./errors";
+import {
   canUse,
   type Extra,
   extra,
+  goalWriteSchemas,
   requiredScopes,
+  resourceSubject,
   runExtra,
   subject,
 } from "./operations";
+import { mcpPageSnapshot, wrapMcpPage } from "./page-snapshot";
 
 export interface Principal {
   kind: "oauth" | "apiKey";
   grantId?: string;
+  userId?: string;
   teamId: string;
   siteIds: string[];
   scopes: readonly string[];
@@ -106,6 +118,11 @@ const registry = {
     subject: "site",
     scope: "event_schema:read",
   },
+  event_field_values: {
+    operation: "event-field-values",
+    subject: "site",
+    scope: "event_schema:read",
+  },
   realtime: { operation: "realtime", subject: "site", scope: "analytics:read" },
   goal_summary: {
     operation: "goal-summary",
@@ -156,11 +173,21 @@ const queryTypes = z.enum(
   ],
 );
 export function queryScopes(value: unknown) {
-  const q = value as { type?: unknown; filter?: { type?: unknown } } | null;
+  const q = value as {
+    type?: unknown;
+    filter?: { type?: unknown };
+    params?: { referenceFilter?: { type?: unknown } };
+  } | null;
   const type = queryTypes.safeParse(q?.type);
   return [
     ...(type.success ? [registry[type.data].scope] : []),
-    ...(q?.filter?.type === "saved" ? ["analysis:read"] : []),
+    ...(q?.filter?.type === "saved" ||
+    q?.params?.referenceFilter?.type === "saved"
+      ? ["analysis:read"]
+      : []),
+    ...(type.success && type.data === "event_field_values"
+      ? ["analytics_detail:read"]
+      : []),
   ];
 }
 const pageLimit = z.number().int().min(1).max(100).default(20);
@@ -169,6 +196,11 @@ const interval = z.enum(["hour", "day", "week", "month"]).default("day");
 const resourceId = z.string().min(1).max(120);
 const comparisonParams = z.strictObject({
   reference: AnalyticsTimeRangeInputDtoSchema,
+  referenceFilter: SiteQueryFilterDtoSchema.nullable()
+    .optional()
+    .describe(
+      "Omit to reuse the current filter; null for an unfiltered reference; otherwise supply a separate filter.",
+    ),
   metrics: z
     .array(
       z.enum([
@@ -186,8 +218,16 @@ const comparisonParams = z.strictObject({
 });
 const performanceMetric = z.enum(["ttfb", "fcp", "lcp", "cls", "inp"]);
 const options = {
-  team_sites: z.strictObject({ ...list, interval }),
-  comparison: comparisonParams,
+  team_sites: z.strictObject({
+    ...list,
+    interval: interval
+      .removeDefault()
+      .optional()
+      .describe("Include per-site trend only when an interval is specified."),
+  }),
+  comparison: comparisonParams.extend({
+    interval: interval.removeDefault().optional(),
+  }),
   comparison_breakdown: comparisonParams.extend({
     dimension,
     limit: pageLimit,
@@ -213,6 +253,14 @@ const options = {
   event_types: z.strictObject(list),
   event_detail: z.strictObject({ eventName: resourceId, interval }),
   event_fields: z.strictObject({ ...list, eventName: resourceId.optional() }),
+  event_field_values: SiteEventFieldValuesQueryDtoSchema.pick({
+    eventName: true,
+    fieldPath: true,
+    fieldValueType: true,
+    search: true,
+  })
+    .extend(list)
+    .strict(),
   realtime: z.strictObject({}),
   goal_summary: z.strictObject({ goalId: resourceId }),
   goal_timeseries: z.strictObject({ goalId: resourceId, interval }),
@@ -269,8 +317,13 @@ export const schemas = {
       "capability",
     ]),
     search: z.string().max(96).default(""),
-    subject: subject.optional(),
-    resourceType: z.enum(["goal", "funnel", "saved_filter"]).optional(),
+    teamId: resourceId
+      .optional()
+      .describe("Filter site discovery to this team."),
+    subject: resourceSubject.optional(),
+    resourceType: z
+      .enum(["goal", "funnel", "saved_filter", "annotation", "dashboard"])
+      .optional(),
     cursor: z.string().max(120).optional(),
     limit: z.number().int().min(1).max(100).default(20),
   }),
@@ -289,7 +342,7 @@ export const schemas = {
     filter: SiteQueryFilterDtoSchema,
   }),
   get_help: z.strictObject({
-    item: queryTypes.optional(),
+    item: z.union([queryTypes, z.literal("dashboard")]).optional(),
     topic: z.string().max(64).optional(),
     detail: z.enum(["brief", "full", "schema"]).optional(),
   }),
@@ -307,7 +360,7 @@ export const help = {
   query_batch:
     "Run up to eight independent queries with unique IDs and one captured clock.",
   process_filter:
-    "Validate, normalize, explain, combine or convert site filters. DSL, inline and team-visible saved references are accepted for permitted fields.",
+    "Validate, normalize, explain, combine or convert site filters. DSL, inline and accessible saved references are accepted for permitted fields.",
   get_help: "List tools or request a tool schema by topic.",
 };
 export type Tool = keyof typeof schemas;
@@ -322,6 +375,8 @@ function allowedQueryTypes(principal: ScopePrincipal) {
   return queryTypes.options.filter(
     (type) =>
       principal.scopes.includes(registry[type].scope) &&
+      (type !== "event_field_values" ||
+        principal.scopes.includes("analytics_detail:read")) &&
       (registry[type].scope !== "event_schema:read" ||
         principal.kind === "oauth"),
   );
@@ -331,7 +386,15 @@ export function mcpAuthorizationHints() {
     method:
       "Register requested scopes if necessary, then start a new PKCE authorization with explicit consent.",
     queryScopes: Object.fromEntries(
-      queryTypes.options.map((t) => [t, requiredScopes(registry[t].scope)]),
+      queryTypes.options.map((t) => [
+        t,
+        [
+          ...new Set([
+            ...requiredScopes(registry[t].scope),
+            ...(t === "event_field_values" ? ["analytics_detail:read"] : []),
+          ]),
+        ],
+      ]),
     ),
     journeyScopes: requiredScopes("journey:read"),
     scopesByTool: Object.fromEntries(
@@ -342,12 +405,141 @@ export function mcpAuthorizationHints() {
     ),
   };
 }
+const helpSite = { type: "site", id: "<site id>" };
+const helpRange = { kind: "preset", preset: "last_7_days", timeZone: "UTC" };
+const queryHelpExample = {
+  type: "overview",
+  subject: helpSite,
+  timeRange: helpRange,
+};
+const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
+  get_context: {
+    example: {},
+    notes: [
+      "OAuth scopes are a ceiling. Discover the effective team and site permissions before querying.",
+    ],
+  },
+  discover: {
+    example: { type: "site", teamId: "<team id>", limit: 20 },
+    notes: [
+      "Use the returned cursor for additional pages. Empty teams are valid.",
+      "Use type resource with a site subject and resourceType to find analysis definitions.",
+    ],
+  },
+  query: {
+    example: queryHelpExample,
+    notes: [
+      "Get query-specific parameters with get_help(topic=query,item=...).",
+      "Absolute end is exclusive; presets use calendar days in the specified IANA time zone.",
+      "Reuse the same time range, subject and filters when continuing a cursor. A frozen time window is not a database snapshot.",
+      "UV and sessions are distinct counts and are not additive across breakdown cells.",
+    ],
+  },
+  query_batch: {
+    example: { queries: [{ id: "overview", ...queryHelpExample }] },
+    notes: [
+      "At most 8 queries; unique IDs are required. Results are independent and partial failures contain an error code.",
+      "A batch shares a clock, not a database snapshot. Reduce page sizes or split queries when a response is too large.",
+    ],
+  },
+  process_filter: {
+    example: {
+      subject: helpSite,
+      action: "validate",
+      filter: { type: "dsl", expression: 'geo.country eq "US"' },
+    },
+    notes: [
+      "For combine supply other and operator (and/or). Preserve the returned scope when converting.",
+      "Saved filters require analysis:read and resource visibility to the current identity. Discover filter_field for the currently supported fields.",
+    ],
+  },
+  get_help: {
+    example: { topic: "query", item: "team_sites", detail: "schema" },
+    notes: [
+      "Use brief for an overview, full for a workflow example, and schema for exact input definitions.",
+    ],
+  },
+  get_resource: {
+    example: {
+      subject: helpSite,
+      type: "goal",
+      id: "<goal id>",
+      view: "definition",
+    },
+    notes: [
+      "Discover resource IDs first. Use data or both with timeRange to request analysis results.",
+    ],
+  },
+  save_resource: {
+    example: {
+      subject: helpSite,
+      type: "goal",
+      action: "create",
+      dryRun: true,
+      data: { name: "US visitors", filterDsl: 'geo.country eq "US"' },
+    },
+    notes: [
+      "Dry run validates without writing. Execute create with a unique idempotencyKey. Update requires id and expectedVersion from get_resource.",
+    ],
+  },
+  delete_resource: {
+    example: { subject: helpSite, type: "goal", id: "<goal id>" },
+    notes: [
+      "First request returns a preview. Repeat with confirmId and expectedVersion to delete or archive.",
+    ],
+  },
+  search_records: {
+    example: {
+      subject: helpSite,
+      type: "event",
+      timeRange: helpRange,
+      page: { limit: 20 },
+    },
+    notes: [
+      "Maximum seven days. Visitor/session and related events require journey:read. Pass pagination.nextCursor unchanged for the next page.",
+    ],
+  },
+  get_record: {
+    example: {
+      subject: helpSite,
+      type: "session",
+      id: "<session id>",
+      timeRange: helpRange,
+    },
+    notes: [
+      "Use the same resolved range as the list. Identity, URLs and payload are excluded.",
+    ],
+  },
+  query_system: {
+    example: { type: "task_runs", limit: 20 },
+    notes: [
+      "Use tasks for aggregated performance or task_runs to list individual run IDs. Instance administrator and system:read required.",
+    ],
+  },
+  get_system_detail: {
+    example: { type: "task_run", id: "<run id>" },
+    notes: [
+      "Get a run ID from query_system(type=task_runs). Logs and error messages are excluded.",
+    ],
+  },
+};
 export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
   const allowedTypes = allowedQueryTypes(principal);
   const { topic: requested, detail, item } = schemas.get_help.parse(args);
   if (requested !== undefined && !Object.hasOwn(schemas, requested))
     throw Error("invalid_topic");
   const topic = requested as Tool | undefined;
+  if (item === "dashboard") {
+    if (topic !== "save_resource" || !visible(topic, principal))
+      throw Error("invalid_topic");
+    return {
+      item,
+      dataSchemas: dashboardWriteSchemas(),
+      notes: [
+        "Use subject {type:personal} or {type:team,id}. The subject fixes teamId. For updates pass the current revision as expectedVersion. All data sources must be covered by the grant.",
+      ],
+    };
+  }
   if (item) {
     if (topic !== "query") throw Error("invalid_topic");
     return {
@@ -355,9 +547,21 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
       operation: registry[item].operation,
       available: allowedTypes.includes(item),
       subject: registry[item].subject,
-      requiredScopes: requiredScopes(registry[item].scope),
+      requiredScopes: [
+        ...new Set([
+          ...requiredScopes(registry[item].scope),
+          ...(item === "event_field_values" ? ["analytics_detail:read"] : []),
+        ]),
+      ],
       params: z.toJSONSchema(options[item], { io: "input" }),
       scope: registry[item].scope,
+      ...(item === "team_sites"
+        ? {
+            notes: [
+              "Trends are omitted unless interval is explicitly provided.",
+            ],
+          }
+        : {}),
       example: {
         type: item,
         subject:
@@ -377,40 +581,16 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
   if (!visible(topic, principal)) throw Error("denied");
   return {
     description: help[topic],
-    ...(detail === "full"
-      ? {
-          limits: {
-            queries: 8,
-            rangeDays: 366,
-            retentionDays: 90,
-            hourlyDays: 31,
-            responseBytes: 65536,
-          },
-          workflow: [
-            "Discover site IDs",
-            "Validate the scope and filter",
-            "Execute with an explicit reporting time zone",
-          ],
-          example: {
-            type: "overview",
-            subject: { type: "site", id: "<site id>" },
-            timeRange: {
-              kind: "preset",
-              preset: "last_7_days",
-              timeZone: "UTC",
-            },
-            filter: { type: "dsl", expression: 'geo.country eq "US"' },
-          },
-          time: "Absolute end is exclusive. A batch shares a clock, not a database snapshot.",
-          filter:
-            "Combine two filters with other and operator (and/or). Keep scope with converted expressions. Saved filters require analysis:read and team visibility.",
-        }
+    ...(detail === "full" ? toolGuides[topic] : {}),
+    ...(topic === "query" || topic === "process_filter"
+      ? { fields, savedFilters: principal.scopes.includes("analysis:read") }
       : {}),
-    fields,
-    savedFilters: principal.scopes.includes("analysis:read"),
     ...(detail === "schema"
       ? {
           schema: z.toJSONSchema(schemas[topic], { io: "input" }),
+          ...(topic === "save_resource"
+            ? { dataSchemas: goalWriteSchemas() }
+            : {}),
           ...(topic === "query"
             ? {
                 params: Object.fromEntries(
@@ -472,7 +652,13 @@ export async function executeMcpQueryBatch<T>(
                 ].includes(q.type)
               ? 4
               : 2,
-        run: (abort: AbortSignal) => run(q, abort),
+        run: async (abort: AbortSignal) => {
+          try {
+            return { ok: true as const, value: await run(q, abort) };
+          } catch (error) {
+            return { ok: false as const, error: mcpErrorCode(error) };
+          }
+        },
       })),
       {
         maxConcurrency: 2,
@@ -482,11 +668,12 @@ export async function executeMcpQueryBatch<T>(
       },
     ),
   );
+  const normalized = results.map((r) => (r.ok ? { id: r.id, ...r.value } : r));
   // Account for both the structured object and the JSON escaped in SDK text.
   // Reserve space for every error first, then admit smaller results first.
   const size = (r: unknown) =>
     serializedUtf8ByteLength(r) + serializedUtf8ByteLength(JSON.stringify(r));
-  const bounded = results.map((r) => ({
+  const bounded = normalized.map((r) => ({
     id: r.id,
     ok: false as const,
     error: {
@@ -496,14 +683,14 @@ export async function executeMcpQueryBatch<T>(
   }));
   let remaining = 60000 - bounded.reduce((total, r) => total + size(r), 0);
   const included = new Set<number>();
-  for (const { index, cost } of results
+  for (const { index, cost } of normalized
     .map((r, index) => ({ index, cost: size(r) - size(bounded[index]) }))
     .sort((a, b) => a.cost - b.cost)) {
     if (cost > remaining) break;
     included.add(index);
     remaining -= cost;
   }
-  const output = results.map((r, index) =>
+  const output = normalized.map((r, index) =>
     included.has(index) ? r : bounded[index],
   );
   return {
@@ -525,7 +712,12 @@ export function toolsFor(
   const allowedTypes = allowedQueryTypes(principal);
   const db = createDatabaseRuntime(env.DB);
   const now = capturedAtMs;
-  const definitions = createAnalysisDefinitionReader(env, principal);
+  const actorUserId = principal.kind === "oauth" ? principal.userId : undefined;
+  const definitions = createAnalysisDefinitionReader(
+    env,
+    principal,
+    actorUserId,
+  );
   const fingerprints = new WeakMap<object, string>();
   const sites = new Map<string, Promise<unknown>>();
   async function authorize(id: string) {
@@ -581,13 +773,45 @@ export function toolsFor(
     const siteId = input.subject.id;
     const team = input.subject.type === "team";
     const entry = registry[input.type];
-    if (
-      (team && (siteId !== teamId || access.kind === "none")) ||
-      (entry.subject !== "both" && entry.subject !== input.subject.type)
-    )
-      throw Error("denied");
+    if (team && siteId !== teamId) throw Error("denied");
+    if (entry.subject !== "both" && entry.subject !== input.subject.type)
+      throw Error("unsupported_subject");
+    const allowedSiteIds =
+      team && all
+        ? (
+            await db.all<{ id: string }>({
+              sql: "SELECT id FROM sites WHERE team_id=? ORDER BY id",
+              bindings: [teamId],
+            })
+          ).results.map((row) => row.id)
+        : [...siteIds].sort();
     const document = await filters(team ? "" : siteId, input.filter, abort);
-    const range = resolveApiV1TimeRange(input.timeRange, now);
+    const validated = options[input.type].parse(input.params ?? {});
+    const {
+      cursor: suppliedCursor,
+      limit: _pageLimit,
+      ...pageIdentity
+    } = validated as Record<string, unknown>;
+    const snapshot = await mcpPageSnapshot(
+      env,
+      input.timeRange,
+      now,
+      typeof suppliedCursor === "string" ? suppliedCursor : undefined,
+      [
+        input.type,
+        input.subject,
+        teamId,
+        allowedSiteIds,
+        principal.grantId ?? principal.kind,
+        [...principal.scopes].sort(),
+        document,
+        input.scope,
+        pageIdentity,
+      ],
+    );
+    if (!isReportingTimeZone(input.timeRange.timeZone ?? "UTC"))
+      throw Error("invalid_time_zone");
+    const range = resolveApiV1TimeRange(input.timeRange, snapshot.capturedAtMs);
     if (
       !range ||
       Date.parse(range.to) - Date.parse(range.from) > 366 * 86400000
@@ -597,11 +821,13 @@ export function toolsFor(
       Date.parse(range.from),
       Date.parse(range.to),
       range.timeZone,
-      now,
+      snapshot.capturedAtMs,
     );
     const op = entry.operation;
-    const params = input.params ?? {};
-    const validated = options[input.type].parse(params);
+    const params =
+      suppliedCursor === undefined
+        ? (input.params ?? {})
+        : { ...input.params, cursor: snapshot.cursor };
     const days = (Date.parse(range.to) - Date.parse(range.from)) / 86400000;
     if (
       (op === "retention" && days > 90) ||
@@ -623,6 +849,11 @@ export function toolsFor(
         : op === "comparison"
           ? options.comparison.parse(params)
           : null;
+    if (
+      comparison &&
+      !isReportingTimeZone(comparison.reference.timeZone ?? "UTC")
+    )
+      throw Error("invalid_time_zone");
     const reference = comparison
       ? resolveApiV1TimeRange(comparison.reference, now)
       : null;
@@ -633,7 +864,21 @@ export function toolsFor(
         Date.parse(reference.to) - Date.parse(reference.from) > 366 * 86400000)
     )
       throw Error("invalid_range");
+    const referenceDocument =
+      comparison?.referenceFilter === undefined
+        ? document
+        : await filters(
+            team ? "" : siteId,
+            comparison.referenceFilter ?? undefined,
+            abort,
+          );
     const plan = createScopedFilterPlan(op, document, scopePreference);
+    const referenceScope = reconcileFilterScopePreferences(
+      input.scope ?? "auto",
+      savedFilterScopePreferenceFromDocument(referenceDocument) ?? "auto",
+    );
+    if (comparison)
+      createScopedFilterPlan(op, referenceDocument, referenceScope);
     if (input.mode !== "execute")
       return {
         operation: op,
@@ -645,7 +890,6 @@ export function toolsFor(
         params: validated,
         executed: false,
       };
-    const allowedSiteIds = [...siteIds].sort();
     const base = team
       ? teamQueryContext(teamId, "api-v1", allowedSiteIds)
       : siteQueryContext(siteId, "api-v1");
@@ -680,8 +924,8 @@ export function toolsFor(
           if (!reference || !comparison) throw Error("invalid_range");
           const baseComparison = {
             context,
-            scopePreference,
-            current: { time, filters: document },
+            scopePreference: input.scope ?? "auto",
+            current: { time, filters: document, scopePreference },
             reference: {
               time: createQueryTime(
                 Date.parse(reference.from),
@@ -689,9 +933,18 @@ export function toolsFor(
                 reference.timeZone,
                 now,
               ),
-              filters: document,
+              filters: referenceDocument,
+              scopePreference: referenceScope,
             },
             metrics: comparison.metrics,
+            ...(op === "comparison" &&
+            "interval" in comparison &&
+            comparison.interval
+              ? {
+                  interval: comparison.interval,
+                  trendMetrics: comparison.metrics,
+                }
+              : {}),
           };
           if (op === "comparison-breakdown") {
             const { dimension, limit } =
@@ -760,6 +1013,19 @@ export function toolsFor(
             { ...baseQuery, ...other, page: { limit, cursor }, limit },
             execution,
           );
+        }
+        case "event-field-values": {
+          const result = await runtime.execute(
+            op,
+            {
+              ...baseQuery,
+              siteId,
+              ...options.event_field_values.parse(params),
+            },
+            execution,
+          );
+          if (!result.ok) return result;
+          return { ...result, data: result.data.data };
         }
         case "event-fields": {
           const result = await runtime.execute(
@@ -834,8 +1100,8 @@ export function toolsFor(
             { ...baseQuery, siteId, mode: "active-visitors" },
             execution,
           );
-          if (!live.ok || !("activeNow" in live.data))
-            throw Error("query_failed");
+          if (!live.ok) throwMcpAnalyticsError(live.error);
+          if (!("activeNow" in live.data)) throw Error("query_failed");
           return {
             ...live,
             data: { activeNow: live.data.activeNow, asOf: now },
@@ -911,24 +1177,80 @@ export function toolsFor(
       }
     }
     const result = await dispatch();
-    if (!result.ok) throw Error("query_failed");
+    if (!result.ok) throwMcpAnalyticsError(result.error);
+    const meta =
+      op === "realtime"
+        ? {
+            capturedAtMs: now,
+            source: result.meta.source,
+            approximateVisitors: result.meta.approximateVisitors,
+          }
+        : result.meta;
     return {
-      data: result.data,
+      data: await wrapMcpPage(result.data, snapshot),
       meta: {
-        ...result.meta,
+        ...meta,
         resolvedRange: op === "realtime" ? undefined : range,
         referenceRange: reference ?? undefined,
         savedFilterFingerprint: fingerprints.get(document),
       },
     };
   }
+  const dashboardAccess: DashboardAccess = {
+    scopes: principal.scopes,
+    allowWholeTeam: all,
+    resolveTeam: async (id) => {
+      if (id !== teamId) return null;
+      const rows = await db.all<{ id: string }>({
+        sql: "SELECT id FROM sites WHERE team_id=?",
+        bindings: [teamId],
+      });
+      return {
+        scopes: principal.scopes,
+        siteIds: rows.results
+          .map((row) => row.id)
+          .filter((id) => all || siteIds.includes(id)),
+      };
+    },
+  };
   return async (name: Tool, args: unknown) => {
     if (!visible(name, principal)) throw Error("denied");
+    if (principal.kind === "apiKey") {
+      if (name === "get_resource") {
+        const input = extra.get_resource.schema.parse(args);
+        if (input.type === "dashboard") {
+          if (input.subject.type !== "team") throw Error("unsupported_subject");
+          return runDashboardResource(env, dashboardAccess, name, {
+            ...input,
+            subject: input.subject,
+          });
+        }
+      }
+      if (name === "discover") {
+        const input = schemas.discover.parse(args);
+        if (input.type === "resource" && input.resourceType === "dashboard") {
+          if (input.subject?.type !== "team")
+            throw Error("unsupported_subject");
+          return runDashboardResource(env, dashboardAccess, name, {
+            ...input,
+            subject: input.subject,
+          });
+        }
+      }
+    }
+
     switch (name) {
       case "get_resource": {
-        const { subject, type, id, view, timeRange } =
+        const { subject, type, id, view, timeRange, includeConfig, cardId } =
           extra.get_resource.schema.parse(args);
-        if (view === "definition" && timeRange) throw Error("invalid_input");
+        if (
+          includeConfig !== undefined ||
+          cardId !== undefined ||
+          (view === "definition" && timeRange) ||
+          (type === "annotation" && view !== "definition")
+        )
+          throw Error("invalid_input");
+        if (subject.type !== "site") throw Error("unsupported_subject");
         const definition = await runExtra(
           name,
           args,
@@ -939,6 +1261,7 @@ export function toolsFor(
           now,
           principal.grantId,
           principal.scopes,
+          actorUserId,
         );
         if (view === "definition") return definition;
         const data = await run(
@@ -968,6 +1291,7 @@ export function toolsFor(
           now,
           principal.grantId,
           principal.scopes,
+          actorUserId,
         );
       case "get_help":
         return describeMcpTool(principal, args);
@@ -991,7 +1315,9 @@ export function toolsFor(
           search,
           subject: target,
           resourceType,
+          teamId: requestedTeamId,
         } = schemas.discover.parse(args);
+        if (requestedTeamId && type !== "site") throw Error("invalid_input");
         if (type === "team")
           return {
             team: await db.first({
@@ -1001,15 +1327,39 @@ export function toolsFor(
           };
         if (type === "dimension") return { dimensions: fields };
         if (type === "resource") {
-          if (!target || !canReadDefinitions || !resourceType)
+          if (
+            !target ||
+            target.type !== "site" ||
+            !canReadDefinitions ||
+            !resourceType
+          )
             throw Error("denied");
           await authorize(target.id);
+          if (resourceType === "annotation") {
+            const rows = await db.all<{
+              id: string;
+              title: string;
+              occurredAt: number;
+            }>({
+              sql: "SELECT id,title,occurred_at AS occurredAt FROM annotations WHERE site_id=? AND id>? AND instr(lower(title),lower(?))>0 ORDER BY id LIMIT ?",
+              bindings: [target.id, cursor ?? "", search, limit + 1],
+            });
+            return {
+              items: rows.results.slice(0, limit),
+              hasMore: rows.results.length > limit,
+              cursor:
+                rows.results.length > limit ? rows.results[limit - 1].id : null,
+            };
+          }
           const saved = resourceType === "saved_filter";
           const rows = await db.all<{ id: string; name: string }>({
-            sql: `SELECT id,name FROM ${saved ? "saved_filters" : "analysis_definitions"} WHERE site_id=? AND ${saved ? "visibility='team'" : "archived_at IS NULL AND kind=?"} AND id>? AND instr(lower(name),lower(?))>0 ORDER BY id LIMIT ?`,
+            sql: saved
+              ? "SELECT id,name,visibility,(owner_user_id=?) AS isOwner FROM saved_filters WHERE site_id=? AND (visibility='team' OR owner_user_id=?) AND id>? AND instr(lower(name),lower(?))>0 ORDER BY id LIMIT ?"
+              : "SELECT id,name FROM analysis_definitions WHERE site_id=? AND archived_at IS NULL AND kind=? AND id>? AND instr(lower(name),lower(?))>0 ORDER BY id LIMIT ?",
             bindings: [
-              target.id,
-              ...(saved ? [] : [resourceType]),
+              ...(saved
+                ? [actorUserId ?? "", target.id, actorUserId ?? ""]
+                : [target.id, resourceType]),
               cursor ?? "",
               search,
               limit + 1,
@@ -1038,6 +1388,8 @@ export function toolsFor(
               (t) => registry[t].subject !== "team",
             ),
           };
+        if (requestedTeamId && requestedTeamId !== teamId)
+          return { sites: [], hasMore: false, cursor: null };
         const rows = await db.all<{ id: string }>({
           sql: "SELECT id,name,domain FROM sites WHERE team_id=? AND id>? AND instr(lower(name||' '||domain),lower(?))>0 AND (?=1 OR id IN (SELECT value FROM json_each(?))) ORDER BY id LIMIT ?",
           bindings: [

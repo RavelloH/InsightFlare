@@ -395,6 +395,31 @@ export function buildApiV1OpenApiPaths(): ApiV1OpenApiPaths {
             doc,
             aliases,
           );
+    const versionedResource =
+      /^(goals|funnels)\.(get|create|update|delete)$/.test(operationId);
+    if (versionedResource && route.method === "POST") {
+      parameters.push({
+        name: "Idempotency-Key",
+        in: "header",
+        required: false,
+        description:
+          "Reuse an 8–128 character key to retry the same creation with the same API key and site. Reusing it for a different definition is rejected.",
+        schema: { type: "string", minLength: 8, maxLength: 128 },
+      });
+    }
+    if (
+      versionedResource &&
+      (route.method === "PATCH" || route.method === "DELETE")
+    ) {
+      parameters.push({
+        name: "If-Match",
+        in: "header",
+        required: false,
+        description:
+          "Pass the quoted ETag from the latest resource response. A stale version returns HTTP 412; omission retains unconditional writes.",
+        schema: { type: "string" },
+      });
+    }
     const bodySchema = requestSchema
       ? describeProperties(
           schemaWithoutPathParameters(route.path, requestSchema, aliases),
@@ -430,6 +455,15 @@ export function buildApiV1OpenApiPaths(): ApiV1OpenApiPaths {
             : {
                 description: "Successful response.",
                 headers: {
+                  ...(versionedResource
+                    ? {
+                        ETag: {
+                          description:
+                            "Quoted resource version for conditional writes.",
+                          schema: { type: "string" },
+                        },
+                      }
+                    : {}),
                   "X-Request-Id": {
                     required: true,
                     schema: { type: "string", minLength: 1 },

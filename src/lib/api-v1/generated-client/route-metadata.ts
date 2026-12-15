@@ -57,6 +57,20 @@ export const apiV1GeneratedRouteMetadata = {
     path: "/api/v1/team/usage",
     lifecycle: "exposed",
   },
+  "core.team.dashboards.list": {
+    id: "core.team.dashboards.list",
+    operationId: "core.team.dashboards.list",
+    method: "GET",
+    path: "/api/v1/team/dashboards",
+    lifecycle: "exposed",
+  },
+  "core.team.dashboards.get": {
+    id: "core.team.dashboards.get",
+    operationId: "core.team.dashboards.get",
+    method: "GET",
+    path: "/api/v1/team/dashboards/{dashboardId}",
+    lifecycle: "exposed",
+  },
   "site.analytics.comparison": {
     id: "site.analytics.comparison",
     operationId: "site.analytics.comparison",

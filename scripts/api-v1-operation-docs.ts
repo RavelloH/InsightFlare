@@ -231,6 +231,66 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
     summary: "Get current team",
     description: "Returns the team that owns the API key.",
   },
+  "core.team.dashboards.list": {
+    summary: "List shared team dashboards",
+    description:
+      "Lists team-visible dashboards whose data sources are covered by the API key. Personal and private dashboards are excluded.",
+  },
+  "core.team.dashboards.get": {
+    summary: "Get shared team dashboard",
+    description:
+      "Returns a shared dashboard and card summaries, or explicitly selected configuration or card. Does not execute dashboard analytics.",
+    responseExample: {
+      data: {
+        id: "dashboard_123",
+        teamId: "team_123",
+        visibility: "team",
+        name: "Traffic overview",
+        description: "Weekly website traffic",
+        icon: "dashboard",
+        isOwner: false,
+        canEdit: false,
+        canDelete: false,
+        revision: 3,
+        createdAt: 1797250000,
+        updatedAt: 1797250300,
+        configVersion: 1,
+        cardCount: 1,
+        config: {
+          defaults: {},
+          cards: [
+            {
+              id: "views",
+              title: "Views",
+              visualization: { type: "metric", options: {} },
+              slots: {
+                value: {
+                  type: {
+                    definitionId: "traffic.views",
+                    shape: "scalar",
+                    semanticParams: {},
+                  },
+                  bindings: [
+                    {
+                      id: "views-binding",
+                      source: { type: "site", siteId: "site_123" },
+                      context: { filterMode: "inherit" },
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+          layout: {
+            baseColumns: 6,
+            items: [{ cardId: "views", size: "cube" }],
+            overrides: {},
+          },
+        },
+      },
+      meta: { requestId: "req_dashboard_123" },
+    },
+  },
   "core.team.usage": {
     summary: "Get team usage",
     description: "Returns the team's usage, such as the number of sites.",

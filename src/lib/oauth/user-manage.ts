@@ -2,11 +2,12 @@ import { requireSession } from "@/lib/edge/auth/session-auth";
 import type { Env } from "@/lib/edge/types";
 
 import { oauthClientType } from "./client-presentation";
-import { grantSiteAccess } from "./grant-access";
+import { grantSiteAccess, grantTeamAccess } from "./grant-access";
 import { body, error, unique } from "./http";
 import type { UserOAuthStore } from "./user-store";
 
 const reachable = `FROM team_members m JOIN sites s ON s.team_id=m.team_id WHERE m.user_id=g.user_id AND ${grantSiteAccess}`;
+const reachableTeams = `FROM team_members m WHERE m.user_id=g.user_id AND ${grantTeamAccess}`;
 const epoch =
   "EXISTS(SELECT 1 FROM configs WHERE config_key='instance' AND json_extract(value_json,'$.epoch')=? AND json_extract(value_json,'$.publicOrigin')=?)";
 const live =
@@ -30,13 +31,12 @@ export async function manageUserGrants(
       offset = Number(p.get("offset") ?? 0),
       team = p.get("team") ?? "",
       q = p.get("q")?.trim() ?? "",
-      status = p.get("status") ?? "",
-      resourceType = p.get("resourceType") ?? "";
+      status = p.get("status") ?? "";
     if (
       !unique(p) ||
       team.length > 128 ||
       q.length > 128 ||
-      !["", "mcp", "api"].includes(resourceType) ||
+      !["", "mcp"].includes(p.get("resourceType") ?? "") ||
       !["", "active", "inactive"].includes(status) ||
       !Number.isSafeInteger(offset) ||
       offset < 0 ||
@@ -66,23 +66,20 @@ export async function manageUserGrants(
     const result = await store.db.all<Row>({
       sql: `WITH listing AS (
       SELECT g.id,g.client_id,c.name,g.redirect_uri,g.resource,g.scope,g.access_mode,g.revision,g.revoked_at IS NOT NULL AS revoked,min(g.expires_at,c.expires_at) AS expires_at,g.created_at,g.last_used_at,
-      (${live} AND EXISTS(SELECT 1 ${reachable}) AND EXISTS(SELECT 1 FROM oauth_credentials a WHERE a.grant_id=g.id AND a.version=g.version AND a.kind IN ('access','refresh') AND a.consumed_by IS NULL AND a.expires_at>unixepoch())) AS active
+      (${live} AND EXISTS(SELECT 1 ${reachableTeams}) AND EXISTS(SELECT 1 FROM oauth_credentials a WHERE a.grant_id=g.id AND a.version=g.version AND a.kind IN ('access','refresh') AND a.consumed_by IS NULL AND a.expires_at>unixepoch())) AS active
       FROM oauth_grants g JOIN oauth_clients c ON c.id=g.client_id
-      WHERE g.user_id=? AND g.resource IN (?,?) AND (?='' OR g.resource=?) AND (?='' OR EXISTS(SELECT 1 ${reachable} AND m.team_id=?)) AND instr(lower(c.name),lower(?))>0 AND ${epoch}
+      WHERE g.user_id=? AND g.resource=? AND (?='' OR EXISTS(SELECT 1 ${reachableTeams} AND m.team_id=?)) AND instr(lower(c.name),lower(?))>0 AND ${epoch}
       ), paged AS (SELECT * FROM listing WHERE (?='' OR active=?) ORDER BY created_at DESC,id LIMIT 51 OFFSET ?)
       SELECT p.*,
       CASE g.access_mode WHEN 'sites' THEN (SELECT json_group_array(site_id) FROM oauth_grant_sites WHERE grant_id=g.id) WHEN 'teams' THEN (SELECT json_group_array(team_id) FROM oauth_grant_teams WHERE grant_id=g.id) ELSE '[]' END AS selected,
       (SELECT count(*) ${reachable}) AS site_count,
-      (SELECT count(DISTINCT m.team_id) ${reachable}) AS team_count,
+      (SELECT count(DISTINCT m.team_id) ${reachableTeams}) AS team_count,
       (SELECT s.name ${reachable} ORDER BY s.id LIMIT 1) AS site_name,
-      (SELECT t.name FROM teams t WHERE t.id=(SELECT m.team_id ${reachable} ORDER BY m.team_id LIMIT 1)) AS team_name
+      (SELECT t.name FROM teams t WHERE t.id=(SELECT m.team_id ${reachableTeams} ORDER BY m.team_id LIMIT 1)) AS team_name
       FROM paged p JOIN oauth_grants g ON g.id=p.id ORDER BY p.created_at DESC,p.id`,
       bindings: [
         user,
         issuer + "/mcp",
-        issuer + "/api/v1",
-        resourceType,
-        issuer + (resourceType === "api" ? "/api/v1" : "/mcp"),
         team,
         team,
         q,
