@@ -485,6 +485,92 @@ describe("Event hourly aggregation", () => {
     expect(rollups()[0]).toMatchObject({ event_count: 1 });
   });
 
+  it("reuses a fully known wide catalog without repeating discovery writes", async () => {
+    const { db, runtime, insert, rollups, state } = setup();
+    const props = { a: 1, b: 2, c: 3, d: 4, e: "seen", ok: true };
+    insert(1, "wide", 10 * H, props);
+    insert(1, "wide", 11 * H, props);
+    insert(1, "wide", 12 * H, { ...props, e: "new" });
+    const tokens = new Map<number, string>();
+    const step = (rt: DatabaseRuntime = runtime) =>
+      runAggregationStep({ db: rt, sitePk: 1, now: NOW, tokens });
+    await step();
+    await step();
+    await step();
+    expect(await step()).toBe("cataloged");
+    expect(await step()).toBe("published");
+    await step();
+    await step();
+    const tags: string[] = [];
+    const traced = {
+      ...runtime,
+      batch: (statements: DatabaseStatement[]) => {
+        tags.push(...statements.map((s) => s.tag ?? ""));
+        return runtime.batch(statements);
+      },
+    };
+    expect(await step(traced)).toBe("published");
+    expect(tags).toContain("events.aggregation.catalog_reuse_guard");
+    expect(tags).not.toContain("events.aggregation.catalog_definition");
+    expect(tags).not.toContain("events.aggregation.catalog_values");
+    await step();
+    await step();
+    expect(await step()).toBe("cataloged"); // unseen enum value is not reusable
+    expect(state()?.phase).toBe("publish");
+    expect(await step()).toBe("published");
+    expect(rollups().map((r) => r.event_count)).toEqual([1, 1, 1]);
+    expect(
+      db
+        .prepare(
+          "SELECT value_json FROM event_property_value_catalog c JOIN event_property_paths p ON p.site_pk=c.site_pk AND p.id=c.path_id WHERE p.path='/e' ORDER BY value_json",
+        )
+        .all(),
+    ).toEqual([{ value_json: '"new"' }, { value_json: '"seen"' }]);
+  });
+
+  it("rechecks a reused catalog in the publish transaction", async () => {
+    const { db, runtime, insert, rollups, state } = setup();
+    const props = { a: 1, b: 2, c: 3, d: 4, e: "seen" };
+    insert(1, "wide", 10 * H, props);
+    insert(1, "wide", 11 * H, props);
+    const tokens = new Map<number, string>();
+    const step = (rt: DatabaseRuntime = runtime) =>
+      runAggregationStep({ db: rt, sitePk: 1, now: NOW, tokens });
+    await step();
+    await step();
+    await step();
+    await step();
+    await step();
+    await step();
+    await step();
+    let injected = false;
+    const racing = {
+      ...runtime,
+      batch: (statements: DatabaseStatement[]) => {
+        if (
+          !injected &&
+          statements.some(
+            (s) => s.tag === "events.aggregation.catalog_reuse_guard",
+          )
+        ) {
+          injected = true;
+          db.exec("DELETE FROM event_property_value_catalog");
+        }
+        return runtime.batch(statements);
+      },
+    };
+    expect(await step(racing)).toBe("stale");
+    expect(injected).toBe(true);
+    expect(rollups()).toHaveLength(1);
+    expect(state()?.phase).toBe("catalog");
+    expect(await step()).toBe("cataloged");
+    expect(await step()).toBe("published");
+    expect(rollups()).toHaveLength(2);
+    expect(
+      db.prepare("SELECT value_json FROM event_property_value_catalog").all(),
+    ).toEqual([{ value_json: '"seen"' }]);
+  });
+
   it("counts oversized facts without payload and flags caps as incomplete", async () => {
     const { runtime, insert, rollups } = setup();
     insert(1, "huge", 10 * H, { a: 1 }, { nodes: 5000, bytes: 70_000 });

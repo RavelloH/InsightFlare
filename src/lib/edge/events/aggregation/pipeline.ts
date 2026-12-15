@@ -6,6 +6,7 @@ import {
   AGGREGATION_FINGERPRINT,
   AGGREGATION_LIMITS,
   AGGREGATION_SCHEMA_VERSION,
+  type CatalogCandidate,
   catalogCandidates,
   emptyCheckpoint,
   type HourCheckpoint,
@@ -367,6 +368,39 @@ async function compute(
   return "computed";
 }
 
+/** The bounded final page is reusable only if every catalog mutation is a
+ * no-op. Numeric/container definitions need no enum; an overflowed enum is
+ * terminal. A complete enum must already contain every observed value. */
+function catalogReuseProof(sitePk: number, page: CatalogCandidate[]) {
+  const pending = `SELECT 1 FROM json_each(?) j
+    LEFT JOIN event_property_paths p ON p.site_pk = ? AND p.path = json_extract(j.value, '$.path')
+    LEFT JOIN event_property_definitions d ON d.site_pk = p.site_pk
+      AND d.path_id = p.id AND d.event_name_id = json_extract(j.value, '$.nameId')
+      AND d.value_type = json_extract(j.value, '$.type')
+    WHERE d.path_id IS NULL OR (d.value_type IN (0,1,3) AND d.enum_state <> 2 AND (
+      d.enum_state <> 1 OR json_extract(j.value, '$.overflow') = 1 OR EXISTS (
+        SELECT 1 FROM json_each(j.value, '$.values') v WHERE NOT EXISTS (
+          SELECT 1 FROM event_property_value_catalog c WHERE c.site_pk = d.site_pk
+            AND c.event_name_id = d.event_name_id AND c.path_id = d.path_id
+            AND c.value_type = d.value_type AND c.value_json = v.value
+        )
+      )
+    ))`;
+  const bindings = [JSON.stringify(page), sitePk];
+  return {
+    probe: {
+      sql: `SELECT 1 AS pending WHERE EXISTS (${pending})`,
+      bindings,
+      tag: "events.aggregation.catalog_reuse_probe",
+    },
+    guard: {
+      sql: `SELECT CASE WHEN EXISTS (${pending}) THEN json('stale_claim') ELSE 1 END`,
+      bindings,
+      tag: "events.aggregation.catalog_reuse_guard",
+    },
+  };
+}
+
 async function catalog(
   ctx: StepContext,
   state: StateRow,
@@ -379,6 +413,22 @@ async function catalog(
     checkpoint.catalogOffset,
     checkpoint.catalogOffset + AGGREGATION_LIMITS.catalogPerStep,
   );
+  const finalPage = checkpoint.catalogOffset + page.length >= candidates.length;
+  const inlineEligible =
+    finalPage &&
+    !checkpoint.countOverflow &&
+    Object.keys(checkpoint.names).length <= INLINE_PUBLISH_LIMITS.names &&
+    new TextEncoder().encode(state.checkpoint_json).byteLength <=
+      INLINE_PUBLISH_LIMITS.bytes;
+  // Large final pages with established definitions need no per-field writes.
+  // Recheck in the publication transaction: a concurrent deletion/reset of
+  // catalog data must not silently discard field discovery.
+  if (inlineEligible && page.length > INLINE_PUBLISH_LIMITS.fields) {
+    const proof = catalogReuseProof(sitePk, page);
+    const pending = await ctx.db.all<{ pending: number }>(proof.probe);
+    if ((pending.results ?? []).length === 0)
+      return publish(ctx, state, token, checkpoint, [proof.guard]);
+  }
   const statements: DatabaseStatement[] = [];
   for (const candidate of page) {
     statements.push(
@@ -461,14 +511,7 @@ async function catalog(
   }
   checkpoint.catalogOffset += page.length;
   const done = checkpoint.catalogOffset >= candidates.length;
-  if (
-    done &&
-    page.length <= INLINE_PUBLISH_LIMITS.fields &&
-    !checkpoint.countOverflow &&
-    Object.keys(checkpoint.names).length <= INLINE_PUBLISH_LIMITS.names &&
-    new TextEncoder().encode(state.checkpoint_json).byteLength <=
-      INLINE_PUBLISH_LIMITS.bytes
-  ) {
+  if (inlineEligible && page.length <= INLINE_PUBLISH_LIMITS.fields) {
     return publish(ctx, state, token, checkpoint, statements);
   }
   await guarded(ctx.db, state, token, [
