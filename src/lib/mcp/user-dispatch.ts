@@ -122,7 +122,24 @@ export function toolsForUser(
     if (name === "get_help") return describeMcpTool(ceiling, args);
     if (name === "discover") {
       const input = schemas.discover.parse(args);
-      if (input.teamId && input.type !== "site") throw Error("invalid_input");
+      if (input.teamId && input.type !== "site" && input.type !== "project")
+        throw Error("invalid_input");
+      if (input.type === "project") {
+        if (!input.teamId || input.subject || input.resourceType)
+          throw Error("invalid_input");
+        return executeTarget(
+          name,
+          input,
+          { type: "team", id: input.teamId },
+          signal,
+        );
+      }
+      if (
+        input.cursor &&
+        input.cursor.length > 120 &&
+        input.type !== "resource"
+      )
+        throw Error("invalid_input");
       if (input.type === "resource" && input.resourceType === "dashboard") {
         if (!input.subject || input.subject.type === "site")
           throw Error("unsupported_subject");

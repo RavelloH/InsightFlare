@@ -242,10 +242,9 @@ export async function upsertSiteTrackingConfig(
   if (input.blockingPatch !== undefined) {
     source = applyBlockingRulesPatch(source, input.blockingPatch);
   }
+  // Preserve historic records missing a domain until repaired. The collector
+  // and script endpoint retain their existing fail-closed domain guards.
   const normalized = normalizeSiteTrackingConfig(source);
-  if (!normalized.siteDomain) {
-    throw new Error("siteDomain is required");
-  }
   const serialized = JSON.stringify(serializeSiteTrackingConfig(normalized));
   if (
     !existing ||

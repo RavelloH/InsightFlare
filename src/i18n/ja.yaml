@@ -1209,7 +1209,7 @@ realtime:
   eventTime: イベント時刻
   eventKind: イベント種別
   eventName: イベント名
-  siteId: サイト ID
+  siteId: "プロジェクト ID"
   traceId: トレース ID
   receivedAt: 受信時刻
   startedAt: 開始時刻
@@ -1845,12 +1845,12 @@ performance:
   statusColumn: 状態
 share: {}
 siteSettings:
-  title: サイト設定
-  subtitle: このサイトの基本情報とライフサイクルを設定します。
+  title: "プロジェクト設定"
+  subtitle: "プロジェクトの情報、計測、公開共有を管理します。"
   sections:
     basic:
-      title: 基本情報
-      description: サイト情報と公開共有を管理します。
+      title: "基本情報"
+      description: "プロジェクト情報と公開共有を管理します。"
     tracking:
       title: トラッキング設定
       description: 訪問とパフォーマンスデータの収集方法を設定します。
@@ -1863,12 +1863,14 @@ siteSettings:
     danger:
       title: 危険な操作
       description: 破壊的な操作や慎重な取り扱いが必要な設定です。
-  editTitle: サイト情報を更新
-  editSubtitle: 表示名とドメインを最新に保ちます。
-  nameLabel: サイト名
-  domainLabel: ドメイン
+  editTitle: "プロジェクト情報"
+  editSubtitle: "プロジェクト名、非公開パス、ドメインを変更します。"
+  nameLabel: "プロジェクト名"
+  domainLabel: "ドメイン"
+  projectSlugLabel: プライベートプロジェクトパス
+  projectSlugHint: チーム内のプライベート分析 URL に使用します。公開共有スラッグとは独立しています。変更すると以前のプライベートパスは使用できなくなります。
   publicSharingTitle: 公開共有
-  publicSharingSubtitle: このサイトの公開アクセスリンクを設定します。有効にすると、リンクを持つ全員が分析データを閲覧できます。
+  publicSharingSubtitle: "公開リンクを設定します。有効にすると、リンクを知っている人は誰でも分析データを閲覧できます。"
   publicEnabledLabel: 公開アクセスを有効化
   publicSlugLabel: 公開スラッグ
   publicSlugPlaceholder: "例: my-site"
@@ -2158,9 +2160,9 @@ siteSettings:
   save: 変更を保存
   saving: 保存中...
   transferTitle: 別のチームへ移管
-  transferSubtitle: このサイトを管理可能な別チームへ移動します。
+  transferSubtitle: "このプロジェクトを管理可能な別チームへ移動します。"
   transferTeamLabel: 移管先チーム
-  transfer: サイトを移管
+  transfer: "プロジェクトを移管"
   transferring: 移管中...
   scriptTitle: トラッキングスクリプトを設置
   scriptSubtitle: 分析収集を開始するには、このスクリプトを Web サイトに追加してください。
@@ -2169,22 +2171,23 @@ siteSettings:
   copiedScript: スクリプトをコピーしました。
   loadingScript: スクリプトを読み込み中...
   scriptUnavailable: 現在スクリプトを利用できません。
-  deleteTitle: サイトを削除
-  deleteSubtitle: この操作により、サイトはこのチームから削除されます。
-  delete: サイトを削除
+  serverOnlyHint: このプロジェクトにはドメインがなく、サーバー専用モードで動作します。ブラウザ用スクリプトとブラウザ Origin からの収集は有効になりません。
+  deleteTitle: "プロジェクトを削除"
+  deleteSubtitle: "この操作により、プロジェクトはこのチームから削除されます。"
+  delete: "プロジェクトを削除"
   deleting: 削除中...
   deleteConfirm: この操作は元に戻せません。続行しますか？
   toasts:
-    saved: サイト設定を保存しました。
-    saveFailed: サイト設定を保存できません。
-    transferred: サイトを移管しました。
-    transferFailed: サイトを移管できません。
+    saved: "プロジェクト設定を保存しました。"
+    saveFailed: "プロジェクト設定を保存できません。"
+    transferred: "プロジェクトを移管しました。"
+    transferFailed: "プロジェクトを移管できません。"
     scriptLoadFailed: スクリプトスニペットを読み込めません。
     settingsLoadFailed: スクリプト設定を読み込めません。
     settingsPropagationHint: エッジノードへのグローバル反映には最大 1 時間かかる場合があります。
-    deleted: サイトを削除しました。
-    deleteFailed: サイトを削除できません。
-    invalidInput: 有効なサイト名とドメインを入力してください。
+    deleted: "プロジェクトを削除しました。"
+    deleteFailed: "プロジェクトを削除できません。"
+    invalidInput: "有効なプロジェクト名を入力してください。"
 accountSettings:
   displayPreferencesTitle: "アクセシブル表示"
   displayPreferencesDescription: "コントラストとグラフの色を調整します。設定はアカウントに保存され、端末間で同期されます。"
@@ -2533,7 +2536,7 @@ teamSelect:
   createSuccess: チームを作成しました。
 teamManagement:
   stats:
-    sites: サイト
+    sites: "プロジェクト"
     members: メンバー
   toasts:
     teamSaved: チーム設定を保存しました。
@@ -2544,8 +2547,8 @@ teamManagement:
     memberRemoveFailed: メンバーを削除できません。
     roleChanged: メンバー権限を更新しました。
     roleChangeFailed: メンバー権限を更新できません。
-    siteAccessChanged: メンバーのサイト権限を更新しました。
-    siteAccessChangeFailed: サイト権限を更新できません。
+    siteAccessChanged: "メンバーのプロジェクト権限を更新しました。"
+    siteAccessChangeFailed: "プロジェクト権限を更新できません。"
     invalidTeamName: チーム名は 2 文字以上にしてください。
     inviteCreated: 招待リンクを作成しました。
     inviteCreateFailed: 招待リンクを作成できません。
@@ -2559,11 +2562,11 @@ teamManagement:
     ownerTransferFailed: 所有権を移譲できません。
     invalidTransferTarget: 新しい所有者を選択してください。
   sites:
-    title: サイト概要
-    subtitle: このチーム内すべてのサイトを集計したトラフィックビューです。
+    title: "プロジェクト概要"
+    subtitle: "このチーム内すべてのプロジェクトを集計したトラフィックビューです。"
     aggregateTitle: 総訪問数
     pagesPerSession: ページ / セッション
-    noSites: このチームには利用可能なサイトがありません。
+    noSites: "このチームにはまだプロジェクトがありません。"
     openAnalytics: アナリティクスを開く
   widgets:
     title: ウィジェット
@@ -2597,8 +2600,8 @@ teamManagement:
     summarySection: 概要
     liveSummaryDescription: このルールの実行方法を確認します。
     nameLabel: 名前
-    siteLabel: サイト
-    chooseSite: サイトを選択
+    siteLabel: "プロジェクト"
+    chooseSite: "プロジェクトを選択"
     ruleTypeLabel: ルール種別
     recipientLabel: 受信者
     enabledLabel: 有効
@@ -2629,7 +2632,7 @@ teamManagement:
     cooldownLabel: クールダウン
     cooldownDescription: このクールダウン期間中、通知は再送信されません。
     noDataHoursLabel: データなし時間
-    pleaseChooseSite: サイトを選択してください。
+    pleaseChooseSite: "プロジェクトを選択してください。"
     pleaseChooseRecipients: 受信者を 1 人以上選択してください。
     ruleCreated: ルールを作成しました。
     ruleUpdated: ルールを更新しました。
@@ -2678,7 +2681,7 @@ teamManagement:
     columns:
       name: 名前
       type: 種別
-      site: サイト
+      site: "プロジェクト"
       recipient: 受信者
       schedule: スケジュール
       condition: 条件
@@ -2710,7 +2713,7 @@ teamManagement:
       health: 健全性
       test: テスト
     ruleTypeDescriptions:
-      report: スケジュールに従ってサイト概要を送信
+      report: "スケジュールに従ってプロジェクト概要を送信"
       milestone: 指標が各ステップに到達したときに通知
       threshold: 指標が上限または下限を超えたときに通知
       change: 前期間比の変動を通知
@@ -2786,13 +2789,13 @@ teamManagement:
     subtitle: このチームの公開共有リンクを管理します。
     enabled: 有効
     disabled: 無効
-    disabledHint: 公開アクセスは無効です。有効にするにはサイト設定を開いてください。
+    disabledHint: "公開アクセスは無効です。有効にするにはプロジェクト設定を開いてください。"
     viewSettings: 設定を表示
     copyLink: リンクをコピー
     linkCopied: リンクをコピーしました
-    noSites: このチームにはまだサイトがありません。
+    noSites: "このチームにはまだプロジェクトがありません。"
     columns:
-      site: サイト
+      site: "プロジェクト"
       domain: ドメイン
       publicUrl: 公開リンク
       status: ステータス
@@ -2809,9 +2812,9 @@ teamManagement:
     namePlaceholder: 本番同期
     scopesTitle: 権限
     scopesDescription: API キーでメンバー、ユーザー、所有権、他のキーを管理することはできません。
-    siteScopeTitle: サイトアクセス
-    siteScopeDescription: 未選択の場合、このチームの現在および将来のすべてのサイトが対象です。
-    allSites: すべてのサイト
+    siteScopeTitle: "プロジェクトアクセス"
+    siteScopeDescription: "未選択の場合、このチームの現在および将来のすべてのプロジェクトが対象です。"
+    allSites: "すべてのプロジェクト"
     expirationLabel: 有効期限
     expiration30: 30 日
     expiration90: 90 日
@@ -2842,8 +2845,8 @@ teamManagement:
       analyticsRead: 分析の読み取り
       analysisRead: 分析定義の読み取り
       analysisWrite: 分析定義の書き込み
-      siteRead: サイトの読み取り
-      siteWrite: サイトの書き込み
+      siteRead: "プロジェクトの読み取り"
+      siteWrite: "プロジェクトの書き込み"
       siteConfigRead: 設定の読み取り
       siteConfigWrite: 設定の書き込み
       eventsWrite: イベントの書き込み
@@ -2852,22 +2855,22 @@ teamManagement:
       analyticsRead: 訪問、訪問者、ページビュー、その他の分析データを表示
       analysisRead: 共有保存フィルターとファネル定義を表示
       analysisWrite: ファネル定義を作成、更新、削除
-      siteRead: サイト一覧とサイト詳細を表示
-      siteWrite: サイトを作成、更新、削除
-      siteConfigRead: トラッキングコードやドメイン許可リストなどのサイト設定を表示
-      siteConfigWrite: トラッキング強度やパスブロックリストなどのサイト設定を変更
+      siteRead: "プロジェクト一覧とプロジェクト詳細を表示"
+      siteWrite: "プロジェクトを作成、更新、削除"
+      siteConfigRead: "トラッキングコードやドメイン許可リストなどのプロジェクト設定を表示"
+      siteConfigWrite: "トラッキング強度やパスブロックリストなどのプロジェクト設定を変更"
       eventsWrite: イベント取り込み API でサーバー側のカスタムイベントを送信
       eventsSystemWrite: 購入や返金などの信頼されたシステムイベント（収益データ）を送信
     scopeGroups:
       analytics: 分析
       analysis: 分析定義
-      site: サイト
-      siteConfig: サイト設定
+      site: "プロジェクト"
+      siteConfig: "プロジェクト設定"
       events: イベント
     columns:
       name: 名前
       scopes: 権限
-      sites: サイト
+      sites: "プロジェクト"
       expires: 有効期限
       lastUsed: 最終使用
       status: ステータス
@@ -2913,16 +2916,16 @@ teamManagement:
     revokeInvite: 招待を取り消し
     revokeInviteAction: '"{target}" の招待を取り消し'
     revokeInviteConfirm: '"{target}" の招待を取り消しますか？このリンクは使用できなくなります。'
-    siteAccessLabel: サイト権限
-    siteAccessAll: 全サイト
+    siteAccessLabel: "プロジェクト権限"
+    siteAccessAll: "全プロジェクト"
     siteAccessRestricted: 制限付き
-    siteAccessSelected: "{count} サイト選択済み"
-    siteAccessDescription: 全サイトのままにするか、このメンバーがアクセスできるサイトを選択します。
-    siteAccessAdmins: 管理者はこのチームの全サイトにアクセスできます。
-    siteAccessDialogTitle: サイト権限を編集
+    siteAccessSelected: "{count} プロジェクト選択済み"
+    siteAccessDescription: "全プロジェクトのままにするか、このメンバーがアクセスできるプロジェクトを選択します。"
+    siteAccessAdmins: "管理者はこのチームの全プロジェクトにアクセスできます。"
+    siteAccessDialogTitle: "プロジェクト権限を編集"
     saveSiteAccess: 権限を保存
     cancelSiteAccess: キャンセル
-    noSitesForAccess: このチームにはまだサイトがありません。
+    noSitesForAccess: "このチームにはまだプロジェクトがありません。"
     inviteStatuses:
       active: 有効
       used: 使用済み
@@ -2934,7 +2937,7 @@ teamManagement:
       email: メール
       inviteCode: 招待トークン
       role: 権限
-      siteAccess: サイト権限
+      siteAccess: "プロジェクト権限"
       joinedAt: 参加日時
       createdAt: 作成日時
       expiresAt: 有効期限
@@ -2947,7 +2950,7 @@ teamManagement:
       member: メンバー
 managementNav:
   users: ユーザー管理
-  sites: サイト管理
+  sites: "プロジェクト管理"
   teams: チーム管理
   versionUpdates: バージョン更新
   scheduledTasks: スケジュールタスク
@@ -3119,23 +3122,24 @@ adminUsers:
     created: 作成日時
     action: 操作
 adminSites:
-  title: サイト管理
-  subtitle: 現在のチーム配下のサイトを管理します。
+  title: プロジェクト管理
+  subtitle: 現在のチームのプロジェクトを管理します。
   team: チーム
-  createTitle: サイトを作成
-  createSubtitle: 新しいサイトはすぐに開けます。
-  name: サイト名
+  createTitle: プロジェクトを作成
+  createSubtitle: 種類を選んでプロジェクトの詳細を入力します。
+  name: プロジェクト名
   domain: ドメイン
+  serverOnly: ドメイン未設定
   publicSlug: 公開スラッグ（任意）
-  create: サイトを作成
-  creating: 作成中...
-  listTitle: サイト
-  listSubtitle: 現在のチーム配下のすべてのサイトです。
-  noData: サイトが見つかりません。
-  loadFailed: サイトを読み込めません。
-  createSuccess: サイトを作成しました。
-  createFailed: サイトを作成できません。
-  invalidInput: 有効なサイト名とドメインを入力してください。
+  create: プロジェクトを作成
+  creating: 作成中…
+  listTitle: プロジェクト一覧
+  listSubtitle: 現在のチームに属するすべてのプロジェクトです。
+  noData: プロジェクトが見つかりません。
+  loadFailed: プロジェクトを読み込めませんでした。
+  createSuccess: プロジェクトを作成しました。
+  createFailed: プロジェクトを作成できませんでした。
+  invalidInput: 有効なプロジェクト名を入力してください。
   open: アナリティクスを開く
   columns:
     name: 名前
@@ -3654,10 +3658,10 @@ onboarding:
   aeDeployDescription: "InsightFlare Deploy を使用して、インスタンスの Analytics Engine を有効化し、アクセス権限を設定することをおすすめします。"
   aeManual: "手動設定"
   aeManualDescription: "自分でデプロイを管理する場合は、手動で Analytics Engine を有効化して設定できます。"
-  welcome: "InsightFlare へようこそ。最初のサイトを接続しましょう。"
-  firstSite: "最初のサイトを追加"
-  firstSiteDescription: "サイトを接続し、アクセス傾向、訪問者、コンバージョンを把握します。"
-  noPermission: "サイトを作成する権限がありません。チーム管理者にお問い合わせください。"
+  welcome: "InsightFlare へようこそ。最初のプロジェクトを接続しましょう。"
+  firstSite: "最初のプロジェクトを作成"
+  firstSiteDescription: "ウェブサイトを接続し、アクセス、訪問者、コンバージョンを確認しましょう。"
+  noPermission: "プロジェクトを作成する権限がありません。チームの管理者にお問い合わせください。"
   explore: "InsightFlare を探索"
   traffic: "トラフィック分析"
   trafficDescription: "アクセス傾向と流入元を把握します。"
@@ -3682,8 +3686,8 @@ onboarding:
   deployDocs: "デプロイのドキュメントを開く"
 workspace:
   title: ワークスペース
-  pulseTitle: "サイトの脈拍"
-  pulseHint: "各セルはサイト自身の普段の訪問者数と比べた値です。"
+  pulseTitle: "プロジェクトの動向"
+  pulseHint: "各セルはプロジェクト自身の普段の訪問者数と比べた値です。"
   pulse:
     usual: "普段"
     above: "普段より多い"
@@ -3693,25 +3697,25 @@ workspace:
     morning: "おはようございます、{name} さん"
     afternoon: "こんにちは、{name} さん"
     evening: "こんばんは、{name} さん"
-  allSitesTitle: "すべてのサイト"
-  totalsTitle: "サイト合計"
-  totalsHint: "アクセスできるすべてのサイト（前期比）"
-  summary: "{teams} チーム · {sites} サイト"
+  allSitesTitle: "すべてのプロジェクト"
+  totalsTitle: "プロジェクトの集計"
+  totalsHint: "アクセスできる全プロジェクトを前の期間と比較します"
+  summary: "{teams} チーム · {sites} プロジェクト"
   recentSites: 作業を再開
   attention: 未対応
   noAttention: 対応が必要な通知はありません
   viewAllNotifications: すべての通知
-  searchSites: サイトを検索…
+  searchSites: "プロジェクトを検索…"
   columns:
-    site: サイト
+    site: "プロジェクト"
     team: チーム
     change: 前期比
     trend: 推移
-  noSites: アクセスできるサイトはまだありません
-  noMatch: 一致するサイトはありません
+  noSites: "アクセスできるプロジェクトはまだありません"
+  noMatch: "一致するプロジェクトがありません"
   changesTitle: 大きな変化
-  changesHint: "横軸は訪問者数、縦軸は前期比です。±{percent}% を超えるサイトにラベルを表示します。"
-  noChanges: 前期と比べて訪問者数が大きく変化したサイトはありません
+  changesHint: "横軸は訪問者数、縦軸は前期比です。±{percent}% を超えるプロジェクトにラベルを表示します。"
+  noChanges: "前期と比べて訪問者数が大きく変化したプロジェクトはありません"
   partial: "一部のチームのデータを読み込めませんでした：{teams}"
   limited: "最初の {count} チームのデータのみ表示しています"
   backToWorkspace: 個人ワークスペースへ戻る
@@ -4065,7 +4069,7 @@ search:
   empty: 一致する結果はありません
   unavailable: 対象が存在しないか、アクセス権がありません。
 siteAnnotations:
-  title: "サイトの注釈"
+  title: "プロジェクトの注釈"
   description: "リリースや障害などの出来事を記録し、分析データに背景情報を追加します。"
   currentRange: "現在の範囲"
   allHistory: "すべての履歴"
@@ -4256,3 +4260,79 @@ integrations:
   inactive: "無効"
   failed: "操作に失敗しました。もう一度お試しください。"
   developer: "開発者向けリソース"
+projects:
+  list: プロジェクト
+  type: プロジェクトの種類
+  chooseType: プロジェクトの種類を選択
+  chooseTypeDescription: 分析したい対象とデータの送信方法に合わせて、種類を選んでください。
+  webDetails: ウェブプロジェクトの詳細
+  next: 次へ
+  back: 戻る
+  unavailable: 未提供
+  available: 利用できる機能
+  planned: 提供予定の機能
+  dataCollection: データ収集
+  analytics: 分析
+  tools: 共通ツール
+  invalidDomain: example.com のような有効なドメインを入力してください。
+  missingDomainHint: ブラウザーでの計測を有効にするには、このプロジェクトにドメインを登録してください。
+  demoCreated: デモのプロジェクトを作成しました。変更は保存されません。
+  eventFilters: イベントの絞り込み
+  advancedFilters: "高度な絞り込み"
+  types:
+    web:
+      name: ウェブ
+      description: ブラウザー SDK で訪問や利用状況を計測し、ブラウザーまたはサーバーから業務イベントを送信できます。
+      useCases: ウェブサイト、ブログ、オンラインストア、ウェブアプリ向けです。
+    app:
+      name: アプリ
+      description: ネイティブ SDK でアプリの利用状況を計測し、サーバーから業務イベントを追加できます。
+      useCases: モバイルアプリ、デスクトップアプリ、ゲーム、CLI ツール向けです。
+    server:
+      name: サーバー
+      description: 認証付き API で業務イベントや指標をバックエンドから送信します。ブラウザーの計測や訪問の追跡は不要です。
+      useCases: API、バックエンドサービス、定期ジョブ、業務システム向けです。
+  capabilities:
+    webCollection:
+      - ブラウザー SDK
+      - クライアントイベント
+      - サーバーイベント
+    appCollection:
+      - ネイティブ SDK
+      - クライアントでの匿名計測
+      - サーバーイベント
+    appAnalytics:
+      - アプリの概要
+      - リアルタイムの利用者とセッション
+      - アクティブユーザー
+      - 匿名インストール
+      - アプリセッション
+      - 利用時間
+      - リテンション
+      - カスタムイベント
+      - 行動ファネル
+      - イベント目標
+      - 地域
+      - 端末とプラットフォーム
+      - アプリのバージョン
+      - ネイティブのパフォーマンス
+    serverCollection:
+      - サーバーイベント API
+      - API キー認証
+    serverAnalytics:
+      - イベントの概要
+      - リアルタイムイベント
+      - カスタムイベント
+      - イベントの属性
+      - 業務指標
+      - イベントファネル
+      - イベント目標
+    tools:
+      - 比較分析
+      - カスタムダッシュボード
+      - 絞り込み条件の保存
+      - 公開共有
+      - 埋め込みウィジェット
+      - API と MCP
+      - チームの権限
+      - 通知

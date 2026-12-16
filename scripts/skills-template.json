@@ -236,6 +236,27 @@
       "result": "Report the matching sites and the selected site context."
     },
     {
+      "id": "project_inventory_and_management",
+      "intent": "List, inspect, create, update or delete Web projects.",
+      "scope": "site",
+      "requiredContext": ["project identifier for existing project mutations"],
+      "preparation": ["core.token.get"],
+      "operations": [
+        "projects.list",
+        "projects.get",
+        "projects.create",
+        "projects.update",
+        "projects.delete"
+      ],
+      "decisionBranches": [
+        "Use projects.list for project type and private slug. A null domain means historical data needs repair. The ID is the existing site identity.",
+        "For mutations inspect current state when available and require explicit user confirmation. Use a whole-team API key with site:write to create projects; never expose or modify inaccessible projects.",
+        "Only Web can be created: supply a valid domain, omit type or use web. Type cannot be changed and domain cannot be cleared. The private slug is independent of the domain and public sharing slug."
+      ],
+      "result": "Report the project identity, type, domain, slug and actual outcome. A missing domain must be repaired before using browser scripts.",
+      "requiresConfirmation": true
+    },
+    {
       "id": "site_traffic_overview",
       "intent": "Summarize traffic for one site over a requested period.",
       "scope": "site",

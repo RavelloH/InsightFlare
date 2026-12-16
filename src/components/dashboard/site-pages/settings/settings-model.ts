@@ -25,6 +25,7 @@ import type { AdminServiceRoute } from "@/lib/dashboard-api/contract/admin-servi
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
+import { getProjectSlug } from "@/lib/project-slug";
 export interface SiteSettingsClientPageProps {
   locale: Locale;
   messages: AppMessages;
@@ -38,7 +39,7 @@ export interface SiteSettingsClientPageProps {
   }>;
   site: Pick<
     SiteData,
-    "id" | "name" | "domain" | "publicEnabled" | "publicSlug"
+    "id" | "name" | "domain" | "publicEnabled" | "publicSlug" | "projectSlug"
   >;
   initialData?: SiteSettingsInitialData | null;
   userId?: string;
@@ -51,19 +52,10 @@ export interface SiteSettingsClientPageProps {
     "scriptSnippet" | "fetchedAt"
   > | null> | null;
 }
-function safeSlug(value: string): string {
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
 export function resolveSiteSlug(
-  site: Pick<SiteData, "id" | "name" | "domain" | "publicSlug">,
+  site: Pick<SiteData, "id" | "name" | "domain" | "publicSlug" | "projectSlug">,
 ): string {
-  const candidate = safeSlug(String(site.domain || "").trim());
-  if (candidate.length > 0) return candidate;
-  return site.id.slice(0, 8);
+  return getProjectSlug(site);
 }
 export function randomPublicSlug(): string {
   const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";

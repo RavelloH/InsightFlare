@@ -50,6 +50,15 @@ import {
   defaultNotificationEmailConfig,
   redactNotificationEmailConfig,
 } from "@/lib/notifications/email-config";
+import {
+  createProjectSlug,
+  normalizeExplicitProjectSlug,
+} from "@/lib/project-slug";
+import {
+  hasProjectTypeField,
+  isWebProjectInput,
+  normalizeWebDomain,
+} from "@/lib/project-type";
 
 import type { DemoRuntimeContext } from "./context";
 import {
@@ -423,35 +432,75 @@ export function handleDemoAdminRoutes(
         },
       };
     }
-    if (path.includes("/admin/site")) {
-      const body =
-        options.body && typeof options.body === "object" ? options.body : {};
-      const siteBody = body as {
-        siteId?: unknown;
-        teamId?: unknown;
-        name?: unknown;
-        domain?: unknown;
-        publicEnabled?: unknown;
-        publicSlug?: unknown;
-      };
-      const existing =
-        getDemoSites(String(siteBody.teamId || getDemoTeams()[0].id))[0] ||
-        getDemoSites(getDemoTeams()[0].id)[0];
+    if (path === "/api/private/admin/sites") {
+      const creating = method === "POST";
+      if (
+        creating
+          ? !isWebProjectInput(bodyRecord)
+          : hasProjectTypeField(bodyRecord)
+      ) {
+        return demoBadRequest(
+          creating
+            ? "Only Web projects can be created"
+            : "Project type cannot be changed",
+        );
+      }
+      const domain =
+        creating || "domain" in bodyRecord
+          ? normalizeWebDomain(bodyRecord.domain)
+          : undefined;
+      if (domain === null) return demoBadRequest("A valid domain is required");
+      const requestedTeamId = String(
+        bodyRecord.teamId || teamId || getDemoTeams()[0].id,
+      );
+      const teams = getDemoTeams();
+      const existing = creating
+        ? undefined
+        : teams
+            .flatMap((team) => getDemoSites(team.id))
+            .find((site) => site.id === bodyRecord.siteId);
+      if (!creating && !existing) return demoBadRequest("Invalid project");
+      if (existing && bodyRecord.intent === "remove") {
+        return {
+          ok: true,
+          data: { siteId: existing.id, teamId: existing.teamId, removed: true },
+        };
+      }
+      if (creating && !teams.some((team) => team.id === requestedTeamId))
+        return demoBadRequest("Invalid team");
+      const name = String(bodyRecord.name ?? existing?.name ?? "").trim();
+      if (!name) return demoBadRequest("Project name is required");
+      const requestedSlug =
+        bodyRecord.projectSlug === undefined
+          ? undefined
+          : normalizeExplicitProjectSlug(String(bodyRecord.projectSlug ?? ""));
+      if (requestedSlug === null) return demoBadRequest("Invalid project slug");
+      const projectId =
+        existing?.id ?? `demo-project-${globalThis.crypto.randomUUID()}`;
+      const projectSlug =
+        requestedSlug ??
+        existing?.projectSlug ??
+        createProjectSlug(name, projectId);
       return {
         ok: true,
         data: {
           ...existing,
-          id: String(siteBody.siteId || existing.id),
-          name: String(siteBody.name ?? existing.name),
-          domain: String(siteBody.domain ?? existing.domain),
+          id: projectId,
+          teamId: existing?.teamId ?? requestedTeamId,
+          name,
+          domain: domain ?? existing?.domain ?? "",
+          projectSlug,
+          projectType: existing?.projectType ?? "web",
           publicEnabled:
-            typeof siteBody.publicEnabled === "boolean"
-              ? siteBody.publicEnabled
-              : existing.publicEnabled,
+            typeof bodyRecord.publicEnabled === "boolean"
+              ? bodyRecord.publicEnabled
+              : (existing?.publicEnabled ?? false),
           publicSlug:
-            typeof siteBody.publicSlug === "string"
-              ? siteBody.publicSlug
-              : existing.publicSlug,
+            typeof bodyRecord.publicSlug === "string"
+              ? bodyRecord.publicSlug
+              : (existing?.publicSlug ?? null),
+          createdAt: existing?.createdAt ?? Date.now(),
+          updatedAt: Date.now(),
         },
       };
     }

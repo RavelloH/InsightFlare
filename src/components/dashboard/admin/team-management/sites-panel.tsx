@@ -255,7 +255,10 @@ export function TeamManagementSitesPanel() {
                               {dashboardMetricsPending ? (
                                 <Skeleton className="h-3 w-36 max-w-full" />
                               ) : (
-                                <span className="truncate">{site.domain}</span>
+                                <span className="truncate">
+                                  {site.domain ||
+                                    messages.adminSites.serverOnly}
+                                </span>
                               )}
                             </AutoTransition>
                           </CardDescription>

@@ -1,6 +1,7 @@
 import type { AccountPreferences } from "@/lib/account-preferences";
 import type { TeamRole } from "@/lib/dashboard/permissions";
 import type { Locale } from "@/lib/i18n/config";
+import type { ProjectType } from "@/lib/project-type";
 
 export interface TeamData {
   id: string;
@@ -26,6 +27,8 @@ export interface SiteData {
   teamId: string;
   name: string;
   domain: string;
+  projectSlug?: string | null;
+  projectType?: ProjectType;
   iconPath?: string;
   publicEnabled: number | boolean;
   publicSlug: string | null;

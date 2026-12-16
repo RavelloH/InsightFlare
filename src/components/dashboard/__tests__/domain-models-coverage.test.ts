@@ -33,7 +33,6 @@ import {
   formatCountTemplate,
   getSiteSlug,
   normalizeSiteIds,
-  safeSlug,
   siteAccessSummary,
   sortSitesForInitialOrder,
   withSiteSlug,
@@ -128,6 +127,7 @@ import type {
   SiteData,
 } from "@/lib/dashboard-api/client/edge";
 import type { AppMessages } from "@/lib/i18n/messages";
+import { normalizeProjectSlug } from "@/lib/project-slug";
 
 const windowFor = (
   from: number,
@@ -574,7 +574,7 @@ describe("dashboard domain model helpers", () => {
     expect(changeRateClass(-2, true)).toContain("metric-positive");
     expect(epochSecondsToMs(10)).toBe(10_000);
     expect(epochSecondsToMs(100_000_000_000)).toBe(100_000_000_000);
-    expect(safeSlug(" My Site.EXAMPLE ")).toBe("my-site-example");
+    expect(normalizeProjectSlug(" My Site.EXAMPLE ")).toBe("my-site-example");
     const emptyDomain = { id: "abcdefgh-1", domain: "!!!" } as SiteData;
     expect(getSiteSlug(emptyDomain)).toBe("abcdefgh");
     const site = { id: "id1", domain: "example.com" } as SiteData;

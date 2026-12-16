@@ -165,7 +165,7 @@ describe("edge site settings store", () => {
     });
   });
 
-  it("throws for missing required upsert fields and missing KV bindings", async () => {
+  it("allows server-only settings and rejects missing IDs or KV bindings", async () => {
     await expect(
       upsertSiteTrackingConfig(
         { SITE_SETTINGS_KV: {} as KVNamespace } as Env,
@@ -176,13 +176,14 @@ describe("edge site settings store", () => {
       ),
     ).rejects.toThrow("siteId is required");
 
+    const serverOnlyKv = {
+      get: vi.fn().mockResolvedValue(null),
+      put: vi.fn().mockResolvedValue(undefined),
+    };
     await expect(
-      upsertSiteTrackingConfig(
-        envWithKv({ get: vi.fn().mockResolvedValue(null) }),
-        "site-1",
-        {},
-      ),
-    ).rejects.toThrow("siteDomain is required");
+      upsertSiteTrackingConfig(envWithKv(serverOnlyKv), "site-1", {}),
+    ).resolves.toMatchObject({ siteId: "site-1", siteDomain: "" });
+    expect(serverOnlyKv.put).toHaveBeenCalledTimes(1);
 
     await expect(readSiteTrackingConfig({} as Env, "site-1")).rejects.toThrow(
       "SITE_SETTINGS_KV binding is missing",

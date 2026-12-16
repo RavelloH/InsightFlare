@@ -363,6 +363,30 @@ describe("collect route", () => {
     stringifySpy.mockRestore();
   });
 
+  it("does not forward browser events for server-only projects", async () => {
+    readSiteTrackingConfigMock.mockResolvedValue({
+      ...baseSettings,
+      siteDomain: "",
+      allowedHostnames: [],
+    });
+    const request = makeRuntimeRequest({
+      origin: "https://example.com",
+      body: await makePayload(),
+    });
+
+    const response = await handleCollectRequest(
+      request,
+      env as never,
+      ctx as never,
+      new URL(request.url),
+    );
+
+    expect(response.status).toBe(204);
+    expect(env.INGEST_DO.idFromName).not.toHaveBeenCalled();
+    expect(ctx.waitUntil).not.toHaveBeenCalled();
+    expect(env.REQUEST_ANALYTICS.writeDataPoint).not.toHaveBeenCalled();
+  });
+
   it("blocks bot traffic by default and records a bot disposition", async () => {
     const request = makeRuntimeRequest({
       origin: "https://example.com",

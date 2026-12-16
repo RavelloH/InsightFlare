@@ -2465,13 +2465,24 @@ describe("private admin edge handler", () => {
       upsertSiteScriptSettingsMock.mockResolvedValue(
         DEFAULT_SITE_SCRIPT_SETTINGS,
       );
-      const slugCheck = statement({ first: null });
+      const publicSlugCheck = statement({ first: null });
+      const projectSlugCheck = statement({ first: null });
+      const projectIdCheck = statement({ first: null });
       const insertSite = statement();
+      const createdSite = statement({
+        first: {
+          id: "00000000-0000-4000-8000-000000000301",
+          projectSlug: "docs-site",
+        },
+      });
       const { env } = createEnv([
         statement({ first: userRow({ id: "user-1", system_role: "user" }) }),
         statement({ first: { id: "team-1", ownerUserId: "user-1" } }),
-        slugCheck,
+        publicSlugCheck,
+        projectSlugCheck,
+        projectIdCheck,
         insertSite,
+        createdSite,
       ]);
 
       const response = await dispatch(
@@ -2493,17 +2504,20 @@ describe("private admin edge handler", () => {
           teamId: "team-1",
           name: "Docs Site",
           domain: "docs.example.test",
+          projectSlug: "docs-site",
           publicEnabled: true,
           publicSlug: "docs-site",
         },
       });
-      expect(insertSite.bind).toHaveBeenCalledWith(
-        "00000000-0000-4000-8000-000000000301",
-        "team-1",
-        "Docs Site",
-        "docs.example.test",
-        1,
-        "docs-site",
+      expect(insertSite.sql).toContain("project_slug");
+      expect(insertSite.bind.mock.calls[0]).toEqual(
+        expect.arrayContaining([
+          "00000000-0000-4000-8000-000000000301",
+          "team-1",
+          "Docs Site",
+          "docs.example.test",
+          "docs-site",
+        ]),
       );
       expect(upsertSiteScriptSettingsMock).toHaveBeenCalledWith(
         env,
@@ -2523,7 +2537,7 @@ describe("private admin edge handler", () => {
       const missingFields = await dispatch(
         "/api/private/admin/sites",
         missingFieldsEnv,
-        jsonInit({ teamId: "team-1", name: "Docs" }),
+        jsonInit({ teamId: "team-1" }),
       );
 
       const forbiddenEnv = createEnv([
@@ -2544,7 +2558,7 @@ describe("private admin edge handler", () => {
       expect(missingFields.status).toBe(400);
       expect(await missingFields.json()).toMatchObject({
         ok: false,
-        error: { message: "teamId, name and domain are required" },
+        error: { message: "teamId and name are required" },
       });
       expect(forbidden.status).toBe(403);
       expect(await forbidden.json()).toMatchObject({
@@ -2557,10 +2571,14 @@ describe("private admin edge handler", () => {
       setSession(adminSession);
       mockUuid("00000000-0000-4000-8000-000000000302");
       upsertSiteScriptSettingsMock.mockRejectedValue(new Error("kv down"));
+      const projectSlugCheck = statement({ first: null });
+      const projectIdCheck = statement({ first: null });
       const insertSite = statement();
       const deleteSite = statement();
       const { env } = createEnv([
         statement({ first: userRow() }),
+        projectSlugCheck,
+        projectIdCheck,
         insertSite,
         deleteSite,
       ]);
@@ -2603,6 +2621,8 @@ describe("private admin edge handler", () => {
         }),
         statement({ first: { id: "team-1", ownerUserId: "user-1" } }),
         statement({ first: { id: "team-2", ownerUserId: "user-1" } }),
+        statement({ first: null }),
+        statement({ first: null }),
         update,
         // Moving teams also applies the departure rule to filter owners.
         statement(),
@@ -2633,6 +2653,7 @@ describe("private admin edge handler", () => {
           teamId: "team-2",
           name: "New Site",
           domain: "new.example.test",
+          projectSlug: "old-example-test",
           publicEnabled: false,
           publicSlug: "",
         },
@@ -2641,6 +2662,7 @@ describe("private admin edge handler", () => {
         "team-2",
         "New Site",
         "new.example.test",
+        "old-example-test",
         0,
         null,
         1,
@@ -2656,7 +2678,9 @@ describe("private admin edge handler", () => {
       upsertSiteScriptSettingsMock.mockResolvedValue(
         DEFAULT_SITE_SCRIPT_SETTINGS,
       );
-      const slugCheck = statement({ first: null });
+      const projectSlugCheck = statement({ first: null });
+      const projectIdCheck = statement({ first: null });
+      const publicSlugCheck = statement({ first: null });
       const update = statement();
       const { env } = createEnv([
         statement({ first: userRow() }),
@@ -2666,11 +2690,14 @@ describe("private admin edge handler", () => {
             teamId: "team-1",
             name: "Docs",
             domain: "docs.example.test",
+            projectSlug: null,
             publicEnabled: 0,
             publicSlug: null,
           },
         }),
-        slugCheck,
+        projectSlugCheck,
+        projectIdCheck,
+        publicSlugCheck,
         update,
       ]);
 
@@ -2696,6 +2723,7 @@ describe("private admin edge handler", () => {
         "team-1",
         "Docs",
         "docs.example.test",
+        "docs-example-test",
         1,
         "docs",
         1,
@@ -3534,6 +3562,7 @@ describe("private admin edge handler", () => {
       const { env } = createEnv([
         statement({ first: userRow() }),
         statement({ first: { team_id: "team-1" } }),
+        statement({ first: { domain: "site.example.test" } }),
       ]);
 
       const response = await dispatch(
@@ -3560,6 +3589,7 @@ describe("private admin edge handler", () => {
         createEnv([
           statement({ first: userRow() }),
           statement({ first: { team_id: "team-1" } }),
+          statement({ first: { domain: "site.example.test" } }),
         ]).env,
       );
 

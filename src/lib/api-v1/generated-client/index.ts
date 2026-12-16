@@ -119,6 +119,7 @@ import {
   CreateAnnotationInputSchema,
   CreateFunnelBodySchema,
   CreateGoalBodySchema,
+  CreateProjectInputSchema,
   CreateSiteInputSchema,
   type FunnelResource,
   type FunnelResourcePage,
@@ -135,12 +136,18 @@ import {
   ListFunnelsInputSchema,
   type ListGoalsInput,
   ListGoalsInputSchema,
+  type ListProjectsInput,
+  ListProjectsInputSchema,
   type ListSitesInput,
   ListSitesInputSchema,
   type ListTeamVisibleSavedFiltersInput,
   ListTeamVisibleSavedFiltersInputSchema,
   type PrivacySettings,
   PrivacySettingsSchema,
+  type ProjectResource,
+  type ProjectResourcePage,
+  ProjectResourcePageSchema,
+  ProjectResourceSchema,
   type SavedFilterDefinition,
   type SavedFilterPage,
   type SharingSettings,
@@ -157,6 +164,7 @@ import {
   UpdateFunnelBodySchema,
   UpdateGoalBodySchema,
   UpdatePrivacySettingsBodySchema,
+  UpdateProjectBodySchema,
   UpdateSharingSettingsBodySchema,
   UpdateSiteBodySchema,
   UpdateTrackingSettingsBodySchema,
@@ -513,6 +521,27 @@ export interface ApiV1GeneratedClient {
   ): Promise<ApiV1GeneratedResult<SiteResource>>;
   deleteSite(
     siteId: string,
+    options?: ApiV1GeneratedRequestOptions,
+  ): Promise<ApiV1GeneratedResult<undefined>>;
+  listProjects(
+    input?: { readonly page?: Partial<ListProjectsInput["page"]> },
+    options?: ApiV1GeneratedRequestOptions,
+  ): Promise<ApiV1GeneratedResult<ProjectResourcePage>>;
+  createProject(
+    input: Parameters<typeof CreateProjectInputSchema.parse>[0],
+    options?: ApiV1GeneratedRequestOptions,
+  ): Promise<ApiV1GeneratedResult<ProjectResource>>;
+  getProject(
+    projectId: string,
+    options?: ApiV1GeneratedRequestOptions,
+  ): Promise<ApiV1GeneratedResult<ProjectResource>>;
+  updateProject(
+    projectId: string,
+    input: Parameters<typeof UpdateProjectBodySchema.parse>[0],
+    options?: ApiV1ConditionalResourceOptions,
+  ): Promise<ApiV1GeneratedResult<ProjectResource>>;
+  deleteProject(
+    projectId: string,
     options?: ApiV1GeneratedRequestOptions,
   ): Promise<ApiV1GeneratedResult<undefined>>;
   getTrackingSettings(
@@ -1013,6 +1042,57 @@ export function createApiV1GeneratedClient(
       return requestNoContent(transport, {
         path: apiV1GeneratedRoutePath("sites.delete", { siteId: siteId }),
         method: apiV1GeneratedRouteMethod("sites.delete"),
+        signal: options?.signal,
+      });
+    },
+    listProjects(input, options) {
+      const parsed = ListProjectsInputSchema.parse({ page: input?.page ?? {} });
+      const query = new URLSearchParams();
+      if (parsed.page.limit !== 100)
+        query.set("limit", String(parsed.page.limit));
+      if (parsed.page.cursor) query.set("cursor", parsed.page.cursor);
+      if (parsed.page.search) query.set("search", parsed.page.search);
+      const suffix = query.toString() ? "?" + query.toString() : "";
+      return request(transport, {
+        path: apiV1GeneratedRoutePath("projects.list") + suffix,
+        method: apiV1GeneratedRouteMethod("projects.list"),
+        responseSchema: apiV1SuccessEnvelopeSchema(ProjectResourcePageSchema),
+        signal: options?.signal,
+      });
+    },
+    createProject(input, options) {
+      const parsed = CreateProjectInputSchema.parse(input);
+      return request(transport, {
+        path: apiV1GeneratedRoutePath("projects.create"),
+        method: apiV1GeneratedRouteMethod("projects.create"),
+        body: parsed,
+        responseSchema: apiV1SuccessEnvelopeSchema(ProjectResourceSchema),
+        signal: options?.signal,
+      });
+    },
+    getProject(projectId, options) {
+      return request(transport, {
+        path: apiV1GeneratedRoutePath("projects.get", { projectId }),
+        method: apiV1GeneratedRouteMethod("projects.get"),
+        responseSchema: apiV1SuccessEnvelopeSchema(ProjectResourceSchema),
+        signal: options?.signal,
+      });
+    },
+    updateProject(projectId, input, options) {
+      const parsed = UpdateProjectBodySchema.parse(input);
+      return request(transport, {
+        path: apiV1GeneratedRoutePath("projects.update", { projectId }),
+        method: apiV1GeneratedRouteMethod("projects.update"),
+        body: parsed,
+        ifMatch: options?.ifMatch,
+        responseSchema: apiV1SuccessEnvelopeSchema(ProjectResourceSchema),
+        signal: options?.signal,
+      });
+    },
+    deleteProject(projectId, options) {
+      return requestNoContent(transport, {
+        path: apiV1GeneratedRoutePath("projects.delete", { projectId }),
+        method: apiV1GeneratedRouteMethod("projects.delete"),
         signal: options?.signal,
       });
     },

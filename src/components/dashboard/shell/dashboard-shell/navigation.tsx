@@ -24,6 +24,20 @@ import type { SiteSection } from "@/lib/dashboard/paths";
 import { type SiteData, type TeamData } from "@/lib/dashboard-api/client/edge";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+import { getProjectSlug, normalizeProjectSlug } from "@/lib/project-slug";
+import { PROJECT_TYPES, type ProjectType } from "@/lib/project-type";
+
+export function groupProjectsByType<T extends { projectType?: ProjectType }>(
+  items: readonly T[],
+) {
+  return PROJECT_TYPES.flatMap((type) => {
+    const projects = items.filter(
+      (item) => (item.projectType ?? "web") === type,
+    );
+    return projects.length ? [{ type, projects }] : [];
+  });
+}
+
 export interface TeamSectionNavItem {
   key: string;
   label: string;
@@ -35,6 +49,7 @@ export interface SidebarSite {
   name: string;
   domain: string;
   iconPath?: string;
+  projectType?: ProjectType;
 }
 export type AnalyticsNavKey =
   | "overview"
@@ -218,18 +233,12 @@ export function normalizeLocalePath(pathname: string): string {
     : withoutLocale;
 }
 export function safeSlug(value: string): string {
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+  return normalizeProjectSlug(value);
 }
 export function getSidebarSiteSlug(
-  site: Pick<SiteData, "id" | "domain">,
+  site: Pick<SiteData, "id" | "domain" | "projectSlug">,
 ): string {
-  const candidate = safeSlug(String(site.domain || ""));
-  if (candidate.length > 0) return candidate;
-  return site.id.slice(0, 8);
+  return getProjectSlug(site);
 }
 export function toSidebarSite(site: SiteData): SidebarSite {
   return {
@@ -238,6 +247,7 @@ export function toSidebarSite(site: SiteData): SidebarSite {
     name: site.name,
     domain: site.domain,
     iconPath: site.iconPath,
+    projectType: site.projectType,
   };
 }
 export function parseActiveTeamSlugFromPath(

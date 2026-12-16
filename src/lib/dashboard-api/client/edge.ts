@@ -309,6 +309,7 @@ export async function createAdminSite(input: {
   teamId: string;
   name: string;
   domain: string;
+  projectType?: "web";
   publicEnabled?: boolean;
   publicSlug?: string;
 }): Promise<SiteData> {
@@ -324,6 +325,7 @@ export async function updateAdminSite(input: {
   teamId?: string;
   name?: string;
   domain?: string;
+  projectSlug?: string;
   publicEnabled?: boolean;
   publicSlug?: string;
 }): Promise<SiteData> {

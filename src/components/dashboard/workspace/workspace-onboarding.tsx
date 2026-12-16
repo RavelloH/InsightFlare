@@ -1,5 +1,3 @@
-import { useState } from "react";
-import { Button } from "@insightflare/ui/button";
 import {
   Card,
   CardContent,
@@ -7,17 +5,8 @@ import {
   CardHeader,
   CardTitle,
 } from "@insightflare/ui/card";
-import { Label } from "@insightflare/ui/label";
 import { PageHeading } from "@insightflare/ui/page-heading";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@insightflare/ui/select";
-import {
-  RiAddLine,
   RiArrowRightUpLine,
   RiBarChartLine,
   RiBookOpenLine,
@@ -27,22 +16,14 @@ import {
   RiGlobalLine,
   RiPulseLine,
 } from "@remixicon/react";
-import { useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
 
-import { CreateSiteDialog } from "@/components/dashboard/admin/team-management/create-site-dialog";
-import {
-  getSiteSlug,
-  postJson,
-} from "@/components/dashboard/admin/team-management/model";
 import { buildSitePath } from "@/lib/dashboard/paths";
 import { canManageTeam } from "@/lib/dashboard/permissions";
 import type { DashboardRootContext } from "@/lib/dashboard/server";
-import type { SiteData } from "@/lib/dashboard-api/contract/types";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
-import { navigateWithTransition } from "@/lib/page-transition";
-import { useRouter } from "@/lib/router";
+
+import { WorkspaceProjectCreate } from "./workspace-project-create";
 
 function PreviewGraphic({ kind }: { kind: number }) {
   return (
@@ -141,55 +122,9 @@ export function WorkspaceOnboarding({
 }) {
   const copy = messages.onboarding;
   const siteCreateCopy = messages.adminSites;
-  const teams = dashboard.teams.filter((team) =>
+  const canCreateProject = dashboard.teams.some((team) =>
     canManageTeam(team.membershipRole, dashboard.user.systemRole),
   );
-  const [teamId, setTeamId] = useState(teams[0]?.id ?? "");
-  const [open, setOpen] = useState(false);
-  const [name, setName] = useState("");
-  const [domain, setDomain] = useState("");
-  const [slug, setSlug] = useState("");
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
-  const router = useRouter();
-  const queryClient = useQueryClient();
-  const team = teams.find((item) => item.id === teamId) ?? teams[0];
-
-  async function handleCreateSite() {
-    if (preview || saving || !team) return;
-    if (name.trim().length < 2 || domain.trim().length < 3) {
-      setError(siteCreateCopy.invalidInput);
-      return;
-    }
-    setSaving(true);
-    setError("");
-    try {
-      const created = await postJson<SiteData>("sites", {
-        teamId: team.id,
-        name: name.trim(),
-        domain: domain.trim(),
-        publicSlug: slug.trim() || undefined,
-      });
-      setOpen(false);
-      toast.success(siteCreateCopy.createSuccess);
-      void queryClient.invalidateQueries({
-        queryKey: ["workspace", "inventory"],
-      });
-      navigateWithTransition(
-        router,
-        buildSitePath(locale, team.slug, getSiteSlug(created), "settings"),
-      );
-      router.refresh();
-    } catch (cause) {
-      const message =
-        cause instanceof Error ? cause.message : siteCreateCopy.createFailed;
-      setError(message);
-      toast.error(message);
-    } finally {
-      setSaving(false);
-    }
-  }
-
   const features = [
     {
       title: copy.traffic,
@@ -236,11 +171,13 @@ export function WorkspaceOnboarding({
                     {copy.firstSiteDescription}
                   </p>
                 </div>
-                {team ? (
-                  <Button onClick={() => setOpen(true)}>
-                    <RiAddLine data-icon="inline-start" />
-                    {siteCreateCopy.create}
-                  </Button>
+                {canCreateProject ? (
+                  <WorkspaceProjectCreate
+                    dashboard={dashboard}
+                    locale={locale}
+                    messages={messages}
+                    preview={preview}
+                  />
                 ) : (
                   <p className="text-xs text-muted-foreground">
                     {copy.noPermission}
@@ -346,46 +283,6 @@ export function WorkspaceOnboarding({
           </Card>
         </aside>
       </div>
-      <CreateSiteDialog
-        createSiteDialogOpen={open}
-        createSiteDomain={domain}
-        createSiteError={error}
-        createSiteName={name}
-        createSitePublicSlug={slug}
-        creatingSite={saving}
-        handleCreateSite={handleCreateSite}
-        messages={messages}
-        setCreateSiteDialogOpen={setOpen}
-        setCreateSiteDomain={setDomain}
-        setCreateSiteError={setError}
-        setCreateSiteName={setName}
-        setCreateSitePublicSlug={setSlug}
-        siteCreateCopy={siteCreateCopy}
-        preview={preview}
-        teamField={
-          teams.length > 1 ? (
-            <div className="space-y-1.5">
-              <Label htmlFor="onboarding-team">{siteCreateCopy.team}</Label>
-              <Select
-                value={team?.id}
-                onValueChange={setTeamId}
-                disabled={saving}
-              >
-                <SelectTrigger id="onboarding-team" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {teams.map((item) => (
-                    <SelectItem key={item.id} value={item.id}>
-                      {item.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          ) : undefined
-        }
-      />
     </div>
   );
 }

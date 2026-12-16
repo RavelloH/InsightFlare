@@ -305,7 +305,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "sites.create": {
     summary: "Create site",
     description:
-      "Creates a site in the team and returns it. Install the tracking script from Get tracking script to start collecting data.",
+      "Creates a Web project in the team with a required domain. Omit type or specify web. Install the tracking script from Get tracking script to start collecting data.",
     fields: {
       name: "Display name of the site.",
       domain: "Domain of the website, without protocol, e.g. `example.com`.",
@@ -333,6 +333,39 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
     summary: "Delete site",
     description:
       "Deletes the site and all of its analytics data. This cannot be undone.",
+  },
+
+  /* Projects */
+  "projects.list": {
+    summary: "List projects",
+    description:
+      "Lists all accessible projects within the API key's team, including their type and stable private slug. Supports cursor pagination and name, domain or private slug search.",
+  },
+  "projects.create": {
+    summary: "Create project",
+    description:
+      "Creates a Web project with a required domain. Omit type or specify web. App and Server cannot be created. The returned ID is the existing site identity.",
+    requestExample: {
+      name: "Documentation",
+      type: "web",
+      domain: "docs.example.com",
+    },
+  },
+  "projects.get": {
+    summary: "Get project",
+    description:
+      "Returns an accessible project by its existing site ID. A null domain indicates a historical record that needs repair.",
+  },
+  "projects.update": {
+    summary: "Update project",
+    description:
+      "Updates a project. Supply the latest ETag in If-Match to protect against concurrent edits. The private slug is stable unless explicitly changed. Type is read-only. Omit domain to preserve it; an explicit domain must be valid and nonempty.",
+    requestExample: { name: "Documentation", slug: "docs" },
+  },
+  "projects.delete": {
+    summary: "Delete project",
+    description:
+      "Deletes the project and its analytics data. This cannot be undone.",
   },
 
   /* Settings */

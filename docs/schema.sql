@@ -657,11 +657,18 @@ CREATE TABLE sites (
   created_at INTEGER NOT NULL DEFAULT (unixepoch()),
   updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
   site_version INTEGER NOT NULL DEFAULT 1 CHECK(site_version > 0),
+  project_type TEXT NOT NULL DEFAULT 'web'
+  CHECK (project_type IN ('web', 'app', 'server')),
+  project_slug TEXT
+  CHECK (project_slug IS NULL OR length(project_slug) BETWEEN 1 AND 255),
   FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
 );
 
 CREATE INDEX idx_sites_domain ON sites(domain);
 CREATE INDEX idx_sites_team ON sites(team_id);
+CREATE UNIQUE INDEX idx_sites_team_project_slug
+  ON sites(team_id, project_slug)
+  WHERE project_slug IS NOT NULL;
 
 CREATE TABLE team_members (
   team_id TEXT NOT NULL,
@@ -908,4 +915,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0057_oauth_user_grants.sql'),
   ('0058_analysis_resource_authorization.sql'),
   ('0059_event_m3_foundation.sql'),
-  ('0060_mcp_site_onboarding.sql');
+  ('0060_mcp_site_onboarding.sql'),
+  ('0061_project_model.sql');

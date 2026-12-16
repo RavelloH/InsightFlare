@@ -37291,7 +37291,6 @@ paths:
                               maxLength: 120
                             domain:
                               type: string
-                              minLength: 1
                               maxLength: 255
                             createdAt:
                               type: string
@@ -37490,8 +37489,9 @@ paths:
     post:
       operationId: sites.create
       summary: Create site
-      description: Creates a site in the team and returns it. Install the tracking
-        script from Get tracking script to start collecting data.
+      description: Creates a Web project in the team with a required domain. Omit type
+        or specify web. Install the tracking script from Get tracking script to
+        start collecting data.
       tags:
         - Sites
       security:
@@ -37513,6 +37513,9 @@ paths:
                   minLength: 1
                   maxLength: 255
                   description: Domain of the website, without protocol, e.g. `example.com`.
+                type:
+                  type: string
+                  const: web
                 publicEnabled:
                   default: false
                   type: boolean
@@ -38203,6 +38206,1029 @@ paths:
         - site:write
       x-required-scopes: *a59
       x-api-v1-batch-eligible: false
+  /api/v1/projects:
+    get:
+      operationId: projects.list
+      summary: List projects
+      description: Lists all accessible projects within the API key's team, including
+        their type and stable private slug. Supports cursor pagination and name,
+        domain or private slug search.
+      tags:
+        - Sites
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            default: 100
+            type: integer
+            minimum: 1
+            maximum: 200
+          description: Maximum number of results per page.
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            anyOf:
+              - type: string
+                minLength: 1
+                maxLength: 12288
+              - type: "null"
+          description: Opaque pagination cursor from the previous response.
+        - name: search
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 96
+          description: Search project name, domain or private slug.
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              minLength: 1
+                              maxLength: 256
+                            teamId:
+                              type: string
+                              minLength: 1
+                              maxLength: 256
+                            type:
+                              type: string
+                              enum:
+                                - web
+                                - app
+                                - server
+                            name:
+                              type: string
+                              minLength: 1
+                              maxLength: 120
+                            slug:
+                              type: string
+                              minLength: 1
+                              maxLength: 255
+                            domain:
+                              anyOf:
+                                - type: string
+                                  minLength: 1
+                                  maxLength: 255
+                                - type: "null"
+                            createdAt:
+                              type: string
+                              format: date-time
+                              pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$
+                            updatedAt:
+                              type: string
+                              format: date-time
+                              pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$
+                            sharing:
+                              type: object
+                              properties:
+                                publicEnabled:
+                                  type: boolean
+                                publicSlug:
+                                  type:
+                                    - string
+                                    - "null"
+                              required:
+                                - publicEnabled
+                                - publicSlug
+                              additionalProperties: false
+                            links:
+                              type: object
+                              propertyNames:
+                                type: string
+                              additionalProperties:
+                                type: string
+                          required:
+                            - id
+                            - teamId
+                            - type
+                            - name
+                            - slug
+                            - domain
+                            - createdAt
+                            - updatedAt
+                            - sharing
+                            - links
+                          additionalProperties: false
+                      pagination:
+                        $ref: "#/components/schemas/SharedPagination"
+                    required:
+                      - items
+                      - pagination
+                    additionalProperties: false
+                  meta:
+                    type: object
+                    properties:
+                      requestId:
+                        type: string
+                        minLength: 1
+                    required:
+                      - requestId
+                    additionalProperties: false
+                required:
+                  - data
+                  - meta
+                additionalProperties: false
+              example:
+                data:
+                  items:
+                    - id: id_af881990
+                      teamId: teamId_1
+                      type: web
+                      name: Marketing site
+                      slug: slug_1
+                      domain: example.com
+                      createdAt: 2026-03-14T09:21:05Z
+                      updatedAt: 2026-11-18T14:02:37Z
+                      sharing:
+                        publicEnabled: true
+                        publicSlug: acme-marketing
+                      links: {}
+                    - id: id_a7666b7f
+                      teamId: teamId_1
+                      type: web
+                      name: Docs
+                      slug: slug_1
+                      domain: docs.example.com
+                      createdAt: 2026-03-11T09:21:05Z
+                      updatedAt: 2026-11-16T14:02:37Z
+                      sharing:
+                        publicEnabled: true
+                        publicSlug: acme-docs
+                      links: {}
+                    - id: id_6a8a78ae
+                      teamId: teamId_1
+                      type: web
+                      name: Blog
+                      slug: slug_1
+                      domain: blog.example.com
+                      createdAt: 2026-03-08T09:21:05Z
+                      updatedAt: 2026-11-14T14:02:37Z
+                      sharing:
+                        publicEnabled: true
+                        publicSlug: acme-blog
+                      links: {}
+                  pagination:
+                    limit: 3
+                    returned: 3
+                    hasMore: true
+                    nextCursor: eyJvZmZzZXQiOjN9
+                meta:
+                  requestId: req_6bfb7c1e6474
+        "400":
+          description: "API v1 error: invalid_cursor."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: invalid_cursor
+                  message: The cursor is invalid for this query.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "403":
+          description: "API v1 error: missing_scope."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: missing_scope
+                  message: The API key lacks the required scope.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "405":
+          description: "API v1 error: method_not_allowed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: method_not_allowed
+                  message: The HTTP method is not allowed for this route.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "500":
+          description: "API v1 error: internal_error."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: internal_error
+                  message: An internal error occurred.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+      x-api-v1-lifecycle: exposed
+      x-api-v1-scopes: &a60
+        - site:read
+      x-required-scopes: *a60
+      x-api-v1-batch-eligible: false
+    post:
+      operationId: projects.create
+      summary: Create project
+      description: Creates a Web project with a required domain. Omit type or specify
+        web. App and Server cannot be created. The returned ID is the existing
+        site identity.
+      tags:
+        - Sites
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                domain:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                type:
+                  type: string
+                  const: web
+                publicEnabled:
+                  default: false
+                  type: boolean
+                publicSlug:
+                  type: string
+                  maxLength: 120
+              required:
+                - name
+                - domain
+                - publicEnabled
+              additionalProperties: false
+            example:
+              name: Documentation
+              type: web
+              domain: docs.example.com
+      responses:
+        "201":
+          description: Successful response.
+          headers:
+            ETag:
+              description: Quoted resource version for conditional writes.
+              schema:
+                type: string
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectsResponse"
+              example:
+                data:
+                  id: id_af881990
+                  teamId: teamId_1
+                  type: web
+                  name: Marketing site
+                  slug: slug_1
+                  domain: example.com
+                  createdAt: 2026-03-14T09:21:05Z
+                  updatedAt: 2026-11-18T14:02:37Z
+                  sharing:
+                    publicEnabled: true
+                    publicSlug: acme-marketing
+                  links: {}
+                meta:
+                  requestId: req_a88ff1723439
+        "400":
+          description: "API v1 error: validation_failed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: validation_failed
+                  message: Request validation failed.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "403":
+          description: "API v1 error: missing_scope."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: missing_scope
+                  message: The API key lacks the required scope.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "405":
+          description: "API v1 error: method_not_allowed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: method_not_allowed
+                  message: The HTTP method is not allowed for this route.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "406":
+          description: "API v1 error: not_acceptable."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: not_acceptable
+                  message: The requested response media type is not acceptable.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "409":
+          description: "API v1 error: conflict."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: conflict
+                  message: The requested resource conflicts with existing state.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "413":
+          description: "API v1 error: payload_too_large."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: payload_too_large
+                  message: The request payload exceeds the configured size limit.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "415":
+          description: "API v1 error: unsupported_media_type."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: unsupported_media_type
+                  message: The request media type is unsupported.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "500":
+          description: "API v1 error: internal_error."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: internal_error
+                  message: An internal error occurred.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+      x-api-v1-lifecycle: exposed
+      x-api-v1-scopes: &a61
+        - site:write
+      x-required-scopes: *a61
+      x-api-v1-batch-eligible: false
+  /api/v1/projects/{projectId}:
+    get:
+      operationId: projects.get
+      summary: Get project
+      description: Returns an accessible project by its existing site ID. A null
+        domain indicates a historical record that needs repair.
+      tags:
+        - Sites
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+          description: projectId path parameter.
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            ETag:
+              description: Quoted resource version for conditional writes.
+              schema:
+                type: string
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectsResponse"
+              example:
+                data:
+                  id: id_af881990
+                  teamId: teamId_1
+                  type: web
+                  name: Marketing site
+                  slug: slug_1
+                  domain: example.com
+                  createdAt: 2026-03-14T09:21:05Z
+                  updatedAt: 2026-11-18T14:02:37Z
+                  sharing:
+                    publicEnabled: true
+                    publicSlug: acme-marketing
+                  links: {}
+                meta:
+                  requestId: req_7e110392d35f
+        "403":
+          description: "API v1 error: missing_scope."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: missing_scope
+                  message: The API key lacks the required scope.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "404":
+          description: "API v1 error: resource_not_found."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: resource_not_found
+                  message: Resource not found.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "405":
+          description: "API v1 error: method_not_allowed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: method_not_allowed
+                  message: The HTTP method is not allowed for this route.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "500":
+          description: "API v1 error: internal_error."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: internal_error
+                  message: An internal error occurred.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+      x-api-v1-lifecycle: exposed
+      x-api-v1-scopes: &a62
+        - site:read
+      x-required-scopes: *a62
+      x-api-v1-batch-eligible: false
+    patch:
+      operationId: projects.update
+      summary: Update project
+      description: Updates a project. Supply the latest ETag in If-Match to protect
+        against concurrent edits. The private slug is stable unless explicitly
+        changed. Type is read-only. Omit domain to preserve it; an explicit
+        domain must be valid and nonempty.
+      tags:
+        - Sites
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+          description: projectId path parameter.
+        - name: If-Match
+          in: header
+          required: false
+          description: Pass the quoted ETag from the latest resource response. A stale
+            version returns HTTP 412; omission retains unconditional writes.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                domain:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                publicEnabled:
+                  type: boolean
+                publicSlug:
+                  type: string
+                  maxLength: 120
+                slug:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+              additionalProperties: false
+            example:
+              name: Documentation
+              slug: docs
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            ETag:
+              description: Quoted resource version for conditional writes.
+              schema:
+                type: string
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectsResponse"
+              example:
+                data:
+                  id: id_af881990
+                  teamId: teamId_1
+                  type: web
+                  name: Marketing site
+                  slug: slug_1
+                  domain: example.com
+                  createdAt: 2026-03-14T09:21:05Z
+                  updatedAt: 2026-11-18T14:02:37Z
+                  sharing:
+                    publicEnabled: true
+                    publicSlug: acme-marketing
+                  links: {}
+                meta:
+                  requestId: req_80241c4f1f0d
+        "400":
+          description: "API v1 error: validation_failed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: validation_failed
+                  message: Request validation failed.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "403":
+          description: "API v1 error: missing_scope."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: missing_scope
+                  message: The API key lacks the required scope.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "404":
+          description: "API v1 error: resource_not_found."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: resource_not_found
+                  message: Resource not found.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "405":
+          description: "API v1 error: method_not_allowed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: method_not_allowed
+                  message: The HTTP method is not allowed for this route.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "406":
+          description: "API v1 error: not_acceptable."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: not_acceptable
+                  message: The requested response media type is not acceptable.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "409":
+          description: "API v1 error: conflict."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: conflict
+                  message: The requested resource conflicts with existing state.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "412":
+          description: "API v1 error: precondition_failed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: precondition_failed
+                  message: The resource version no longer matches If-Match.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "413":
+          description: "API v1 error: payload_too_large."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: payload_too_large
+                  message: The request payload exceeds the configured size limit.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "415":
+          description: "API v1 error: unsupported_media_type."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: unsupported_media_type
+                  message: The request media type is unsupported.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "500":
+          description: "API v1 error: internal_error."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: internal_error
+                  message: An internal error occurred.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+      x-api-v1-lifecycle: exposed
+      x-api-v1-scopes: &a63
+        - site:write
+      x-required-scopes: *a63
+      x-api-v1-batch-eligible: false
+    delete:
+      operationId: projects.delete
+      summary: Delete project
+      description: Deletes the project and its analytics data. This cannot be undone.
+      tags:
+        - Sites
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+          description: projectId path parameter.
+      responses:
+        "204":
+          description: Successful response with no content.
+        "403":
+          description: "API v1 error: missing_scope."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: missing_scope
+                  message: The API key lacks the required scope.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "404":
+          description: "API v1 error: resource_not_found."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: resource_not_found
+                  message: Resource not found.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "405":
+          description: "API v1 error: method_not_allowed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: method_not_allowed
+                  message: The HTTP method is not allowed for this route.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "500":
+          description: "API v1 error: internal_error."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: internal_error
+                  message: An internal error occurred.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+      x-api-v1-lifecycle: exposed
+      x-api-v1-scopes: &a64
+        - site:write
+      x-required-scopes: *a64
+      x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/settings/tracking:
     get:
       operationId: settings.tracking.get
@@ -38333,9 +39359,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a60
+      x-api-v1-scopes: &a65
         - site_config:read
-      x-required-scopes: *a60
+      x-required-scopes: *a65
       x-api-v1-batch-eligible: false
     patch:
       operationId: settings.tracking.update
@@ -38580,9 +39606,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a61
+      x-api-v1-scopes: &a66
         - site_config:write
-      x-required-scopes: *a61
+      x-required-scopes: *a66
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/settings/privacy:
     get:
@@ -38703,9 +39729,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a62
+      x-api-v1-scopes: &a67
         - site_config:read
-      x-required-scopes: *a62
+      x-required-scopes: *a67
       x-api-v1-batch-eligible: false
     patch:
       operationId: settings.privacy.update
@@ -38914,9 +39940,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a63
+      x-api-v1-scopes: &a68
         - site_config:write
-      x-required-scopes: *a63
+      x-required-scopes: *a68
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/settings/sharing:
     get:
@@ -39032,9 +40058,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a64
+      x-api-v1-scopes: &a69
         - site_config:read
-      x-required-scopes: *a64
+      x-required-scopes: *a69
       x-api-v1-batch-eligible: false
     patch:
       operationId: settings.sharing.update
@@ -39262,9 +40288,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a65
+      x-api-v1-scopes: &a70
         - site_config:write
-      x-required-scopes: *a65
+      x-required-scopes: *a70
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/settings/tracking-script:
     get:
@@ -39414,9 +40440,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a66
+      x-api-v1-scopes: &a71
         - site_config:read
-      x-required-scopes: *a66
+      x-required-scopes: *a71
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/funnels:
     get:
@@ -39733,9 +40759,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a67
+      x-api-v1-scopes: &a72
         - analysis:read
-      x-required-scopes: *a67
+      x-required-scopes: *a72
       x-api-v1-batch-eligible: false
     post:
       operationId: funnels.create
@@ -40039,9 +41065,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a68
+      x-api-v1-scopes: &a73
         - analysis:write
-      x-required-scopes: *a68
+      x-required-scopes: *a73
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/funnels/{funnelId}:
     get:
@@ -40189,9 +41215,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a69
+      x-api-v1-scopes: &a74
         - analysis:read
-      x-required-scopes: *a69
+      x-required-scopes: *a74
       x-api-v1-batch-eligible: false
     patch:
       operationId: funnels.update
@@ -40491,9 +41517,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a70
+      x-api-v1-scopes: &a75
         - analysis:write
-      x-required-scopes: *a70
+      x-required-scopes: *a75
       x-api-v1-batch-eligible: false
     delete:
       operationId: funnels.delete
@@ -40645,9 +41671,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a71
+      x-api-v1-scopes: &a76
         - analysis:write
-      x-required-scopes: *a71
+      x-required-scopes: *a76
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/annotations:
     get:
@@ -40906,9 +41932,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a72
+      x-api-v1-scopes: &a77
         - analysis:read
-      x-required-scopes: *a72
+      x-required-scopes: *a77
       x-api-v1-batch-eligible: false
     post:
       operationId: annotations.create
@@ -41129,9 +42155,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a73
+      x-api-v1-scopes: &a78
         - analysis:write
-      x-required-scopes: *a73
+      x-required-scopes: *a78
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/annotations/{annotationId}:
     get:
@@ -41260,9 +42286,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a74
+      x-api-v1-scopes: &a79
         - analysis:read
-      x-required-scopes: *a74
+      x-required-scopes: *a79
       x-api-v1-batch-eligible: false
     patch:
       operationId: annotations.update
@@ -41487,9 +42513,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a75
+      x-api-v1-scopes: &a80
         - analysis:write
-      x-required-scopes: *a75
+      x-required-scopes: *a80
       x-api-v1-batch-eligible: false
     delete:
       operationId: annotations.delete
@@ -41596,9 +42622,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a76
+      x-api-v1-scopes: &a81
         - analysis:write
-      x-required-scopes: *a76
+      x-required-scopes: *a81
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/goals:
     get:
@@ -41867,9 +42893,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a77
+      x-api-v1-scopes: &a82
         - analysis:read
-      x-required-scopes: *a77
+      x-required-scopes: *a82
       x-api-v1-batch-eligible: false
     post:
       operationId: goals.create
@@ -42116,9 +43142,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a78
+      x-api-v1-scopes: &a83
         - analysis:write
-      x-required-scopes: *a78
+      x-required-scopes: *a83
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/goals/{goalId}:
     get:
@@ -42256,9 +43282,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a79
+      x-api-v1-scopes: &a84
         - analysis:read
-      x-required-scopes: *a79
+      x-required-scopes: *a84
       x-api-v1-batch-eligible: false
     patch:
       operationId: goals.update
@@ -42519,9 +43545,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a80
+      x-api-v1-scopes: &a85
         - analysis:write
-      x-required-scopes: *a80
+      x-required-scopes: *a85
       x-api-v1-batch-eligible: false
     delete:
       operationId: goals.delete
@@ -42673,9 +43699,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a81
+      x-api-v1-scopes: &a86
         - analysis:write
-      x-required-scopes: *a81
+      x-required-scopes: *a86
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/saved-filters:
     get:
@@ -43021,9 +44047,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a82
+      x-api-v1-scopes: &a87
         - analysis:read
-      x-required-scopes: *a82
+      x-required-scopes: *a87
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/saved-filters/{savedFilterId}:
     get:
@@ -43282,9 +44308,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a83
+      x-api-v1-scopes: &a88
         - analysis:read
-      x-required-scopes: *a83
+      x-required-scopes: *a88
       x-api-v1-batch-eligible: true
   /api/v1/batch:
     post:
@@ -43582,9 +44608,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a84
+      x-api-v1-scopes: &a89
         - analytics:read
-      x-required-scopes: *a84
+      x-required-scopes: *a89
       x-api-v1-batch-eligible: false
   /collect:
     post:
@@ -43594,7 +44620,7 @@ paths:
       tags:
         - Ingestion
       x-required-scopes: []
-      security: &a85 []
+      security: &a90 []
       requestBody:
         description: Tracker event payload. The tracker SDK is the authoritative
           producer for this ingestion protocol.
@@ -43605,7 +44631,7 @@ paths:
               additionalProperties: true
             example: {}
       responses:
-        "200": &a86
+        "200": &a91
           description: JSON response. The response shape is owned by the dashboard
             protocol and is not part of the public API v1 contract.
           content:
@@ -43613,7 +44639,7 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
-        "400": &a87
+        "400": &a92
           description: Error response.
           content:
             application/json:
@@ -43627,7 +44653,7 @@ paths:
       tags:
         - Ingestion
       x-required-scopes: []
-      security: *a85
+      security: *a90
       parameters:
         - name: siteId
           in: query
@@ -43675,10 +44701,10 @@ paths:
       tags:
         - Discovery
       x-required-scopes: []
-      security: *a85
+      security: *a90
       responses:
-        "200": *a86
-        "400": *a87
+        "200": *a91
+        "400": *a92
   /.well-known/skills.json:
     get:
       operationId: wellKnown.skills
@@ -43687,10 +44713,10 @@ paths:
       tags:
         - Discovery
       x-required-scopes: []
-      security: *a85
+      security: *a90
       responses:
-        "200": *a86
-        "400": *a87
+        "200": *a91
+        "400": *a92
   /.well-known/health:
     get:
       operationId: wellKnown.health
@@ -43699,10 +44725,10 @@ paths:
       tags:
         - Health
       x-required-scopes: []
-      security: *a85
+      security: *a90
       responses:
-        "200": *a86
-        "400": *a87
+        "200": *a91
+        "400": *a92
 components:
   schemas:
     Meta:
@@ -44848,6 +45874,72 @@ components:
         - createdAt
         - updatedAt
       additionalProperties: false
+    ProjectsData:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 256
+        teamId:
+          type: string
+          minLength: 1
+          maxLength: 256
+        type:
+          type: string
+          enum:
+            - web
+            - app
+            - server
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        slug:
+          type: string
+          minLength: 1
+          maxLength: 255
+        domain:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 255
+            - type: "null"
+        createdAt:
+          $ref: "#/components/schemas/IsoDateTime2"
+        updatedAt:
+          $ref: "#/components/schemas/IsoDateTime2"
+        sharing:
+          type: object
+          properties:
+            publicEnabled:
+              type: boolean
+            publicSlug:
+              type:
+                - string
+                - "null"
+          required:
+            - publicEnabled
+            - publicSlug
+          additionalProperties: false
+        links:
+          type: object
+          propertyNames:
+            type: string
+          additionalProperties:
+            type: string
+      required:
+        - id
+        - teamId
+        - type
+        - name
+        - slug
+        - domain
+        - createdAt
+        - updatedAt
+        - sharing
+        - links
+      additionalProperties: false
     SitesData:
       type: object
       properties:
@@ -44861,7 +45953,6 @@ components:
           maxLength: 120
         domain:
           type: string
-          minLength: 1
           maxLength: 255
         createdAt:
           $ref: "#/components/schemas/IsoDateTime2"
@@ -45091,6 +46182,24 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/AnnotationsData"
+        meta:
+          type: object
+          properties:
+            requestId:
+              type: string
+              minLength: 1
+          required:
+            - requestId
+          additionalProperties: false
+      required:
+        - data
+        - meta
+      additionalProperties: false
+    ProjectsResponse:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/ProjectsData"
         meta:
           type: object
           properties:

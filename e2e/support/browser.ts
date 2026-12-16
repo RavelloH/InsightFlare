@@ -65,35 +65,42 @@ export async function createSiteThroughUi(
   await page.goto(`/zh/app/${input.teamSlug}/manage/sites`, {
     waitUntil: "domcontentloaded",
   });
-  // SSR may already contain the sites. Wait for the hydrated form,
-  // not for a redundant list request.
-  await expect(page.locator("#admin-site-name")).toBeEditable({
-    timeout: 45_000,
-  });
-  await page.locator("#admin-site-name").fill(input.name);
-  await page.locator("#admin-site-domain").fill(input.domain);
-  await page.locator("#admin-site-public-slug").fill(input.publicSlug);
+  // The shared creation flow starts with the type selector. Assert that Web is
+  // the usable default and that future types cannot be selected from this
+  // entry point before proceeding to the Web-specific details form.
+  const webType = page.getByRole("radio", { name: /网站|Web/ });
+  await expect(webType).toBeVisible({ timeout: 45_000 });
+  await expect(webType).toBeChecked();
+  await expect(page.getByRole("radio", { name: /应用|App/ })).toBeDisabled();
+  await expect(page.getByRole("radio", { name: /服务|Server/ })).toBeDisabled();
+  await page.getByRole("button", { name: "下一步" }).click();
+
+  const projectName = page.getByRole("textbox", { name: "项目名称" });
+  const domain = page.getByRole("textbox", { name: "域名" });
+  const publicSlug = page.getByRole("textbox", { name: /公开.*Slug/ });
+  await expect(projectName).toBeEditable();
+  await expect(domain).toHaveAttribute("required", "");
+  await projectName.fill(input.name);
+  await domain.fill(input.domain);
+  await publicSlug.fill(input.publicSlug);
   const created = page.waitForResponse(
     (response) =>
       response.url().includes("/api/private/admin/sites") &&
       response.request().method() === "POST",
   );
-  await page
-    .locator("#admin-site-name")
-    .locator("xpath=ancestor::form")
-    .locator('button[type="submit"]')
-    .click();
+  await page.getByRole("button", { name: "创建项目" }).click();
   const createResponse = await created;
   expect(createResponse.status()).toBe(200);
   const payload = (await createResponse.json()) as ApiEnvelope<{
     domain: string;
     name: string;
+    projectType: "web" | "app" | "server";
   }>;
   expect(payload).toMatchObject({
-    data: { domain: input.domain, name: input.name },
+    data: { domain: input.domain, name: input.name, projectType: "web" },
     ok: true,
   });
-  const routeSlug = input.domain
+  const routeSlug = input.name
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")

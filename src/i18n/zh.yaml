@@ -1208,7 +1208,7 @@ realtime:
   eventTime: 事件时间
   eventKind: 事件种类
   eventName: 事件名称
-  siteId: 站点 ID
+  siteId: "项目 ID"
   traceId: 追踪 ID
   receivedAt: 接收时间
   startedAt: 开始时间
@@ -1840,12 +1840,12 @@ performance:
   statusColumn: 状态
 share: {}
 siteSettings:
-  title: 站点设置
-  subtitle: 管理当前站点的基础信息与生命周期。
+  title: "项目设置"
+  subtitle: "管理项目信息、数据采集和公开分享。"
   sections:
     basic:
-      title: 基本信息
-      description: 管理站点身份信息与公开分享设置。
+      title: "基本信息"
+      description: "管理项目信息与公开分享。"
     tracking:
       title: 跟踪设置
       description: 配置跟踪器如何采集访问与性能数据。
@@ -1858,12 +1858,14 @@ siteSettings:
     danger:
       title: 危险区域
       description: 包含破坏性操作和需要谨慎处理的设置。
-  editTitle: 修改站点信息
-  editSubtitle: 更新站点名称和域名。
-  nameLabel: 站点名称
-  domainLabel: 域名
+  editTitle: "项目信息"
+  editSubtitle: "修改项目名称、私有路径和域名。"
+  nameLabel: "项目名称"
+  domainLabel: "域名"
+  projectSlugLabel: 私有项目路径
+  projectSlugHint: 用于团队内私有分析地址，与公开分享 Slug 相互独立。修改后旧私有路径将不再使用。
   publicSharingTitle: 公开分享
-  publicSharingSubtitle: 配置站点的公开访问链接，启用后任何人可通过链接查看分析数据。
+  publicSharingSubtitle: "配置项目的公开链接。开启后，任何拥有链接的人都可以查看分析数据。"
   publicEnabledLabel: 启用公开访问
   publicSlugLabel: 公开 Slug
   publicSlugPlaceholder: 例如 my-site
@@ -2149,9 +2151,9 @@ siteSettings:
   save: 保存修改
   saving: 保存中...
   transferTitle: 转移到其他团队
-  transferSubtitle: 将当前站点迁移到你可管理的其他团队。
+  transferSubtitle: "将当前项目迁移到你可管理的其他团队。"
   transferTeamLabel: 目标团队
-  transfer: 转移站点
+  transfer: "转移项目"
   transferring: 转移中...
   scriptTitle: 安装统计脚本
   scriptSubtitle: 将此脚本添加到你的网站后即可开始采集分析数据。
@@ -2160,22 +2162,23 @@ siteSettings:
   copiedScript: 脚本已复制。
   loadingScript: 正在加载脚本...
   scriptUnavailable: 当前无法获取脚本。
-  deleteTitle: 删除站点
-  deleteSubtitle: 此操作会将当前站点从团队中移除。
-  delete: 删除站点
+  serverOnlyHint: 此项目未配置域名，按仅服务端模式运行；不会生成浏览器脚本或收集浏览器来源数据。
+  deleteTitle: "删除项目"
+  deleteSubtitle: "此操作会将当前项目从团队中移除。"
+  delete: "删除项目"
   deleting: 删除中...
   deleteConfirm: 该操作不可撤销，是否继续？
   toasts:
-    saved: 站点设置已保存。
-    saveFailed: 站点设置保存失败。
-    transferred: 站点已转移。
-    transferFailed: 站点转移失败。
+    saved: "项目设置已保存。"
+    saveFailed: "项目设置保存失败。"
+    transferred: "项目已转移。"
+    transferFailed: "项目转移失败。"
     scriptLoadFailed: 加载脚本片段失败。
     settingsLoadFailed: 加载脚本设置失败。
     settingsPropagationHint: 设置分发到全球节点可能需要最多 1 小时。
-    deleted: 站点已删除。
-    deleteFailed: 删除站点失败。
-    invalidInput: 请填写有效的站点名称和域名。
+    deleted: "项目已删除。"
+    deleteFailed: "删除项目失败。"
+    invalidInput: "请输入有效的项目名称。"
 accountSettings:
   displayPreferencesTitle: "辅助显示"
   displayPreferencesDescription: "调整界面与数据图表的可辨识度，设置随账户在设备间同步。"
@@ -2522,7 +2525,7 @@ teamSelect:
   createSuccess: 团队已创建。
 teamManagement:
   stats:
-    sites: 站点
+    sites: "项目"
     members: 成员
   toasts:
     teamSaved: 团队设置已保存。
@@ -2533,8 +2536,8 @@ teamManagement:
     memberRemoveFailed: 移除成员失败。
     roleChanged: 成员角色已更新。
     roleChangeFailed: 更新成员角色失败。
-    siteAccessChanged: 成员站点权限已更新。
-    siteAccessChangeFailed: 更新站点权限失败。
+    siteAccessChanged: "成员项目权限已更新。"
+    siteAccessChangeFailed: "更新项目权限失败。"
     invalidTeamName: 团队名称至少 2 个字符。
     inviteCreated: 邀请链接已创建。
     inviteCreateFailed: 创建邀请链接失败。
@@ -2548,11 +2551,11 @@ teamManagement:
     ownerTransferFailed: 转移所有权失败。
     invalidTransferTarget: 请选择新的所有者。
   sites:
-    title: 站点总览
-    subtitle: 聚合查看该团队下所有站点的访问表现。
+    title: "项目总览"
+    subtitle: "聚合查看该团队下所有项目的访问表现。"
     aggregateTitle: 总访问量
     pagesPerSession: 每会话页面数
-    noSites: 当前团队还没有站点。
+    noSites: "此团队还没有项目。"
     openAnalytics: 查看分析
   widgets:
     title: 小组件
@@ -2586,8 +2589,8 @@ teamManagement:
     summarySection: 摘要
     liveSummaryDescription: 实时确认这条规则会如何运行。
     nameLabel: 名称
-    siteLabel: 站点
-    chooseSite: 选择站点
+    siteLabel: "项目"
+    chooseSite: "选择项目"
     ruleTypeLabel: 规则类型
     recipientLabel: 接收人
     enabledLabel: 启用
@@ -2618,7 +2621,7 @@ teamManagement:
     cooldownLabel: 冷却时间
     cooldownDescription: 在这段时间内，不会重复发送通知。
     noDataHoursLabel: 无数据小时数
-    pleaseChooseSite: 请选择一个站点。
+    pleaseChooseSite: "请选择一个项目。"
     pleaseChooseRecipients: 请至少选择一个接收人。
     ruleCreated: 规则已创建。
     ruleUpdated: 规则已更新。
@@ -2667,7 +2670,7 @@ teamManagement:
     columns:
       name: 名称
       type: 类型
-      site: 站点
+      site: "项目"
       recipient: 接收人
       schedule: 计划
       condition: 条件
@@ -2699,7 +2702,7 @@ teamManagement:
       health: 健康
       test: 测试
     ruleTypeDescriptions:
-      report: 定期发送站点概览
+      report: "定期发送项目概览"
       milestone: 指标达到阶段值时通知
       threshold: 指标高于或低于阈值时通知
       change: 指标相对上个周期变化时通知
@@ -2775,13 +2778,13 @@ teamManagement:
     subtitle: 管理当前团队可公开访问的分享链接。
     enabled: 已启用
     disabled: 未启用
-    disabledHint: 未启用公开访问。前往站点设置开启。
+    disabledHint: "未启用公开访问。前往项目设置开启。"
     viewSettings: 查看设置
     copyLink: 复制链接
     linkCopied: 链接已复制
-    noSites: 当前团队还没有站点。
+    noSites: "此团队还没有项目。"
     columns:
-      site: 站点
+      site: "项目"
       domain: 域名
       publicUrl: 公开链接
       status: 状态
@@ -2798,9 +2801,9 @@ teamManagement:
     namePlaceholder: 生产同步任务
     scopesTitle: 权限
     scopesDescription: API 密钥永远不能管理成员、用户、所有权或其他密钥。
-    siteScopeTitle: 站点范围
-    siteScopeDescription: 不选择站点表示当前团队所有现有和未来站点。
-    allSites: 全部站点
+    siteScopeTitle: "项目范围"
+    siteScopeDescription: "不选择项目表示当前团队所有现有和未来项目。"
+    allSites: "全部项目"
     expirationLabel: 过期时间
     expiration30: 30 天
     expiration90: 90 天
@@ -2831,8 +2834,8 @@ teamManagement:
       analyticsRead: 读取分析
       analysisRead: 读取分析定义
       analysisWrite: 写入分析定义
-      siteRead: 读取站点
-      siteWrite: 写入站点
+      siteRead: "读取项目"
+      siteWrite: "写入项目"
       siteConfigRead: 读取配置
       siteConfigWrite: 写入配置
       eventsWrite: 写入事件
@@ -2841,22 +2844,22 @@ teamManagement:
       analyticsRead: 查看访问量、访客、页面浏览等分析数据
       analysisRead: 查看团队共享的已保存筛选器和漏斗定义
       analysisWrite: 创建、更新或删除漏斗定义
-      siteRead: 查看站点列表和站点详情
-      siteWrite: 创建、更新或删除站点
-      siteConfigRead: 查看站点配置，如跟踪代码、域名白名单等
-      siteConfigWrite: 修改站点配置，如跟踪强度、路径黑名单等
+      siteRead: "查看项目列表和项目详情"
+      siteWrite: "创建、更新或删除项目"
+      siteConfigRead: "查看项目配置，如跟踪代码、域名白名单等"
+      siteConfigWrite: "修改项目配置，如跟踪强度、路径黑名单等"
       eventsWrite: 通过事件摄入 API 发送服务端自定义事件
       eventsSystemWrite: 发送购买、退款等可信系统事件（收入数据）
     scopeGroups:
       analytics: 分析
       analysis: 分析定义
-      site: 站点
-      siteConfig: 站点配置
+      site: "项目"
+      siteConfig: "项目配置"
       events: 事件
     columns:
       name: 名称
       scopes: 权限
-      sites: 站点
+      sites: "项目"
       expires: 过期
       lastUsed: 最近使用
       status: 状态
@@ -2902,16 +2905,16 @@ teamManagement:
     revokeInvite: 撤销邀请
     revokeInviteAction: 撤销「{target}」的邀请
     revokeInviteConfirm: 确认撤销「{target}」的邀请吗？该邀请链接将立即失效。
-    siteAccessLabel: 站点权限
-    siteAccessAll: 全部站点
+    siteAccessLabel: "项目权限"
+    siteAccessAll: "全部项目"
     siteAccessRestricted: 限定站点
-    siteAccessSelected: "已选择 {count} 个站点"
-    siteAccessDescription: 保持为全部站点，或选择此成员可以访问的具体站点。
-    siteAccessAdmins: 管理员可以访问此团队内的全部站点。
-    siteAccessDialogTitle: 编辑站点权限
+    siteAccessSelected: "已选择 {count} 个项目"
+    siteAccessDescription: "保持为全部项目，或选择此成员可以访问的具体项目。"
+    siteAccessAdmins: "管理员可以访问此团队内的全部项目。"
+    siteAccessDialogTitle: "编辑项目权限"
     saveSiteAccess: 保存权限
     cancelSiteAccess: 取消
-    noSitesForAccess: 当前团队暂无站点。
+    noSitesForAccess: "此团队还没有项目。"
     inviteStatuses:
       active: 有效
       used: 已使用
@@ -2923,7 +2926,7 @@ teamManagement:
       email: 邮箱
       inviteCode: 邀请码
       role: 角色
-      siteAccess: 站点权限
+      siteAccess: "项目权限"
       joinedAt: 加入时间
       createdAt: 创建时间
       expiresAt: 过期时间
@@ -2936,7 +2939,7 @@ teamManagement:
       member: 成员
 managementNav:
   users: 用户管理
-  sites: 站点管理
+  sites: "项目管理"
   teams: 团队管理
   versionUpdates: 版本更新
   scheduledTasks: 定时任务
@@ -3108,23 +3111,24 @@ adminUsers:
     created: 创建时间
     action: 操作
 adminSites:
-  title: 站点管理
-  subtitle: 管理当前团队下的站点。
+  title: 项目管理
+  subtitle: 管理当前团队的项目。
   team: 团队
-  createTitle: 新建站点
-  createSubtitle: 新建后可直接进入分析页面。
-  name: 站点名称
+  createTitle: 创建项目
+  createSubtitle: 选择项目类型，再填写项目信息。
+  name: 项目名称
   domain: 域名
+  serverOnly: 未填写域名
   publicSlug: 公开 Slug（可选）
-  create: 创建站点
-  creating: 创建中...
-  listTitle: 站点列表
-  listSubtitle: 当前团队下所有站点。
-  noData: 暂无站点数据。
-  loadFailed: 加载站点失败。
-  createSuccess: 站点创建成功。
-  createFailed: 站点创建失败。
-  invalidInput: 请填写有效的站点名称和域名。
+  create: 创建项目
+  creating: 创建中…
+  listTitle: 项目列表
+  listSubtitle: 当前团队的所有项目。
+  noData: 没有找到项目。
+  loadFailed: 加载项目失败。
+  createSuccess: 项目已创建。
+  createFailed: 创建项目失败。
+  invalidInput: 请输入有效的项目名称。
   open: 打开分析
   columns:
     name: 名称
@@ -3638,10 +3642,10 @@ onboarding:
   aeDeployDescription: "推荐使用 InsightFlare Deploy 为当前实例一键启用 Analytics Engine 并配置访问权限。"
   aeManual: "手动配置"
   aeManualDescription: "如果自行管理部署，也可以手动启用并配置 Analytics Engine。"
-  welcome: "欢迎使用 InsightFlare，连接你的第一个网站。"
-  firstSite: "添加你的第一个站点"
-  firstSiteDescription: "连接网站，了解访问趋势、访客与转化行为。"
-  noPermission: "你没有创建站点的权限，请联系团队管理员。"
+  welcome: "欢迎使用 InsightFlare，连接你的第一个项目。"
+  firstSite: "创建第一个项目"
+  firstSiteDescription: "连接网站，了解访问量、访客和转化情况。"
+  noPermission: "你没有创建项目的权限，请联系团队管理员。"
   explore: "探索 InsightFlare"
   traffic: "流量分析"
   trafficDescription: "了解访问趋势与流量来源。"
@@ -3666,8 +3670,8 @@ onboarding:
   deployDocs: "查看部署文档"
 workspace:
   title: 工作台
-  pulseTitle: "站点脉搏"
-  pulseHint: "每格对比该站点访客与它自己的平常水平。"
+  pulseTitle: "项目动态"
+  pulseHint: "每格对比该项目访客与它自己的平常水平。"
   pulse:
     usual: "平常水平"
     above: "高于平常"
@@ -3677,25 +3681,25 @@ workspace:
     morning: "早上好，{name}"
     afternoon: "下午好，{name}"
     evening: "晚上好，{name}"
-  allSitesTitle: "全部站点"
-  totalsTitle: "我的站点合计"
-  totalsHint: "你能访问的所有站点，与上一周期相比"
-  summary: "{teams} 个团队 · {sites} 个站点"
+  allSitesTitle: "所有项目"
+  totalsTitle: "项目汇总"
+  totalsHint: "对比所有可访问项目的上一周期数据"
+  summary: "{teams} 个团队 · {sites} 个项目"
   recentSites: 继续工作
   attention: 待处理
   noAttention: 没有需要处理的通知
   viewAllNotifications: 全部通知
-  searchSites: 搜索站点…
+  searchSites: "搜索项目…"
   columns:
-    site: 站点
+    site: "项目"
     team: 团队
     change: 环比
     trend: 趋势
-  noSites: 还没有可以访问的站点
-  noMatch: 没有匹配的站点
+  noSites: "你还没有可访问的项目"
+  noMatch: "没有匹配的项目"
   changesTitle: 明显变化
-  changesHint: "横轴为访客规模，纵轴为较上一周期的变化，超过 ±{percent}% 的站点会被标出。"
-  noChanges: 与上一周期相比，各站点访客没有明显变化
+  changesHint: "横轴为访客规模，纵轴为较上一周期的变化，超过 ±{percent}% 的项目会被标出。"
+  noChanges: "与上一周期相比，各项目访客没有明显变化"
   partial: "部分团队的数据暂时无法加载：{teams}"
   limited: "只显示前 {count} 个团队的数据"
   backToWorkspace: 返回个人工作台
@@ -4049,7 +4053,7 @@ search:
   empty: 没有匹配的结果
   unavailable: 目标已不存在，或你已无权访问。
 siteAnnotations:
-  title: "站点标注"
+  title: "项目标注"
   description: "记录发布、故障等事件，为分析数据提供历史背景。"
   currentRange: "当前范围"
   allHistory: "全部历史"
@@ -4240,3 +4244,79 @@ integrations:
   inactive: "已失效"
   failed: "操作失败，请重试。"
   developer: "开发者资源"
+projects:
+  list: 项目
+  type: 项目类型
+  chooseType: 选择项目类型
+  chooseTypeDescription: 根据要分析的产品和数据接入方式，选择项目类型。
+  webDetails: 网站项目详情
+  next: 下一步
+  back: 上一步
+  unavailable: 暂未开放
+  available: 当前支持
+  planned: 计划支持
+  dataCollection: 数据接入
+  analytics: 分析能力
+  tools: 通用工具
+  invalidDomain: 请输入有效域名，例如 example.com。
+  missingDomainHint: 请补齐域名以启用此项目的浏览器采集。
+  demoCreated: 演示项目已创建，更改不会保存。
+  eventFilters: 事件筛选
+  advancedFilters: "高级筛选"
+  types:
+    web:
+      name: 网站
+      description: 使用浏览器 SDK 采集访问和用户行为，也可从浏览器或服务端上报业务事件。
+      useCases: 适用于官网、博客、在线商店和 Web 应用。
+    app:
+      name: 应用
+      description: 通过原生 SDK 采集应用使用情况，也可从服务端补充业务事件。
+      useCases: 适用于移动应用、桌面软件、游戏和命令行工具。
+    server:
+      name: 服务
+      description: 通过鉴权接口直接从后端上报业务事件和指标，无需浏览器采集或访问生命周期。
+      useCases: 适用于 API、后端服务、定时任务和业务系统。
+  capabilities:
+    webCollection:
+      - 浏览器 SDK
+      - 客户端事件
+      - 服务端事件
+    appCollection:
+      - 原生 SDK
+      - 匿名客户端采集
+      - 服务端事件
+    appAnalytics:
+      - 应用总览
+      - 实时用户与会话
+      - 活跃用户
+      - 匿名安装实例
+      - 应用会话
+      - 使用时长
+      - 留存分析
+      - 自定义事件
+      - 行为漏斗
+      - 事件目标
+      - 地理位置
+      - 设备与平台
+      - 应用版本
+      - 原生性能
+    serverCollection:
+      - 服务端事件 API
+      - API Key 鉴权
+    serverAnalytics:
+      - 事件总览
+      - 实时事件
+      - 自定义事件
+      - 事件属性
+      - 业务指标
+      - 事件漏斗
+      - 事件目标
+    tools:
+      - 对比分析
+      - 自定义仪表盘
+      - 保存筛选
+      - 公开分享
+      - 嵌入组件
+      - API 与 MCP
+      - 团队权限
+      - 通知

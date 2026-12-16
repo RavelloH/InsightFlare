@@ -11,6 +11,7 @@ import {
   SiteEventFieldValuesQueryDtoSchema,
   SiteQueryFilterDtoSchema,
 } from "@/lib/api-v1/contract/dto/analytics";
+import { createResourceApplicationService } from "@/lib/api-v1/resources/application-service";
 import { createDatabaseRuntime } from "@/lib/db";
 import {
   analyticsPageSnapshot,
@@ -320,6 +321,7 @@ export const schemas = {
   discover: z.strictObject({
     type: z.enum([
       "site",
+      "project",
       "team",
       "dimension",
       "resource",
@@ -335,7 +337,7 @@ export const schemas = {
     resourceType: z
       .enum(["goal", "funnel", "saved_filter", "annotation", "dashboard"])
       .optional(),
-    cursor: z.string().max(120).optional(),
+    cursor: z.string().max(12288).optional(),
     limit: z.number().int().min(1).max(100).default(20),
   }),
   query,
@@ -365,7 +367,7 @@ export const help = {
   get_context:
     "Read the authorization scope and access mode. OAuth user permissions are resolved per target team.",
   discover:
-    "Search permitted sites by name/domain or discover team, metrics, dimensions, queries and resources. Resource discovery requires subject and resourceType.",
+    "Search permitted sites by name/domain, or projects by name/domain/slug (OAuth requires teamId). Project discovery uses the shared opaque pagination cursor. Discover team, metrics, dimensions, queries and resources. Resource discovery requires subject and resourceType.",
   query:
     "Read aggregate analytics. Use discover capability for site and team queries. Default last_7_days UTC. Use subject {type:'site' or 'team',id}. Get parameters via get_help topic=query and item.",
   query_batch:
@@ -374,7 +376,7 @@ export const help = {
     "Validate, normalize, explain, combine or convert site filters. DSL, inline and accessible saved references are accepted for permitted fields.",
   get_help: "List tools or request a tool schema by topic.",
   create_site:
-    "Create a site in an explicitly authorized whole team. Preview with dryRun, then execute with an idempotencyKey.",
+    "Create a Web project with a required domain in an explicitly authorized whole team. Preview with dryRun, then execute with an idempotencyKey.",
   update_site:
     "Update site metadata with optimistic concurrency using the version from get_resource.",
   update_site_settings:
@@ -521,6 +523,7 @@ const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
       data: { name: "Documentation", domain: "docs.example.org" },
     },
     notes: [
+      "Only Web is available. Set data.type to web or omit it. A valid domain is required.",
       "Requires a whole-team grant and owner/admin role. Execution requires idempotencyKey; retry with the same key and payload after an interrupted response.",
       "A site-only grant cannot create a site, even when it covers every currently existing site.",
     ],
@@ -534,6 +537,7 @@ const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
       data: { name: "Documentation" },
     },
     notes: [
+      "Type is read-only. Omit domain to keep the current value; it cannot be cleared.",
       "Read the site with includeConfig=true first. A stale version returns conflict; fetch the latest version and review before retrying.",
     ],
   },
@@ -1357,7 +1361,8 @@ export function toolsFor(
           includeConfig !== undefined ||
           cardId !== undefined ||
           (view === "definition" && timeRange) ||
-          (type === "annotation" && view !== "definition")
+          ((type === "annotation" || type === "project") &&
+            view !== "definition")
         )
           throw Error("invalid_input");
         if (subject.type !== "site") throw Error("unsupported_subject");
@@ -1429,7 +1434,40 @@ export function toolsFor(
           resourceType,
           teamId: requestedTeamId,
         } = schemas.discover.parse(args);
-        if (requestedTeamId && type !== "site") throw Error("invalid_input");
+        if (requestedTeamId && type !== "site" && type !== "project")
+          throw Error("invalid_input");
+        if (type === "project") {
+          if (target || resourceType) throw Error("invalid_input");
+          if (
+            (requestedTeamId && requestedTeamId !== teamId) ||
+            (!all && siteIds.length === 0)
+          ) {
+            return {
+              items: [],
+              pagination: {
+                limit,
+                returned: 0,
+                hasMore: false,
+                nextCursor: null,
+              },
+            };
+          }
+          const result = await createResourceApplicationService(env).execute(
+            { teamId, siteIds },
+            "projects.list",
+            { page: { limit, cursor, search } },
+            { signal },
+          );
+          if (!result.ok)
+            throw Error(
+              result.error.code === "invalid_cursor"
+                ? "invalid_cursor"
+                : "unavailable",
+            );
+          return result.value;
+        }
+        if (cursor && cursor.length > 120 && type !== "resource")
+          throw Error("invalid_input");
         if (type === "team")
           return {
             team: await db.first({

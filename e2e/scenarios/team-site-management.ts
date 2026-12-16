@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Request, test } from "@playwright/test";
 
 import { apiRequest } from "../support/api";
 import { createSiteThroughUi, signIn } from "../support/browser";
@@ -43,13 +43,37 @@ export function registerTeamSiteManagementScenarios(context: E2eContext) {
     const settingsForm = page
       .locator("#site-settings-name")
       .locator("xpath=ancestor::form");
+    const projectType = page.locator("#project-settings-type");
+    const settingsDomain = page.locator("#site-settings-domain");
+    await expect(projectType).toHaveAttribute("readonly", "");
+    await expect(projectType).toHaveValue(/網站|Web/);
+    await expect(settingsDomain).toHaveAttribute("required", "");
+
+    let siteUpdateRequests = 0;
+    const countSiteUpdate = (request: Request) => {
+      if (
+        request.url().includes("/api/private/admin/sites") &&
+        request.method() === "PATCH"
+      ) {
+        siteUpdateRequests += 1;
+      }
+    };
+    page.on("request", countSiteUpdate);
+    await settingsDomain.fill("");
+    await settingsForm.locator('button[type="submit"]').click();
+    expect(
+      await settingsDomain.evaluate(
+        (input: HTMLInputElement) => input.validity.valueMissing,
+      ),
+    ).toBe(true);
+    expect(siteUpdateRequests).toBe(0);
+    page.off("request", countSiteUpdate);
+
     await page.locator("#site-settings-name").fill("E2E Analytics Site A");
-    await page
-      .locator("#site-settings-domain")
-      .fill("analytics-a.example.test");
+    await settingsDomain.fill("analytics-a.example.test");
     await settingsForm.locator('button[type="submit"]').click();
     await expect(page).toHaveURL(
-      new RegExp(`/zh/app/${teamA?.slug}/analytics-a-example-test/settings$`),
+      new RegExp(`/zh/app/${teamA?.slug}/e2e-site-a/settings$`),
     );
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(page.locator("#site-settings-name")).toHaveValue(
@@ -78,6 +102,7 @@ export function registerTeamSiteManagementScenarios(context: E2eContext) {
     expect(persistedSiteA).toMatchObject({
       domain: "analytics-a.example.test",
       name: "E2E Analytics Site A",
+      projectType: "web",
       teamId: teamA?.id,
     });
     seed.sites.siteA = persistedSiteA;

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { FILTER_DSL_MAX_LENGTH } from "@/lib/filter-contract";
+import { PROJECT_TYPES } from "@/lib/project-type";
 import {
   FunnelCreateInputSchema,
   FunnelUpdateInputSchema,
@@ -103,7 +104,24 @@ export const SiteResourceSchema = z
   .object({
     id: SiteIdSchema,
     name: z.string().min(1).max(120),
-    domain: z.string().min(1).max(255),
+    domain: z.string().max(255),
+    createdAt: z.string().datetime({ offset: true }),
+    updatedAt: z.string().datetime({ offset: true }),
+    sharing: z
+      .object({ publicEnabled: z.boolean(), publicSlug: z.string().nullable() })
+      .strict(),
+    links: z.record(z.string(), z.string()),
+  })
+  .strict();
+/** A Project retains its legacy siteId. A null domain denotes a row needing repair. */
+export const ProjectResourceSchema = z
+  .object({
+    id: SiteIdSchema,
+    teamId: z.string().min(1).max(256),
+    type: z.enum(PROJECT_TYPES),
+    name: z.string().min(1).max(120),
+    slug: z.string().min(1).max(255),
+    domain: z.string().min(1).max(255).nullable(),
     createdAt: z.string().datetime({ offset: true }),
     updatedAt: z.string().datetime({ offset: true }),
     sharing: z
@@ -170,6 +188,14 @@ const ResourcePageRequestSchema = z
   })
   .strict()
   .default({ limit: 100 });
+const ProjectPageRequestSchema = z
+  .object({
+    limit: z.number().int().min(1).max(200).default(100),
+    cursor: z.string().min(1).max(12_288).nullable().optional(),
+    search: z.string().trim().max(96).optional(),
+  })
+  .strict()
+  .default({ limit: 100 });
 const GoalResourcePageRequestSchema = z
   .object({
     limit: z.number().int().min(1).max(200).default(50),
@@ -188,6 +214,12 @@ const ResourcePaginationMetaSchema = z
 export const SiteResourcePageSchema = z
   .object({
     items: z.array(SiteResourceSchema),
+    pagination: ResourcePaginationMetaSchema,
+  })
+  .strict();
+export const ProjectResourcePageSchema = z
+  .object({
+    items: z.array(ProjectResourceSchema),
     pagination: ResourcePaginationMetaSchema,
   })
   .strict();
@@ -285,6 +317,37 @@ export const UpdateSiteInputSchema = SiteUpdateInputSchema.extend({
   .strict()
   .refine(sitePatchRefinement, "A site patch must change at least one field");
 export const DeleteSiteInputSchema = GetSiteInputSchema;
+export const ListProjectsInputSchema = z
+  .object({ page: ProjectPageRequestSchema })
+  .strict();
+export const CreateProjectInputSchema = SiteCreateInputSchema;
+export const GetProjectInputSchema = z
+  .object({ projectId: SiteIdSchema })
+  .strict();
+const ProjectUpdateFieldsSchema = SiteUpdateInputSchema.extend({
+  slug: z.string().trim().min(1).max(255).optional(),
+}).strict();
+const projectPatchRefinement = (
+  value: z.infer<typeof ProjectUpdateFieldsSchema>,
+) =>
+  value.name !== undefined ||
+  value.domain !== undefined ||
+  value.slug !== undefined ||
+  value.publicEnabled !== undefined ||
+  value.publicSlug !== undefined;
+export const UpdateProjectBodySchema = ProjectUpdateFieldsSchema.refine(
+  projectPatchRefinement,
+  "A project patch must change at least one field",
+);
+export const UpdateProjectInputSchema = ProjectUpdateFieldsSchema.extend({
+  projectId: SiteIdSchema,
+})
+  .strict()
+  .refine(
+    projectPatchRefinement,
+    "A project patch must change at least one field",
+  );
+export const DeleteProjectInputSchema = GetProjectInputSchema;
 export const SiteSettingsInputSchema = GetSiteInputSchema;
 export const TrackingScriptInputSchema = SiteSettingsInputSchema.extend({
   origin: z.string().url(),
@@ -456,6 +519,7 @@ export const UpdateGoalInputSchema = GoalPatchInputSchema.extend({
   .strict()
   .refine(goalPatchRefinement, "A goal patch must change at least one field");
 export type SiteResource = z.infer<typeof SiteResourceSchema>;
+export type ProjectResource = z.infer<typeof ProjectResourceSchema>;
 export type TrackingSettings = z.infer<typeof TrackingSettingsSchema>;
 export type PrivacySettings = z.infer<typeof PrivacySettingsSchema>;
 export type SharingSettings = z.infer<typeof SharingSettingsSchema>;
@@ -463,8 +527,14 @@ export type TrackingScript = z.infer<typeof TrackingScriptSchema>;
 export type FunnelResource = z.infer<typeof FunnelResourceSchema>;
 export type GoalResource = z.infer<typeof GoalResourceSchema>;
 export type ListSitesInput = z.infer<typeof ListSitesInputSchema>;
+export type ListProjectsInput = z.infer<typeof ListProjectsInputSchema>;
+export type CreateProjectInput = z.infer<typeof CreateProjectInputSchema>;
+export type GetProjectInput = z.infer<typeof GetProjectInputSchema>;
+export type UpdateProjectInput = z.infer<typeof UpdateProjectInputSchema>;
+export type DeleteProjectInput = z.infer<typeof DeleteProjectInputSchema>;
 export type ListFunnelsInput = z.infer<typeof ListFunnelsInputSchema>;
 export type ListGoalsInput = z.infer<typeof ListGoalsInputSchema>;
 export type SiteResourcePage = z.infer<typeof SiteResourcePageSchema>;
+export type ProjectResourcePage = z.infer<typeof ProjectResourcePageSchema>;
 export type FunnelResourcePage = z.infer<typeof FunnelResourcePageSchema>;
 export type GoalResourcePage = z.infer<typeof GoalResourcePageSchema>;

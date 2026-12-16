@@ -356,7 +356,7 @@ export function useTeamManagement({
     const publicSlug = createSitePublicSlug.trim();
 
     if (!team?.id) return;
-    if (name.length < 2 || domain.length < 3) {
+    if (name.length < 2) {
       setCreateSiteError(siteCreateCopy.invalidInput);
       toast.error(siteCreateCopy.invalidInput);
       return;
@@ -367,6 +367,7 @@ export function useTeamManagement({
     try {
       const created = await postJson<SiteData>("sites", {
         teamId: team.id,
+        projectType: "web",
         name,
         domain,
         publicSlug: publicSlug || undefined,
@@ -375,6 +376,10 @@ export function useTeamManagement({
       setCreateSiteName("");
       setCreateSiteDomain("");
       setCreateSitePublicSlug("");
+      if (import.meta.env.VITE_DEMO_MODE === "1") {
+        toast.success(messages.projects.demoCreated);
+        return;
+      }
       toast.success(siteCreateCopy.createSuccess);
       navigateWithTransition(
         router,

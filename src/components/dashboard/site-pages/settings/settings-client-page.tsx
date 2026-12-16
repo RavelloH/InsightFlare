@@ -62,6 +62,7 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { HighlightedCode } from "@/components/code/highlighted-code";
+import { projectTypeCopy } from "@/components/dashboard/common/project-type-icons";
 import {
   BLOCKING_FIELD_IDS,
   type BlockingFieldId,
@@ -75,6 +76,7 @@ import {
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import type { SiteData } from "@/lib/dashboard-api/client/edge";
 import { navigateWithTransition } from "@/lib/page-transition";
+import { normalizeWebDomain } from "@/lib/project-type";
 import { useRouter } from "@/lib/router";
 import {
   normalizeSiteScriptSettings,
@@ -194,12 +196,17 @@ export function SettingsClientPage({
   );
   const [name, setName] = useState(site.name);
   const [domain, setDomain] = useState(site.domain);
+  const [invalidDomain, setInvalidDomain] = useState(false);
+  const [projectSlug, setProjectSlug] = useState(resolveSiteSlug(site));
   const [publicEnabled, setPublicEnabled] = useState(
     Boolean(site.publicEnabled),
   );
   const [publicSlug, setPublicSlug] = useState(site.publicSlug || "");
   const [persistedName, setPersistedName] = useState(site.name);
   const [persistedDomain, setPersistedDomain] = useState(site.domain);
+  const [persistedProjectSlug, setPersistedProjectSlug] = useState(
+    resolveSiteSlug(site),
+  );
   const [persistedPublicEnabled, setPersistedPublicEnabled] = useState(
     Boolean(site.publicEnabled),
   );
@@ -270,9 +277,12 @@ export function SettingsClientPage({
     savingBlockingField !== null ||
     savingAutoTracking;
 
+  const hasDomainChanges = domain.trim() !== persistedDomain.trim();
+  const browserTrackingDisabled = !persistedDomain.trim();
   const hasSiteInfoChanges =
     name.trim() !== persistedName.trim() ||
-    domain.trim() !== persistedDomain.trim();
+    hasDomainChanges ||
+    projectSlug.trim() !== persistedProjectSlug.trim();
 
   const hasPublicSharingChanges =
     publicEnabled !== persistedPublicEnabled ||
@@ -345,9 +355,9 @@ export function SettingsClientPage({
   });
   const scriptSnippetQuery = useQuery({
     ...siteSnippetQueryOptions(userId, site.id, deferredSnippet),
-    initialData: initialData?.scriptSnippet,
+    initialData: initialData?.scriptSnippet || undefined,
     initialDataUpdatedAt: initialData?.fetchedAt,
-    enabled: typeof window !== "undefined",
+    enabled: typeof window !== "undefined" && !browserTrackingDisabled,
   });
   const [configApplied, setConfigApplied] = useState(
     Boolean(initialData?.config),
@@ -355,8 +365,11 @@ export function SettingsClientPage({
   const loadingSettings = !configApplied && !siteConfigQuery.isError;
   const settingsUnavailable = !configApplied && siteConfigQuery.isError;
   const settingsLocked = !configApplied;
-  const loadingScript = scriptSnippetQuery.isPending;
-  const scriptSnippet = scriptSnippetQuery.data ?? "";
+  const loadingScript =
+    !browserTrackingDisabled && scriptSnippetQuery.isPending;
+  const scriptSnippet = browserTrackingDisabled
+    ? ""
+    : (scriptSnippetQuery.data ?? "");
 
   useEffect(() => {
     setOrigin(window.location.origin);
@@ -402,8 +415,12 @@ export function SettingsClientPage({
   ]);
 
   async function handleSave() {
-    if (name.trim().length < 2 || domain.trim().length < 3) {
+    if (name.trim().length < 2) {
       toast.error(copy.toasts.invalidInput);
+      return;
+    }
+    if (hasDomainChanges && !normalizeWebDomain(domain)) {
+      setInvalidDomain(true);
       return;
     }
     if (!hasSiteInfoChanges) {
@@ -418,15 +435,18 @@ export function SettingsClientPage({
           intent: "update",
           siteId: site.id,
           name: name.trim(),
-          domain: domain.trim(),
+          ...(hasDomainChanges ? { domain: domain.trim() } : {}),
+          projectSlug: projectSlug.trim(),
         },
         "PATCH",
       );
 
       setName(updated.name);
       setDomain(updated.domain);
+      setProjectSlug(updated.projectSlug || resolveSiteSlug(updated));
       setPersistedName(updated.name);
       setPersistedDomain(updated.domain);
+      setPersistedProjectSlug(updated.projectSlug || resolveSiteSlug(updated));
       toast.success(copy.toasts.saved);
 
       const nextSlug = resolveSiteSlug(updated);
@@ -777,6 +797,18 @@ export function SettingsClientPage({
               }}
             >
               <div className="space-y-2">
+                <Label htmlFor="project-settings-type">
+                  {messages.projects.type}
+                </Label>
+                <Input
+                  id="project-settings-type"
+                  value={
+                    projectTypeCopy(messages, site.projectType ?? "web").name
+                  }
+                  readOnly
+                />
+              </div>
+              <div className="space-y-2">
                 <Label htmlFor="site-settings-name">{copy.nameLabel}</Label>
                 <Input
                   id="site-settings-name"
@@ -791,19 +823,64 @@ export function SettingsClientPage({
               </div>
 
               <div className="space-y-2">
+                <Label htmlFor="site-settings-project-slug">
+                  {copy.projectSlugLabel}
+                </Label>
+                <Input
+                  id="site-settings-project-slug"
+                  value={projectSlug}
+                  onChange={(event) => setProjectSlug(event.target.value)}
+                  maxLength={255}
+                  required
+                  disabled={
+                    saving || trackingSaving || transferring || deleting
+                  }
+                />
+                <p className="text-xs text-muted-foreground">
+                  {copy.projectSlugHint}
+                </p>
+              </div>
+
+              <div className="space-y-2">
                 <Label htmlFor="site-settings-domain">{copy.domainLabel}</Label>
                 <Input
                   id="site-settings-domain"
                   value={domain}
-                  onChange={(event) => setDomain(event.target.value)}
-                  minLength={3}
+                  required={!browserTrackingDisabled || domain.length > 0}
+                  aria-invalid={invalidDomain || undefined}
+                  aria-describedby={
+                    invalidDomain
+                      ? "project-settings-domain-error"
+                      : browserTrackingDisabled
+                        ? "project-settings-domain-hint"
+                        : undefined
+                  }
+                  onChange={(event) => {
+                    setInvalidDomain(false);
+                    setDomain(event.target.value);
+                  }}
                   disabled={
                     saving || trackingSaving || transferring || deleting
                   }
-                  required
                 />
               </div>
 
+              {invalidDomain ? (
+                <p
+                  id="project-settings-domain-error"
+                  role="alert"
+                  className="text-xs text-destructive"
+                >
+                  {messages.projects.invalidDomain}
+                </p>
+              ) : browserTrackingDisabled ? (
+                <p
+                  id="project-settings-domain-hint"
+                  className="text-xs text-muted-foreground"
+                >
+                  {messages.projects.missingDomainHint}
+                </p>
+              ) : null}
               <Button
                 type="submit"
                 className="mt-auto self-start"

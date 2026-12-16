@@ -12,17 +12,21 @@ import {
   CreateAnnotationInputSchema,
   CreateFunnelInputSchema,
   CreateGoalInputSchema,
+  CreateProjectInputSchema,
   CreateSiteInputSchema,
+  DeleteProjectInputSchema,
   DeleteSiteInputSchema,
   FunnelResourceSchema,
   GetAnnotationInputSchema,
   GetFunnelInputSchema,
   GetGoalInputSchema,
+  GetProjectInputSchema,
   GetSiteInputSchema,
   GoalResourceSchema,
   ListAnnotationsInputSchema,
   ListFunnelsInputSchema,
   ListGoalsInputSchema,
+  ListProjectsInputSchema,
   ListSitesInputSchema,
   SiteSettingsInputSchema,
   TrackingScriptInputSchema,
@@ -30,6 +34,7 @@ import {
   UpdateFunnelInputSchema,
   UpdateGoalInputSchema,
   UpdatePrivacySettingsInputSchema,
+  UpdateProjectInputSchema,
   UpdateSharingSettingsInputSchema,
   UpdateSiteInputSchema,
   UpdateTrackingSettingsInputSchema,
@@ -54,6 +59,11 @@ type ResourceRouteId =
   | "sites.get"
   | "sites.update"
   | "sites.delete"
+  | "projects.list"
+  | "projects.create"
+  | "projects.get"
+  | "projects.update"
+  | "projects.delete"
   | "settings.tracking.get"
   | "settings.tracking.update"
   | "settings.privacy.get"
@@ -120,6 +130,38 @@ const routeConfigs: Record<ResourceRouteId, ResourceRouteConfig> = {
     method: "DELETE",
     scope: "site:write",
     schema: DeleteSiteInputSchema,
+    successStatus: 204,
+  },
+  "projects.list": {
+    operation: "projects.list",
+    method: "GET",
+    scope: "site:read",
+    schema: ListProjectsInputSchema,
+  },
+  "projects.create": {
+    operation: "projects.create",
+    method: "POST",
+    scope: "site:write",
+    schema: CreateProjectInputSchema,
+    successStatus: 201,
+  },
+  "projects.get": {
+    operation: "projects.get",
+    method: "GET",
+    scope: "site:read",
+    schema: GetProjectInputSchema,
+  },
+  "projects.update": {
+    operation: "projects.update",
+    method: "PATCH",
+    scope: "site:write",
+    schema: UpdateProjectInputSchema,
+  },
+  "projects.delete": {
+    operation: "projects.delete",
+    method: "DELETE",
+    scope: "site:write",
+    schema: DeleteProjectInputSchema,
     successStatus: 204,
   },
   "settings.tracking.get": {
@@ -320,6 +362,7 @@ export async function handlePlannedResourceRoute(input: {
   readonly principal: ApiKeyPrincipal;
   readonly routeId: ResourceRouteId;
   readonly siteId?: string;
+  readonly projectId?: string;
   readonly funnelId?: string;
   readonly goalId?: string;
   readonly annotationId?: string;
@@ -336,6 +379,8 @@ export async function handlePlannedResourceRoute(input: {
   if (!principal.scopes.includes(config.scope))
     return error(request, "missing_scope");
   if (input.siteId && !canAccessSiteId(principal, input.siteId))
+    return error(request, "resource_not_found");
+  if (input.projectId && !canAccessSiteId(principal, input.projectId))
     return error(request, "resource_not_found");
   if (!acceptsJson(request)) return error(request, "not_acceptable");
   if (config.method !== "GET" && config.method !== "DELETE") {
@@ -365,16 +410,20 @@ export async function handlePlannedResourceRoute(input: {
   }
   const isPaginatedCollection =
     config.operation === "sites.list" ||
+    config.operation === "projects.list" ||
     config.operation === "funnels.list" ||
     config.operation === "goals.list" ||
     config.operation === "annotations.list";
   const query = new URL(request.url).searchParams;
   const isAnnotationsList = config.operation === "annotations.list";
+  const isProjectsList = config.operation === "projects.list";
   const allowedQueryKeys = isAnnotationsList
     ? ["limit", "cursor", "from", "to"]
-    : ["limit", "cursor"];
+    : isProjectsList
+      ? ["limit", "cursor", "search"]
+      : ["limit", "cursor"];
   if (
-    isAnnotationsList &&
+    (isAnnotationsList || isProjectsList) &&
     [...query.keys()].some(
       (key) =>
         !allowedQueryKeys.includes(key) ||
@@ -398,6 +447,9 @@ export async function handlePlannedResourceRoute(input: {
               ? { limit: Number(query.get("limit")) }
               : {}),
             ...(query.has("cursor") ? { cursor: query.get("cursor") } : {}),
+            ...(isProjectsList && query.has("search")
+              ? { search: query.get("search") }
+              : {}),
           },
         }
       : null
@@ -406,6 +458,7 @@ export async function handlePlannedResourceRoute(input: {
     ...(body && typeof body === "object" ? body : {}),
     ...(queryInput ?? {}),
     ...(input.siteId ? { siteId: input.siteId } : {}),
+    ...(input.projectId ? { projectId: input.projectId } : {}),
     ...(input.funnelId ? { funnelId: input.funnelId } : {}),
     ...(input.goalId ? { goalId: input.goalId } : {}),
     ...(input.annotationId ? { annotationId: input.annotationId } : {}),
@@ -430,7 +483,9 @@ export async function handlePlannedResourceRoute(input: {
       ? "funnel"
       : null;
   const conditional =
-    kind !== null && (config.method === "PATCH" || config.method === "DELETE");
+    config.operation === "projects.update" ||
+    (kind !== null &&
+      (config.method === "PATCH" || config.method === "DELETE"));
   const idempotent = kind !== null && config.method === "POST";
   const match = conditional ? request.headers.get("if-match") : null;
   const idempotency = idempotent
@@ -449,6 +504,9 @@ export async function handlePlannedResourceRoute(input: {
     {
       teamId: principal.teamId,
       siteIds: principal.siteIds,
+      ...(config.operation === "projects.update" && version
+        ? { expectedSiteVersion: version }
+        : {}),
       ...(kind === "goal"
         ? {
             ...(version ? { expectedGoalVersion: version } : {}),
@@ -481,17 +539,19 @@ export async function handlePlannedResourceRoute(input: {
       request,
       code === "not_found"
         ? "resource_not_found"
-        : code === "conflict"
-          ? version
-            ? "precondition_failed"
-            : "conflict"
-          : code === "forbidden"
-            ? "missing_scope"
-            : code === "invalid_cursor"
-              ? "invalid_cursor"
-              : code === "invalid_input"
-                ? "validation_failed"
-                : "internal_error",
+        : code === "precondition_failed"
+          ? "precondition_failed"
+          : code === "conflict"
+            ? version && kind !== null
+              ? "precondition_failed"
+              : "conflict"
+            : code === "forbidden"
+              ? "missing_scope"
+              : code === "invalid_cursor"
+                ? "invalid_cursor"
+                : code === "invalid_input"
+                  ? "validation_failed"
+                  : "internal_error",
       code === "invalid_input"
         ? fromInputIssues([
             {
@@ -509,7 +569,7 @@ export async function handlePlannedResourceRoute(input: {
       ? await goalVersion(GoalResourceSchema.parse(result.value))
       : kind === "funnel" && !config.operation.endsWith(".list")
         ? await funnelVersion(FunnelResourceSchema.parse(result.value))
-        : undefined;
+        : result.version;
   return jsonSuccess(result.value, {
     ...(etag ? { headers: { etag: '"' + etag + '"' } } : {}),
     request,

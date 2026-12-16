@@ -49,6 +49,16 @@ import {
 import { siteDeletionMutations } from "@/lib/edge/sites/site-deletion";
 import type { Env } from "@/lib/edge/types";
 import { clampString } from "@/lib/edge/utils";
+import {
+  createProjectSlug,
+  getProjectSlug,
+  normalizeExplicitProjectSlug,
+} from "@/lib/project-slug";
+import {
+  hasProjectTypeField,
+  isWebProjectInput,
+  normalizeWebDomain,
+} from "@/lib/project-type";
 import { DEFAULT_SITE_SCRIPT_SETTINGS } from "@/lib/site-settings";
 
 function database(env: Env) {
@@ -64,11 +74,54 @@ function siteByIdQuery(siteId: string) {
       teamId: matching.columns.team_id,
       name: matching.columns.name,
       domain: matching.columns.domain,
+      projectSlug: matching.columns.project_slug,
+      projectType: matching.columns.project_type,
       publicEnabled: matching.columns.public_enabled,
       publicSlug: matching.columns.public_slug,
     }),
     1,
   );
+}
+export async function ensureProjectSlugAvailable(
+  env: Env,
+  teamId: string,
+  slug: string,
+  excludeSiteId?: string,
+): Promise<boolean> {
+  const sites = scan(schema.sites);
+  const teamMatches = eq(sites.columns.team_id, param(teamId));
+  const projectSlugMatches = filter(
+    sites,
+    and(teamMatches, eq(sites.columns.project_slug, param(slug))),
+  );
+  const projectSlugRows = excludeSiteId
+    ? filter(
+        projectSlugMatches,
+        neq(projectSlugMatches.columns.id, param(excludeSiteId)),
+      )
+    : projectSlugMatches;
+  const projectSlugRow = await database(env).first(
+    compileD1Query(
+      limit(project(projectSlugRows, { id: projectSlugRows.columns.id }), 1),
+      { tag: "admin.sites.project_slug" },
+    ),
+  );
+  if (projectSlugRow) return false;
+
+  // A slug must not shadow another site ID fallback.
+  const idMatches = filter(
+    sites,
+    and(teamMatches, eq(sites.columns.id, param(slug))),
+  );
+  const idRows = excludeSiteId
+    ? filter(idMatches, neq(idMatches.columns.id, param(excludeSiteId)))
+    : idMatches;
+  const idRow = await database(env).first(
+    compileD1Query(limit(project(idRows, { id: idRows.columns.id }), 1), {
+      tag: "admin.sites.project_slug_id",
+    }),
+  );
+  return idRow === null;
 }
 export async function ensurePublicSlugAvailable(
   env: Env,
@@ -95,29 +148,73 @@ export async function createSiteWithDefaultSettings(
     teamId: string;
     name: string;
     domain: string;
+    type?: unknown;
+    projectType?: unknown;
     publicEnabled: boolean;
     publicSlug: string | null;
   },
 ): Promise<string> {
+  const domain = normalizeWebDomain(input.domain);
+  if (!domain || !isWebProjectInput(input)) throw new Error("invalid_input");
   const siteId = crypto.randomUUID();
-  await database(env).run(
-    compileD1Mutation(
-      insert(schema.sites, {
-        id: siteId,
-        team_id: input.teamId,
-        name: input.name,
-        domain: input.domain,
-        public_enabled: input.publicEnabled ? 1 : 0,
-        public_slug: input.publicEnabled ? input.publicSlug : null,
-        created_at: unixepoch(),
-        updated_at: unixepoch(),
-      }),
-      { tag: "admin.sites.insert" },
-    ),
-  );
+  const baseSlug = createProjectSlug(input.name, siteId);
+  const candidates = [
+    baseSlug,
+    `${baseSlug}-${siteId.slice(0, 8)}`,
+    `${baseSlug}-${siteId}`,
+  ];
+  let projectSlug = "";
+  for (const candidate of candidates) {
+    if (await ensureProjectSlugAvailable(env, input.teamId, candidate)) {
+      projectSlug = candidate;
+      break;
+    }
+  }
+  if (!projectSlug) throw new Error("project_slug_unavailable");
+
+  const insertSite = (slug: string) =>
+    database(env).run(
+      compileD1Mutation(
+        insert(schema.sites, {
+          id: siteId,
+          team_id: input.teamId,
+          name: input.name,
+          domain,
+          project_slug: slug,
+          public_enabled: input.publicEnabled ? 1 : 0,
+          public_slug: input.publicEnabled ? input.publicSlug : null,
+          created_at: unixepoch(),
+          updated_at: unixepoch(),
+        }),
+        { tag: "admin.sites.insert" },
+      ),
+    );
+  try {
+    await insertSite(projectSlug);
+  } catch (error) {
+    // Resolve a concurrent create that won the same human-readable base slug.
+    if (
+      await ensureProjectSlugAvailable(env, input.teamId, projectSlug, siteId)
+    ) {
+      throw error;
+    }
+    const fallbackCandidates = candidates.slice(1);
+    let fallback = "";
+    for (const candidate of fallbackCandidates) {
+      if (
+        await ensureProjectSlugAvailable(env, input.teamId, candidate, siteId)
+      ) {
+        fallback = candidate;
+        break;
+      }
+    }
+    if (!fallback) throw error;
+    projectSlug = fallback;
+    await insertSite(projectSlug);
+  }
   try {
     await upsertSiteScriptSettings(env, siteId, {
-      siteDomain: input.domain,
+      siteDomain: domain,
       settings: DEFAULT_SITE_SCRIPT_SETTINGS,
     });
   } catch (error) {
@@ -171,6 +268,8 @@ export async function handleSitesAdmin(
       teamId: matching.columns.team_id,
       name: matching.columns.name,
       domain: matching.columns.domain,
+      projectSlug: matching.columns.project_slug,
+      projectType: matching.columns.project_type,
       publicEnabled: matching.columns.public_enabled,
       publicSlug: matching.columns.public_slug,
       createdAt: matching.columns.created_at,
@@ -199,14 +298,17 @@ export async function handleSitesAdmin(
     const body = await parseJson(req);
     const teamId = clampString(String(body.teamId || ""), 120);
     const name = clampString(String(body.name || ""), 120);
-    const domain = clampString(String(body.domain || ""), 255);
+    const domain = normalizeWebDomain(body.domain);
     const pub = bool(body.publicEnabled, false);
     const pubSlug = clampString(
       String(body.publicSlug || toSlug(name || domain || `site-${Date.now()}`)),
       120,
     );
-    if (!teamId || !name || !domain)
-      return bad("teamId, name and domain are required", undefined, req);
+    if (!teamId || !name)
+      return bad("teamId and name are required", undefined, req);
+    if (!isWebProjectInput(body))
+      return bad("Only Web projects can be created", undefined, req);
+    if (!domain) return bad("A valid Web domain is required", undefined, req);
     if (!(await canManageTeam(env, a, teamId)))
       return forb("Only team owner can create sites", undefined, req);
     if (pub && pubSlug && !(await ensurePublicSlugAvailable(env, pubSlug))) {
@@ -219,6 +321,10 @@ export async function handleSitesAdmin(
       publicEnabled: pub,
       publicSlug: pub ? pubSlug : null,
     });
+    const createdSite = await database(env).first(
+      compileD1Query(siteByIdQuery(siteId), { tag: "admin.sites.first" }),
+    );
+    const projectSlug = String(createdSite?.projectSlug ?? "");
     return jsonResponseFor(req, {
       ok: true,
       data: {
@@ -226,6 +332,8 @@ export async function handleSitesAdmin(
         teamId,
         name,
         domain,
+        projectSlug,
+        projectType: createdSite?.projectType ?? "web",
         publicEnabled: pub,
         publicSlug: pub ? pubSlug : "",
       },
@@ -247,11 +355,14 @@ export async function handleSitesAdmin(
       teamId: existingRow.teamId ?? "",
       name: existingRow.name ?? "",
       domain: existingRow.domain ?? "",
+      projectSlug: existingRow.projectSlug ?? null,
       publicEnabled: existingRow.publicEnabled ?? 0,
       publicSlug: existingRow.publicSlug,
     };
     if (!(await canManageTeam(env, a, e.teamId)))
       return forb("Only team owner can update sites", undefined, req);
+    if (hasProjectTypeField(body))
+      return bad("Project type is read-only", undefined, req);
     if (intent === "remove") {
       await deleteSiteData(env, siteId);
       return jsonResponseFor(req, {
@@ -265,8 +376,21 @@ export async function handleSitesAdmin(
       return forb("Only team owner can transfer sites", undefined, req);
     }
     const name = clampString(String(body.name ?? e.name), 120);
-    const domain = clampString(String(body.domain ?? e.domain), 255);
+    const domain =
+      body.domain === undefined ? e.domain : normalizeWebDomain(body.domain);
+    if (domain === null)
+      return bad("A valid Web domain is required", undefined, req);
     const pub = bool(body.publicEnabled, e.publicEnabled === 1);
+    const projectSlug =
+      body.projectSlug === undefined
+        ? e.projectSlug || getProjectSlug(e)
+        : normalizeExplicitProjectSlug(String(body.projectSlug ?? ""));
+    if (!projectSlug) return bad("Invalid project slug", undefined, req);
+    if (
+      !(await ensureProjectSlugAvailable(env, nextTeamId, projectSlug, siteId))
+    ) {
+      return bad("Project slug already exists in this team", undefined, req);
+    }
     const pubSlug = clampString(
       String(body.publicSlug ?? e.publicSlug ?? toSlug(name || domain)),
       120,
@@ -281,6 +405,7 @@ export async function handleSitesAdmin(
           team_id: nextTeamId,
           name,
           domain,
+          project_slug: projectSlug,
           public_enabled: pub ? 1 : 0,
           public_slug: pub ? pubSlug : null,
           updated_at: unixepoch(),
@@ -309,6 +434,8 @@ export async function handleSitesAdmin(
         teamId: nextTeamId,
         name,
         domain,
+        projectSlug,
+        projectType: e.projectType ?? "web",
         publicEnabled: pub,
         publicSlug: pub ? pubSlug : "",
       },
@@ -361,7 +488,7 @@ export async function handleSiteConfigAdmin(
       const site = await database(env).first(
         compileD1Query(limit(siteDomain, 1), { tag: "admin.sites.first" }),
       );
-      if (!site?.domain) return nf("Site not found", undefined, req);
+      if (!site) return nf("Site not found", undefined, req);
       const next = await upsertSiteTrackingConfig(env, siteId, {
         siteDomain: site.domain,
         settings: cfg,
@@ -394,6 +521,16 @@ export async function handleScriptSnippetAdmin(
   if (!siteId) return bad("Missing siteId", undefined, req);
   if (!(await canReadSite(env, a, siteId)))
     return forb("Site access denied", undefined, req);
+  const site = await database(env).first(
+    compileD1Query(siteByIdQuery(siteId), { tag: "admin.sites.first" }),
+  );
+  if (!site) return nf("Site not found", undefined, req);
+  if (!site.domain.trim()) {
+    return jsonResponseFor(req, {
+      ok: true,
+      data: { siteId, src: "", snippet: "" },
+    });
+  }
   const edgeBase = `${url.protocol}//${url.host}`;
   const src = `${edgeBase.replace(/\/$/, "")}/script.js?siteId=${encodeURIComponent(siteId)}`;
   return jsonResponseFor(req, {

@@ -25,13 +25,17 @@ import {
   type TeamTrafficPoint,
 } from "@/lib/dashboard/team-dashboard-query";
 import type { Locale } from "@/lib/i18n/config";
+import type { ProjectType } from "@/lib/project-type";
 import Link from "@/lib/router";
+
+import { groupProjectsByType } from "./dashboard-shell/navigation";
 interface SidebarSiteSummary {
   id: string;
   slug: string;
   name: string;
   domain: string;
   iconPath?: string;
+  projectType?: ProjectType;
 }
 interface SidebarSiteDetailsProps {
   locale: Locale;
@@ -43,6 +47,7 @@ interface SidebarSiteDetailsProps {
   deferredSnapshot?: DeferredSidebarTeamSnapshot | null;
   loading?: boolean;
   loadingLabel: string;
+  typeLabels: Record<ProjectType, { name: string }>;
   labels: {
     views: string;
     visitors: string;
@@ -156,6 +161,7 @@ const SidebarSiteRow = memo(function SidebarSiteRow({
           siteName={site.name}
           domain={site.domain}
           iconSrc={site.iconPath}
+          projectType={site.projectType ?? "web"}
           size="sm"
         />
         <div className={SITE_ROW_DETAIL_CLASS}>
@@ -214,6 +220,7 @@ export const SidebarSiteDetails = memo(function SidebarSiteDetails({
   loading = false,
   loadingLabel,
   labels,
+  typeLabels,
 }: SidebarSiteDetailsProps) {
   const { state: sidebarState, isMobile } = useSidebar();
   const { window, queryReady } = useDashboardTimeQuery();
@@ -279,14 +286,7 @@ export const SidebarSiteDetails = memo(function SidebarSiteDetails({
     [dashboardSnapshot?.data.sites],
   );
 
-  const cards = useMemo(
-    () =>
-      sites.map((site) => ({
-        site,
-        trend: siteTrendById[site.id] ?? EMPTY_TREND,
-      })),
-    [sites, siteTrendById],
-  );
+  const groups = useMemo(() => groupProjectsByType(sites), [sites]);
 
   const menu = (
     <SidebarMenu aria-busy={loading}>
@@ -297,7 +297,7 @@ export const SidebarSiteDetails = memo(function SidebarSiteDetails({
         duration={0.18}
         type="fade"
         presenceMode="wait"
-        aria-hidden={loading ? undefined : cards.length === 0}
+        aria-hidden={loading ? undefined : groups.length === 0}
         className="group/menu-item relative"
       >
         {loading ? (
@@ -309,26 +309,31 @@ export const SidebarSiteDetails = memo(function SidebarSiteDetails({
           </div>
         ) : (
           <div className="flex w-full min-w-0 flex-col gap-1">
-            {cards.map(({ site, trend }) => {
-              return (
-                <SidebarSiteRow
-                  key={site.id}
-                  locale={locale}
-                  teamSlug={teamSlug}
-                  activeSiteSlug={activeSiteSlug}
-                  currentSection={currentSection}
-                  site={site}
-                  trend={trend}
-                  dashboardWindow={dashboardWindow}
-                  viewsLabel={labels.views}
-                  visitorsLabel={labels.visitors}
-                  shouldRenderCharts={shouldRenderCharts}
-                  metrics={siteMetricsById.get(site.id)}
-                  sidebarState={sidebarState}
-                  isMobile={isMobile}
-                />
-              );
-            })}
+            {groups.map(({ type, projects }) => (
+              <div key={type} className="space-y-1">
+                <p className="px-2 text-xs text-sidebar-foreground/65 group-data-[collapsible=icon]:sr-only">
+                  {typeLabels[type].name}
+                </p>
+                {projects.map((site) => (
+                  <SidebarSiteRow
+                    key={site.id}
+                    locale={locale}
+                    teamSlug={teamSlug}
+                    activeSiteSlug={activeSiteSlug}
+                    currentSection={currentSection}
+                    site={site}
+                    trend={siteTrendById[site.id] ?? EMPTY_TREND}
+                    dashboardWindow={dashboardWindow}
+                    viewsLabel={labels.views}
+                    visitorsLabel={labels.visitors}
+                    shouldRenderCharts={shouldRenderCharts}
+                    metrics={siteMetricsById.get(site.id)}
+                    sidebarState={sidebarState}
+                    isMobile={isMobile}
+                  />
+                ))}
+              </div>
+            ))}
           </div>
         )}
       </AutoTransition>

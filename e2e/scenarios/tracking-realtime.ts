@@ -508,7 +508,7 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
       ]),
     );
 
-    await page.goto(`/zh/app/${teamA?.slug}/analytics-a-example-test`, {
+    await page.goto(`/zh/app/${teamA?.slug}/e2e-site-a`, {
       waitUntil: "domcontentloaded",
     });
     await expect(
@@ -525,7 +525,7 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
     });
 
     const dashboardSsr = await page.request.get(
-      `/zh/app/${teamA?.slug}/analytics-a-example-test`,
+      `/zh/app/${teamA?.slug}/e2e-site-a`,
     );
     expect(dashboardSsr.status()).toBe(200);
     const dashboardHtml = await dashboardSsr.text();
@@ -534,7 +534,7 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
       'aria-busy="true" aria-label="Loading"',
     );
 
-    await page.goto(`/zh/app/${teamA?.slug}/analytics-a-example-test/pages`, {
+    await page.goto(`/zh/app/${teamA?.slug}/e2e-site-a/pages`, {
       waitUntil: "domcontentloaded",
     });
     await expect(
@@ -1185,7 +1185,7 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           r.url().includes("includeViewsBaseline=1"),
         );
         const navigationAt = Date.now();
-        await page.goto("/zh/app/" + team.slug + "/preview-example-test", {
+        await page.goto("/zh/app/" + team.slug + "/p2-preview-site", {
           waitUntil: "domcontentloaded",
         });
         const response = await capture;
