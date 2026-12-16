@@ -79,13 +79,13 @@ export function ProjectTypeSelector({ messages }: { messages: AppMessages }) {
           return (
             <Field
               key={type}
-              className="min-w-0 gap-0 border border-border has-[[data-state=checked]]:border-foreground/30 has-[[data-state=checked]]:bg-muted/30"
+              className="min-w-0 gap-0 border border-border transition-colors hover:bg-muted/20 has-[[data-state=checked]]:border-foreground/30 has-[[data-state=checked]]:bg-muted/30 has-[[data-state=checked]]:hover:bg-muted/40"
             >
               <FieldLabel
                 htmlFor={typeId}
                 className={cn(
-                  "grid min-w-0 gap-2 px-4 pt-4 pb-2 text-xs leading-normal font-normal transition-colors has-[:disabled]:opacity-100",
-                  !disabled && "cursor-pointer hover:bg-muted/20",
+                  "grid min-w-0 gap-2 px-4 pt-4 pb-2 text-xs leading-normal font-normal has-[:disabled]:opacity-100",
+                  !disabled && "cursor-pointer",
                 )}
               >
                 <span className="flex min-h-8 min-w-0 items-start justify-between gap-3">
