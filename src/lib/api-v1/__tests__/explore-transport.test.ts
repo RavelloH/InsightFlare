@@ -209,6 +209,117 @@ describe("Unified Explore HTTP and MCP to real D1-compatible SQLite", () => {
         meta: { source: "raw", time: { capturedAtMs: firstClock } },
       });
       expect(value.data.pagination.nextCursor).toEqual(expect.any(String));
+      const privateBody = (path: string, body: BodyInit, headers = {}) =>
+        app.fetch(
+          new Request("https://app.test/api/private/explore" + path, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              origin: "https://app.test",
+              cookie: SESSION_COOKIE + "=" + owner,
+              ...headers,
+            },
+            body,
+          }),
+          env,
+          ctx,
+        );
+      for (const [path, body, headers, status, issuePath, code] of [
+        ["?siteId=s&siteId=s", "{}", {}, 400, "siteId", "invalid_site_id"],
+        [
+          "?siteId=s",
+          "{}",
+          { "content-type": "text/plain" },
+          415,
+          "body",
+          "unsupported_media_type",
+        ],
+        [
+          "?siteId=s",
+          "{}",
+          { "content-encoding": "br" },
+          415,
+          "body",
+          "unsupported_media_type",
+        ],
+        ["?siteId=s", "{", {}, 400, "body", "invalid_json"],
+        [
+          "?siteId=s",
+          JSON.stringify({ padding: "x".repeat(48 * 1024) }),
+          {},
+          413,
+          "body",
+          "body_too_large",
+        ],
+      ] as const) {
+        const rejected = await privateBody(path, body, headers);
+        expect(rejected.status, code).toBe(status);
+        expect(rejected.headers.get("cache-control")).toBe("private, no-store");
+        await expect(rejected.json()).resolves.toMatchObject({
+          ok: false,
+          error: { kind: "invalid-input", issues: [{ path: issuePath, code }] },
+        });
+      }
+      const invalidFilter = await send({
+        ...input,
+        filter: { type: "dsl", expression: "INVALID (" },
+      });
+      expect(invalidFilter.status).toBe(400);
+      await expect(invalidFilter.json()).resolves.toMatchObject({
+        ok: false,
+        error: {
+          kind: "invalid-input",
+          issues: [{ path: "filter", code: "invalid_filter" }],
+        },
+      });
+
+      const inline = await send({
+        ...input,
+        filter: {
+          type: "inline",
+          expression: {
+            kind: "condition",
+            target: { kind: "field", field: "event.source" },
+            operator: "eq",
+            value: "server",
+          },
+        },
+        page: { limit: 20 },
+      });
+      expect(inline.status).toBe(200);
+      await expect(inline.json()).resolves.toMatchObject({
+        ok: true,
+        data: {
+          rows: ["a", "b", "c"].map((category) => ({
+            dimensions: { category: { kind: "value", value: category } },
+          })),
+        },
+      });
+
+      db.prepare(
+        "INSERT INTO saved_filters(id,site_id,owner_user_id,name,filter_dsl) VALUES(?,?,?,?,?)",
+      ).run(
+        "saved-owner",
+        "s",
+        "owner",
+        "Stored score filter",
+        input.filter.expression,
+      );
+      const saved = await send({
+        ...input,
+        filter: { type: "saved", id: "saved-owner" },
+      });
+      expect(saved.status).toBe(200);
+      await expect(saved.json()).resolves.toMatchObject({
+        ok: true,
+        data: { rows: value.data.rows },
+      });
+      const missingSaved = await send({
+        ...input,
+        filter: { type: "saved", id: "absent" },
+      });
+      expect(missingSaved.status).toBe(404);
+
       const key = generateApiKeySecret();
       const otherKey = generateApiKeySecret();
       const insertKey = db.prepare(

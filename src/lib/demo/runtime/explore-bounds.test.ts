@@ -322,6 +322,58 @@ describe("Demo Explore bounded query semantics", () => {
     },
   );
 
+  it("applies inline filters to both Explore sources on the existing Demo dataset", () => {
+    const facts = fixture();
+    const event = createDemoSiteEventFacts(site, facts, from, to).find(
+      (fact) => fact.occurredAt >= from && fact.occurredAt < to,
+    );
+    expect(event).toBeDefined();
+    const path = event!.visit.pathname;
+    const filter = {
+      type: "inline",
+      expression: {
+        kind: "condition",
+        target: { kind: "field", field: "page.path" },
+        operator: "eq",
+        value: path,
+      },
+    };
+    expect(execute({ ...visits, filter }).rows[0]?.measures.views).toBe(
+      facts.filter((fact) => fact.pathname === path).length,
+    );
+    expect(
+      execute({
+        ...events,
+        filter,
+        dimensions: [
+          { id: "path", field: { kind: "visit", field: "pathname" } },
+        ],
+      }).rows,
+    ).toEqual([
+      expect.objectContaining({
+        dimensions: { path: { kind: "value", value: path } },
+        measures: { n: expect.any(Number) },
+      }),
+    ]);
+  });
+
+  it("rejects a minute granularity that exceeds the bucket limit for either source", () => {
+    for (const [query, field] of [
+      [visits, { kind: "visit", field: "visitedAt" }],
+      [events, { kind: "event", field: "occurredAt" }],
+    ] as const) {
+      expect(
+        error({
+          ...query,
+          interval: "minute",
+          dimensions: [{ id: "bucket", field }],
+        }),
+      ).toMatchObject({
+        status: 422,
+        payload: { error: { kind: "query-cost-exceeded" } },
+      });
+    }
+  });
   it("rejects unavailable Visit fields and unbounded comparisons without silently truncating", () => {
     expect(
       error({
