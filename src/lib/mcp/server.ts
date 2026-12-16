@@ -12,6 +12,7 @@ import { parseApiKey } from "@/lib/edge/auth/api-key-store";
 import type { Env } from "@/lib/edge/types";
 import { GrantAccessResolver } from "@/lib/oauth/grant-access";
 import { parseProtocolJson } from "@/lib/oauth/json";
+import { connectionScope } from "@/lib/oauth/scopes";
 import type { UserOAuthIdentity, UserOAuthStore } from "@/lib/oauth/user-store";
 
 import {
@@ -53,7 +54,7 @@ export async function mcp(
       status: principal ? 403 : 401,
       headers: {
         "WWW-Authenticate": issuer
-          ? `Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource/mcp", scope="analytics:read"${principal ? ', error="insufficient_scope"' : ""}`
+          ? `Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource/mcp", scope="${connectionScope}"${principal ? ', error="insufficient_scope"' : ""}`
           : "Bearer",
       },
     });
@@ -144,6 +145,19 @@ export async function mcp(
     ]);
     if (combined.size > new Set(principal.scopes).size) {
       failed();
+      if (
+        principal.kind === "oauth-user" &&
+        principal.authorizationModel === "dynamic"
+      )
+        return Response.json(
+          {
+            error: "permission_denied",
+            requiredPermissions: [...new Set(needed.flatMap(requiredScopes))],
+            message:
+              "Edit this connection's permissions in InsightFlare authorization management.",
+          },
+          { status: 403 },
+        );
       const scopes = Array.from(combined).join(" ");
       return Response.json(
         { error: "insufficient_scope", scope: scopes },

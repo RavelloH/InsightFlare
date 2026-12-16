@@ -8,6 +8,7 @@ import { challengePattern, digest, opaque } from "./core";
 import { registered } from "./http";
 import {
   clientScopeCeilingSql,
+  connectionScope,
   permitted,
   supported,
   validScopeRequest,
@@ -37,7 +38,16 @@ export const grantSelection = z.strictObject({
   scope: z.string().max(512).refine(validScopes),
 });
 export type GrantSelection = z.infer<typeof grantSelection>;
+const editAccessSelection = z.discriminatedUnion("mode", [
+  z.strictObject({ mode: z.literal("sites"), ids }),
+  z.strictObject({ mode: z.literal("teams"), ids }),
+  z.strictObject({
+    mode: z.literal("all"),
+    ids: ids.refine((v) => v.length === 0),
+  }),
+]);
 export const grantEdit = grantSelection.extend({
+  access: editAccessSelection,
   id: z.string().min(1).max(120),
   revision: z
     .number()
@@ -57,6 +67,7 @@ const pendingSchema = z.object({
 type Pending = z.infer<typeof pendingSchema>;
 type Client = {
   client_id: string;
+  registration: string;
   redirects: string;
   allowed_scope: string;
   scope_ceiling: string;
@@ -65,7 +76,7 @@ type Client = {
   cimd_revision: number;
 };
 type ConsentRow = Client & { request_json: string };
-const clientFields = `c.id AS client_id,c.redirects,c.allowed_scope,${clientScopeCeilingSql} AS scope_ceiling,c.allow_refresh,c.cimd_binding,c.cimd_revision`;
+const clientFields = `c.id AS client_id,c.registration,c.redirects,c.allowed_scope,${clientScopeCeilingSql} AS scope_ceiling,c.allow_refresh,c.cimd_binding,c.cimd_revision`;
 const epochGuard =
   "EXISTS(SELECT 1 FROM configs WHERE config_key='instance' AND json_extract(value_json,'$.epoch')=? AND json_extract(value_json,'$.publicOrigin')=?)";
 const memberJson =
@@ -79,17 +90,25 @@ function selectionBindings(user: string, s: GrantSelection) {
   const json = JSON.stringify(s.access.ids);
   return [user, s.access.mode, s.access.mode, json, s.access.mode, json];
 }
-function validateSelection(user: string, s: GrantSelection, checkRoles = true) {
+function validateSelection(
+  user: string,
+  s: GrantSelection,
+  checkRoles = true,
+  allowEmpty = false,
+) {
   const elevated = s.scope
     .split(" ")
     .some((k) => !permitted(k, "member", "admin").includes(k));
   return {
-    sql: `WITH chosen AS (${selectedSql}) SELECT 1 WHERE EXISTS(SELECT 1 FROM chosen)
+    sql: `WITH chosen AS (${selectedSql}) SELECT 1 WHERE (EXISTS(SELECT 1 FROM chosen) OR (?=1 AND ?=0 AND ?<>'all'))
 AND (?='all' OR (?='sites' AND (SELECT count(*) FROM chosen)=?) OR (?='teams' AND (SELECT count(DISTINCT team_id) FROM chosen)=?))
 AND (?=0 OR EXISTS(SELECT 1 FROM chosen WHERE role IN ('owner','admin')))
 AND (?=0 OR EXISTS(SELECT 1 FROM users WHERE id=? AND system_role='admin'))`,
     bindings: [
       ...selectionBindings(user, s),
+      Number(allowEmpty),
+      s.access.ids.length,
+      s.access.mode,
       s.access.mode,
       s.access.mode,
       s.access.ids.length,
@@ -115,8 +134,9 @@ function checkedClient(c: Client, redirect: string) {
   }
 }
 const clientGuard =
-  "c.redirects=? AND c.allowed_scope=? AND c.allow_refresh=? AND c.cimd_revision=? AND c.cimd_binding IS ? AND c.disabled=0 AND c.expires_at>unixepoch()";
+  "c.registration=? AND c.redirects=? AND c.allowed_scope=? AND c.allow_refresh=? AND c.cimd_revision=? AND c.cimd_binding IS ? AND c.disabled=0 AND c.expires_at>unixepoch()";
 const clientBindings = (c: Client) => [
+  c.registration,
   c.redirects,
   c.allowed_scope,
   c.allow_refresh,
@@ -205,6 +225,7 @@ export class UserGrantService {
         redirect_uri: string;
         scope: string;
         access_mode: "sites" | "teams" | "all";
+        authorization_model: "legacy" | "dynamic";
         revision: number;
         revoked_at: number | null;
         expires_at: number;
@@ -214,7 +235,7 @@ export class UserGrantService {
         selected: string;
       }
     >({
-      sql: `SELECT g.id,c.name,${clientFields},g.resource,g.redirect_uri,g.scope,g.access_mode,g.revision,g.revoked_at,min(g.expires_at,c.expires_at) AS expires_at,g.created_at,g.last_used_at,(c.disabled=0 AND c.expires_at>unixepoch()) AS client_active,
+      sql: `SELECT g.id,c.name,${clientFields},g.resource,g.redirect_uri,g.scope,g.access_mode,g.authorization_model,g.revision,g.revoked_at,min(g.expires_at,c.expires_at) AS expires_at,g.created_at,g.last_used_at,(c.disabled=0 AND c.expires_at>unixepoch()) AS client_active,
 CASE g.access_mode WHEN 'sites' THEN (SELECT json_group_array(site_id) FROM oauth_grant_sites WHERE grant_id=g.id) WHEN 'teams' THEN (SELECT json_group_array(team_id) FROM oauth_grant_teams WHERE grant_id=g.id) ELSE '[]' END AS selected FROM oauth_grants g JOIN oauth_clients c ON c.id=g.client_id WHERE g.id=? AND g.user_id=? AND ${epochGuard}`,
       bindings: [id, user, this.epoch, this.issuer],
     });
@@ -228,6 +249,7 @@ CASE g.access_mode WHEN 'sites' THEN (SELECT json_group_array(site_id) FROM oaut
         host: new URL(row.redirect_uri).host,
         resource: row.resource,
         scope: row.scope,
+        authorizationModel: row.authorization_model,
         access: {
           mode: row.access_mode,
           ids: JSON.parse(row.selected) as string[],
@@ -339,7 +361,7 @@ CASE g.access_mode WHEN 'sites' THEN (SELECT json_group_array(site_id) FROM oaut
     if (selection) {
       statements.push(
         {
-          sql: `INSERT INTO oauth_grants(id,client_id,user_id,resource,redirect_uri,scope,access_mode,expires_at) SELECT ?,client_id,user_id,?,?,?,?,unixepoch()+7776000 FROM oauth_consents WHERE hash=? AND decision_id=?`,
+          sql: `INSERT INTO oauth_grants(id,client_id,user_id,resource,redirect_uri,scope,access_mode,authorization_model,expires_at) SELECT ?,client_id,user_id,?,?,?,?,'dynamic',unixepoch()+7776000 FROM oauth_consents WHERE hash=? AND decision_id=?`,
           bindings: [
             decision,
             pending.resource,
@@ -355,8 +377,13 @@ CASE g.access_mode WHEN 'sites' THEN (SELECT json_group_array(site_id) FROM oaut
           user,
         ]),
         {
-          sql: "INSERT INTO oauth_credentials(hash,grant_id,version,kind,challenge,expires_at,purge_at) SELECT ?,id,version,'code',?,unixepoch()+300,unixepoch()+300 FROM oauth_grants WHERE id=?",
-          bindings: [digest(code), pending.challenge, decision],
+          sql: "INSERT INTO oauth_credentials(hash,grant_id,version,kind,challenge,issued_scope,expires_at,purge_at) SELECT ?,id,version,'code',?,?,unixepoch()+300,unixepoch()+300 FROM oauth_grants WHERE id=?",
+          bindings: [
+            digest(code),
+            pending.challenge,
+            connectionScope,
+            decision,
+          ],
         },
       );
     }
@@ -382,11 +409,12 @@ CASE g.access_mode WHEN 'sites' THEN (SELECT json_group_array(site_id) FROM oaut
         redirect_uri: string;
         scope: string;
         access_mode: string;
+        authorization_model: "legacy" | "dynamic";
         revision: number;
         version: number;
       }
     >({
-      sql: `SELECT ${clientFields},g.resource,g.redirect_uri,g.scope,g.access_mode,g.revision,g.version FROM oauth_grants g JOIN oauth_clients c ON c.id=g.client_id WHERE g.id=? AND g.user_id=? AND g.revoked_at IS NULL AND g.expires_at>unixepoch() AND c.disabled=0 AND c.expires_at>unixepoch()`,
+      sql: `SELECT ${clientFields},g.resource,g.redirect_uri,g.scope,g.access_mode,g.authorization_model,g.revision,g.version FROM oauth_grants g JOIN oauth_clients c ON c.id=g.client_id WHERE g.id=? AND g.user_id=? AND g.revoked_at IS NULL AND g.expires_at>unixepoch() AND c.disabled=0 AND c.expires_at>unixepoch()`,
       bindings: [id, user],
     });
     if (
@@ -398,8 +426,8 @@ CASE g.access_mode WHEN 'sites' THEN (SELECT json_group_array(site_id) FROM oaut
     if (row.revision !== revision) return { status: "conflict" as const };
     if (!scopeAllowed(scope, row.scope_ceiling))
       return { status: "invalid" as const };
-    const check = validateSelection(user, { access, scope }, false),
-      expansionCheck = validateSelection(user, { access, scope }),
+    const check = validateSelection(user, { access, scope }, false, true),
+      expansionCheck = validateSelection(user, { access, scope }, true, true),
       nonce = opaque(),
       json = JSON.stringify(access.ids);
     // Determine expansion against persisted selection in the same atomic mutation.
@@ -419,11 +447,15 @@ CASE g.access_mode WHEN 'sites' THEN (SELECT json_group_array(site_id) FROM oaut
       access.mode,
       json,
     ];
-    const guard = `g.id=? AND g.user_id=? AND g.revision=? AND g.revoked_at IS NULL AND g.expires_at>unixepoch() AND ${epochGuard} AND EXISTS(SELECT 1 FROM oauth_clients c WHERE c.id=g.client_id AND ${clientGuard}) AND EXISTS(${check.sql})`;
+    const guard = `g.id=? AND g.user_id=? AND g.revision=? AND g.version=? AND g.client_id=? AND g.resource=? AND g.redirect_uri=? AND g.revoked_at IS NULL AND g.expires_at>unixepoch() AND ${epochGuard} AND EXISTS(SELECT 1 FROM oauth_clients c WHERE c.id=g.client_id AND ${clientGuard}) AND EXISTS(${check.sql})`;
     const guardBindings = [
       id,
       user,
       revision,
+      row.version,
+      row.client_id,
+      row.resource,
+      row.redirect_uri,
       this.epoch,
       this.issuer,
       ...clientBindings(row),
@@ -445,23 +477,30 @@ CASE g.access_mode WHEN 'sites' THEN (SELECT json_group_array(site_id) FROM oaut
     if (!preview) return { status: "invalid" as const };
     if (preview.expands && !preview.can_expand)
       return { status: "invalid" as const };
-    if (preview.expands && !confirmExpansion)
+    if (
+      (preview.expands || row.authorization_model === "legacy") &&
+      !confirmExpansion
+    )
       return { status: "confirmation_required" as const };
     // The nonce isolates dependent batch statements even if a competing edit wins
-    // the same expected revision. An old grant cannot receive an expanded token.
+    // the same expected revision. The authenticated owner may change the live grant.
     const results = await this.db.batch([
       {
-        sql: `UPDATE oauth_grants AS g SET scope=?,access_mode=?,revision=revision+1,version=version+CASE WHEN ${expansion} THEN 1 ELSE 0 END,edit_id=? WHERE ${guard} AND (NOT ${expansion} OR (?=1 AND EXISTS(${expansionCheck.sql}))) RETURNING revision,version`,
+        sql: `UPDATE oauth_grants AS g SET scope=?,access_mode=?,authorization_model='dynamic',revision=revision+1,edit_id=? WHERE ${guard} AND (NOT ${expansion} OR (?=1 AND EXISTS(${expansionCheck.sql}))) AND (g.authorization_model='dynamic' OR ?=1) RETURNING revision,version`,
         bindings: [
           scope,
           access.mode,
-          ...expansionBindings,
           nonce,
           ...guardBindings,
           ...expansionBindings,
           Number(confirmExpansion),
           ...expansionCheck.bindings,
+          Number(confirmExpansion),
         ],
+      },
+      {
+        sql: "UPDATE oauth_credentials SET issued_scope=? WHERE grant_id=? AND version=? AND kind='code' AND issued_scope IS NULL AND EXISTS(SELECT 1 FROM oauth_grants g WHERE g.id=? AND g.user_id=? AND g.edit_id=?)",
+        bindings: [row.scope, id, row.version, id, user, nonce],
       },
       ...selectionWrites(
         user,
@@ -476,7 +515,7 @@ CASE g.access_mode WHEN 'sites' THEN (SELECT json_group_array(site_id) FROM oaut
     return {
       status: "ok" as const,
       revision: updated.revision,
-      reconnect: updated.version !== row.version,
+      reconnect: false,
     };
   }
 }

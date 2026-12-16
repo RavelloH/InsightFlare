@@ -1,4 +1,8 @@
 export const scope = "analytics:read";
+/** Stable OAuth connection scope; business permissions remain server-managed. */
+export const connectionScope = "insightflare:access";
+export const validProtocolScopes = (value: string) =>
+  value === connectionScope || validScopes(value);
 export const optionalScopes = {
   "analysis:read": [
     "Read goals, funnels, saved filters, annotations and dashboards available to you, including personal and team resources.",

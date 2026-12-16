@@ -14,10 +14,18 @@ import {
   GrantAccessResolver,
   grantTeamAccess,
 } from "./grant-access";
-import { clientScopeCeilingSql, scope, validScopes } from "./scopes";
+import {
+  clientScopeCeilingSql,
+  scope,
+  supported,
+  validProtocolScopes,
+  validScopes,
+} from "./scopes";
 
 type UserBinding = Binding & {
   role: null;
+  authorization_model: "legacy" | "dynamic";
+  permission_ceiling: string | null;
   allowed_scope: string;
   revision: number;
   client_id: string;
@@ -32,6 +40,8 @@ type UserBinding = Binding & {
 export interface UserOAuthIdentity extends GrantAccessContext {
   kind: "oauth-user";
   scopes: readonly string[];
+  protocolScopes: readonly string[];
+  authorizationModel: "legacy" | "dynamic";
   accessMode: GrantAccessMode;
 }
 
@@ -43,12 +53,12 @@ AND c.disabled=0 AND c.expires_at>unixepoch()
 AND EXISTS(SELECT 1 FROM configs WHERE config_key='instance'
  AND json_extract(value_json,'$.epoch')=?
  AND g.resource=json_extract(value_json,'$.publicOrigin')||'/mcp')
-AND EXISTS(SELECT 1 FROM team_members m WHERE m.user_id=g.user_id AND ${grantTeamAccess})`;
+AND (g.authorization_model='dynamic' OR EXISTS(SELECT 1 FROM team_members m WHERE m.user_id=g.user_id AND ${grantTeamAccess}))`;
 
 const credential =
   "t.grant_id=g.id AND t.version=g.version AND t.expires_at>unixepoch() AND t.attempts<5";
 const selection =
-  "g.id AS grant_id,g.version,g.revision,g.user_id,g.access_mode,g.scope,g.resource,g.redirect_uri,t.challenge,t.issued_scope,NULL AS role,g.system_role,g.allow_refresh,g.allowed_scope,g.scope_ceiling,g.client_id,g.redirects,g.cimd_revision,g.cimd_binding,g.last_used_at";
+  "g.id AS grant_id,g.version,g.revision,g.user_id,g.access_mode,g.scope,g.resource,g.redirect_uri,t.challenge,t.issued_scope,t.permission_ceiling,g.authorization_model,NULL AS role,g.system_role,g.allow_refresh,g.allowed_scope,g.scope_ceiling,g.client_id,g.redirects,g.cimd_revision,g.cimd_binding,g.last_used_at";
 
 function isValidBinding(row: UserBinding | null): row is UserBinding {
   return (
@@ -56,7 +66,14 @@ function isValidBinding(row: UserBinding | null): row is UserBinding {
     currentBinding(row) &&
     validScopes(row.scope) &&
     validScopes(row.scope_ceiling) &&
-    (row.issued_scope === null || validScopes(row.issued_scope))
+    (row.authorization_model === "legacy" ||
+      row.authorization_model === "dynamic") &&
+    (row.permission_ceiling === null || validScopes(row.permission_ceiling)) &&
+    (row.issued_scope === null
+      ? row.authorization_model === "legacy"
+      : row.authorization_model === "dynamic"
+        ? validProtocolScopes(row.issued_scope)
+        : validScopes(row.issued_scope))
   );
 }
 
@@ -97,6 +114,7 @@ export class UserOAuthStore implements ExchangeStore {
     accessHash: string,
     refreshHash: string,
     issuedScope: string,
+    permissionCeiling: string | null = null,
   ) {
     if (binding.role !== null || !("revision" in binding)) return 0;
     const snapshot = binding as UserBinding;
@@ -105,18 +123,19 @@ export class UserOAuthStore implements ExchangeStore {
     const statements: DatabaseStatement[] = [
       {
         sql: `UPDATE oauth_credentials AS t SET consumed_by=?
- WHERE hash=? AND kind=? AND consumed_by IS NULL AND challenge IS ? AND issued_scope IS ?
+ WHERE hash=? AND kind=? AND consumed_by IS NULL AND challenge IS ? AND issued_scope IS ? AND permission_ceiling IS ?
  AND EXISTS(SELECT 1 ${live} AND ${credential}
  AND g.id=? AND g.version=? AND g.revision=? AND g.user_id=? AND g.client_id=?
  AND u.system_role=? AND c.allow_refresh=? AND c.allowed_scope=?
  AND c.redirects=? AND c.cimd_revision=? AND c.cimd_binding IS ?
- AND g.scope=? AND g.resource=? AND g.redirect_uri=?)`,
+ AND g.scope=? AND g.resource=? AND g.redirect_uri=? AND g.authorization_model=?)`,
         bindings: [
           stamp,
           hash,
           input.kind,
           snapshot.challenge,
           snapshot.issued_scope,
+          snapshot.permission_ceiling,
           this.epoch,
           snapshot.grant_id,
           snapshot.version,
@@ -132,6 +151,7 @@ export class UserOAuthStore implements ExchangeStore {
           snapshot.scope,
           snapshot.resource,
           snapshot.redirect_uri,
+          snapshot.authorization_model,
         ],
         tag: "oauth.v2.consume",
       },
@@ -142,13 +162,22 @@ export class UserOAuthStore implements ExchangeStore {
     ] as const) {
       if (kind === "refresh" && !snapshot.allow_refresh) continue;
       statements.push({
-        sql: `INSERT INTO oauth_credentials(hash,grant_id,version,kind,issued_scope,expires_at,purge_at)
- SELECT ?,g.id,g.version,?,?,min(unixepoch()+?,g.expires_at,c.expires_at),
+        sql: `INSERT INTO oauth_credentials(hash,grant_id,version,kind,issued_scope,permission_ceiling,expires_at,purge_at)
+ SELECT ?,g.id,g.version,?,?,?,min(unixepoch()+?,g.expires_at,c.expires_at),
  CASE WHEN ?='access' THEN unixepoch()+3600 ELSE g.expires_at END
  FROM oauth_credentials t JOIN oauth_grants g ON t.grant_id=g.id JOIN oauth_clients c ON c.id=g.client_id
  WHERE t.hash=? AND t.consumed_by=?
  RETURNING expires_at-unixepoch() AS ttl`,
-        bindings: [value, kind, issuedScope, ttl, kind, hash, stamp],
+        bindings: [
+          value,
+          kind,
+          issuedScope,
+          permissionCeiling,
+          ttl,
+          kind,
+          hash,
+          stamp,
+        ],
         tag: "oauth.v2.issue",
       });
     }
@@ -183,12 +212,18 @@ export class UserOAuthStore implements ExchangeStore {
       tag: "oauth.v2.authenticate",
     });
     if (!isValidBinding(row) || !row.issued_scope) return null;
-    const issuedScopes = row.issued_scope.split(" ");
+    const protocolScopes = row.issued_scope.split(" ");
+    // Explicit credential restrictions are independent of the dynamic grant's
+    // protocol scope. Legacy grants retain their original issued-scope ceiling.
+    const permissionCeiling =
+      row.authorization_model === "dynamic"
+        ? (row.permission_ceiling?.split(" ") ?? supported)
+        : protocolScopes;
     const scopes = row.scope
       .split(" ")
       .filter(
         (s) =>
-          issuedScopes.includes(s) &&
+          permissionCeiling.includes(s) &&
           row.scope_ceiling.split(" ").includes(s) &&
           (s !== "system:read" || row.system_role === "admin"),
       );
@@ -205,7 +240,9 @@ export class UserOAuthStore implements ExchangeStore {
       userId: row.user_id,
       version: row.version,
       resource: row.resource,
-      issuedScopes,
+      permissionCeiling,
+      protocolScopes,
+      authorizationModel: row.authorization_model,
       scopes,
       accessMode: row.access_mode,
     };

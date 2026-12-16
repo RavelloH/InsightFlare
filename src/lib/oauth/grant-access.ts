@@ -10,7 +10,8 @@ export interface GrantAccessContext {
   userId: string;
   version: number;
   resource: string;
-  issuedScopes: readonly string[];
+  /** Credential-specific business limit; independent of the OAuth protocol scope. */
+  permissionCeiling: readonly string[];
 }
 
 export interface ResolvedGrantAccess {
@@ -151,7 +152,7 @@ export class GrantAccessResolver {
       (target.type === "site" && !results.some((r) => r.id === target.id))
     )
       return null;
-    const scopes = effectiveScopes(first, this.ctx.issuedScopes);
+    const scopes = effectiveScopes(first, this.ctx.permissionCeiling);
     if (!scopes.includes(scope) || required.some((s) => !scopes.includes(s)))
       return null;
     return {
@@ -193,7 +194,7 @@ export class GrantAccessResolver {
       tag: "oauth.v2.resolve_whole_team",
     });
     if (!row) return null;
-    const scopes = effectiveScopes(row, this.ctx.issuedScopes);
+    const scopes = effectiveScopes(row, this.ctx.permissionCeiling);
     if (!scopes.includes(scope) || required.some((s) => !scopes.includes(s)))
       return null;
     // Empty siteIds here is the explicit, checked whole-team sentinel used by
@@ -216,7 +217,7 @@ export class GrantAccessResolver {
     });
     return (
       !!row &&
-      effectiveScopes(row, this.ctx.issuedScopes).includes("system:read")
+      effectiveScopes(row, this.ctx.permissionCeiling).includes("system:read")
     );
   }
 
@@ -247,13 +248,13 @@ export class GrantAccessResolver {
       tag: "oauth.v2.discover.sites",
     });
     // Invalid token/grant scope fails closed; no data from an invalid ceiling.
-    if (!validScopes(this.ctx.issuedScopes.join(" ")))
+    if (!validScopes(this.ctx.permissionCeiling.join(" ")))
       return { items: [], next: null };
     const result = page(results, limit);
     return {
       ...result,
       items: result.items.flatMap((row) => {
-        const scopes = effectiveScopes(row, this.ctx.issuedScopes);
+        const scopes = effectiveScopes(row, this.ctx.permissionCeiling);
         return scopes.includes(scope)
           ? [
               {
@@ -280,13 +281,13 @@ export class GrantAccessResolver {
       bindings: [...bindings(this.ctx), after, search, limit + 1],
       tag: "oauth.v2.discover.teams",
     });
-    if (!validScopes(this.ctx.issuedScopes.join(" ")))
+    if (!validScopes(this.ctx.permissionCeiling.join(" ")))
       return { items: [], next: null };
     const result = page(results, limit);
     return {
       ...result,
       items: result.items.flatMap((row) => {
-        const scopes = effectiveScopes(row, this.ctx.issuedScopes);
+        const scopes = effectiveScopes(row, this.ctx.permissionCeiling);
         return scopes.includes(scope)
           ? [{ id: row.id, name: row.name, scopes }]
           : [];

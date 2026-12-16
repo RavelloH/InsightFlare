@@ -20,13 +20,14 @@ import {
   ResponsiveDialogTitle,
 } from "@insightflare/ui/responsive-dialog";
 import { Spinner } from "@insightflare/ui/spinner";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 
 import type { AppMessages } from "@/lib/i18n/messages";
 import { supported } from "@/lib/oauth/scopes";
 
+import { grantSelectionExpands } from "./grant-edit-state";
 import {
   type ChoiceLoader,
   demoChoices,
@@ -40,6 +41,7 @@ import {
 import { getMcpClientIcon } from "./mcp-connection";
 
 export type EditableGrant = {
+  authorizationModel: "legacy" | "dynamic";
   id: string;
   name: string;
   host: string;
@@ -58,26 +60,11 @@ export type EditableGrant = {
 type EditResult = {
   status: "ok" | "conflict" | "confirmation_required" | "invalid" | "not_found";
   revision?: number;
-  reconnect?: boolean;
 };
-export function demoGrantExpansion(before: Selection, after: Selection) {
-  if (after.scope.split(" ").some((s) => !before.scope.split(" ").includes(s)))
-    return true;
-  if (before.access.mode === "all") return false;
-  if (after.access.mode === "all") return true;
-  if (after.access.mode === "teams")
-    return (
-      before.access.mode !== "teams" ||
-      after.access.ids.some((id) => !before.access.ids.includes(id))
-    );
-  return after.access.ids.some((id) =>
-    before.access.mode === "sites"
-      ? !before.access.ids.includes(id)
-      : !before.access.ids.includes(
-          demoChoices.find((c) => c.id === id)?.teamId ?? "",
-        ),
-  );
+function demoTeamForSite(id: string) {
+  return demoChoices.find((choice) => choice.id === id)?.teamId;
 }
+
 export function UserGrantDialog({
   open,
   id,
@@ -98,7 +85,7 @@ export function UserGrantDialog({
   locale: string;
   messages: AppMessages;
   demoDetail?: EditableGrant;
-  onDemoSave?: (value: Selection, revision: number, expand: boolean) => void;
+  onDemoSave?: (value: Selection, revision: number) => void;
   onSaved: () => void;
   onRevoke: (all: boolean) => Promise<void>;
   close: () => void;
@@ -106,6 +93,7 @@ export function UserGrantDialog({
   const t = messages.integrations;
   const reducedMotion = useReducedMotion();
   const endpoint = "/oauth/grant?id=" + encodeURIComponent(id);
+  const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: ["oauth-grant-detail", id],
     enabled: open && !demoDetail,
@@ -134,7 +122,6 @@ export function UserGrantDialog({
   const [confirm, setConfirm] = useState<"expand" | "revoke" | "client" | null>(
     null,
   );
-  const [reconnect, setReconnect] = useState(false);
   const current = info ? { scope: info.scope, access: info.access } : null;
   const value = draft ?? current;
   const changed = !!(
@@ -153,7 +140,7 @@ export function UserGrantDialog({
       !value ||
       !edit ||
       !info.editable ||
-      !selectionValid(value) ||
+      !selectionValid(value, true) ||
       busy
     )
       return;
@@ -167,15 +154,15 @@ export function UserGrantDialog({
     try {
       let result: EditResult;
       if (demoDetail) {
-        const expands = demoGrantExpansion(current!, value);
-        if (expands && !expand) result = { status: "confirmation_required" };
+        if (
+          current &&
+          grantSelectionExpands(current, value, demoTeamForSite) &&
+          !expand
+        )
+          result = { status: "confirmation_required" };
         else {
-          onDemoSave?.(value, info.revision + 1, expands);
-          result = {
-            status: "ok",
-            revision: info.revision + 1,
-            reconnect: expands,
-          };
+          onDemoSave?.(value, info.revision + 1);
+          result = { status: "ok" };
         }
       } else {
         const response = await fetch("/oauth/grant", {
@@ -202,10 +189,26 @@ export function UserGrantDialog({
         return;
       }
       if (result.status !== "ok") throw Error("save");
-      setReconnect(!!result.reconnect);
       setDraft(null);
       setConfirm(null);
-      if (!demoDetail) await query.refetch();
+      if (!demoDetail) {
+        const revision = result.revision;
+        if (revision != null) {
+          queryClient.setQueryData<EditableGrant>(
+            ["oauth-grant-detail", id],
+            (previous) =>
+              previous && previous.revision > revision
+                ? previous
+                : {
+                    ...info,
+                    ...value,
+                    revision,
+                    authorizationModel: "dynamic",
+                  },
+          );
+        }
+        await query.refetch();
+      }
       onSaved();
       toast.success(t.updated);
     } catch {
@@ -290,9 +293,11 @@ export function UserGrantDialog({
                     {t.grantConflict}
                   </p>
                 ) : null}
-                {reconnect ? (
-                  <p role="status" className="text-muted-foreground">
-                    {t.grantReconnect}
+                {info.editable ? (
+                  <p className="text-muted-foreground" role="status">
+                    {info.authorizationModel === "legacy"
+                      ? t.grantLegacyHint
+                      : t.grantInEffect}
                   </p>
                 ) : null}
                 {info.editable ? (
@@ -342,7 +347,7 @@ export function UserGrantDialog({
               !value ||
               !changed ||
               stale ||
-              !selectionValid(value)
+              !selectionValid(value, true)
             }
             onClick={() => void save()}
           >
@@ -360,14 +365,18 @@ export function UserGrantDialog({
             <AlertDialogHeader>
               <AlertDialogTitle>
                 {confirm === "expand"
-                  ? t.grantExpand
+                  ? info?.authorizationModel === "legacy"
+                    ? t.grantLegacyTitle
+                    : t.grantExpand
                   : confirm === "client"
                     ? t.revokeAll
                     : t.revoke}
               </AlertDialogTitle>
               <AlertDialogDescription>
                 {confirm === "expand"
-                  ? t.grantExpandHint
+                  ? info?.authorizationModel === "legacy"
+                    ? t.grantLegacyHint
+                    : t.grantExpandHint
                   : confirm === "client"
                     ? t.allImpact
                     : t.confirm}

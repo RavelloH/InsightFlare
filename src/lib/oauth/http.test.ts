@@ -19,7 +19,7 @@ import { v1Routes } from "@/lib/hono/routes/v1";
 
 import { digest, opaque } from "./core";
 import { callback, oauthEndpoint, registered, registration } from "./http";
-import { allSupportedScopes, supported } from "./scopes";
+import { connectionScope, supported } from "./scopes";
 import { UserOAuthStore } from "./user-store";
 
 it("keeps integrations disabled on unconfigured or secondary origins", async () => {
@@ -307,7 +307,7 @@ for (const method of ["none", "client_secret_post"]) {
         expect(publicClient).toMatchObject({
           application_type: "native",
           grant_types: ["authorization_code"],
-          scope: allSupportedScopes,
+          scope: connectionScope,
         });
         expect(publicClient).not.toHaveProperty("ignored_extension");
         const authParams = new URLSearchParams({
@@ -437,7 +437,7 @@ for (const method of ["none", "client_secret_post"]) {
         const accessOnlyResult = await accessOnly.json();
         expect(accessOnlyResult).not.toHaveProperty("refresh_token");
         expect(accessOnlyResult).toMatchObject({
-          scope: "analytics:read analysis:read",
+          scope: connectionScope,
         });
         db.prepare("DELETE FROM oauth_clients WHERE id=?").run(
           publicClient.client_id,
@@ -650,11 +650,13 @@ for (const method of ["none", "client_secret_post"]) {
           `UPDATE team_members SET site_ids_json='["s3"]' WHERE team_id='t'`,
         );
         expect(await targetSites(teamToken)).toEqual(["s3"]);
-        expect(await auth(access_token)).toBeNull();
+        expect(await auth(access_token)).not.toBeNull();
+        expect(await targetSites(access_token)).toBeUndefined();
         db.exec(
           `UPDATE team_members SET site_ids_json='["outside"]' WHERE team_id='t'`,
         );
-        expect(await auth(teamToken)).toBeNull();
+        expect(await auth(teamToken)).not.toBeNull();
+        expect(await targetSites(teamToken)).toBeUndefined();
         db.exec(
           "UPDATE team_members SET site_ids_json='[]'; DELETE FROM sites WHERE id='s3'",
         );
@@ -1012,9 +1014,14 @@ for (const method of ["none", "client_secret_post"]) {
             },
           });
           expect(mixed.status).toBe(403);
-          expect(
-            ((await mixed.json()) as { scope: string }).scope.split(" ").sort(),
-          ).toEqual(["analysis:read", "analytics:read", "event_schema:read"]);
+          expect(await mixed.json()).toMatchObject({
+            error: "permission_denied",
+            requiredPermissions: expect.arrayContaining([
+              "analysis:read",
+              "event_schema:read",
+            ]),
+          });
+          expect(mixed.headers.get("www-authenticate")).toBeNull();
         } else {
           const site = { type: "site", id: "s", view: "both", subject };
           const data = await callResult("get_resource", site);
@@ -1050,9 +1057,13 @@ for (const method of ["none", "client_secret_post"]) {
           ] as const) {
             const denied = await rpc("tools/call", { name, arguments: args });
             expect(denied.status).toBe(403);
-            expect(denied.headers.get("www-authenticate")).toContain(
-              "event_schema:read",
-            );
+            expect(denied.headers.get("www-authenticate")).toBeNull();
+            expect(await denied.json()).toMatchObject({
+              error: "permission_denied",
+              requiredPermissions: expect.arrayContaining([
+                "event_schema:read",
+              ]),
+            });
           }
         }
         if (!elevated) {
@@ -1063,18 +1074,22 @@ for (const method of ["none", "client_secret_post"]) {
           ]) {
             const missing = await rpc("tools/call", { name, arguments: data });
             expect(missing.status).toBe(403);
-            expect(missing.headers.get("www-authenticate")).toContain(
-              'scope="analytics:read analysis:read"',
-            );
+            expect(missing.headers.get("www-authenticate")).toBeNull();
+            expect(await missing.json()).toMatchObject({
+              error: "permission_denied",
+              requiredPermissions: expect.arrayContaining(["analysis:read"]),
+            });
           }
           const step = await rpc("tools/call", {
             name: "save_resource",
             arguments: {},
           });
           expect(step.status).toBe(403);
-          expect(step.headers.get("www-authenticate")).toContain(
-            'scope="analytics:read analysis:read analysis:write"',
-          );
+          expect(step.headers.get("www-authenticate")).toBeNull();
+          expect(await step.json()).toMatchObject({
+            error: "permission_denied",
+            requiredPermissions: expect.arrayContaining(["analysis:write"]),
+          });
           expect(await tool("get_context", {})).toContain("reauthorization");
         }
         if (elevated) {
@@ -2517,7 +2532,36 @@ for (const method of ["none", "client_secret_post"]) {
               ...selection([], mcpGrant.scope),
             })
           ).status,
-        ).toBe(400);
+        ).toBe(200);
+        expect(await auth(access_token)).not.toBeNull();
+        expect(await tool("discover", { type: "site" })).not.toContain(
+          "example.org",
+        );
+        const restoreSite = {
+          id: mcpGrant.id,
+          revision: mcpGrant.revision + 2,
+          confirmExpansion: true,
+        };
+        if (elevated) {
+          // The user was demoted earlier: a new resource must not be granted
+          // elevated permissions until the owner's role allows them again.
+          expect(
+            (
+              await editGrant({
+                ...restoreSite,
+                ...selection(["s"], mcpGrant.scope),
+              })
+            ).status,
+          ).toBe(400);
+        }
+        expect(
+          (
+            await editGrant({
+              ...restoreSite,
+              ...selection(["s"], "analytics:read"),
+            })
+          ).status,
+        ).toBe(200);
         expect(await tool("discover", { type: "site" })).not.toContain(
           "second.org",
         );
@@ -2534,14 +2578,10 @@ for (const method of ["none", "client_secret_post"]) {
         const rotated = (await (
           await post("/oauth/token", {
             ...refresh,
-            scope: elevated
-              ? "analysis:read analytics:read analysis:read"
-              : "analytics:read analytics:read",
+            scope: connectionScope + " " + connectionScope,
           })
         ).json()) as { scope: string; refresh_token: string };
-        expect(rotated.scope).toBe(
-          elevated ? "analytics:read analysis:read" : "analytics:read",
-        );
+        expect(rotated.scope).toBe(connectionScope);
         expect(
           (
             await post("/oauth/token", {
@@ -2559,7 +2599,7 @@ for (const method of ["none", "client_secret_post"]) {
             (
               await editGrant({
                 id: grant.id,
-                revision: grant.revision + 1,
+                revision: grant.revision + 3,
                 ...selection(["s"]),
               })
             ).status,
@@ -2570,6 +2610,28 @@ for (const method of ["none", "client_secret_post"]) {
           expect(
             JSON.parse(await (await rpc("tools/list", {})).text()).result.tools,
           ).toHaveLength(6);
+
+          const expanded = await editGrant({
+            id: grant.id,
+            revision: grant.revision + 4,
+            ...selection(["s"], "analytics:read analysis:read analysis:write"),
+            confirmExpansion: true,
+          });
+          expect(expanded.status).toBe(200);
+          expect(await expanded.json()).toMatchObject({
+            reconnect: false,
+          });
+          const currentTools = await rpc("tools/list", {});
+          expect(currentTools.status).toBe(200);
+          expect(await currentTools.text()).toContain('"name":"save_resource"');
+          const stillConnected = await post("/oauth/token", {
+            ...refresh,
+            refresh_token: rotated.refresh_token,
+          });
+          expect(stillConnected.status).toBe(200);
+          expect(await stillConnected.json()).toMatchObject({
+            scope: connectionScope,
+          });
         }
         expect(owner.grants[0].active).toBe(1);
         db.exec(

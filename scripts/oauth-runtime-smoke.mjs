@@ -112,6 +112,7 @@ ${readFileSync("migrations/0054_oauth_login_requests.sql", "utf8")}
 ${readFileSync("migrations/0055_oauth_team_scope.sql", "utf8")}
 ${readFileSync("migrations/0056_oauth_client_bindings.sql", "utf8")}
 ${readFileSync("migrations/0057_oauth_user_grants.sql", "utf8")}
+${readFileSync("migrations/0061_oauth_dynamic_authorization.sql", "utf8")}
 INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('c','Client','[]','manual',unixepoch()+10000);`;
   await db.batch(
     sql
@@ -197,12 +198,46 @@ INSERT INTO oauth_clients(id,name,redirects,registration,expires_at) VALUES('c',
     (await invoke(edit([], 2, false, "all"))).status,
     "confirmation_required",
   );
-  assert.equal((await invoke(edit([], 2, true, "all"))).reconnect, true);
-  assert.equal(await invoke(access(consentToken)), null);
+  const restored = await invoke(edit([], 2, true, "all"));
+  assert.equal(restored.reconnect, false);
+  assert.deepEqual((await invoke(access(consentToken))).siteIds.sort(), [
+    "s",
+    "s2",
+  ]);
+  const pending = await invoke({
+    ...edit([], 3, true, "all"),
+    edit: {
+      ...edit([], 3, true, "all").edit,
+      scope: "analytics:read analysis:read",
+    },
+  });
+  assert.equal(pending.status, "invalid");
+  await run(
+    "UPDATE oauth_clients SET allowed_scope='analytics:read analysis:read' WHERE id='c'",
+  );
+  const increased = edit([], 3, true, "all");
+  increased.edit.scope = "analytics:read analysis:read";
+  const saved = await invoke(increased);
+  assert.equal(saved.reconnect, false);
+  assert.deepEqual((await invoke(access(consentToken))).scopes, [
+    "analytics:read",
+    "analysis:read",
+  ]);
+  assert.equal(
+    (
+      await invoke({
+        kind: "refresh",
+        clientId: "c",
+        resource,
+        token: consentToken.refresh_token,
+      })
+    ).scope,
+    "insightflare:access",
+  );
   await run("DELETE FROM oauth_grants WHERE id=?", winning.grantId);
   await run("DELETE FROM sites WHERE id='s2'");
   console.log(
-    "Workers public metadata flag, concurrent consent, concurrent edit, scope expansion and token invalidation passed",
+    "Workers public metadata flag, concurrent consent, concurrent edit, dynamic restoration and manual scope ceiling passed",
   );
   async function issue() {
     const id = random(),
