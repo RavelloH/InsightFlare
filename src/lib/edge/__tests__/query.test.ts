@@ -280,9 +280,8 @@ function overviewMatch(): SqlMatch {
   let index = 0;
   return {
     match: (sql) =>
-      sql.includes(
-        "COALESCE((SELECT count(*) FROM session_rollup WHERE visit_count = 1), 0) AS bounces",
-      ) &&
+      sql.includes("COALESCE((SELECT count(*) FROM session_rollup") &&
+      sql.includes("AS bounces,") &&
       (sql.includes("FROM filtered_visits") ||
         sql.includes("FROM scope_final_visits")),
     first: undefined,
