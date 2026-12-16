@@ -17,6 +17,7 @@ import type { Env } from "@/lib/edge/types";
 import { integrations } from "@/lib/hono/routes/integrations";
 import { v1Routes } from "@/lib/hono/routes/v1";
 
+import { runAgentKnowledgeWorkflow } from "./__tests__/agent-knowledge-smoke";
 import { digest, opaque } from "./core";
 import { callback, oauthEndpoint, registered, registration } from "./http";
 import { connectionScope, supported } from "./scopes";
@@ -969,6 +970,33 @@ for (const method of ["none", "client_secret_post"]) {
         const capabilities = await callResult("discover", {
           type: "capability",
         });
+        const targetCapabilities = await callResult("discover", {
+          type: "capability",
+          subject,
+        });
+        expect(targetCapabilities.subject).toBe("site");
+        expect(targetCapabilities.effectiveQueries).not.toContain("team_sites");
+        expect(targetCapabilities.effectiveScopes).toContain("analytics:read");
+        const unauthorizedDiscovery = await rpc("tools/call", {
+          name: "discover",
+          arguments: {
+            type: "capability",
+            subject: { type: "site", id: "nonexistent-site" },
+          },
+        });
+        expect(JSON.stringify(await unauthorizedDiscovery.json())).toContain(
+          "unavailable",
+        );
+        if (elevated) {
+          const definitions = await callResult("discover", {
+            type: "dashboard_definition",
+            subject,
+            search: "traffic",
+            limit: 2,
+          });
+          expect(definitions.items).toHaveLength(2);
+          expect(definitions.items[0].id).toMatch(/^traffic\./);
+        }
         const allQueries = Object.keys(
           (await callResult("get_context", {})).reauthorization.queryScopes,
         );
@@ -1045,6 +1073,33 @@ for (const method of ["none", "client_secret_post"]) {
           "summary",
           "trend",
         ]);
+        expect(detail.meta).toMatchObject({
+          queryType: "event_detail",
+          subject,
+          requestedScope: "auto",
+          filterApplied: false,
+        });
+        const selected = await callResult("query", {
+          type: "event_detail",
+          subject,
+          params: { eventName: "signup" },
+          resultFields: ["summary"],
+        });
+        expect(selected.data).toEqual({ summary: detail.data.summary });
+        expect(selected.meta).toMatchObject({
+          resultFields: ["summary"],
+          queryType: "event_detail",
+          subject,
+        });
+        expect(
+          await tool("query", {
+            type: "event_detail",
+            subject,
+            params: { eventName: "signup" },
+            resultFields: ["not_a_field"],
+          }),
+        ).toContain("isError");
+
         const fieldsQuery = { type: "event_fields", subject };
         if (elevated) {
           const response = await tool("query", fieldsQuery);
@@ -1604,6 +1659,44 @@ for (const method of ["none", "client_secret_post"]) {
               })
             ).items,
           ).toEqual([expect.objectContaining({ id: dashboardItem.id })]);
+          const cardData = await callResult("get_resource", {
+            ...dashboardItem,
+            view: "data",
+            cardId: "views",
+            timeRange: {
+              kind: "preset",
+              preset: "last_7_days",
+              timeZone: "UTC",
+            },
+          });
+          expect(cardData.data).toMatchObject({
+            cardId: "views",
+            status: "ok",
+            queriesExecuted: 1,
+            bindings: [
+              {
+                bindingId: "views-binding",
+                status: "ok",
+                value: expect.any(Number),
+              },
+            ],
+          });
+          const comparisonOverview = await callResult("query", {
+            subject,
+            type: "overview",
+            timeRange: {
+              kind: "preset",
+              preset: "last_7_days",
+              timeZone: "UTC",
+            },
+          });
+          expect(cardData.data.bindings[0].value).toBe(
+            comparisonOverview.data.current.views,
+          );
+          expect(
+            (await call("get_resource", { ...dashboardItem, view: "data" }))
+              .isError,
+          ).toBe(true);
           const card = (
             await callResult("get_resource", {
               ...dashboardItem,
@@ -1876,6 +1969,352 @@ for (const method of ["none", "client_secret_post"]) {
               })
             ).isError,
           ).toBe(true);
+          async function verifyDashboardBinding(
+            definitionId: string,
+            shape: string,
+            visualization: string,
+            slotId: string,
+            sourceParams: Record<string, string>,
+            key: string,
+            semanticParams: Record<string, unknown> = {},
+            comparison: "off" | "previous" = "off",
+            source: object = { type: "site", siteId: "s" },
+          ) {
+            const config = dashboardConfig(source);
+            const oldCard = config.cards[0];
+            const card = {
+              ...oldCard,
+              visualization: { type: visualization, options: {} },
+              slots: {
+                [slotId]: {
+                  type: { definitionId, shape, semanticParams },
+                  bindings: [
+                    { ...oldCard.slots.value.bindings[0], sourceParams },
+                  ],
+                },
+              },
+            };
+            const created = await callResult("save_resource", {
+              ...dashboardCreate,
+              idempotencyKey: key,
+              dryRun: false,
+              data: {
+                name: key,
+                config: {
+                  ...config,
+                  defaults: {
+                    ...config.defaults,
+                    comparison: { mode: comparison },
+                  },
+                  cards: [card],
+                  layout: {
+                    ...config.layout,
+                    items: [
+                      {
+                        cardId: "views",
+                        size: shape === "scalar" ? "cube" : "bigCube",
+                      },
+                    ],
+                  },
+                },
+              },
+            });
+            const target = {
+              subject: dashboardCreate.subject,
+              type: "dashboard",
+              id: created.data.id,
+            };
+            const result = await callResult("get_resource", {
+              ...target,
+              view: "data",
+              cardId: "views",
+              timeRange: {
+                kind: "preset",
+                preset: shape === "matrix" ? "yesterday" : "last_7_days",
+                timeZone: "UTC",
+              },
+            });
+            if (sourceParams.goalId || sourceParams.funnelId) {
+              const referenced = {
+                subject,
+                type: sourceParams.goalId ? "goal" : "funnel",
+                id: sourceParams.goalId ?? sourceParams.funnelId,
+              };
+              const definition = await callResult("get_resource", {
+                ...referenced,
+                includeReferences: true,
+              });
+              expect(definition.references).toMatchObject({
+                complete: false,
+                items: expect.arrayContaining([
+                  expect.objectContaining({
+                    dashboardId: target.id,
+                    cardId: "views",
+                    slotId,
+                    bindingId: "views-binding",
+                  }),
+                ]),
+              });
+              const impact = await callResult("delete_resource", referenced);
+              expect(impact.references).toEqual(definition.references);
+            }
+            const preview = await callResult("delete_resource", target);
+            expect(
+              (
+                await callResult("delete_resource", {
+                  ...target,
+                  confirmId: target.id,
+                  expectedVersion: preview.version,
+                })
+              ).deleted,
+            ).toBe(true);
+            return result.data;
+          }
+          const funnelCardData = await verifyDashboardBinding(
+            "funnel.steps",
+            "ordered-steps",
+            "funnel",
+            "steps",
+            { funnelId: funnelItem.id },
+            "card-funnel-test",
+          );
+          expect(funnelCardData).toMatchObject({
+            status: "ok",
+            bindings: [
+              {
+                status: "ok",
+                steps: expect.arrayContaining([
+                  expect.objectContaining({ stepId: "first" }),
+                  expect.objectContaining({ stepId: "second" }),
+                ]),
+              },
+            ],
+          });
+          const calculatedCard = await verifyDashboardBinding(
+            "calculated",
+            "scalar",
+            "metric",
+            "value",
+            {},
+            "card-formula-test",
+            {
+              operands: {
+                A: { definitionId: "traffic.views" },
+                B: { definitionId: "traffic.views" },
+              },
+              formula: "A+B",
+            },
+            "previous",
+          );
+          expect(calculatedCard).toMatchObject({
+            status: "ok",
+            comparison: "previous",
+            queriesExecuted: 2,
+            bindings: [
+              {
+                status: "ok",
+                value: expect.any(Number),
+                referenceStatus: "ok",
+                referenceValue: expect.any(Number),
+              },
+            ],
+          });
+          expect(calculatedCard.bindings[0].value).toBe(
+            comparisonOverview.data.current.views * 2,
+          );
+          const multiSiteCard = await verifyDashboardBinding(
+            "traffic.views",
+            "scalar",
+            "metric",
+            "value",
+            {},
+            "card-sites-test",
+            {},
+            "off",
+            { type: "sites", siteIds: ["s", "s2"] },
+          );
+          const secondOverview = await callResult("query", {
+            subject: { type: "site", id: "s2" },
+            type: "overview",
+            timeRange: {
+              kind: "preset",
+              preset: "last_7_days",
+              timeZone: "UTC",
+            },
+          });
+          expect(multiSiteCard).toMatchObject({
+            status: "ok",
+            queriesExecuted: 2,
+            bindings: [
+              {
+                status: "ok",
+                siteCount: 2,
+                visitorDeduplication: "within_site_only",
+              },
+            ],
+          });
+          expect(multiSiteCard.bindings[0].value).toBe(
+            comparisonOverview.data.current.views +
+              secondOverview.data.current.views,
+          );
+          expect(
+            (
+              await call("save_resource", {
+                ...dashboardCreate,
+                data: {
+                  ...dashboardCreate.data,
+                  config: dashboardConfig({
+                    type: "sites",
+                    siteIds: ["s", "outside"],
+                  }),
+                },
+              })
+            ).isError,
+          ).toBe(true);
+          const geoCard = await verifyDashboardBinding(
+            "traffic.visitors",
+            "geo-series",
+            "geo-map",
+            "geo",
+            {},
+            "card-geo-test",
+          );
+          expect(geoCard).toMatchObject({
+            status: "ok",
+            queriesExecuted: 1,
+            bindings: [
+              {
+                status: "ok",
+                granularity: "country",
+                countries: expect.any(Array),
+                truncated: expect.any(Boolean),
+              },
+            ],
+          });
+          const heatmapCard = await verifyDashboardBinding(
+            "traffic.views",
+            "matrix",
+            "heatmap",
+            "cells",
+            {},
+            "card-heatmap-test",
+          );
+          expect(heatmapCard).toMatchObject({
+            status: "ok",
+            queriesExecuted: 1,
+            bindings: [
+              {
+                status: "ok",
+                measure: "views",
+                interval: "hour",
+                dayIndex: "monday=0",
+              },
+            ],
+          });
+          expect(heatmapCard.bindings[0].cells).toHaveLength(168);
+          const categoryData = await verifyDashboardBinding(
+            "traffic.views",
+            "category-series",
+            "category-bar",
+            "series",
+            {},
+            "card-category-test",
+            { dimension: "geo.country" },
+          );
+          expect(categoryData).toMatchObject({
+            status: "ok",
+            bindings: [
+              {
+                status: "ok",
+                series: {
+                  dimension: "geo.country",
+                  items: expect.any(Array),
+                  truncated: expect.any(Boolean),
+                },
+                shareBasis: "returned-counts",
+              },
+            ],
+          });
+          const performanceData = await verifyDashboardBinding(
+            "performance.lcp",
+            "scalar",
+            "metric",
+            "value",
+            {},
+            "card-performance-test",
+            { statistic: "p75" },
+          );
+          expect(performanceData).toMatchObject({
+            status: "ok",
+            bindings: [
+              { status: "ok", statistic: "p75", samples: expect.any(Number) },
+            ],
+          });
+          const performanceTrend = await verifyDashboardBinding(
+            "performance.lcp",
+            "time-series",
+            "time-series",
+            "series",
+            {},
+            "card-performance-trend-test",
+            { statistic: "p75" },
+          );
+          expect(performanceTrend).toMatchObject({
+            status: "ok",
+            bindings: [{ status: "ok", points: expect.any(Array) }],
+          });
+          const retentionData = await verifyDashboardBinding(
+            "retention.cohorts",
+            "cohort-matrix",
+            "retention",
+            "cohorts",
+            {},
+            "card-retention-test",
+            { granularity: "day" },
+          );
+          expect(retentionData).toMatchObject({
+            status: "ok",
+            bindings: [
+              { status: "ok", granularity: "day", cohorts: expect.any(Array) },
+            ],
+          });
+          const eventCategoryData = await verifyDashboardBinding(
+            "event.count",
+            "category-series",
+            "category-bar",
+            "series",
+            {},
+            "card-event-category-test",
+            { dimension: "event.name" },
+          );
+          expect(eventCategoryData).toMatchObject({
+            status: "ok",
+            bindings: [
+              {
+                status: "ok",
+                series: { dimension: "event.name", items: expect.any(Array) },
+              },
+            ],
+          });
+          const realtimeData = await verifyDashboardBinding(
+            "realtime.active-visitors",
+            "scalar",
+            "metric",
+            "value",
+            {},
+            "card-realtime-test",
+          );
+          expect(realtimeData).toMatchObject({
+            status: "ok",
+            bindings: [
+              {
+                status: "ok",
+                value: expect.any(Number),
+                rangeIgnored: true,
+                filterIgnored: true,
+              },
+            ],
+          });
           const funnelRead = await callResult("get_resource", funnelItem);
           expect(funnelRead.version).toBe(funnelCreated.version);
           const funnelUpdate = {
@@ -1934,7 +2373,17 @@ for (const method of ["none", "client_secret_post"]) {
           };
           expect(
             (await call("save_resource", create)).structuredContent,
-          ).toMatchObject({ executed: false });
+          ).toMatchObject({
+            executed: false,
+            preview: {
+              action: "create",
+              type: "goal",
+              versionReserved: false,
+              changes: expect.arrayContaining([
+                expect.objectContaining({ field: "name", after: "test" }),
+              ]),
+            },
+          });
           expect(
             (await call("save_resource", { ...create, id: "already-set" }))
               .isError,
@@ -1994,6 +2443,30 @@ for (const method of ["none", "client_secret_post"]) {
             expect(result).toContain("resolvedRange");
             if (view === "both") expect(result).toContain("definition");
           }
+          const goalCardData = await verifyDashboardBinding(
+            "goal.converted",
+            "scalar",
+            "metric",
+            "value",
+            { goalId: item.id },
+            "card-goal-test",
+          );
+          expect(goalCardData).toMatchObject({
+            status: "ok",
+            bindings: [{ status: "ok", value: expect.any(Number) }],
+          });
+          const eventCardData = await verifyDashboardBinding(
+            "event.count",
+            "time-series",
+            "time-series",
+            "series",
+            {},
+            "card-event-test",
+          );
+          expect(eventCardData).toMatchObject({
+            status: "ok",
+            bindings: [{ status: "ok", points: expect.any(Array) }],
+          });
           const read = await call("get_resource", item);
           const version = read.structuredContent.version;
           const update = {
@@ -2006,7 +2479,16 @@ for (const method of ["none", "client_secret_post"]) {
           expect(
             (await call("save_resource", { ...update, dryRun: true }))
               .structuredContent,
-          ).toMatchObject({ executed: false });
+          ).toMatchObject({
+            executed: false,
+            version,
+            preview: {
+              action: "update",
+              type: "goal",
+              changes: [{ field: "name", before: "test", after: "updated" }],
+              versionReserved: false,
+            },
+          });
           expect(
             (await call("save_resource", update)).structuredContent.data.name,
           ).toBe("updated");
@@ -2211,6 +2693,26 @@ for (const method of ["none", "client_secret_post"]) {
             params: { limit: 1 },
           });
           expect(p1.data.pagination.hasMore).toBe(true);
+          const projectedPage = await callResult("query", {
+            ...pagesRequest,
+            params: { limit: 1 },
+            resultFields: [],
+          });
+          expect(projectedPage.data).not.toHaveProperty("items");
+          expect(projectedPage.data.pagination.hasMore).toBe(true);
+          expect(projectedPage.data.pagination.nextCursor).toBeTruthy();
+          expect(
+            (
+              await callResult("query", {
+                ...pagesRequest,
+                params: {
+                  limit: 1,
+                  cursor: projectedPage.data.pagination.nextCursor,
+                },
+              })
+            ).data.items,
+          ).toHaveLength(1);
+
           const p2 = await callResult("query", {
             ...pagesRequest,
             params: { limit: 1, cursor: p1.data.pagination.nextCursor },
@@ -2278,6 +2780,7 @@ for (const method of ["none", "client_secret_post"]) {
             page: { limit: 1, cursor: e1.pagination.nextCursor + "x" },
           });
           expect(tampered).toContain("invalid_cursor");
+          await runAgentKnowledgeWorkflow(call);
           db.exec(
             "UPDATE users SET system_role='user';UPDATE team_members SET role='member'",
           );

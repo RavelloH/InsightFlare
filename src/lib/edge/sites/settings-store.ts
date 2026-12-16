@@ -205,6 +205,31 @@ export async function upsertSiteTrackingConfigVersioned(
   );
   return { data, version: await settingsVersion(data) };
 }
+/** Pure normalization shared by preview and persisted settings writes. */
+export function previewSiteTrackingConfig(
+  normalizedSiteId: string,
+  existing: SiteTrackingConfig | null,
+  input: { siteDomain?: unknown; settings?: unknown; blockingPatch?: unknown },
+): SiteTrackingConfig {
+  let source: Record<string, unknown> = {
+    ...(existing ?? {}),
+    ...(input.settings && typeof input.settings === "object"
+      ? Object.fromEntries(
+          Object.entries(input.settings).filter(
+            ([, value]) => value !== undefined,
+          ),
+        )
+      : {}),
+    siteId: normalizedSiteId,
+    siteDomain: input.siteDomain ?? existing?.siteDomain ?? "",
+  };
+  if (input.blockingPatch !== undefined) {
+    source = applyBlockingRulesPatch(source, input.blockingPatch);
+  }
+  // Preserve historic records missing a domain until repaired. Collection and
+  // script endpoints retain their fail-closed domain guards.
+  return normalizeSiteTrackingConfig(source);
+}
 export async function upsertSiteTrackingConfig(
   env: Env,
   siteId: string,
@@ -227,24 +252,11 @@ export async function upsertSiteTrackingConfig(
       existing ? await settingsVersion(existing) : null,
     );
   }
-  let source: Record<string, unknown> = {
-    ...(existing ?? {}),
-    ...(input.settings && typeof input.settings === "object"
-      ? Object.fromEntries(
-          Object.entries(input.settings).filter(
-            ([, value]) => value !== undefined,
-          ),
-        )
-      : {}),
-    siteId: normalizedSiteId,
-    siteDomain: input.siteDomain ?? existing?.siteDomain ?? "",
-  };
-  if (input.blockingPatch !== undefined) {
-    source = applyBlockingRulesPatch(source, input.blockingPatch);
-  }
-  // Preserve historic records missing a domain until repaired. The collector
-  // and script endpoint retain their existing fail-closed domain guards.
-  const normalized = normalizeSiteTrackingConfig(source);
+  const normalized = previewSiteTrackingConfig(
+    normalizedSiteId,
+    existing,
+    input,
+  );
   const serialized = JSON.stringify(serializeSiteTrackingConfig(normalized));
   if (
     !existing ||

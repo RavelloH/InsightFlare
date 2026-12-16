@@ -41,6 +41,13 @@ const POINTS: Record<string, (point: OverviewDetailPoint) => number | null> = {
   ...TOTALS,
 };
 
+/** Shared projection for browser and other authorized analytics adapters. */
+export function trafficMetricValue(
+  definitionId: string,
+  metrics: Totals,
+): number | null {
+  return TOTALS[definitionId]?.(metrics) ?? null;
+}
 export function isTrafficDefinition(definitionId: string): boolean {
   return Object.hasOwn(TOTALS, definitionId);
 }

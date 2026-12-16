@@ -673,6 +673,83 @@ describe("shared dashboard application service", () => {
       },
     });
   }
+  it("previews the maximum supported dashboard without writing any resources", async () => {
+    const { env, database } = fixture();
+    const before = database
+      .prepare("SELECT count(*) AS count FROM dashboards")
+      .get();
+    const config = metricConfig(Array(48).fill("team-a"));
+    config.layout.overrides["2"] = {
+      order: ["card-47"],
+      sizes: { "card-47": "fat" },
+    };
+    const result = await runDashboardResource(env, access, "save_resource", {
+      subject: personal,
+      action: "create",
+      dryRun: true,
+      data: { name: "Layout test", config },
+    });
+    expect(result).toMatchObject({
+      valid: true,
+      executed: false,
+      preview: { cardCount: 48, dataExecution: "not_run" },
+    });
+    if (
+      !("preview" in result) ||
+      typeof result.preview !== "object" ||
+      !result.preview
+    )
+      throw Error("missing preview");
+    for (const layout of result.preview.layouts) {
+      expect(layout.placements).toHaveLength(48);
+      const occupied = new Set();
+      for (const card of layout.placements) {
+        expect(card.x + card.columns).toBeLessThanOrEqual(layout.columns);
+        for (let y = card.y; y < card.y + card.rows; y++)
+          for (let x = card.x; x < card.x + card.columns; x++) {
+            const key = x + ":" + y;
+            expect(occupied.has(key)).toBe(false);
+            occupied.add(key);
+          }
+      }
+    }
+    expect(
+      result.preview.layouts.find((x) => x.columns === 2)?.placements[0],
+    ).toMatchObject({ cardId: "card-47", size: "fat" });
+    expect(
+      database.prepare("SELECT count(*) AS count FROM dashboards").get(),
+    ).toEqual(before);
+    expect(
+      JSON.stringify({
+        structuredContent: result,
+        content: [{ type: "text", text: JSON.stringify(result) }],
+      }).length,
+    ).toBeLessThan(60000);
+    config.layout.overrides["2"] = { sizes: { "card-0": "tall" } };
+    await expect(
+      runDashboardResource(env, access, "save_resource", {
+        subject: personal,
+        action: "create",
+        dryRun: true,
+        data: { name: "Invalid layout", config },
+      }),
+    ).rejects.toMatchObject({
+      issues: expect.arrayContaining([
+        {
+          path: [
+            "data",
+            "config",
+            "layout",
+            "overrides",
+            "2",
+            "sizes",
+            "card-0",
+          ],
+          reason: "unsupported-card-size",
+        },
+      ]),
+    });
+  });
   it("requires the correct principal, resource subject and explicit detail selection", async () => {
     const { env } = fixture();
     const shared = await createTeamDashboard(env, "owner", "team");
@@ -768,7 +845,20 @@ describe("shared dashboard application service", () => {
         dryRun: true,
         data: { name: "Test", config },
       }),
-    ).resolves.toEqual({ valid: true, executed: false });
+    ).resolves.toMatchObject({
+      valid: true,
+      executed: false,
+      preview: {
+        configuration: "validated",
+        dataExecution: "not_run",
+        versionReserved: false,
+        layouts: expect.arrayContaining([
+          expect.objectContaining({ columns: 2 }),
+          expect.objectContaining({ columns: 4 }),
+          expect.objectContaining({ columns: 6 }),
+        ]),
+      },
+    });
     await expect(
       runDashboardResource(
         env,

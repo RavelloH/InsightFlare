@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 
+import { readAgentSkill, skillDirectory } from "@/lib/agent/skills/registry";
 import type { AppEnv } from "@/lib/hono/types";
 
 import openapiSpec from "../../../../docs/openapi.json";
@@ -198,6 +199,38 @@ wellKnownRoutes.get("/.well-known/skills.json", (c) => {
     getBaseUrl(c.req.raw),
   );
   return new Response(body, { status: 200, headers: JSON_HEADERS });
+});
+
+// Static task recipes, served individually without the full legacy manifest.
+wellKnownRoutes.get(
+  "/.well-known/skills/index.json",
+  () =>
+    new Response(
+      JSON.stringify({
+        version: skillsSpec.version,
+        legacy: "/.well-known/skills.json",
+        skills: skillDirectory()
+          .filter((skill) => skill.interfaces.api)
+          .map((skill) => ({
+            id: skill.id,
+            intent: skill.intent,
+            scope: skill.scope,
+            href:
+              "/.well-known/skills/" + encodeURIComponent(skill.id) + ".json",
+          })),
+      }),
+      { status: 200, headers: JSON_HEADERS },
+    ),
+);
+wellKnownRoutes.get("/.well-known/skills/:filename", (c) => {
+  const filename = c.req.param("filename");
+  const skill =
+    filename.endsWith(".json") && readAgentSkill(filename.slice(0, -5), "api");
+  if (!skill) return new Response(null, { status: 404 });
+  return new Response(JSON.stringify(skill), {
+    status: 200,
+    headers: JSON_HEADERS,
+  });
 });
 
 wellKnownRoutes.on(

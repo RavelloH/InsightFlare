@@ -18,14 +18,20 @@ import {
 } from "@/lib/edge/analytics/contract/filter-access";
 import type { Env } from "@/lib/edge/types";
 import { runAnnotation } from "@/lib/mcp/annotation-resource";
-import { mcpErrorCode, throwMcpAnalyticsError } from "@/lib/mcp/errors";
+import {
+  describeMcpError,
+  mcpErrorCode,
+  throwMcpAnalyticsError,
+} from "@/lib/mcp/errors";
 import { runExtra } from "@/lib/mcp/operations";
+import { projectQueryResult } from "@/lib/mcp/query-result";
 import { runSavedFilter } from "@/lib/mcp/saved-filter-resource";
 import {
   encodePageCursor,
   InvalidCursorError,
   paginationBinding,
 } from "@/lib/pagination";
+import { previewResourceUpdate } from "@/lib/resources/mutation/preview";
 
 const secrets = { MAIN_SECRET: "test-secret" };
 const now = 1_797_250_000_000;
@@ -62,6 +68,28 @@ describe("MCP boundary errors", () => {
       "unavailable",
     );
     expect(mcpErrorCode({ message: "invalid_range" })).toBe("unavailable");
+  });
+  it("returns bounded field diagnostics without custom messages or input values", () => {
+    const parsed = z
+      .object({
+        name: z.string().refine(() => false, "PRIVATE_SQL_SECRET"),
+        count: z.number(),
+      })
+      .safeParse({ name: "secret-value", count: "secret-count" });
+    if (parsed.success) throw Error("expected invalid input");
+    const result = describeMcpError(parsed.error, "save_resource");
+    expect(result).toMatchObject({
+      code: "invalid_params",
+      issues: [
+        { path: ["name"], reason: "custom" },
+        { path: ["count"], reason: "invalid_type" },
+      ],
+    });
+    expect(JSON.stringify(result)).not.toContain("secret");
+    expect(JSON.stringify(result)).not.toContain("PRIVATE_SQL");
+    expect(describeMcpError(Error("denied"), "get_resource")).toEqual(
+      describeMcpError(Error("private site does not exist"), "get_resource"),
+    );
   });
   it.each<[AnalyticsDomainError, string]>([
     [{ kind: "request-cancelled" }, "request_cancelled"],
@@ -496,7 +524,17 @@ describe("resource concurrency checks", () => {
         },
         context,
       ),
-    ).resolves.toEqual({ valid: true, executed: false });
+    ).resolves.toMatchObject({
+      valid: true,
+      executed: false,
+      version: annotationVersion,
+      preview: {
+        action: "update",
+        type: "annotation",
+        changes: [{ field: "title", before: "Annotation", after: "Dry run" }],
+        versionReserved: false,
+      },
+    });
     expect(
       await runSavedFilter(env, "get_resource", { id: f }, context),
     ).toMatchObject({ version: filterVersion, data: { name: "Filter" } });
@@ -587,15 +625,89 @@ describe("shared analytics filter access", () => {
         { action: "create", dryRun: true, data: { name: "Test", filterDsl } },
         context,
       );
-    await expect(create('page.path eq "/"')).resolves.toEqual({
+    await expect(create('page.path eq "/"')).resolves.toMatchObject({
       valid: true,
       executed: false,
+      preview: {
+        action: "create",
+        type: "saved_filter",
+        versionReserved: false,
+        validation: "configuration_only",
+        changes: expect.arrayContaining([
+          { field: "name", before: null, after: "Test" },
+          { field: "visibility", before: null, after: "private" },
+          { field: "scopePreference", before: null, after: "auto" },
+          { field: "filterDsl", before: null, after: 'page.path eq "/"' },
+        ]),
+      },
     });
     await expect(create('user.id eq "secret"')).rejects.toThrow(
       "invalid_filter",
     );
     await expect(create('event.payload("/plan") eq "pro"')).rejects.toThrow(
       "invalid_filter",
+    );
+  });
+});
+
+describe("bounded resource previews", () => {
+  it("reports exact changes and explicitly truncates large values", () => {
+    const long = "x".repeat(3000);
+    const result = previewResourceUpdate(
+      "funnel",
+      { name: "Old", description: "unchanged", steps: [] },
+      {
+        name: "New",
+        description: "unchanged",
+        steps: [{ id: "step", filterDsl: long }],
+      },
+      "revision",
+    );
+    expect(result).toMatchObject({
+      valid: true,
+      executed: false,
+      version: "revision",
+      preview: {
+        action: "update",
+        versionReserved: false,
+        changes: [
+          { field: "name", before: "Old", after: "New" },
+          {
+            field: "steps",
+            before: [],
+            after: {
+              truncated: true,
+              jsonLength: expect.any(Number),
+              jsonPrefix: expect.any(String),
+            },
+          },
+        ],
+      },
+    });
+    expect(JSON.stringify(result)).not.toContain(long);
+  });
+});
+
+describe("MCP result field projection", () => {
+  it("keeps pagination even for empty or nested page projections", () => {
+    const pagination = { hasMore: true, nextCursor: "cursor" };
+    expect(projectQueryResult({ items: [1], pagination }, [])).toEqual({
+      pagination,
+    });
+    expect(
+      projectQueryResult(
+        { field: "country", data: { items: [1], pagination } },
+        ["field"],
+      ),
+    ).toEqual({ field: "country", data: { pagination } });
+    expect(
+      projectQueryResult(
+        { field: "country", data: { items: [1], pagination } },
+        ["data"],
+      ),
+    ).toEqual({ data: { items: [1], pagination } });
+    expect(() => projectQueryResult({ value: 1 }, ["constructor"])).toThrow(
+      "invalid_input",
     );
   });
 });

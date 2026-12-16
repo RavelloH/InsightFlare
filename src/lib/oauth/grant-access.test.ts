@@ -900,7 +900,17 @@ describe("resource resolution", () => {
     };
     await expect(
       run("update_site_settings", { ...ruleInput, dryRun: true }),
-    ).resolves.toMatchObject({ valid: true, executed: false });
+    ).resolves.toMatchObject({
+      valid: true,
+      executed: false,
+      preview: {
+        versionReserved: false,
+        consistency: "best_effort",
+        changes: expect.arrayContaining([
+          expect.objectContaining({ field: "blocking" }),
+        ]),
+      },
+    });
     const rules = (await run("update_site_settings", {
       ...ruleInput,
       dryRun: false,

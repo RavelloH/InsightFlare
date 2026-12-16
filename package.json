@@ -40,6 +40,7 @@
     "format:check": "prettier --cache --cache-strategy content --cache-location .cache/prettier --check \"**/*.{ts,tsx,js,jsx,css}\" --log-level warn",
     "check:openapi": "pnpm run generate:openapi && pnpm run generate:skills && pnpm run verify:skills && tsx scripts/check-openapi-contract.ts && git diff --exit-code docs/openapi.json docs/openapi.yaml docs/skills.json",
     "check:openapi:fix": "pnpm run generate:openapi && pnpm run generate:skills && pnpm run verify:skills && tsx scripts/check-openapi-contract.ts",
+    "check:agent": "vitest run src/lib/mcp/__tests__/help.test.ts --maxWorkers 1",
     "check:skills": "pnpm run verify:skills && tsx scripts/check-openapi-contract.ts",
     "check:schema": "pnpm run generate:schema && git diff --exit-code docs/schema.sql src/lib/db/schema/generated.ts",
     "check:schema:fix": "pnpm run generate:schema",

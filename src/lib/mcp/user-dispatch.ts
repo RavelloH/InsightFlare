@@ -1,3 +1,4 @@
+import { scanVisibleDashboardReferences } from "@/lib/custom-dashboards/server/references";
 import type { Env } from "@/lib/edge/types";
 import type { GrantAccessResolver } from "@/lib/oauth/grant-access";
 import type { UserOAuthIdentity } from "@/lib/oauth/user-store";
@@ -97,13 +98,52 @@ export function toolsForUser(
       requiredFor(name, args).some((s) => !principal.scopes.includes(s))
     )
       throw Error("denied");
-    return toolsFor(env, principal, abort, now)(name, args);
+    const result = await toolsFor(env, principal, abort, now)(name, args);
+    if (name === "get_resource" || name === "delete_resource") {
+      const input = args as {
+        type: string;
+        id: string;
+        includeReferences?: boolean;
+        confirmId?: string;
+      };
+      if (
+        target.type === "site" &&
+        ((name === "get_resource" && input.includeReferences) ||
+          (name === "delete_resource" && !input.confirmId))
+      ) {
+        if (input.type === "goal" || input.type === "funnel") {
+          const references = await scanVisibleDashboardReferences(
+            env,
+            dashboardAccess,
+            principal.teamId,
+            { type: input.type, siteId: target.id, id: input.id },
+            abort,
+          );
+          return { ...(result as object), references };
+        }
+        if (input.type === "saved_filter")
+          return {
+            ...(result as object),
+            references: {
+              coverage: "no_persisted_dashboard_id_reference",
+              complete: false,
+              items: [],
+              warning:
+                "Dashboards store DSL, not saved filter IDs. External clients may still reference this ID. No global dependency check.",
+            },
+          };
+      }
+    }
+    return result;
   }
   const dashboardAccess: DashboardAccess = {
     userId: identity.userId,
     grantId: identity.grantId,
     scopes: identity.scopes,
     allowWholeTeam: identity.accessMode !== "sites",
+    capturedAtMs: now,
+    executeQuery: (input) =>
+      executeTarget("query", input, input.subject, signal),
     resolveTeam: (id) => resolver.resolveTeam(id, ["analysis:read"]),
   };
   return async function execute(name: Tool, args: unknown) {
@@ -180,7 +220,7 @@ export function toolsForUser(
       }
       if (input.type === "resource") throw Error("denied");
       return {
-        ...describeMcpDiscovery(input.type, ceiling),
+        ...describeMcpDiscovery(input.type, ceiling, input),
         scopeMeaning:
           "Current connection permissions; discover sites or teams for effective permissions.",
       };
@@ -301,6 +341,16 @@ export function toolsForUser(
       const input = extra[name].schema.parse(args);
       if (name === "get_resource") {
         const read = extra.get_resource.schema.parse(args);
+        if (
+          read.includeReferences &&
+          (read.subject.type !== "site" ||
+            !["goal", "funnel", "saved_filter"].includes(read.type) ||
+            read.view !== "definition" ||
+            read.includeConfig !== undefined ||
+            read.cardId !== undefined ||
+            read.timeRange !== undefined)
+        )
+          throw Error("invalid_input");
         if (
           read.type === "tracking_settings" ||
           (read.type === "site" && read.includeConfig === true)

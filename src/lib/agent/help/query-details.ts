@@ -1,0 +1,371 @@
+import type { QueryType } from "@/lib/mcp/analytics";
+
+type QueryDetail = {
+  parameters: Record<string, string>;
+  resultFields: Record<string, string>;
+  interpretation: string[];
+};
+export const queryDetails = {
+  overview: {
+    parameters: {},
+    resultFields: {
+      "data.current":
+        "Raw aggregate metrics: views, sessions, visitors, bounces, totalDurationMs, durationViews.",
+    },
+    interpretation: [
+      "Compute bounce rate as bounces/sessions, duration per session as totalDurationMs/sessions, and pages per session as views/sessions. When sessions is zero, these ratios are undefined, not zero.",
+      "Team counts sum site-level distinct counts. Check meta.approximateVisitors rather than assuming exact UV.",
+    ],
+  },
+  timeseries: {
+    parameters: {
+      interval:
+        "hour/day/week/month; default day. Hour requires a range of at most 31 days.",
+    },
+    resultFields: {
+      "data.interval": "Actual calendar interval.",
+      "data.points[]":
+        "Bucket, timestampMs (epoch milliseconds), and raw aggregate counts/duration.",
+    },
+    interpretation: [
+      "Distinct sessions and visitors across buckets can overlap; query overview for the whole-range total.",
+    ],
+  },
+  team_sites: {
+    parameters: {
+      limit: "Page size, 1–100; default 20.",
+      cursor: "Use the previous page's nextCursor with unchanged query inputs.",
+      interval: "Optional hour/day/week/month. Omit to avoid trend work.",
+    },
+    resultFields: {
+      "data.items[]":
+        "Site ID, site metadata, metrics, optional trend, lastEventAtMs.",
+      "data.pagination": "Continuation and returned row count.",
+    },
+    interpretation: [
+      "A site absent from the current page may be on a later page; do not equate the page with the complete team.",
+    ],
+  },
+  comparison: {
+    parameters: {
+      reference:
+        "Required reference range. Use a comparable duration or explicitly explain different calendar lengths.",
+      referenceFilter:
+        "Omit to reuse current filter, null for unfiltered reference, or supply separate filter.",
+      metrics:
+        "1–6 metrics: views, visitors, sessions, events, bounceRate, avgDurationMs.",
+      interval: "Optional bucket interval for aligned comparison trend.",
+    },
+    resultFields: {
+      "data.current": "Selected metric values for current range.",
+      "data.reference": "Selected reference values.",
+      "data.change": "Per metric absolute and relative deltas.",
+      "data.trend":
+        "Optional interval and aligned points with separate current/reference bounds.",
+      "meta.referenceRange": "Actual reference time window.",
+    },
+    interpretation: [
+      "Relative change is a ratio; +0.2 means +20%. Nonzero current over zero reference has undefined relative change (null). Do not describe growth from zero as infinite.",
+      "Rates are ratios, average duration is ms. Compare same filters and scope when investigating time changes.",
+    ],
+  },
+  comparison_breakdown: {
+    parameters: {
+      reference: "Required reference range.",
+      referenceFilter:
+        "Omit to reuse current filter, null for unfiltered reference, or supply separate filter.",
+      metrics: "Select 1–6 supported comparison metrics.",
+      dimension: "Supported dimension; discover and use the actual field ID.",
+      limit: "Page size, default 20.",
+      cursor: "Continue unchanged query.",
+    },
+    resultFields: {
+      "data.items[]":
+        "Stable key, label, current/reference metric projections and per-metric change.",
+      "data.complete": "Whether the underlying comparison result is complete.",
+      "data.pagination": "Continuation where supplied.",
+    },
+    interpretation: [
+      "Rows are sorted by current views, not necessarily largest change. A limited page is not an exhaustive attribution of a change.",
+      "Do not sum UV/session distinct counts or infer causality.",
+    ],
+  },
+  performance_breakdown: {
+    parameters: {
+      dimension: "Currently geo.country only.",
+      metric: "ttfb/fcp/lcp/cls/inp.",
+      limit: "Page size, default 20.",
+      cursor: "Continuation with same metric, filters and range.",
+    },
+    resultFields: {
+      "data.items[]":
+        "Country key/label, views, avg, p50, p75, p95 and samples.",
+      "data.metric": "Selected web vital.",
+      "data.pagination": "Continuation where present.",
+    },
+    interpretation: [
+      "Compare p75 with p75, not mean or p95. CLS is unitless; other vitals use ms. Low samples make rankings unstable. Null means no statistic, not good performance.",
+    ],
+  },
+  pages: {
+    parameters: {
+      limit: "Page size, default 20.",
+      cursor: "Continue using the original range/filter.",
+    },
+    resultFields: {
+      "data.items[]":
+        "pathname, query, hash, views and sessions, as exposed by the MCP audience.",
+      "data.pagination": "Returned count and nextCursor.",
+    },
+    interpretation: [
+      "Use pathname to compare page paths. Do not assume a full URL, unique visitors or dwell time is returned.",
+    ],
+  },
+  referrers: {
+    parameters: {
+      sort: "views or visitors; default views.",
+      direction: "asc or desc; default desc.",
+      search: "Optional text search, maximum 96 characters.",
+      limit: "Page size, default 20.",
+      cursor: "Same search/sort/range/filter continuation.",
+    },
+    resultFields: {
+      "data.items[]": "Referrer, views, sessions and visitors.",
+      "data.pagination": "Continuation.",
+    },
+    interpretation: [
+      "MCP does not request full referring URLs. Referrer classification may be incomplete and is not an attribution model.",
+    ],
+  },
+  filter_values: {
+    parameters: {
+      field: "A supported discoverable filter field.",
+      search: "Optional candidate text search.",
+      limit: "Page size, default 20.",
+      cursor: "Continue same field and search.",
+    },
+    resultFields: {
+      "data.field": "Field being explored.",
+      "data.data.items[]": "Typed value, label and occurrence count.",
+      "data.data.pagination": "Continuation for candidate values.",
+    },
+    interpretation: [
+      "Use value (not display label) in the filter. Occurrences are not necessarily unique visitors.",
+    ],
+  },
+  event_trend: {
+    parameters: {
+      interval: "hour/day/week/month; default day.",
+    },
+    resultFields: {
+      "data.interval": "Bucket interval.",
+      "data.series[]":
+        "Series key, event name, aggregate events/sessions/visitors; may include an Other series.",
+      "data.data[]":
+        "timestampMs, totalEvents and eventsBySeries keyed by series key.",
+    },
+    interpretation: [
+      "Use totalEvents for total activity; do not double count Other. Events are occurrences, not conversions or visitors.",
+    ],
+  },
+  event_detail: {
+    parameters: {
+      eventName: "Observed event name obtained from event_types.",
+      interval: "hour/day/week/month; default day.",
+    },
+    resultFields: {
+      "data.eventName": "Selected event name.",
+      "data.summary":
+        "Events, eventTypes, sessions, visitors, avgEventsPerSession and shareOfAllEvents.",
+      "data.trend.data[]": "timestampMs, events and visitors.",
+    },
+    interpretation: [
+      "MCP omits context and breakdowns. Share is a ratio within the returned event population; do not assume a session conversion rate.",
+    ],
+  },
+  event_types: {
+    parameters: {
+      limit: "Page size, default 20.",
+      cursor: "Continuation for the same range and filters.",
+    },
+    resultFields: {
+      "data.items[]":
+        "Event label, views (event occurrences), sessions, visitors, and available identity fields.",
+      "data.pagination": "Next page.",
+    },
+    interpretation: [
+      "Use actual discovered names/identity as supported by the query schema. An absent event may simply not have occurred in the selected range.",
+    ],
+  },
+  event_fields: {
+    parameters: {
+      eventName:
+        "Optional event name; omit for permitted schema across events.",
+      limit: "Page size, default 20.",
+      cursor: "Continue identical schema search.",
+    },
+    resultFields: {
+      "data.items[]": "path, valueType, events and occurrences only.",
+      "data.pagination": "Continuation.",
+    },
+    interpretation: [
+      "Field paths and types are metadata; this response intentionally omits example values and seen-at timestamps.",
+    ],
+  },
+  event_field_values: {
+    parameters: {
+      eventName: "Actual observed event name.",
+      fieldPath: "Exact discovered field path.",
+      fieldValueType: "Type reported by event_fields and accepted by schema.",
+      search: "Optional candidate search.",
+      limit: "Page size, default 20.",
+      cursor: "Same event, field, type and search continuation.",
+    },
+    resultFields: {
+      "data.items[]":
+        "Permitted aggregate value and event/occurrence counts; inspect actual returned row fields.",
+      "data.pagination": "Continuation.",
+    },
+    interpretation: [
+      "Aggregate counts are not individual event payload access. Requires both event_schema:read and analytics_detail:read.",
+    ],
+  },
+  realtime: {
+    parameters: {},
+    resultFields: {
+      "data.activeNow": "Current active visitor estimate.",
+      "data.asOf": "Captured time in epoch milliseconds.",
+      "meta.capturedAtMs": "Query capture time.",
+    },
+    interpretation: [
+      "Do not supply a filter or explicit non-auto scope. Realtime does not answer a historical range question; resolvedRange is intentionally omitted.",
+    ],
+  },
+  goal_summary: {
+    parameters: {
+      goalId: "ID from discover(resourceType=goal).",
+    },
+    resultFields: {
+      "data.goal": "Goal definition.",
+      "data.summary.sessions": "total, converted, conversionRate for sessions.",
+      "data.summary.visitors": "Same metrics for visitors.",
+    },
+    interpretation: [
+      "Choose a denominator explicitly. Rate is 0–1; zero total is no eligible denominator even if the raw rate is 0. A missing/archived goal is not zero conversions.",
+    ],
+  },
+  goal_timeseries: {
+    parameters: {
+      goalId: "Existing visible goal ID.",
+      interval: "hour/day/week/month; default day.",
+    },
+    resultFields: {
+      "data.goal": "Goal definition.",
+      "data.interval": "Bucket interval.",
+      "data.timeseries[]": "timestampMs, sessions and visitors metric triples.",
+    },
+    interpretation: [
+      "Avoid averaging bucket conversion rates without considering denominators; query goal_summary for overall rate.",
+    ],
+  },
+  funnel: {
+    parameters: {
+      funnelId: "Existing visible funnel ID.",
+    },
+    resultFields: {
+      "data.funnel":
+        "Definition including steps, progressionScope and conversionWindowMs.",
+      "data.analysis.steps[]":
+        "stepId, index, session/visitor counts and progression count/rates/drop-off.",
+      "data.analysis.summary":
+        "Total and converted progressions, overall rate, largest drop-off step index.",
+    },
+    interpretation: [
+      "Use progression.count and progressionScope for ordered conversion, not unrelated page views. Distinguish stepConversionRate from conversionRate. Null analysis is unavailable, not a completed zero funnel.",
+    ],
+  },
+  channels: {
+    parameters: {
+      limit: "Maximum rows, 1–100; default 20.",
+    },
+    resultFields: {
+      "data.items[]": "channel, views, sessions and visitors.",
+    },
+    interpretation: [
+      "Top rows may not cover all channels. No cursor in this query type. Do not claim the channel caused a conversion.",
+    ],
+  },
+  retention: {
+    parameters: {
+      granularity: "day/week/month; default day. Range at most 90 days.",
+    },
+    resultFields: {
+      "data.granularity": "Cohort interval.",
+      "data.cohorts[]":
+        "Bucket, cohort size, periods with index, visitors and rate.",
+    },
+    interpretation: [
+      "A recent cohort may have fewer observable periods; distinguish absent periods from observed zero. Rate uses cohort denominator.",
+    ],
+  },
+  performance: {
+    parameters: {
+      mode: "summary (default) or timeseries; MCP timeseries uses day buckets.",
+    },
+    resultFields: {
+      "data.metrics":
+        "Summary mode: metric keys mapped to avg/p50/p75/p95/samples.",
+      "data.series":
+        "Timeseries mode: metric keys mapped to timestamp and statistic/sample rows.",
+      "data.interval": "Actual trend interval.",
+    },
+    interpretation: [
+      "Use sample counts and the same statistic. Latency metrics are ms and CLS is dimensionless. Missing sample statistic is null.",
+    ],
+  },
+  events: {
+    parameters: {},
+    resultFields: {
+      "data.events": "Event occurrence count.",
+      "data.eventTypes": "Distinct event type count.",
+      "data.sessions": "Sessions containing events.",
+      "data.visitors": "Visitors containing events.",
+      "data.avgEventsPerSession": "Mean events per event session.",
+    },
+    interpretation: [
+      "This is a summary projection, not raw event rows. Use event_types for names and event_detail for one event.",
+    ],
+  },
+  breakdown: {
+    parameters: {
+      dimension:
+        "Supported field ID; discover dimension and check target availability.",
+      limit: "Page size, default 20.",
+      cursor: "Continue the same dimension and query.",
+    },
+    resultFields: {
+      "data.items[]": "Stable key, label, views, sessions and visitors.",
+      "data.pagination": "Continuation if present.",
+    },
+    interpretation: [
+      "Use keys for matching; display labels need not be unique. Counts may overlap; a top-N breakdown is not automatically a complete distribution.",
+    ],
+  },
+  cross_breakdown: {
+    parameters: {
+      primaryDimension: "First supported dimension.",
+      secondaryDimension: "Different second supported dimension.",
+      primaryLimit: "1–20, default 10.",
+      secondaryLimit: "1–10, default 5.",
+    },
+    resultFields: {
+      "data.columns[]": "Secondary dimension headers and aggregate metrics.",
+      "data.rows[]":
+        "Primary dimension row metrics and cells for combinations.",
+      "data.totalVisitors": "Returned aggregate visitor count.",
+    },
+    interpretation: [
+      "Limits are independent top-N bounds; omitted combinations are not zeros. Do not add distinct visitors across cells.",
+    ],
+  },
+} satisfies Record<QueryType, QueryDetail>;

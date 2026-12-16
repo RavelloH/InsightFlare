@@ -274,6 +274,31 @@ describe("thin Hono route modules", () => {
       request("/.well-known/skills.json"),
       env as never,
     );
+    const skillIndex = await wellKnownRoutes.fetch(
+      request("/.well-known/skills/index.json"),
+      env as never,
+    );
+    expect(skillIndex.status).toBe(200);
+    const skillDirectory = (await skillIndex.json()) as {
+      skills: { id: string; href: string }[];
+    };
+    expect(skillDirectory.skills).toHaveLength(27);
+    for (const entry of skillDirectory.skills) {
+      const response = await wellKnownRoutes.fetch(
+        request(entry.href),
+        env as never,
+      );
+      expect(response.status, entry.id).toBe(200);
+      expect(await response.json(), entry.id).toMatchObject({
+        id: entry.id,
+        api: { id: entry.id },
+      });
+    }
+    const noApiSkill = await wellKnownRoutes.fetch(
+      request("/.well-known/skills/dashboard_creation.json"),
+      env as never,
+    );
+    expect(noApiSkill.status).toBe(404);
     const securityHead = await wellKnownRoutes.fetch(
       request("/.well-known/security.txt", { method: "HEAD" }),
       env as never,
