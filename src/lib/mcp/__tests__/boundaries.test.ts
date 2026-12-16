@@ -17,6 +17,10 @@ import {
   assertAnalyticsFilterAccess,
 } from "@/lib/edge/analytics/contract/filter-access";
 import type { Env } from "@/lib/edge/types";
+import {
+  analyticsFilterRegistry,
+  assertFilterAudience,
+} from "@/lib/filter-contract";
 import { runAnnotation } from "@/lib/mcp/annotation-resource";
 import { mcpErrorCode, throwMcpAnalyticsError } from "@/lib/mcp/errors";
 import { runExtra } from "@/lib/mcp/operations";
@@ -570,6 +574,95 @@ describe("shared analytics filter access", () => {
       false,
     );
   });
+  it.each([
+    'event.key eq "custom:signup"',
+    'event.source eq "browser"',
+    'EVENT { $.key eq "custom:signup" } exists',
+    'EVENT { NOT ($.source eq "browser") OR $.name eq "purchase" } exists',
+    'SESSION { count(EVENT { $.key eq "custom:signup" }) gte 1 } exists',
+    'window(EVENT, @range.start, [0d, 1d]) { $.source eq "browser" } exists',
+    'first(window(EVENT, @range.start, [0d, 1d])).source eq "browser"',
+    "sequence([EVENT, EVENT]) { $same($.key) } exists",
+  ])(
+    "requires explicit field access for Event identity in %s",
+    (expression) => {
+      const doc = parseApiV1FilterDsl(expression);
+      const exploreFields = new Set([
+        ...analyticsFilterFieldsForPrincipal(base),
+        "event.key",
+        "event.source",
+      ]);
+
+      expect(() => assertAnalyticsFilterAccess(doc, base)).toThrow(
+        /not allowed/,
+      );
+      expect(() => assertAnalyticsFilterAccess(doc, elevated)).toThrow(
+        /not allowed/,
+      );
+      expect(() => assertAnalyticsFilterAccess(doc, key)).not.toThrow();
+      expect(() =>
+        assertFilterAudience(
+          doc,
+          analyticsFilterRegistry,
+          "api-v1",
+          exploreFields,
+        ),
+      ).not.toThrow();
+      expect(() =>
+        assertFilterAudience(doc, analyticsFilterRegistry, "public-share"),
+      ).toThrow(/not allowed/);
+    },
+  );
+
+  it.each([
+    'EVENT { $.payload("/plan") eq "pro" } exists',
+    'window(EVENT, @range.start, [0d, 1d]) { $.payload("/plan") eq "pro" } exists',
+    'sequence([EVENT, EVENT]) { $same($.payload("/plan")) } exists',
+  ])(
+    "requires payload access for Event current payload in %s",
+    (expression) => {
+      const doc = parseApiV1FilterDsl(expression);
+      for (const scopes of [
+        base.scopes,
+        ["analytics:read", "event_schema:read"],
+        ["analytics:read", "analytics_detail:read"],
+      ]) {
+        const principal = { kind: "oauth", scopes } as const;
+        const exploreFields = new Set([
+          ...analyticsFilterFieldsForPrincipal(principal),
+          "event.key",
+          "event.source",
+        ]);
+        expect(() => assertAnalyticsFilterAccess(doc, principal)).toThrow(
+          /not allowed/,
+        );
+        expect(() =>
+          assertFilterAudience(
+            doc,
+            analyticsFilterRegistry,
+            "api-v1",
+            exploreFields,
+          ),
+        ).toThrow(/not allowed/);
+      }
+      expect(() => assertAnalyticsFilterAccess(doc, elevated)).not.toThrow();
+      expect(() => assertAnalyticsFilterAccess(doc, key)).not.toThrow();
+      expect(() =>
+        assertFilterAudience(doc, analyticsFilterRegistry, "public-share"),
+      ).toThrow(/not allowed/);
+    },
+  );
+
+  it.each([
+    'EVENT { $.name eq "signup" } exists',
+    'PAGE { $.path eq "/" } exists',
+    'SESSION { count(PAGE { $.path eq "/" }) gte 1 } exists',
+  ])("preserves legacy selectors in %s", (expression) => {
+    expect(() =>
+      assertAnalyticsFilterAccess(parseApiV1FilterDsl(expression), base),
+    ).not.toThrow();
+  });
+
   it("validates saved filter writes against the same field policy", async () => {
     const { env } = fixture();
     const context = {
