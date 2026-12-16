@@ -5,6 +5,7 @@ import {
   type DatasetMetadata,
   type DatasetRow,
   datasetValue,
+  fixedDatasetResourceLabelSchema,
   legacyGeoPointsSchema,
   type TypedDataset,
 } from "@/lib/analytics/dataset";
@@ -156,6 +157,9 @@ export function adaptFixedDataset(
   const provider = reference ? input.referenceMeta : input.meta;
   const info = providerInfo(provider);
   const bucketGrain = grain ?? info?.interval;
+  const label = !reference
+    ? fixedDatasetResourceLabelSchema.safeParse(input.fixedResourceLabel)
+    : undefined;
   const facts = {
     id,
     metadata: {
@@ -171,6 +175,7 @@ export function adaptFixedDataset(
         : {}),
       ...(bucketGrain ? { grain: bucketGrain } : {}),
       provider,
+      ...(label?.success ? { fixedResourceLabel: label.data } : {}),
     } satisfies DatasetMetadata,
   };
   switch (input.shape) {

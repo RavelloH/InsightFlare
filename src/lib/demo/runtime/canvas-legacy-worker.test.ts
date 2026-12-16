@@ -266,6 +266,31 @@ it("preserves all nine migrated legacy Demo dashboards through the browser Worke
           if (query.shape === "ordered-steps") {
             expect(current.kind, name).toBe("funnel");
             expect(current.rows.length, name).toBeGreaterThan(0);
+            const resource = await legacyQuery<{
+              data: { funnel: { name: string } };
+            }>("funnels", siteId, { id: String(query.sourceParams.funnelId) });
+            expect(current.metadata.fixedResourceLabel, name).toEqual({
+              kind: "funnel",
+              name: resource.data.funnel.name,
+            });
+          }
+          if (query.definitionId.startsWith("goal.")) {
+            const resource = await legacyQuery<{
+              data: { goal: { name: string } };
+            }>(
+              query.shape === "time-series"
+                ? "goal-timeseries"
+                : "goal-summary",
+              siteId,
+              {
+                id: String(query.sourceParams.goalId),
+                ...(query.shape === "time-series" ? { interval: "day" } : {}),
+              },
+            );
+            expect(current.metadata.fixedResourceLabel, name).toEqual({
+              kind: "goal",
+              name: resource.data.goal.name,
+            });
           }
         }
         for (const transform of card.transforms) {

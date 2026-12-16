@@ -157,10 +157,16 @@ export function CanvasCard({
   });
   const legacyCard = useMemo(() => projectLegacyCanvasCard(card), [card]);
   const legacy = Boolean(legacyCard);
-  const title = card.title || legacyCanvasDefaultTitle(legacyCard, messages);
+  const title =
+    card.title ||
+    legacyCanvasDefaultTitle(legacyCard, messages, read.data?.datasets);
   const legacySourceLabels = useMemo(
-    () => legacyCanvasSourceLabels(card, legacyCard, sourceLabel),
-    [card, legacyCard, sourceLabel],
+    () =>
+      legacyCanvasSourceLabels(card, legacyCard, sourceLabel, {
+        messages,
+        datasets: read.data?.datasets,
+      }),
+    [card, legacyCard, sourceLabel, messages, read.data?.datasets],
   );
   const chart = useMemo(
     () =>

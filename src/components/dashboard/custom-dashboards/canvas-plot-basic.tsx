@@ -266,7 +266,12 @@ function MetricPlot(props: CanvasPlotProps) {
             ? canvasNumber(canvasScalar(ref), ref.column)?.value
             : undefined;
         const override = canvasFieldOverride(field, model.visual);
-        const label = override?.label ?? field.column.label;
+        const label =
+          override?.label ??
+          (model.legacy && model.presetId === "metric-list"
+            ? props.legacySourceLabels?.[field.ref.datasetId]
+            : undefined) ??
+          field.column.label;
         const text = formatCanvasFieldCell(value, locale, field, model.visual);
         const change =
           curNum !== undefined &&

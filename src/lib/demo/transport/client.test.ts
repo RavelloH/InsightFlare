@@ -43,6 +43,112 @@ describe("Demo browser Worker transport", () => {
     vi.useRealTimers();
   });
 
+  it("drops a cancelled queued dashboard draft preview before Worker dispatch", async () => {
+    const { fetchDemoBrowserJson } = await import("../transport/client");
+    const preview =
+      "/api/private/dashboards/example?configVersion=2&view=data&cardId=card";
+    const previous = fetchDemoBrowserJson("/already-running");
+    const controller = new AbortController();
+    const draft = fetchDemoBrowserJson(preview, controller.signal, {
+      method: "POST",
+      body: { config: {} },
+    });
+    const rejection = expect(draft).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    controller.abort();
+    await rejection;
+    const instance = FakeWorker.instances[0]!;
+    const following = fetchDemoBrowserJson("/following");
+    expect(instance.messages.map((m) => m.url)).toEqual(["/already-running"]);
+    instance.reply({
+      id: instance.messages[0]!.id,
+      result: { status: 200, payload: "previous" },
+    });
+    await expect(previous).resolves.toBe("previous");
+    expect(instance.messages.map((m) => m.url)).toEqual([
+      "/already-running",
+      "/following",
+    ]);
+    instance.reply({
+      id: instance.messages[1]!.id,
+      result: { status: 200, payload: "following" },
+    });
+    await expect(following).resolves.toBe("following");
+  });
+
+  it("discards a cancelled running draft preview result without interrupting later reads", async () => {
+    const { fetchDemoBrowserJson } = await import("../transport/client");
+    const preview =
+      "/api/private/dashboards/example?configVersion=2&view=data&cardId=card";
+    const controller = new AbortController();
+    const draft = fetchDemoBrowserJson(preview, controller.signal, {
+      method: "POST",
+      body: { config: {}, filterDsl: 'event.source eq "client"' },
+    });
+    const instance = FakeWorker.instances[0]!;
+    expect(instance.messages[0]).toMatchObject({
+      url: preview,
+      method: "POST",
+      body: { config: {}, filterDsl: 'event.source eq "client"' },
+    });
+    const later = fetchDemoBrowserJson("/next");
+    const rejection = expect(draft).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    controller.abort();
+    await rejection;
+    expect(instance.messages).toHaveLength(1);
+    instance.reply({
+      id: instance.messages[0]!.id,
+      result: { status: 200, payload: "cancelled draft data" },
+    });
+    expect(instance.messages.map((m) => m.url)).toEqual([preview, "/next"]);
+    instance.reply({
+      id: instance.messages[1]!.id,
+      result: { status: 200, payload: "next" },
+    });
+    await expect(later).resolves.toBe("next");
+    expect(instance.terminate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["POST", "/api/private/dashboards?configVersion=2"],
+    [
+      "PATCH",
+      "/api/private/dashboards/example?configVersion=2&view=data&cardId=card",
+    ],
+    [
+      "POST",
+      "https://demo.invalid/api/private/dashboards/example?configVersion=2&view=data&cardId=card",
+    ],
+    [
+      "POST",
+      "//demo.invalid/api/private/dashboards/example?configVersion=2&view=data&cardId=card",
+    ],
+    ["POST", "/api/private/dashboards/example?view=data&cardId=card"],
+    [
+      "POST",
+      "/api/private/dashboards/example?configVersion=2&view=data&cardId=card&cardId=other",
+    ],
+    [
+      "POST",
+      "/api/private/dashboards/example?configVersion=2&view=data&cardId=card#fragment",
+    ],
+  ] as const)(
+    "does not make a durable or noncanonical %s request cancellable (%s)",
+    async (method, url) => {
+      const { fetchDemoBrowserJson } = await import("../transport/client");
+      await expect(
+        fetchDemoBrowserJson(url, new AbortController().signal, {
+          method,
+          body: {},
+        }),
+      ).rejects.toThrow("Demo mutations cannot be canceled");
+      expect(FakeWorker.instances).toHaveLength(0);
+    },
+  );
+
   it("shares one Worker and dispatches queued queries in order", async () => {
     const { fetchDemoBrowserJson } = await import("../transport/client");
     const first = fetchDemoBrowserJson("/one");

@@ -842,8 +842,12 @@ export function CanvasEditorDialog({
   const legacyCard = useMemo(() => projectLegacyCanvasCard(card), [card]);
   const legacy = Boolean(legacyCard);
   const legacySourceLabels = useMemo(
-    () => legacyCanvasSourceLabels(card, legacyCard, catalog.label),
-    [card, legacyCard, catalog.label],
+    () =>
+      legacyCanvasSourceLabels(card, legacyCard, catalog.label, {
+        messages,
+        datasets: changedPreview ? undefined : datasets,
+      }),
+    [card, legacyCard, catalog.label, messages, changedPreview, datasets],
   );
   const recommended = useMemo(
     () =>
@@ -1452,7 +1456,11 @@ export function CanvasEditorDialog({
                     reference={previewChart.reference}
                     title={
                       card.title ||
-                      legacyCanvasDefaultTitle(legacyCard, messages)
+                      legacyCanvasDefaultTitle(
+                        legacyCard,
+                        messages,
+                        previewChart.datasets,
+                      )
                     }
                     size={size}
                     locale={locale}

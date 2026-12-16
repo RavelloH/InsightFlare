@@ -5,10 +5,11 @@ import {
 import { executeDemoBrowserQuery } from "@/lib/demo/runtime/browser-query";
 import { restoreDemoState, snapshotDemoState } from "@/lib/demo/runtime/state";
 
-import type {
-  DemoSocketRequest,
-  DemoWorkerReply,
-  DemoWorkerRequest,
+import {
+  type DemoSocketRequest,
+  type DemoWorkerReply,
+  type DemoWorkerRequest,
+  isDemoDashboardPreviewPost,
 } from "./protocol";
 
 const workerScope = globalThis as unknown as {
@@ -92,7 +93,9 @@ workerScope.onmessage = ({ data }) => {
       workerScope.postMessage({
         id: data.id,
         result,
-        ...(data.method && result.status < 400
+        ...(data.method &&
+        !isDemoDashboardPreviewPost(data.url, data.method) &&
+        result.status < 400
           ? { state: snapshotDemoState() }
           : {}),
       });

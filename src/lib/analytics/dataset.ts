@@ -84,7 +84,15 @@ export const legacyGeoPointsSchema = z.object({
 });
 export type LegacyGeoPoints = z.output<typeof legacyGeoPointsSchema>;
 
+export const fixedDatasetResourceLabelSchema = z.object({
+  kind: z.enum(["funnel", "goal"]),
+  name: z.string().min(1).max(200),
+});
 export interface DatasetMetadata {
+  /** Display label from this fixed query's already authorized resource; never an identifier. */
+  readonly fixedResourceLabel?: z.output<
+    typeof fixedDatasetResourceLabelSchema
+  >;
   readonly factSource: "visit" | "event" | "fixed" | "realtime";
   readonly precision: "exact" | "approximate" | "unknown";
   readonly completeness: "complete" | "partial" | "unknown";

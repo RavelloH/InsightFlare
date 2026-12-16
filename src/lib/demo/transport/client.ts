@@ -4,12 +4,13 @@ import {
   loadDemoDashboardSession,
   rememberDemoDashboardSession,
 } from "./dashboard-session";
-import type {
-  DemoMutationMethod,
-  DemoQueryMessage,
-  DemoSocketReply,
-  DemoSocketRequest,
-  DemoWorkerReply,
+import {
+  type DemoMutationMethod,
+  type DemoQueryMessage,
+  type DemoSocketReply,
+  type DemoSocketRequest,
+  type DemoWorkerReply,
+  isDemoDashboardPreviewPost,
 } from "./protocol";
 
 /** Preserve status and payload for resource clients with typed error contracts. */
@@ -161,7 +162,8 @@ export async function fetchDemoBrowserJson<T>(
   mutation?: { method: DemoMutationMethod; body?: unknown },
 ): Promise<T> {
   if (signal?.aborted) throw abortError();
-  if (mutation && signal) throw new Error("Demo mutations cannot be canceled");
+  if (mutation && signal && !isDemoDashboardPreviewPost(url, mutation.method))
+    throw new Error("Demo mutations cannot be canceled");
   const instance = getWorker();
   const id = ++nextId;
   return new Promise<T>((resolve, reject) => {

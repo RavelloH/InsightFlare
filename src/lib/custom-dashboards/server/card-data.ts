@@ -6,6 +6,7 @@ import {
   executeCanvasTransforms,
 } from "@/lib/analytics/canvas-transforms";
 import {
+  fixedDatasetResourceLabelSchema,
   legacyGeoPointsSchema,
   type TypedDataset,
 } from "@/lib/analytics/dataset";
@@ -144,12 +145,23 @@ const goalMetric = z.object({
   conversionRate: z.number().finite(),
 });
 const goalMetrics = z.object({ sessions: goalMetric, visitors: goalMetric });
+function labelResource(kind: "goal" | "funnel", resource: unknown) {
+  const candidate = fixedDatasetResourceLabelSchema.safeParse({
+    kind,
+    name:
+      resource && typeof resource === "object" && "name" in resource
+        ? resource.name
+        : undefined,
+  });
+  return candidate.success ? { fixedResourceLabel: candidate.data } : {};
+}
 const goalSummary = z.object({
-  data: z.object({ summary: goalMetrics }),
+  data: z.object({ summary: goalMetrics, goal: z.unknown().optional() }),
   meta: z.unknown().optional(),
 });
 const goalTrend = z.object({
   data: z.object({
+    goal: z.unknown().optional(),
     timeseries: z.array(
       goalMetrics.extend({ timestampMs: z.number().finite() }),
     ),
@@ -1245,6 +1257,9 @@ export async function readDashboardCardData(
               status: "ok",
               range: args.timeRange,
               value: goalValue(definitionId, response.data.summary[basis]),
+              ...(canvasV2 && privateDashboard
+                ? labelResource("goal", response.data.goal)
+                : {}),
               meta: response.meta,
             });
           } else {
@@ -1263,6 +1278,9 @@ export async function readDashboardCardData(
                 timestampMs: point.timestampMs,
                 value: goalValue(definitionId, point[basis]),
               })),
+              ...(canvasV2 && privateDashboard
+                ? labelResource("goal", response.data.goal)
+                : {}),
               meta: response.meta,
             });
           }
@@ -1334,6 +1352,9 @@ export async function readDashboardCardData(
               : response.data.analysis.steps,
             progressionScope: response.data.analysis.progressionScope,
             summary: response.data.analysis.summary,
+            ...(canvasV2 && privateDashboard
+              ? labelResource("funnel", response.data.funnel)
+              : {}),
             meta: response.meta,
           });
         } else if (shape === "scalar") {

@@ -26,6 +26,30 @@ export type DemoWorkerRequest =
   | { readonly restoreDashboardSession: readonly unknown[] }
   | DemoSocketRequest;
 
+/** A dashboard draft preview uses POST for the query body, not to mutate.
+ * Keep the bypass narrow: only the canonical relative V2 Card Data endpoint. */
+export function isDemoDashboardPreviewPost(
+  url: string,
+  method?: DemoMutationMethod,
+): boolean {
+  if (
+    method !== "POST" ||
+    url.length > 512 ||
+    !/^\/api\/private\/dashboards\/[A-Za-z0-9_-]{1,64}\?/.test(url)
+  )
+    return false;
+  const target = new URL(url, "https://demo.invalid");
+  const params = target.searchParams;
+  return (
+    target.origin === "https://demo.invalid" &&
+    !target.hash &&
+    Array.from(params.keys()).length === 3 &&
+    params.get("configVersion") === "2" &&
+    params.get("view") === "data" &&
+    /^[A-Za-z0-9_-]{1,64}$/.test(params.get("cardId") ?? "")
+  );
+}
+
 // Other management resources remain on the server state domain.
 const localReadPaths = new Set<string>([
   ...DASHBOARD_QUERY_PATHS.filter((path) => path !== "team-dashboard"),
