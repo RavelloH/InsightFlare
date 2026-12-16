@@ -1849,7 +1849,9 @@ function localRelationExpression(
  * and adjacency are not invariant. Entity membership can also use independent
  * Events to establish the Session/Visitor universe, so retain it unchanged.
  */
-function visitReportCanOmitEvents(input: ScopedDatasetCompilerInput): boolean {
+export function visitReportCanOmitEvents(
+  input: Pick<ScopedDatasetCompilerInput, "filters" | "plan">,
+): boolean {
   const root = input.filters.root;
   if (!root) return true;
   if (input.plan.mode !== "observation" || input.plan.scope !== "event")
@@ -1873,7 +1875,11 @@ function visitReportCanOmitEvents(input: ScopedDatasetCompilerInput): boolean {
       case "entity-root":
         return target.entity === "page";
       case "context-root":
-        return target.context !== "current" || currentIsPage;
+        return (
+          target.context === "period" ||
+          target.context === "bucket" ||
+          (target.context === "current" && currentIsPage)
+        );
       case "duration":
       case "time-anchor":
         return true;
@@ -1904,12 +1910,36 @@ function visitReportCanOmitEvents(input: ScopedDatasetCompilerInput): boolean {
         return false;
     }
   };
+  // Check both sides, including list/range operands. Today the canonical
+  // DSL only permits temporal RHS expressions; an unproven AST must never
+  // acquire the Visit-only source optimization if that surface is extended.
+  const visitValue = (value: unknown, currentIsPage: boolean): boolean => {
+    if (Array.isArray(value)) {
+      return value.every((item) => visitValue(item, currentIsPage));
+    }
+    if (value && typeof value === "object") {
+      return (
+        "kind" in value &&
+        visitTarget(value as FilterTargetExpression, currentIsPage)
+      );
+    }
+    return (
+      value === null ||
+      value === undefined ||
+      typeof value === "boolean" ||
+      typeof value === "number" ||
+      typeof value === "string"
+    );
+  };
   const visitExpression = (
     expression: FilterExpression,
     currentIsPage: boolean,
   ): boolean => {
     if (expression.kind === "condition")
-      return visitTarget(expression.target, currentIsPage);
+      return (
+        visitTarget(expression.target, currentIsPage) &&
+        visitValue(expression.value, currentIsPage)
+      );
     if (expression.kind === "not")
       return visitExpression(expression.child, currentIsPage);
     return expression.children.every((child) =>

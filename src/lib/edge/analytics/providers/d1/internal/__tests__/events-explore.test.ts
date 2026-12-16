@@ -10,6 +10,7 @@ import {
 import { createD1SiteQueryRuntime } from "@/lib/edge/analytics/composition/d1/create-site-runtime";
 import {
   createQueryTime,
+  createScopedFilterPlan,
   EMPTY_FILTER_DOCUMENT,
   siteQueryContext,
 } from "@/lib/edge/analytics/contract";
@@ -20,8 +21,10 @@ import {
 } from "@/lib/edge/analytics/contract/operations/explore";
 import { VISIT_SOURCE_COLUMNS } from "@/lib/edge/analytics/providers/d1/internal/core-sources";
 import { queryEventExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-explore";
+import { visitReportCanOmitEvents } from "@/lib/edge/analytics/providers/d1/internal/scoped-dataset";
 import { queryVisitExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/visit-explore";
 import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
+import type { FilterConditionValue } from "@/lib/filter-contract/filters";
 
 import { insertFixtureEvent, M3_EVENT_FIXTURE_DDL } from "./m3-event-fixture";
 
@@ -1004,6 +1007,35 @@ describe("P2 Visit Explore SQLite oracle", () => {
     }
   });
 
+  it("fails closed for non-temporal comparison operand dependencies in the Visit proof", () => {
+    const filters = parseFilterDsl("count(PAGE) eq 1", analyticsFilterRegistry);
+    const plan = createScopedFilterPlan("explore", filters, "event")!;
+    if (filters.root?.kind !== "condition")
+      throw new Error("Expected a condition");
+    const eventCount = {
+      kind: "reducer",
+      reducer: "count",
+      input: { kind: "entity-root", entity: "event" },
+    };
+    expect(visitReportCanOmitEvents({ filters, plan })).toBe(true);
+    // The canonical public DSL forbids those operands today, but the planner
+    // must not infer independence from the left side if the grammar evolves.
+    for (const value of [eventCount, [0, eventCount], { kind: "future" }]) {
+      expect(
+        visitReportCanOmitEvents({
+          plan,
+          filters: {
+            ...filters,
+            root: {
+              ...filters.root,
+              value: value as unknown as FilterConditionValue,
+            },
+          },
+        }),
+      ).toBe(false);
+    }
+  });
+
   it("does not read or charge Event evidence for Visit-only filters", async () => {
     const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
     const { db, env } = fixture(trace);
@@ -1029,6 +1061,7 @@ describe("P2 Visit Explore SQLite oracle", () => {
         );
       for (const [dsl, n] of [
         ['page.path eq "/home"', 1],
+        ["time(first(PAGE)) between [@range.start, @range.end]", 2],
         ['NOT (page.path eq "/other")', 1],
         ['count(PAGE { $.path eq "/home" }) eq 1', 2],
         [
