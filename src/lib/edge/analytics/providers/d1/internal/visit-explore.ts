@@ -104,6 +104,7 @@ async function guardRange(
   env: Env,
   siteId: string,
   input: VisitExploreQuery,
+  readsEventFacts: boolean,
   guard: () => void,
 ) {
   const range = input.time.readRange ?? input.time.range;
@@ -128,7 +129,7 @@ async function guardRange(
   );
   guard();
   if (!visits || visits.n > MAX_VISITS) expensive();
-  if (input.filters?.root) {
+  if (readsEventFacts) {
     const [events] = await queryD1All<{
       n: number;
       nodes: number;
@@ -177,16 +178,23 @@ async function readRows(
     (input.interval === "hour" && width > MAX_GROUPS * 3_600_000)
   )
     expensive();
-  await guardRange(env, siteId, input, guard);
   const buckets = input.interval
     ? buildTimeBuckets(w, input.interval)
     : undefined;
   if (buckets && (!buckets.length || buckets.length > MAX_GROUPS)) expensive();
   const dataset = scopedDatasetFor(siteId, w, filters, undefined, {
     inlineVisitEvidence: true,
+    visitReportOnly: true,
   });
   if (!dataset && filters.root)
     invalid("filters", "scoped_dataset_metadata_required");
+  await guardRange(
+    env,
+    siteId,
+    input,
+    dataset?.visitReadsEventFacts ?? Boolean(filters.root),
+    guard,
+  );
 
   const dims = input.dimensions ?? [];
   const dimSql = dims.map(({ field }, i) => {

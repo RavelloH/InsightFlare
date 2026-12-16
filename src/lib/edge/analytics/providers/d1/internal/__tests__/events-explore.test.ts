@@ -3,7 +3,10 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import {
+  createSqliteD1Database,
+  type SqliteD1Trace,
+} from "@/lib/db/__tests__/sqlite-d1";
 import { createD1SiteQueryRuntime } from "@/lib/edge/analytics/composition/d1/create-site-runtime";
 import {
   createQueryTime,
@@ -22,7 +25,7 @@ import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
 
 import { insertFixtureEvent, M3_EVENT_FIXTURE_DDL } from "./m3-event-fixture";
 
-function fixture() {
+function fixture(trace?: SqliteD1Trace) {
   const db = new DatabaseSync(":memory:");
   db.exec(`
     CREATE TABLE sites(id TEXT PRIMARY KEY, created_at INTEGER);
@@ -118,7 +121,7 @@ function fixture() {
   return {
     db,
     env: {
-      DB: createSqliteD1Database(db),
+      DB: createSqliteD1Database(db, trace),
       MAIN_SECRET: "local-test-secret",
     } as never,
   };
@@ -996,6 +999,80 @@ describe("P2 Visit Explore SQLite oracle", () => {
       await expect(
         direct({ ...input, page: { limit: 1, cursor: "unbound" } }),
       ).rejects.toMatchObject({ cursorKind: "visit-explore" });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("does not read or charge Event evidence for Visit-only filters", async () => {
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const { db, env } = fixture(trace);
+    try {
+      db.exec(`WITH RECURSIVE seq(n) AS (
+          SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<20001
+        )
+        INSERT INTO events(site_pk,event_id,event_name_id,occurred_at)
+        SELECT 1,'irrelevant-'||n,2,150 FROM seq;
+        UPDATE events SET node_count=200001,payload_bytes=9000000 WHERE event_id='a';
+      `);
+      const runtime = createD1SiteQueryRuntime({ env, siteId: "site-a" });
+      const runVisit = (
+        dsl: string,
+        scopePreference: VisitExploreQuery["scopePreference"] = "auto",
+      ) =>
+        runtime.execute(
+          "explore",
+          visit({
+            filters: parseFilterDsl(dsl, analyticsFilterRegistry),
+            scopePreference,
+          }),
+        );
+      for (const [dsl, n] of [
+        ['page.path eq "/home"', 1],
+        ['NOT (page.path eq "/other")', 1],
+        ['count(PAGE { $.path eq "/home" }) eq 1', 2],
+        [
+          'count(window(PAGE { $.path eq "/home" }, @range.start, [-50ms, 25ms])) eq 1',
+          2,
+        ],
+      ] as const) {
+        trace.preparedSql.length = 0;
+        expect(await runVisit(dsl), dsl).toMatchObject({
+          ok: true,
+          data: { rows: [{ measures: { n } }] },
+        });
+        expect(
+          trace.preparedSql.some((sql) =>
+            /\b(?:FROM|JOIN)\s+events\b/i.test(sql),
+          ),
+          dsl,
+        ).toBe(false);
+      }
+
+      for (const [dsl, scope] of [
+        ['event.source eq "browser"', "auto"],
+        [
+          'NOT (count(EVENT { $.key eq "custom:score" AND $.payload("/score") gt 1 }) gte 1)',
+          "auto",
+        ],
+        ["count(EVENT -> source) gte 1", "auto"],
+        // The session universe and adjacency can depend on Events even
+        // without an explicit Event root.
+        ["adjacent(sequence([PAGE, PAGE])) exists", "session"],
+      ] as const) {
+        trace.preparedSql.length = 0;
+        expect(await runVisit(dsl, scope), dsl).toMatchObject({
+          ok: false,
+          error: { kind: "query-cost-exceeded" },
+        });
+        expect(
+          trace.preparedSql.some((sql) => /\bFROM\s+events\b/i.test(sql)),
+          dsl,
+        ).toBe(true);
+      }
+      await expect(
+        queryEventExploreFromD1(env, "site-a", query()),
+      ).rejects.toThrow("query-cost-exceeded");
     } finally {
       db.close();
     }
