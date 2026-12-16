@@ -1,5 +1,15 @@
 import { queryOptions } from "@tanstack/react-query";
+import type { z } from "zod";
 
+import {
+  type CanvasCardSelection,
+  canvasSavedCardRequest,
+} from "@/lib/custom-dashboards/contract/canvas-http";
+import type { DashboardConfigV2 } from "@/lib/custom-dashboards/contract/config-v2";
+import {
+  isDashboardConfigV2,
+  migrateDashboardConfigV1,
+} from "@/lib/custom-dashboards/contract/config-v2";
 import type {
   CreateDashboardInput,
   DashboardErrorCode,
@@ -7,6 +17,14 @@ import type {
   DashboardResponse,
   UpdateDashboardInput,
 } from "@/lib/custom-dashboards/contract/resource";
+import type {
+  CanvasDashboardDetail,
+  createCanvasDashboardInputSchema,
+  DashboardTransportDetail,
+  updateCanvasDashboardInputSchema,
+} from "@/lib/custom-dashboards/contract/resource-v2";
+import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
+import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 import { consumeManagementSnapshot } from "@/lib/dashboard/management-data";
 
 const BASE = "/api/private/dashboards";
@@ -35,7 +53,7 @@ async function request<T>(
       if (method === "GET")
         return await fetchDemoBrowserJson<T>(path, init.signal);
       if (method === "POST" || method === "PATCH" || method === "DELETE")
-        return await fetchDemoBrowserJson<T>(path, undefined, {
+        return await fetchDemoBrowserJson<T>(path, init.signal, {
           method,
           body:
             typeof init.body === "string" ? JSON.parse(init.body) : undefined,
@@ -124,6 +142,8 @@ export const dashboardKeys = {
   all: (userId: string) => ["custom-dashboards", userId] as const,
   list: (userId: string, teamId: string | null) =>
     [...dashboardKeys.all(userId), "list", teamId ?? "personal"] as const,
+  canvasDetail: (userId: string, id: string) =>
+    [...dashboardKeys.all(userId), "canvas-detail", id] as const,
   detail: (userId: string, id: string) =>
     [...dashboardKeys.all(userId), "detail", id] as const,
 };
@@ -159,4 +179,122 @@ export function dashboardDetailQueryOptions(
       !(error instanceof DashboardRequestError && error.status < 500) &&
       count < 2,
   });
+}
+
+export interface CanvasDashboardResponse {
+  readonly dashboard: CanvasDashboardDetail;
+}
+
+export type { CanvasCardSelection } from "@/lib/custom-dashboards/contract/canvas-http";
+
+export function normalizeCanvasDetail(
+  dashboard: DashboardTransportDetail,
+): CanvasDashboardDetail {
+  if (isDashboardConfigV2(dashboard.config))
+    return {
+      ...dashboard,
+      config: dashboard.config,
+      configVersion: 2,
+      storedConfigVersion:
+        "storedConfigVersion" in dashboard ? dashboard.storedConfigVersion : 2,
+    };
+  return {
+    ...dashboard,
+    config: migrateDashboardConfigV1(dashboard.config),
+    configVersion: 2,
+    storedConfigVersion: 1,
+  };
+}
+
+const versionedPath = (id: string) =>
+  `${BASE}/${encodeURIComponent(id)}?configVersion=2`;
+
+export async function getCanvasDashboard(
+  id: string,
+  signal?: AbortSignal,
+): Promise<CanvasDashboardResponse> {
+  const { dashboard } = await request<{ dashboard: DashboardTransportDetail }>(
+    versionedPath(id),
+    { signal },
+  );
+  return { dashboard: normalizeCanvasDetail(dashboard) };
+}
+
+export async function createCanvasDashboard(
+  input: z.input<typeof createCanvasDashboardInputSchema>,
+): Promise<CanvasDashboardResponse> {
+  const { dashboard } = await request<{ dashboard: DashboardTransportDetail }>(
+    `${BASE}?configVersion=2`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
+  return { dashboard: normalizeCanvasDetail(dashboard) };
+}
+
+export async function updateCanvasDashboard(
+  id: string,
+  input: z.input<typeof updateCanvasDashboardInputSchema>,
+): Promise<CanvasDashboardResponse> {
+  const { dashboard } = await request<{ dashboard: DashboardTransportDetail }>(
+    versionedPath(id),
+    { method: "PATCH", body: JSON.stringify(input) },
+  );
+  return { dashboard: normalizeCanvasDetail(dashboard) };
+}
+
+export function canvasDashboardDetailQueryOptions(
+  userId: string,
+  id: string,
+  deferred?: Promise<{ dashboard: DashboardTransportDetail } | null> | null,
+) {
+  const key = dashboardKeys.canvasDetail(userId, id);
+  return queryOptions({
+    queryKey: key,
+    queryFn: async (context) => {
+      const snapshot = await consumeManagementSnapshot(
+        context.client,
+        key,
+        deferred,
+      );
+      return snapshot
+        ? { dashboard: normalizeCanvasDetail(snapshot.dashboard) }
+        : getCanvasDashboard(id, context.signal);
+    },
+    staleTime: 30_000,
+    retry: (count, error) =>
+      !(error instanceof DashboardRequestError && error.status < 500) &&
+      count < 2,
+  });
+}
+
+export async function readCanvasCard(
+  dashboardId: string,
+  cardId: string,
+  selection: CanvasCardSelection,
+  signal?: AbortSignal,
+  config?: DashboardConfigV2,
+  transport?: PrivateReadTransport,
+): Promise<CanvasCardRead> {
+  const { path, params } = canvasSavedCardRequest(
+    dashboardId,
+    cardId,
+    config ? {} : selection,
+  );
+  if (transport && !config && import.meta.env.VITE_DEMO_MODE !== "1") {
+    const result = await transport<{ data: CanvasCardRead }>(path, params, {
+      signal,
+      cache: "no-store",
+    });
+    return result.data;
+  }
+  const { data } = await request<{ data: CanvasCardRead }>(
+    `${path}?${new URLSearchParams(params).toString()}`,
+    config
+      ? {
+          signal,
+          method: "POST",
+          body: JSON.stringify({ config, ...selection }),
+        }
+      : { signal },
+  );
+  return data;
 }

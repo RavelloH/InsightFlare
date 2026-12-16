@@ -81,7 +81,10 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
   const topics = helpTopics.filter(
     (entry) => !entry.requires || visible(entry.requires, principal),
   );
-  function page<T extends { id: string }>(entries: readonly T[]) {
+  function page<T extends { id: string }>(
+    entries: readonly T[],
+    maxPageSize = Infinity,
+  ) {
     const q = search?.trim().toLowerCase();
     const matches = entries.filter(
       (entry) => !q || JSON.stringify(entry).toLowerCase().includes(q),
@@ -90,7 +93,10 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
       ? matches.findIndex((entry) => entry.id === cursor)
       : -1;
     if (cursor && index < 0) throw Error("invalid_cursor");
-    const selected = matches.slice(index + 1, index + 1 + (limit ?? 20));
+    const selected = matches.slice(
+      index + 1,
+      index + 1 + Math.min(limit ?? 20, maxPageSize),
+    );
     const hasMore = index + 1 + selected.length < matches.length;
     return {
       items: selected,
@@ -248,8 +254,13 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
     if (topic === "dashboard") {
       const entries = guide as typeof guide & {
         definitions?: readonly { id: string }[];
+        presets?: readonly { id: string }[];
         visualizations?: readonly { type: string }[];
       };
+      if (item === "canvas_v2" && entries.presets) {
+        const { presets, ...rest } = entries;
+        return { ...rest, presets: page(presets, 20) };
+      }
       if (entries.definitions) {
         const { definitions, ...rest } = entries;
         return { ...rest, definitions: page(definitions) };

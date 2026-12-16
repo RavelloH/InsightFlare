@@ -43,6 +43,11 @@ import {
   timeBucketTimestamp,
   visitSourceBindings,
 } from "./core";
+import {
+  attachExploreStatistics,
+  numericStatisticSql,
+  readExploreStatistics,
+} from "./explore-statistics";
 import { resolveFilterSqlCoverageTime } from "./filter-sql-history";
 import { reportSingleVisitSessionSql } from "./report-bounces";
 import { scopedDatasetFor } from "./scoped-dataset";
@@ -238,12 +243,12 @@ async function readRows(
   const bindings = dataset
     ? dataset.bindings.map((b) => b.value)
     : visitSourceBindings(siteId, w);
-  const sql = `WITH ${dataset?.ctes ?? buildVisitSourceCte()},
+  const ctes = `WITH ${dataset?.ctes ?? buildVisitSourceCte()},
 qualified AS MATERIALIZED (
  SELECT q.*, ${validDuration} AS explore_duration${dimSql.length ? ", " + dimSql.map((d) => d.sql).join(", ") : ""}
  FROM ${dataset?.visitRelation ?? "visit_source"} q LIMIT ${MAX_VISITS + 1}
-)${bounceCte}
-SELECT ${[
+)${bounceCte}`;
+  const aggregateFields = [
     ...dimSql.map((d) => d.alias),
     ...dimLimits,
     ...measures,
@@ -254,13 +259,63 @@ SELECT ${[
     "TOTAL(explore_duration) AS totalDurationMs",
     "count(explore_duration) AS durationViews",
     "(SELECT count(*) FROM qualified) AS candidate_count",
-  ].join(", ")}
-FROM qualified f ${wantBounces ? "LEFT JOIN bounce_sessions bs ON bs.session_id=f.session_id" : ""}
-${dimSql.length ? "GROUP BY " + dimSql.map((d) => d.alias).join(", ") : ""} LIMIT ${MAX_GROUPS + 1}`;
-  const data = await queryD1All<Record<string, unknown>>(env, sql, [
+  ];
+  const names = dimSql.map((d) => d.alias);
+  const aggregateSql = `SELECT ${aggregateFields.join(",")} FROM qualified f ${wantBounces ? "LEFT JOIN bounce_sessions bs ON bs.session_id=f.session_id" : ""}
+    ${names.length ? "GROUP BY " + names.join(", ") : ""} LIMIT ${MAX_GROUPS + 1}`;
+  const allBindings = [
     ...bindings,
     ...(wantBounces ? visitSourceBindings(siteId, w) : []),
-  ]);
+  ];
+  const decode = (
+    raw: unknown,
+    i: number,
+  ): ExploreRow["dimensions"][string] => {
+    if (raw == null) return { kind: "null" };
+    if (
+      dims[i]?.field.field === "visitedAt" &&
+      buckets &&
+      typeof raw === "number"
+    )
+      return { kind: "value", value: timeBucketTimestamp(buckets, raw) };
+    if (typeof raw === "string") return { kind: "value", value: raw };
+    return invalid("dimensions", "invalid_dimension_value");
+  };
+  const statistics = input.statistics ?? [];
+  const sqlValue = numericStatisticSql("explore_duration");
+  const result = statistics.length
+    ? await readExploreStatistics(
+        env,
+        {
+          ctes,
+          aggregateSql,
+          aggregateColumns: aggregateFields.map(
+            (field) => / AS (\w+)$/i.exec(field)?.[1] ?? field,
+          ),
+          dimensions: names,
+          groupBy: names,
+          from: "qualified",
+          chronological: "started_at,visit_id",
+          values: statistics.map((stat): [string, string?] =>
+            stat.operation === "weighted_avg" ||
+            stat.operation === "histogram_2d"
+              ? [sqlValue, sqlValue]
+              : [sqlValue],
+          ),
+          onGroup: (values) => JSON.stringify(values.map(decode)),
+        },
+        allBindings,
+        statistics,
+        guard,
+      )
+    : undefined;
+  const data =
+    result?.aggregates ??
+    (await queryD1All<Record<string, unknown>>(
+      env,
+      `${ctes} ${aggregateSql}`,
+      allBindings,
+    ));
   guard();
   if (
     data.length > MAX_GROUPS ||
@@ -275,20 +330,7 @@ ${dimSql.length ? "GROUP BY " + dimSql.map((d) => d.alias).join(", ") : ""} LIMI
     const dimensions: Record<string, ExploreRow["dimensions"][string]> =
       Object.create(null);
     dims.forEach((d, index) => {
-      const raw = r["d" + index];
-      if (raw == null) dimensions[d.id] = { kind: "null" };
-      else if (
-        d.field.field === "visitedAt" &&
-        buckets &&
-        typeof raw === "number"
-      )
-        dimensions[d.id] = {
-          kind: "value",
-          value: timeBucketTimestamp(buckets, raw),
-        };
-      else if (typeof raw === "string")
-        dimensions[d.id] = { kind: "value", value: raw };
-      else invalid("dimensions", "invalid_dimension_value");
+      dimensions[d.id] = decode(r["d" + index], index);
     });
     const count = (name: string) => numeric(r[name], true) ?? 0;
     const metrics = {
@@ -307,11 +349,14 @@ ${dimSql.length ? "GROUP BY " + dimSql.map((d) => d.alias).join(", ") : ""} LIMI
           ? numeric(comparisonMetricRegistry[m.metric].project(metrics))
           : numeric(r["m" + i], m.operation === "count_distinct");
     });
-    return {
-      key: JSON.stringify(dims.map((d) => dimensions[d.id])),
-      dimensions,
-      measures: output,
-    };
+    return attachExploreStatistics(
+      {
+        key: JSON.stringify(dims.map((d) => dimensions[d.id])),
+        dimensions,
+        measures: output,
+      },
+      result?.byKey,
+    );
   });
 }
 async function referenceInput(
@@ -374,6 +419,7 @@ export async function queryVisitExploreFromD1(
     grain: input.grain,
     dimensions: input.dimensions,
     measures: input.measures,
+    statistics: input.statistics,
     interval: input.interval,
     sort: input.sort,
     page: input.page,
@@ -427,6 +473,7 @@ export async function queryVisitExploreFromD1(
     input.grain,
     input.dimensions,
     input.measures,
+    ...(input.statistics?.length ? [input.statistics] : []),
     input.interval,
     input.sort,
     input.comparison,

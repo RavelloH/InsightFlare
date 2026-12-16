@@ -10,12 +10,15 @@ import type {
   GeoPointsMapCountryCount,
   GeoPointsMapPoint,
 } from "./geo-points-map-3d";
+import type { GeoPointsMapCountryMeasure } from "./geo-points-map-flat";
 import { useInViewOnce } from "./lazy-geo-location-label";
 interface GeoPointsMapIslandProps {
   locale: Locale;
   messages: AppMessages;
   points: GeoPointsMapPoint[];
   countryCounts?: GeoPointsMapCountryCount[];
+  countryMeasures?: GeoPointsMapCountryMeasure[];
+  countryMeasureLabel?: string;
   loading?: boolean;
   emptyLabel?: string;
   heightClassName?: string;
@@ -72,7 +75,12 @@ type FlatGeoPointsMapProps = Omit<
 >;
 type GeoPointsMap3DProps = Omit<
   GeoPointsMapIslandProps,
-  "projectionMode" | "initialZoom" | "reuseMaps" | "deferUntilVisible"
+  | "projectionMode"
+  | "initialZoom"
+  | "reuseMaps"
+  | "deferUntilVisible"
+  | "countryMeasures"
+  | "countryMeasureLabel"
 >;
 const FlatGeoPointsMapClient = createIsomorphicFn()
   .server(() => GeoPointsMapFallback)
@@ -102,7 +110,11 @@ const GeoPointsMap3DClient = createIsomorphicFn()
       },
     ),
   )();
-export type { GeoPointsMapCountryCount, GeoPointsMapPoint };
+export type {
+  GeoPointsMapCountryCount,
+  GeoPointsMapCountryMeasure,
+  GeoPointsMapPoint,
+};
 export const GeoPointsMapIsland = memo(function GeoPointsMapIsland({
   heightClassName,
   initialZoom,
@@ -112,6 +124,8 @@ export const GeoPointsMapIsland = memo(function GeoPointsMapIsland({
   collapseOverlappingPointColors,
   pointCrossfadeEnabled,
   deferUntilVisible = false,
+  countryMeasures,
+  countryMeasureLabel,
   ...props
 }: GeoPointsMapIslandProps) {
   const isGlobe = projectionMode === "globe";
@@ -128,6 +142,8 @@ export const GeoPointsMapIsland = memo(function GeoPointsMapIsland({
   ) : (
     <FlatGeoPointsMapClient
       {...props}
+      countryMeasures={countryMeasures}
+      countryMeasureLabel={countryMeasureLabel}
       heightClassName="h-full"
       initialZoom={initialZoom}
       reuseMaps={reuseMaps}

@@ -294,7 +294,7 @@ export async function dispatchApiV1CoreRoute(
           request,
         );
       raw[key] =
-        key === "limit"
+        key === "limit" || (key === "configVersion" && value === "2")
           ? Number(value)
           : key === "includeConfig" && ["true", "false"].includes(value)
             ? value === "true"
@@ -399,6 +399,7 @@ export async function dispatchApiV1CoreRoute(
         id: parsed.data.dashboardId,
         view: "definition",
         includeConfig: parsed.data.includeConfig,
+        configVersion: parsed.data.configVersion,
         cardId: parsed.data.cardId,
       });
       if (!("data" in result)) throw Error("internal_error");

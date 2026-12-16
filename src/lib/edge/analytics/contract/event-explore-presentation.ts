@@ -9,6 +9,30 @@ import type {
   VisitExploreQuery,
 } from "@/lib/edge/analytics/contract/operations/explore";
 
+import {
+  type ExploreStatistic,
+  scalarExploreStatisticSchema,
+} from "./operations/explore-statistics";
+
+function statisticColumn<F>(
+  stat: ExploreStatistic<F>,
+  field: F,
+  unit: string | null,
+) {
+  const scalar = scalarExploreStatisticSchema.safeParse(stat.operation);
+  return scalar.success
+    ? {
+        id: stat.id,
+        role: "measure" as const,
+        statistic: scalar.data,
+        field,
+        valueType: "decimal" as const,
+        nullable: true,
+        unit: unit && scalar.data.startsWith("variance_") ? `${unit}^2` : unit,
+      }
+    : null;
+}
+
 export function eventExploreColumns(
   input: EventExploreQuery,
 ): EventExploreColumn[] {
@@ -51,6 +75,19 @@ export function eventExploreColumns(
           ? "minor-unit"
           : null,
     })),
+    ...(input.statistics ?? []).flatMap((stat): EventExploreColumn[] => {
+      const unit =
+        stat.field.path === "/amountMinor" &&
+        input.eventTargets?.every(
+          (t) =>
+            typeof t === "object" &&
+            (t.name === "@purchase" || t.name === "@refund"),
+        )
+          ? "minor-unit"
+          : null;
+      const column = statisticColumn(stat, stat.field, unit);
+      return column ? [column] : [];
+    }),
   ];
 }
 
@@ -107,7 +144,7 @@ export function orderExploreRows(
 }
 
 export function visitExploreColumns(
-  input: Pick<VisitExploreQuery, "dimensions" | "measures">,
+  input: Pick<VisitExploreQuery, "dimensions" | "measures" | "statistics">,
 ): ExploreColumn[] {
   return [
     ...(input.dimensions ?? []).map(({ id, field }): ExploreColumn => ({
@@ -142,6 +179,10 @@ export function visitExploreColumns(
             ? "ms"
             : null,
       };
+    }),
+    ...(input.statistics ?? []).flatMap((stat): ExploreColumn[] => {
+      const column = statisticColumn(stat, stat.field, "ms");
+      return column ? [column] : [];
     }),
   ];
 }

@@ -1275,3 +1275,293 @@ describe("P2 source-discriminated Explore params", () => {
     expect(dto.safeParse({ ...request, hidden: "x" }).success).toBe(false);
   });
 });
+
+describe("P3 Explore statistics in the real SQLite providers", () => {
+  const field = (path: string) =>
+    ({ kind: "property", path, valueType: "number" }) as const;
+  const duration = { kind: "visit", field: "durationMs" } as const;
+
+  it("computes Type-7 quantiles, stable time ties, weighted average, and independently compares periods", async () => {
+    const { db, env } = fixture();
+    try {
+      db.exec(
+        "INSERT INTO event_names(id,site_pk,name) VALUES (4,1,'quantile')",
+      );
+      for (const [id, at, score, weight] of [
+        ["z", 120, 4, 1],
+        ["a", 120, -2, 1],
+        ["m", 130, 0, 0],
+        ["b", 140, 2, 3],
+        ["c", 150, 4, 2],
+        ["reference", 90, 30, 1],
+      ] as const) {
+        insertFixtureEvent(db, {
+          sitePk: 1,
+          eventId: "quantile-" + id,
+          eventNameId: 4,
+          occurredAt: at,
+          properties: { score, weight },
+        });
+      }
+      const values = await queryEventExploreFromD1(
+        env,
+        "site-a",
+        query({
+          eventTargets: ["quantile"],
+          measures: [],
+          statistics: [
+            { id: "first", operation: "first", field: field("/score") },
+            { id: "last", operation: "last", field: field("/score") },
+            { id: "median", operation: "median", field: field("/score") },
+            {
+              id: "weighted",
+              operation: "weighted_avg",
+              field: field("/score"),
+              weight: field("/weight"),
+            },
+            {
+              id: "variance",
+              operation: "variance_sample",
+              field: field("/score"),
+            },
+          ],
+          comparison: { referenceTime: createQueryTime(80, 100, "UTC", 400) },
+        }),
+      );
+      expect(values.source).toBe("raw");
+      expect(values.value.rows[0]?.measures).toMatchObject({
+        first: "-2",
+        last: "4",
+        median: "2",
+      });
+      expect(Number(values.value.rows[0]?.measures.weighted)).toBeCloseTo(
+        16 / 7,
+      );
+      expect(Number(values.value.rows[0]?.measures.variance)).toBeCloseTo(6.8);
+      expect(values.value.columns.map((c) => c.statistic)).toEqual([
+        "first",
+        "last",
+        "median",
+        "weighted_avg",
+        "variance_sample",
+      ]);
+      expect(values.value.comparison?.rows[0]?.measures).toEqual({
+        first: "30",
+        last: "30",
+        median: "30",
+        weighted: "30",
+        variance: null,
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("buckets actual Event X/Y pairs, preserves explicit null and missing, and excludes other sites", async () => {
+    const { db, env } = fixture();
+    try {
+      db.exec(
+        "INSERT INTO event_names(id,site_pk,name) VALUES (4,1,'paired'),(5,2,'paired')",
+      );
+      for (const [i, props] of [
+        { x: -2, y: 9 },
+        { x: 0, y: 2 },
+        { x: 2, y: 7 },
+        { x: 4, y: 9 },
+        { x: 4, y: null },
+        { y: 9 },
+        { x: null, y: 3 },
+        { x: 8, y: -1 },
+        { x: 2 },
+      ].entries())
+        insertFixtureEvent(db, {
+          sitePk: 1,
+          eventId: "p" + i,
+          eventNameId: 4,
+          occurredAt: 200 + i,
+          properties: props,
+        });
+      insertFixtureEvent(db, {
+        sitePk: 2,
+        eventId: "foreign-paired",
+        eventNameId: 5,
+        occurredAt: 210,
+        properties: { x: 0, y: 2 },
+      });
+      const result = await queryEventExploreFromD1(
+        env,
+        "site-a",
+        query({
+          eventTargets: ["paired"],
+          statistics: [
+            {
+              id: "joint",
+              operation: "histogram_2d",
+              field: field("/x"),
+              y: field("/y"),
+              edges: [-2, 2, 4],
+              yEdges: [0, 5, 9],
+            },
+          ],
+        }),
+      );
+      const stat = result.value.rows[0]?.statistics?.joint;
+      expect(stat).toMatchObject({
+        precision: "exact",
+        densityPrecision: "histogram-derived",
+        pairedValid: 5,
+        inRange: 4,
+        xOverflow: 1,
+        yUnderflow: 1,
+        sample: { total: 9, valid: 7, missing: 1, null: 1 },
+        pairedSample: { total: 9, valid: 7, missing: 1, null: 1 },
+        bins: [
+          { count: 1, density: 1 / 5 / 4 / 5 },
+          { count: 0, density: 0 },
+          { count: 1, density: 1 / 5 / 4 / 4 },
+          { count: 2, density: 2 / 5 / 2 / 4 },
+        ],
+      });
+      expect(result.value.rows[0]?.measures.events).toBe(9);
+      expect(result.value.columns).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("keeps Visit-only guards and handles grouped empty/constant samples and distribution coverage", async () => {
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const { db, env } = fixture(trace);
+    try {
+      db.exec(
+        "UPDATE visits SET duration_ms=100 WHERE visit_id='v1'; UPDATE visits SET duration_ms=NULL WHERE visit_id='v2'",
+      );
+      const base: VisitExploreQuery = {
+        source: "visit",
+        grain: "visit",
+        measures: [],
+        context: siteQueryContext("site-a", "private-dashboard"),
+        time: createQueryTime(100, 300, "UTC", 400),
+        dimensions: [
+          { id: "path", field: { kind: "visit", field: "pathname" } },
+        ],
+      };
+      const result = await queryVisitExploreFromD1(
+        env,
+        "site-a",
+        {
+          ...base,
+          statistics: [
+            {
+              id: "c",
+              operation: "cdf",
+              field: duration,
+              edges: [0, 100, 200],
+            },
+          ],
+        },
+        {},
+      );
+      expect(result.value.rows.map((r) => r.statistics?.c)).toMatchObject([
+        {
+          precision: "histogram-derived",
+          sample: { valid: 1 },
+          bins: [
+            { count: 0, value: 0 },
+            { count: 1, value: 1 },
+          ],
+        },
+        {
+          precision: "histogram-derived",
+          sample: { valid: 0, null: 1 },
+          bins: [
+            { count: 0, value: null },
+            { count: 0, value: null },
+          ],
+        },
+      ]);
+      expect(
+        trace.preparedSql.some((sql) => /\bFROM events\b/i.test(sql)),
+      ).toBe(false);
+      const empty = await queryVisitExploreFromD1(
+        env,
+        "site-a",
+        {
+          ...base,
+          dimensions: [],
+          time: createQueryTime(2, 3, "UTC", 400),
+          statistics: [
+            { id: "box", operation: "box_summary", field: duration },
+          ],
+        },
+        {},
+      );
+      expect(empty.value.rows[0]?.statistics?.box).toMatchObject({
+        whiskers: "min_max",
+        median: null,
+        sample: { total: 0 },
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("uses exact minor-unit text for ordered statistics and fails closed on mixed currencies and oversized joint cells", async () => {
+    const { db, env } = fixture();
+    try {
+      db.exec(`UPDATE events SET properties_json='{"amountMinor":9007199254740993,"currency":"CNY"}'
+        WHERE event_id='trusted-cny'`);
+      const money = field("/amountMinor");
+      const moneyQuery = query({
+        eventTargets: [{ system: true, name: "@purchase" }],
+        measures: [],
+        dimensions: [
+          {
+            id: "currency",
+            field: { kind: "property", path: "/currency", valueType: "string" },
+          },
+        ],
+        statistics: [{ id: "first", operation: "first", field: money }],
+      });
+      const exact = await queryEventExploreFromD1(env, "site-a", moneyQuery);
+      expect(exact.value.rows[0]?.measures.first).toBe("9007199254740993");
+      await expect(
+        queryEventExploreFromD1(env, "site-a", {
+          ...moneyQuery,
+          dimensions: [],
+        }),
+      ).rejects.toMatchObject({ domainError: { kind: "invalid-input" } });
+      const edges = Array.from({ length: 21 }, (_, i) => i);
+      await expect(
+        queryEventExploreFromD1(
+          env,
+          "site-a",
+          query({
+            dimensions: [
+              {
+                id: "category",
+                field: {
+                  kind: "property",
+                  path: "/category",
+                  valueType: "string",
+                },
+              },
+            ],
+            statistics: [
+              {
+                id: "cells",
+                operation: "histogram_2d",
+                field: field("/score"),
+                y: field("/score"),
+                edges,
+                yEdges: edges,
+              },
+            ],
+          }),
+        ),
+      ).rejects.toMatchObject({ domainError: { kind: "query-cost-exceeded" } });
+    } finally {
+      db.close();
+    }
+  });
+});

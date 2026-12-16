@@ -6,7 +6,10 @@ import {
   cardSchema,
   dashboardConfigSchema,
 } from "@/lib/custom-dashboards/contract/config";
-
+import {
+  dashboardCardV2Schema,
+  dashboardConfigV2Schema,
+} from "@/lib/custom-dashboards/contract/config-v2";
 export type ApiV1CoreRouteId =
   | "core.root"
   | "core.token.get"
@@ -122,6 +125,7 @@ export const DashboardListQuerySchema = z.strictObject({
 export const DashboardGetQuerySchema = z.strictObject({
   dashboardId: z.string().min(1).max(120),
   includeConfig: z.boolean().default(false),
+  configVersion: z.literal(2).optional(),
   cardId: z.string().min(1).max(64).optional(),
 });
 export const TeamDashboardSummarySchema = z.strictObject({
@@ -141,8 +145,9 @@ export const TeamDashboardSummarySchema = z.strictObject({
   cardCount: z.number().int(),
 });
 export const TeamDashboardDetailSchema = TeamDashboardSummarySchema.extend({
-  config: dashboardConfigSchema.optional(),
-  card: cardSchema.optional(),
+  storedConfigVersion: z.number().int().optional(),
+  config: z.union([dashboardConfigSchema, dashboardConfigV2Schema]).optional(),
+  card: z.union([cardSchema, dashboardCardV2Schema]).optional(),
   cards: z
     .array(
       z.strictObject({

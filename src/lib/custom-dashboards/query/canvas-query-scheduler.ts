@@ -1,0 +1,152 @@
+/**
+ * This scheduler belongs to a single authorized canvas read. Its map is not a
+ * persistent analytics cache; do not reuse it across request lifetimes.
+ */
+export const CANVAS_EXECUTION_CONCURRENCY = 4;
+
+export function canonicalCanvasQueryKey(value: unknown): string {
+  function encode(item: unknown): unknown {
+    if (item === undefined) return ["undefined"];
+    if (item === null) return ["null"];
+    if (Array.isArray(item)) return ["array", item.map(encode)];
+    if (typeof item === "object") {
+      const prototype: unknown = Object.getPrototypeOf(item);
+      if (prototype !== Object.prototype && prototype !== null)
+        throw new Error("invalid_canvas_query_identity");
+      return [
+        "object",
+        Object.entries(item)
+          .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+          .map(([key, child]) => [key, encode(child)]),
+      ];
+    }
+    if (typeof item === "string" || typeof item === "boolean")
+      return [typeof item, item];
+    if (typeof item === "number" && Number.isFinite(item))
+      return ["number", Object.is(item, -0) ? "-0" : item];
+    throw new Error("invalid_canvas_query_identity");
+  }
+  return JSON.stringify(encode(value));
+}
+
+function abortError() {
+  return new DOMException("Canvas request cancelled", "AbortError");
+}
+
+type Listener = {
+  resolve: (value: unknown) => void;
+  reject: (error: unknown) => void;
+};
+interface Task {
+  readonly key: string;
+  readonly abort: AbortController;
+  readonly run: (signal: AbortSignal) => Promise<unknown>;
+  readonly listeners: Set<Listener>;
+  active: boolean;
+}
+
+export interface CanvasRequestScheduler {
+  request<T>(
+    trustedPartition: readonly unknown[],
+    canonicalOperation: readonly unknown[],
+    execute: (signal: AbortSignal) => Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<T>;
+}
+
+export function createCanvasRequestScheduler(): CanvasRequestScheduler {
+  let active = 0;
+  const queued: Task[] = [];
+  const tasks = new Map<string, Task>();
+
+  function pump() {
+    while (active < CANVAS_EXECUTION_CONCURRENCY && queued.length) {
+      const task = queued.shift();
+      if (!task || task.abort.signal.aborted) continue;
+      active++;
+      task.active = true;
+      void Promise.resolve()
+        .then(() => {
+          task.abort.signal.throwIfAborted();
+          return task.run(task.abort.signal);
+        })
+        .then(
+          (value) => {
+            if (tasks.get(task.key) === task) tasks.delete(task.key);
+            for (const listener of task.listeners) listener.resolve(value);
+          },
+          (error: unknown) => {
+            if (tasks.get(task.key) === task) tasks.delete(task.key);
+            for (const listener of task.listeners) listener.reject(error);
+          },
+        )
+        .finally(() => {
+          if (tasks.get(task.key) === task) tasks.delete(task.key);
+          task.listeners.clear();
+          active--;
+          pump();
+        });
+    }
+  }
+
+  return {
+    request<T>(
+      trustedPartition: readonly unknown[],
+      canonicalOperation: readonly unknown[],
+      execute: (signal: AbortSignal) => Promise<T>,
+      signal?: AbortSignal,
+    ): Promise<T> {
+      if (signal?.aborted) return Promise.reject(abortError());
+      if (!trustedPartition.length)
+        return Promise.reject(new Error("invalid_canvas_query_authority"));
+      const key = canonicalCanvasQueryKey([
+        trustedPartition,
+        canonicalOperation,
+      ]);
+      let pending = tasks.get(key);
+      if (!pending) {
+        pending = {
+          key,
+          run: execute,
+          abort: new AbortController(),
+          active: false,
+          listeners: new Set(),
+        };
+        tasks.set(key, pending);
+        queued.push(pending);
+      }
+      const task = pending;
+      const subscription = new Promise<T>((resolve, reject) => {
+        function settled() {
+          task.listeners.delete(listener);
+          signal?.removeEventListener("abort", onAbort);
+        }
+        function onAbort() {
+          settled();
+          reject(abortError());
+          if (task.listeners.size) return;
+          task.abort.abort();
+          if (tasks.get(key) === task) tasks.delete(key);
+          if (!task.active) {
+            const index = queued.indexOf(task);
+            if (index !== -1) queued.splice(index, 1);
+          }
+        }
+        const listener: Listener = {
+          resolve(value) {
+            settled();
+            resolve(value as T);
+          },
+          reject(error) {
+            settled();
+            reject(error);
+          },
+        };
+        task.listeners.add(listener);
+        signal?.addEventListener("abort", onAbort, { once: true });
+      });
+      pump();
+      return subscription;
+    },
+  };
+}

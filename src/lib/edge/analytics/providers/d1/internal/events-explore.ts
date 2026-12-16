@@ -31,6 +31,7 @@ import {
   type EventExploreRow,
   type EventFieldRef,
 } from "@/lib/edge/analytics/contract/operations/events";
+import { exploreStatisticFields } from "@/lib/edge/analytics/contract/operations/explore-statistics";
 import { readBoundedEventTotal } from "@/lib/edge/events/aggregation/hybrid";
 import type { Env } from "@/lib/edge/types";
 import { filterDocumentUsesAdvancedExpressions } from "@/lib/filter-contract/filter-types";
@@ -47,6 +48,11 @@ import {
   queryD1All,
   timeBucketCase,
 } from "./core";
+import {
+  attachExploreStatistics,
+  eventStatisticSql,
+  readExploreStatistics,
+} from "./explore-statistics";
 import { compileJsonPointerValue } from "./filter-json-pointer-value";
 import { resolveFilterSqlCoverageTime } from "./filter-sql-history";
 
@@ -94,6 +100,7 @@ function queryWindow(time: EventExploreQuery["time"]) {
 
 function projectedPropertyCount(input: EventExploreQuery): number {
   return [
+    ...exploreStatisticFields(input.statistics),
     ...(input.dimensions ?? []).map((d) => d.field),
     ...input.measures.flatMap((m) =>
       m.operation === "count" ? [] : [m.field],
@@ -229,8 +236,10 @@ async function readRows(
   env: Env,
   siteId: string,
   input: EventExploreQuery,
+  guard: () => void,
 ): Promise<EventExploreRow[]> {
   await guardReadRange(env, siteId, input);
+  guard();
   const window = queryWindow(input.time);
   const dimensions = input.dimensions ?? [];
   const buckets = input.interval
@@ -260,6 +269,25 @@ async function readRows(
     fields.push(fieldSql(m.field, undefined));
     return "f" + (fields.length - 1);
   });
+  const statistics = input.statistics ?? [];
+  const statisticFieldNames = new Map<string, string>();
+  const scalarField = (field: Parameters<typeof fieldSql>[0]) => {
+    const key = JSON.stringify(field);
+    const prior = statisticFieldNames.get(key);
+    if (prior) return prior;
+    const alias = "f" + fields.length;
+    fields.push(fieldSql(field, undefined));
+    statisticFieldNames.set(key, alias);
+    return alias;
+  };
+  const statisticValues = statistics.map((stat): [string, string?] => {
+    const x = eventStatisticSql(scalarField(stat.field));
+    if (stat.operation === "weighted_avg")
+      return [x, eventStatisticSql(scalarField(stat.weight))];
+    if (stat.operation === "histogram_2d")
+      return [x, eventStatisticSql(scalarField(stat.y))];
+    return [x];
+  });
   const projectedFields = fields.map((f, i) => `${f.sql} AS f${i}`);
   const malformed = fields.map(
     (f, i) =>
@@ -287,32 +315,74 @@ async function readRows(
       return `count(DISTINCT ${v}) AS ${alias}`;
     return `CAST(${m.operation}(${v}) AS TEXT) AS ${alias}`;
   });
-  const sql = `${source.cte},
+  const ctes = `${source.cte},
 bounded AS MATERIALIZED (
   SELECT e.*, (SELECT source FROM events WHERE event_pk=e.event_pk) AS fact_source,
     CASE WHEN EXISTS(SELECT 1 FROM visits v WHERE v.site_pk=e.site_pk AND v.visit_id=e.visit_id) THEN e.visit_id END AS linked_visit
   FROM filtered_events e ${selector} LIMIT ${MAX_FACTS + 1}
 ), projected AS MATERIALIZED (
-  SELECT fe.linked_visit,fe.session_id,fe.visitor_id${projectedFields.length ? "," + projectedFields.join(",") : ""}
+  SELECT fe.linked_visit,fe.session_id,fe.visitor_id${statistics.length ? ",fe.occurred_at,fe.event_id" : ""}${projectedFields.length ? "," + projectedFields.join(",") : ""}
   FROM bounded fe ${input.grain === "visit" ? "WHERE fe.linked_visit IS NOT NULL" : ""}
-)
-SELECT ${[
+)`;
+  const aggregateFields = [
     ...dimensionNames,
     ...measures,
     "(SELECT count(*) FROM bounded) AS candidate_count",
     ...malformed.map((f, i) => f + " AS bad" + i),
     ...longValues.map((f, i) => f + " AS len" + i),
-  ].join(",")}
-FROM projected
-${dimensionNames.length ? "GROUP BY " + dimensionNames.flatMap((name) => [`json_extract(${name},'$.t')`, `json_extract(${name},'$.v')`]).join(",") : ""}
-LIMIT ${MAX_GROUPS + 1}`;
+  ];
+  const groupBy = dimensionNames.flatMap((name) => [
+    `json_extract(${name},'$.t')`,
+    `json_extract(${name},'$.v')`,
+  ]);
+  const aggregateSql = `SELECT ${aggregateFields.join(",")} FROM projected
+    ${groupBy.length ? "GROUP BY " + groupBy.join(",") : ""} LIMIT ${MAX_GROUPS + 1}`;
+  const aggregateColumns = aggregateFields.map(
+    (field) => / AS (\w+)$/i.exec(field)?.[1] ?? field,
+  );
+  const rawDims = (values: readonly unknown[]) =>
+    dimensions.map((d, i) =>
+      dimensionValue(
+        values[i],
+        buckets,
+        d.field.kind === "event" && d.field.field === "occurredAt",
+      ),
+    );
+  const bindings = [
+    ...source.bindings,
+    ...(targets ? [JSON.stringify(targets)] : []),
+    ...fields.flatMap((f) => f.bindings),
+  ];
   let raw: Record<string, unknown>[];
+  let resultByKey:
+    Awaited<ReturnType<typeof readExploreStatistics>>["byKey"] | undefined;
   try {
-    raw = await queryD1All<Record<string, unknown>>(env, sql, [
-      ...source.bindings,
-      ...(targets ? [JSON.stringify(targets)] : []),
-      ...fields.flatMap((f) => f.bindings),
-    ]);
+    if (statistics.length) {
+      const result = await readExploreStatistics(
+        env,
+        {
+          ctes,
+          aggregateSql,
+          aggregateColumns,
+          groupBy,
+          dimensions: dimensionNames,
+          from: "projected",
+          chronological: "occurred_at,event_id",
+          values: statisticValues,
+          onGroup: (values) => JSON.stringify(rawDims(values)),
+        },
+        bindings,
+        statistics,
+        guard,
+      );
+      raw = result.aggregates;
+      resultByKey = result.byKey;
+    } else
+      raw = await queryD1All<Record<string, unknown>>(
+        env,
+        `${ctes} ${aggregateSql}`,
+        bindings,
+      );
   } catch (error) {
     if (error instanceof Error && /integer overflow/i.test(error.message))
       invalid("measures", "numeric_integer_overflow");
@@ -332,40 +402,38 @@ LIMIT ${MAX_GROUPS + 1}`;
   )
     tooExpensive();
   return raw.map((r) => {
-    const values = dimensions.map((d, i) =>
-      dimensionValue(
-        r[dimensionNames[i]!],
-        buckets,
-        d.field.kind === "event" && d.field.field === "occurredAt",
-      ),
+    const values = rawDims(dimensionNames.map((id) => r[id]));
+    return attachExploreStatistics(
+      {
+        key: JSON.stringify(values),
+        dimensions: Object.fromEntries(
+          dimensions.map((d, i) => [d.id, values[i]!]),
+        ),
+        measures: Object.fromEntries(
+          input.measures.map((m, i) => {
+            const value = r["m" + i];
+            if (value === null || value === undefined) return [m.id, null];
+            if (m.operation === "count" || m.operation === "count_distinct")
+              return [m.id, Number(value)];
+            const decimal = String(value);
+            if (
+              !/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(decimal) ||
+              !Number.isFinite(Number(decimal))
+            )
+              invalid("measures", "non_finite_numeric_result");
+            return [m.id, decimal];
+          }),
+        ),
+      },
+      resultByKey,
     );
-    return {
-      key: JSON.stringify(values),
-      dimensions: Object.fromEntries(
-        dimensions.map((d, i) => [d.id, values[i]!]),
-      ),
-      measures: Object.fromEntries(
-        input.measures.map((m, i) => {
-          const value = r["m" + i];
-          if (value === null || value === undefined) return [m.id, null];
-          if (m.operation === "count" || m.operation === "count_distinct")
-            return [m.id, Number(value)];
-          const decimal = String(value);
-          if (
-            !/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(decimal) ||
-            !Number.isFinite(Number(decimal))
-          )
-            invalid("measures", "non_finite_numeric_result");
-          return [m.id, decimal];
-        }),
-      ),
-    };
   });
 }
 
 function canUseHybrid(input: EventExploreQuery): boolean {
   return (
     input.grain === "event" &&
+    !input.statistics?.length &&
     !input.filters?.root &&
     !input.scopePlan?.requiresRawSource &&
     (!input.scopePreference ||
@@ -384,6 +452,7 @@ async function readResultRows(
   env: Env,
   siteId: string,
   input: EventExploreQuery,
+  guard: () => void,
 ): Promise<{ rows: EventExploreRow[]; source: "raw" | "rollup" | "mixed" }> {
   checkRangeBudget(input);
   if (canUseHybrid(input)) {
@@ -431,7 +500,7 @@ async function readResultRows(
       source: result.source,
     };
   }
-  return { rows: await readRows(env, siteId, input), source: "raw" };
+  return { rows: await readRows(env, siteId, input, guard), source: "raw" };
 }
 
 async function referenceInput(
@@ -498,6 +567,7 @@ export async function queryEventExploreFromD1(
     grain: input.grain,
     dimensions: input.dimensions,
     measures: input.measures,
+    statistics: input.statistics,
     interval: input.interval,
     sort: input.sort,
     page: input.page
@@ -559,8 +629,11 @@ export async function queryEventExploreFromD1(
         range.endExclusiveMs - range.startMs,
         refRange ? refRange.endExclusiveMs - refRange.startMs : 0,
       ),
-      metricCount: input.measures.length,
-      projectionFields: input.measures.length + (input.dimensions?.length ?? 0),
+      metricCount: input.measures.length + (input.statistics?.length ?? 0),
+      projectionFields:
+        input.measures.length +
+        (input.dimensions?.length ?? 0) +
+        exploreStatisticFields(input.statistics).length,
       dimensionCardinality: Math.max(1, (input.dimensions?.length ?? 0) * 10),
       eventPayloadComplexity: Math.max(1, projectedPropertyCount(input)),
       pageLimit: limit,
@@ -597,6 +670,7 @@ export async function queryEventExploreFromD1(
     input.grain,
     input.dimensions,
     input.measures,
+    ...(input.statistics?.length ? [input.statistics] : []),
     input.interval,
     input.sort,
     input.comparison,
@@ -619,7 +693,7 @@ export async function queryEventExploreFromD1(
     },
   );
   guard();
-  const current = await readResultRows(env, siteId, input);
+  const current = await readResultRows(env, siteId, input, guard);
   guard();
   const rows = orderEventExploreRows(current.rows, input);
   const start = cursor ? rows.findIndex((r) => r.key === cursor.key) + 1 : 0;
@@ -634,7 +708,7 @@ export async function queryEventExploreFromD1(
   let resultSource = current.source;
   if (reference && ref) {
     guard();
-    const referenceResult = await readResultRows(env, siteId, ref);
+    const referenceResult = await readResultRows(env, siteId, ref, guard);
     guard();
     const refRows = orderEventExploreRows(referenceResult.rows, input);
     if (refRows.length > limit) tooExpensive();

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { buildDemoCanvasEvents } from "@/lib/demo/realtime/canvas-events";
 import { createDemoSiteEventFacts } from "@/lib/demo/realtime/events-facts";
 import { buildDemoFactDataset } from "@/lib/demo/realtime/fact-builder";
 import { guardEventExploreExecution } from "@/lib/edge/analytics/application/event-explore-policy";
@@ -35,13 +36,14 @@ describe("isolated demo Event Explore", () => {
       from,
       now,
     ).filter((e) => e.occurredAt >= from && e.occurredAt < now);
+    const model = buildDemoCanvasEvents(siteId, dataset.visits, from, now);
     const result = executeDemoEventExplore(siteId, base, now);
     expect(facts.length).toBeGreaterThan(0);
     expect(result).toMatchObject({
       status: 200,
       payload: {
         ok: true,
-        data: { rows: [{ measures: { n: facts.length } }] },
+        data: { rows: [{ measures: { n: facts.length + model.length } }] },
         meta: { source: "mock" },
       },
     });
@@ -55,7 +57,16 @@ describe("isolated demo Event Explore", () => {
       from,
       now,
     ).filter((e) => e.occurredAt >= from && e.occurredAt < now);
-    const visits = new Set(facts.map((e) => e.visit.visitId)).size;
+    const model = buildDemoCanvasEvents(
+      siteId,
+      buildDemoFactDataset(siteId, from, now).visits,
+      from,
+      now,
+    );
+    const visits = new Set([
+      ...facts.map((e) => e.visit.visitId),
+      ...model.flatMap((e) => (e.visit ? [e.visit.visitId] : [])),
+    ]).size;
     expect(
       executeDemoEventExplore(
         siteId,

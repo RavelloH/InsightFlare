@@ -1,4 +1,11 @@
 import {
+  EXPLORE_MAX_1D_EDGES,
+  EXPLORE_MAX_2D_EDGES,
+  EXPLORE_MAX_DISTRIBUTION_CELLS,
+  EXPLORE_MAX_STATS_AND_MEASURES,
+  type ExploreStatisticValue,
+} from "@/lib/analytics/explore-statistic-contract";
+import {
   EVENT_EXPLORE_DEADLINE_MS,
   eventExploreProjectionDenied,
   visitExploreProjectionDenied,
@@ -14,6 +21,34 @@ import {
 import { STORED_EVENT_SOURCES } from "@/lib/events/registry";
 
 import type { ScopePrincipal } from "./contract";
+
+const statistics = {
+  median: "Type-7 50th percentile.",
+  percentile:
+    "Supply percentile from 0 to 1. Type-7 ranks and linearly interpolates valid values.",
+  variance_population:
+    "Population variance divides squared deviations by n. The unit is squared.",
+  variance_sample:
+    "Sample variance divides by n-1; fewer than two valid values gives null.",
+  stddev_population: "Square root of population variance; original field unit.",
+  stddev_sample:
+    "Square root of sample variance; fewer than two valid values gives null.",
+  weighted_avg:
+    "Supply a numeric weight field. Pair value and weight on the same fact; weights must be nonnegative and positive total weight is required.",
+  first: "First valid value by fact time, with stable fact ID breaking ties.",
+  last: "Last valid value by fact time, with stable fact ID breaking ties.",
+  range: "Maximum minus minimum of valid facts.",
+  iqr: "Type-7 upper quartile minus lower quartile.",
+  box_summary:
+    "Actual minimum, Type-7 quartiles, median, and maximum; min/max whiskers, no fabricated outliers.",
+  histogram:
+    "Supply explicit increasing finite edges; bins are [lower,upper), with the final upper edge included.",
+  histogram_2d:
+    "Supply a second numeric field y and independently ordered edges and yEdges. Each cell counts X/Y pairs from the same fact, not multiplied marginal distributions.",
+  density:
+    "Density uses actual bin counts over all valid observations, divided by bin width. This is a histogram-derived approximation, not KDE.",
+  cdf: "A histogram-derived CDF accumulates bin and underflow mass over all valid observations. Overflow is not silently normalized away.",
+} satisfies Record<ExploreStatisticValue["operation"], string>;
 
 export function describeExplore(principal: ScopePrincipal) {
   const context = siteQueryContext("<site id>", "api-v1");
@@ -34,6 +69,25 @@ export function describeExplore(principal: ScopePrincipal) {
           dimensions: [{ id: "field", field: { kind: "visit", field } }],
         }),
     );
+  const visitNumericFields = VISIT_EXPLORE_NUMERIC_FIELDS.filter(
+    (field) =>
+      !visitExploreProjectionDenied(supported, {
+        measures: [],
+        statistics: [
+          { id: "field", operation: "first", field: { kind: "visit", field } },
+        ],
+      }),
+  );
+  const eventNumericFields = !eventExploreProjectionDenied(supported, {
+    measures: [],
+    statistics: [
+      {
+        id: "field",
+        operation: "first",
+        field: { kind: "property", path: "/metric", valueType: "number" },
+      },
+    ],
+  });
   return {
     sources: {
       visit: {
@@ -46,19 +100,8 @@ export function describeExplore(principal: ScopePrincipal) {
               dimensions: [{ id: "field", field: { kind: "visit", field } }],
             }),
         ),
-        numericFields: VISIT_EXPLORE_NUMERIC_FIELDS.filter(
-          (field) =>
-            !visitExploreProjectionDenied(supported, {
-              dimensions: [],
-              measures: [
-                {
-                  id: "field",
-                  operation: "sum",
-                  field: { kind: "visit", field },
-                },
-              ],
-            }),
-        ),
+        numericFields: visitNumericFields,
+        statisticGrains: visitNumericFields.length ? ["visit"] : [],
       },
       event: {
         grains: ["event", "visit"],
@@ -72,6 +115,7 @@ export function describeExplore(principal: ScopePrincipal) {
           "Use observed eventKey values from event_types. Explore alone normalizes custom:/system: tags in eventTargets; bare untagged names select ordinary events, and a system object explicitly selects a registered system event. Other name-only MCP queries do not accept Explore's target syntax.",
         aggregates: ["count", "count_distinct", "sum", "avg", "min", "max"],
         countEntities: ["event", "visit", "session", "visitor"],
+        statisticGrains: eventNumericFields ? ["event"] : [],
         dimensions: {
           event: eventFields,
           linkedVisit: linkedVisitFields,
@@ -82,7 +126,35 @@ export function describeExplore(principal: ScopePrincipal) {
       },
     },
     maxDimensions: 3,
-    maxMeasures: 5,
+    maxMeasures: EXPLORE_MAX_STATS_AND_MEASURES,
+    statistics: {
+      operations:
+        visitNumericFields.length || eventNumericFields ? statistics : {},
+      limits: {
+        measuresPlusStatistics: EXPLORE_MAX_STATS_AND_MEASURES,
+        distributionsPerQuery: 1,
+        maxEdges1D: EXPLORE_MAX_1D_EDGES,
+        maxEdgesPerAxis2D: EXPLORE_MAX_2D_EDGES,
+        maxGroupBinCellsPerPeriod: EXPLORE_MAX_DISTRIBUTION_CELLS,
+      },
+      parameters:
+        "Use {id,operation,field,...} in statistics and measures: [] for a stats-only request. Supply fields and edges appropriate to the selected operation. IDs must be unique across dimensions, measures and statistics.",
+      distributionRoles: {
+        histogram: ["interval", "count"],
+        density: ["interval", "value"],
+        cdf: ["interval", "value"],
+        histogram_2d: ["x", "y", "count", "density"],
+        box_summary: ["lower", "q1", "median", "q3", "upper"],
+      },
+      output:
+        "Each grouped row has statistics keyed by ID; scalar values also appear in measures and have a statistic column. Keep integer/decimal strings intact. Distribution bins include intervals, counts and explicit underflow/overflow; paired statistics report valid pairs and per-axis null/missing counts. Empty or unrepresentable densities are null, not zero.",
+      pairedDensity:
+        "2D counts are exact. Optional visual use of the returned density divides cell mass by both widths, over all valid pairs, and is marked histogram-derived.",
+      coverage:
+        "New statistics read authorized bounded facts, not hourly averages. Compare periods separately; do not merge rates, percentiles or box summaries across groups. Range, projection, result bytes, deadline and cells still have independent budgets.",
+      errorRecovery:
+        "For budget errors narrow the time range or reduce groups/bins. For invalid statistics check operand types, field scope, strictly increasing finite edges and weight signs. Validate/explain do not scan facts, estimate true volume, or guarantee execution.",
+    },
     maxPageSize: 100,
     rawBudget: {
       days: 90,
@@ -123,6 +195,55 @@ export function describeExplore(principal: ScopePrincipal) {
           { id: "origin", field: { kind: "event", field: "source" } },
         ],
       },
+      ...(visitNumericFields.length
+        ? {
+            visitDurationMedian: {
+              source: "visit",
+              measures: [],
+              statistics: [
+                {
+                  id: "durationMedian",
+                  operation: "median",
+                  field: { kind: "visit", field: "durationMs" },
+                },
+              ],
+            },
+          }
+        : {}),
+      ...(eventNumericFields
+        ? {
+            pairedEventDistribution: {
+              source: "event",
+              grain: "event",
+              eventTargets: ["custom:inference"],
+              measures: [],
+              statistics: [
+                {
+                  id: "latency95",
+                  operation: "percentile",
+                  percentile: 0.95,
+                  field: {
+                    kind: "property",
+                    path: "/durationMs",
+                    valueType: "number",
+                  },
+                },
+                {
+                  id: "latencyByTokens",
+                  operation: "histogram_2d",
+                  field: {
+                    kind: "property",
+                    path: "/durationMs",
+                    valueType: "number",
+                  },
+                  y: { kind: "property", path: "/tokens", valueType: "number" },
+                  edges: [0, 250, 1000, 5000],
+                  yEdges: [0, 500, 2000, 10000],
+                },
+              ],
+            },
+          }
+        : {}),
       linkedVisits: {
         source: "event",
         grain: "visit",
@@ -143,7 +264,9 @@ export function describeExplore(principal: ScopePrincipal) {
       "Visit Explore reads exact Visit facts; existing Visit hourly rollups do not prove those facts are current. Event budgets apply when the plan reads Event evidence, not to proven Visit-only plans.",
       "Execute supports comparison and paged results. Keep the complete query unchanged with the returned cursor. The request time is frozen; contents may change as facts arrive.",
       "OAuth event payload projection/filtering needs analytics_detail:read and event_schema:read. Saved filters require analysis:read.",
-      "Exact money amounts are integer minor-unit text and cannot mix currencies. Queries exceeding bounded range, candidate or result limits fail instead of returning truncated totals.",
+      "System purchase/refund amounts are exact minor-unit text. Select only registered system revenue events and group by currency. Statistics on those amounts support first, last and range; do not substitute an approximate mean or FX conversion.",
+      "Every statistical operand, including a weight or the second paired field, must be authorized. Event statistics require numeric payload access and Event grain, not linked Visit grain.",
+      "Queries exceeding bounded range, candidate or result limits fail instead of returning truncated totals.",
       "Validate/explain do not read facts and do not promise the query fits a cost budget.",
     ],
   };

@@ -2,16 +2,26 @@ import { z } from "zod";
 
 import { AgentValidationError } from "@/lib/agent/validation/issues";
 import {
-  cardSchema,
   DASHBOARD_CONFIG_VERSION,
   type DashboardConfig,
-  dashboardConfigSchema,
-  parseDashboardConfig,
+  type DataSource,
 } from "@/lib/custom-dashboards/contract/config";
 import {
-  createDashboardInputSchema,
-  updateDashboardInputSchema,
-} from "@/lib/custom-dashboards/contract/resource";
+  DASHBOARD_CONFIG_VERSION_V2,
+  dashboardCardInputSchema,
+  type DashboardConfigV2,
+  dashboardConfigV2Schema,
+  isDashboardConfigV2,
+  migrateDashboardCardV1,
+  migrateDashboardConfigV1,
+  normalizeDashboardConfig,
+  projectLegacyDashboardConfig,
+  serializeDashboardConfigV2,
+} from "@/lib/custom-dashboards/contract/config-v2";
+import {
+  createCanvasDashboardInputSchema,
+  updateCanvasDashboardInputSchema,
+} from "@/lib/custom-dashboards/contract/resource-v2";
 import { LAYOUT_COLUMN_COUNTS } from "@/lib/custom-dashboards/contract/sizes";
 import {
   cardIssues,
@@ -22,13 +32,15 @@ import {
   solveLayout,
 } from "@/lib/custom-dashboards/layout/solver";
 import {
+  type CanvasCardReadOptions,
   type DashboardQuery,
+  readCanvasCardData,
   readDashboardCardData,
 } from "@/lib/custom-dashboards/server/card-data";
 import {
+  canvasConfigProblem,
   configProblem,
   configSources,
-  serializeConfig,
 } from "@/lib/custom-dashboards/server/dashboards";
 import { createDatabaseRuntime, D1_MAX_BOUND_PARAMETERS } from "@/lib/db";
 import type { Env } from "@/lib/edge/types";
@@ -50,6 +62,8 @@ export type DashboardAccess = {
   /** Only a dynamic team authorization can authorize whole-team data sources. */
   allowWholeTeam: boolean;
   executeQuery?: DashboardQuery;
+  executeCanvasExplore?: CanvasCardReadOptions["executeExplore"];
+  signal?: AbortSignal;
   capturedAtMs?: number;
 };
 type Row = {
@@ -71,6 +85,7 @@ type Input = {
   id?: string;
   view?: string;
   includeConfig?: boolean;
+  configVersion?: 2;
   cardId?: string;
   timeRange?: unknown;
   action?: "create" | "update";
@@ -87,7 +102,10 @@ const projection =
   "id,owner_user_id AS ownerUserId,team_id AS teamId,visibility,name,description,icon,config_json AS configJson,config_version AS configVersion,revision,created_at AS createdAt,updated_at AS updatedAt";
 
 function omitDerivedField(schema: z.ZodType, field: string) {
-  const result = z.toJSONSchema(schema, { io: "input" });
+  const result = z.toJSONSchema(schema, {
+    io: "input",
+    unrepresentable: "any",
+  });
   if (result.properties && typeof result.properties === "object")
     result.properties = Object.fromEntries(
       Object.entries(result.properties).filter(([key]) => key !== field),
@@ -99,7 +117,7 @@ function omitDerivedField(schema: z.ZodType, field: string) {
 const cardEdit = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("upsert"),
-    card: cardSchema,
+    card: dashboardCardInputSchema,
     size: z.enum(["cube", "fat", "tall", "bigCube"]).optional(),
   }),
   z.strictObject({
@@ -109,8 +127,9 @@ const cardEdit = z.discriminatedUnion("action", [
 ]);
 const cardEdits = z.array(cardEdit).min(1).max(20);
 function applyCardEdits(
-  config: DashboardConfig,
+  config: DashboardConfigV2,
   edits: z.infer<typeof cardEdits>,
+  storedVersion: number,
 ) {
   const next = structuredClone(config);
   const seen = new Set<string>();
@@ -134,12 +153,20 @@ function applyCardEdits(
         );
       }
     } else {
+      const replacement = edit.card;
+      const legacy = "slots" in replacement;
+      if (legacy && storedVersion === DASHBOARD_CONFIG_VERSION_V2)
+        throw Error("conflict");
+      const card =
+        "slots" in replacement
+          ? migrateDashboardCardV1(replacement)
+          : replacement;
       if (index < 0) {
         if (!edit.size) throw Error("invalid_input");
-        next.cards.push(edit.card);
+        next.cards.push(card);
         next.layout.items.push({ cardId: id, size: edit.size });
       } else {
-        next.cards[index] = edit.card;
+        next.cards[index] = card;
         if (edit.size) {
           const item = next.layout.items.find((item) => item.cardId === id);
           if (!item) throw Error("invalid_input");
@@ -148,12 +175,15 @@ function applyCardEdits(
       }
     }
   }
-  return dashboardConfigSchema.parse(next);
+  return dashboardConfigV2Schema.parse(next);
 }
 export const dashboardWriteSchemas = () => ({
-  create: omitDerivedField(createDashboardInputSchema, "teamId"),
-  update: omitDerivedField(updateDashboardInputSchema, "expectedRevision"),
-  cardEdits: z.toJSONSchema(cardEdits, { io: "input" }),
+  create: omitDerivedField(createCanvasDashboardInputSchema, "teamId"),
+  update: omitDerivedField(
+    updateCanvasDashboardInputSchema,
+    "expectedRevision",
+  ),
+  cardEdits: z.toJSONSchema(cardEdits, { io: "input", unrepresentable: "any" }),
 });
 
 export async function runDashboardResource(
@@ -213,10 +243,10 @@ export async function runDashboardResource(
     if (!allowedSites.has(id)) allowedSites.set(id, new Set(resolved.siteIds));
     return allowedSites.get(id)!;
   }
-  async function checkSources(config: DashboardConfig) {
+  async function checkSourceSet(sources: Iterable<DataSource>) {
     const sites = new Set<string>();
     const teams = new Set<string>();
-    for (const source of configSources(config).values()) {
+    for (const source of sources) {
       if (source.type === "team") teams.add(source.teamId);
       else
         for (const id of source.type === "site"
@@ -271,14 +301,18 @@ export async function runDashboardResource(
     }
     return true;
   }
+  const checkSources = (config: DashboardConfigV2 | DashboardConfig) =>
+    checkSourceSet(configSources(config).values());
   async function getConfig(row: Row) {
-    if (row.configVersion !== DASHBOARD_CONFIG_VERSION) return null;
-    const parsed = parseDashboardConfig(row.configJson);
-    return parsed.ok && (await checkSources(parsed.config))
-      ? parsed.config
+    const normalized = normalizeDashboardConfig(
+      row.configJson,
+      row.configVersion,
+    );
+    return normalized.ok && (await checkSources(normalized.config))
+      ? normalized.config
       : null;
   }
-  function summarize(row: Row, config: DashboardConfig) {
+  function summarize(row: Row, config: DashboardConfigV2) {
     const isOwner = row.ownerUserId === actor;
     return {
       id: row.id,
@@ -301,24 +335,39 @@ export async function runDashboardResource(
       cardCount: config.cards.length,
     };
   }
-  function detail(row: Row, config: DashboardConfig) {
+  function detail(row: Row, config: DashboardConfigV2) {
     const base = summarize(row, config);
+    const legacy =
+      input.configVersion !== 2 &&
+      row.configVersion === DASHBOARD_CONFIG_VERSION
+        ? projectLegacyDashboardConfig(config)
+        : null;
+    const viewConfig = legacy ?? config;
     const card = input.cardId
-      ? config.cards.find((card) => card.id === input.cardId)
+      ? viewConfig.cards.find((card) => card.id === input.cardId)
       : undefined;
     if (input.cardId && !card) throw Error("unavailable");
     return {
       data: {
         ...base,
+        configVersion: legacy ? 1 : DASHBOARD_CONFIG_VERSION_V2,
+        ...(row.configVersion !== (legacy ? 1 : DASHBOARD_CONFIG_VERSION_V2)
+          ? { storedConfigVersion: row.configVersion }
+          : {}),
         ...(input.includeConfig
-          ? { config }
+          ? { config: viewConfig }
           : card
             ? { card }
             : {
-                cards: config.cards.map(({ id, title, visualization }) => ({
+                cards: viewConfig.cards.map(({ id, title, visualization }) => ({
                   id,
                   title,
-                  visualization: visualization.type,
+                  visualization:
+                    "presetId" in visualization
+                      ? visualization.presetId
+                      : "type" in visualization
+                        ? visualization.type
+                        : (visualization.presetHint ?? "spec"),
                 })),
               }),
       },
@@ -368,7 +417,7 @@ export async function runDashboardResource(
       cursor: hasMore ? (page[processed - 1]?.id ?? null) : null,
     };
   }
-  function layoutPreview(config: DashboardConfig) {
+  function layoutPreview(config: DashboardConfig | DashboardConfigV2) {
     return LAYOUT_COLUMN_COUNTS.map((columns) => {
       const solved = solveLayout(
         effectiveLayoutItems(config.layout, columns),
@@ -384,8 +433,17 @@ export async function runDashboardResource(
       };
     });
   }
-  async function validate(config: DashboardConfig) {
-    if (configProblem(config)) {
+  async function validate(
+    config: DashboardConfig | DashboardConfigV2,
+    previous?: DashboardConfigV2,
+  ) {
+    const isV2 = isDashboardConfigV2(config);
+    if (isV2 && canvasConfigProblem(config, previous))
+      throw new AgentValidationError(
+        [{ path: ["data", "config"], reason: "invalid-canvas-config" }],
+        { topic: "dashboard", item: "bindings" },
+      );
+    if (!isV2 && configProblem(config)) {
       const issues: { path: (string | number)[]; reason: string }[] =
         config.cards.flatMap((card, index) =>
           cardIssues(card).map((issue) => ({
@@ -433,8 +491,9 @@ export async function runDashboardResource(
         { topic: "dashboard", item: "bindings" },
       );
     }
-    if (!(await checkSources(config))) throw Error("denied");
-    const json = serializeConfig(config);
+    const normalized = isV2 ? config : migrateDashboardConfigV1(config);
+    if (!(await checkSources(normalized))) throw Error("denied");
+    const json = serializeDashboardConfigV2(normalized);
     if (json === null) throw Error("response_too_large");
     return json;
   }
@@ -442,7 +501,7 @@ export async function runDashboardResource(
     if (input.id || input.expectedVersion) throw Error("invalid_input");
     const body = z.record(z.string(), z.unknown()).parse(input.data);
     if (Object.hasOwn(body, "teamId")) throw Error("invalid_input");
-    const data = createDashboardInputSchema.parse({ ...body, teamId });
+    const data = createCanvasDashboardInputSchema.parse({ ...body, teamId });
     const configJson = await validate(data.config);
     if (input.dryRun)
       return {
@@ -480,7 +539,7 @@ export async function runDashboardResource(
           data.description,
           data.icon,
           configJson,
-          DASHBOARD_CONFIG_VERSION,
+          DASHBOARD_CONFIG_VERSION_V2,
         ],
       }),
     );
@@ -497,17 +556,52 @@ export async function runDashboardResource(
   if (!config) throw Error("unavailable");
   if (operation === "get_resource") {
     if (input.view === "data" || input.view === "both") {
-      if (!input.cardId || input.includeConfig || !access.executeQuery)
+      const executeQuery = access.executeQuery;
+      if (!input.cardId || input.includeConfig || !executeQuery)
         throw Error("invalid_input");
       const card = config.cards.find((card) => card.id === input.cardId);
       if (!card) throw Error("unavailable");
-      const data = await readDashboardCardData(
-        config,
-        card,
-        access.executeQuery,
-        input.timeRange,
-        access.capturedAtMs ?? Date.now(),
+      const legacy =
+        row.configVersion === DASHBOARD_CONFIG_VERSION &&
+        input.configVersion !== 2
+          ? projectLegacyDashboardConfig(config)
+          : null;
+      const legacyCard = legacy?.cards.find(
+        (entry) => entry.id === input.cardId,
       );
+      const data =
+        legacy && legacyCard
+          ? await readDashboardCardData(
+              legacy,
+              legacyCard,
+              executeQuery,
+              input.timeRange,
+              access.capturedAtMs ?? Date.now(),
+            )
+          : await readCanvasCardData(config, card, {
+              nowMs: access.capturedAtMs ?? Date.now(),
+              timeRange: input.timeRange,
+              signal: access.signal,
+              authorize: async (intent) => {
+                const source: DataSource =
+                  intent.kind === "explore"
+                    ? { type: "site", siteId: intent.siteId }
+                    : intent.input.subject.type === "site"
+                      ? { type: "site", siteId: intent.input.subject.id }
+                      : { type: "team", teamId: intent.input.subject.id };
+                return (await checkSourceSet([source]))
+                  ? [
+                      actor ?? null,
+                      access.grantId ?? null,
+                      teamId,
+                      "dashboard-resource",
+                      source,
+                    ]
+                  : null;
+              },
+              executeFixed: executeQuery,
+              executeExplore: access.executeCanvasExplore,
+            });
       return {
         data,
         version: revisionVersion(row.revision),
@@ -551,20 +645,32 @@ export async function runDashboardResource(
   const { cardEdits: edits, ...metadata } = body;
   if (edits !== undefined && metadata.config !== undefined)
     throw Error("invalid_input");
-  const patch = updateDashboardInputSchema.parse({
+  const patch = updateCanvasDashboardInputSchema.parse({
     ...metadata,
     ...(edits === undefined
       ? {}
-      : { config: applyCardEdits(config, cardEdits.parse(edits)) }),
+      : {
+          config: applyCardEdits(
+            config,
+            cardEdits.parse(edits),
+            row.configVersion,
+          ),
+        }),
     expectedRevision: row.revision,
   });
+  if (
+    patch.config &&
+    row.configVersion === DASHBOARD_CONFIG_VERSION_V2 &&
+    !isDashboardConfigV2(patch.config)
+  )
+    throw Error("conflict");
   if (
     Object.keys(patch).length < 2 ||
     (teamId === null && patch.visibility === "team")
   )
     throw Error("invalid_input");
   const configJson = patch.config
-    ? await validate(patch.config)
+    ? await validate(patch.config, config)
     : row.configJson;
   if (input.dryRun) {
     const next = patch.config ?? config;
@@ -597,13 +703,14 @@ export async function runDashboardResource(
     };
   }
   const result = await db.run({
-    sql: "UPDATE dashboards SET name=?,description=?,icon=?,visibility=?,config_json=?,revision=revision+1,updated_at=unixepoch() WHERE id=? AND team_id IS ? AND owner_user_id=? AND revision=?",
+    sql: "UPDATE dashboards SET name=?,description=?,icon=?,visibility=?,config_json=?,config_version=?,revision=revision+1,updated_at=unixepoch() WHERE id=? AND team_id IS ? AND owner_user_id=? AND revision=?",
     bindings: [
       patch.name ?? row.name,
       patch.description ?? row.description,
       patch.icon ?? row.icon,
       patch.visibility ?? row.visibility,
       configJson,
+      patch.config ? DASHBOARD_CONFIG_VERSION_V2 : row.configVersion,
       row.id,
       teamId,
       row.ownerUserId,

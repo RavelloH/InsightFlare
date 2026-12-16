@@ -16,7 +16,10 @@ export interface DashboardComparisonQuery {
   readonly filters: FilterDocument;
 }
 
-function previousComparisonWindow(window: TimeWindow): TimeWindow | null {
+/** Shared boundary for explicit prior-period comparisons in Dashboard/Canvas. */
+export function previousComparisonWindow(
+  window: TimeWindow,
+): TimeWindow | null {
   const from = Math.max(0, Math.floor(window.from));
   const to = Math.max(from + 1, Math.floor(window.to));
   const span = Math.max(1, to - from);

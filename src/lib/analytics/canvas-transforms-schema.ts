@@ -1,0 +1,362 @@
+import { z } from "zod";
+
+import {
+  CANVAS_FORMULA_LIMITS,
+  isCanvasFormulaVariable,
+} from "./canvas-formula";
+import { columnRefSchema } from "./dataset";
+
+export const CANVAS_TRANSFORM_LIMITS = {
+  nodes: 16,
+  depth: 8,
+  rows: 1_000,
+  columns: 32,
+  cells: 32_000,
+  work: 250_000,
+  issues: 40,
+} as const;
+
+const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+const output = id;
+const fields = z
+  .array(id)
+  .max(16)
+  .refine((values) => new Set(values).size === values.length);
+const orderedFields = z
+  .array(
+    z.strictObject({
+      fieldId: id,
+      direction: z.enum(["asc", "desc"]),
+      absent: z.enum(["first", "last"]),
+    }),
+  )
+  .min(1)
+  .max(8);
+const scalar = z.union([
+  z.string().max(1_000),
+  z.number().finite(),
+  z.boolean(),
+]);
+
+function transform<const K extends string, P extends z.ZodType>(
+  kind: K,
+  arity: number | { min: number; max: number },
+  params: P,
+) {
+  return z.strictObject({
+    id,
+    kind: z.literal(kind),
+    inputs: z
+      .array(id)
+      .min(typeof arity === "number" ? arity : arity.min)
+      .max(typeof arity === "number" ? arity : arity.max)
+      .refine((values) => new Set(values).size === values.length),
+    params,
+  });
+}
+
+const keyPairs = z.array(z.strictObject({ left: id, right: id })).max(8);
+const variable = z.strictObject({
+  name: z.string().refine(isCanvasFormulaVariable),
+  ref: columnRefSchema,
+});
+const formulaOutput = z.strictObject({
+  fieldId: output,
+  label: z.string().max(80).optional(),
+  expression: z.string().min(1).max(CANVAS_FORMULA_LIMITS.length),
+  variables: z
+    .array(variable)
+    .max(CANVAS_FORMULA_LIMITS.variables)
+    .refine(
+      (values) =>
+        new Set(values.map((value) => value.name)).size === values.length,
+    ),
+});
+
+const aggregation = z.enum([
+  "countRows",
+  "countPresent",
+  "countDistinct",
+  "sum",
+  "avg",
+  "min",
+  "max",
+]);
+const groupMeasure = z
+  .strictObject({
+    fieldId: id.optional(),
+    as: output,
+    operator: aggregation,
+  })
+  .refine((m) =>
+    m.operator === "countRows"
+      ? m.fieldId === undefined
+      : m.fieldId !== undefined,
+  );
+
+export const canvasTransformSchema = z
+  .discriminatedUnion("kind", [
+    transform(
+      "align",
+      2,
+      z.strictObject({
+        mode: z.enum(["inner", "left", "full"]),
+        keys: keyPairs,
+        matchAbsent: z.enum(["never", "tagged"]),
+        broadcast: z.enum(["none", "left", "right"]),
+        rightFields: z
+          .array(z.strictObject({ fieldId: id, as: output }))
+          .max(16)
+          .optional(),
+      }),
+    ),
+    transform(
+      "project",
+      1,
+      z.strictObject({
+        fields: z
+          .array(
+            z.strictObject({
+              fieldId: id,
+              as: output.optional(),
+              label: z.string().max(80).optional(),
+            }),
+          )
+          .min(1)
+          .max(32),
+      }),
+    ),
+    transform("sort", 1, z.strictObject({ order: orderedFields })),
+    transform(
+      "filter",
+      1,
+      z.strictObject({
+        mode: z.enum(["all", "any"]),
+        predicates: z
+          .array(
+            z.discriminatedUnion("operator", [
+              z.strictObject({
+                fieldId: id,
+                operator: z.enum(["eq", "ne", "gt", "ge", "lt", "le"]),
+                value: scalar,
+              }),
+              z.strictObject({
+                fieldId: id,
+                operator: z.enum(["isNull", "isMissing", "isPresent"]),
+              }),
+            ]),
+          )
+          .min(1)
+          .max(12),
+      }),
+    ),
+    transform(
+      "group",
+      1,
+      z.strictObject({
+        keys: fields,
+        measures: z.array(groupMeasure).min(1).max(12),
+      }),
+    ),
+    transform(
+      "seriesSplit",
+      { min: 1, max: 2 },
+      z.strictObject({
+        seriesField: id,
+        periodKeys: fields,
+        weightField: id,
+        limit: z.number().int().min(1).max(20),
+        other: z.enum(["off", "verified"]),
+        ranking: z
+          .strictObject({ seriesField: id, weightField: id })
+          .optional(),
+      }),
+    ),
+    transform(
+      "pivot",
+      1,
+      z.strictObject({
+        rowFields: fields,
+        columnField: id,
+        measures: fields.refine((values) => values.length > 0),
+      }),
+    ),
+    transform(
+      "unpivot",
+      1,
+      z.strictObject({
+        keyFields: fields,
+        fields: fields.refine((values) => values.length > 0),
+        nameField: output,
+        valueField: output,
+      }),
+    ),
+    transform(
+      "formula",
+      { min: 1, max: 6 },
+      z.strictObject({
+        dialect: z.enum(["legacy-af", "expr-v1"]),
+        outputs: z
+          .array(formulaOutput)
+          .min(1)
+          .max(CANVAS_FORMULA_LIMITS.outputs),
+      }),
+    ),
+    transform(
+      "window",
+      1,
+      z.strictObject({
+        operation: z.enum([
+          "cumulativeSum",
+          "rollingSum",
+          "rollingAvg",
+          "difference",
+          "rateOfChange",
+          "lag",
+          "lead",
+          "rank",
+        ]),
+        fieldId: id,
+        as: output,
+        partitionBy: fields,
+        order: orderedFields,
+        offset: z.number().int().min(1).max(100).optional(),
+        frame: z.number().int().min(1).max(100).optional(),
+        warmup: z.enum(["null", "partial"]).default("null"),
+        gap: z.enum(["availableOnly", "contiguous"]).default("availableOnly"),
+        bucketEndField: id.optional(),
+        ties: z
+          .enum(["competition", "dense", "ordinal"])
+          .default("competition"),
+      }),
+    ),
+    transform(
+      "normalize",
+      1,
+      z.strictObject({
+        method: z.enum(["minMax", "percentOfTotal", "indexBase100"]),
+        fieldId: id,
+        as: output,
+        partitionBy: fields,
+        order: orderedFields.optional(),
+      }),
+    ),
+  ])
+  .superRefine((node, ctx) => {
+    const issue = (message: string, path: (string | number)[]) =>
+      ctx.addIssue({ code: "custom", message, path });
+    if (node.inputs.includes(node.id))
+      issue("self reference is not allowed", ["inputs"]);
+    if (
+      node.kind === "seriesSplit" &&
+      Boolean(node.params.ranking) !== (node.inputs.length === 2)
+    ) {
+      issue("independent ranking must be the second input", [
+        "params",
+        "ranking",
+      ]);
+    }
+    if (node.kind === "align") {
+      if (
+        (node.params.broadcast === "none") ===
+        (node.params.keys.length === 0)
+      ) {
+        issue("keyed alignment requires keys; scalar broadcast forbids keys", [
+          "params",
+          "keys",
+        ]);
+      }
+      if (node.params.broadcast !== "none" && node.params.mode !== "inner") {
+        issue("scalar broadcast requires inner mode", ["params", "mode"]);
+      }
+    }
+    if (node.kind === "formula") {
+      const legacy = node.params.dialect === "legacy-af";
+      if (!legacy && node.inputs.length !== 1)
+        issue("explicitly align formulas before evaluation", ["inputs"]);
+      if (legacy && node.params.outputs.length !== 1)
+        issue("legacy formula has one output", ["params", "outputs"]);
+      const prior = new Set<string>();
+      for (const [index, entry] of node.params.outputs.entries()) {
+        if (prior.has(entry.fieldId))
+          issue("duplicate output ID", ["params", "outputs", index, "fieldId"]);
+        if (
+          legacy &&
+          (entry.expression.length > 200 || entry.variables.length > 6)
+        ) {
+          issue("legacy expression limit", ["params", "outputs", index]);
+        }
+        for (const [v, binding] of entry.variables.entries()) {
+          const allowed =
+            node.inputs.includes(binding.ref.datasetId) ||
+            (!legacy &&
+              binding.ref.datasetId === node.id &&
+              prior.has(binding.ref.fieldId));
+          if (!allowed || (legacy && !/^[A-F]$/.test(binding.name))) {
+            issue("invalid operand or forward output reference", [
+              "params",
+              "outputs",
+              index,
+              "variables",
+              v,
+            ]);
+          }
+        }
+        prior.add(entry.fieldId);
+      }
+    }
+    if (node.kind === "window") {
+      const p = node.params;
+      const rolling =
+        p.operation === "rollingAvg" || p.operation === "rollingSum";
+      const offsetBased = [
+        "difference",
+        "rateOfChange",
+        "lag",
+        "lead",
+      ].includes(p.operation);
+      if (rolling !== (p.frame !== undefined))
+        issue("frame is required only for rolling operations", [
+          "params",
+          "frame",
+        ]);
+      if (!offsetBased && p.offset !== undefined)
+        issue("unexpected offset", ["params", "offset"]);
+      if ((p.gap === "contiguous") !== (p.bucketEndField !== undefined)) {
+        issue("contiguous mode needs exact bucket boundaries", [
+          "params",
+          "bucketEndField",
+        ]);
+      }
+      if (
+        p.gap === "contiguous" &&
+        (p.order.length !== 1 ||
+          p.order[0]?.direction !== "asc" ||
+          p.operation === "rank")
+      ) {
+        issue("contiguous windows require ascending time order", [
+          "params",
+          "order",
+        ]);
+      }
+    }
+    if (node.kind === "normalize") {
+      if (
+        (node.params.method === "indexBase100") !==
+        (node.params.order !== undefined)
+      ) {
+        issue("base 100 needs an explicit baseline sort", ["params", "order"]);
+      }
+      if (
+        node.params.method === "percentOfTotal" &&
+        node.params.partitionBy.length
+      ) {
+        issue("percent of total needs a trusted unpartitioned total", [
+          "params",
+          "partitionBy",
+        ]);
+      }
+    }
+  });
+
+export type CanvasTransform = z.infer<typeof canvasTransformSchema>;

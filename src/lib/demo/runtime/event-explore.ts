@@ -1,5 +1,10 @@
+import { ExploreStatisticInputError } from "@/lib/analytics/explore-statistic-values";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { SiteAnalyticsQueryBaseDtoSchema } from "@/lib/api-v1/contract/dto/analytics";
+import {
+  buildDemoCanvasEvents,
+  type DemoCanvasEvent,
+} from "@/lib/demo/realtime/canvas-events";
 import {
   createDemoSiteEventFacts,
   type DemoCustomEventFact,
@@ -11,6 +16,10 @@ import {
   buildDemoFactDataset,
 } from "@/lib/demo/realtime/fact-builder";
 import {
+  buildCanonicalDemoFacts,
+  canonicalFieldValue,
+} from "@/lib/demo/realtime/fact-filters";
+import {
   decodeDemoCursor,
   DemoInvalidCursorError,
   encodeDemoCursor,
@@ -20,6 +29,7 @@ import {
   findDemoTimeBucketIndex,
 } from "@/lib/demo/realtime/shared";
 import type { DemoVisitFact } from "@/lib/demo/realtime/types";
+import { createScopedFilterPlan } from "@/lib/edge/analytics/contract";
 import {
   analyticsFilterRegistry,
   createQueryTime,
@@ -51,13 +61,23 @@ import type {
   AnalyticsResult,
 } from "@/lib/edge/analytics/contract/types";
 import { normalizeFilterDocument, parseFilterDsl } from "@/lib/filter-contract";
+import { evaluateFilterDocument } from "@/lib/filter-contract/filter-evaluator";
 import { filterDocumentUsesAdvancedExpressions } from "@/lib/filter-contract/filter-types";
+
+import {
+  demoNumericStatisticSample,
+  demoStatisticCellBudget,
+  demoStatistics,
+} from "./explore-statistics";
 
 const DemoEventExploreSchema = ExploreEventParamsSchema.safeExtend(
   SiteAnalyticsQueryBaseDtoSchema.shape,
 );
 
-type Fact = { visit: DemoVisitFact; event?: DemoCustomEventFact };
+type Fact = {
+  visit?: DemoVisitFact;
+  event?: DemoCustomEventFact | DemoCanvasEvent;
+};
 const missing = { kind: "missing" } as const;
 const nil = { kind: "null" } as const;
 const value = (v: string | number | boolean): EventExploreDimensionValue => ({
@@ -70,19 +90,22 @@ function project(
   buckets?: ReturnType<typeof buildDemoTimeBuckets>,
 ): EventExploreDimensionValue {
   if (field.kind === "visit") {
+    if (!f.visit) return missing;
     const v = field.field === "os" ? f.visit.osVersion : f.visit[field.field];
     return v == null ? nil : value(v);
   }
   const e = f.event;
   if (!e) return missing;
   if (field.kind === "event") {
-    if (field.field === "key") return value(eventKey(e.eventName, !!e.system));
-    if (field.field === "source") return value(e.system ? "server" : "browser");
+    const system = "system" in e && !!e.system;
+    if (field.field === "key") return value(eventKey(e.eventName, system));
+    if (field.field === "source")
+      return value(e.source ?? (system ? "server" : "browser"));
     if (!buckets) return value(e.occurredAt);
     const index = findDemoTimeBucketIndex(buckets, e.occurredAt);
     return index === null ? missing : value(buckets[index]!.timestampMs);
   }
-  let v: unknown = demoEventRecordPayload(e);
+  let v: unknown = "sequence" in e ? demoEventRecordPayload(e) : e.properties;
   for (const segment of field.path
     .slice(1)
     .split("/")
@@ -148,10 +171,96 @@ function rowsFor(siteId: string, input: EventExploreQuery): EventExploreRow[] {
           (t) => eventTargetKey(t) === eventKey(e.eventName, !!e.system),
         )),
   );
-  const eventVisits = new Map(events.map((e) => [e.visit.visitId, e.visit]));
+  const model = buildDemoCanvasEvents(siteId, dataset.visits, from, to);
+  const document = input.filters ?? EMPTY_FILTER_DOCUMENT;
+  const modelFacts = (() => {
+    if (!model.length || !document.root) return model;
+    const demo = buildCanonicalDemoFacts(dataset);
+    const fields = (visit: DemoVisitFact | undefined) =>
+      visit
+        ? Object.fromEntries(
+            [...analyticsFilterRegistry.keys()].flatMap((field) => {
+              const scalar = canonicalFieldValue(visit, field, demo);
+              return scalar === undefined ? [] : [[field, scalar]];
+            }),
+          )
+        : {};
+    const pages = dataset.visits.map((visit) => ({
+      kind: "page" as const,
+      id: visit.visitId,
+      time: visit.startedAt,
+      visitId: visit.visitId,
+      sessionId: visit.sessionId,
+      visitorId: visit.visitorId,
+      fields: fields(visit),
+    }));
+    const candidates = [
+      ...createDemoSiteEventFacts(siteId, dataset.visits, from, to),
+      ...model,
+    ];
+    if (candidates.length > 20000) throw new BudgetError();
+    const scope =
+      createScopedFilterPlan(
+        "explore",
+        document,
+        input.scopePreference ?? "auto",
+      )?.scope ?? "event";
+    const matching = evaluateFilterDocument(
+      document,
+      {
+        pages,
+        events: candidates.map((event) => ({
+          kind: "event",
+          id: event.eventId,
+          time: event.occurredAt,
+          visitId: event.visit?.visitId,
+          sessionId: event.visit?.sessionId,
+          visitorId: event.visit?.visitorId,
+          fields: {
+            ...fields(event.visit),
+            "event.key": eventKey(
+              event.eventName,
+              "system" in event && !!event.system,
+            ),
+            "event.source":
+              event.source ??
+              ("system" in event && event.system ? "server" : "browser"),
+            ...(!("system" in event) || !event.system
+              ? { "event.name": event.eventName }
+              : {}),
+          },
+          payload:
+            "sequence" in event
+              ? demoEventRecordPayload(event)
+              : event.properties,
+        })),
+        coverageRange: range,
+      },
+      {
+        scope,
+        candidateRange: range,
+        reportingTimeZone,
+        capturedAtMs: input.time.capturedAtMs,
+      },
+    ).matchingEventIds;
+    return model.filter((event) => matching.has(event.eventId));
+  })();
+  const matchesTarget = (event: DemoCustomEventFact | DemoCanvasEvent) =>
+    !input.eventTargets ||
+    input.eventTargets.some(
+      (target) =>
+        eventTargetKey(target) ===
+        eventKey(event.eventName, "system" in event && !!event.system),
+    );
+  const eventObservations = [...events, ...modelFacts.filter(matchesTarget)];
+  const eventVisits = new Map(
+    eventObservations.flatMap((event) =>
+      event.visit ? [[event.visit.visitId, event.visit] as const] : [],
+    ),
+  );
   const facts: Fact[] =
     input.grain === "event"
-      ? events.map((event) => ({ event, visit: event.visit }))
+      ? eventObservations.map((event) => ({ event, visit: event.visit }))
       : [...eventVisits.values()].map((visit) => ({ visit }));
   if (facts.length > 20000) throw new BudgetError();
   const buckets = input.interval
@@ -177,6 +286,8 @@ function rowsFor(siteId: string, input: EventExploreQuery): EventExploreRow[] {
     }
     group.facts.push(f);
   }
+  if (!demoStatisticCellBudget(input.statistics ?? [], groups.size))
+    throw new BudgetError();
   return orderEventExploreRows(
     [...groups].map(([key, group]) => {
       const measures = Object.fromEntries(
@@ -185,12 +296,12 @@ function rowsFor(siteId: string, input: EventExploreQuery): EventExploreRow[] {
             if (m.entity === "event") return [m.id, group.facts.length];
             const ids = group.facts.map((f) =>
               m.entity === "visit"
-                ? f.visit.visitId
+                ? f.visit?.visitId
                 : m.entity === "session"
-                  ? f.visit.sessionId
-                  : f.visit.visitorId,
+                  ? f.visit?.sessionId
+                  : f.visit?.visitorId,
             );
-            return [m.id, new Set(ids).size];
+            return [m.id, new Set(ids.filter((id) => id !== undefined)).size];
           }
           const values = group.facts
             .map((f) => project(f, m.field))
@@ -217,7 +328,26 @@ function rowsFor(siteId: string, input: EventExploreQuery): EventExploreRow[] {
           return [m.id, String(n)];
         }),
       );
-      return { key, dimensions: group.dimensions, measures };
+      const stats = demoStatistics(
+        input.statistics,
+        input.statistics?.length
+          ? [...group.facts].sort((a, b) => {
+              const delta =
+                (a.event?.occurredAt ?? a.visit?.startedAt ?? 0) -
+                (b.event?.occurredAt ?? b.visit?.startedAt ?? 0);
+              const left = a.event?.eventId ?? a.visit?.visitId ?? "";
+              const right = b.event?.eventId ?? b.visit?.visitId ?? "";
+              return delta || (left < right ? -1 : left > right ? 1 : 0);
+            })
+          : [],
+        (fact, field) => demoNumericStatisticSample(project(fact, field)),
+      );
+      return {
+        key,
+        dimensions: group.dimensions,
+        measures: { ...measures, ...stats.measures },
+        ...(stats.statistics ? { statistics: stats.statistics } : {}),
+      };
     }),
     input,
   );
@@ -357,6 +487,8 @@ export function executeDemoEventExplore(
       return failure(422, { kind: "query-cost-exceeded", cost: 10000 });
     if (error instanceof IncompatibleFieldError)
       return invalid("fields", "incompatible_or_container_field_type");
+    if (error instanceof ExploreStatisticInputError)
+      return invalid("statistics", error.issue);
     throw error;
   }
 }

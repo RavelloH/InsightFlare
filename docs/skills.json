@@ -236,6 +236,8 @@
         "core.team.dashboards.get"
       ],
       "decisionBranches": [
+        "To inspect an accessible Canvas definition, request includeConfig=true with configVersion=2; this is a definition read, not a card query or a migration write.",
+        "Treat configVersion as the wire representation, not the resource revision; storedConfigVersion may describe a normalized legacy resource.",
         "If the token lacks the required scope, explain the missing permission."
       ],
       "result": "Report usage values with their units, period, and any reported limits."
@@ -384,7 +386,8 @@
       "decisionBranches": [
         "Validate dimensions against the selected analytics schema.",
         "Use cross-breakdown when the question requires two dimensions.",
-        "Use site.analytics.explore with source=visit for custom measures and dimensions; read its operation schema first and preserve per-group distinct counts and ratios."
+        "Use site.analytics.explore with source=visit for custom measures and dimensions; read its operation schema first and preserve per-group distinct counts and ratios.",
+        "Request bounded statistics explicitly when needed. Use paired histogram cells for joint distributions, and report precision, null or missing observations, and out-of-range samples without filling them with synthetic zeros."
       ],
       "result": "Report ranked segments, selected metrics, filters, and the portion of traffic represented."
     },

@@ -4,7 +4,10 @@ import {
   type DataSourceKind,
   definitionsForShape,
 } from "@/lib/custom-dashboards/contract/definitions";
-import { dimensionsFor } from "@/lib/custom-dashboards/query/category";
+import {
+  categoryMeasure,
+  dimensionsFor,
+} from "@/lib/custom-dashboards/query/category";
 import {
   eventHasSeries,
   isEventDefinition,
@@ -66,6 +69,41 @@ export function supportsCardData(
     (definitionId === "realtime.active-visitors" && shape === "scalar")
   );
 }
+/** Private Web/Demo can use the established overview-tab reports. Their
+ * row-vs-aggregate permission boundary is not part of public REST/MCP. */
+export function privateCanvasDataDimensions(
+  definitionId: string,
+  source: DataSourceKind,
+) {
+  return source === "site" ? dimensionsFor(definitionId, source) : [];
+}
+
+/** V2 can read the existing team site-list report without claiming a complete
+ * top-N over other pages. The #258 REST/MCP scope is not widened. */
+export function supportsCanvasFixedCardData(
+  definitionId: string,
+  shape: DataShape,
+  source: DataSourceKind,
+  privateDashboard = false,
+) {
+  return (
+    supportsCardData(definitionId, shape, source) ||
+    (privateDashboard &&
+      shape === "category-series" &&
+      privateCanvasDataDimensions(definitionId, source).length > 0 &&
+      definitionsForShape(shape, source).some(
+        (definition) => definition.id === definitionId,
+      )) ||
+    (source === "team" &&
+      shape === "category-series" &&
+      isTrafficDefinition(definitionId) &&
+      categoryMeasure(definitionId) !== undefined &&
+      definitionsForShape(shape, source).some(
+        (definition) => definition.id === definitionId,
+      ))
+  );
+}
+
 export const CARD_DATA_LIMITS = {
   uniqueQueries: 8,
   categoryRows: 20,
@@ -92,6 +130,14 @@ export function describeCardDefinition(definition: DataDefinition) {
   return {
     ...definition,
     shapesBySource,
+    canvasDataRead: Object.fromEntries(
+      definition.sources.map((source) => [
+        source,
+        definition.shapes.filter((shape) =>
+          supportsCanvasFixedCardData(definition.id, shape, source),
+        ),
+      ]),
+    ),
     mcpDataRead: Object.fromEntries(
       definition.sources.map((source) => [
         source,
@@ -108,6 +154,19 @@ export function describeCardDefinition(definition: DataDefinition) {
               shapesBySource[source].includes("category-series")
                 ? dimensionsFor(definition.id, source)
                 : [],
+            ]),
+          ),
+          canvasDataReadDimensions: Object.fromEntries(
+            definition.sources.map((source) => [
+              source,
+              source === "team" &&
+              supportsCanvasFixedCardData(
+                definition.id,
+                "category-series",
+                source,
+              )
+                ? ["site"]
+                : cardDataDimensions(definition.id, source),
             ]),
           ),
           mcpDataReadDimensions: Object.fromEntries(

@@ -1,7 +1,20 @@
 import { z } from "zod";
 
+import {
+  type CanvasTransformIssue,
+  executeCanvasComparisonTransforms,
+  executeCanvasTransforms,
+} from "@/lib/analytics/canvas-transforms";
+import {
+  legacyGeoPointsSchema,
+  type TypedDataset,
+} from "@/lib/analytics/dataset";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { AnalyticsTimeRangeInputDtoSchema } from "@/lib/api-v1/contract/dto/analytics";
+import {
+  type SiteExploreQueryDto,
+  SiteExploreQueryDtoSchema,
+} from "@/lib/api-v1/contract/dto/explore";
 import {
   calculatedParamsSchema,
   evaluateFormula,
@@ -14,10 +27,29 @@ import type {
   DashboardConfig,
   SlotType,
 } from "@/lib/custom-dashboards/contract/config";
+import type {
+  DashboardCardV2,
+  DashboardConfigV2,
+  DashboardQueryV2,
+} from "@/lib/custom-dashboards/contract/config-v2";
 import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
 import {
+  adaptExploreDatasets,
+  assertCanvasExploreGrain,
+  CanvasDatasetError,
+} from "@/lib/custom-dashboards/query/canvas-explore-dataset";
+import { adaptFixedDataset } from "@/lib/custom-dashboards/query/canvas-fixed-dataset";
+import {
+  canonicalCanvasQueryKey,
+  type CanvasRequestScheduler,
+  createCanvasRequestScheduler,
+} from "@/lib/custom-dashboards/query/canvas-query-scheduler";
+import {
   categoryMeasure,
+  categoryShareBasis,
+  isCategoryDimension,
   projectCategory,
+  supportsFullViewDistribution,
 } from "@/lib/custom-dashboards/query/category";
 import {
   goalBasis,
@@ -38,16 +70,24 @@ import { trafficMetricValue } from "@/lib/custom-dashboards/query/traffic";
 import {
   CARD_DATA_LIMITS,
   cardDataDimensions,
+  privateCanvasDataDimensions,
+  supportsCanvasFixedCardData,
   supportsCardData,
 } from "@/lib/custom-dashboards/server/card-data-capabilities";
+import { previousComparisonWindow } from "@/lib/dashboard/comparison-query";
+import type { TimeWindow } from "@/lib/dashboard/query-state";
 import { resolveTimeWindow } from "@/lib/dashboard/query-state";
+import { EVENT_EXPLORE_DEADLINE_MS } from "@/lib/edge/analytics/application/event-explore-policy";
+import type { AnalyticsResult } from "@/lib/edge/analytics/contract";
 import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
+import type { ExploreResult } from "@/lib/edge/analytics/contract/operations/explore";
+import type { FilterDocument } from "@/lib/filter-contract";
 import {
   filterScopePreferenceFromDocument,
   formatFilterDsl,
 } from "@/lib/filter-contract";
 
-export type DashboardQuery = (input: {
+export type DashboardQueryInput = {
   subject: { type: "site" | "team"; id: string };
   type:
     | "overview"
@@ -61,12 +101,14 @@ export type DashboardQuery = (input: {
     | "performance"
     | "retention"
     | "breakdown"
-    | "event_types";
+    | "event_types"
+    | "team_sites";
   timeRange: { kind: "absolute"; from: string; to: string; timeZone: string };
   filter?: { type: "dsl"; expression: string };
   scope?: "auto" | "event" | "session" | "visitor";
   params?: Record<string, unknown>;
-}) => Promise<unknown>;
+};
+export type DashboardQuery = (input: DashboardQueryInput) => Promise<unknown>;
 
 const metricsSchema = z.object({
   views: z.number().finite(),
@@ -133,6 +175,7 @@ const eventTrend = z.object({
 });
 const funnelResult = z.object({
   data: z.object({
+    funnel: z.unknown().optional(),
     analysis: z.object({
       progressionScope: z.string(),
       steps: z.array(
@@ -211,6 +254,20 @@ const categoryResponse = z.object({
   }),
   meta: z.unknown().optional(),
 });
+const privateCategoryResponse = z.object({
+  data: z.object({
+    items: z.array(
+      categoryRow.extend({
+        key: z.string().optional(),
+        value: z.string().optional(),
+        kind: z.string().optional(),
+      }),
+    ),
+    pagination: z.object({ hasMore: z.boolean() }),
+    totalViews: z.number().finite().optional(),
+  }),
+  meta: z.unknown().optional(),
+});
 const eventCategoryResponse = z.object({
   data: z.object({
     items: z.array(
@@ -269,6 +326,10 @@ export async function readDashboardCardData(
   execute: DashboardQuery,
   timeRange: unknown,
   now: number,
+  canvasV2 = false,
+  privateDashboard = false,
+  legacyGeo = false,
+  legacyTable = false,
 ): Promise<CardRead> {
   const requested =
     timeRange === undefined
@@ -337,6 +398,10 @@ export async function readDashboardCardData(
       query,
       timeRange,
       now,
+      canvasV2,
+      privateDashboard,
+      legacyGeo,
+      legacyTable,
     );
     return result.bindings[0];
   }
@@ -361,7 +426,14 @@ export async function readDashboardCardData(
         shape,
         unit: definition?.unit,
       };
-      if (!supportsCardData(definitionId, shape, binding.source.type)) {
+      if (
+        !(canvasV2 ? supportsCanvasFixedCardData : supportsCardData)(
+          definitionId,
+          shape,
+          binding.source.type,
+          privateDashboard,
+        )
+      ) {
         results.push({
           ...identity,
           status: "unsupported",
@@ -373,7 +445,10 @@ export async function readDashboardCardData(
         config.defaults.comparison.mode === "previous" &&
         !definition?.realtime
       ) {
-        if (!["scalar", "time-series"].includes(shape)) {
+        if (
+          !["scalar", "time-series"].includes(shape) &&
+          !(canvasV2 && shape === "category-series")
+        ) {
           results.push({
             ...identity,
             status: "unsupported",
@@ -430,7 +505,12 @@ export async function readDashboardCardData(
           referenceMeta: reference.meta,
           ...(shape === "scalar"
             ? { referenceValue: reference.value }
-            : { referencePoints: reference.points }),
+            : shape === "category-series"
+              ? {
+                  referenceSeries: reference.series,
+                  referenceShareBasis: reference.shareBasis,
+                }
+              : { referencePoints: reference.points }),
         });
         continue;
       }
@@ -771,6 +851,39 @@ export async function readDashboardCardData(
               ),
               meta: response.meta,
             });
+          } else if (privateDashboard && legacyGeo) {
+            const measure = categoryMeasure(definitionId);
+            if (!measure) throw Error("invalid_input");
+            const response = z
+              .object({
+                data: legacyGeoPointsSchema,
+                meta: z.unknown().optional(),
+              })
+              .parse(
+                await query({
+                  ...args,
+                  type: "breakdown",
+                  params: {
+                    dimension: "geo.country",
+                    dashboardGeoPoints: true,
+                  },
+                }),
+              );
+            results.push({
+              ...identity,
+              status: "ok",
+              range: args.timeRange,
+              measure,
+              granularity: "country",
+              countries: response.data.countryCounts.map((row) => ({
+                key: row.country,
+                label: row.country,
+                value: row[measure],
+              })),
+              legacyGeoPoints: response.data,
+              truncated: false,
+              meta: response.meta,
+            });
           } else {
             const response = categoryResponse.parse(
               await query({
@@ -813,11 +926,82 @@ export async function readDashboardCardData(
       }
       if (shape === "category-series") {
         const dimension = slot.type.semanticParams.dimension;
+        if (canvasV2 && source.type === "team" && dimension === "site") {
+          try {
+            const measure = categoryMeasure(definitionId);
+            if (!measure) throw Error("invalid_input");
+            const team = z
+              .object({
+                data: z.object({
+                  items: z.array(
+                    z.object({
+                      siteId: z.string(),
+                      name: z.string(),
+                      metrics: metricsSchema,
+                    }),
+                  ),
+                  pagination: z.object({ hasMore: z.boolean() }),
+                }),
+                meta: z.unknown().optional(),
+              })
+              .parse(
+                await query({
+                  ...args,
+                  type: "team_sites",
+                  params: { limit: CARD_DATA_LIMITS.categoryRows },
+                }),
+              );
+            const items = team.data.items
+              .map((site) => ({
+                key: site.siteId,
+                label: site.name,
+                value: site.metrics[measure],
+                ...(privateDashboard && legacyTable
+                  ? {
+                      legacyTableCounts: {
+                        views: site.metrics.views,
+                        visitors: site.metrics.visitors,
+                        sessions: site.metrics.sessions,
+                      },
+                    }
+                  : {}),
+              }))
+              .sort((a, b) => b.value - a.value || a.key.localeCompare(b.key));
+            results.push({
+              ...identity,
+              status: "ok",
+              range: args.timeRange,
+              meta: team.meta,
+              series: {
+                dimension: "site",
+                items,
+                truncated: team.data.pagination.hasMore,
+                ...(privateDashboard && legacyTable
+                  ? { legacyTable: true }
+                  : {}),
+              },
+              shareBasis: team.data.pagination.hasMore
+                ? "returned-counts"
+                : "site-total",
+            });
+          } catch (error) {
+            results.push({
+              ...identity,
+              status: "error",
+              reason:
+                error instanceof Error &&
+                error.message === "query_too_expensive"
+                  ? "query_budget_exceeded"
+                  : "data_unavailable",
+            });
+          }
+          continue;
+        }
         if (
           typeof dimension !== "string" ||
-          !cardDataDimensions(definitionId, binding.source.type).includes(
-            dimension,
-          )
+          !(
+            privateDashboard ? privateCanvasDataDimensions : cardDataDimensions
+          )(definitionId, binding.source.type).includes(dimension)
         ) {
           results.push({
             ...identity,
@@ -827,7 +1011,7 @@ export async function readDashboardCardData(
           continue;
         }
         try {
-          if (dimension === "event.name") {
+          if (dimension === "event.name" && !privateDashboard) {
             const response = eventCategoryResponse.parse(
               await query({
                 ...args,
@@ -847,6 +1031,53 @@ export async function readDashboardCardData(
               range: args.timeRange,
               series,
               shareBasis: "returned-counts",
+              meta: response.meta,
+            });
+          } else if (privateDashboard && isCategoryDimension(dimension)) {
+            const measure = categoryMeasure(definitionId);
+            if (!measure) throw Error("invalid_input");
+            const response = privateCategoryResponse.parse(
+              await query({
+                ...args,
+                type: "breakdown",
+                params: {
+                  dimension,
+                  limit: CARD_DATA_LIMITS.categoryRows,
+                  dashboardCategory: true,
+                  sort: measure,
+                  includeTotalViews:
+                    measure === "views" &&
+                    supportsFullViewDistribution(dimension),
+                },
+              }),
+            );
+            const series = projectCategory(
+              dimension,
+              definitionId,
+              response.data.items,
+              response.data.pagination.hasMore,
+              response.data.totalViews,
+            );
+            results.push({
+              ...identity,
+              status: "ok",
+              range: args.timeRange,
+              series:
+                legacyTable && series
+                  ? {
+                      ...series,
+                      items: series.items.map((item, index) => {
+                        const { views, visitors, sessions } =
+                          response.data.items[index]!;
+                        return {
+                          ...item,
+                          legacyTableCounts: { views, visitors, sessions },
+                        };
+                      }),
+                      legacyTable: true,
+                    }
+                  : series,
+              shareBasis: categoryShareBasis(series),
               meta: response.meta,
             });
           } else {
@@ -1060,7 +1291,27 @@ export async function readDashboardCardData(
             ...identity,
             status: "ok",
             range: args.timeRange,
-            steps: response.data.analysis.steps,
+            steps: canvasV2
+              ? response.data.analysis.steps.map((step) => {
+                  const named = z
+                    .object({
+                      steps: z
+                        .array(
+                          z.object({
+                            id: z.string(),
+                            name: z.string().optional(),
+                          }),
+                        )
+                        .max(10),
+                    })
+                    .safeParse(response.data.funnel);
+                  const label = named.success
+                    ? named.data.steps.find(({ id }) => id === step.stepId)
+                        ?.name
+                    : undefined;
+                  return label ? { ...step, label } : step;
+                })
+              : response.data.analysis.steps,
             progressionScope: response.data.analysis.progressionScope,
             summary: response.data.analysis.summary,
             meta: response.meta,
@@ -1127,5 +1378,803 @@ export async function readDashboardCardData(
     queryLimit: DASHBOARD_CARD_QUERY_LIMIT,
     comparison:
       config.defaults.comparison.mode === "off" ? "not_executed" : "previous",
+  };
+}
+
+/**
+ * P3 reads execute the same authorized fixed definitions as #258 and the
+ * existing bounded P2 Explore adapter. Authority is supplied by the host
+ * after authenticating the viewer; config never contributes identity.
+ */
+export type CanvasQueryIntent =
+  | { readonly kind: "fixed"; readonly input: DashboardQueryInput }
+  | {
+      readonly kind: "explore";
+      readonly siteId: string;
+      readonly input: SiteExploreQueryDto;
+      readonly filters: FilterDocument;
+    };
+
+export interface CanvasHeaderReference {
+  readonly mode: "same" | "previous";
+  readonly filters?: FilterDocument;
+}
+
+export interface CanvasCardReadOptions {
+  readonly nowMs: number;
+  readonly timeRange?: unknown;
+  readonly signal?: AbortSignal;
+  readonly scheduler?: CanvasRequestScheduler;
+  /** Trusted host mode; never configurable from a dashboard or API input. */
+  readonly privateDashboard?: boolean;
+  /** Private Web header choice, parsed by the host, never from stored query. */
+  readonly reference?: CanvasHeaderReference;
+  readonly authorize: (
+    intent: CanvasQueryIntent,
+  ) => Promise<readonly unknown[] | null>;
+  readonly executeFixed: (
+    input: DashboardQueryInput,
+    signal: AbortSignal,
+  ) => Promise<unknown>;
+  readonly executeExplore?: (
+    siteId: string,
+    input: SiteExploreQueryDto,
+    filters: FilterDocument,
+    signal: AbortSignal,
+  ) => Promise<AnalyticsResult<ExploreResult>>;
+}
+
+export type CanvasQueryRead =
+  | {
+      readonly status: "ok" | "partial";
+      readonly queryId: string;
+      readonly current: TypedDataset;
+      readonly reference?: TypedDataset;
+      readonly referenceReason?: string;
+      readonly continuationReason?: string;
+    }
+  | {
+      readonly status: "error";
+      readonly queryId: string;
+      readonly code: string;
+      readonly path?: string;
+    };
+
+export interface CanvasCardRead {
+  readonly cardId: string;
+  readonly status: "ok" | "partial" | "unavailable" | "not_applicable";
+  readonly queriesExecuted: number;
+  readonly queryLimit: number;
+  readonly queries: readonly CanvasQueryRead[];
+  readonly datasets: readonly TypedDataset[];
+  readonly referenceDatasets: readonly TypedDataset[];
+  /** Supplemental real time-series reads for migrated private KPI visuals.
+   * They do not replace the scalar or its independently authorized total. */
+  readonly legacyTrendDatasets?: readonly TypedDataset[];
+  readonly legacyReferenceTrendDatasets?: readonly TypedDataset[];
+  readonly transformIssues: readonly {
+    readonly side: "current" | "reference";
+    readonly issue: CanvasTransformIssue;
+  }[];
+}
+
+type CanvasExecute = <T>(
+  intent: CanvasQueryIntent,
+  execute: (signal: AbortSignal) => Promise<T>,
+) => Promise<T>;
+
+function comparisonMode(config: DashboardConfigV2, query: DashboardQueryV2) {
+  return query.context.comparison === "previous" ||
+    query.context.comparison === "off"
+    ? query.context.comparison
+    : config.defaults.comparison.mode;
+}
+
+function headerReference(
+  query: DashboardQueryV2,
+  options: CanvasCardReadOptions,
+): CanvasHeaderReference | undefined {
+  return options.privateDashboard &&
+    query.context.filterMode === "inherit" &&
+    (query.context.comparison === undefined ||
+      query.context.comparison === "inherit")
+    ? options.reference
+    : undefined;
+}
+
+function referenceConfig(
+  config: DashboardConfigV2,
+  header: CanvasHeaderReference,
+): DashboardConfigV2 {
+  return header.filters
+    ? {
+        ...config,
+        defaults: {
+          ...config.defaults,
+          filterDsl: formatFilterDsl(header.filters),
+        },
+      }
+    : config;
+}
+
+function requestedReferenceWindow(
+  header: CanvasHeaderReference,
+  current: TimeWindow,
+) {
+  return header.mode === "same" ? current : previousComparisonWindow(current);
+}
+
+export class CanvasRequestWindowError extends Error {
+  constructor(readonly code: "invalid_range" | "invalid_time_zone") {
+    super(code);
+  }
+}
+
+function canvasGlobalWindow(
+  config: DashboardConfigV2,
+  options: CanvasCardReadOptions,
+) {
+  if (options.timeRange === undefined)
+    return resolveTimeWindow(config.defaults.range.preset, options.nowMs, {
+      timeZone: "UTC",
+    });
+  const requested = AnalyticsTimeRangeInputDtoSchema.safeParse(
+    options.timeRange,
+  );
+  if (!requested.success) throw new CanvasRequestWindowError("invalid_range");
+  const zone = requested.data.timeZone ?? "UTC";
+  if (!isReportingTimeZone(zone))
+    throw new CanvasRequestWindowError("invalid_time_zone");
+  const resolved = resolveApiV1TimeRange(requested.data, options.nowMs);
+  if (!resolved) throw new CanvasRequestWindowError("invalid_range");
+  const from = Date.parse(resolved.from);
+  const to = Date.parse(resolved.to);
+  if (to <= from || to - from > 366 * 86400000)
+    throw new CanvasRequestWindowError("invalid_range");
+  return resolveTimeWindow("custom", options.nowMs, {
+    timeZone: zone,
+    customRange: { from, to },
+  });
+}
+
+function absoluteCanvasRange(window: TimeWindow) {
+  return {
+    from: new Date(window.from).toISOString(),
+    to: new Date(window.to).toISOString(),
+    timeZone: window.timeZone,
+  };
+}
+
+async function exploreCanvasQuery(
+  config: DashboardConfigV2,
+  query: Extract<DashboardQueryV2, { kind: "explore" }>,
+  global: TimeWindow,
+  options: CanvasCardReadOptions,
+  run: CanvasExecute,
+  hasContinuationBudget: () => boolean,
+): Promise<CanvasQueryRead> {
+  if (!options.executeExplore)
+    return {
+      queryId: query.id,
+      status: "error",
+      code: "explore_not_available",
+    };
+  const globalFilter = parseBindingFilter(config.defaults.filterDsl);
+  if (!globalFilter)
+    return { queryId: query.id, status: "error", code: "invalid_filter" };
+  const header = headerReference(query, options);
+  if (header) {
+    const currentWindow = bindingWindow(
+      global,
+      query.context.range,
+      options.nowMs,
+    );
+    const refWindow = requestedReferenceWindow(header, currentWindow);
+    const noHeader = { ...options, reference: undefined };
+    const queryWithoutReference = {
+      ...query,
+      context: {
+        ...query.context,
+        comparison: "off" as const,
+        range: undefined,
+      },
+    };
+    // As with native Explore comparison, both sides are bounded first-page
+    // reads. Alternate filters remain separate provider inputs and ACL checks.
+    const firstPage = () => false;
+    const current = await exploreCanvasQuery(
+      config,
+      queryWithoutReference,
+      currentWindow,
+      noHeader,
+      run,
+      firstPage,
+    );
+    if (current.status === "error") return current;
+    if (!refWindow)
+      return {
+        ...current,
+        status: "partial",
+        referenceReason: "invalid_reference_range",
+      };
+    const ref = await exploreCanvasQuery(
+      referenceConfig(config, header),
+      queryWithoutReference,
+      refWindow,
+      noHeader,
+      run,
+      firstPage,
+    );
+    return ref.status === "error"
+      ? { ...current, status: "partial", referenceReason: ref.code }
+      : {
+          ...current,
+          ...(ref.status === "partial" ? { status: "partial" as const } : {}),
+          reference: ref.current,
+          ...(current.continuationReason || ref.continuationReason
+            ? { continuationReason: "comparison_first_page" }
+            : {}),
+        };
+  }
+  const effective = effectiveBindingFilters(
+    globalFilter,
+    config.defaults.scopePreference,
+    query.context,
+  );
+  if (!effective.ok)
+    return { queryId: query.id, status: "error", code: effective.reason };
+  const window = bindingWindow(global, query.context.range, options.nowMs);
+  const compare = comparisonMode(config, query) === "previous";
+  const reference = compare ? previousWindow(window) : undefined;
+  if (reference && reference.from < 0)
+    return {
+      queryId: query.id,
+      status: "error",
+      code: "invalid_reference_range",
+    };
+  const parsed = SiteExploreQueryDtoSchema.safeParse({
+    ...query.definition,
+    timeRange: { kind: "absolute", ...absoluteCanvasRange(window) },
+    scope: filterScopePreferenceFromDocument(effective.filters) ?? "auto",
+    ...(effective.filters.root
+      ? {
+          filter: {
+            type: "dsl",
+            expression: formatFilterDsl(effective.filters),
+          },
+        }
+      : {}),
+    page: { limit: 100 },
+    ...(reference
+      ? { comparison: { referenceTimeRange: absoluteCanvasRange(reference) } }
+      : {}),
+  });
+  if (!parsed.success)
+    return {
+      queryId: query.id,
+      status: "error",
+      code: "invalid_explore_query",
+      path:
+        "queries." + query.id + "." + parsed.error.issues[0]?.path.join("."),
+    };
+  const input = parsed.data;
+  assertCanvasExploreGrain(input);
+  const siteId = query.source.siteId;
+  const execute = options.executeExplore;
+  const result = await run(
+    { kind: "explore", siteId, input, filters: effective.filters },
+    (signal) => execute(siteId, input, effective.filters, signal),
+  );
+  options.signal?.throwIfAborted();
+  if (!result.ok)
+    return {
+      queryId: query.id,
+      status: "error",
+      code: result.error.kind,
+      ...(result.error.kind === "invalid-input" && result.error.issues[0]
+        ? { path: result.error.issues[0].path }
+        : {}),
+    };
+  const rows = [...result.data.rows];
+  let nextCursor = result.data.pagination.nextCursor;
+  let hasMore = result.data.pagination.hasMore;
+  const cursorKeys = new Set<string>();
+  const encoder = new TextEncoder();
+  const pageBytes = (data: ExploreResult) =>
+    encoder.encode(JSON.stringify([data.rows, data.comparison?.rows]))
+      .byteLength;
+  let bytes = pageBytes(result.data);
+  let continuationReason: string | undefined;
+  const columnsKey = canonicalCanvasQueryKey(result.data.columns);
+  const timeKey = canonicalCanvasQueryKey(result.meta.time);
+  const provenance = new Set([result.meta.source]);
+  let approximateVisitors = result.meta.approximateVisitors;
+  if (bytes > 2 * 1024 * 1024)
+    return {
+      queryId: query.id,
+      status: "error",
+      code: "dataset_byte_budget_exceeded",
+    };
+  while (!compare && hasMore && nextCursor && hasContinuationBudget()) {
+    options.signal?.throwIfAborted();
+    if (cursorKeys.has(nextCursor)) {
+      continuationReason = "invalid-cursor";
+      break;
+    }
+    cursorKeys.add(nextCursor);
+    const continuation = { ...input, page: { limit: 100, cursor: nextCursor } };
+    const page = await run(
+      {
+        kind: "explore",
+        siteId,
+        input: continuation,
+        filters: effective.filters,
+      },
+      (signal) => execute(siteId, continuation, effective.filters, signal),
+    );
+    if (!page.ok) {
+      if (
+        page.error.kind === "capability-denied" ||
+        page.error.kind === "not-found" ||
+        page.error.kind === "request-cancelled"
+      )
+        return { queryId: query.id, status: "error", code: page.error.kind };
+      continuationReason = page.error.kind;
+      break;
+    }
+    if (
+      page.data.source !== input.source ||
+      canonicalCanvasQueryKey(page.data.columns) !== columnsKey ||
+      canonicalCanvasQueryKey(page.meta.time) !== timeKey
+    ) {
+      continuationReason = "invalid-explore-result";
+      break;
+    }
+    bytes += pageBytes(page.data);
+    if (bytes > 2 * 1024 * 1024 || rows.length + page.data.rows.length > 1000) {
+      continuationReason = "dataset_budget_exceeded";
+      break;
+    }
+    rows.push(...page.data.rows);
+    approximateVisitors ||= page.meta.approximateVisitors;
+    provenance.add(page.meta.source);
+    nextCursor = page.data.pagination.nextCursor;
+    hasMore = page.data.pagination.hasMore;
+  }
+  if (hasMore && !continuationReason)
+    continuationReason = nextCursor
+      ? "query_budget_exceeded"
+      : "invalid-cursor";
+  const datasets = adaptExploreDatasets(
+    query.id,
+    input,
+    {
+      ...result.data,
+      rows,
+      pagination: {
+        ...result.data.pagination,
+        nextCursor,
+        hasMore,
+        returned: rows.length,
+      },
+    },
+    {
+      ...result.meta,
+      approximateVisitors,
+      source: provenance.size > 1 ? "mixed" : result.meta.source,
+    },
+  );
+  return {
+    status:
+      datasets.current.metadata.completeness === "partial" ? "partial" : "ok",
+    queryId: query.id,
+    ...datasets,
+    ...(continuationReason ? { continuationReason } : {}),
+  };
+}
+
+async function fixedCanvasQuery(
+  config: DashboardConfigV2,
+  query: Exclude<DashboardQueryV2, { kind: "explore" }>,
+  sourceCard: DashboardCardV2,
+  options: CanvasCardReadOptions,
+  run: CanvasExecute,
+): Promise<CanvasQueryRead> {
+  const cardId = sourceCard.id;
+  const { context } = query;
+  const header = headerReference(query, options);
+  const comparability =
+    ["scalar", "time-series", "category-series"].includes(query.shape) &&
+    query.kind !== "realtime";
+  if (header && comparability) {
+    const currentWindow = bindingWindow(
+      canvasGlobalWindow(config, options),
+      context.range,
+      options.nowMs,
+    );
+    const refWindow = requestedReferenceWindow(header, currentWindow);
+    const queryWithoutReference = {
+      ...query,
+      context: { ...context, comparison: "off" as const },
+    };
+    const noHeader = { ...options, reference: undefined };
+    const current = await fixedCanvasQuery(
+      config,
+      queryWithoutReference,
+      sourceCard,
+      noHeader,
+      run,
+    );
+    if (current.status === "error") return current;
+    if (!refWindow)
+      return {
+        ...current,
+        status: "partial",
+        referenceReason: "invalid_reference_range",
+      };
+    const ref = await fixedCanvasQuery(
+      referenceConfig(config, header),
+      {
+        ...queryWithoutReference,
+        context: { ...queryWithoutReference.context, range: undefined },
+      },
+      sourceCard,
+      {
+        ...noHeader,
+        timeRange: { kind: "absolute", ...absoluteCanvasRange(refWindow) },
+      },
+      run,
+    );
+    return ref.status === "error"
+      ? { ...current, status: "partial", referenceReason: ref.code }
+      : {
+          ...current,
+          ...(ref.status === "partial" ? { status: "partial" as const } : {}),
+          reference: ref.current,
+        };
+  }
+  const requestedCompare = comparisonMode(config, query);
+  const canCompare = comparability;
+  const expression = [context.filterDsl, context.operandFilterDsl].filter(
+    (item) => item?.trim(),
+  );
+  const legacy: DashboardConfig = {
+    defaults: {
+      ...config.defaults,
+      comparison: { mode: canCompare ? requestedCompare : "off" },
+    },
+    layout: config.layout,
+    cards: [],
+  };
+  const card: DashboardCard = {
+    id: cardId,
+    title: "",
+    description: "",
+    visualization: { type: "metric", options: {} },
+    slots: {
+      query: {
+        type: {
+          definitionId: query.definitionId,
+          shape: query.shape,
+          semanticParams: query.semanticParams,
+        },
+        bindings: [
+          {
+            id: query.id,
+            label: query.label,
+            source: query.source,
+            sourceParams: query.sourceParams,
+            context: {
+              ...context,
+              filterDsl:
+                expression.length > 1
+                  ? expression.map((value) => "(" + value + ")").join(" AND ")
+                  : (expression[0] ?? ""),
+            },
+          },
+        ],
+      },
+    },
+  };
+  const read = await readDashboardCardData(
+    legacy,
+    card,
+    (input) =>
+      run({ kind: "fixed", input }, (signal) =>
+        options.executeFixed(input, signal),
+      ),
+    options.timeRange,
+    options.nowMs,
+    true,
+    options.privateDashboard,
+    sourceCard.legacy?.type === "geo-map",
+    sourceCard.legacy?.type === "table",
+  );
+  options.signal?.throwIfAborted();
+  const binding = read.bindings[0];
+  if (binding?.status !== "ok" && binding?.status !== "partial")
+    return {
+      queryId: query.id,
+      status: "error",
+      code:
+        typeof binding?.reason === "string"
+          ? binding.reason
+          : "data_unavailable",
+    };
+  const current = adaptFixedDataset(query.id, binding);
+  return {
+    queryId: query.id,
+    ...(!canCompare &&
+    query.kind !== "realtime" &&
+    (header || requestedCompare === "previous")
+      ? { referenceReason: "card_comparison_not_supported" }
+      : {}),
+    current,
+    status:
+      binding.status === "partial" ||
+      current.metadata.completeness === "partial"
+        ? "partial"
+        : "ok",
+    ...(binding.referenceStatus === "ok"
+      ? { reference: adaptFixedDataset(query.id, binding, true) }
+      : {}),
+    ...(typeof binding.referenceReason === "string"
+      ? { referenceReason: binding.referenceReason }
+      : {}),
+  };
+}
+
+async function legacyMetricTrends(
+  config: DashboardConfigV2,
+  card: DashboardCardV2,
+  options: CanvasCardReadOptions,
+  run: CanvasExecute,
+  hasBudget: () => boolean,
+  eligibleIds: ReadonlySet<string>,
+): Promise<
+  Pick<CanvasCardRead, "legacyTrendDatasets" | "legacyReferenceTrendDatasets">
+> {
+  if (
+    !options.privateDashboard ||
+    card.legacy?.type !== "metric" ||
+    card.visualization.mode !== "preset" ||
+    card.visualization.presetId !== "metric" ||
+    card.visualization.options.trend === "off" ||
+    !card.transforms.every(
+      (transform) =>
+        transform.kind === "formula" &&
+        transform.params.dialect === "legacy-af",
+    )
+  )
+    return {};
+
+  const current: TypedDataset[] = [];
+  const reference: TypedDataset[] = [];
+  let remainingRows = 1000;
+  for (const query of card.queries) {
+    if (!hasBudget() || options.signal?.aborted) break;
+    if (
+      query.kind !== "fixed" ||
+      query.shape !== "scalar" ||
+      !eligibleIds.has(query.id) ||
+      !supportsCanvasFixedCardData(
+        query.definitionId,
+        "time-series",
+        query.source.type,
+        true,
+      )
+    )
+      continue;
+    try {
+      const observed = await fixedCanvasQuery(
+        config,
+        { ...query, shape: "time-series" },
+        card,
+        options,
+        run,
+      );
+      if (observed.status !== "error") {
+        const count =
+          observed.current.rows.length + (observed.reference?.rows.length ?? 0);
+        if (count > remainingRows) break;
+        remainingRows -= count;
+        current.push(observed.current);
+        if (observed.reference) reference.push(observed.reference);
+      }
+    } catch {
+      // Supplemental history cannot fail or replace an already-read number.
+    }
+  }
+  const formulas = card.transforms.filter((formula) =>
+    formula.inputs.every((id) => current.some((table) => table.id === id)),
+  );
+  const referenceFormulas = formulas.filter((formula) =>
+    formula.inputs.every((id) => reference.some((table) => table.id === id)),
+  );
+  // No general transform may enter this additional, private-only, bounded
+  // history path. The existing legacy formula evaluator aligns real buckets.
+  function supplement(datasets: TypedDataset[], enabled: typeof formulas) {
+    if (!enabled.length) return datasets;
+    const result = executeCanvasTransforms(datasets, enabled, options.signal);
+    return result.ok ? [...result.datasets.values()] : datasets;
+  }
+  return {
+    ...(current.length
+      ? { legacyTrendDatasets: supplement(current, formulas) }
+      : {}),
+    ...(reference.length
+      ? {
+          legacyReferenceTrendDatasets: supplement(
+            reference,
+            referenceFormulas,
+          ),
+        }
+      : {}),
+  };
+}
+
+/**
+ * Read-time budget and cache are scoped to this card/read. Only in-flight
+ * calls are shared with sibling cards through an explicitly request-owned
+ * scheduler. Every subscriber passes trusted authority independently.
+ */
+export async function readCanvasCardData(
+  config: DashboardConfigV2,
+  card: DashboardCardV2,
+  options: CanvasCardReadOptions,
+): Promise<CanvasCardRead> {
+  const timeLimit = AbortSignal.timeout(EVENT_EXPLORE_DEADLINE_MS);
+  options = {
+    ...options,
+    signal: options.signal
+      ? AbortSignal.any([options.signal, timeLimit])
+      : timeLimit,
+  };
+  const global = canvasGlobalWindow(config, options);
+  const scheduler = options.scheduler ?? createCanvasRequestScheduler();
+  const cache = new Map<string, Promise<unknown>>();
+  const run: CanvasExecute = async <T>(
+    intent: CanvasQueryIntent,
+    execute: (signal: AbortSignal) => Promise<T>,
+  ) => {
+    options.signal?.throwIfAborted();
+    const authority = await options.authorize(intent);
+    options.signal?.throwIfAborted();
+    if (!authority?.length) throw new Error("capability-denied");
+    const operation =
+      intent.kind === "fixed"
+        ? ["fixed", intent.input, options.nowMs]
+        : [
+            "explore",
+            intent.siteId,
+            intent.input,
+            intent.filters,
+            options.nowMs,
+          ];
+    const key = canonicalCanvasQueryKey([authority, operation]);
+    const existing = cache.get(key);
+    if (existing) return existing as Promise<T>;
+    if (cache.size >= DASHBOARD_CARD_QUERY_LIMIT)
+      throw new Error("query_too_expensive");
+    const pending = scheduler.request(
+      authority,
+      operation,
+      execute,
+      options.signal,
+    );
+    cache.set(key, pending);
+    return pending;
+  };
+  const queries: CanvasQueryRead[] = [];
+  // Stable ordering makes the <=8-unique budget deterministic. Cross-card
+  // scheduling still permits four genuine simultaneous provider reads.
+  for (const [queryIndex, query] of card.queries.entries()) {
+    try {
+      options.signal?.throwIfAborted();
+      queries.push(
+        query.kind === "explore"
+          ? await exploreCanvasQuery(
+              config,
+              query,
+              global,
+              options,
+              run,
+              () =>
+                cache.size + (card.queries.length - queryIndex - 1) <
+                DASHBOARD_CARD_QUERY_LIMIT,
+            )
+          : await fixedCanvasQuery(config, query, card, options, run),
+      );
+    } catch (error) {
+      const code =
+        error instanceof CanvasDatasetError
+          ? error.code
+          : options.signal?.aborted
+            ? timeLimit.aborted
+              ? "deadline-exceeded"
+              : "request-cancelled"
+            : error instanceof Error && error.message === "query_too_expensive"
+              ? "query_budget_exceeded"
+              : error instanceof Error && error.message === "capability-denied"
+                ? "capability-denied"
+                : "data_unavailable";
+      queries.push({
+        queryId: query.id,
+        status: "error",
+        code,
+        ...(error instanceof CanvasDatasetError ? { path: error.path } : {}),
+      });
+    }
+  }
+  const inputs = queries.flatMap((query) =>
+    query.status === "error" ? [] : [query.current],
+  );
+  const reference = queries.flatMap((query) =>
+    query.status !== "error" && query.reference ? [query.reference] : [],
+  );
+  const transforms = reference.length
+    ? executeCanvasComparisonTransforms(
+        inputs,
+        reference,
+        card.transforms,
+        options.signal,
+      )
+    : {
+        current: executeCanvasTransforms(
+          inputs,
+          card.transforms,
+          options.signal,
+        ),
+        reference: undefined,
+      };
+  const datasets = transforms.current.ok
+    ? [...transforms.current.datasets.values()]
+    : inputs;
+  const referenceDatasets = transforms.reference?.ok
+    ? [...transforms.reference.datasets.values()]
+    : reference;
+  const transformIssues: CanvasCardRead["transformIssues"] = [
+    ...(transforms.current.ok
+      ? transforms.current.issues
+      : [transforms.current.issue]
+    ).map((issue) => ({ side: "current" as const, issue })),
+    ...(transforms.reference
+      ? (transforms.reference.ok
+          ? transforms.reference.issues
+          : [transforms.reference.issue]
+        ).map((issue) => ({ side: "reference" as const, issue }))
+      : []),
+  ];
+  const legacyTrend = await legacyMetricTrends(
+    config,
+    card,
+    options,
+    run,
+    () => cache.size < DASHBOARD_CARD_QUERY_LIMIT,
+    new Set(inputs.map((dataset) => dataset.id)),
+  );
+  const text =
+    card.visualization.mode === "preset" &&
+    card.visualization.presetId === "text";
+  return {
+    cardId: card.id,
+    queries,
+    datasets,
+    referenceDatasets,
+    ...legacyTrend,
+    transformIssues,
+    queriesExecuted: cache.size,
+    queryLimit: DASHBOARD_CARD_QUERY_LIMIT,
+    status: !queries.length
+      ? text
+        ? "not_applicable"
+        : "unavailable"
+      : queries.every((query) => query.status === "ok") &&
+          transforms.current.ok &&
+          (!transforms.reference || transforms.reference.ok)
+        ? "ok"
+        : queries.some((query) => query.status !== "error")
+          ? "partial"
+          : "unavailable",
   };
 }

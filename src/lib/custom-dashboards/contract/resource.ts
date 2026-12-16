@@ -84,6 +84,8 @@ export type UpdateDashboardInput = z.input<typeof updateDashboardInputSchema>;
 /** Stable machine codes; the UI maps them to localized text. */
 export const DASHBOARD_ERROR_CODES = [
   "invalid_dashboard",
+  "invalid_range",
+  "invalid_time_zone",
   "dashboard_too_large",
   "dashboard_not_found",
   "dashboard_forbidden",

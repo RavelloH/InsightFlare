@@ -4,6 +4,7 @@ import type {
   ExploreParams,
   VisitExploreQuery,
 } from "@/lib/edge/analytics/contract/operations/explore";
+import { exploreStatisticFields } from "@/lib/edge/analytics/contract/operations/explore-statistics";
 
 import { AnalyticsProviderDomainError } from "./errors";
 
@@ -33,9 +34,10 @@ export function guardEventExploreExecution(
  * Filter expression authorization remains the application/filter boundary. */
 export function eventExploreProjectionDenied(
   context: QueryContext,
-  input: Pick<EventExploreQuery, "dimensions" | "measures">,
+  input: Pick<EventExploreQuery, "dimensions" | "measures" | "statistics">,
 ): "event.payload" | "event.context" | null {
   const fields = [
+    ...exploreStatisticFields(input.statistics),
     ...(input.dimensions ?? []).map((d) => d.field),
     ...input.measures.flatMap((m) =>
       m.operation === "count" ? [] : [m.field],
@@ -91,9 +93,10 @@ const visitFilterIds = {
 
 export function visitExploreProjectionDenied(
   context: QueryContext,
-  input: Pick<VisitExploreQuery, "dimensions" | "measures">,
+  input: Pick<VisitExploreQuery, "dimensions" | "measures" | "statistics">,
 ): "visit.context" | null {
   const fields = [
+    ...exploreStatisticFields(input.statistics),
     ...(input.dimensions ?? []).map((d) => d.field),
     ...input.measures.flatMap((m) =>
       m.operation === "metric" ? [] : [m.field],

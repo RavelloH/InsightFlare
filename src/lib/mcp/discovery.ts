@@ -127,7 +127,8 @@ export function describeMcpDiscovery(
           ...describeCardDefinition(entry),
           help: { topic: "dashboard", item: "definitions" },
           availability:
-            "static definition; check actual binding source and permissions",
+            "static fixed definition; check V1 mcpDataRead or V2 canvasDataRead for the execution subset and authorize every query",
+          canvasHelp: { topic: "dashboard", item: "canvas_v2" },
         })),
         input,
       );
@@ -135,7 +136,9 @@ export function describeMcpDiscovery(
       Object.values(VISUALIZATIONS).map((entry) => ({
         ...entry,
         id: entry.type,
+        configVersion: 1,
         help: { topic: "dashboard", item: "visualizations" },
+        canvasHelp: { topic: "dashboard", item: "canvas_v2" },
       })),
       input,
     );

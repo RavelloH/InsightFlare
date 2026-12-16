@@ -16,6 +16,13 @@ import {
   type EventFieldRef,
   EventFieldRefSchema,
 } from "./events";
+import {
+  type ExploreStatistic,
+  exploreStatisticSchema,
+  exploreStatisticValueSchema,
+  scalarExploreStatisticSchema,
+  validateExploreStatistics,
+} from "./explore-statistics";
 
 export const VISIT_EXPLORE_METRICS = [
   "views",
@@ -128,7 +135,11 @@ export const ExploreVisitParamsSchema = z
   .object({
     source: z.literal("visit"),
     grain: z.literal("visit").default("visit"),
-    measures: z.array(visitMeasure).min(1).max(5),
+    measures: z.array(visitMeasure).max(5),
+    statistics: z
+      .array(exploreStatisticSchema(visitNumericField))
+      .max(5)
+      .optional(),
     dimensions: z
       .array(z.object({ id: columnId, field: visitDimensionField }).strict())
       .max(3)
@@ -142,9 +153,12 @@ export const ExploreVisitParamsSchema = z
   })
   .strict()
   .superRefine((query, ctx) => {
-    const ids = [...query.measures, ...query.dimensions].map(
-      (field) => field.id,
-    );
+    validateExploreStatistics(query, ctx);
+    const ids = [
+      ...query.measures,
+      ...query.dimensions,
+      ...(query.statistics ?? []),
+    ].map((field) => field.id);
     if (new Set(ids).size !== ids.length)
       ctx.addIssue({
         code: "custom",
@@ -191,11 +205,19 @@ export type ExploreEventQuery = EventExploreQuery & {
 export type VisitExploreQuery = BaseQuery &
   Omit<
     EventExploreQuery,
-    keyof BaseQuery | "eventTargets" | "grain" | "dimensions" | "measures"
+    | keyof BaseQuery
+    | "eventTargets"
+    | "grain"
+    | "dimensions"
+    | "measures"
+    | "statistics"
   > & {
     readonly source: "visit";
     readonly grain: "visit";
     readonly measures: readonly VisitExploreMeasure[];
+    readonly statistics?: readonly ExploreStatistic<
+      z.infer<typeof visitNumericField>
+    >[];
     readonly dimensions?: readonly VisitExploreParams["dimensions"][number][];
   };
 export type ExploreQuery = ExploreEventQuery | VisitExploreQuery;
@@ -227,6 +249,7 @@ export const ExploreColumnSchema = z
     operation: z
       .enum(["count", "count_distinct", "sum", "avg", "min", "max", "metric"])
       .optional(),
+    statistic: scalarExploreStatisticSchema.optional(),
     valueType: z.enum(["string", "number", "boolean", "integer", "decimal"]),
     nullable: z.boolean(),
     unit: z.string().nullable(),
@@ -249,5 +272,6 @@ export const ExploreRowSchema = z
       ]),
     ),
     measures: z.record(z.string(), z.union([z.number(), z.string(), z.null()])),
+    statistics: z.record(z.string(), exploreStatisticValueSchema).optional(),
   })
   .strict();

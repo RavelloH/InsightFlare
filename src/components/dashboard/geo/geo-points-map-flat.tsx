@@ -19,7 +19,11 @@ import {
   applyVectorBasemapColorOverrides,
   getVectorBasemapStyleUrl,
 } from "@/lib/dashboard/map-basemap";
-import { MAP_ACCENT_RGB, resolveMapColor } from "@/lib/dashboard/map-colors";
+import {
+  MAP_ACCENT_RGB,
+  MAP_BLOCKED_RGB,
+  resolveMapColor,
+} from "@/lib/dashboard/map-colors";
 import { resolveCountryLabel } from "@/lib/i18n/code-labels";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -35,7 +39,15 @@ export interface GeoPointsMapCountryCount {
   sessions: number;
   visitors: number;
 }
+export interface GeoPointsMapCountryMeasure {
+  country: string;
+  value: number;
+  text: string;
+}
+
 interface GeoPointsMapProps {
+  countryMeasures?: GeoPointsMapCountryMeasure[];
+  countryMeasureLabel?: string;
   locale: Locale;
   messages: AppMessages;
   points: GeoPointsMapPoint[];
@@ -351,6 +363,8 @@ export function FlatGeoPointsMap({
   messages,
   points,
   countryCounts = [],
+  countryMeasures,
+  countryMeasureLabel,
   loading = false,
   emptyLabel,
   heightClassName = DEFAULT_MAP_HEIGHT_CLASS,
@@ -368,6 +382,10 @@ export function FlatGeoPointsMap({
     colorVisionPreference,
   );
   const mapAccent = resolveMapColor(MAP_ACCENT_RGB, colorVisionPreference);
+  const negativeAccent = resolveMapColor(
+    MAP_BLOCKED_RGB,
+    colorVisionPreference,
+  );
   const isMobile = useIsMobile();
   const [mounted, setMounted] = useState(false);
   const [countryGeoJson, setCountryGeoJson] = useState<GeoJSON | null>(null);
@@ -437,6 +455,18 @@ export function FlatGeoPointsMap({
     }
     return map;
   }, [countryCounts]);
+  const countryMeasureMap = useMemo(() => {
+    const map = new globalThis.Map<string, GeoPointsMapCountryMeasure>();
+    for (const record of countryMeasures ?? []) {
+      const code = normalizeCountryCode(record.country);
+      if (code && Number.isFinite(record.value)) map.set(code, record);
+    }
+    return map;
+  }, [countryMeasures]);
+  const maxMagnitude = Math.max(
+    0,
+    ...[...countryMeasureMap.values()].map(({ value }) => Math.abs(value)),
+  );
 
   const initialViewState = useMemo(
     () => computeInitialViewState(normalizedPoints),
@@ -599,13 +629,23 @@ export function FlatGeoPointsMap({
         stroked: true,
         lineWidthUnits: "pixels",
         lineWidthMinPixels: 0,
-        getFillColor: (feature) =>
-          countryHoverEnabled &&
-          normalizedSelectedCountryCode &&
-          resolveCountryCodeFromFeature(feature) ===
-            normalizedSelectedCountryCode
+        getFillColor: (feature) => {
+          const country = resolveCountryCodeFromFeature(feature);
+          const measure = country ? countryMeasureMap.get(country) : undefined;
+          if (measure) {
+            const weight =
+              maxMagnitude > 0 ? Math.abs(measure.value) / maxMagnitude : 0;
+            return withAlpha(
+              measure.value < 0 ? negativeAccent : mapAccent,
+              Math.round(25 + weight * 155),
+            );
+          }
+          return countryHoverEnabled &&
+            normalizedSelectedCountryCode &&
+            country === normalizedSelectedCountryCode
             ? withAlpha(mapAccent, 80)
-            : [0, 0, 0, 0],
+            : [0, 0, 0, 0];
+        },
         getLineColor: (feature) =>
           countryHoverEnabled &&
           normalizedSelectedCountryCode &&
@@ -650,7 +690,13 @@ export function FlatGeoPointsMap({
           handleCountryClick(feature);
         },
         updateTriggers: {
-          getFillColor: normalizedSelectedCountryCode,
+          getFillColor: [
+            normalizedSelectedCountryCode,
+            countryMeasureMap,
+            maxMagnitude,
+            mapAccent,
+            negativeAccent,
+          ],
           getLineColor: [hoveredCountryKey, normalizedSelectedCountryCode],
           getLineWidth: [hoveredCountryKey, normalizedSelectedCountryCode],
         },
@@ -661,6 +707,9 @@ export function FlatGeoPointsMap({
   }, [
     countryGeoJson,
     countryHoverEnabled,
+    countryMeasureMap,
+    maxMagnitude,
+    negativeAccent,
     currentZoom,
     handleCountryClick,
     hoveredCountryKey,
@@ -713,7 +762,7 @@ export function FlatGeoPointsMap({
     );
   }
 
-  if (normalizedPoints.length === 0) {
+  if (normalizedPoints.length === 0 && countryMeasureMap.size === 0) {
     return (
       <div
         className={`flex ${heightClassName} items-center justify-center text-sm text-muted-foreground`}
@@ -793,84 +842,97 @@ export function FlatGeoPointsMap({
                   </span>
                 </AutoTransition>
               </AutoResizer>
-              <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
-                <span>{messages.common.views}:</span>
-                <AutoResizer
-                  initial
-                  animateWidth
-                  animateHeight={false}
-                  className="inline-flex shrink-0 items-center"
-                >
-                  <AutoTransition
-                    className="inline-block"
-                    duration={0.2}
-                    type="fade"
-                    initial={false}
-                    presenceMode="wait"
-                    customVariants={{
-                      initial: { opacity: 0 },
-                      animate: { opacity: 1 },
-                      exit: { opacity: 0 },
-                    }}
-                  >
-                    <span key={`views-${hoveredViewsText}`}>
-                      {hoveredViewsText}
-                    </span>
-                  </AutoTransition>
-                </AutoResizer>
-              </span>
-              <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
-                <span>{messages.common.visitors}:</span>
-                <AutoResizer
-                  initial
-                  animateWidth
-                  animateHeight={false}
-                  className="inline-flex shrink-0 items-center"
-                >
-                  <AutoTransition
-                    className="inline-block"
-                    duration={0.2}
-                    type="fade"
-                    initial={false}
-                    presenceMode="wait"
-                    customVariants={{
-                      initial: { opacity: 0 },
-                      animate: { opacity: 1 },
-                      exit: { opacity: 0 },
-                    }}
-                  >
-                    <span key={`visitors-${hoveredVisitorsText}`}>
-                      {hoveredVisitorsText}
-                    </span>
-                  </AutoTransition>
-                </AutoResizer>
-              </span>
-              <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
-                <span>{messages.common.sessions}:</span>
-                <AutoResizer
-                  initial
-                  animateWidth
-                  animateHeight={false}
-                  className="inline-flex shrink-0 items-center"
-                >
-                  <AutoTransition
-                    className="inline-block"
-                    duration={0.2}
-                    type="fade"
-                    initial={false}
-                    presenceMode="wait"
-                    customVariants={{
-                      initial: { opacity: 0 },
-                      animate: { opacity: 1 },
-                      exit: { opacity: 0 },
-                    }}
-                  >
-                    <span key={`sessions-${hoveredSessionsText}`}>
-                      {hoveredSessionsText}
-                    </span>
-                  </AutoTransition>
-                </AutoResizer>
-              </span>
+              {countryMeasureLabel !== undefined ? (
+                <span className="inline-flex min-w-0 items-center gap-1 text-muted-foreground">
+                  <span className="truncate">{countryMeasureLabel}:</span>
+                  <span className="tabular-nums">
+                    {(hoveredCountryCode
+                      ? countryMeasureMap.get(hoveredCountryCode)?.text
+                      : undefined) ?? "—"}
+                  </span>
+                </span>
+              ) : (
+                <>
+                  <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
+                    <span>{messages.common.views}:</span>
+                    <AutoResizer
+                      initial
+                      animateWidth
+                      animateHeight={false}
+                      className="inline-flex shrink-0 items-center"
+                    >
+                      <AutoTransition
+                        className="inline-block"
+                        duration={0.2}
+                        type="fade"
+                        initial={false}
+                        presenceMode="wait"
+                        customVariants={{
+                          initial: { opacity: 0 },
+                          animate: { opacity: 1 },
+                          exit: { opacity: 0 },
+                        }}
+                      >
+                        <span key={`views-${hoveredViewsText}`}>
+                          {hoveredViewsText}
+                        </span>
+                      </AutoTransition>
+                    </AutoResizer>
+                  </span>
+                  <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
+                    <span>{messages.common.visitors}:</span>
+                    <AutoResizer
+                      initial
+                      animateWidth
+                      animateHeight={false}
+                      className="inline-flex shrink-0 items-center"
+                    >
+                      <AutoTransition
+                        className="inline-block"
+                        duration={0.2}
+                        type="fade"
+                        initial={false}
+                        presenceMode="wait"
+                        customVariants={{
+                          initial: { opacity: 0 },
+                          animate: { opacity: 1 },
+                          exit: { opacity: 0 },
+                        }}
+                      >
+                        <span key={`visitors-${hoveredVisitorsText}`}>
+                          {hoveredVisitorsText}
+                        </span>
+                      </AutoTransition>
+                    </AutoResizer>
+                  </span>
+                  <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
+                    <span>{messages.common.sessions}:</span>
+                    <AutoResizer
+                      initial
+                      animateWidth
+                      animateHeight={false}
+                      className="inline-flex shrink-0 items-center"
+                    >
+                      <AutoTransition
+                        className="inline-block"
+                        duration={0.2}
+                        type="fade"
+                        initial={false}
+                        presenceMode="wait"
+                        customVariants={{
+                          initial: { opacity: 0 },
+                          animate: { opacity: 1 },
+                          exit: { opacity: 0 },
+                        }}
+                      >
+                        <span key={`sessions-${hoveredSessionsText}`}>
+                          {hoveredSessionsText}
+                        </span>
+                      </AutoTransition>
+                    </AutoResizer>
+                  </span>
+                </>
+              )}
             </div>
           </motion.div>
         ) : null}

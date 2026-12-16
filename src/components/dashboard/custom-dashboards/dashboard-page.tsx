@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -51,6 +53,7 @@ import {
   RiAddLine,
   RiArrowGoBackLine,
   RiArrowGoForwardLine,
+  RiBarChartBoxLine,
   RiCalendarCheckLine,
   RiCheckLine,
   RiCloseLine,
@@ -71,40 +74,41 @@ import {
   useDashboardQueryControls,
 } from "@/components/dashboard/shell/dashboard-query-provider";
 import {
-  createDashboard,
-  dashboardDetailQueryOptions,
+  canvasDashboardDetailQueryOptions,
+  createCanvasDashboard,
   dashboardKeys,
   DashboardRequestError,
   deleteDashboard,
-  updateDashboard,
+  updateCanvasDashboard,
 } from "@/lib/custom-dashboards/client/api";
+import {
+  type DashboardCardV2,
+  type DashboardConfigV2,
+  migrateDashboardCardV1,
+} from "@/lib/custom-dashboards/contract/config-v2";
 import type {
-  DashboardCard,
-  DashboardConfig,
-} from "@/lib/custom-dashboards/contract/config";
-import type {
-  DashboardDetail,
-  DashboardResponse,
-} from "@/lib/custom-dashboards/contract/resource";
+  CanvasDashboardDetail,
+  DashboardTransportDetail,
+} from "@/lib/custom-dashboards/contract/resource-v2";
 import {
   BASE_LAYOUT_COLUMNS,
   type CardSize,
   type LayoutColumnCount,
 } from "@/lib/custom-dashboards/contract/sizes";
-import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
 import {
-  addCard,
-  type CopyResource,
-  dashboardCopySources,
-  duplicateCard,
-  freshDashboardCopy,
-  moveCard,
-  planDashboardCopy,
-  removeCard,
-  resetLayoutOverride,
-  setCardSize,
-  updateCard,
-} from "@/lib/custom-dashboards/editor/draft";
+  canvasCardSizes,
+  dashboardCanvasCopySources,
+  duplicateCanvasCard,
+  freshCanvasCopy,
+  moveCanvasCard,
+  planCanvasCopy,
+  projectLegacyCanvasCard,
+  putCanvasCard,
+  removeCanvasCard,
+  resetCanvasLayout,
+  resizeCanvasCard,
+} from "@/lib/custom-dashboards/editor/canvas-draft";
+import type { CopyResource } from "@/lib/custom-dashboards/editor/draft";
 import {
   draftHistoryReducer,
   emptyDraftHistory,
@@ -146,22 +150,40 @@ import {
   refreshSelection,
   type RefreshSnapshot,
 } from "./auto-refresh-state";
+import { CanvasCard, useCanvasCardSelection } from "./canvas-card";
+import { legacyCanvasDefaultTitle } from "./canvas-card-heading";
+import { canvasChartLabel, canvasCopy } from "./canvas-editor-copy";
+import { canvasPresetHeaderGlyph } from "./canvas-preset-glyph";
+import { dashboardCanvasReadHost } from "./canvas-read-host";
+import { filterFromCanvasMark } from "./canvas-selection-client";
 import { scheduleCardRead, siteGoalsQueryOptions } from "./card-data";
-import { CardEditorDialog } from "./card-editor-dialog";
-import { CardRenderer } from "./card-renderer";
-import { CardChromeProvider } from "./card-shell";
+import { CardChromeProvider, CardShell } from "./card-shell";
 import { DashboardGrid } from "./dashboard-grid";
+import { MetricCard } from "./metric-card";
+import { MetricListCard } from "./metric-list-card";
 import { DashboardReadTransportProvider } from "./read-transport";
 import {
   DashboardSettingsFields,
   type DashboardSettingsForm,
 } from "./settings-fields";
 import {
+  bindingSourcesInScope,
   type CatalogTeam,
   type SourceCatalog,
   useSourceCatalog,
 } from "./source-catalog";
 import { headerIcon } from "./visualization-icons";
+
+const CardEditorDialog = lazy(() =>
+  import("./card-editor-dialog").then(({ CardEditorDialog }) => ({
+    default: CardEditorDialog,
+  })),
+);
+const CanvasEditorDialog = lazy(() =>
+  import("./canvas-editor-dialog").then(({ CanvasEditorDialog }) => ({
+    default: CanvasEditorDialog,
+  })),
+);
 
 export interface DashboardPageLinks {
   /** Where to go after deleting (workspace or team home). */
@@ -194,6 +216,16 @@ function errorToast(messages: AppMessages, error: unknown) {
   return toast.error(copy.saveFailed);
 }
 
+function canvasHeaderIcon(card: DashboardCardV2) {
+  if (card.legacy) return headerIcon(card.legacy.type);
+  const id =
+    card.visualization.mode === "preset"
+      ? card.visualization.presetId
+      : card.visualization.presetHint;
+  if (id === "metric" || id === "metric-list" || id === "text") return null;
+  return id ? canvasPresetHeaderGlyph(id) : RiBarChartBoxLine;
+}
+
 function EditableCard({
   card,
   size,
@@ -205,14 +237,18 @@ function EditableCard({
   onDragStart,
   onDrop,
   children,
+  locale,
+  onCanvasEdit,
 }: {
-  readonly card: DashboardCard;
+  readonly card: DashboardCardV2;
   readonly size: CardSize;
   readonly columns: LayoutColumnCount;
-  readonly config: DashboardConfig;
+  readonly config: DashboardConfigV2;
   readonly messages: AppMessages;
-  readonly onChange: (config: DashboardConfig) => void;
+  readonly onChange: (config: DashboardConfigV2) => void;
   readonly onEdit: () => void;
+  readonly onCanvasEdit?: () => void;
+  readonly locale: Locale;
   readonly onDragStart: () => void;
   readonly onDrop: () => void;
   readonly children: React.ReactNode;
@@ -258,7 +294,7 @@ function EditableCard({
     >
       <CardChromeProvider
         value={{
-          icon: headerIcon(card.visualization.type),
+          icon: canvasHeaderIcon(card),
           actions: (
             // One menu instead of separate edit/more buttons, so the title
             // keeps its width; double-clicking a card also opens the editor.
@@ -279,37 +315,43 @@ function EditableCard({
                     <RiEditLine />
                     {copy.cardActions.edit}
                   </DropdownMenuItem>
+                  {onCanvasEdit ? (
+                    <DropdownMenuItem onSelect={onCanvasEdit}>
+                      <RiBarChartBoxLine />
+                      {canvasCopy(locale, "canvas")}
+                    </DropdownMenuItem>
+                  ) : null}
                   <DropdownMenuSeparator />
                   <DropdownMenuSub>
                     <DropdownMenuSubTrigger>
                       {copy.cardActions.size}
                     </DropdownMenuSubTrigger>
                     <DropdownMenuSubContent>
-                      {VISUALIZATIONS[card.visualization.type].sizes.map(
-                        (item) => (
-                          <DropdownMenuItem
-                            key={item}
-                            onSelect={() =>
-                              onChange(
-                                setCardSize(config, card.id, item, columns),
-                              )
-                            }
-                          >
-                            {item === size ? (
-                              <RiCheckLine />
-                            ) : (
-                              <span className="size-4" />
-                            )}
-                            {(copy.sizes as Record<string, string>)[item]}
-                          </DropdownMenuItem>
-                        ),
-                      )}
+                      {canvasCardSizes(card).map((item) => (
+                        <DropdownMenuItem
+                          key={item}
+                          onSelect={() =>
+                            onChange(
+                              resizeCanvasCard(config, card.id, item, columns),
+                            )
+                          }
+                        >
+                          {item === size ? (
+                            <RiCheckLine />
+                          ) : (
+                            <span className="size-4" />
+                          )}
+                          {(copy.sizes as Record<string, string>)[item]}
+                        </DropdownMenuItem>
+                      ))}
                     </DropdownMenuSubContent>
                   </DropdownMenuSub>
                   <DropdownMenuItem
                     disabled={index <= 0}
                     onSelect={() =>
-                      onChange(moveCard(config, card.id, index - 1, columns))
+                      onChange(
+                        moveCanvasCard(config, card.id, index - 1, columns),
+                      )
                     }
                   >
                     {copy.cardActions.moveEarlier}
@@ -317,13 +359,17 @@ function EditableCard({
                   <DropdownMenuItem
                     disabled={index < 0 || index >= order.length - 1}
                     onSelect={() =>
-                      onChange(moveCard(config, card.id, index + 1, columns))
+                      onChange(
+                        moveCanvasCard(config, card.id, index + 1, columns),
+                      )
                     }
                   >
                     {copy.cardActions.moveLater}
                   </DropdownMenuItem>
                   <DropdownMenuItem
-                    onSelect={() => onChange(duplicateCard(config, card.id))}
+                    onSelect={() =>
+                      onChange(duplicateCanvasCard(config, card.id))
+                    }
                   >
                     <RiFileCopyLine />
                     {copy.cardActions.duplicate}
@@ -331,7 +377,7 @@ function EditableCard({
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     variant="destructive"
-                    onSelect={() => onChange(removeCard(config, card.id))}
+                    onSelect={() => onChange(removeCanvasCard(config, card.id))}
                   >
                     <RiDeleteBinLine />
                     {copy.cardActions.remove}
@@ -424,7 +470,7 @@ function DashboardBody({
   reads,
   appliedDefaults,
 }: {
-  readonly dashboard: DashboardDetail;
+  readonly dashboard: CanvasDashboardDetail;
   readonly userId: string;
   readonly locale: Locale;
   readonly messages: AppMessages;
@@ -438,19 +484,19 @@ function DashboardBody({
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const [history, dispatchHistory] = useReducer(
-    draftHistoryReducer<DashboardConfig>,
+    draftHistoryReducer<DashboardConfigV2>,
     dashboard.canEdit && searchParams.get("edit") === "1"
       ? dashboard.config
       : null,
-    emptyDraftHistory<DashboardConfig>,
+    emptyDraftHistory<DashboardConfigV2>,
   );
   const draft = history.present;
   const setDraft = useCallback(
     (
       next:
-        | DashboardConfig
+        | DashboardConfigV2
         | null
-        | ((current: DashboardConfig | null) => DashboardConfig | null),
+        | ((current: DashboardConfigV2 | null) => DashboardConfigV2 | null),
     ) =>
       dispatchHistory(
         typeof next === "function"
@@ -464,8 +510,9 @@ function DashboardBody({
   const [columns, setColumns] =
     useState<LayoutColumnCount>(BASE_LAYOUT_COLUMNS);
   const [editorTarget, setEditorTarget] = useState<{
-    card?: DashboardCard;
+    card?: DashboardCardV2;
     size?: CardSize;
+    mode?: "canvas" | "legacy";
   } | null>(null);
   // The editor stays mounted with its last card while it animates closed.
   const [lastEditorTarget, setLastEditorTarget] = useState(editorTarget);
@@ -490,12 +537,12 @@ function DashboardBody({
     Record<string, string>
   >({});
   const copySources = useMemo(
-    () => dashboardCopySources(dashboard.config),
+    () => dashboardCanvasCopySources(dashboard.config),
     [dashboard.config],
   );
   const copyPlan = useMemo(
     () =>
-      planDashboardCopy(
+      planCanvasCopy(
         dashboard.config,
         sourceReplacements,
         resourceReplacements,
@@ -518,7 +565,11 @@ function DashboardBody({
   });
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [dragging, setDragging] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<DashboardCard | null>(null);
+  const expandTrigger = useRef<HTMLButtonElement | null>(null);
+  const [expanded, setExpanded] = useState<{
+    card: DashboardCardV2;
+    size: CardSize;
+  } | null>(null);
 
   const editing = draft !== null;
   const config = draft ?? dashboard.config;
@@ -528,6 +579,109 @@ function DashboardBody({
     [config.cards],
   );
   const showComparison = config.defaults.comparison.mode !== "off";
+  const canvasSelection = useCanvasCardSelection(
+    config.defaults.comparison.mode,
+  );
+  const canvasHost = useMemo(
+    () => dashboardCanvasReadHost(userId, dashboard.id, dashboard.revision),
+    [userId, dashboard.id, dashboard.revision],
+  );
+  const savedCards = useMemo(
+    () => new Map(dashboard.config.cards.map((card) => [card.id, card])),
+    [dashboard.config.cards],
+  );
+  const legacyCards = useMemo(
+    () =>
+      new Map(
+        config.cards.map((card) => [card.id, projectLegacyCanvasCard(card)]),
+      ),
+    [config.cards],
+  );
+  const renderCard = (card: DashboardCardV2, size: CardSize, focus = false) => {
+    const legacy = legacyCards.get(card.id);
+    const legacyValue = legacy?.slots.value;
+    const liveBinding = legacyValue?.bindings[0];
+    const isLiveMetric = Boolean(
+      legacy?.visualization.type === "metric" &&
+      legacyValue?.type?.definitionId === "realtime.active-visitors" &&
+      liveBinding?.source.type === "site",
+    );
+    const isLiveList =
+      legacy?.visualization.type === "metric-list" &&
+      Object.values(legacy.slots).some(
+        (slot) =>
+          slot.type?.definitionId === "realtime.active-visitors" &&
+          slot.bindings.some((binding) => binding.source.type === "site"),
+      );
+    const liveStatus = catalog.scopeTeamId
+      ? catalog.loading
+        ? "loading"
+        : isLiveMetric &&
+            liveBinding &&
+            legacyValue &&
+            !bindingSourcesInScope(liveBinding, legacyValue, catalog)
+          ? "unavailable"
+          : null
+      : null;
+    const livePresentation =
+      legacy && (isLiveMetric || isLiveList) ? (
+        liveStatus ? (
+          <CardShell
+            title={legacy.title}
+            status={liveStatus}
+            messages={messages}
+          >
+            {null}
+          </CardShell>
+        ) : isLiveMetric ? (
+          <MetricCard
+            card={legacy}
+            size={focus ? "bigCube" : size}
+            locale={locale}
+            messages={messages}
+            showComparison={showComparison}
+          />
+        ) : (
+          <MetricListCard
+            card={legacy}
+            size={focus ? "bigCube" : size}
+            locale={locale}
+            messages={messages}
+            showComparison={showComparison}
+            catalog={catalog}
+          />
+        )
+      ) : undefined;
+    return (
+      <CanvasCard
+        card={card}
+        size={size}
+        locale={locale}
+        messages={messages}
+        host={canvasHost}
+        selection={canvasSelection}
+        livePresentation={livePresentation}
+        sourceLabel={catalog.label}
+        onSelect={(mark, datasets) => {
+          const scoped = filterFromCanvasMark(
+            mark,
+            card,
+            datasets,
+            currentFilters,
+          );
+          if (scoped)
+            setUiFilters(
+              attachFilterScopePreference(scoped.filter, currentScope),
+              formatFilterDsl(scoped.filter),
+            );
+          else toast.info(canvasCopy(locale, "selectionNotApplicable"));
+        }}
+        draftConfig={draft ?? undefined}
+        savedCard={savedCards.get(card.id)}
+        focus={focus}
+      />
+    );
+  };
 
   // Each visit gets its saved defaults. A revision-only remount (saving
   // settings/cards) must keep the viewer's temporary analysis selection.
@@ -662,8 +816,8 @@ function DashboardBody({
   }, [dirty]);
 
   const store = useCallback(
-    (next: DashboardDetail) => {
-      queryClient.setQueryData(dashboardKeys.detail(userId, next.id), {
+    (next: CanvasDashboardDetail) => {
+      queryClient.setQueryData(dashboardKeys.canvasDetail(userId, next.id), {
         dashboard: next,
       });
       void queryClient.invalidateQueries({
@@ -680,7 +834,7 @@ function DashboardBody({
         onClick: () => {
           setDraft(null);
           void queryClient.invalidateQueries({
-            queryKey: dashboardKeys.detail(userId, dashboard.id),
+            queryKey: dashboardKeys.canvasDetail(userId, dashboard.id),
           });
         },
       },
@@ -688,8 +842,8 @@ function DashboardBody({
   }, [copy.toasts, dashboard.id, queryClient, setDraft, userId]);
 
   const save = useMutation({
-    mutationFn: (input: Parameters<typeof updateDashboard>[1]) =>
-      updateDashboard(dashboard.id, input),
+    mutationFn: (input: Parameters<typeof updateCanvasDashboard>[1]) =>
+      updateCanvasDashboard(dashboard.id, input),
     onSuccess: ({ dashboard: next }) => {
       store(next);
       toast.success(copy.toasts.saved);
@@ -704,7 +858,7 @@ function DashboardBody({
     mutationFn: () => deleteDashboard(dashboard.id),
     onSuccess: () => {
       queryClient.removeQueries({
-        queryKey: dashboardKeys.detail(userId, dashboard.id),
+        queryKey: dashboardKeys.canvasDetail(userId, dashboard.id),
       });
       void queryClient.invalidateQueries({
         queryKey: [...dashboardKeys.all(userId), "list"],
@@ -716,13 +870,13 @@ function DashboardBody({
   });
   const duplicate = useMutation({
     mutationFn: () =>
-      createDashboard({
+      createCanvasDashboard({
         teamId: dashboard.teamId,
         name: copyName.trim(),
         description: dashboard.description,
         icon: dashboard.icon,
         visibility: "private",
-        config: freshDashboardCopy(copyPlan.config),
+        config: freshCanvasCopy(copyPlan.config),
       }),
     onSuccess: ({ dashboard: next }) => {
       setDuplicateOpen(false);
@@ -903,7 +1057,7 @@ function DashboardBody({
       <Button
         type="button"
         variant="outline"
-        onClick={() => setEditorTarget({})}
+        onClick={() => setEditorTarget({ mode: "canvas" })}
       >
         <RiAddLine data-icon="inline-start" />
         {copy.actions.addCard}
@@ -1006,7 +1160,7 @@ function DashboardBody({
                       onClick={() =>
                         setDraft((current) =>
                           current
-                            ? resetLayoutOverride(current, columns)
+                            ? resetCanvasLayout(current, columns)
                             : current,
                         )
                       }
@@ -1074,22 +1228,13 @@ function DashboardBody({
               renderCard={(placement) => {
                 const card = cards.get(placement.cardId);
                 if (!card) return null;
-                const body = (
-                  <CardRenderer
-                    card={card}
-                    size={placement.size}
-                    locale={locale}
-                    messages={messages}
-                    showComparison={showComparison}
-                    catalog={catalog}
-                  />
-                );
+                const body = renderCard(card, placement.size);
                 if (!draft) {
                   return (
                     <div className="group/card h-full">
                       <CardChromeProvider
                         value={{
-                          icon: headerIcon(card.visualization.type),
+                          icon: canvasHeaderIcon(card),
                           actions: (
                             <Button
                               type="button"
@@ -1098,7 +1243,10 @@ function DashboardBody({
                               className="opacity-0 transition-opacity group-hover/card:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
                               aria-label={copy.card.expand}
                               title={copy.card.expand}
-                              onClick={() => setExpanded(card)}
+                              onClick={(event) => {
+                                expandTrigger.current = event.currentTarget;
+                                setExpanded({ card, size: placement.size });
+                              }}
                             >
                               <RiFullscreenLine />
                             </Button>
@@ -1110,6 +1258,13 @@ function DashboardBody({
                     </div>
                   );
                 }
+                const hasMigratedFormula = card.transforms.some(
+                  (transform) =>
+                    transform.kind === "formula" &&
+                    transform.params.dialect === "legacy-af",
+                );
+                const useClassicEditor =
+                  Boolean(legacyCards.get(card.id)) && !hasMigratedFormula;
                 return (
                   <EditableCard
                     card={card}
@@ -1117,9 +1272,24 @@ function DashboardBody({
                     columns={columns}
                     config={draft}
                     messages={messages}
+                    locale={locale}
                     onChange={setDraft}
                     onEdit={() =>
-                      setEditorTarget({ card, size: placement.size })
+                      setEditorTarget({
+                        card,
+                        size: placement.size,
+                        mode: useClassicEditor ? "legacy" : "canvas",
+                      })
+                    }
+                    onCanvasEdit={
+                      useClassicEditor
+                        ? () =>
+                            setEditorTarget({
+                              card,
+                              size: placement.size,
+                              mode: "canvas",
+                            })
+                        : undefined
                     }
                     onDragStart={() => setDragging(card.id)}
                     onDrop={() => {
@@ -1129,7 +1299,7 @@ function DashboardBody({
                         columns,
                       ).map((item) => item.cardId);
                       setDraft(
-                        moveCard(
+                        moveCanvasCard(
                           draft,
                           dragging,
                           order.indexOf(card.id),
@@ -1158,7 +1328,7 @@ function DashboardBody({
           {editing ? (
             <button
               type="button"
-              onClick={() => setEditorTarget({})}
+              onClick={() => setEditorTarget({ mode: "canvas" })}
               className="flex h-20 w-full items-center justify-center gap-2 border border-dashed border-border text-sm text-muted-foreground transition-colors hover:border-primary/60 hover:bg-primary/5 hover:text-foreground focus-visible:outline-1 focus-visible:outline-ring"
             >
               <RiAddLine className="size-4" aria-hidden />
@@ -1170,30 +1340,66 @@ function DashboardBody({
         </AutoTransition>
       </AutoResizer>
 
-      {lastEditorTarget ? (
-        <CardEditorDialog
-          key={editorSession}
-          open={editorTarget !== null}
-          onOpenChange={(open) => {
-            if (!open) setEditorTarget(null);
-          }}
-          card={lastEditorTarget.card}
-          size={lastEditorTarget.size}
-          catalog={catalog}
-          locale={locale}
-          messages={messages}
-          onSubmit={(card, size) => {
-            setDraft((current) => {
-              const base = current ?? dashboard.config;
-              if (!lastEditorTarget.card) return addCard(base, card, size);
-              const updated = updateCard(base, card);
-              return size === lastEditorTarget.size
-                ? updated
-                : setCardSize(updated, card.id, size, columns);
-            });
-            setEditorTarget(null);
-          }}
-        />
+      {lastEditorTarget?.mode === "legacy" ? (
+        <Suspense fallback={null}>
+          <CardEditorDialog
+            key={editorSession}
+            open={editorTarget !== null}
+            onOpenChange={(open) => {
+              if (!open) setEditorTarget(null);
+            }}
+            card={
+              lastEditorTarget.card
+                ? legacyCards.get(lastEditorTarget.card.id)
+                : undefined
+            }
+            size={lastEditorTarget.size}
+            catalog={catalog}
+            locale={locale}
+            messages={messages}
+            onSubmit={(legacy, size) => {
+              setDraft((current) =>
+                putCanvasCard(
+                  current ?? dashboard.config,
+                  migrateDashboardCardV1(legacy),
+                  size,
+                  columns,
+                ),
+              );
+              setEditorTarget(null);
+            }}
+          />
+        </Suspense>
+      ) : lastEditorTarget ? (
+        <Suspense fallback={null}>
+          <CanvasEditorDialog
+            key={editorSession}
+            open={editorTarget !== null}
+            onOpenChange={(open) => {
+              if (!open) setEditorTarget(null);
+            }}
+            initialCard={lastEditorTarget.card}
+            initialSize={lastEditorTarget.size}
+            config={config}
+            columns={columns}
+            catalog={catalog}
+            locale={locale}
+            messages={messages}
+            host={canvasHost}
+            selection={canvasSelection}
+            onClassicQuick={
+              lastEditorTarget.card
+                ? undefined
+                : () => setEditorTarget({ mode: "legacy" })
+            }
+            onSubmit={(card, size) => {
+              setDraft((current) =>
+                putCanvasCard(current ?? dashboard.config, card, size, columns),
+              );
+              setEditorTarget(null);
+            }}
+          />
+        </Suspense>
       ) : null}
 
       <ResponsiveDialog
@@ -1202,28 +1408,37 @@ function DashboardBody({
           if (!open) setExpanded(null);
         }}
       >
-        <ResponsiveDialogContent desktopClassName="max-w-5xl">
+        <ResponsiveDialogContent
+          desktopClassName="max-w-5xl"
+          onCloseAutoFocus={(event) => {
+            const trigger = expandTrigger.current;
+            expandTrigger.current = null;
+            if (!trigger?.isConnected || trigger.disabled) return;
+            event.preventDefault();
+            trigger.focus({ preventScroll: true });
+          }}
+        >
           <ResponsiveDialogHeader>
             <ResponsiveDialogTitle icon={RiFullscreenLine}>
-              {expanded?.title ||
-                (copy.visualizations as Record<string, string>)[
-                  expanded?.visualization.type ?? ""
-                ] ||
-                copy.card.expand}
+              {expanded?.card.title ||
+                (expanded &&
+                  legacyCanvasDefaultTitle(
+                    legacyCards.get(expanded.card.id),
+                    messages,
+                  )) ||
+                (expanded?.card.visualization.mode === "preset"
+                  ? canvasChartLabel(
+                      expanded.card.visualization.presetId,
+                      locale,
+                    )
+                  : copy.card.expand)}
             </ResponsiveDialogTitle>
           </ResponsiveDialogHeader>
           <ResponsiveDialogBody>
             {expanded ? (
               // The densest size keeps every renderer readable when enlarged.
               <div className="h-[min(70dvh,40rem)]">
-                <CardRenderer
-                  card={expanded}
-                  size="bigCube"
-                  locale={locale}
-                  messages={messages}
-                  showComparison={showComparison}
-                  catalog={catalog}
-                />
+                {renderCard(expanded.card, expanded.size, true)}
               </div>
             ) : null}
           </ResponsiveDialogBody>
@@ -1435,7 +1650,9 @@ export function CustomDashboardPage({
 }: {
   readonly dashboardId: string;
   /** SSR snapshot of the config; null on client navigation. */
-  readonly deferred?: Promise<DashboardResponse | null> | null;
+  readonly deferred?: Promise<{
+    dashboard: DashboardTransportDetail;
+  } | null> | null;
   /** First-screen card reads streamed by SSR. */
   readonly reads?: DeferredPrivateReads | null;
   readonly userId: string;
@@ -1448,7 +1665,7 @@ export function CustomDashboardPage({
   const copy = messages.customDashboards;
   const appliedDefaults = useRef<string | null>(null);
   const query = useQuery(
-    dashboardDetailQueryOptions(userId, dashboardId, deferred),
+    canvasDashboardDetailQueryOptions(userId, dashboardId, deferred),
   );
   const teamId = query.data?.dashboard.teamId;
   const catalogTeams = useMemo(

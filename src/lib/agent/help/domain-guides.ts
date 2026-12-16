@@ -1,7 +1,20 @@
 import { z } from "zod";
 
-import { dashboardExample } from "@/lib/agent/help/dashboard-example";
+import {
+  dashboardCanvasV2Example,
+  dashboardExample,
+} from "@/lib/agent/help/dashboard-example";
 import { resourceDetails } from "@/lib/agent/help/resource-details";
+import {
+  CANVAS_FORMULA_BINARY_OPERATORS,
+  CANVAS_FORMULA_FUNCTIONS,
+  CANVAS_FORMULA_LIMITS,
+} from "@/lib/analytics/canvas-formula";
+import {
+  CANVAS_TRANSFORM_LIMITS,
+  canvasTransformSchema,
+} from "@/lib/analytics/canvas-transforms-schema";
+import { resolveCanvasUnit } from "@/lib/analytics/canvas-units";
 import {
   CALCULATED_DEFINITION_ID,
   CALCULATED_FORMATS,
@@ -19,12 +32,22 @@ import {
   dashboardLayoutSchema,
   slotSchema,
 } from "@/lib/custom-dashboards/contract/config";
+import {
+  CANVAS_CONFIG_LIMITS,
+  DASHBOARD_CONFIG_VERSION_V2,
+  dashboardQueryV2Schema,
+} from "@/lib/custom-dashboards/contract/config-v2";
 import { DATA_DEFINITIONS } from "@/lib/custom-dashboards/contract/definitions";
 import {
   BASE_LAYOUT_COLUMNS,
   CARD_SIZE_SPANS,
   LAYOUT_COLUMN_COUNTS,
 } from "@/lib/custom-dashboards/contract/sizes";
+import {
+  CANVAS_RENDER_LIMITS,
+  P3_PRESETS,
+  presetVisualizationSchema,
+} from "@/lib/custom-dashboards/contract/visualization-v2";
 import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
 import {
   DEFAULT_BACKFILL_ROWS,
@@ -95,6 +118,7 @@ export const helpTopics: Topic[] = [
       "bindings",
       "calculations",
       "editing",
+      "canvas_v2",
       "examples",
       "data",
       "geo-map",
@@ -292,7 +316,91 @@ export function domainHelp(
   }
   if (topic === "tracking" && item) notes = trackingNotes[item];
   if (topic === "dashboard") {
-    if (item === "layout") {
+    if (item === "canvas_v2") {
+      notes = [
+        "Inspect the saved layout and resource version first. get_resource(type=dashboard,configVersion=2,includeConfig=true) reads the normalized Canvas config; it does not write a V1 resource or advance its revision. A V2 resource uses Canvas by default.",
+        "V2 config contains version, defaults, layout and cards. Each card contains queries, ordered transforms and a visualization. Use a query or transform ID as datasetId and a returned stable column as fieldId. References stay within the card. Author preset bindings to declared roles; a structurally valid spec is not proof its data can execute or that it rendered.",
+        "Choose fixed with a compatible definitionId/source/shape, single-site explore with the shared Visit/Event definition, or site realtime.active-visitors. The query source identifies the authorized resource; Explore definition.source identifies the facts. Use context and dashboard defaults for scope, filters, time ranges and previous-period comparison instead of duplicating them in the Explore definition.",
+        "Authorize each query source and projected field independently. A dataset/field reference does not grant permission. Use only typed visualization options and existing theme roles, not renderer-specific options, arbitrary CSS, SQL or JavaScript.",
+        "Do not combine a distribution and scalar in one Canvas Explore dataset: they have different row grains. Use separate queries when both are needed. Inspect completeness, precision, units, null/missing and cursor before reporting a result; do not treat truncated distributions as totals.",
+        "Dry-run validates configuration without saving or executing analytics. Save with the current expectedVersion for an update, either config or 1–20 cardEdits, not both. Saves with config or cardEdits atomically update config/version/revision. V1 input can still be created or upgraded into V2; a V1 config or V1 card replacement cannot overwrite a saved V2 resource. Do not substitute configVersion for expectedVersion.",
+        "Verify one card with get_resource(view=data,cardId,configVersion=2). Use data states for what ran; browser review is separate. The metric example illustrates data bindings and the fixed four-size layout, not validation of every available visualization.",
+        "The preset catalog is the structural authoring registry. It is paginated by preset ID; search by ID, category, family or role. Use detail=schema for accepted persisted options; not every option/preset combination is meaningful or verified. Dataset, query, permissions and actual rendering require separate checks.",
+      ];
+      facts = {
+        configVersion: DASHBOARD_CONFIG_VERSION_V2,
+        queryKinds: dashboardQueryV2Schema.options.map(
+          (query) => query.shape.kind.value,
+        ),
+        limits: {
+          ...CANVAS_CONFIG_LIMITS,
+          cards: DASHBOARD_LIMITS.cards,
+          uniqueQueries: CARD_DATA_LIMITS.uniqueQueries,
+        },
+        sizes: CARD_SIZE_SPANS,
+        ...(depth === "full"
+          ? {
+              example: dashboardCanvasV2Example,
+              presetCatalogMeaning:
+                "Structural preset, role and size registry; no browser acceptance claim.",
+              presets: P3_PRESETS,
+              renderLimits: CANVAS_RENDER_LIMITS,
+              computation: {
+                limits: CANVAS_TRANSFORM_LIMITS,
+                transformKinds: canvasTransformSchema.options.map(
+                  (option) => option.shape.kind.value,
+                ),
+                formula: {
+                  functions: CANVAS_FORMULA_FUNCTIONS,
+                  binaryOperators: Object.keys(CANVAS_FORMULA_BINARY_OPERATORS),
+                  limits: CANVAS_FORMULA_LIMITS,
+                },
+                unitExamples: [
+                  "ratio",
+                  "percent",
+                  "ms",
+                  "s",
+                  "min",
+                  "B",
+                  "kB",
+                  "KiB",
+                  "MiB/s",
+                  "Mbps",
+                  "epoch-ms",
+                  "currency-minor:USD",
+                  "tokens",
+                ].flatMap((id) => {
+                  const unit = resolveCanvasUnit(id);
+                  return unit
+                    ? [
+                        {
+                          id,
+                          dimension: unit.dimension,
+                          numerator: unit.numerator.toString(),
+                          denominator: unit.denominator.toString(),
+                        },
+                      ]
+                    : [];
+                }),
+                notes:
+                  "These are the bounded computation grammar and representative unit conversions. Check actual column types, units, precision and completeness; the same unit dimension is required for conversion. Cross-currency conversion is not supported.",
+              },
+            }
+          : {}),
+        ...(depth === "schema"
+          ? {
+              preset: z.toJSONSchema(presetVisualizationSchema, {
+                io: "input",
+              }),
+            }
+          : {}),
+      };
+      related.push(
+        { topic: "save_resource", item: "dashboard", detail: "schema" },
+        { topic: "dashboard", item: "data" },
+        { topic: "query", item: "explore", detail: "full" },
+      );
+    } else if (item === "layout") {
       notes = [
         "Every card must appear exactly once in layout.items. The base order and size determine deterministic first-fit placement; no manual coordinates or arbitrary sizes.",
         "Responsive overrides keyed by 2 or 4 may change order and sizes; missing overrides follow the base. New cards append in base order. Breakpoints use the container width.",
@@ -310,7 +418,7 @@ export function domainHelp(
       };
     } else if (item === "visualizations") {
       notes = [
-        "Choose a visualization whose slot shapes, binding counts and sizes match the intended definition. Repeated metric slots use metric-* keys. Same-slot time series require compatible time ranges.",
+        "This visualization catalog describes V1 compatibility. Choose slot shapes, binding counts and sizes that match the definition. Repeated metric slots use metric-* keys. Same-slot time series require compatible time ranges. For V2 typed roles and examples see dashboard/canvas_v2.",
       ];
       facts = {
         visualizations: Object.values(VISUALIZATIONS),
@@ -335,7 +443,7 @@ export function domainHelp(
       };
     } else if (item === "definitions") {
       notes = [
-        "Use actual definitionId values, not ordinary query metric names. Check shapes and permitted source kinds; teamShapes and sitesShapes narrow support. Team visitors sum per-site distinct counts.",
+        "Use actual fixed definitionId values, not ordinary query metric names. Check source-specific shapes. mcpDataRead describes V1 execution; canvasDataRead describes the V2 fixed execution subset. Team visitor counts sum site-level distinct counts.",
       ];
       facts = {
         definitions: Object.values(DATA_DEFINITIONS).map(
@@ -372,10 +480,13 @@ export function domainHelp(
       };
     } else if (item === "examples") {
       notes = [
-        "Replace <site id> with a discovered accessible site ID. The example contains two metric cards and one trend; it deliberately uses no fabricated goal or event. Preview first, then execute with a unique idempotencyKey.",
+        "Replace <site id> with a discovered accessible site ID. The V1 example contains two metric cards and one trend. The V2 dry-run example mixes one fixed metric and a real Visit statistic. Neither invents a goal or event. Execute creation only with a unique idempotencyKey.",
       ];
       facts = {
         example: dashboardExample,
+        ...(depth === "full"
+          ? { canvasExample: dashboardCanvasV2Example }
+          : {}),
         ...(depth === "schema"
           ? { schema: z.toJSONSchema(dashboardConfigSchema, { io: "input" }) }
           : {}),
@@ -412,7 +523,8 @@ export function domainHelp(
     } else if (item === "data") {
       notes = [
         "Use get_resource(type=dashboard,view=data,cardId=...) after saving. both also returns the selected definition. The default range comes from the dashboard in UTC; binding overrides take precedence.",
-        "At most eight distinct underlying queries; identical reads share results. Results are binding-level, not a rendered image. A card is ok only when all reported bindings succeeded, partial if some succeeded, unavailable otherwise; text cards are not_applicable.",
+        "At most eight distinct underlying queries per card; identical authorized requests share work. On a V1 read, interpret the binding-level statuses. Canvas V2 returns per-query current/reference datasets, rendered-input datasets, reference datasets and transformIssues by side. None of these is a rendered image. Inspect ok, partial, unavailable and not_applicable rather than inventing a zero.",
+        "For Canvas V2 use configVersion=2 with view=data or both, cardId, and no includeConfig. Check each query's status and datasets' source/precision/completeness, including cursor on an incomplete Explore page. Do not infer an independent total from a visible page, or reuse a result under another viewer or scope.",
         "Check dashboard/definitions mcpDataRead and mcpDataReadDimensions for the current executable subset. Previous-period comparison is supported for scalar/time-series bindings: referenceValue or referencePoints use the immediately preceding equal-length range, with actual referenceRange and referenceStatus. A failed reference yields partial, not a zero. Calculated scalar/time-series supports A–F over executable non-realtime operands, with shared query budget and inherited/fixed source checks. Geo-series returns aggregate country rows for views, visitors or sessions, not precise coordinates or browser map rendering; at most 100 rows with truncated flag. Matrix is an activity heatmap (not clicks or scrolls): views or sessions only, 168 cells, day=0 Monday, hour=0–23 in the reporting time zone, summed from hourly buckets over at most 31 days. Missing hourly buckets are filled with zero by the shared matrix projection; the matrix is a sum, not an average or proof of collection completeness. Distinct visitors cannot be added over hours. Neither shape supports previous-period comparison. Explicit site sets support traffic scalar/time-series only. Counts are summed per site; ratios use combined numerators and denominators. Visitor counts are not deduplicated across sites. All sites must answer; otherwise the binding fails. Every distinct site query consumes the same eight-query card budget, including reference periods and formula operands. Performance trend requires day buckets; retention requires a range at most 90 days. Category reads return at most 20 rows and shares of returned counts, not the whole population. Unsupported shapes or comparison modes report unsupported rather than false zero values. Null can mean an empty denominator. Inspect the actual per-binding status, range and meta before reporting success.",
       ];
       facts = {
@@ -423,6 +535,14 @@ export function domainHelp(
           view: "data",
           cardId: "<card id>",
         },
+        canvasExample: {
+          subject: { type: "personal" },
+          type: "dashboard",
+          id: "<dashboard id>",
+          view: "data",
+          cardId: "<card id>",
+          configVersion: DASHBOARD_CONFIG_VERSION_V2,
+        },
         limits: CARD_DATA_LIMITS,
         relatedSkill: {
           topic: "skills",
@@ -432,8 +552,8 @@ export function domainHelp(
       };
     } else if (item === "editing")
       notes = [
-        "Read includeConfig=true for the full configuration or cardId for one card. For data verification use view=data with cardId. Supported bindings execute real queries; inspect each binding status. Update with expectedVersion equal to the returned revision.",
-        "cardEdits upsert replaces or adds a card; a new card requires size. Remove clears its layout and responsive overrides. Do not send cardEdits and config together.",
+        "Read includeConfig=true for the full configuration or cardId for one card. Use configVersion=2 to inspect Canvas config before updating. For data verification use view=data with cardId. Update with expectedVersion equal to the returned version; this is not configVersion.",
+        "Send 1–20 cardEdits: upsert replaces or adds a card, and a new card needs size. Remove clears its layout and responsive overrides. Do not send cardEdits and config together, or overwrite a saved V2 card with V1. Preview with dryRun and reread on conflict.",
       ];
   }
   if (topic === "filter" && item) {

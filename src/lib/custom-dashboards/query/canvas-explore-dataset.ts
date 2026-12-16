@@ -1,0 +1,419 @@
+import {
+  createDatasetKey,
+  type DatasetColumn,
+  type DatasetRow,
+  type DatasetTable,
+  type DatasetValue,
+  datasetValue,
+  MISSING_DATASET_VALUE,
+} from "@/lib/analytics/dataset";
+import type { SiteExploreQueryDto } from "@/lib/api-v1/contract/dto/explore";
+import type { QueryResultMeta, QueryTime } from "@/lib/edge/analytics/contract";
+import type {
+  ExploreColumn,
+  ExploreResult,
+  ExploreRow,
+} from "@/lib/edge/analytics/contract/operations/explore";
+import type { ExploreStatisticValue } from "@/lib/edge/analytics/contract/operations/explore-statistics";
+
+export class CanvasDatasetError extends Error {
+  constructor(
+    readonly code:
+      | "mixed-statistic-grain"
+      | "ambiguous-statistic-field"
+      | "invalid-explore-result",
+    readonly path: string,
+  ) {
+    super(code);
+  }
+}
+
+function adaptColumn(
+  column: ExploreColumn,
+  input: SiteExploreQueryDto,
+): DatasetColumn {
+  const declared = input.measures.find((measure) => measure.id === column.id);
+  const metric = declared?.operation === "metric" ? declared.metric : null;
+  const field = column.field;
+  const time = column.unit === "epoch-ms";
+  const geographic =
+    column.role === "dimension" &&
+    field?.kind === "visit" &&
+    (field.field === "country" ||
+      field.field === "region" ||
+      field.field === "city")
+      ? field.field
+      : null;
+  const additive =
+    !column.statistic &&
+    (metric === "views" ||
+      metric === "totalDurationMs" ||
+      metric === "durationViews" ||
+      (declared?.operation === "count" && declared.entity === "event") ||
+      (column.operation === "sum" && column.unit !== "minor-unit"));
+  return {
+    id: column.id,
+    label: column.id,
+    role: column.role,
+    type: time ? "instant" : column.valueType,
+    unit: column.unit,
+    nullable: column.nullable,
+    aggregation: column.statistic ?? metric ?? column.operation ?? null,
+    additivity:
+      column.role === "dimension"
+        ? "unknown"
+        : additive
+          ? "additive"
+          : "non-additive",
+    semanticType: time
+      ? "time-bucket"
+      : (geographic ?? (column.unit === "ms" ? "duration" : column.unit)),
+    ...(column.role === "dimension" && field
+      ? {
+          dimensionIdentity: JSON.stringify(
+            field.kind === "property"
+              ? [field.kind, field.path, field.valueType]
+              : [field.kind, field.field],
+          ),
+        }
+      : {}),
+  };
+}
+
+function readColumn(row: ExploreRow, column: DatasetColumn): DatasetValue {
+  const values = column.role === "dimension" ? row.dimensions : row.measures;
+  if (!Object.hasOwn(values, column.id)) return MISSING_DATASET_VALUE;
+  return column.role === "dimension"
+    ? (row.dimensions[column.id] ?? MISSING_DATASET_VALUE)
+    : datasetValue(row.measures[column.id]);
+}
+
+type Distribution = Exclude<
+  ExploreStatisticValue,
+  { operation: NonNullable<ExploreColumn["statistic"]> }
+>;
+function structured(operation: string): operation is Distribution["operation"] {
+  return [
+    "histogram",
+    "histogram_2d",
+    "density",
+    "cdf",
+    "box_summary",
+  ].includes(operation);
+}
+
+function distributionColumns(
+  id: string,
+  operation: Distribution["operation"],
+): DatasetColumn[] {
+  const bin = (suffix: string): DatasetColumn => ({
+    id: id + suffix,
+    label: id + suffix,
+    role: "dimension",
+    type: "interval",
+    unit: null,
+    semanticType: "distribution-bin",
+    nullable: false,
+    aggregation: null,
+    additivity: "unknown",
+    dimensionIdentity: JSON.stringify(["statistic", id, suffix]),
+  });
+  const value = (
+    suffix: string,
+    type: DatasetColumn["type"],
+    unit: string | null = null,
+  ): DatasetColumn => ({
+    id: id + suffix,
+    label: id + suffix,
+    role: "measure",
+    type,
+    unit,
+    semanticType: unit,
+    nullable: suffix !== "_frequency",
+    aggregation: operation,
+    additivity: suffix === "_frequency" ? "additive" : "non-additive",
+  });
+  const frequency = value("_frequency", "integer", "count");
+  switch (operation) {
+    case "box_summary":
+      return ["_lower", "_q1", "_median", "_q3", "_upper"].map((suffix) =>
+        value(suffix, "decimal"),
+      );
+    case "histogram_2d":
+      return [
+        bin("_bin_x"),
+        bin("_bin_y"),
+        frequency,
+        value("_density", "number"),
+      ];
+    case "density":
+      return [
+        bin("_bin"),
+        frequency,
+        value("_value", "number"),
+        value("_density", "number"),
+      ];
+    case "cdf":
+      return [
+        bin("_bin"),
+        frequency,
+        value("_value", "number"),
+        value("_cumulative_ratio", "number", "ratio"),
+      ];
+    default:
+      return [bin("_bin"), frequency];
+  }
+}
+
+function distributionRows(
+  id: string,
+  base: DatasetRow,
+  stat: Distribution,
+): DatasetRow[] {
+  const row = (
+    extra: readonly DatasetValue[],
+    values: Readonly<Record<string, DatasetValue>>,
+  ) => ({
+    key: [...base.key, ...extra],
+    values: { ...base.values, ...values },
+  });
+  switch (stat.operation) {
+    case "box_summary":
+      return [
+        row(
+          [],
+          Object.fromEntries(
+            (["lower", "q1", "median", "q3", "upper"] as const).map((key) => [
+              id + "_" + key,
+              datasetValue(stat[key]),
+            ]),
+          ),
+        ),
+      ];
+    case "histogram_2d":
+      return stat.bins.map((bin) => {
+        const x = datasetValue(bin.x);
+        const y = datasetValue(bin.y);
+        return row([x, y], {
+          [id + "_bin_x"]: x,
+          [id + "_bin_y"]: y,
+          [id + "_frequency"]: datasetValue(bin.count),
+          [id + "_density"]: datasetValue(bin.density),
+        });
+      });
+    default:
+      return stat.bins.map((bin) => {
+        const key = datasetValue(bin.interval);
+        return row([key], {
+          [id + "_bin"]: key,
+          [id + "_frequency"]: datasetValue(bin.count),
+          ...(stat.operation === "density"
+            ? {
+                [id + "_value"]: datasetValue(
+                  bin.interval.lower +
+                    (bin.interval.upper - bin.interval.lower) / 2,
+                ),
+                [id + "_density"]: datasetValue(bin.value),
+              }
+            : {}),
+          ...(stat.operation === "cdf"
+            ? {
+                [id + "_value"]: datasetValue(bin.interval.upper),
+                [id + "_cumulative_ratio"]: datasetValue(bin.value),
+              }
+            : {}),
+        });
+      });
+  }
+}
+
+/** Canvas has one row grain per query; use separate queries instead of
+ * replicating each grouped scalar or ratio across all distribution bins. */
+export function assertCanvasExploreGrain(input: SiteExploreQueryDto) {
+  const statistics = input.statistics ?? [];
+  const distribution = statistics.find((stat) => structured(stat.operation));
+  if (distribution && (statistics.length !== 1 || input.measures.length !== 0))
+    throw new CanvasDatasetError(
+      "mixed-statistic-grain",
+      "definition.statistics",
+    );
+  return distribution;
+}
+
+function provenAdditiveTotals(
+  columns: readonly DatasetColumn[],
+  rows: readonly DatasetRow[],
+): Readonly<Record<string, DatasetValue>> {
+  const totals: Record<string, DatasetValue> = Object.create(null);
+  for (const column of columns) {
+    if (column.additivity !== "additive") continue;
+    let total = 0n;
+    let valid = true;
+    for (const row of rows) {
+      const cell = row.values[column.id];
+      const value = cell?.kind === "value" ? cell.value : undefined;
+      if (
+        typeof value === "number" &&
+        Number.isSafeInteger(value) &&
+        value >= 0
+      )
+        total += BigInt(value);
+      else if (typeof value === "string" && /^\d{1,64}$/.test(value))
+        total += BigInt(value);
+      else {
+        valid = false;
+        break;
+      }
+    }
+    if (valid)
+      totals[column.id] = datasetValue(
+        total <= BigInt(Number.MAX_SAFE_INTEGER)
+          ? Number(total)
+          : total.toString(),
+      );
+  }
+  return totals;
+}
+export function adaptExploreDatasets(
+  id: string,
+  input: SiteExploreQueryDto,
+  result: ExploreResult,
+  meta: QueryResultMeta,
+): { current: DatasetTable; reference?: DatasetTable } {
+  if (input.source !== result.source)
+    throw new CanvasDatasetError("invalid-explore-result", "result.source");
+  const distribution = assertCanvasExploreGrain(input);
+  const baseColumns = result.columns.map((column) =>
+    adaptColumn(column, input),
+  );
+  const columns =
+    distribution && structured(distribution.operation)
+      ? [
+          ...baseColumns,
+          ...distributionColumns(distribution.id, distribution.operation),
+        ]
+      : baseColumns;
+  if (new Set(columns.map(({ id }) => id)).size !== columns.length)
+    throw new CanvasDatasetError(
+      "ambiguous-statistic-field",
+      "definition.dimensions",
+    );
+  function table(
+    rows: readonly ExploreRow[],
+    time: QueryTime,
+    reference: boolean,
+  ): DatasetTable {
+    const statistics = rows.flatMap((row) =>
+      row.statistics ? [{ key: row.key, statistics: row.statistics }] : [],
+    );
+    const converted = rows.flatMap((row) => {
+      const base = {
+        key: baseColumns
+          .filter(({ role }) => role === "dimension")
+          .map((column) => readColumn(row, column)),
+        values: Object.fromEntries(
+          baseColumns.map((column) => [column.id, readColumn(row, column)]),
+        ),
+      };
+      if (!distribution) return [base];
+      const stat = row.statistics?.[distribution.id];
+      if (
+        stat?.operation === distribution.operation &&
+        structured(stat.operation)
+      )
+        return distributionRows(distribution.id, base, stat as Distribution);
+      throw new CanvasDatasetError(
+        "invalid-explore-result",
+        "result.statistics",
+      );
+    });
+    if (
+      new Set(converted.map(({ key }) => createDatasetKey(key))).size !==
+      converted.length
+    )
+      throw new CanvasDatasetError("invalid-explore-result", "result.rows");
+    const truncated =
+      !reference && (result.pagination.hasMore || Boolean(input.page?.cursor));
+    // The provider flag's scope is visitor estimates, not a blanket
+    // approximation on every selected fact count or statistic.
+    const readsVisitors = input.measures.some(
+      (measure) =>
+        (measure.operation === "metric" && measure.metric === "visitors") ||
+        (measure.operation === "count" && measure.entity === "visitor"),
+    );
+    const approximate =
+      (meta.approximateVisitors && readsVisitors) ||
+      statistics.some((row) =>
+        Object.values(row.statistics).some(
+          (stat) => stat.precision !== "exact",
+        ),
+      );
+    const scalarTotals =
+      !distribution &&
+      !input.dimensions?.length &&
+      converted.length === 1 &&
+      !truncated
+        ? converted[0]?.values
+        : undefined;
+    // Complete group results have one bucket per accepted fact, including the
+    // explicit null/missing keys. Only additive nonnegative exact integers
+    // receive this proof, never distinct identities, rates or a page slice.
+    const partitionTotals =
+      !reference &&
+      !distribution &&
+      !truncated &&
+      !scalarTotals &&
+      converted.length
+        ? provenAdditiveTotals(columns, converted)
+        : undefined;
+    const partitionFields = partitionTotals ? Object.keys(partitionTotals) : [];
+    const totals =
+      scalarTotals ?? (partitionFields.length ? partitionTotals : undefined);
+    return {
+      id,
+      kind: "table",
+      columns,
+      rows: converted,
+      ...(totals ? { totals } : {}),
+      metadata: {
+        factSource: input.source,
+        precision: approximate ? "approximate" : "exact",
+        completeness: reference
+          ? "unknown"
+          : truncated
+            ? "partial"
+            : "complete",
+        provenance: meta.source,
+        window: {
+          fromMs: time.range.startMs,
+          toMs: time.range.endExclusiveMs,
+          timeZone: time.reportingTimeZone,
+        },
+        grain: input.interval ?? input.grain,
+        truncated,
+        cursor: reference ? null : result.pagination.nextCursor,
+        provider: { query: meta, ...(statistics.length ? { statistics } : {}) },
+        ...(scalarTotals
+          ? { totalBasis: "scalar" }
+          : partitionFields.length
+            ? {
+                totalBasis: "computed",
+                additivePartitionFields: partitionFields,
+              }
+            : {}),
+      },
+    };
+  }
+  return {
+    current: table(result.rows, meta.time, false),
+    ...(result.comparison
+      ? {
+          reference: table(
+            result.comparison.rows,
+            result.comparison.referenceTime,
+            true,
+          ),
+        }
+      : {}),
+  };
+}

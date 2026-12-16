@@ -1,0 +1,791 @@
+import type { CanvasTransform } from "./canvas-transforms-schema";
+import {
+  applyCanvasNumeric,
+  assertCanvasNumericColumn,
+  canvasKey,
+  type CanvasTransformMeter,
+  canvasValue,
+  compareCanvasValues,
+  deriveCanvasTable,
+  failCanvasTransform,
+  getCanvasColumn,
+  numericCanvasResult,
+  numericCanvasValue,
+  preserveCanvasTotalProof,
+  requireCompleteCanvasTable,
+  uniqueCanvasColumns,
+} from "./canvas-transforms-support";
+import { type CanvasNumeric, compareCanvasNumeric } from "./canvas-units";
+import {
+  createDatasetKey,
+  type DatasetColumn,
+  type DatasetRow,
+  type DatasetTable,
+  type DatasetValue,
+  MISSING_DATASET_VALUE,
+  NULL_DATASET_VALUE,
+} from "./dataset";
+
+type Operation<K extends CanvasTransform["kind"]> = Extract<
+  CanvasTransform,
+  { kind: K }
+>;
+const number = (value: number): CanvasNumeric => ({ kind: "float", value });
+const cell = (value: string | number | boolean): DatasetValue => ({
+  kind: "value",
+  value,
+});
+
+export function projectCanvasRows(
+  node: Operation<"project">,
+  input: DatasetTable,
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  const columns = node.params.fields.map((field) => {
+    const source = getCanvasColumn(input, field.fieldId, meter);
+    return {
+      ...source,
+      id: field.as ?? field.fieldId,
+      label: field.label ?? source.label,
+    };
+  });
+  uniqueCanvasColumns(columns, meter);
+  meter.reserve(input.rows.length, columns.length);
+  const rows = input.rows.map((row) => ({
+    key: row.key,
+    values: Object.fromEntries(
+      node.params.fields.map((field) => [
+        field.as ?? field.fieldId,
+        canvasValue(row, field.fieldId),
+      ]),
+    ),
+  }));
+  const totals =
+    input.totals &&
+    Object.fromEntries(
+      node.params.fields
+        .filter((field) => Object.hasOwn(input.totals!, field.fieldId))
+        .map((field) => [
+          field.as ?? field.fieldId,
+          input.totals![field.fieldId]!,
+        ]),
+    );
+  return deriveCanvasTable(node.id, input, columns, rows, {
+    totals,
+    totalProof: preserveCanvasTotalProof(input, node.params.fields),
+  });
+}
+
+export function filterCanvasRows(
+  node: Operation<"filter">,
+  input: DatasetTable,
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  const predicates = node.params.predicates.map((predicate) => {
+    const column = getCanvasColumn(input, predicate.fieldId, meter);
+    if ("value" in predicate) {
+      const type = typeof predicate.value;
+      const expected = ["integer", "number", "instant"].includes(column.type)
+        ? "number"
+        : column.type === "decimal"
+          ? "string"
+          : column.type;
+      if (type !== expected)
+        failCanvasTransform(
+          "incompatible_keys",
+          meter.path,
+          "Filter literal does not match the field type",
+        );
+    }
+    return (row: DatasetRow) => {
+      meter.charge(1);
+      const value = canvasValue(row, predicate.fieldId);
+      if (predicate.operator === "isNull") return value.kind === "null";
+      if (predicate.operator === "isMissing") return value.kind === "missing";
+      if (predicate.operator === "isPresent") return value.kind === "value";
+      if (value.kind !== "value" || !("value" in predicate)) return false;
+      const order = compareCanvasValues(
+        value,
+        cell(predicate.value),
+        column,
+        meter,
+      );
+      switch (predicate.operator) {
+        case "eq":
+          return order === 0;
+        case "ne":
+          return order !== 0;
+        case "gt":
+          return order > 0;
+        case "ge":
+          return order >= 0;
+        case "lt":
+          return order < 0;
+        case "le":
+          return order <= 0;
+      }
+    };
+  });
+  const rows = input.rows.filter((row) =>
+    node.params.mode === "all"
+      ? predicates.every((test) => test(row))
+      : predicates.some((test) => test(row)),
+  );
+  meter.reserve(rows.length, input.columns.length);
+  return deriveCanvasTable(node.id, input, input.columns, rows);
+}
+
+export function alignCanvasTables(
+  node: Operation<"align">,
+  left: DatasetTable,
+  right: DatasetTable,
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  const p = node.params;
+  const rightFields =
+    p.rightFields ??
+    right.columns.map((col) => ({ fieldId: col.id, as: col.id }));
+  const columns = [
+    ...left.columns,
+    ...rightFields.map((field) => ({
+      ...getCanvasColumn(right, field.fieldId, meter),
+      id: field.as,
+    })),
+  ];
+  uniqueCanvasColumns(columns, meter);
+  const keyIds = {
+    left: p.keys.map((pair) => pair.left),
+    right: p.keys.map((pair) => pair.right),
+  };
+  for (const pair of p.keys) {
+    const a = getCanvasColumn(left, pair.left, meter);
+    const b = getCanvasColumn(right, pair.right, meter);
+    if (a.type !== b.type || a.unit !== b.unit) {
+      failCanvasTransform(
+        "incompatible_keys",
+        meter.path,
+        "Key types or units differ",
+      );
+    }
+    if (a.type === "instant") {
+      const lw = left.metadata.window;
+      const rw = right.metadata.window;
+      if (
+        !left.metadata.grain ||
+        left.metadata.grain !== right.metadata.grain ||
+        !lw ||
+        !rw ||
+        lw.fromMs !== rw.fromMs ||
+        lw.toMs !== rw.toMs ||
+        lw.timeZone !== rw.timeZone
+      ) {
+        failCanvasTransform(
+          "incompatible_keys",
+          meter.path,
+          "Time keys require equal reporting windows, timezone and bucket grain",
+        );
+      }
+    }
+  }
+  const materialize = (
+    a: DatasetRow | undefined,
+    b: DatasetRow | undefined,
+    key: readonly DatasetValue[],
+  ): DatasetRow => ({
+    key,
+    values: {
+      ...Object.fromEntries(
+        left.columns.map((field) => [
+          field.id,
+          a ? canvasValue(a, field.id) : MISSING_DATASET_VALUE,
+        ]),
+      ),
+      ...Object.fromEntries(
+        rightFields.map((field) => [
+          field.as,
+          b ? canvasValue(b, field.fieldId) : MISSING_DATASET_VALUE,
+        ]),
+      ),
+    },
+  });
+  const pairs: {
+    a?: DatasetRow;
+    b?: DatasetRow;
+    key: readonly DatasetValue[];
+  }[] = [];
+  if (p.broadcast !== "none") {
+    const scalar = p.broadcast === "left" ? left : right;
+    const many = p.broadcast === "left" ? right : left;
+    if (scalar.rows.length !== 1 || scalar.rows[0]?.key.length !== 0) {
+      failCanvasTransform(
+        "non_unique_key",
+        meter.path,
+        "Scalar broadcast requires one keyless row",
+      );
+    }
+    const single = scalar.rows[0]!;
+    for (const row of many.rows) {
+      pairs.push(
+        p.broadcast === "left"
+          ? { a: single, b: row, key: row.key }
+          : { a: row, b: single, key: row.key },
+      );
+    }
+  } else {
+    const keysFor = (row: DatasetRow, side: "left" | "right") => {
+      const key = canvasKey(row, keyIds[side]);
+      meter.charge(key.length);
+      if (
+        p.matchAbsent === "never" &&
+        key.some((value) => value.kind !== "value")
+      )
+        return undefined;
+      return createDatasetKey(key);
+    };
+    const buildIndex = (table: DatasetTable, side: "left" | "right") => {
+      const map = new Map<string, DatasetRow>();
+      for (const row of table.rows) {
+        const key = keysFor(row, side);
+        if (key === undefined) continue;
+        if (map.has(key))
+          failCanvasTransform(
+            "non_unique_key",
+            meter.path,
+            "Alignment keys are not unique on the " + side,
+          );
+        map.set(key, row);
+      }
+      return map;
+    };
+    buildIndex(left, "left");
+    const rightIndex = buildIndex(right, "right");
+    const matched = new Set<DatasetRow>();
+    for (const a of left.rows) {
+      const key = keysFor(a, "left");
+      const b = key === undefined ? undefined : rightIndex.get(key);
+      if (b) matched.add(b);
+      if (b || p.mode !== "inner") {
+        pairs.push({
+          a,
+          b,
+          key:
+            key === undefined
+              ? [cell("left"), ...a.key]
+              : [cell("aligned"), ...canvasKey(a, keyIds.left)],
+        });
+      }
+    }
+    if (p.mode === "full") {
+      for (const b of right.rows) {
+        if (matched.has(b)) continue;
+        pairs.push({
+          b,
+          key:
+            keysFor(b, "right") === undefined
+              ? [cell("right"), ...b.key]
+              : [cell("aligned"), ...canvasKey(b, keyIds.right)],
+        });
+      }
+    }
+  }
+  meter.reserve(pairs.length, columns.length);
+  const totals =
+    left.totals || right.totals
+      ? {
+          ...left.totals,
+          ...Object.fromEntries(
+            rightFields
+              .filter(
+                (field) =>
+                  right.totals && Object.hasOwn(right.totals, field.fieldId),
+              )
+              .map((field) => [field.as, right.totals![field.fieldId]!]),
+          ),
+        }
+      : undefined;
+  return deriveCanvasTable(
+    node.id,
+    p.broadcast === "left" ? right : left,
+    columns,
+    pairs.map((pair) => materialize(pair.a, pair.b, pair.key)),
+    { totals, additionalInputs: [left, right] },
+  );
+}
+
+function partition(
+  input: DatasetTable,
+  ids: readonly string[],
+  meter: CanvasTransformMeter,
+): Map<string, { key: DatasetValue[]; rows: DatasetRow[] }> {
+  for (const id of ids) getCanvasColumn(input, id, meter);
+  const groups = new Map<string, { key: DatasetValue[]; rows: DatasetRow[] }>();
+  for (const row of input.rows) {
+    meter.charge(Math.max(1, ids.length));
+    const key = canvasKey(row, ids);
+    const stable = createDatasetKey(key);
+    let group = groups.get(stable);
+    if (!group) groups.set(stable, (group = { key, rows: [] }));
+    group.rows.push(row);
+  }
+  return groups;
+}
+export const partitionCanvasRows = partition;
+
+export function groupCanvasRows(
+  node: Operation<"group">,
+  input: DatasetTable,
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  requireCompleteCanvasTable(input, meter);
+  const p = node.params;
+  const groups = partition(input, p.keys, meter);
+  if (!p.keys.length && !groups.size)
+    groups.set(createDatasetKey([]), { key: [], rows: [] });
+  const measures = p.measures.map((measure) => {
+    const source = measure.fieldId
+      ? getCanvasColumn(input, measure.fieldId, meter)
+      : undefined;
+    const counted = ["countRows", "countPresent", "countDistinct"].includes(
+      measure.operator,
+    );
+    if (!counted && source) assertCanvasNumericColumn(source, meter);
+    if (measure.operator === "sum" && source?.additivity !== "additive") {
+      failCanvasTransform(
+        "unsupported_shape",
+        meter.path,
+        "Only explicitly additive results may be summed",
+      );
+    }
+    const column: DatasetColumn = {
+      id: measure.as,
+      label: source?.label ?? "Rows",
+      role: "measure",
+      type: counted
+        ? "integer"
+        : source?.type === "integer"
+          ? "number"
+          : (source?.type ?? "number"),
+      unit: counted ? "count" : (source?.unit ?? null),
+      nullable: !counted,
+      aggregation: "result:" + measure.operator,
+      additivity: ["sum", "countRows", "countPresent"].includes(
+        measure.operator,
+      )
+        ? "additive"
+        : "non-additive",
+      semanticType: counted ? "result-count" : (source?.semanticType ?? null),
+    };
+    return { measure, column };
+  });
+  const columns = [
+    ...p.keys.map((key) => getCanvasColumn(input, key, meter)),
+    ...measures.map((m) => m.column),
+  ];
+  uniqueCanvasColumns(columns, meter);
+  meter.reserve(groups.size, columns.length);
+  const rows: DatasetRow[] = [];
+  for (const group of groups.values()) {
+    const calculated = measures.map(({ measure }) => {
+      if (measure.operator === "countRows") return cell(group.rows.length);
+      const values = group.rows
+        .map((row) => canvasValue(row, measure.fieldId!))
+        .filter((value) => value.kind === "value");
+      meter.charge(group.rows.length);
+      if (measure.operator === "countPresent") return cell(values.length);
+      if (measure.operator === "countDistinct")
+        return cell(
+          new Set(values.map((value) => createDatasetKey([value]))).size,
+        );
+      const numeric = values.map((value) => numericCanvasValue(value, meter)!);
+      if (!numeric.length) return NULL_DATASET_VALUE;
+      let result = numeric[0]!;
+      for (const next of numeric.slice(1)) {
+        meter.charge(1);
+        if (measure.operator === "min" || measure.operator === "max") {
+          const compared = compareCanvasNumeric(next, result);
+          if (!compared.ok)
+            return failCanvasTransform(
+              "precision",
+              meter.path,
+              "Group ordering cannot preserve precision",
+            );
+          if (
+            measure.operator === "min" ? compared.value < 0 : compared.value > 0
+          )
+            result = next;
+        } else result = applyCanvasNumeric("+", result, next, meter)!;
+      }
+      if (measure.operator === "avg") {
+        const divided = applyCanvasNumeric(
+          "/",
+          result,
+          number(numeric.length),
+          meter,
+        );
+        return divided ? numericCanvasResult(divided) : NULL_DATASET_VALUE;
+      }
+      return numericCanvasResult(result);
+    });
+    rows.push({
+      key: group.key,
+      values: Object.fromEntries([
+        ...p.keys.map((id, index) => [id, group.key[index]!] as const),
+        ...p.measures.map(
+          (measure, index) => [measure.as, calculated[index]!] as const,
+        ),
+      ]),
+    });
+  }
+  return deriveCanvasTable(node.id, input, columns, rows);
+}
+
+function hashKey(key: string): string {
+  let hash = 0xcbf29ce484222325n;
+  for (const ch of key)
+    hash = BigInt.asUintN(
+      64,
+      (hash ^ BigInt(ch.codePointAt(0)!)) * 0x100000001b3n,
+    );
+  return hash.toString(16).padStart(16, "0");
+}
+
+export function pivotCanvasRows(
+  node: Operation<"pivot">,
+  input: DatasetTable,
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  requireCompleteCanvasTable(input, meter);
+  const p = node.params;
+  const columnKey = getCanvasColumn(input, p.columnField, meter);
+  const groups = partition(input, p.rowFields, meter);
+  const measures = p.measures.map((m) => getCanvasColumn(input, m, meter));
+  const distinct = new Map<string, DatasetValue>();
+  for (const row of input.rows) {
+    const key = canvasValue(row, columnKey.id);
+    distinct.set(createDatasetKey([key]), key);
+  }
+  meter.reserve(
+    groups.size,
+    p.rowFields.length + distinct.size * measures.length,
+  );
+  const variants = [...distinct]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .flatMap(([key, value]) =>
+      measures.map((measure) => ({
+        key,
+        measure,
+        column: {
+          ...measure,
+          id: "p-" + hashKey(JSON.stringify([key, measure.id])),
+          label:
+            measure.label +
+            " / " +
+            (value.kind === "value" ? String(value.value) : value.kind),
+        },
+      })),
+    );
+  const columns = [
+    ...p.rowFields.map((id) => getCanvasColumn(input, id, meter)),
+    ...variants.map((v) => v.column),
+  ];
+  uniqueCanvasColumns(columns, meter);
+  const rows = [...groups.values()].map((group) => {
+    const byKey = new Map<string, DatasetRow>();
+    for (const row of group.rows) {
+      meter.charge(1);
+      const key = createDatasetKey([canvasValue(row, columnKey.id)]);
+      if (byKey.has(key))
+        failCanvasTransform(
+          "non_unique_key",
+          meter.path,
+          "Duplicate pivot cell; group results explicitly first",
+        );
+      byKey.set(key, row);
+    }
+    return {
+      key: group.key,
+      values: Object.fromEntries([
+        ...p.rowFields.map((id, index) => [id, group.key[index]!] as const),
+        ...variants.map(({ key, measure, column }) => {
+          const source = byKey.get(key);
+          return [
+            column.id,
+            source ? canvasValue(source, measure.id) : MISSING_DATASET_VALUE,
+          ] as const;
+        }),
+      ]),
+    };
+  });
+  return deriveCanvasTable(node.id, input, columns, rows);
+}
+
+export function unpivotCanvasRows(
+  node: Operation<"unpivot">,
+  input: DatasetTable,
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  const p = node.params;
+  const source = p.fields.map((id) => getCanvasColumn(input, id, meter));
+  const sample = source[0]!;
+  if (
+    source.some(
+      (c) =>
+        c.type !== sample.type ||
+        c.unit !== sample.unit ||
+        c.aggregation !== sample.aggregation ||
+        c.semanticType !== sample.semanticType ||
+        c.additivity !== sample.additivity,
+    )
+  ) {
+    failCanvasTransform(
+      "incompatible_keys",
+      meter.path,
+      "Unpivot measures must share type, unit and aggregation semantics",
+    );
+  }
+  const columns: DatasetColumn[] = [
+    ...p.keyFields.map((id) => getCanvasColumn(input, id, meter)),
+    {
+      id: p.nameField,
+      label: "Field",
+      role: "dimension",
+      type: "string",
+      unit: null,
+      nullable: false,
+      aggregation: null,
+      additivity: "unknown",
+      semanticType: "field-identity",
+    },
+    { ...sample, id: p.valueField },
+  ];
+  uniqueCanvasColumns(columns, meter);
+  meter.reserve(input.rows.length * source.length, columns.length);
+  const seen = new Set<string>();
+  const rows = input.rows.flatMap((row) =>
+    source.map((field) => {
+      const key = [...canvasKey(row, p.keyFields), cell(field.id)];
+      const encoded = createDatasetKey(key);
+      if (seen.has(encoded))
+        failCanvasTransform(
+          "non_unique_key",
+          meter.path,
+          "Unpivot output keys must be unique",
+        );
+      seen.add(encoded);
+      return {
+        key,
+        values: Object.fromEntries([
+          ...p.keyFields.map((id) => [id, canvasValue(row, id)] as const),
+          [p.nameField, cell(field.id)],
+          [p.valueField, canvasValue(row, field.id)],
+        ]),
+      };
+    }),
+  );
+  return deriveCanvasTable(node.id, input, columns, rows);
+}
+
+export function splitCanvasSeries(
+  node: Operation<"seriesSplit">,
+  input: DatasetTable,
+  meter: CanvasTransformMeter,
+  ranking?: DatasetTable,
+): DatasetTable {
+  requireCompleteCanvasTable(input, meter);
+  const p = node.params;
+  const series = getCanvasColumn(input, p.seriesField, meter);
+  const weight = getCanvasColumn(input, p.weightField, meter);
+  assertCanvasNumericColumn(weight, meter);
+  if (weight.additivity !== "additive" && (!ranking || p.other === "verified"))
+    failCanvasTransform(
+      "unsupported_shape",
+      meter.path,
+      "Rank series from additive input or an independent whole-window query",
+    );
+  const keys = [...p.periodKeys, series.id];
+  const groups = partition(input, keys, meter);
+  if ([...groups.values()].some((g) => g.rows.length !== 1))
+    failCanvasTransform(
+      "non_unique_key",
+      meter.path,
+      "Series keys must be unique within a period",
+    );
+  const weights = new Map<string, CanvasNumeric>();
+  let total: CanvasNumeric = number(0);
+  for (const row of input.rows) {
+    const weightValue = numericCanvasValue(canvasValue(row, weight.id), meter);
+    if (!weightValue) {
+      if (p.other === "verified")
+        failCanvasTransform(
+          "incomplete_data",
+          meter.path,
+          "Other requires nonmissing weights",
+        );
+      continue;
+    }
+    const sign = compareCanvasNumeric(weightValue, number(0));
+    if (p.other === "verified" && (!sign.ok || sign.value < 0))
+      failCanvasTransform(
+        "unsupported_shape",
+        meter.path,
+        "Other requires nonnegative groups",
+      );
+    const key = createDatasetKey([canvasValue(row, series.id)]);
+    const prior = weights.get(key) ?? number(0);
+    if (!ranking)
+      weights.set(key, applyCanvasNumeric("+", prior, weightValue, meter)!);
+    if (p.other === "verified")
+      total = applyCanvasNumeric("+", total, weightValue, meter)!;
+  }
+  if (ranking && p.ranking) {
+    requireCompleteCanvasTable(ranking, meter);
+    const rw = ranking.metadata.window;
+    const iw = input.metadata.window;
+    const rankKey = getCanvasColumn(ranking, p.ranking.seriesField, meter);
+    const rankWeight = getCanvasColumn(ranking, p.ranking.weightField, meter);
+    assertCanvasNumericColumn(rankWeight, meter);
+    if (
+      !rw ||
+      !iw ||
+      rw.fromMs !== iw.fromMs ||
+      rw.toMs !== iw.toMs ||
+      rw.timeZone !== iw.timeZone ||
+      ranking.metadata.factSource !== input.metadata.factSource ||
+      ranking.metadata.precision !== "exact" ||
+      rankKey.type !== series.type ||
+      !series.dimensionIdentity ||
+      rankKey.dimensionIdentity !== series.dimensionIdentity ||
+      rankWeight.unit !== weight.unit
+    ) {
+      failCanvasTransform(
+        "incompatible_keys",
+        meter.path,
+        "Ranking needs matching whole-window time, fact source, key and unit",
+      );
+    }
+    const ranked = new Set<string>();
+    for (const row of ranking.rows) {
+      meter.charge(1);
+      const key = createDatasetKey([canvasValue(row, rankKey.id)]);
+      if (ranked.has(key))
+        failCanvasTransform(
+          "non_unique_key",
+          meter.path,
+          "Ranking requires one row per series",
+        );
+      ranked.add(key);
+      const value = numericCanvasValue(canvasValue(row, rankWeight.id), meter);
+      if (value) weights.set(key, value);
+    }
+    if (
+      input.rows.some(
+        (row) => !ranked.has(createDatasetKey([canvasValue(row, series.id)])),
+      )
+    ) {
+      failCanvasTransform(
+        "incomplete_data",
+        meter.path,
+        "Ranking must cover all visible series",
+      );
+    }
+  }
+  const selected = new Set(
+    [...weights]
+      .sort(([ka, a], [kb, b]) => {
+        meter.charge(1);
+        const compare = compareCanvasNumeric(b, a);
+        if (!compare.ok)
+          return failCanvasTransform(
+            "precision",
+            meter.path,
+            "Cannot compare series without losing precision",
+          );
+        return compare.value || (ka < kb ? -1 : ka > kb ? 1 : 0);
+      })
+      .slice(0, p.limit)
+      .map(([key]) => key),
+  );
+  const include = (row: DatasetRow) =>
+    selected.has(createDatasetKey([canvasValue(row, series.id)]));
+  const rows = input.rows.filter(include);
+  if (p.other === "off") {
+    meter.reserve(rows.length, input.columns.length);
+    return deriveCanvasTable(node.id, input, input.columns, rows, {
+      totals: input.totals,
+    });
+  }
+  const verified = input.totals?.[weight.id];
+  const full = verified && numericCanvasValue(verified, meter);
+  const relation = full && compareCanvasNumeric(full, total);
+  if (
+    !series.dimensionIdentity ||
+    input.metadata.precision !== "exact" ||
+    !input.metadata.totalBasis ||
+    input.metadata.totalBasis === "scalar" ||
+    !input.metadata.additivePartitionFields?.includes(weight.id) ||
+    !relation ||
+    !relation.ok ||
+    relation.value !== 0
+  ) {
+    failCanvasTransform(
+      "incomplete_data",
+      meter.path,
+      "Other requires a proven dimension partition and independent matching total",
+    );
+  }
+  const marker = "canvas-other";
+  const columns: DatasetColumn[] = [
+    ...keys.map((key) => getCanvasColumn(input, key, meter)),
+    weight,
+    {
+      id: marker,
+      label: "Other",
+      role: "dimension",
+      type: "boolean",
+      unit: null,
+      nullable: false,
+      aggregation: null,
+      additivity: "unknown",
+      semanticType: "display-derived",
+    },
+  ];
+  uniqueCanvasColumns(columns, meter);
+  const others = partition(
+    { ...input, rows: input.rows.filter((r) => !include(r)) },
+    p.periodKeys,
+    meter,
+  );
+  meter.reserve(rows.length + others.size, columns.length);
+  const picked = rows.map((row) => ({
+    key: [cell(false), ...canvasKey(row, keys)],
+    values: Object.fromEntries(
+      [...keys, weight.id]
+        .map((id) => [id, canvasValue(row, id)])
+        .concat([[marker, cell(false)]]),
+    ),
+  }));
+  const remainder = [...others.values()].map((group) => {
+    let weightSum: CanvasNumeric = number(0);
+    for (const row of group.rows)
+      weightSum = applyCanvasNumeric(
+        "+",
+        weightSum,
+        numericCanvasValue(canvasValue(row, weight.id), meter)!,
+        meter,
+      )!;
+    return {
+      key: [cell(true), ...group.key],
+      values: Object.fromEntries([
+        ...p.periodKeys.map((id, index) => [id, group.key[index]!] as const),
+        [series.id, MISSING_DATASET_VALUE],
+        [weight.id, numericCanvasResult(weightSum)],
+        [marker, cell(true)],
+      ]),
+    };
+  });
+  return deriveCanvasTable(node.id, input, columns, [...picked, ...remainder], {
+    // Verified Other still partitions the same exhaustive nonnegative weight.
+    totals: { [weight.id]: verified! },
+    totalProof: preserveCanvasTotalProof(input, [{ fieldId: weight.id }]),
+  });
+}

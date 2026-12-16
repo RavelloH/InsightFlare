@@ -124,7 +124,10 @@ export const toolDetails = {
       view: "definition; data/both for supported analysis resources or one dashboard card.",
       timeRange:
         "Optional data read range. For dashboard cards, omission uses the dashboard default range in UTC; binding-specific ranges override it.",
-      includeConfig: "Site metadata or complete dashboard configuration.",
+      includeConfig:
+        "Site metadata or complete dashboard configuration; cannot be combined with cardId.",
+      configVersion:
+        "Dashboard only, optional 2 for the Canvas contract. A stored V1 dashboard can be read as V2 without saving or incrementing its revision; omit to keep the stored V1 view. A stored V2 dashboard returns V2 by default.",
       includeReferences:
         "OAuth definition reads for goal/funnel/saved_filter only. Bounded visible dashboard reference scan; never a global dependency check.",
       cardId: "Single dashboard card; mutually exclusive with includeConfig.",
@@ -132,7 +135,7 @@ export const toolDetails = {
     result:
       "Most analysis definition reads return data and version; project definition returns data (type, slug, domain) only. Use site metadata for the edit version. Dashboard summaries provide card IDs, revision and edit/delete indicators. Tracking settings contain tracking/privacy/blocking and one shared version.",
     limitations: [
-      "Dashboard data/both requires cardId and supports a bounded subset of dashboard definitions; see dashboard/data and dashboard/definitions for the executable shapes, dimensions and constraints. Unsupported bindings are explicitly reported; configuration alone is not evidence of rendered values.",
+      "Dashboard data/both requires cardId, no includeConfig. V1 returns binding results; V2 returns per-query datasets and per-side transform issues. See dashboard/data and dashboard/canvas_v2 for supported shapes, source limits and status. A definition read is not proof of data execution or rendering.",
     ],
   },
   save_resource: {

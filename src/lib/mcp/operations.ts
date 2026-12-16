@@ -92,6 +92,7 @@ export const extra = {
       view: z.enum(["definition", "data", "both"]).default("definition"),
       timeRange: AnalyticsTimeRangeInputDtoSchema.optional(),
       includeConfig: z.boolean().optional(),
+      configVersion: z.literal(2).optional(),
       includeReferences: z.boolean().optional(),
       cardId: id.optional(),
     }),

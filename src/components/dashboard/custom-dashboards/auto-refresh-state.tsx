@@ -28,6 +28,7 @@ export function isDashboardRefreshQuery(query: {
     (scope === "custom-dashboard" &&
       typeof family === "string" &&
       [
+        "canvas-card",
         "site-overview",
         "site-category",
         "events-summary",
@@ -95,6 +96,7 @@ export function refetchUnchangedDashboardQueries(
 // filter expressions, time zone, interval and comparison mode remain identity.
 function refreshWindowIndex(key: QueryKey) {
   const family = key[1];
+  if (family === "canvas-card") return -1;
   return family === "site-category"
     ? 5
     : family === "funnel" ||
@@ -108,7 +110,11 @@ function refreshWindowIndex(key: QueryKey) {
 export function refreshQueryIdentity(key: QueryKey): string | null {
   if (!isDashboardRefreshQuery({ queryKey: key })) return null;
   const start = refreshWindowIndex(key);
-  if (typeof key[start] !== "number" || typeof key[start + 1] !== "number")
+  if (
+    start < 0 ||
+    typeof key[start] !== "number" ||
+    typeof key[start + 1] !== "number"
+  )
     return null;
   const identity = [...key];
   identity[start] = identity[start + 1] = null;

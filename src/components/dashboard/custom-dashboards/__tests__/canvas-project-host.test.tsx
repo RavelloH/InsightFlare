@@ -1,0 +1,298 @@
+import { act, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { expect, it, vi } from "vitest";
+
+import { CanvasCard } from "@/components/dashboard/custom-dashboards/canvas-card";
+import { CanvasEditorDialog } from "@/components/dashboard/custom-dashboards/canvas-editor-dialog";
+import type { CanvasReadHost } from "@/components/dashboard/custom-dashboards/canvas-read-host";
+import type { SourceCatalog } from "@/components/dashboard/custom-dashboards/source-catalog";
+import { type DatasetTable, datasetValue } from "@/lib/analytics/dataset";
+import type { CanvasCardSelection } from "@/lib/custom-dashboards/contract/canvas-http";
+import { dashboardConfigV2Schema } from "@/lib/custom-dashboards/contract/config-v2";
+import { getMessages } from "@/lib/i18n/messages";
+
+// Leave editor, typed data query, chart compile and Metric plot real. Strip
+// dialog/transition geometry only because jsdom cannot measure it.
+vi.mock("@insightflare/ui/responsive-dialog", () => ({
+  ResponsiveDialog: ({
+    open,
+    children,
+  }: {
+    open: boolean;
+    children: ReactNode;
+  }) => (open ? <div role="dialog">{children}</div> : null),
+  ResponsiveDialogContent: ({ children }: { children: ReactNode }) => (
+    <div>{children}</div>
+  ),
+  ResponsiveDialogHeader: ({ children }: { children: ReactNode }) => (
+    <header>{children}</header>
+  ),
+  ResponsiveDialogTitle: ({ children }: { children: ReactNode }) => (
+    <h2>{children}</h2>
+  ),
+  ResponsiveDialogBody: ({ children }: { children: ReactNode }) => (
+    <div>{children}</div>
+  ),
+  ResponsiveDialogFooter: ({ children }: { children: ReactNode }) => (
+    <footer>{children}</footer>
+  ),
+}));
+vi.mock("@insightflare/ui/auto-resizer", () => ({
+  AutoResizer: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+vi.mock("@insightflare/ui/auto-transition", () => ({
+  AutoTransition: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+
+const config = dashboardConfigV2Schema.parse({
+  version: 2,
+  defaults: {},
+  layout: { baseColumns: 6, items: [{ cardId: "card", size: "cube" }] },
+  cards: [
+    {
+      id: "card",
+      title: "Injected project analysis",
+      queries: [
+        {
+          id: "visits",
+          kind: "fixed",
+          shape: "scalar",
+          definitionId: "traffic.views",
+          source: { type: "site", siteId: "authorized-project" },
+          context: { filterMode: "inherit" },
+        },
+      ],
+      transforms: [],
+      visualization: {
+        mode: "preset",
+        presetId: "metric",
+        presetVersion: 1,
+        bindings: { value: [{ datasetId: "visits", fieldId: "value" }] },
+      },
+    },
+  ],
+});
+const card = config.cards[0]!;
+const selection: CanvasCardSelection = {
+  comparison: "off",
+  scopePreference: "auto",
+};
+const messages = getMessages("en");
+const catalog: SourceCatalog = {
+  teams: [{ id: "team-a", name: "Team A" }],
+  sites: [
+    {
+      id: "authorized-project",
+      name: "Authorized",
+      domain: "project.test",
+      teamId: "team-a",
+    },
+  ],
+  label: () => "Authorized",
+  scopeTeamId: "team-a",
+  loading: false,
+};
+
+function projectHost(resource: string, count: number) {
+  return {
+    cacheScope: ["injected-project", "viewer", resource, 1] as const,
+    read: vi.fn<CanvasReadHost["read"]>(async (cardId) => {
+      const value = datasetValue(count);
+      const dataset: DatasetTable = {
+        id: "visits",
+        kind: "table",
+        metadata: {
+          factSource: "fixed",
+          provenance: "fixed",
+          precision: "exact",
+          completeness: "complete",
+        },
+        columns: [
+          {
+            id: "value",
+            label: "Views",
+            type: "integer",
+            role: "measure",
+            unit: "count",
+            semanticType: "count",
+            additivity: "additive",
+            aggregation: null,
+            nullable: false,
+          },
+        ],
+        rows: [{ key: [], values: { value } }],
+        totals: { value },
+      };
+      return {
+        cardId,
+        status: "ok",
+        queriesExecuted: 1,
+        queryLimit: 8,
+        queries: [{ status: "ok", queryId: "visits", current: dataset }],
+        datasets: [dataset],
+        referenceDatasets: [],
+        transformIssues: [],
+      };
+    }),
+  } satisfies CanvasReadHost;
+}
+
+it("passes the project host's exact draft to the shared real editor and renders only its isolated Card Data", async () => {
+  // Warm the real lazy renderer before opening the editor in jsdom.
+  await import("../canvas-plot-basic");
+  const rootNode = document.createElement("div");
+  document.body.appendChild(rootNode);
+  const root = createRoot(rootNode);
+  const client = new QueryClient();
+  const a = projectHost("project-a", 241);
+  const b = projectHost("project-b", 732);
+  const submit = vi.fn();
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <LayerManagerProvider>
+            <CanvasEditorDialog
+              open
+              onOpenChange={() => undefined}
+              initialCard={card}
+              initialSize="cube"
+              config={config}
+              columns={6}
+              catalog={catalog}
+              locale="en"
+              messages={messages}
+              host={a}
+              selection={selection}
+              onSubmit={submit}
+            />
+          </LayerManagerProvider>
+        </QueryClientProvider>,
+      ),
+    );
+    const button = Array.from(rootNode.querySelectorAll("button")).find(
+      (item) => item.textContent === "Preview data",
+    );
+    expect(button).toBeDefined();
+    expect(button?.disabled).toBe(false);
+    await act(async () => button!.click());
+    await vi.dynamicImportSettled();
+    await vi.waitFor(
+      async () => {
+        await act(async () => {
+          await vi.dynamicImportSettled();
+        });
+        expect(
+          rootNode.querySelector("[data-canvas-density] strong")?.textContent,
+          JSON.stringify({
+            reads: a.read.mock.calls.length,
+            display: rootNode.textContent?.slice(-600),
+            card: rootNode
+              .querySelector('[data-slot="card"]')
+              ?.outerHTML.slice(0, 2300),
+          }),
+        ).toBe("241");
+      },
+      { timeout: 12_000 },
+    );
+    expect(a.read).toHaveBeenCalledOnce();
+    expect(a.read).toHaveBeenCalledWith(
+      "card",
+      selection,
+      expect.objectContaining({
+        draft: expect.objectContaining({
+          cards: [
+            expect.objectContaining({
+              queries: [
+                expect.objectContaining({
+                  source: { type: "site", siteId: "authorized-project" },
+                }),
+              ],
+            }),
+          ],
+        }),
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(submit).not.toHaveBeenCalled();
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <LayerManagerProvider>
+            <CanvasCard
+              card={card}
+              host={b}
+              selection={selection}
+              size="cube"
+              locale="en"
+              messages={messages}
+              focus
+            />
+          </LayerManagerProvider>
+        </QueryClientProvider>,
+      ),
+    );
+    await vi.waitFor(
+      async () => {
+        await act(async () => {
+          await vi.dynamicImportSettled();
+        });
+        expect(
+          rootNode.querySelector("[data-canvas-density] strong")?.textContent,
+        ).toBe("732");
+      },
+      { timeout: 12_000 },
+    );
+    expect(b.read).toHaveBeenCalledWith(
+      "card",
+      selection,
+      expect.objectContaining({ draft: undefined }),
+    );
+    expect(
+      rootNode.querySelector("[data-canvas-density] strong")?.textContent,
+    ).not.toBe("241");
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <LayerManagerProvider>
+            <CanvasCard
+              card={card}
+              host={a}
+              selection={selection}
+              size="cube"
+              locale="en"
+              messages={messages}
+              focus
+            />
+          </LayerManagerProvider>
+        </QueryClientProvider>,
+      ),
+    );
+    await vi.waitFor(
+      async () => {
+        await act(async () => {
+          await vi.dynamicImportSettled();
+        });
+        expect(
+          rootNode.querySelector("[data-canvas-density] strong")?.textContent,
+          JSON.stringify({
+            reads: a.read.mock.calls.length,
+            display: rootNode.textContent?.slice(-600),
+            card: rootNode
+              .querySelector('[data-slot="card"]')
+              ?.outerHTML.slice(0, 2300),
+          }),
+        ).toBe("241");
+      },
+      { timeout: 12_000 },
+    );
+    expect(a.read).toHaveBeenCalledTimes(2);
+    expect(b.read).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+    client.clear();
+    rootNode.remove();
+  }
+}, 45_000);

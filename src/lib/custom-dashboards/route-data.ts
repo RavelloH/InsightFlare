@@ -40,13 +40,13 @@ export const loadCustomDashboardPage = createServerFn({ method: "GET" })
     const [
       { resolveDashboardSession },
       { handleDashboards },
-      { dashboardConfigSchema },
-      { startDashboardReads },
+      { dashboardConfigV2Schema },
+      { startCanvasDashboardReads },
     ] = await Promise.all([
       import("@/lib/edge/analytics/providers/d1/operations/team-dashboard"),
       import("@/lib/custom-dashboards/server/dashboards"),
-      import("@/lib/custom-dashboards/contract/config"),
-      import("@/lib/custom-dashboards/server/initial-reads"),
+      import("@/lib/custom-dashboards/contract/config-v2"),
+      import("@/lib/custom-dashboards/server/canvas-initial-reads"),
     ]);
     const session = await resolveDashboardSession(runtime.request, runtime.env);
     if (!session) return none;
@@ -54,6 +54,7 @@ export const loadCustomDashboardPage = createServerFn({ method: "GET" })
       `/api/private/dashboards/${encodeURIComponent(data.dashboardId)}`,
       runtime.url,
     );
+    url.searchParams.set("configVersion", "2");
     const response = await handleDashboards(
       new Request(url, { method: "GET", headers: runtime.request.headers }),
       runtime.env,
@@ -71,14 +72,14 @@ export const loadCustomDashboardPage = createServerFn({ method: "GET" })
         dashboard?: { config?: unknown; teamId?: string | null };
       }
     ).dashboard;
-    const parsed = dashboardConfigSchema.safeParse(dashboard?.config);
-    if (!parsed.success) return { detail, reads: {} };
-    return {
-      detail,
-      reads: await startDashboardReads(
-        parsed.data,
-        runtime,
-        dashboard?.teamId ?? null,
-      ),
-    };
+    const canvas = dashboardConfigV2Schema.safeParse(dashboard?.config);
+    if (!canvas.success) return { detail, reads: {} };
+    // The saved Canvas endpoint is the only warm-up path, including eligible
+    // migrated cards. Do not also warm old fixed-browser queries.
+    const reads = await startCanvasDashboardReads(canvas.data, runtime, {
+      dashboardId: data.dashboardId,
+      dashboardTeamId: dashboard?.teamId ?? null,
+      session,
+    }).catch(() => ({}));
+    return { detail, reads };
   });

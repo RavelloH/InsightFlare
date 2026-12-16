@@ -1,16 +1,35 @@
 import type { DashboardConfig } from "@/lib/custom-dashboards/contract/config";
 import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
 import {
-  createDashboardInputSchema,
-  type DashboardDetail,
-  type DashboardSummary,
-  updateDashboardInputSchema,
+  type DashboardConfigV2,
+  isDashboardConfigV2,
+  migrateDashboardConfigV1,
+  serializeDashboardConfigV2,
+} from "@/lib/custom-dashboards/contract/config-v2";
+import type {
+  DashboardDetail,
+  DashboardSummary,
 } from "@/lib/custom-dashboards/contract/resource";
+import {
+  applyCanvasCardSelection,
+  createCanvasDashboardInputSchema,
+  type DashboardTransportDetail,
+  parseCanvasCardReference,
+  parseCanvasCardSelection,
+  previewCanvasCardSchema,
+  updateCanvasDashboardInputSchema,
+} from "@/lib/custom-dashboards/contract/resource-v2";
+import { compileCanvasVisualization } from "@/lib/custom-dashboards/contract/visualization-v2";
 import {
   incompleteCardIds,
   unsupportedSizeCardIds,
 } from "@/lib/custom-dashboards/contract/visualizations";
+import {
+  demoCanvasShowcases,
+  isHiddenCanvasShowcase,
+} from "@/lib/custom-dashboards/demo/canvas-showcases";
 import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
+import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
 
 /**
  * In-memory dashboards for the public demo. Per-isolate and reset on deploy,
@@ -21,7 +40,7 @@ const DEMO_USER_NAME = "Demo User";
 const DEMO_SITE_ID = "demo-site-001";
 
 interface StoredDashboard {
-  detail: DashboardDetail;
+  detail: DashboardTransportDetail;
 }
 
 const store = new Map<string, StoredDashboard>();
@@ -115,11 +134,68 @@ function seed(): void {
     };
     store.set(detail.id, { detail });
   }
+  for (const dashboard of demoCanvasShowcases()) {
+    const detail: DashboardTransportDetail = {
+      ...base,
+      ...dashboard,
+      teamId: null,
+      visibility: "private",
+      configVersion: 2,
+      storedConfigVersion: 2,
+    };
+    store.set(detail.id, { detail });
+  }
 }
 
-function summary(detail: DashboardDetail): DashboardSummary {
+function summary(detail: DashboardTransportDetail): DashboardSummary {
   const { config: _config, configVersion: _version, ...rest } = detail;
+  if ("storedConfigVersion" in rest) {
+    const { storedConfigVersion: _stored, ...visible } = rest;
+    return visible;
+  }
   return rest;
+}
+
+function visibleDetail(
+  detail: DashboardTransportDetail,
+  requested?: number,
+): DashboardTransportDetail {
+  if (requested !== 2 || isDashboardConfigV2(detail.config)) return detail;
+  return {
+    ...detail,
+    configVersion: 2,
+    storedConfigVersion: 1,
+    config: migrateDashboardConfigV1(detail.config),
+  };
+}
+
+function demoConfig(
+  input: DashboardConfig | DashboardConfigV2,
+): DashboardConfigV2 | DemoResult {
+  if (!isDashboardConfigV2(input)) {
+    if (incompleteCardIds(input).length > 0)
+      return error(400, "dashboard_incomplete_card");
+    if (unsupportedSizeCardIds(input).length > 0)
+      return error(400, "invalid_dashboard");
+    input = migrateDashboardConfigV1(input);
+  }
+  const sizes = [
+    ...input.layout.items,
+    ...Object.values(input.layout.overrides).flatMap((override) =>
+      Object.entries(override?.sizes ?? {}).map(([cardId, size]) => ({
+        cardId,
+        size,
+      })),
+    ),
+  ];
+  for (const { cardId, size } of sizes) {
+    const card = input.cards.find((entry) => entry.id === cardId);
+    if (!card || !compileCanvasVisualization(card.visualization, size).ok)
+      return error(400, "dashboard_incomplete_card");
+  }
+  return serializeDashboardConfigV2(input) === null
+    ? error(413, "dashboard_too_large")
+    : input;
 }
 
 type DemoResult = { status: number; body: unknown };
@@ -133,6 +209,7 @@ export function handleDemoDashboards(input: {
   readonly method: string;
   readonly dashboardId?: string;
   readonly teamId: string | null;
+  readonly configVersion?: 2;
   readonly body: unknown;
 }): DemoResult {
   seed();
@@ -141,20 +218,22 @@ export function handleDemoDashboards(input: {
     if (method === "GET") {
       const items = [...store.values()]
         .map((entry) => entry.detail)
-        .filter((detail) => detail.teamId === input.teamId)
+        .filter(
+          (detail) =>
+            detail.teamId === input.teamId &&
+            !isHiddenCanvasShowcase(detail.id),
+        )
         .sort((a, b) => b.updatedAt - a.updatedAt)
         .map(summary);
       return { status: 200, body: { items } };
     }
     if (method === "POST") {
-      const parsed = createDashboardInputSchema.safeParse(input.body);
+      const parsed = createCanvasDashboardInputSchema.safeParse(input.body);
       if (!parsed.success) return error(400, "invalid_dashboard");
-      if (incompleteCardIds(parsed.data.config).length > 0)
-        return error(400, "dashboard_incomplete_card");
-      if (unsupportedSizeCardIds(parsed.data.config).length > 0)
-        return error(400, "invalid_dashboard");
+      const config = demoConfig(parsed.data.config);
+      if ("status" in config) return config;
       const timestamp = now();
-      const detail: DashboardDetail = {
+      const detail: DashboardTransportDetail = {
         id: crypto.randomUUID(),
         teamId: parsed.data.teamId,
         visibility: parsed.data.visibility,
@@ -169,8 +248,9 @@ export function handleDemoDashboards(input: {
         revision: 1,
         createdAt: timestamp,
         updatedAt: timestamp,
-        configVersion: 1,
-        config: parsed.data.config,
+        configVersion: 2,
+        storedConfigVersion: 2,
+        config,
       };
       store.set(detail.id, { detail });
       return { status: 201, body: { dashboard: detail } };
@@ -180,14 +260,17 @@ export function handleDemoDashboards(input: {
   const entry = store.get(dashboardId);
   if (!entry) return error(404, "dashboard_not_found");
   if (method === "GET")
-    return { status: 200, body: { dashboard: entry.detail } };
+    return {
+      status: 200,
+      body: { dashboard: visibleDetail(entry.detail, input.configVersion) },
+    };
   if (method === "DELETE") {
     store.delete(dashboardId);
     return { status: 200, body: { deletedId: dashboardId } };
   }
   if (method === "PATCH") {
     if (!entry.detail.canEdit) return error(403, "dashboard_forbidden");
-    const parsed = updateDashboardInputSchema.safeParse(input.body);
+    const parsed = updateCanvasDashboardInputSchema.safeParse(input.body);
     if (!parsed.success || Object.keys(parsed.data).length < 2)
       return error(400, "invalid_dashboard");
     if (parsed.data.expectedRevision !== entry.detail.revision)
@@ -202,29 +285,112 @@ export function handleDemoDashboards(input: {
           },
         },
       };
-    const { expectedRevision: _expected, ...changes } = parsed.data;
-    if (changes.config && incompleteCardIds(changes.config).length > 0)
-      return error(400, "dashboard_incomplete_card");
-    entry.detail = {
+    const {
+      expectedRevision: _expected,
+      config: inputConfig,
+      ...changes
+    } = parsed.data;
+    if (entry.detail.teamId === null && changes.visibility === "team")
+      return error(400, "invalid_dashboard");
+    if (
+      inputConfig &&
+      isDashboardConfigV2(entry.detail.config) &&
+      !isDashboardConfigV2(inputConfig)
+    )
+      return error(409, "dashboard_revision_conflict");
+    const config = inputConfig ? demoConfig(inputConfig) : null;
+    if (config && "status" in config) return config;
+    const common = {
       ...entry.detail,
-      ...Object.fromEntries(
-        Object.entries(changes).filter(([, value]) => value !== undefined),
-      ),
+      name: changes.name ?? entry.detail.name,
+      description: changes.description ?? entry.detail.description,
+      icon: changes.icon ?? entry.detail.icon,
+      visibility: changes.visibility ?? entry.detail.visibility,
       revision: entry.detail.revision + 1,
       updatedAt: now(),
-    } as DashboardDetail;
-    return { status: 200, body: { dashboard: entry.detail } };
+    };
+    entry.detail = config
+      ? { ...common, configVersion: 2, storedConfigVersion: 2, config }
+      : common;
+    return {
+      status: 200,
+      body: { dashboard: visibleDetail(entry.detail, input.configVersion) },
+    };
   }
   return error(405, "method_not_allowed");
 }
 
+/** Same existing Demo resource path; execute against the tab's local fixtures
+ * rather than generating chart-specific values or updating the saved config. */
+export async function handleDemoCanvasCardData(input: {
+  readonly method: string;
+  readonly dashboardId?: string;
+  readonly params: URLSearchParams;
+  readonly body: unknown;
+  readonly signal?: AbortSignal;
+}): Promise<DemoResult> {
+  seed();
+  const entry = input.dashboardId ? store.get(input.dashboardId) : undefined;
+  if (!entry) return error(404, "dashboard_not_found");
+  const cardId = input.params.get("cardId");
+  if (
+    !cardId ||
+    !/^[A-Za-z0-9_-]{1,64}$/.test(cardId) ||
+    input.params.getAll("cardId").length !== 1
+  )
+    return error(400, "invalid_dashboard");
+  let config = isDashboardConfigV2(entry.detail.config)
+    ? entry.detail.config
+    : migrateDashboardConfigV1(entry.detail.config);
+  let selection = parseCanvasCardSelection(input.params);
+  if (input.method === "POST") {
+    if (!entry.detail.canEdit) return error(403, "dashboard_forbidden");
+    const draft = previewCanvasCardSchema.safeParse(input.body);
+    if (!draft.success) return error(400, "invalid_dashboard");
+    const { config: candidate, ...options } = draft.data;
+    config = candidate;
+    selection = options;
+  } else if (input.method !== "GET") {
+    return error(405, "method_not_allowed");
+  }
+  const reference = parseCanvasCardReference(selection?.reference);
+  if (
+    !selection ||
+    reference === null ||
+    (selection.filterDsl !== undefined &&
+      !parseBindingFilter(selection.filterDsl))
+  )
+    return error(400, "invalid_dashboard");
+  const card = config.cards.find((candidate) => candidate.id === cardId);
+  if (!card) return error(404, "dashboard_not_found");
+  const [{ readDemoCanvasCardData }, { CanvasRequestWindowError }] =
+    await Promise.all([
+      import("@/lib/demo/runtime/canvas-card-data"),
+      import("@/lib/custom-dashboards/server/card-data"),
+    ]);
+  try {
+    const data = await readDemoCanvasCardData({
+      config: applyCanvasCardSelection(config, selection),
+      card,
+      timeRange: selection.timeRange,
+      reference,
+      signal: input.signal,
+    });
+    return { status: 200, body: { data } };
+  } catch (caught) {
+    if (selection.timeRange && caught instanceof CanvasRequestWindowError)
+      return error(400, caught.code);
+    throw caught;
+  }
+}
+
 /** The tab-local checkpoint shares the lifetime of referenced goal/funnel definitions. */
-export function snapshotDemoDashboards(): DashboardDetail[] {
+export function snapshotDemoDashboards(): DashboardTransportDetail[] {
   seed();
   return structuredClone([...store.values()].map((entry) => entry.detail));
 }
 
-export function restoreDemoDashboards(items: DashboardDetail[]): void {
+export function restoreDemoDashboards(items: DashboardTransportDetail[]): void {
   seeded = true;
   store.clear();
   for (const detail of structuredClone(items)) store.set(detail.id, { detail });

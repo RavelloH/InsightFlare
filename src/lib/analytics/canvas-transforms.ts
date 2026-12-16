@@ -1,0 +1,580 @@
+import {
+  evaluateFormula,
+  type OperandKey,
+  parseFormula,
+} from "@/lib/custom-dashboards/calc/formula";
+
+import { compileCanvasFormula } from "./canvas-formula";
+import {
+  CANVAS_TRANSFORM_LIMITS,
+  type CanvasTransform,
+  canvasTransformSchema,
+} from "./canvas-transforms-schema";
+import {
+  canvasTable,
+  CanvasTransformFailure,
+  type CanvasTransformIssue,
+  type CanvasTransformMeter,
+  canvasValue,
+  deriveCanvasTable,
+  failCanvasTransform,
+  getCanvasColumn,
+  makeCanvasRowOrder,
+  makeCanvasTransformMeter,
+  preserveCanvasTotalProof,
+  sortCanvasRows,
+  uniqueCanvasColumns,
+} from "./canvas-transforms-support";
+import {
+  alignCanvasTables,
+  filterCanvasRows,
+  groupCanvasRows,
+  pivotCanvasRows,
+  projectCanvasRows,
+  splitCanvasSeries,
+  unpivotCanvasRows,
+} from "./canvas-transforms-table";
+import {
+  normalizeCanvasRows,
+  windowCanvasRows,
+} from "./canvas-transforms-window";
+import {
+  createDatasetKey,
+  type DatasetColumn,
+  type DatasetRow,
+  type DatasetTable,
+  type DatasetValue,
+  MISSING_DATASET_VALUE,
+  NULL_DATASET_VALUE,
+  type TypedDataset,
+} from "./dataset";
+
+export { CANVAS_TRANSFORM_LIMITS, canvasTransformSchema };
+export type { CanvasTransform, CanvasTransformIssue };
+
+export type CanvasTransformExecution =
+  | {
+      readonly ok: true;
+      readonly datasets: ReadonlyMap<string, TypedDataset>;
+      readonly issues: readonly CanvasTransformIssue[];
+    }
+  | { readonly ok: false; readonly issue: CanvasTransformIssue };
+
+type FormulaNode = Extract<CanvasTransform, { kind: "formula" }>;
+
+function formulaIssue(
+  issues: CanvasTransformIssue[],
+  meter: CanvasTransformMeter,
+  outputIndex: number,
+  code: string,
+  offset: number,
+) {
+  if (issues.length >= CANVAS_TRANSFORM_LIMITS.issues) return;
+  const issue = {
+    code: code === "precision" ? "precision" : "invalid_formula",
+    message: code + " at character " + offset,
+    path: [...meter.path, "params", "outputs", outputIndex, "expression"],
+  } as const;
+  if (
+    !issues.some(
+      (previous) =>
+        previous.message === issue.message &&
+        previous.path.join(".") === issue.path.join("."),
+    )
+  )
+    issues.push(issue);
+}
+
+function namedFormula(
+  node: FormulaNode,
+  input: DatasetTable,
+  meter: CanvasTransformMeter,
+  issues: CanvasTransformIssue[],
+): DatasetTable {
+  const columns = [...input.columns];
+  // Copy only after accounting for the full output width. V2 output IDs are stable.
+  meter.reserve(input.rows.length, columns.length + node.params.outputs.length);
+  const rows = input.rows.map((row) => ({
+    key: row.key,
+    values: { ...row.values },
+  }));
+  const totals = input.totals ? { ...input.totals } : undefined;
+  let precisionDiagnostic = false;
+  for (const [index, output] of node.params.outputs.entries()) {
+    if (columns.some((column) => column.id === output.fieldId)) {
+      failCanvasTransform(
+        "duplicate_field",
+        [...meter.path, "params", "outputs", index, "fieldId"],
+        "Formula output would overwrite an existing field",
+      );
+    }
+    const available = new Map(columns.map((column) => [column.id, column]));
+    const definition = Object.fromEntries(
+      output.variables.map(({ name, ref }) => {
+        const column = available.get(ref.fieldId);
+        if (!column)
+          return failCanvasTransform(
+            "unknown_field",
+            [...meter.path, "params", "outputs", index],
+            "Unknown formula operand field",
+          );
+        return [name, column];
+      }),
+    );
+    const compiled = compileCanvasFormula(output.expression, definition);
+    if (!compiled.ok) {
+      return failCanvasTransform(
+        "invalid_formula",
+        [...meter.path, "params", "outputs", index, "expression"],
+        compiled.issue.code + " at character " + compiled.issue.offset,
+      );
+    }
+    const { program } = compiled;
+    const used = output.variables.filter(({ name }) =>
+      program.variables.includes(name),
+    );
+    let hasExact = false;
+    function evaluate(values: Readonly<Record<string, DatasetValue>>) {
+      // Upper bound each row by the parser's cap; actual evaluation short-circuits.
+      meter.charge(program.work);
+      const scope = Object.fromEntries(
+        used.map(({ name, ref }) => [
+          name,
+          Object.hasOwn(values, ref.fieldId)
+            ? (values[ref.fieldId] ?? MISSING_DATASET_VALUE)
+            : MISSING_DATASET_VALUE,
+        ]),
+      );
+      const result = program.evaluate(scope);
+      if (result.issue) {
+        precisionDiagnostic ||= result.issue.code === "precision";
+        formulaIssue(
+          issues,
+          meter,
+          index,
+          result.issue.code,
+          result.issue.offset,
+        );
+      }
+      if (
+        program.type.kind === "number" &&
+        result.value.kind === "value" &&
+        typeof result.value.value === "string"
+      ) {
+        hasExact = true;
+      }
+      return result.value;
+    }
+    for (const row of rows)
+      Object.defineProperty(row.values, output.fieldId, {
+        value: evaluate(row.values),
+        enumerable: true,
+      });
+    if (
+      totals &&
+      used.length &&
+      used.every(({ ref }) => Object.hasOwn(totals, ref.fieldId))
+    ) {
+      Object.defineProperty(totals, output.fieldId, {
+        value: evaluate(totals),
+        enumerable: true,
+      });
+    }
+    const field: DatasetColumn = {
+      id: output.fieldId,
+      label: output.label ?? output.fieldId,
+      role: "measure",
+      type:
+        program.type.kind === "number"
+          ? program.type.unit.dimension === "instant"
+            ? "instant"
+            : hasExact
+              ? "decimal"
+              : "number"
+          : program.type.kind === "absent"
+            ? "number"
+            : program.type.kind,
+      unit:
+        program.type.kind === "number" && program.type.unit.id !== "unitless"
+          ? program.type.unit.id
+          : null,
+      nullable: true,
+      aggregation: "formula",
+      additivity: "non-additive",
+      semanticType:
+        program.type.kind === "number" ? program.type.unit.dimension : null,
+    };
+    columns.push(field);
+  }
+  const table = deriveCanvasTable(node.id, input, columns, rows, { totals });
+  return precisionDiagnostic
+    ? {
+        ...table,
+        metadata: {
+          ...table.metadata,
+          precision: "unknown",
+          completeness: "partial",
+        },
+      }
+    : table;
+}
+
+function legacyFormula(
+  node: FormulaNode,
+  inputs: readonly DatasetTable[],
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  // Continue to use the exact pre-V2 parser and evaluator for migrated A–F.
+  const output = node.params.outputs[0]!;
+  const parsed = parseFormula(output.expression);
+  if (!parsed.ok)
+    return failCanvasTransform(
+      "invalid_formula",
+      [...meter.path, "params", "outputs", 0, "expression"],
+      "Invalid legacy expression at character " + parsed.offset,
+    );
+  const tables = new Map(inputs.map((table) => [table.id, table]));
+  const used = parsed.operands.map((key) => {
+    const variable = output.variables.find(({ name }) => name === key);
+    const table = variable && tables.get(variable.ref.datasetId);
+    if (!variable || !table)
+      return failCanvasTransform(
+        "unknown_dataset",
+        meter.path,
+        "Missing legacy operand " + key,
+      );
+    getCanvasColumn(table, variable.ref.fieldId, meter);
+    return { key, fieldId: variable.ref.fieldId, table };
+  });
+  const first = used[0]!.table;
+  const time = first.columns.find(
+    (column) => column.type === "instant" && column.role === "dimension",
+  );
+  const columns: DatasetColumn[] = [
+    ...(time ? [time] : []),
+    {
+      id: output.fieldId,
+      label: output.label ?? output.fieldId,
+      role: "measure",
+      type: "number",
+      unit: null,
+      nullable: true,
+      aggregation: "formula",
+      additivity: "non-additive",
+      semanticType: null,
+    },
+  ];
+  uniqueCanvasColumns(columns, meter);
+  const timeField = (table: DatasetTable) =>
+    table.columns.find(
+      (column) => column.type === "instant" && column.role === "dimension",
+    );
+  if (
+    used.some(
+      ({ table }) => (time !== undefined) !== (timeField(table) !== undefined),
+    )
+  ) {
+    failCanvasTransform(
+      "incompatible_keys",
+      meter.path,
+      "Legacy time series and scalar formulas cannot be mixed",
+    );
+  }
+  const ticks = new Map<
+    string,
+    {
+      key: DatasetRow["key"];
+      period: DatasetValue;
+      values: Partial<Record<OperandKey, number | null>>;
+    }
+  >();
+  for (const { key, fieldId, table } of used) {
+    const seen = new Set<string>();
+    for (const row of table.rows) {
+      meter.charge(1);
+      const axis = timeField(table);
+      const period = axis ? canvasValue(row, axis.id) : MISSING_DATASET_VALUE;
+      const identity = axis ? [period] : [];
+      if (
+        axis &&
+        (period.kind !== "value" || typeof period.value !== "number")
+      ) {
+        failCanvasTransform(
+          "incompatible_keys",
+          meter.path,
+          "Legacy timeline requires epoch milliseconds",
+        );
+      }
+      const keyId = createDatasetKey(identity);
+      if (seen.has(keyId))
+        failCanvasTransform(
+          "non_unique_key",
+          meter.path,
+          "Duplicate legacy operand time bucket",
+        );
+      seen.add(keyId);
+      let tick = ticks.get(keyId);
+      if (!tick) {
+        tick = { key: identity, period, values: {} };
+        ticks.set(keyId, tick);
+      }
+      const value = canvasValue(row, fieldId);
+      tick.values[key] =
+        value.kind === "value" && typeof value.value === "number"
+          ? value.value
+          : null;
+    }
+  }
+  meter.reserve(ticks.size, columns.length);
+  const rows = [...ticks.values()]
+    .sort((a, b) =>
+      a.period.kind === "value" &&
+      b.period.kind === "value" &&
+      typeof a.period.value === "number" &&
+      typeof b.period.value === "number"
+        ? a.period.value - b.period.value
+        : 0,
+    )
+    .map((tick) => {
+      meter.charge(32);
+      const raw = evaluateFormula(parsed.node, tick.values);
+      const value: DatasetValue =
+        raw === null ? NULL_DATASET_VALUE : { kind: "value", value: raw };
+      return {
+        key: tick.key,
+        values: {
+          ...(time ? { [time.id]: tick.period } : {}),
+          [output.fieldId]: value,
+        },
+      };
+    });
+  let totals: DatasetTable["totals"];
+  if (
+    used.every(
+      ({ table, fieldId }) =>
+        table.totals && Object.hasOwn(table.totals, fieldId),
+    )
+  ) {
+    const operands = Object.fromEntries(
+      used.map(({ key, table, fieldId }) => {
+        const value = table.totals?.[fieldId];
+        return [
+          key,
+          value?.kind === "value" && typeof value.value === "number"
+            ? value.value
+            : null,
+        ];
+      }),
+    );
+    const raw = evaluateFormula(parsed.node, operands);
+    totals = {
+      [output.fieldId]:
+        raw === null ? NULL_DATASET_VALUE : { kind: "value", value: raw },
+    };
+  }
+  return deriveCanvasTable(node.id, first, columns, rows, {
+    totals,
+    additionalInputs: inputs,
+  });
+}
+
+function resolveNodeInputs(
+  node: CanvasTransform,
+  available: ReadonlyMap<string, TypedDataset>,
+  meter: CanvasTransformMeter,
+): DatasetTable[] {
+  let ids = node.inputs;
+  if (node.kind === "formula" && node.params.dialect === "legacy-af") {
+    const output = node.params.outputs[0]!;
+    const parsed = parseFormula(output.expression);
+    if (!parsed.ok)
+      return failCanvasTransform(
+        "invalid_formula",
+        meter.path,
+        "Invalid legacy formula",
+      );
+    const used = new Set(
+      output.variables
+        .filter(({ name }) => parsed.operands.includes(name as OperandKey))
+        .map(({ ref }) => ref.datasetId),
+    );
+    ids = node.inputs.filter((id) => used.has(id));
+  }
+  return ids.map((id) => {
+    const dataset = available.get(id);
+    if (!dataset)
+      return failCanvasTransform(
+        "unknown_dataset",
+        [...meter.path, "inputs"],
+        "Input must refer to an existing earlier dataset",
+      );
+    return canvasTable(dataset, meter);
+  });
+}
+
+function run(
+  inputs: readonly TypedDataset[],
+  transforms: readonly CanvasTransform[],
+  makeMeter: ReturnType<typeof makeCanvasTransformMeter>,
+): Extract<CanvasTransformExecution, { ok: true }> {
+  if (transforms.length > CANVAS_TRANSFORM_LIMITS.nodes)
+    failCanvasTransform("budget", ["transforms"], "Too many transforms");
+  const available = new Map(inputs.map((dataset) => [dataset.id, dataset]));
+  if (available.size !== inputs.length)
+    failCanvasTransform(
+      "invalid_transform",
+      ["queries"],
+      "Duplicate input dataset ID",
+    );
+  const depths = new Map(inputs.map((input) => [input.id, 0]));
+  const issues: CanvasTransformIssue[] = [];
+  const verifiedInputs = new Set<TypedDataset>();
+  for (const [index, raw] of transforms.entries()) {
+    const meter = makeMeter(index);
+    meter.charge(0);
+    const parsed = canvasTransformSchema.safeParse(raw);
+    if (!parsed.success) {
+      const first = parsed.error.issues[0];
+      return failCanvasTransform(
+        "invalid_transform",
+        [...meter.path, ...(first?.path.map(String) ?? [])],
+        first?.message ?? "Invalid transform",
+      );
+    }
+    const node = parsed.data;
+    if (available.has(node.id))
+      failCanvasTransform(
+        "invalid_transform",
+        [...meter.path, "id"],
+        "Duplicate dataset ID",
+      );
+    const source = resolveNodeInputs(node, available, meter);
+    for (const table of source) {
+      if (verifiedInputs.has(table)) continue;
+      if (
+        table.rows.length > CANVAS_TRANSFORM_LIMITS.rows ||
+        table.columns.length > CANVAS_TRANSFORM_LIMITS.columns ||
+        table.rows.length * table.columns.length > CANVAS_TRANSFORM_LIMITS.cells
+      ) {
+        failCanvasTransform(
+          "budget",
+          meter.path,
+          "Input table exceeds transform limits",
+        );
+      }
+      uniqueCanvasColumns(table.columns, meter);
+      verifiedInputs.add(table);
+    }
+    const depth =
+      Math.max(0, ...source.map((dataset) => depths.get(dataset.id) ?? 0)) + 1;
+    if (depth > CANVAS_TRANSFORM_LIMITS.depth)
+      failCanvasTransform(
+        "budget",
+        meter.path,
+        "Transform dependency depth exceeded",
+      );
+    const first = source[0];
+    if (!first)
+      return failCanvasTransform(
+        "unknown_dataset",
+        meter.path,
+        "At least one input dataset is required",
+      );
+    let table: DatasetTable;
+    switch (node.kind) {
+      case "align":
+        table = alignCanvasTables(node, first, source[1]!, meter);
+        break;
+      case "project":
+        table = projectCanvasRows(node, first, meter);
+        break;
+      case "sort": {
+        meter.reserve(first.rows.length, first.columns.length);
+        const rows = sortCanvasRows(
+          first.rows,
+          makeCanvasRowOrder(first, node.params.order, meter),
+        );
+        table = deriveCanvasTable(node.id, first, first.columns, rows, {
+          totals: first.totals,
+          totalProof: preserveCanvasTotalProof(first),
+        });
+        break;
+      }
+      case "filter":
+        table = filterCanvasRows(node, first, meter);
+        break;
+      case "group":
+        table = groupCanvasRows(node, first, meter);
+        break;
+      case "seriesSplit":
+        table = splitCanvasSeries(node, first, meter, source[1]);
+        break;
+      case "pivot":
+        table = pivotCanvasRows(node, first, meter);
+        break;
+      case "unpivot":
+        table = unpivotCanvasRows(node, first, meter);
+        break;
+      case "window":
+        table = windowCanvasRows(node, first, meter);
+        break;
+      case "normalize":
+        table = normalizeCanvasRows(node, first, meter);
+        break;
+      case "formula":
+        table =
+          node.params.dialect === "legacy-af"
+            ? legacyFormula(node, source, meter)
+            : namedFormula(node, first, meter, issues);
+        break;
+    }
+    available.set(node.id, table);
+    depths.set(node.id, depth);
+  }
+  return { ok: true, datasets: available, issues };
+}
+
+export function executeCanvasTransforms(
+  inputs: readonly TypedDataset[],
+  transforms: readonly CanvasTransform[],
+  signal?: AbortSignal,
+): CanvasTransformExecution {
+  try {
+    if (signal?.aborted)
+      return failCanvasTransform(
+        "aborted",
+        ["transforms"],
+        "Transform cancelled",
+      );
+    return run(inputs, transforms, makeCanvasTransformMeter(signal));
+  } catch (error) {
+    if (error instanceof CanvasTransformFailure)
+      return { ok: false, issue: error.issue };
+    throw error;
+  }
+}
+
+/** Formula/normalization totals and baselines are never derived from the other side. */
+export function executeCanvasComparisonTransforms(
+  current: readonly TypedDataset[],
+  reference: readonly TypedDataset[],
+  transforms: readonly CanvasTransform[],
+  signal?: AbortSignal,
+): {
+  readonly current: CanvasTransformExecution;
+  readonly reference: CanvasTransformExecution;
+} {
+  const meter = makeCanvasTransformMeter(signal);
+  const execute = (
+    tables: readonly TypedDataset[],
+  ): CanvasTransformExecution => {
+    try {
+      return run(tables, transforms, meter);
+    } catch (error) {
+      if (error instanceof CanvasTransformFailure)
+        return { ok: false, issue: error.issue };
+      throw error;
+    }
+  };
+  return { current: execute(current), reference: execute(reference) };
+}

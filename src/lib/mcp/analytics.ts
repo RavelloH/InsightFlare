@@ -12,6 +12,7 @@ import { serializedUtf8ByteLength } from "@/lib/api-v1/application/request-budge
 import { executeBoundedBatch } from "@/lib/api-v1/batch/scheduler";
 import { SiteExploreQueryDtoSchema } from "@/lib/api-v1/contract/dto/explore";
 import { createResourceApplicationService } from "@/lib/api-v1/resources/application-service";
+import { principalCanvasExploreExecutor } from "@/lib/custom-dashboards/server/canvas-principal";
 import { createDatabaseRuntime } from "@/lib/db";
 import {
   EVENT_EXPLORE_DEADLINE_MS,
@@ -88,6 +89,35 @@ export {
 export { describeMcpDiscovery } from "./discovery";
 export { describeMcpTool, mcpAuthorizationHints } from "./help";
 
+export function canvasAnalyticsActor(
+  principal: Principal,
+): AnalyticsPrincipal | null {
+  const { kind, userId, grantId, keyId, teamId, siteIds, scopes } = principal;
+  if (kind === "oauth") {
+    return userId && grantId
+      ? {
+          kind,
+          userId,
+          grantId,
+          teamId,
+          siteIds: [...siteIds],
+          scopes: [...scopes],
+        }
+      : null;
+  }
+  return keyId
+    ? {
+        keyId,
+        prefix: "",
+        teamId,
+        siteIds: [...siteIds],
+        scopes: [...scopes] as Extract<
+          AnalyticsPrincipal,
+          { keyId: string }
+        >["scopes"],
+      }
+    : null;
+}
 type BatchQuery = z.infer<typeof schemas.query_batch>["queries"][number];
 export async function executeMcpQueryBatch<T>(
   args: unknown,
@@ -858,6 +888,12 @@ export function toolsFor(
     allowWholeTeam: all,
     capturedAtMs: now,
     executeQuery: (input) => run(query.parse(input), signal),
+    executeCanvasExplore: principalCanvasExploreExecutor(
+      env,
+      async () => canvasAnalyticsActor(principal),
+      now,
+    ),
+    signal,
     resolveTeam: async (id) => {
       if (id !== teamId) return null;
       const rows = await db.all<{ id: string }>({

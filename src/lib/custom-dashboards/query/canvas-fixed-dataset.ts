@@ -1,0 +1,398 @@
+import { z } from "zod";
+
+import {
+  type DatasetColumn,
+  type DatasetMetadata,
+  type DatasetRow,
+  datasetValue,
+  legacyGeoPointsSchema,
+  type TypedDataset,
+} from "@/lib/analytics/dataset";
+import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
+
+const scalar = z.number().finite().nullable();
+const range = z.object({
+  from: z.string(),
+  to: z.string(),
+  timeZone: z.string(),
+});
+const tableCounts = z.object({
+  views: z.number().finite(),
+  visitors: z.number().finite(),
+  sessions: z.number().finite(),
+});
+const item = z.object({
+  key: z.string(),
+  label: z.string(),
+  value: scalar,
+  legacyTableCounts: tableCounts.optional(),
+});
+const legacyTableFields = ["views", "visitors", "sessions"] as const;
+const trend = z.array(
+  z.object({ timestampMs: z.number().finite(), value: scalar }),
+);
+const step = z.object({
+  stepId: z.string(),
+  label: z.string().optional(),
+  index: z.number().int(),
+  progression: z.object({
+    count: z.number().finite(),
+    conversionRate: z.number().finite(),
+    stepConversionRate: z.number().finite(),
+    dropOffCount: z.number().finite(),
+    dropOffRate: z.number().finite(),
+  }),
+});
+const funnel = z.object({
+  progressionScope: z.string(),
+  steps: z.array(step),
+  summary: z.object({
+    totalProgressions: z.number().finite(),
+    convertedProgressions: z.number().finite(),
+    overallConversionRate: z.number().finite(),
+    largestDropOffStepIndex: z.number().int().nullable(),
+  }),
+});
+const cohort = z.object({
+  granularity: z.string(),
+  cohorts: z.array(
+    z.object({
+      bucket: z.number().finite(),
+      size: z.number().finite(),
+      periods: z.array(
+        z.object({
+          index: z.number().finite(),
+          visitors: z.number().finite(),
+          rate: z.number().finite(),
+        }),
+      ),
+    }),
+  ),
+});
+const row = (
+  key: DatasetRow["key"],
+  values: DatasetRow["values"],
+): DatasetRow => ({ key, values });
+
+function dimension(
+  id: string,
+  type: DatasetColumn["type"],
+  semanticType: string,
+  identity = semanticType,
+): DatasetColumn {
+  return {
+    id,
+    label: id,
+    role: "dimension",
+    type,
+    semanticType,
+    unit: type === "instant" ? "epoch-ms" : null,
+    aggregation: null,
+    nullable: false,
+    dimensionIdentity: identity,
+    additivity: "unknown",
+  };
+}
+
+function measure(
+  id: string,
+  definition: string,
+  rawUnit: string | undefined,
+): DatasetColumn {
+  const unit =
+    rawUnit === "duration-ms" || rawUnit === "latency-ms"
+      ? "ms"
+      : (rawUnit ?? null);
+  const additive = ["traffic.views", "event.count"].includes(definition);
+  return {
+    id,
+    label: id,
+    role: "measure",
+    type: unit === "count" ? "integer" : "number",
+    unit,
+    aggregation: definition,
+    semanticType: unit === "ms" ? "duration" : unit,
+    nullable: true,
+    additivity: additive ? "additive" : "non-additive",
+  };
+}
+
+export interface FixedDatasetRead {
+  readonly definitionId: string;
+  readonly shape: string;
+  readonly status: string;
+  readonly [key: string]: unknown;
+}
+
+function providerInfo(value: unknown) {
+  const object = z
+    .object({
+      source: z.enum(["raw", "rollup", "mixed", "mock"]).optional(),
+      approximateVisitors: z.boolean().optional(),
+      interval: z.string().optional(),
+    })
+    .safeParse(value);
+  return object.success ? object.data : undefined;
+}
+
+export function adaptFixedDataset(
+  id: string,
+  input: FixedDatasetRead,
+  reference = false,
+): TypedDataset {
+  const definition = dataDefinition(input.definitionId);
+  const value = measure("value", input.definitionId, definition?.unit);
+  const storedRange = range.safeParse(
+    reference ? input.referenceRange : input.range,
+  );
+  const timeWindow = storedRange.success
+    ? {
+        fromMs: Date.parse(storedRange.data.from),
+        toMs: Date.parse(storedRange.data.to),
+        timeZone: storedRange.data.timeZone,
+      }
+    : undefined;
+  const provider = reference ? input.referenceMeta : input.meta;
+  const info = providerInfo(provider);
+  const facts = {
+    id,
+    metadata: {
+      factSource: definition?.realtime ? "realtime" : "fixed",
+      precision: info?.approximateVisitors ? "approximate" : "unknown",
+      completeness:
+        input.status === "partial" && reference ? "partial" : "complete",
+      provenance: info?.source ?? "fixed",
+      ...(timeWindow &&
+      Number.isFinite(timeWindow.fromMs) &&
+      Number.isFinite(timeWindow.toMs)
+        ? { window: timeWindow }
+        : {}),
+      ...(info?.interval ? { grain: info.interval } : {}),
+      provider,
+    } satisfies DatasetMetadata,
+  };
+  switch (input.shape) {
+    case "scalar": {
+      const content = {
+        value: datasetValue(
+          scalar.parse(reference ? input.referenceValue : input.value),
+        ),
+      };
+      return {
+        ...facts,
+        kind: "table",
+        columns: [value],
+        rows: [row([], content)],
+        totals: content,
+        metadata: { ...facts.metadata, totalBasis: "scalar" },
+      };
+    }
+    case "time-series":
+      return {
+        ...facts,
+        kind: "table",
+        columns: [dimension("time", "instant", "time-bucket"), value],
+        rows: trend
+          .parse(reference ? input.referencePoints : input.points)
+          .map((point) => {
+            const time = datasetValue(point.timestampMs);
+            return row([time], { time, value: datasetValue(point.value) });
+          }),
+      };
+    case "category-series":
+    case "geo-series": {
+      const geo = input.shape === "geo-series";
+      const points =
+        geo && input.legacyGeoPoints !== undefined
+          ? legacyGeoPointsSchema.parse(input.legacyGeoPoints)
+          : undefined;
+      const data = geo
+        ? {
+            items: item.array().parse(input.countries),
+            dimension: "geo.country",
+            truncated: input.truncated === true,
+          }
+        : z
+            .object({
+              items: item.array(),
+              dimension: z.string(),
+              truncated: z.boolean(),
+              totalViews: z.number().int().nonnegative().optional(),
+              legacyTable: z.literal(true).optional(),
+            })
+            .parse(reference ? input.referenceSeries : input.series);
+      const field = geo ? "location" : "category";
+      const legacyTable = "legacyTable" in data && data.legacyTable === true;
+      const shareBasis = reference
+        ? input.referenceShareBasis
+        : input.shareBasis;
+      const sitePartition =
+        data.dimension === "site" &&
+        !data.truncated &&
+        shareBasis === "site-total" &&
+        data.items.every(
+          (item) =>
+            item.value !== null &&
+            Number.isSafeInteger(item.value) &&
+            item.value >= 0,
+        );
+      const total = sitePartition
+        ? data.items.reduce((sum, item) => sum + BigInt(item.value!), 0n)
+        : undefined;
+      const totals =
+        total === undefined
+          ? undefined
+          : {
+              value: datasetValue(
+                total <= BigInt(Number.MAX_SAFE_INTEGER)
+                  ? Number(total)
+                  : total.toString(),
+              ),
+            };
+      const returned = data.items.reduce(
+        (sum, item) => sum + (item.value ?? 0),
+        0,
+      );
+      const denominator =
+        ("totalViews" in data ? data.totalViews : undefined) ?? returned;
+      const legacyCategoryShare: DatasetMetadata["legacyCategoryShare"] =
+        !geo &&
+        (shareBasis === "all-views" ||
+          shareBasis === "site-total" ||
+          shareBasis === "returned-counts") &&
+        Number.isSafeInteger(denominator) &&
+        denominator >= returned &&
+        denominator > 0 &&
+        data.items.every(
+          (item) =>
+            item.value !== null &&
+            Number.isSafeInteger(item.value) &&
+            item.value >= 0,
+        )
+          ? { basis: shareBasis, denominator }
+          : undefined;
+      return {
+        ...facts,
+        kind: "table",
+        ...(totals ? { totals } : {}),
+        metadata: {
+          ...facts.metadata,
+          completeness: data.truncated ? "partial" : "complete",
+          truncated: data.truncated,
+          ...(totals
+            ? { totalBasis: "computed", additivePartitionFields: ["value"] }
+            : {}),
+          ...(legacyCategoryShare ? { legacyCategoryShare } : {}),
+          ...(points ? { legacyGeoPoints: points } : {}),
+          provider: { data: provider, shareBasis },
+        },
+        columns: [
+          dimension(field, "string", field, data.dimension),
+          dimension("label", "string", "display-label"),
+          ...(sitePartition
+            ? [{ ...value, additivity: "additive" as const }]
+            : [value]),
+          ...(legacyTable
+            ? legacyTableFields.map((field) =>
+                measure(field, "traffic." + field, "count"),
+              )
+            : []),
+        ],
+        rows: data.items.map((entry) => {
+          const key = datasetValue(entry.key);
+          const counts = legacyTable
+            ? tableCounts.parse(entry.legacyTableCounts)
+            : undefined;
+          return row([key], {
+            [field]: key,
+            label: datasetValue(entry.label),
+            value: datasetValue(entry.value),
+            ...(counts
+              ? {
+                  views: datasetValue(counts.views),
+                  visitors: datasetValue(counts.visitors),
+                  sessions: datasetValue(counts.sessions),
+                }
+              : {}),
+          });
+        }),
+      };
+    }
+    case "matrix":
+      return {
+        ...facts,
+        kind: "table",
+        metadata: {
+          ...facts.metadata,
+          grain: "day-of-week/hour",
+          provider: { data: provider, dayIndex: input.dayIndex },
+        },
+        columns: [
+          dimension("x", "integer", "day-of-week"),
+          dimension("y", "integer", "hour-of-day"),
+          value,
+        ],
+        rows: z
+          .object({
+            day: z.number().int(),
+            hour: z.number().int(),
+            value: scalar,
+          })
+          .array()
+          .parse(input.cells)
+          .map((cell) => {
+            const x = datasetValue(cell.day);
+            const y = datasetValue(cell.hour);
+            return row([x, y], { x, y, value: datasetValue(cell.value) });
+          }),
+      };
+    case "ordered-steps": {
+      const business = funnel.parse(input);
+      return {
+        ...facts,
+        kind: "funnel",
+        business,
+        columns: [
+          dimension("step", "string", "funnel-step"),
+          measure("count", "funnel.step-count", "count"),
+          measure("conversion", "funnel.step-conversion", "ratio"),
+        ],
+        rows: business.steps.map((next) => {
+          const step = datasetValue(next.stepId);
+          return row([step], {
+            step,
+            count: datasetValue(next.progression.count),
+            conversion: datasetValue(next.progression.conversionRate),
+          });
+        }),
+      };
+    }
+    case "cohort-matrix": {
+      const business = cohort.parse(input);
+      return {
+        ...facts,
+        kind: "cohort",
+        business,
+        metadata: { ...facts.metadata, grain: business.granularity },
+        columns: [
+          dimension("cohort", "instant", "cohort-start"),
+          dimension("age", "integer", "cohort-age"),
+          measure("retention", "retention.cohort-rate", "ratio"),
+        ],
+        rows: business.cohorts.flatMap((group) =>
+          group.periods.map((period) => {
+            const cohort = datasetValue(group.bucket);
+            const age = datasetValue(period.index);
+            return row([cohort, age], {
+              cohort,
+              age,
+              retention: datasetValue(period.rate),
+            });
+          }),
+        ),
+      };
+    }
+    default:
+      throw new Error("unsupported_fixed_dataset_shape");
+  }
+}

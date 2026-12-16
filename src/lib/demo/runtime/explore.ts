@@ -4,6 +4,7 @@ import {
   scalarExtremum,
   sumNumbers,
 } from "@/lib/analytics/calculation";
+import { ExploreStatisticInputError } from "@/lib/analytics/explore-statistic-values";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import {
   type SiteExploreQueryDto,
@@ -46,6 +47,11 @@ import { normalizeFilterDocument, parseFilterDsl } from "@/lib/filter-contract";
 import { filterDocumentUsesAdvancedExpressions } from "@/lib/filter-contract/filter-types";
 
 import { executeDemoEventExplore } from "./event-explore";
+import {
+  demoNumericStatisticSample,
+  demoStatisticCellBudget,
+  demoStatistics,
+} from "./explore-statistics";
 
 function failure(status: number, error: AnalyticsDomainError) {
   return { status, payload: { ok: false as const, error } };
@@ -109,6 +115,8 @@ export function executeDemoExplore(
       },
     };
   } catch (error) {
+    if (error instanceof ExploreStatisticInputError)
+      return invalid("statistics", error.issue);
     if (error instanceof DemoInvalidCursorError)
       return failure(400, { kind: "invalid-cursor", cursorKind: "explore" });
     throw error;
@@ -226,6 +234,8 @@ function runDemoExplore(
       if (groups.size > 1000) return null;
       groups.get(key)!.visits.push(v);
     }
+    if (!demoStatisticCellBudget(query.statistics ?? [], groups.size))
+      return null;
     const result = [...groups].map(([key, group]): ExploreRow => {
       const sessions = new Set(group.visits.map((v) => v.sessionId));
       const visitors = new Set(group.visits.map((v) => v.visitorId));
@@ -260,7 +270,29 @@ function runDemoExplore(
           return [m.id, n];
         }),
       );
-      return { key, dimensions: group.dimensions, measures };
+      const stats = demoStatistics(
+        query.statistics,
+        query.statistics?.length
+          ? [...group.visits].sort(
+              (a, b) =>
+                a.startedAt - b.startedAt ||
+                (a.visitId < b.visitId ? -1 : a.visitId > b.visitId ? 1 : 0),
+            )
+          : [],
+        (visit) =>
+          Number.isFinite(visit.durationMs) && visit.durationMs >= 0
+            ? demoNumericStatisticSample({
+                kind: "value",
+                value: visit.durationMs,
+              })
+            : { kind: "null" },
+      );
+      return {
+        key,
+        dimensions: group.dimensions,
+        measures: { ...measures, ...stats.measures },
+        ...(stats.statistics ? { statistics: stats.statistics } : {}),
+      };
     });
     return orderExploreRows(result, columns, query.sort);
   };
@@ -319,6 +351,8 @@ function runDemoExplore(
       },
     };
   } catch (error) {
+    if (error instanceof ExploreStatisticInputError)
+      return invalid("statistics", error.issue);
     if (error instanceof DemoInvalidCursorError)
       return failure(400, { kind: "invalid-cursor", cursorKind: "explore" });
     throw error;

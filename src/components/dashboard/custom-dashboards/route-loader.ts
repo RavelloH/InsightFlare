@@ -1,12 +1,14 @@
 import { getBrowserQueryClient } from "@/components/query-client-provider";
-import { dashboardDetailQueryOptions } from "@/lib/custom-dashboards/client/api";
-import type { DashboardResponse } from "@/lib/custom-dashboards/contract/resource";
+import { canvasDashboardDetailQueryOptions } from "@/lib/custom-dashboards/client/api";
+import type { DashboardTransportDetail } from "@/lib/custom-dashboards/contract/resource-v2";
 import { loadCustomDashboardPage } from "@/lib/custom-dashboards/route-data";
 import type { DeferredPrivateReads } from "@/lib/dashboard/client/request";
 
 export interface DashboardRouteData {
   /** SSR snapshot of the config; null on client navigation. */
-  readonly deferred: Promise<DashboardResponse | null> | null;
+  readonly deferred: Promise<{
+    dashboard: DashboardTransportDetail;
+  } | null> | null;
   /** First-screen card reads streamed by SSR; null on client navigation. */
   readonly reads: DeferredPrivateReads | null;
 }
@@ -14,7 +16,7 @@ export interface DashboardRouteData {
 function parseDetail(detail: string | null | undefined) {
   if (!detail) return null;
   try {
-    return JSON.parse(detail) as DashboardResponse;
+    return JSON.parse(detail) as { dashboard: DashboardTransportDetail };
   } catch {
     return null;
   }
@@ -41,7 +43,7 @@ export async function loadDashboardRoute(input: {
     };
   }
   void getBrowserQueryClient().prefetchQuery(
-    dashboardDetailQueryOptions(input.userId, input.dashboardId),
+    canvasDashboardDetailQueryOptions(input.userId, input.dashboardId),
   );
   return { deferred: null, reads: null };
 }

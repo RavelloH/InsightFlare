@@ -1,9 +1,11 @@
+import { principalCanvasExploreExecutor } from "@/lib/custom-dashboards/server/canvas-principal";
 import { scanVisibleDashboardReferences } from "@/lib/custom-dashboards/server/references";
 import type { Env } from "@/lib/edge/types";
 import type { GrantAccessResolver } from "@/lib/oauth/grant-access";
 import type { UserOAuthIdentity } from "@/lib/oauth/user-store";
 
 import {
+  canvasAnalyticsActor,
   describeMcpDiscovery,
   describeMcpTool,
   executeMcpQueryBatch,
@@ -145,6 +147,18 @@ export function toolsForUser(
     executeQuery: (input) =>
       executeTarget("query", input, input.subject, signal),
     resolveTeam: (id) => resolver.resolveTeam(id, ["analysis:read"]),
+    executeCanvasExplore: principalCanvasExploreExecutor(
+      env,
+      async (siteId) => {
+        const allowed = await resolver.resolveSite(siteId, [
+          "analytics:read",
+          "analysis:read",
+        ]);
+        return allowed ? canvasAnalyticsActor(allowed) : null;
+      },
+      now,
+    ),
+    signal,
   };
   return async function execute(name: Tool, args: unknown) {
     if (!visible(name, ceiling)) throw Error("denied");
