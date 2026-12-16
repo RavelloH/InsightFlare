@@ -140,6 +140,8 @@ export interface DemoFactDataset {
 }
 
 export interface DemoFilteredFacts {
+  /** Exact Event qualification for tagged identity filters in Demo. */
+  matchingEventIds?: ReadonlySet<string>;
   visits: DemoVisitFact[];
   sessions: Set<string>;
   visitors: Set<string>;

@@ -1,4 +1,12 @@
 import {
+  averageNumbers,
+  calculateArithmetic,
+  countDistinctBy,
+  finiteNumber,
+  scalarExtremum,
+  sumNumbers,
+} from "@/lib/analytics/calculation";
+import {
   addZonedInterval,
   zonedParts,
   zonedTimeToUtcMs,
@@ -528,10 +536,12 @@ function fieldValue(
   candidate = false,
 ): RuntimeValue {
   if (!record) return MISSING;
-  if (field === "event.name" && record.kind !== "event") return MISSING;
+  const eventOnly =
+    field === "event.name" || field === "event.key" || field === "event.source";
+  if (eventOnly && record.kind !== "event") return MISSING;
   if (field === "page.path" && record.kind === "page")
     return record.fields[field] === undefined ? MISSING : record.fields[field];
-  if (field === "event.name" && record.kind === "event")
+  if (eventOnly)
     return record.fields[field] === undefined ? MISSING : record.fields[field];
   const fields = candidate
     ? (record.candidateFields ?? record.fields)
@@ -968,43 +978,28 @@ function targetValue(
           return value === undefined ? MISSING : value;
         }
         case "sum":
-          return values.reduce<number>(
-            (sum, value) =>
-              sum +
-              (typeof value === "number" && Number.isFinite(value) ? value : 0),
-            0,
-          );
-        case "avg": {
-          const numbers = values.filter(
-            (value): value is number =>
-              typeof value === "number" && Number.isFinite(value),
-          );
-          return numbers.length
-            ? numbers.reduce((sum, value) => sum + value, 0) / numbers.length
-            : null;
-        }
+          return sumNumbers(values, "zero");
+        case "avg":
+          return averageNumbers(values);
         case "min":
         case "max": {
           const scalars = values.filter(
             (value) =>
-              value !== null &&
-              !isMissing(value) &&
-              ["string", "number", "boolean"].includes(typeof value),
-          );
-          if (!scalars.length) return null;
-          const type = typeof scalars[0];
-          const comparable = scalars.filter(
-            (value) => typeof value === type,
+              (typeof value === "number" && finiteNumber(value) !== null) ||
+              typeof value === "string" ||
+              typeof value === "boolean",
           ) as Array<string | number | boolean>;
-          comparable.sort(compareScalar);
-          return target.reducer === "min" ? comparable[0]! : comparable.at(-1)!;
-        }
-        case "countDistinct": {
-          const keys = new Set(
-            values.filter((value) => !isMissing(value)).map(distinctKey),
+          const type = typeof scalars[0];
+          return scalarExtremum(
+            scalars.filter((value) => typeof value === type),
+            target.reducer,
+            compareScalar,
           );
-          return keys.size;
         }
+        case "countDistinct":
+          return countDistinctBy(values, (value) =>
+            isMissing(value) ? undefined : distinctKey(value),
+          );
       }
       throw new TypeError("unknown_reducer");
     }
@@ -1025,12 +1020,7 @@ function targetValue(
           kind: "duration-value",
           milliseconds: left - right,
         } satisfies DurationValue;
-      if (typeof left !== "number" || typeof right !== "number") return null;
-      if (target.operator === "div" && right === 0) return null;
-      if (target.operator === "add") return left + right;
-      if (target.operator === "sub") return left - right;
-      if (target.operator === "mul") return left * right;
-      return left / right;
+      return calculateArithmetic(target.operator, left, right);
     }
     case "duration":
       if (target.unit === "mo" || target.unit === "y")

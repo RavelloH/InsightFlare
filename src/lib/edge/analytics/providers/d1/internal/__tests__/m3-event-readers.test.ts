@@ -25,6 +25,7 @@ import {
   queryEventsTrendFromD1,
   queryEventTypeTrendFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/events-trend";
+import { queryFilterValuesPageFromD1 } from "@/lib/edge/analytics/providers/d1/internal/filter-values";
 import {
   queryJourneyEventsPageFromD1,
   queryJourneyTargetExistsFromD1,
@@ -178,6 +179,79 @@ describe("M3 event readers", () => {
       country: "DE",
     });
     expect(page.rows[3]).toMatchObject({ pathname: "", country: null });
+  });
+
+  it("qualifies tagged and stored-source events and returns scoped filter suggestions", async () => {
+    const ids = async (source: string) =>
+      (
+        await recordPage(parseFilterDsl(source, analyticsFilterRegistry))
+      ).rows.map(({ eventId }) => eventId);
+    expect(
+      await ids('event.key eq "system:@purchase" AND event.source eq "server"'),
+    ).toEqual(["server-purchase"]);
+    expect(
+      await ids('event.key eq "custom:click" AND event.source eq "server"'),
+    ).toEqual(["standalone-click"]);
+    expect(await ids('event.key eq "custom:@purchase"')).toEqual([
+      "legacy-at-purchase",
+    ]);
+    db.prepare(
+      "UPDATE events SET source='unknown' WHERE site_pk=7 AND event_id=?",
+    ).run("legacy-at-purchase");
+    expect(
+      await ids('NOT (event.source eq "server") AND event.source eq "unknown"'),
+    ).toEqual(["legacy-at-purchase"]);
+    const otherClick = db
+      .prepare(
+        "INSERT INTO event_names(site_pk, name) VALUES (8, 'click') RETURNING id",
+      )
+      .get() as { id: number };
+    insertFixtureEvent(db, {
+      sitePk: 8,
+      eventId: "standalone-click",
+      eventNameId: otherClick.id,
+      occurredAt: 5500,
+      source: "server",
+    });
+    expect(await ids('event.key eq "custom:click"')).toEqual([
+      "linked-click",
+      "standalone-click",
+    ]);
+    const values = (field: string, search?: string) =>
+      queryFilterValuesPageFromD1(
+        env,
+        SITE,
+        WINDOW,
+        EMPTY_FILTER_DOCUMENT,
+        field,
+        20,
+        null,
+        search,
+      );
+    expect(
+      (await values("event.key", "system:")).items.map(({ value }) => value),
+    ).toEqual(["system:@purchase"]);
+    expect(
+      (await values("event.key", "@purchase")).items.map(({ value }) => value),
+    ).toEqual(expect.arrayContaining(["custom:@purchase", "system:@purchase"]));
+    expect(
+      (await values("event.source")).items.map(({ value }) => value),
+    ).toEqual(["browser", "server", "internal", "unknown"]);
+    expect(
+      (
+        await queryFilterValuesPageFromD1(
+          env,
+          SITE,
+          WINDOW,
+          EMPTY_FILTER_DOCUMENT,
+          "event.key",
+          20,
+          null,
+          undefined,
+          "public-share",
+        )
+      ).items,
+    ).toEqual([]);
   });
 
   it("never lets an event name string match a system event", async () => {

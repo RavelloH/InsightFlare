@@ -77,11 +77,11 @@ export function generateDemoEventsSummary(
   const to = parseDemoNumber(params.to, Date.now());
   const filters = parseDemoFilters(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const filtered = applyDemoFilters(dataset, filters);
+  const filtered = applyDemoFilters(dataset, { ...filters, siteId });
   const events = filterDemoCustomEventsByPayload(
     createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
-    { allVisits: dataset.visits },
+    { allVisits: dataset.visits, matchingEventIds: filtered.matchingEventIds },
   );
   const sessions = new Set(events.map((event) => event.visit.sessionId));
   const visitors = new Set(events.map((event) => event.visit.visitorId));
@@ -126,11 +126,14 @@ export function generateDemoEventComparison(
     periodFilters: typeof filters,
   ) => {
     const dataset = buildDemoFactDataset(siteId, start, end);
-    const filtered = applyDemoFilters(dataset, periodFilters);
+    const filtered = applyDemoFilters(dataset, { ...periodFilters, siteId });
     const events = filterDemoCustomEventsByPayload(
       createDemoSiteEventFacts(siteId, filtered.visits, start, end),
       periodFilters,
-      { allVisits: dataset.visits },
+      {
+        allVisits: dataset.visits,
+        matchingEventIds: filtered.matchingEventIds,
+      },
     );
     return demoEventDimensionRows(
       dataset,
@@ -185,11 +188,11 @@ export function generateDemoEventsTrend(
   const filters = parseDemoFilters(params);
   const timeZone = parseDemoTimeZone(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const filtered = applyDemoFilters(dataset, filters);
+  const filtered = applyDemoFilters(dataset, { ...filters, siteId });
   const allEvents = filterDemoCustomEventsByPayload(
     createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
-    { allVisits: dataset.visits },
+    { allVisits: dataset.visits, matchingEventIds: filtered.matchingEventIds },
   ).filter((event) => matchesDemoTarget(event, params));
   const buckets = buildDemoTimeBuckets(from, to, interval, timeZone);
   const seriesRows = demoEventIdentityRows(dataset, allEvents, limit);
@@ -297,11 +300,11 @@ export function generateDemoEventsRecords(
   const eventName = demoTargetName(params);
   const search = normalizeDemoSearch(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const filtered = applyDemoFilters(dataset, filters);
+  const filtered = applyDemoFilters(dataset, { ...filters, siteId });
   const events = filterDemoCustomEventsByPayload(
     createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
-    { allVisits: dataset.visits },
+    { allVisits: dataset.visits, matchingEventIds: filtered.matchingEventIds },
   ).filter((event) => {
     if (!matchesDemoTarget(event, params)) return false;
     return demoValuesIncludeSearch(search, [
@@ -349,11 +352,11 @@ export function generateDemoEventTypeDetail(
   const to = parseDemoNumber(params.to, Date.now());
   const filters = parseDemoFilters(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const filtered = applyDemoFilters(dataset, filters);
+  const filtered = applyDemoFilters(dataset, { ...filters, siteId });
   const allEvents = filterDemoCustomEventsByPayload(
     createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
-    { allVisits: dataset.visits },
+    { allVisits: dataset.visits, matchingEventIds: filtered.matchingEventIds },
   );
   const events = allEvents.filter(
     (event) => Boolean(eventName) && matchesDemoTarget(event, params),
@@ -456,11 +459,11 @@ export function generateDemoEventTypeContext(
   const to = parseDemoNumber(params.to, Date.now());
   const filters = parseDemoFilters(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const filtered = applyDemoFilters(dataset, filters);
+  const filtered = applyDemoFilters(dataset, { ...filters, siteId });
   const events = filterDemoCustomEventsByPayload(
     createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
-    { allVisits: dataset.visits },
+    { allVisits: dataset.visits, matchingEventIds: filtered.matchingEventIds },
   ).filter((event) => Boolean(eventName) && matchesDemoTarget(event, params));
 
   const cards = demoEventContextCards(dataset, events, 100);
@@ -516,11 +519,11 @@ export function generateDemoEventFields(
   const to = parseDemoNumber(params.to, Date.now());
   const filters = parseDemoFilters(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const filtered = applyDemoFilters(dataset, filters);
+  const filtered = applyDemoFilters(dataset, { ...filters, siteId });
   const events = filterDemoCustomEventsByPayload(
     createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
-    { allVisits: dataset.visits },
+    { allVisits: dataset.visits, matchingEventIds: filtered.matchingEventIds },
   ).filter((event) => matchesDemoTarget(event, params));
   const binding = {
     operation: "event-fields",
@@ -578,11 +581,11 @@ export function generateDemoEventTypeFieldValues(
     };
   }
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const filtered = applyDemoFilters(dataset, filters);
+  const filtered = applyDemoFilters(dataset, { ...filters, siteId });
   const events = filterDemoCustomEventsByPayload(
     createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
-    { allVisits: dataset.visits },
+    { allVisits: dataset.visits, matchingEventIds: filtered.matchingEventIds },
   ).filter((event) => matchesDemoTarget(event, params));
 
   const rows = collectDemoEventFieldValues(
@@ -757,11 +760,11 @@ export function generateDemoEventTypes(
     to = parseDemoNumber(params.to, Date.now());
   const filters = parseDemoFilters(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const filtered = applyDemoFilters(dataset, filters);
+  const filtered = applyDemoFilters(dataset, { ...filters, siteId });
   const events = filterDemoCustomEventsByPayload(
     createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
-    { allVisits: dataset.visits },
+    { allVisits: dataset.visits, matchingEventIds: filtered.matchingEventIds },
   );
   const search = normalizeDemoSearch(params);
   const rows = demoEventIdentityRows(dataset, events, Number.MAX_SAFE_INTEGER)

@@ -1,3 +1,7 @@
+import {
+  AGGREGATE_OPERATORS,
+  ARITHMETIC_SYMBOLS,
+} from "@/lib/analytics/calculation";
 import { addZonedInterval } from "@/lib/analytics/time-zone";
 import { resolveEntityMember } from "@/lib/filter-contract/filter-members";
 import { analyticsFilterRegistry } from "@/lib/filter-contract/filter-registry";
@@ -31,6 +35,11 @@ export type ScalarCollectionCompiler = (
   target: FilterTargetExpression,
   useReadRange?: boolean,
 ) => SqlScalarCollection;
+
+/** SQLite represents infinity as REAL; preserve empty SQL NULL while rejecting overflow. */
+function finiteSqlNumber(expression: string): string {
+  return `NULLIF(NULLIF((${expression}), 1e999), -1e999)`;
+}
 
 function fieldProjection(
   kind: ScalarCollectionKind,
@@ -493,7 +502,12 @@ export function compileSqlScalar(
         const numeric = json
           ? `CASE WHEN ${jsonType} = 2 THEN ${value} END`
           : value;
-        expression = `(SELECT ${target.reducer === "sum" ? "COALESCE(SUM" : "AVG"}(${numeric})${target.reducer === "sum" ? ", 0)" : ""} FROM ${source})`;
+        const operand = finiteSqlNumber(`CAST(${numeric} AS REAL)`);
+        const aggregate = `${AGGREGATE_OPERATORS[target.reducer]}(${operand})`;
+        // Filter sum(empty)=0; overflow maps to null rather than to zero.
+        const result =
+          target.reducer === "sum" ? `COALESCE(${aggregate}, 0)` : aggregate;
+        expression = `(SELECT ${finiteSqlNumber(result)} FROM ${source})`;
       } else {
         // Ignore Missing and explicit JSON null. SQLite BINARY collation
         // defines deterministic text ordering without JS localeCompare.
@@ -544,16 +558,16 @@ export function compileSqlScalar(
     if (left.type !== "number" || right.type !== "number") {
       throw new TypeError("Arithmetic requires numeric SQL Scalars.");
     }
-    const symbols: Record<string, string> = {
-      add: "+",
-      sub: "-",
-      mul: "*",
-      div: "/",
-    };
-    const leftSql = `(${left.sql})`;
+    const leftSql =
+      target.operator === "div"
+        ? `CAST((${left.sql}) AS REAL)`
+        : `(${left.sql})`;
     const rightSql = `(${right.sql})`;
-    // SQL NULL on division by zero is the documented typed Missing value.
-    const sql = `(${leftSql} ${symbols[target.operator]} ${rightSql})`;
+    // SQLite integer division truncates. Promote only division operands;
+    // the generic Filter numeric domain is IEEE-754, not exact money.
+    const sql = finiteSqlNumber(
+      `${leftSql} ${ARITHMETIC_SYMBOLS[target.operator]} ${rightSql}`,
+    );
     return {
       sql,
       bindings: [...left.bindings, ...right.bindings],

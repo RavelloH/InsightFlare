@@ -1,15 +1,27 @@
 import { fnv1a } from "@/lib/demo/generators/utils";
 import type { DemoVisitFact } from "@/lib/demo/realtime/types";
+import { eventKey } from "@/lib/edge/analytics/contract/event-identity";
+import type { StoredEventSource } from "@/lib/events/registry";
 
 export interface DemoCustomEventFact {
   eventId: string;
   eventName: string;
   system?: boolean;
+  source?: StoredEventSource;
   properties?: Readonly<Record<string, unknown>>;
   occurredAt: number;
   receivedAt: number;
   sequence: number;
   visit: DemoVisitFact;
+}
+
+/** Seeded custom facts are browser events; generated system purchases/refunds are server events. */
+export function demoEventFilterFields(event: DemoCustomEventFact) {
+  return {
+    ...(event.system ? {} : { "event.name": event.eventName }),
+    "event.key": eventKey(event.eventName, Boolean(event.system)),
+    "event.source": event.source ?? (event.system ? "server" : "browser"),
+  };
 }
 
 function demoCustomEventOccurredAt(visit: DemoVisitFact): number {

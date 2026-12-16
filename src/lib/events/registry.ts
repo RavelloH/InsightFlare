@@ -23,6 +23,15 @@ import { isLosslessSafeIntegerToken } from "./strict-json";
 
 export type EventNamespace = "custom" | "observation" | "business";
 export type SystemEventKind = Exclude<EventNamespace, "custom">;
+/** Source values persisted in Event M3, including legacy backfill. */
+export const STORED_EVENT_SOURCES = [
+  "browser",
+  "server",
+  "internal",
+  "unknown",
+] as const;
+export type StoredEventSource = (typeof STORED_EVENT_SOURCES)[number];
+
 export type SystemEventSource = "browser" | "server";
 /** API key scope required to write an event of a namespace from a server. */
 export type EventWriteScope = "events:write" | "events:system:write";

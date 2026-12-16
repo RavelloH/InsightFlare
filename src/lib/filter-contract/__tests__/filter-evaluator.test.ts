@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   analyticsFilterRegistry,
+  assertFilterAudience,
   evaluateFilterDocument,
   type FilterEvaluationDataset,
   type FilterEvaluationEntity,
+  formatFilterDsl,
   parseFilterDsl,
 } from "@/lib/filter-contract";
 
@@ -45,6 +47,72 @@ function event(
     payload,
   };
 }
+
+it("keeps tagged identity and source through visual DSL roundtrip and real evaluation", () => {
+  const visits = [page("v", 10, "s", "u"), page("only-page", 11, "s2", "u2")];
+  const document = parseFilterDsl(
+    'event.key eq "system:@purchase" AND NOT (event.source eq "unknown")',
+    analyticsFilterRegistry,
+  );
+  expect(
+    parseFilterDsl(formatFilterDsl(document), analyticsFilterRegistry),
+  ).toEqual(document);
+  expect(() =>
+    assertFilterAudience(document, analyticsFilterRegistry, "public-share"),
+  ).toThrow();
+  expect(() =>
+    assertFilterAudience(
+      document,
+      analyticsFilterRegistry,
+      "private-dashboard",
+    ),
+  ).not.toThrow();
+  const evaluate = (dsl: string, scope: "event" | "session") =>
+    evaluateFilterDocument(
+      parseFilterDsl(dsl, analyticsFilterRegistry),
+      {
+        pages: visits,
+        coverageRange: { startMs: 0, endExclusiveMs: 50 },
+        events: [
+          {
+            ...event("system", "@purchase", 20, "s", "u"),
+            visitId: "v",
+            fields: {
+              "event.key": "system:@purchase",
+              "event.source": "server",
+            },
+          },
+          {
+            ...event("legacy", "@purchase", 24, "s", "u"),
+            visitId: "v",
+            fields: {
+              "event.name": "@purchase",
+              "event.key": "custom:@purchase",
+              "event.source": "unknown",
+            },
+          },
+        ],
+      },
+      {
+        scope,
+        candidateRange: { startMs: 0, endExclusiveMs: 50 },
+        reportingTimeZone: "UTC",
+        capturedAtMs: 49,
+      },
+    );
+  expect([
+    ...evaluate(formatFilterDsl(document), "event").matchingEventIds,
+  ]).toEqual(["system"]);
+  expect([
+    ...evaluate('event.name eq "@purchase"', "event").matchingEventIds,
+  ]).toEqual(["legacy"]);
+  expect([
+    ...evaluate(
+      'count(EVENT { $.key eq "custom:@purchase" AND $.source eq "unknown" }) gte 1',
+      "session",
+    ).matchingVisitIds,
+  ]).toEqual(["v"]);
+});
 
 const fixture: FilterEvaluationDataset = {
   pages: [

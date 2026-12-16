@@ -1,6 +1,7 @@
 import {
   createDemoCustomEventFacts,
   type DemoCustomEventFact,
+  demoEventFilterFields,
 } from "@/lib/demo/realtime/events-facts";
 import { demoEventRecordPayload } from "@/lib/demo/realtime/events-payload";
 import {
@@ -185,7 +186,11 @@ function matchesDemoEventCondition(
   }
   if (condition.target.kind !== "field") return false;
   const fieldId = condition.target.field;
-  const actual = canonicalFieldValue(event.visit, fieldId, facts);
+  const eventFields: Readonly<Record<string, FilterValue>> =
+    demoEventFilterFields(event);
+  const actual = ["event.name", "event.key", "event.source"].includes(fieldId)
+    ? eventFields[fieldId]
+    : canonicalFieldValue(event.visit, fieldId, facts);
   if (condition.operator === "exists" || condition.operator === "notNull")
     return actual !== undefined && actual !== null;
   if (condition.operator === "notExists" || condition.operator === "isNull")
@@ -306,15 +311,26 @@ function filterDocumentFor(
 export function filterDemoCustomEventsByPayload(
   events: DemoCustomEventFact[],
   filters: DemoQueryFilters | FilterDocument,
-  options: { readonly allVisits?: readonly DemoVisitFact[] } = {},
+  options: {
+    readonly allVisits?: readonly DemoVisitFact[];
+    readonly matchingEventIds?: ReadonlySet<string>;
+  } = {},
 ): DemoCustomEventFact[] {
+  if (options.matchingEventIds)
+    return events.filter(({ eventId }) =>
+      options.matchingEventIds!.has(eventId),
+    );
   const document = filterDocumentFor(filters);
   const root = document.root;
   if (!root) return events;
   const hasPayload = (() => {
     const visit = (expression: FilterExpression): boolean => {
       if (expression.kind === "condition")
-        return expression.target.kind === "event-payload";
+        return (
+          expression.target.kind === "event-payload" ||
+          (expression.target.kind === "field" &&
+            ["event.key", "event.source"].includes(expression.target.field))
+        );
       if (expression.kind === "not") return visit(expression.child);
       return expression.children.some(visit);
     };
@@ -332,7 +348,10 @@ export function filterDemoCustomEventsByPayload(
     visitors: new Map(),
   } satisfies DemoFactDataset;
   const facts = buildCanonicalDemoFacts(dataset);
-  const allEvents = createDemoCustomEventFacts([...allVisits]);
+  const allEvents = [
+    ...createDemoCustomEventFacts([...allVisits]),
+    ...events.filter((event) => event.system),
+  ];
   const scope = "scope" in filters ? filters.scope : undefined;
   return events.filter((event) =>
     scope === "session" || scope === "visitor"
