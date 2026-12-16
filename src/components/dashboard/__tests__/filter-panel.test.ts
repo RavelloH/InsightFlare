@@ -81,6 +81,8 @@ describe("registry-driven editor metadata", () => {
         "page.query",
         "page.hash",
         "event.name",
+        "event.key",
+        "event.source",
         "event.payload",
         "session.entryPath",
         "session.exitPath",

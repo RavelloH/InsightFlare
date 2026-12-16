@@ -76,10 +76,10 @@ describe("query contract boundary coverage", () => {
     expect(analyticsFilterOperators("missing.field")).toBeUndefined();
   });
 
-  it("exposes the v4 field inventory and typed metadata", () => {
-    expect(analyticsFilterRegistry.size).toBe(49);
+  it("exposes the v5 field inventory and typed metadata", () => {
+    expect(analyticsFilterRegistry.size).toBe(51);
     expect(ANALYTICS_FILTER_REGISTRY_REVISION).toBe("analytics-filter-v5");
-    expect([...ANALYTICS_FILTER_FIELD_IDS].slice(31)).toEqual([
+    expect([...ANALYTICS_FILTER_FIELD_IDS].slice(33)).toEqual([
       "page.durationMs",
       "session.durationMs",
       "session.views",
@@ -99,8 +99,28 @@ describe("query contract boundary coverage", () => {
       "client.screenHeight",
       "geo.isEU",
     ]);
-    for (const field of ANALYTICS_FILTER_FIELD_IDS.slice(31)) {
+    for (const field of ANALYTICS_FILTER_FIELD_IDS.slice(33)) {
       expect(analyticsFilterRegistry.has(field)).toBe(true);
+    }
+    expect(analyticsFilterRegistry.get("event.key")).toMatchObject({
+      valueKind: "string",
+      source: "event",
+      nullable: false,
+      suggestionMode: "search",
+      compilerStrategy: "event.key",
+    });
+    expect(analyticsFilterRegistry.get("event.source")).toMatchObject({
+      valueKind: "enum",
+      source: "event",
+      nullable: false,
+      suggestionMode: "discrete",
+      compilerStrategy: "event.source",
+    });
+    for (const id of ["event.key", "event.source"]) {
+      const audiences = analyticsFilterRegistry.get(id)?.audiences;
+      expect(audiences?.has("private-dashboard")).toBe(true);
+      expect(audiences?.has("api-v1")).toBe(true);
+      expect(audiences?.has("public-share")).toBe(false);
     }
     expect(analyticsFilterRegistry.get("performance.lcpMs")).toMatchObject({
       valueKind: "number",
