@@ -9,6 +9,7 @@ import { SiteExploreQueryDtoSchema } from "@/lib/api-v1/contract/dto/explore";
 import { AnalyticsExploreResponseSchema } from "@/lib/api-v1/contract/wire";
 import { createApiV1GeneratedClient } from "@/lib/api-v1/generated-client";
 import { SESSION_COOKIE } from "@/lib/constants";
+import { createDatabaseRuntime } from "@/lib/db";
 import {
   createSqliteD1Database,
   type SqliteD1Trace,
@@ -23,6 +24,8 @@ import { privateRoutes } from "@/lib/hono/routes/private";
 import { v1Routes } from "@/lib/hono/routes/v1";
 import type { AppEnv } from "@/lib/hono/types";
 import { toolsFor } from "@/lib/mcp/analytics";
+import { mcp as executeMcpProtocol } from "@/lib/mcp/server";
+import { UserOAuthStore } from "@/lib/oauth/user-store";
 
 describe("Unified Explore HTTP and MCP to real D1-compatible SQLite", () => {
   it("shares typed query semantics, signed request clock, session/site ACL and same-origin guard", async () => {
@@ -337,6 +340,59 @@ describe("Unified Explore HTTP and MCP to real D1-compatible SQLite", () => {
           params: visitParams,
         }),
       ).toMatchObject({ data: visitData.data });
+      const protocolQuery = async (args: unknown) => {
+        const response = await executeMcpProtocol(
+          new Request("https://app.test/mcp", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              accept: "application/json, text/event-stream",
+              authorization: "Bearer " + key.apiKey,
+            },
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              method: "tools/call",
+              params: { name: "query", arguments: args },
+            }),
+          }),
+          env,
+          new UserOAuthStore(createDatabaseRuntime(env.DB), "local-test"),
+          "https://app.test",
+          () => {
+            throw new Error("MCP transport failure");
+          },
+        );
+        expect(response.status).toBe(200);
+        const body = await response.text();
+        const record = body.startsWith("{")
+          ? body
+          : body
+              .split("\n")
+              .find((line) => line.startsWith("data: "))
+              ?.slice(6);
+        expect(record).toBeTruthy();
+        return JSON.parse(record!);
+      };
+      expect(await protocolQuery(mcpInput)).toMatchObject({
+        jsonrpc: "2.0",
+        result: {
+          structuredContent: {
+            data: { source: "event", rows: publicData.data.rows },
+          },
+        },
+      });
+      expect(
+        await protocolQuery({
+          type: "explore",
+          subject: { type: "site", id: "s" },
+          timeRange: visitRange,
+          params: visitParams,
+        }),
+      ).toMatchObject({
+        jsonrpc: "2.0",
+        result: { structuredContent: { data: visitData.data } },
+      });
       const grouped = await publicSend({
         ...visit,
         dimensions: [
