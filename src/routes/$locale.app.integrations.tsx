@@ -82,7 +82,6 @@ export const Route = createFileRoute("/$locale/app/integrations")({
 interface Grant {
   access: Selection["access"];
   revision: number;
-  needsReconnect?: boolean;
   site_count: number;
   team_count: number;
   site_name: string | null;
@@ -145,6 +144,7 @@ function examples() {
         : i === 1
           ? { mode: "teams", ids: [demoTeams[0].id] }
           : { mode: "sites", ids: sites.map((s) => s.id) };
+    const scope = [baseScope, extra].filter(Boolean).join(" ");
     return {
       id: String(i),
       name,
@@ -169,7 +169,7 @@ function examples() {
       revision: 1,
       access,
       resource: demoUrl,
-      scope: [baseScope, extra].filter(Boolean).join(" "),
+      scope,
       active: Number(i < 3 || i === 4),
       revoked: Number(i === 5),
       created_at: now - (i + 2) * 86400,
@@ -721,10 +721,11 @@ function Management({
                   expiresAt: selected.expires_at,
                   allowedScopes: supported,
                   systemAdmin: true,
+                  authorizationModel: "dynamic",
                 }
               : undefined
           }
-          onDemoSave={(value, revision, expand) =>
+          onDemoSave={(value, revision) =>
             setRows((prev) =>
               prev.map((g) =>
                 g.id !== selected.id
@@ -734,8 +735,6 @@ function Management({
                       scope: value.scope,
                       access: value.access,
                       revision,
-                      needsReconnect: expand || g.needsReconnect,
-                      active: expand ? 0 : g.active,
                       ...demoSummary(value.access),
                     },
               ),

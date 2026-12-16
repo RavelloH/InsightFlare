@@ -35,7 +35,7 @@ describe("Project slug migration", () => {
     const afterIdentityMigration = files.filter(
       (file) =>
         file > "0038_drop_remaining_redundant_indexes.sql" &&
-        file < "0061_project_model.sql",
+        file < "0062_project_model.sql",
     );
     applyMigrations(db, beforeIdentityMigration);
 
@@ -82,7 +82,7 @@ describe("Project slug migration", () => {
       .all();
 
     db.exec(
-      readFileSync(join(MIGRATIONS_DIR, "0061_project_model.sql"), "utf8"),
+      readFileSync(join(MIGRATIONS_DIR, "0062_project_model.sql"), "utf8"),
     );
 
     expect(db.prepare("SELECT DISTINCT project_type FROM sites").all()).toEqual(
@@ -184,7 +184,7 @@ describe("Project slug migration", () => {
     const files = migrationFiles();
     applyMigrations(
       db,
-      files.filter((file) => file < "0061_project_model.sql"),
+      files.filter((file) => file < "0062_project_model.sql"),
     );
     db.prepare(
       "INSERT INTO users (id, email) VALUES ('user-1', 'owner-1@example.test'), ('user-2', 'owner-2@example.test')",
@@ -196,7 +196,7 @@ describe("Project slug migration", () => {
       "INSERT INTO sites (id, team_id, name, domain) VALUES ('site-1', 'team-1', 'One', 'one.example'), ('site-2', 'team-2', 'Two', 'two.example')",
     ).run();
     db.exec(
-      readFileSync(join(MIGRATIONS_DIR, "0061_project_model.sql"), "utf8"),
+      readFileSync(join(MIGRATIONS_DIR, "0062_project_model.sql"), "utf8"),
     );
 
     expect(() =>

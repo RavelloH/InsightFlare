@@ -497,6 +497,7 @@ CREATE TABLE oauth_credentials (
   consumed_by TEXT UNIQUE,
   expires_at INTEGER NOT NULL,
   purge_at INTEGER NOT NULL,
+  permission_ceiling TEXT,
   CHECK((kind='code')=(challenge IS NOT NULL))
 );
 
@@ -535,7 +536,8 @@ CREATE TABLE oauth_grants (
   created_at INTEGER NOT NULL DEFAULT (unixepoch()),
   last_used_at INTEGER,
   revoked_at INTEGER,
-  expires_at INTEGER NOT NULL
+  expires_at INTEGER NOT NULL,
+  authorization_model TEXT NOT NULL DEFAULT 'legacy' CHECK(authorization_model IN ('legacy','dynamic'))
 );
 
 CREATE INDEX oauth_grants_client ON oauth_grants(client_id);
@@ -916,4 +918,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0058_analysis_resource_authorization.sql'),
   ('0059_event_m3_foundation.sql'),
   ('0060_mcp_site_onboarding.sql'),
-  ('0061_project_model.sql');
+  ('0061_oauth_dynamic_authorization.sql'),
+  ('0062_project_model.sql');

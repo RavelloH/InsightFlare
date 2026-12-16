@@ -15,7 +15,7 @@ import { loadMigrations } from "../../../scripts/schema/database";
 import { digest, exchange, opaque } from "./core";
 import { type GrantAccessContext, GrantAccessResolver } from "./grant-access";
 import { oauthEndpoint } from "./http";
-import { supported } from "./scopes";
+import { connectionScope, supported } from "./scopes";
 import { beginUserConsent } from "./user-consent";
 import { userGrantApi } from "./user-grant-api";
 import { type GrantSelection, UserGrantService } from "./user-grants";
@@ -92,7 +92,10 @@ function fixture() {
   db.exec(resourceMigration);
   seed(db);
   db.exec(siteOnboardingMigration);
-  db.exec(readFileSync("migrations/0061_project_model.sql", "utf8"));
+  db.exec(
+    readFileSync("migrations/0061_oauth_dynamic_authorization.sql", "utf8"),
+  );
+  db.exec(readFileSync("migrations/0062_project_model.sql", "utf8"));
   const runtime = createDatabaseRuntime(createSqliteD1Database(db));
   const resolver = (
     grantId: string,
@@ -103,7 +106,7 @@ function fixture() {
       userId: "u",
       resource,
       version: 1,
-      issuedScopes: allScopes.split(" "),
+      permissionCeiling: allScopes.split(" "),
       ...overrides,
     });
   return { db, resolver };
@@ -434,10 +437,12 @@ describe("resource resolution", () => {
         userId: "u",
         version: 1,
         resource,
-        issuedScopes: scopes,
+        permissionCeiling: scopes,
+        protocolScopes: scopes,
+        authorizationModel: "legacy",
         scopes,
       },
-      resolver("explicit", { issuedScopes: scopes }),
+      resolver("explicit", { permissionCeiling: scopes }),
       new AbortController().signal,
       "https://instance.example.org",
     );
@@ -559,10 +564,12 @@ describe("resource resolution", () => {
         userId: "u",
         version: 1,
         resource,
-        issuedScopes: scopes,
+        permissionCeiling: scopes,
+        protocolScopes: scopes,
+        authorizationModel: "legacy",
         scopes,
       },
-      resolver("selected", { issuedScopes: scopes }),
+      resolver("selected", { permissionCeiling: scopes }),
       signal,
       "https://instance.example.org",
     );
@@ -974,12 +981,12 @@ describe("resource resolution", () => {
     const { db, resolver } = fixture();
     expect(
       await resolver("everything", {
-        issuedScopes: ["analytics:read"],
+        permissionCeiling: ["analytics:read"],
       }).resolveSite("a1", ["analysis:write"]),
     ).toBeNull();
     expect(
       await resolver("everything", {
-        issuedScopes: ["analysis:write"],
+        permissionCeiling: ["analysis:write"],
       }).resolveSite("a1"),
     ).toBeNull();
     expect(
@@ -1634,7 +1641,7 @@ describe("V2 consent creation and editing", () => {
     );
     expect(deny?.grantId).toBeNull();
   });
-  it("lets a legacy DCR grant expand beyond the request and registration scope, but fences the old tokens", async () => {
+  it("lets DCR connections gain owner-approved permissions without a new token", async () => {
     const { db, service, store } = setup();
     db.exec(
       "UPDATE oauth_clients SET registration='dynamic',allowed_scope='analytics:read' WHERE id='client'",
@@ -1659,7 +1666,7 @@ describe("V2 consent creation and editing", () => {
       redirect: "https://client.example.org/cb",
       scope: basic,
     });
-    expect(token?.scope).toBe(basic + " analysis:read");
+    expect(token?.scope).toBe(connectionScope);
     const identity = await store.authenticate(token!.access_token, resource);
     expect(identity?.scopes).toEqual([basic, "analysis:read"]);
     expect(
@@ -1683,16 +1690,28 @@ describe("V2 consent creation and editing", () => {
     });
     expect(
       await service.edit("u", { ...edit, confirmExpansion: true }),
-    ).toMatchObject({ status: "ok", reconnect: true });
-    expect(await store.authenticate(token!.access_token, resource)).toBeNull();
+    ).toMatchObject({ status: "ok", reconnect: false });
     expect(
-      await exchange(store, {
-        kind: "refresh",
-        clientId: "client",
-        resource,
-        token: token!.refresh_token!,
-      }),
-    ).toBeNull();
+      (await store.authenticate(token!.access_token, resource))?.scopes,
+    ).toEqual([basic, "analysis:read", "analysis:write"]);
+    expect(
+      await store
+        .resolver((await store.authenticate(token!.access_token, resource))!)
+        .resolveSite("a1", ["analysis:write"]),
+    ).not.toBeNull();
+    const refresh = {
+      kind: "refresh" as const,
+      clientId: "client",
+      resource,
+      token: token!.refresh_token!,
+    };
+    expect(await exchange(store, { ...refresh, scope: edit.scope })).toBeNull();
+    expect((await exchange(store, refresh))?.scope).toBe(connectionScope);
+    expect(await service.grantDetails("u", edit.id)).toMatchObject({
+      scope: edit.scope,
+      authorizationModel: "dynamic",
+      access: edit.access,
+    });
     expect(
       db
         .prepare("SELECT allowed_scope FROM oauth_clients WHERE id='client'")
@@ -1781,20 +1800,202 @@ describe("V2 consent creation and editing", () => {
     ).not.toBeNull();
     expect(
       await service.edit("u", { ...expanded, confirmExpansion: true }),
-    ).toEqual({ status: "ok", revision: 3, reconnect: true });
-    expect(await store.authenticate(token!.access_token, resource)).toBeNull();
+    ).toEqual({
+      status: "ok",
+      revision: 3,
+      reconnect: false,
+    });
+    const live = await store.authenticate(token!.access_token, resource);
+    expect(live?.scopes).toEqual([basic]);
+    expect(live?.accessMode).toBe("all");
+    expect(await store.resolver(live!).resolveSite("a2")).not.toBeNull();
+    expect(await store.resolver(live!).resolveSite("c1")).toBeNull();
     expect(
-      await exchange(store, {
-        kind: "refresh",
-        clientId: "client",
-        resource,
-        token: token!.refresh_token!,
-      }),
-    ).toBeNull();
+      (
+        await exchange(store, {
+          kind: "refresh",
+          clientId: "client",
+          resource,
+          token: token!.refresh_token!,
+        })
+      )?.scope,
+    ).toBe(connectionScope);
     expect(
       db.prepare("SELECT * FROM oauth_grant_sites WHERE grant_id=?").all(id),
     ).toEqual([]);
   });
+  async function approved(access: GrantSelection["access"], scope = basic) {
+    const context = setup();
+    const { handle, verifier } = pending(context.db);
+    const grant = await context.service.consent("u", "session", handle, {
+      scope,
+      access,
+    });
+    const code = {
+      kind: "code" as const,
+      clientId: "client",
+      resource,
+      token: new URL(grant!.redirect).searchParams.get("code")!,
+      verifier,
+      redirect: "https://client.example.org/cb",
+    };
+    const id = grant!.grantId!;
+    const edit = (
+      revision: number,
+      requested: GrantSelection["access"],
+      scope = basic,
+    ) =>
+      context.service.edit("u", {
+        id,
+        revision,
+        access: requested,
+        scope,
+        confirmExpansion: true,
+      });
+    return { ...context, code, id, edit };
+  }
+  it("changes scopes, resources and access modes on a live token, including an empty selection", async () => {
+    const one = { mode: "sites" as const, ids: ["a1"] };
+    const { store, code, edit, db, id, service } = await approved(one);
+    const pair = await exchange(store, code);
+    const auth = () => store.authenticate(pair!.access_token, resource);
+    const resolved = store.resolver((await auth())!);
+    const expanded = basic + " analysis:read analysis:write";
+    expect(
+      await edit(1, { mode: "teams", ids: ["a", "b"] }, expanded),
+    ).toMatchObject({ status: "ok", reconnect: false });
+    expect(await resolved.resolveSite("a2", ["analysis:write"])).not.toBeNull();
+    expect(await resolved.resolveSite("b1", ["analysis:write"])).toBeNull();
+    expect(await resolved.resolveSite("b1")).not.toBeNull();
+    expect(await resolved.resolveSite("c1")).toBeNull();
+    expect((await auth())?.scopes).toContain("analysis:write");
+    expect(await edit(2, { mode: "sites", ids: ["a2"] })).toMatchObject({
+      status: "ok",
+    });
+    expect(await resolved.resolveSite("a1")).toBeNull();
+    expect(await resolved.resolveSite("a2", ["analysis:write"])).toBeNull();
+    expect(await edit(3, { mode: "sites", ids: [] })).toMatchObject({
+      status: "ok",
+    });
+    expect(await auth()).not.toBeNull();
+    expect(await resolved.resolveSite("a2")).toBeNull();
+    const rotated = await exchange(store, {
+      kind: "refresh",
+      clientId: "client",
+      resource,
+      token: pair!.refresh_token!,
+    });
+    expect(rotated?.scope).toBe(connectionScope);
+    expect(await edit(4, one, expanded)).toMatchObject({ status: "ok" });
+    expect(await resolved.resolveSite("a1", ["analysis:write"])).not.toBeNull();
+    expect(
+      (await store.authenticate(rotated!.access_token, resource))?.scopes,
+    ).toContain("analysis:write");
+    db.exec("UPDATE sites SET team_id='b' WHERE id='a1'");
+    expect(await resolved.resolveSite("a1")).toBeNull();
+    expect(await auth()).not.toBeNull();
+    expect(await service.grantDetails("u", id)).toMatchObject({
+      authorizationModel: "dynamic",
+      scope: expanded,
+    });
+    expect(
+      db
+        .prepare("SELECT version,revision FROM oauth_grants WHERE id=?")
+        .get(id),
+    ).toEqual({ version: 1, revision: 5 });
+  });
+
+  it("preserves explicit credential narrowing while allowing owner-approved legacy conversion", async () => {
+    const { store, code, edit, db, id, service } = await approved(
+      { mode: "teams", ids: ["a"] },
+      basic + " analysis:read",
+    );
+    // Recreate the exact pre-migration legacy code format.
+    db.prepare(
+      "UPDATE oauth_grants SET authorization_model='legacy' WHERE id=?",
+    ).run(id);
+    db.prepare(
+      "UPDATE oauth_credentials SET issued_scope=NULL WHERE grant_id=?",
+    ).run(id);
+    const pair = await exchange(store, code);
+    expect(pair?.scope).toBe(basic + " analysis:read");
+    const refresh = {
+      kind: "refresh" as const,
+      clientId: "client",
+      resource,
+      token: pair!.refresh_token!,
+    };
+    const narrowed = await exchange(store, { ...refresh, scope: basic });
+    expect(narrowed?.scope).toBe(basic);
+    const selection = {
+      id,
+      revision: 1,
+      scope: basic + " analysis:read analysis:write",
+      access: { mode: "sites" as const, ids: ["a2"] },
+    };
+    expect(
+      await service.edit(
+        "u",
+        selection as Parameters<UserGrantService["edit"]>[1],
+      ),
+    ).toMatchObject({ status: "confirmation_required" });
+    expect(await edit(1, selection.access, selection.scope)).toMatchObject({
+      status: "ok",
+      reconnect: false,
+    });
+    expect(
+      (await store.authenticate(pair!.access_token, resource))?.scopes,
+    ).toContain("analysis:write");
+    const restricted = (await store.authenticate(
+      narrowed!.access_token,
+      resource,
+    ))!;
+    expect(restricted.scopes).toEqual([basic]);
+    expect(
+      await store.resolver(restricted).resolveSite("a2", ["analysis:write"]),
+    ).toBeNull();
+    expect(await store.resolver(restricted).resolveSite("a2")).not.toBeNull();
+    const nextRefresh = { ...refresh, token: narrowed!.refresh_token! };
+    expect(
+      await exchange(store, {
+        ...nextRefresh,
+        scope: basic + " analysis:read",
+      }),
+    ).toBeNull();
+    const next = await exchange(store, nextRefresh);
+    expect(next?.scope).toBe(basic);
+    expect(
+      (await store.authenticate(next!.access_token, resource))?.scopes,
+    ).toEqual([basic]);
+  });
+
+  it("preserves legacy authorization-code scope through explicit conversion and rejects stale exchanges", async () => {
+    const { store, code, edit, db, id } = await approved({
+      mode: "sites",
+      ids: ["a1"],
+    });
+    db.prepare(
+      "UPDATE oauth_grants SET authorization_model='legacy' WHERE id=?",
+    ).run(id);
+    db.prepare(
+      "UPDATE oauth_credentials SET issued_scope=NULL WHERE grant_id=?",
+    ).run(id);
+    const stale = await store.lookup(code);
+    expect(
+      await edit(1, { mode: "all", ids: [] }, basic + " analysis:read"),
+    ).toMatchObject({ status: "ok" });
+    expect(await store.consume(code, stale!, opaque(), opaque(), basic)).toBe(
+      0,
+    );
+    const pair = await exchange(store, code);
+    expect(pair?.scope).toBe(basic);
+    const auth = (await store.authenticate(pair!.access_token, resource))!;
+    expect(auth.scopes).toEqual([basic, "analysis:read"]);
+    expect(await store.resolver(auth).resolveSite("a2")).not.toBeNull();
+    expect(await exchange(store, code)).toBeNull();
+    expect(await store.authenticate(pair!.access_token, resource)).toBeNull();
+  });
+
   it("prevents stale concurrent mutations from changing the winning edit's selection", async () => {
     const { db } = setup();
     const runtime = createDatabaseRuntime(createSqliteD1Database(db));
@@ -1817,7 +2018,7 @@ describe("V2 consent creation and editing", () => {
       id: "everything",
       revision: 1,
       scope: basic,
-      confirmExpansion: false,
+      confirmExpansion: true,
     };
     const results = await Promise.all([
       service.edit("u", { ...common, access: { mode: "sites", ids: ["a1"] } }),
@@ -1952,6 +2153,7 @@ describe("V2 consent creation and editing", () => {
       revision: 1,
       access: { mode: "sites", ids: ["a1"] },
       scope: basic,
+      confirmExpansion: true,
     };
     expect((await call("edit", "", otherToken, edit)).status).toBe(404);
     expect(await (await call("edit", "", userToken, edit)).json()).toEqual({

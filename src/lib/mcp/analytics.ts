@@ -403,7 +403,7 @@ function allowedQueryTypes(principal: ScopePrincipal) {
 export function mcpAuthorizationHints() {
   return {
     method:
-      "Register requested scopes if necessary, then start a new PKCE authorization with explicit consent.",
+      "Ask the owner to edit this connection in InsightFlare authorization management. New business permissions take effect without reconnecting; a deliberately downscoped credential may remain restricted.",
     queryScopes: Object.fromEntries(
       queryTypes.options.map((t) => [
         t,

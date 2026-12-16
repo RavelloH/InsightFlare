@@ -26,6 +26,18 @@ describe("route language dictionaries", () => {
     expect(getRuntimeMessages("en")).toEqual(getMessages("en"));
   });
 
+  it("explains dynamic OAuth edits and legacy upgrades in all locales", async () => {
+    const { loadRuntimeMessages } = await import("@/lib/i18n/runtime-messages");
+    for (const locale of SUPPORTED_LOCALES) {
+      const copy = (await loadRuntimeMessages(locale)).integrations;
+      expect(copy.grantInEffect).not.toBe(copy.grantLegacyHint);
+      expect(copy.grantLegacyTitle).not.toBe(copy.grantExpand);
+    }
+    expect(getMessages("en").integrations.grantExpandHint).toContain(
+      "No reconnection is needed",
+    );
+  });
+
   it("keeps the independently generated error and mail copy identical", () => {
     for (const locale of SUPPORTED_LOCALES) {
       expect(errorPages[locale]).toEqual(getMessages(locale).errorPage);
