@@ -4543,6 +4543,12 @@ export const schema = {
     primaryKey: ["hash"],
     indexes: [
       {
+        name: "oauth_credentials_current",
+        unique: false,
+        columns: ["grant_id", "version", "kind", "expires_at"],
+        partial: true,
+      },
+      {
         name: "oauth_credentials_expiry",
         unique: false,
         columns: ["purge_at"],
@@ -4910,6 +4916,19 @@ export const schema = {
         declaredType: "INTEGER",
         affinity: "integer",
         nullable: false,
+        primaryKeyPosition: 0,
+        defaultSql: null,
+        hidden: 0,
+        generated: false,
+      },
+      edit_policy_json: {
+        kind: "column",
+        table: "oauth_grants",
+        sqlName: "edit_policy_json",
+        propertyName: "edit_policy_json",
+        declaredType: "TEXT",
+        affinity: "text",
+        nullable: true,
         primaryKeyPosition: 0,
         defaultSql: null,
         hidden: 0,

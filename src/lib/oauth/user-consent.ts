@@ -13,6 +13,7 @@ import {
 import { challengePattern, digest, opaque } from "./core";
 import { allow, callback, error, registered, unique } from "./http";
 import { authorizationScopeHint } from "./scopes";
+import { editHintCookie, UserGrantService } from "./user-grants";
 import type { UserOAuthStore } from "./user-store";
 export async function beginUserConsent(
   request: Request,
@@ -157,14 +158,22 @@ export async function beginUserConsent(
     challenge,
     state: params.get("state"),
   };
+  const sessionHash = digest(extractSessionToken(request));
+  const hint = await new UserGrantService(db, issuer, store.epoch).editHint(
+    request,
+    session.userId,
+    sessionHash,
+    id,
+    saved,
+  );
   const inserted = await db.run({
     sql: "INSERT INTO oauth_consents(hash,client_id,user_id,session_hash,request_json,expires_at) SELECT ?,?,?,?,?,unixepoch()+600 WHERE EXISTS(SELECT 1 FROM configs WHERE config_key='instance' AND json_extract(value_json,'$.epoch')=? AND json_extract(value_json,'$.publicOrigin')=?) AND EXISTS(SELECT 1 FROM oauth_clients WHERE id=? AND disabled=0 AND expires_at>unixepoch())",
     bindings: [
       digest(handle),
       id,
       session.userId,
-      digest(extractSessionToken(request)),
-      JSON.stringify(saved),
+      sessionHash,
+      JSON.stringify({ ...saved, hint }),
       store.epoch,
       issuer,
       id,
@@ -175,6 +184,11 @@ export async function beginUserConsent(
   return new Response(null, {
     status: 303,
     headers: {
+      ...(hint
+        ? {
+            "Set-Cookie": `${editHintCookie}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`,
+          }
+        : {}),
       Location:
         "/" + locale + "/authorize?handle=" + encodeURIComponent(handle),
       "Cache-Control": "no-store",

@@ -2570,6 +2570,32 @@ for (const method of ["none", "client_secret_post"]) {
           expect(
             JSON.parse(await (await rpc("tools/list", {})).text()).result.tools,
           ).toHaveLength(6);
+
+          const expanded = await editGrant({
+            id: grant.id,
+            revision: grant.revision + 2,
+            ...selection(["s"], "analytics:read analysis:read analysis:write"),
+            confirmExpansion: true,
+          });
+          expect(expanded.status).toBe(200);
+          expect(await expanded.json()).toMatchObject({
+            reconnect: true,
+            effective: { scope: "analytics:read analysis:read" },
+            reauthorization: { scope: ["analysis:write"], access: false },
+          });
+          const currentTools = await rpc("tools/list", {});
+          expect(currentTools.status).toBe(200);
+          expect(await currentTools.text()).not.toContain(
+            '"name":"save_resource"',
+          );
+          const stillConnected = await post("/oauth/token", {
+            ...refresh,
+            refresh_token: rotated.refresh_token,
+          });
+          expect(stillConnected.status).toBe(200);
+          expect(await stillConnected.json()).toMatchObject({
+            scope: "analytics:read analysis:read",
+          });
         }
         expect(owner.grants[0].active).toBe(1);
         db.exec(
