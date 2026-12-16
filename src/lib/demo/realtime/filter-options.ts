@@ -15,6 +15,10 @@ import { classifyTrafficChannel } from "@/lib/analytics/traffic-channel-rules";
 import { browserEngineLabel } from "@/lib/browser-engine";
 import { dashboardFilterPresentation } from "@/lib/dashboard/filter-state";
 import { demoBadRequest } from "@/lib/demo/realtime/envelope";
+import {
+  createDemoSiteEventFacts,
+  demoEventFilterFields,
+} from "@/lib/demo/realtime/events-facts";
 import { createDemoCustomEventFacts } from "@/lib/demo/realtime/events-helpers";
 import {
   aggregateDimensionRowsFromVisits,
@@ -43,6 +47,7 @@ import {
   demoOperatingSystemLabel,
   demoQueryStringForVisit,
 } from "@/lib/demo/realtime/visit-helpers";
+import { STORED_EVENT_SOURCES } from "@/lib/events/registry";
 import {
   analyticsFilterDefinition,
   type FilterDocument,
@@ -238,12 +243,38 @@ export function generateDemoFilterValues(
     ? withoutDemoCanonicalField(parsedFilters.filterDocument, field)
     : undefined;
   const filters = filterDocument
-    ? { filterDocument, ...dashboardFilterPresentation(filterDocument) }
+    ? { filterDocument, siteId, ...dashboardFilterPresentation(filterDocument) }
     : parsedFilters;
   const dataset = buildDemoFactDataset(siteId, from, to);
   const filtered = applyDemoFilters(dataset, filters);
   const search = normalizeDemoSearch(params);
 
+  if (field === "event.source") {
+    return {
+      ok: true,
+      field,
+      data: filterValuesFromCandidates(
+        STORED_EVENT_SOURCES.map((value) => ({ value, occurrences: 0 })),
+        search,
+        STORED_EVENT_SOURCES.length,
+      ),
+    };
+  }
+  if (field === "event.key") {
+    return {
+      ok: true,
+      field,
+      data: filterValuesFromCandidates(
+        createDemoSiteEventFacts(siteId, filtered.visits, from, to).map(
+          (event) => ({
+            value: demoEventFilterFields(event)["event.key"],
+          }),
+        ),
+        search,
+        Math.max(500, filtered.visits.length),
+      ),
+    };
+  }
   if (field === "event.name") {
     return {
       ok: true,

@@ -103,10 +103,11 @@ function matchingEventExistsSql(
       ce.event_pk,
       cen.name AS event_name,
       (ce.event_name_id < 0) AS event_system,
+      ce.source AS event_source,
       v.*
     FROM events ce
     INNER JOIN event_names cen
-      ON cen.id = ce.event_name_id
+      ON cen.id = ce.event_name_id AND cen.owner_scope = ce.name_owner_scope
     INNER JOIN visits v
       ON v.site_pk = ce.site_pk
      AND v.visit_id = ce.visit_id

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { arithmeticFixtures } from "@/lib/analytics/__tests__/arithmetic-fixtures";
+import { ARITHMETIC_SYMBOLS } from "@/lib/analytics/calculation";
 import {
   calculatedParamsSchema,
   evaluateFormula,
@@ -30,6 +32,23 @@ describe("calculated metric formulas", () => {
     expect(evaluate("A / B", { A: 1, B: 0 })).toBeNull();
     expect(evaluate("A + B", { A: 1, B: null })).toBeNull();
     expect(evaluate("A + B", { A: 1 })).toBeNull();
+  });
+
+  it.each(arithmeticFixtures)(
+    "matches shared numeric semantics for $operator($left, $right)",
+    ({ operator, left, right, expected }) => {
+      expect(
+        evaluate(`A ${ARITHMETIC_SYMBOLS[operator]} B`, { A: left, B: right }),
+      ).toBe(expected);
+    },
+  );
+
+  it("returns null for non-finite operands and preserves signed zero", () => {
+    expect(evaluate("-A", {})).toBeNull();
+    expect(evaluate("-A", { A: Number.NaN })).toBeNull();
+    expect(evaluate("A + B", { A: -Infinity, B: 1 })).toBeNull();
+    expect(evaluate("-A", { A: 0 })).toBe(-0);
+    expect(evaluate("-A", { A: -0 })).toBe(0);
   });
 
   it("rejects code, unknown names, functions and runaway expressions", () => {

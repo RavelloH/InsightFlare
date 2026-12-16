@@ -55,6 +55,31 @@ describe("typed comparison contract", () => {
     });
   });
 
+  it("rounds duration per session and rejects non-finite ratio results", () => {
+    const measures = [
+      "avgDurationMs",
+      "bounceRate",
+      "viewsPerSession",
+    ] as const;
+    expect(
+      projectComparisonMetrics(
+        { ...raw(5, 2), totalDurationMs: 5, durationViews: 1, bounces: 1 },
+        measures,
+      ),
+    ).toEqual({ avgDurationMs: 3, bounceRate: 0.5, viewsPerSession: 2.5 });
+
+    expect(
+      projectComparisonMetrics(
+        {
+          ...raw(1e308, 0.25),
+          totalDurationMs: 1e308,
+          bounces: 1e308,
+        },
+        measures,
+      ),
+    ).toEqual({ avgDurationMs: null, bounceRate: null, viewsPerSession: null });
+  });
+
   it("uses null for undefined ratios and zero for 0/0 relative change", () => {
     expect(
       projectComparisonMetrics(raw(1, 0), ["avgDurationMs", "bounceRate"]),

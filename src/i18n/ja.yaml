@@ -234,6 +234,11 @@ conditionDescription:
   filterNotEmpty: "{field} は空ではない"
 filterBuilder:
   valueLocale: "ja"
+  eventSourceValues:
+    browser: "ブラウザー"
+    server: "サーバー"
+    internal: "内部"
+    unknown: "不明"
   countrySearchPlaceholder: "国・地域名またはコードで検索"
   fieldGroups:
     advanced: 高度なフィルター
@@ -287,6 +292,8 @@ filterBuilder:
     geo.organization: ネットワーク組織
     event.collection: イベント集合
     event.name: イベント名
+    event.key: "イベントキー"
+    event.source: "イベントソース"
     event.payload: イベント属性
     page.durationMs: ページ滞在時間
     session.collection: セッション集合
@@ -3808,6 +3815,8 @@ customDashboards:
     geo.timezone: "タイムゾーン"
     geo.organization: "組織"
     event.name: "イベント名"
+    event.key: "イベントキー"
+    event.source: "イベントソース"
   visualizations:
     metric: "指標"
     metric-list: "指標グループ"

@@ -234,6 +234,11 @@ conditionDescription:
   filterNotEmpty: "{field} 不为空"
 filterBuilder:
   valueLocale: "zh"
+  eventSourceValues:
+    browser: "浏览器"
+    server: "服务端"
+    internal: "内部"
+    unknown: "未知"
   countrySearchPlaceholder: "搜索国家/地区名称或代码"
   fieldGroups:
     advanced: 高级
@@ -287,6 +292,8 @@ filterBuilder:
     geo.organization: 网络组织
     event.collection: 事件集合
     event.name: 事件名称
+    event.key: "事件标识"
+    event.source: "事件来源"
     event.payload: 事件属性
     page.durationMs: 页面停留时长
     session.collection: 会话集合
@@ -3792,6 +3799,8 @@ customDashboards:
     geo.timezone: "时区"
     geo.organization: "组织"
     event.name: "事件名称"
+    event.key: "事件标识"
+    event.source: "事件来源"
   visualizations:
     metric: "数值指标"
     metric-list: "指标组"

@@ -1,6 +1,11 @@
 import { z } from "zod";
 
 import { createAnalysisDefinitionReader } from "@/lib/api-v1/analytics/analysis-definition-reader";
+import {
+  executeAuthorizedExplore,
+  explorePrincipalContext,
+  explorePrincipalIdentity,
+} from "@/lib/api-v1/analytics/explore";
 import { resolveApiV1Filter } from "@/lib/api-v1/analytics/overview";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { serializedUtf8ByteLength } from "@/lib/api-v1/application/request-budget";
@@ -11,8 +16,15 @@ import {
   SiteEventFieldValuesQueryDtoSchema,
   SiteQueryFilterDtoSchema,
 } from "@/lib/api-v1/contract/dto/analytics";
+import { SiteExploreQueryDtoSchema } from "@/lib/api-v1/contract/dto/explore";
 import { createResourceApplicationService } from "@/lib/api-v1/resources/application-service";
 import { createDatabaseRuntime } from "@/lib/db";
+import {
+  EVENT_EXPLORE_DEADLINE_MS,
+  eventExploreProjectionDenied,
+  exploreProjectionDenied,
+  visitExploreProjectionDenied,
+} from "@/lib/edge/analytics/application/event-explore-policy";
 import {
   analyticsPageSnapshot,
   wrapAnalyticsPage,
@@ -36,6 +48,14 @@ import {
   assertAnalyticsFilterAccess,
 } from "@/lib/edge/analytics/contract/filter-access";
 import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
+import { EventFieldRefSchema } from "@/lib/edge/analytics/contract/operations/events";
+import {
+  ExploreParamsSchema,
+  VISIT_EXPLORE_DIMENSIONS,
+  VISIT_EXPLORE_METRICS,
+  VISIT_EXPLORE_NUMERIC_FIELDS,
+} from "@/lib/edge/analytics/contract/operations/explore";
+import type { AnalyticsPrincipal } from "@/lib/edge/auth/principal";
 import {
   aggregateFields,
   includesSite,
@@ -110,6 +130,7 @@ const registry = {
     subject: "site",
     scope: "analytics:read",
   },
+  explore: { operation: "explore", subject: "site", scope: "analytics:read" },
   event_trend: {
     operation: "event-trend",
     subject: "site",
@@ -261,6 +282,7 @@ const options = {
     field: dimension,
     search: z.string().max(96).optional(),
   }),
+  explore: ExploreParamsSchema,
   event_trend: z.strictObject({ interval }),
   event_types: z.strictObject(list),
   event_detail: z.strictObject({ eventName: resourceId, interval }),
@@ -343,7 +365,12 @@ export const schemas = {
   query,
   query_batch: z.strictObject({
     queries: z
-      .array(query.extend({ id: z.string().min(1).max(64) }))
+      .array(
+        query.extend({
+          id: z.string().min(1).max(64),
+          type: queryTypes.exclude(["explore"]),
+        }),
+      )
       .min(1)
       .max(8),
   }),
@@ -433,6 +460,95 @@ export function mcpAuthorizationHints() {
 }
 const helpSite = { type: "site", id: "<site id>" };
 const helpRange = { kind: "preset", preset: "last_7_days", timeZone: "UTC" };
+function describeExplore(principal: ScopePrincipal) {
+  const context = siteQueryContext(helpSite.id, "api-v1");
+  const allowedFilters = analyticsFilterFieldsForPrincipal(
+    principal,
+    "explore",
+  );
+  const supported = {
+    ...context,
+    policy: { ...context.policy, allowedFilters },
+  };
+  const eventFields = EventFieldRefSchema.options[0].shape.field.options;
+  const linkedVisitFields =
+    EventFieldRefSchema.options[1].shape.field.options.filter(
+      (field) =>
+        !eventExploreProjectionDenied(supported, {
+          measures: [],
+          dimensions: [{ id: "field", field: { kind: "visit", field } }],
+        }),
+    );
+  return {
+    sources: {
+      visit: {
+        grains: ["visit"],
+        metrics: VISIT_EXPLORE_METRICS,
+        dimensions: VISIT_EXPLORE_DIMENSIONS.filter(
+          (field) =>
+            !visitExploreProjectionDenied(supported, {
+              measures: [],
+              dimensions: [{ id: "field", field: { kind: "visit", field } }],
+            }),
+        ),
+        numericFields: VISIT_EXPLORE_NUMERIC_FIELDS.filter(
+          (field) =>
+            !visitExploreProjectionDenied(supported, {
+              dimensions: [],
+              measures: [
+                {
+                  id: "field",
+                  operation: "sum",
+                  field: { kind: "visit", field },
+                },
+              ],
+            }),
+        ),
+      },
+      event: {
+        grains: ["event", "visit"],
+        targetExamples: ["custom:signup", "system:@purchase"],
+        aggregates: ["count", "count_distinct", "sum", "avg", "min", "max"],
+        countEntities: ["event", "visit", "session", "visitor"],
+        dimensions: {
+          event: eventFields,
+          linkedVisit: linkedVisitFields,
+          payloadScalarTypes: allowedFilters.has("event.payload")
+            ? ["string", "number", "boolean"]
+            : [],
+        },
+      },
+    },
+    maxDimensions: 3,
+    maxMeasures: 5,
+    maxPageSize: 100,
+    rawBudget: {
+      days: 90,
+      candidateRows: 20000,
+      groups: 1000,
+      fieldBytes: 512,
+      payloadBytes: 8 * 1024 * 1024,
+      payloadNodes: 200000,
+      deadlineMs: EVENT_EXPLORE_DEADLINE_MS,
+    },
+    savedFilters: principal.scopes.includes("analysis:read"),
+    eventFilterFields: ["event.name", "event.key", "event.source"].filter(
+      (field) => allowedFilters.has(field),
+    ),
+    eventPayload: allowedFilters.has("event.payload"),
+    notes: [
+      "Visit includes visits without events; Event at visit grain counts linked visits only. Standalone events do not create visits or sessions.",
+      "Scope chooses the filter's observation grain and is distinct from both source and result grain.",
+      "Use only listed field shapes; aggregates are recomputed per group, so distinct counts and rates cannot be added across groups.",
+      "Visit bounces are qualifying sessions with exactly one Visit in the entire unfiltered report window. Grouping cannot turn a multi-visit session into a bounce; the rate divides by distinct Visit sessions in the group, and is null with no sessions. The legacy Pages entry metric instead divides entry bounces by entrances.",
+      "Visit Explore reads exact Visit facts; existing Visit hourly rollups do not prove those facts are current. Event budgets apply when the plan reads Event evidence, not to proven Visit-only plans.",
+      "Execute supports comparison and paged results. Keep the complete query unchanged with the returned cursor. The request time is frozen; contents may change as facts arrive.",
+      "OAuth event payload projection/filtering needs analytics_detail:read and event_schema:read. Saved filters require analysis:read.",
+      "Exact money amounts are integer minor-unit text and cannot mix currencies. Queries exceeding bounded range, candidate or result limits fail instead of returning truncated totals.",
+      "Validate/explain do not read facts and do not promise the query fits a cost budget.",
+    ],
+  };
+}
 const queryHelpExample = {
   type: "overview",
   subject: helpSite,
@@ -465,7 +581,7 @@ const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
     example: { queries: [{ id: "overview", ...queryHelpExample }] },
     notes: [
       "At most 8 queries; unique IDs are required. Results are independent and partial failures contain an error code.",
-      "A batch shares a clock, not a database snapshot. Reduce page sizes or split queries when a response is too large.",
+      "A batch shares a clock, not a database snapshot. Use query directly for Explore. Reduce page sizes or split queries when a response is too large.",
     ],
   },
   process_filter: {
@@ -636,6 +752,9 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
       ],
       params: z.toJSONSchema(options[item], { io: "input" }),
       scope: registry[item].scope,
+      ...(item === "explore"
+        ? { capabilities: describeExplore(principal) }
+        : {}),
       ...(item === "team_sites"
         ? {
             notes: [
@@ -650,6 +769,16 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
             ? { type: "team", id: "<team id>" }
             : { type: "site", id: "<site id>" },
         mode: "validate",
+        ...(item === "explore"
+          ? {
+              params: {
+                source: "visit",
+                measures: [
+                  { id: "views", operation: "metric", metric: "views" },
+                ],
+              },
+            }
+          : {}),
       },
     };
   }
@@ -704,6 +833,9 @@ export function describeMcpDiscovery(type: string, principal: ScopePrincipal) {
     return {
       queries: allowedTypes,
       teamQueries: allowedTypes.filter((t) => registry[t].subject !== "site"),
+      ...(allowedTypes.includes("explore")
+        ? { explore: describeExplore(principal) }
+        : {}),
       siteQueries: allowedTypes.filter((t) => registry[t].subject !== "team"),
     };
   }
@@ -820,6 +952,7 @@ export function toolsFor(
     id: string,
     filter: z.infer<typeof query>["filter"],
     abort: AbortSignal,
+    operation?: "explore",
   ) {
     if (id) await authorize(id);
     else if (filter?.type === "saved") throw Error("invalid_filter");
@@ -833,7 +966,7 @@ export function toolsFor(
       });
       if (!saved) throw Error("invalid_filter");
       try {
-        assertAnalyticsFilterAccess(saved.document, principal);
+        assertAnalyticsFilterAccess(saved.document, principal, operation);
       } catch {
         throw Error("invalid_filter");
       }
@@ -843,13 +976,17 @@ export function toolsFor(
     const result = await resolveApiV1Filter(id, filter, definitions, abort);
     if (!result.ok) throw Error("invalid_filter");
     try {
-      assertAnalyticsFilterAccess(result.value, principal);
+      assertAnalyticsFilterAccess(result.value, principal, operation);
     } catch {
       throw Error("invalid_filter");
     }
     return result.value;
   }
   async function run(input: z.infer<typeof query>, abort: AbortSignal) {
+    const exploreDeadline =
+      input.type === "explore"
+        ? Date.now() + EVENT_EXPLORE_DEADLINE_MS
+        : undefined;
     if (!allowedTypes.includes(input.type)) throw Error("denied");
     if (
       input.type === "realtime" &&
@@ -871,7 +1008,112 @@ export function toolsFor(
             })
           ).results.map((row) => row.id)
         : [...siteIds].sort();
-    const document = await filters(team ? "" : siteId, input.filter, abort);
+    const document = await filters(
+      team ? "" : siteId,
+      input.filter,
+      abort,
+      input.type === "explore" ? "explore" : undefined,
+    );
+    if (input.type === "explore") {
+      if (abort.aborted) throwMcpAnalyticsError({ kind: "request-cancelled" });
+      if (exploreDeadline !== undefined && Date.now() >= exploreDeadline)
+        throwMcpAnalyticsError({ kind: "deadline-exceeded" });
+      const params = ExploreParamsSchema.parse(input.params ?? {});
+      const payload = SiteExploreQueryDtoSchema.parse({
+        ...params,
+        timeRange: input.timeRange,
+        filter: input.filter,
+        scope: input.scope,
+      });
+      // MCP has already re-authorized the site and saved filters above.
+      const actor: AnalyticsPrincipal =
+        principal.kind === "oauth"
+          ? {
+              kind: "oauth",
+              userId: principal.userId ?? "",
+              grantId: principal.grantId ?? "",
+              teamId,
+              siteIds: [...siteIds],
+              scopes: [...principal.scopes],
+            }
+          : {
+              keyId: principal.keyId ?? "",
+              prefix: "",
+              teamId,
+              siteIds: [...siteIds],
+              scopes: [...principal.scopes] as Extract<
+                AnalyticsPrincipal,
+                { keyId: string }
+              >["scopes"],
+            };
+      if (
+        principal.kind === "oauth"
+          ? !principal.grantId || !principal.userId
+          : !principal.keyId
+      )
+        throw Error("denied");
+      const trusted = explorePrincipalContext(actor, siteId);
+      if (!trusted.ok) throw Error("denied");
+      const denied = exploreProjectionDenied(trusted.context, params);
+      if (denied)
+        throwMcpAnalyticsError({
+          kind: "capability-denied",
+          capability: denied,
+        });
+      if (input.mode !== "execute") {
+        const range = resolveApiV1TimeRange(input.timeRange, now);
+        if (
+          !range ||
+          (params.comparison &&
+            !resolveApiV1TimeRange(
+              { kind: "absolute", ...params.comparison.referenceTimeRange },
+              now,
+            ))
+        )
+          throw Error("invalid_range");
+        const plan = createScopedFilterPlan(
+          "explore",
+          document,
+          reconcileFilterScopePreferences(
+            input.scope ?? "auto",
+            savedFilterScopePreferenceFromDocument(document) ?? "auto",
+          ),
+        );
+        return {
+          operation: "explore",
+          validation:
+            "site, parameters, time and filter plan only; no facts read",
+          range,
+          scope: plan?.scope,
+          params,
+          executed: false,
+        };
+      }
+      const result = await executeAuthorizedExplore({
+        input: payload,
+        context: trusted.context,
+        authorizationIdentity: explorePrincipalIdentity(actor),
+        filters: document,
+        executor: createEdgeSiteAnalyticsRuntime({ env, siteId }),
+        secrets: env,
+        nowMs: now,
+        signal: abort,
+        deadlineMs: exploreDeadline,
+      });
+      if (!result.ok) throwMcpAnalyticsError(result.error);
+      return {
+        data: result.data,
+        meta: {
+          ...result.meta,
+          resolvedRange: {
+            from: new Date(result.meta.time.range.startMs).toISOString(),
+            to: new Date(result.meta.time.range.endExclusiveMs).toISOString(),
+            timeZone: result.meta.time.reportingTimeZone,
+          },
+          savedFilterFingerprint: fingerprints.get(document),
+        },
+      };
+    }
     const validated = options[input.type].parse(input.params ?? {});
     const {
       cursor: suppliedCursor,
@@ -1007,6 +1249,8 @@ export function toolsFor(
     const execution = { signal: abort, capturedAtMs: snapshot.capturedAtMs };
     async function dispatch() {
       switch (op) {
+        case "explore":
+          throw Error("unsupported_query"); // handled before generic pagination
         case "comparison-breakdown":
         case "comparison": {
           if (!reference || !comparison) throw Error("invalid_range");

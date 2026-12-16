@@ -401,6 +401,7 @@
       ],
       "preparation": ["site.analytics.schema"],
       "operations": [
+        "site.analytics.explore",
         "site.analytics.eventsSummary",
         "site.analytics.eventsTimeseries",
         "site.analytics.eventsSearch",

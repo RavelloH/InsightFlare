@@ -40,6 +40,7 @@ export const API_V1_QUERY_OPERATION_MAP = {
   "site.analytics.performanceSummary": "performance",
   "site.analytics.performanceTimeseries": "performance",
   "site.analytics.performanceBreakdown": "performance",
+  "site.analytics.explore": "explore",
   "site.analytics.eventsSummary": "event-summary",
   "site.analytics.revenueSummary": "revenue-summary",
   "site.analytics.eventsTimeseries": "event-trend",

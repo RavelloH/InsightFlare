@@ -341,12 +341,18 @@ class SqlCollectionCompiler {
       clauses.push(`${inner}.session_id = ${outer}.session_id`);
     } else {
       // Visit/Event roots in observation scope normally use the local
-      // Session. For sessionless observations, only the same Visit is local.
+      // Session, falling back to the same Visit. With neither identity, a
+      // standalone Event can only witness its own Event collection.
+      const sessionlessRelationship =
+        frame.anchorKind === "event" && itemKind === "event"
+          ? `(${inner}.visit_id = ${outer}.visit_id OR
+            (${outer}.visit_id IS NULL AND ${inner}.event_id = ${outer}.event_id))`
+          : `${inner}.visit_id = ${outer}.visit_id`;
       clauses.push(`(
         (TRIM(COALESCE(${outer}.session_id, '')) != ''
           AND ${inner}.session_id = ${outer}.session_id)
         OR (TRIM(COALESCE(${outer}.session_id, '')) = ''
-          AND ${inner}.visit_id = ${outer}.visit_id)
+          AND ${sessionlessRelationship})
       )`);
     }
     return clauses.join(" AND ");
@@ -995,7 +1001,7 @@ class SqlCollectionCompiler {
       const found = `EXISTS (
         SELECT 1 FROM visits history_visit
         CROSS JOIN events history_event
-        INNER JOIN ${nameSelector ? "(SELECT id,name AS event_name,(id<0) AS event_system FROM event_names)" : "event_names"} history_name ON history_name.id=history_event.event_name_id
+        INNER JOIN ${nameSelector ? "(SELECT id,owner_scope,name AS event_name,(id<0) AS event_system FROM event_names)" : "event_names"} history_name ON history_name.id=history_event.event_name_id AND history_name.owner_scope=history_event.name_owner_scope
         WHERE history_visit.site_pk=${anchor}.site_pk AND history_visit.${identity}=${anchor}.${identity}
           AND history_event.site_pk=history_visit.site_pk AND history_event.visit_id=history_visit.visit_id
           AND history_event.occurred_at>=? AND history_event.occurred_at<?
@@ -1445,9 +1451,9 @@ class SqlCollectionCompiler {
             const physical =
               kind === "page"
                 ? `SELECT history_visit.* FROM visits history_visit WHERE history_visit.site_pk=${anchor}.site_pk AND ${key} AND history_visit.started_at>=? AND history_visit.started_at<?`
-                : `SELECT history_event.site_pk,history_visit.session_id,history_visit.visitor_id,history_visit.visit_id,history_event.occurred_at,history_event.event_id,history_name.name AS event_name,(history_event.event_name_id<0) AS event_system
+                : `SELECT history_event.site_pk,history_visit.session_id,history_visit.visitor_id,history_visit.visit_id,history_event.occurred_at,history_event.event_id,history_name.name AS event_name,(history_event.event_name_id<0) AS event_system,history_event.source AS event_source
                 FROM visits history_visit CROSS JOIN events history_event
-                INNER JOIN event_names history_name ON history_name.id=history_event.event_name_id
+                INNER JOIN event_names history_name ON history_name.id=history_event.event_name_id AND history_name.owner_scope=history_event.name_owner_scope
                 WHERE history_visit.site_pk=${anchor}.site_pk AND ${key}
                 AND history_event.site_pk=history_visit.site_pk AND history_event.visit_id=history_visit.visit_id
                 AND history_event.occurred_at>=? AND history_event.occurred_at<?`;
@@ -1684,10 +1690,10 @@ class SqlCollectionCompiler {
       // The original window logic already preserves strict exclusion boundaries.
       // Restrict only its input to the current report entity, not the history.
       const physical = `(SELECT history_event.site_pk, history_visit.${identity},
-          history_event.occurred_at, history_event.event_id, history_name.name AS event_name,(history_event.event_name_id<0) AS event_system
+          history_event.occurred_at, history_event.event_id, history_name.name AS event_name,(history_event.event_name_id<0) AS event_system,history_event.source AS event_source
         FROM visits history_visit
         CROSS JOIN events history_event
-        INNER JOIN event_names history_name ON history_name.id=history_event.event_name_id
+        INNER JOIN event_names history_name ON history_name.id=history_event.event_name_id AND history_name.owner_scope=history_event.name_owner_scope
         WHERE history_visit.site_pk=${frame.anchorAlias}.site_pk
           AND history_visit.${identity}=${frame.anchorAlias}.${identity}
           AND history_event.site_pk=history_visit.site_pk
@@ -1734,7 +1740,7 @@ class SqlCollectionCompiler {
         return `(SELECT history_event.occurred_at, history_event.event_id COLLATE BINARY
           FROM visits history_visit
           CROSS JOIN events history_event
-          INNER JOIN (SELECT id,name AS event_name,(id<0) AS event_system FROM event_names) history_name ON history_name.id=history_event.event_name_id
+          INNER JOIN (SELECT id,owner_scope,name AS event_name,(id<0) AS event_system FROM event_names) history_name ON history_name.id=history_event.event_name_id AND history_name.owner_scope=history_event.name_owner_scope
           WHERE history_visit.site_pk=${frame.anchorAlias}.site_pk AND history_visit.${identity}=${frame.anchorAlias}.${identity}
           AND history_event.site_pk=history_visit.site_pk AND history_event.visit_id=history_visit.visit_id
           AND history_event.occurred_at>=? AND history_event.occurred_at<?
@@ -1795,8 +1801,8 @@ class SqlCollectionCompiler {
           history_event.event_id AS activity_id,${flags.join(", ")}
           FROM visits history_visit
           CROSS JOIN events history_event
-          INNER JOIN (SELECT id,name AS event_name,(id<0) AS event_system FROM event_names) history_name
-            ON history_name.id=history_event.event_name_id
+          INNER JOIN (SELECT id,owner_scope,name AS event_name,(id<0) AS event_system FROM event_names) history_name
+            ON history_name.id=history_event.event_name_id AND history_name.owner_scope=history_event.name_owner_scope
           WHERE history_visit.site_pk=${anchor}.site_pk
             AND history_visit.${identity}=${anchor}.${identity}
             AND history_event.site_pk=history_visit.site_pk
@@ -1843,7 +1849,7 @@ class SqlCollectionCompiler {
         seekBindings.push(start, end, ...predicate.bindings);
         return `FROM visits history_visit
           CROSS JOIN events history_event
-          INNER JOIN ${nameSelector ? "(SELECT id,name AS event_name,(id<0) AS event_system FROM event_names)" : "event_names"} history_name ON history_name.id=history_event.event_name_id
+          INNER JOIN ${nameSelector ? "(SELECT id,owner_scope,name AS event_name,(id<0) AS event_system FROM event_names)" : "event_names"} history_name ON history_name.id=history_event.event_name_id AND history_name.owner_scope=history_event.name_owner_scope
           WHERE history_visit.site_pk=${frame.anchorAlias}.site_pk AND history_visit.${identity}=${frame.anchorAlias}.${identity}
           AND history_event.site_pk=history_visit.site_pk AND history_event.visit_id=history_visit.visit_id
           AND history_event.occurred_at>=? AND history_event.occurred_at<?
@@ -1945,7 +1951,7 @@ class SqlCollectionCompiler {
           ${flags.join(", ")}
         FROM visits history_visit
         CROSS JOIN events history_event
-        INNER JOIN (SELECT id,name AS event_name,(id<0) AS event_system FROM event_names) history_name ON history_name.id=history_event.event_name_id
+        INNER JOIN (SELECT id,owner_scope,name AS event_name,(id<0) AS event_system FROM event_names) history_name ON history_name.id=history_event.event_name_id AND history_name.owner_scope=history_event.name_owner_scope
         WHERE history_visit.site_pk=${frame.anchorAlias}.site_pk AND history_visit.${identity}=${frame.anchorAlias}.${identity}
           AND history_event.site_pk=history_visit.site_pk AND history_event.visit_id=history_visit.visit_id
           AND history_event.occurred_at>=? AND history_event.occurred_at<?)`;

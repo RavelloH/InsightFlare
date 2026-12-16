@@ -234,6 +234,11 @@ conditionDescription:
   filterNotEmpty: "{field} 不為空"
 filterBuilder:
   valueLocale: "zh-tw"
+  eventSourceValues:
+    browser: "瀏覽器"
+    server: "伺服器"
+    internal: "內部"
+    unknown: "未知"
   countrySearchPlaceholder: "搜尋國家/地區名稱或代碼"
   fieldGroups:
     advanced: 高階
@@ -287,6 +292,8 @@ filterBuilder:
     geo.organization: 網路組織
     event.collection: 事件集合
     event.name: 事件名稱
+    event.key: "事件識別碼"
+    event.source: "事件來源"
     event.payload: 事件屬性
     page.durationMs: 頁面停留時長
     session.collection: 工作階段集合
@@ -3795,6 +3802,8 @@ customDashboards:
     geo.timezone: "時區"
     geo.organization: "組織"
     event.name: "事件名稱"
+    event.key: "事件識別碼"
+    event.source: "事件來源"
   visualizations:
     metric: "數值指標"
     metric-list: "指標組"

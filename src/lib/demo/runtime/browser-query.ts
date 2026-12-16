@@ -35,6 +35,7 @@ import {
 import { teamDashboardBucketError } from "@/lib/edge/analytics/interfaces/dashboard/protocol/team-buckets";
 import { bad, getRequestId, jsonResponseWith, nf } from "@/lib/response";
 
+import { executeDemoExplore } from "./explore";
 import { runDemoQuery } from "./query-execution";
 import { readDemoTeamDashboardData } from "./team-query";
 
@@ -115,6 +116,16 @@ export async function executeDemoBrowserQuery(
 ): Promise<DemoBrowserQueryResult> {
   let url = new URL(path, "https://demo.invalid");
   if (url.origin !== "https://demo.invalid") return resultFrom(nf());
+  if (url.pathname === "/api/private/explore" && method === "POST") {
+    const ids = url.searchParams.getAll("siteId");
+    const siteId = ids[0] ?? "";
+    if (
+      ids.length !== 1 ||
+      !DEMO_SITE_PROFILES.some((site) => site.id === siteId)
+    )
+      return resultFrom(nf("Site not found"));
+    return executeDemoExplore(siteId, body);
+  }
   // Dashboard configuration and its referenced definitions live in the
   // same fixture-only state domain. Preserve the existing resource envelope.
   const dashboardRoute = /^\/api\/private\/dashboards(?:\/([^/]+))?$/.exec(

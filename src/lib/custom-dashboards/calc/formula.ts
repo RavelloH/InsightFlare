@@ -1,5 +1,12 @@
 import { z } from "zod";
 
+import {
+  arithmeticOperatorBySymbol,
+  type ArithmeticSymbol,
+  calculateArithmetic,
+  finiteNumber,
+  negateNumber,
+} from "@/lib/analytics/calculation";
 import { dataSourceSchema } from "@/lib/custom-dashboards/contract/config";
 import { FILTER_DSL_MAX_LENGTH } from "@/lib/filter-contract/filter-dsl";
 
@@ -19,7 +26,7 @@ export type FormulaNode =
   | { readonly kind: "constant"; readonly value: number }
   | {
       readonly kind: "binary";
-      readonly op: "+" | "-" | "*" | "/";
+      readonly op: ArithmeticSymbol;
       readonly left: FormulaNode;
       readonly right: FormulaNode;
     }
@@ -36,7 +43,7 @@ export type FormulaParseResult =
 type Token =
   | { kind: "operand"; key: OperandKey; offset: number }
   | { kind: "number"; value: number; offset: number }
-  | { kind: "op"; op: "+" | "-" | "*" | "/" | "(" | ")"; offset: number };
+  | { kind: "op"; op: ArithmeticSymbol | "(" | ")"; offset: number };
 
 function tokenize(source: string): Token[] | number {
   const tokens: Token[] = [];
@@ -68,7 +75,11 @@ function tokenize(source: string): Token[] | number {
       continue;
     }
     if ("+-*/()".includes(char)) {
-      tokens.push({ kind: "op", op: char as "+", offset: index });
+      tokens.push({
+        kind: "op",
+        op: char as ArithmeticSymbol | "(" | ")",
+        offset: index,
+      });
       index++;
       continue;
     }
@@ -172,30 +183,17 @@ export function evaluateFormula(
 ): number | null {
   switch (node.kind) {
     case "constant":
-      return node.value;
-    case "operand": {
-      const value = values[node.key];
-      return value === undefined || value === null || !Number.isFinite(value)
-        ? null
-        : value;
-    }
-    case "negate": {
-      const value = evaluateFormula(node.child, values);
-      return value === null ? null : -value;
-    }
-    case "binary": {
-      const left = evaluateFormula(node.left, values);
-      const right = evaluateFormula(node.right, values);
-      if (left === null || right === null) return null;
-      if (node.op === "/") return right === 0 ? null : left / right;
-      const result =
-        node.op === "+"
-          ? left + right
-          : node.op === "-"
-            ? left - right
-            : left * right;
-      return Number.isFinite(result) ? result : null;
-    }
+      return finiteNumber(node.value);
+    case "operand":
+      return finiteNumber(values[node.key]);
+    case "negate":
+      return negateNumber(evaluateFormula(node.child, values));
+    case "binary":
+      return calculateArithmetic(
+        arithmeticOperatorBySymbol[node.op],
+        evaluateFormula(node.left, values),
+        evaluateFormula(node.right, values),
+      );
   }
 }
 

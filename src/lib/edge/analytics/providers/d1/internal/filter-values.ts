@@ -4,7 +4,9 @@ import {
   type FilterDocument,
   type QueryAudience,
 } from "@/lib/edge/analytics/contract";
+import { eventKey } from "@/lib/edge/analytics/contract/event-identity";
 import type { Env } from "@/lib/edge/types";
+import { STORED_EVENT_SOURCES } from "@/lib/events/registry";
 import { InvalidCursorError } from "@/lib/pagination";
 
 import type { DimensionRow, QueryWindow } from "./core";
@@ -37,6 +39,19 @@ export type FilterValuePage = PageResult<FilterValueRow>;
 function matchesSearch(value: string, search?: string): boolean {
   const needle = search?.trim().toLocaleLowerCase();
   return !needle || value.toLocaleLowerCase().includes(needle);
+}
+function sourceRows(limit: number, search?: string): FilterValueRow[] {
+  return STORED_EVENT_SOURCES.filter((value) => matchesSearch(value, search))
+    .slice(0, limit)
+    .map((value) => ({ value, occurrences: 0 }));
+}
+function eventValue(row: DimensionRow, field: string): string {
+  return field === "event.key"
+    ? eventKey(row.value, row.system === 1)
+    : row.value;
+}
+function eventOptions(field: string) {
+  return field === "event.key" ? { taggedKeys: true } : { ordinaryOnly: true };
 }
 function mapRows(
   rows: readonly DimensionRow[],
@@ -81,9 +96,10 @@ export async function queryFilterValuesFromD1(
   // Query a bounded superset before applying the UI search token. This keeps
   // the SQL reader shared with existing dimension contracts while preserving
   // the query-layer limit on D1 work.
+  if (field === "event.source") return sourceRows(limit, search);
   const readLimit = limit;
   let rows: DimensionRow[];
-  if (field === "event.name") {
+  if (field === "event.name" || field === "event.key") {
     rows = await queryEventTypeAggregate(
       env,
       siteId,
@@ -91,8 +107,13 @@ export async function queryFilterValuesFromD1(
       filters,
       readLimit,
       search,
-      { ordinaryOnly: true },
+      eventOptions(field),
     );
+    if (field === "event.key")
+      return rows.map((row) => ({
+        value: eventValue(row, field),
+        occurrences: row.views,
+      }));
   } else if (field === "referrer.domain" || field === "referrer.url") {
     rows = (
       await queryReferrerAggregate(
@@ -185,7 +206,20 @@ export async function queryFilterValuesPageFromD1(
       },
     };
   }
-  if (field === "event.name") {
+  if (field === "event.source") {
+    if (cursor) throw new InvalidCursorError("filter-values");
+    const items = sourceRows(limit, search);
+    return {
+      items,
+      pagination: {
+        limit,
+        returned: items.length,
+        hasMore: false,
+        nextCursor: null,
+      },
+    };
+  }
+  if (field === "event.name" || field === "event.key") {
     const eventCursor = await decodeEventTypeCursor(
       env,
       siteId,
@@ -194,7 +228,7 @@ export async function queryFilterValuesPageFromD1(
       search,
       cursor,
       audience,
-      { ordinaryOnly: true },
+      eventOptions(field),
     );
     if (cursor && !eventCursor) throw new InvalidCursorError("filter-values");
     const page = await queryEventTypePageFromD1(
@@ -206,11 +240,11 @@ export async function queryFilterValuesPageFromD1(
       search,
       eventCursor,
       audience,
-      { ordinaryOnly: true },
+      eventOptions(field),
     );
     return {
       items: page.items.map((row) => ({
-        value: row.value,
+        value: eventValue(row, field),
         occurrences: row.views,
       })),
       pagination: page.pagination,

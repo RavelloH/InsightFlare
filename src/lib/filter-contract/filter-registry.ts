@@ -95,6 +95,8 @@ export type FilterCompilerStrategy =
   | "session.boundary.entry"
   | "session.boundary.exit"
   | "event.name"
+  | "event.key"
+  | "event.source"
   | "event.payload";
 
 function readonlySet<T>(values: Iterable<T>): ReadonlySet<T> {
@@ -620,6 +622,18 @@ const FIELDS = [
     suggestionMode: "search",
     nullable: false,
   }),
+  text("event.key", PRIVATE_AUDIENCES, "event.key", "trimmed-text", {
+    source: "event",
+    observationKinds: EVENT_OBSERVATIONS,
+    suggestionMode: "search",
+    nullable: false,
+  }),
+  enumField("event.source", PRIVATE_AUDIENCES, "event.source", {
+    source: "event",
+    observationKinds: EVENT_OBSERVATIONS,
+    suggestionMode: "discrete",
+    nullable: false,
+  }),
   {
     id: "event.payload" as const,
     valueKind: "json-scalar" as const,
@@ -753,6 +767,8 @@ export const ANALYTICS_FILTER_FIELD_DISPLAY_ORDER = [
   "page.query",
   "page.hash",
   "event.name",
+  "event.key",
+  "event.source",
   "event.payload",
   "session.entryPath",
   "session.exitPath",

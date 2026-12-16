@@ -58,7 +58,7 @@ export const EVENT_USER_ID_SQL =
 /** Events joined to their names, site and (optional) linked Visit. */
 export const EVENT_RELATION_SQL = `events ce
   INNER JOIN event_names cen
-    ON cen.id = ce.event_name_id
+    ON cen.id = ce.event_name_id AND cen.owner_scope = ce.name_owner_scope
   INNER JOIN site_identities ce_site
     ON ce_site.site_pk = ce.site_pk
   LEFT JOIN visits v
@@ -82,6 +82,7 @@ event_source AS (
     ce.occurred_at,
     cen.name AS event_name,
     (ce.event_name_id < 0) AS event_system,
+    ce.source AS event_source,
     '{}' AS event_data_json,
     v.pathname,
     v.query_string,
@@ -146,7 +147,8 @@ export function buildDetailCustomEventSourceCte(options?: {
 event_source${options?.materialize ? " AS MATERIALIZED" : " AS"} (
   SELECT
     ce.event_id, ce_site.site_id, ce.site_pk, ce.visit_id, fv.visitor_id, fv.session_id,
-    ce.occurred_at, cen.name AS event_name, '{}' AS event_data_json,
+    ce.occurred_at, cen.name AS event_name, (ce.event_name_id < 0) AS event_system,
+    ce.source AS event_source, '{}' AS event_data_json,
     fv.pathname, fv.query_string,
     fv.hash_fragment,
     fv.hostname, fv.title,
@@ -159,7 +161,7 @@ event_source${options?.materialize ? " AS MATERIALIZED" : " AS"} (
   FROM ${options?.withinWindow ? "visit_source" : "filtered_visits"} fv
   CROSS JOIN events ce
   INNER JOIN event_names cen
-    ON cen.id = ce.event_name_id
+    ON cen.id = ce.event_name_id AND cen.owner_scope = ce.name_owner_scope
   INNER JOIN site_identities ce_site
     ON ce_site.site_pk = ce.site_pk
   WHERE ce.site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
@@ -194,6 +196,7 @@ export function buildEventAnalyticsSourceCte(options?: {
     '{}' AS event_data_json,
     cen.name AS event_name,
     (ce.event_name_id < 0) AS event_system,
+    ce.source AS event_source,
     ce.occurred_at,
     ce.received_at,
     ce.sequence,

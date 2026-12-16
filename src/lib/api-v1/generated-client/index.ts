@@ -1,5 +1,5 @@
 /* Generated from ApiV1RouteRegistry. Keep transport behavior stable. */
-import type { infer as ZodInfer, ZodType } from "zod";
+import type { infer as ZodInfer, input as ZodInput, ZodType } from "zod";
 
 import {
   type CapabilitiesData,
@@ -113,6 +113,7 @@ import {
   type TypedBatchRequest,
   TypedBatchRequestSchema,
 } from "@/lib/api-v1/contract/dto/batch";
+import { SiteExploreQueryDtoSchema } from "@/lib/api-v1/contract/dto/explore";
 import {
   AnnotationResourcePageSchema,
   AnnotationResourceSchema,
@@ -169,6 +170,7 @@ import {
   UpdateSiteBodySchema,
   UpdateTrackingSettingsBodySchema,
 } from "@/lib/api-v1/contract/resources";
+import { AnalyticsExploreResponseSchema } from "@/lib/api-v1/contract/wire";
 import {
   type AnalyticsBreakdownData,
   AnalyticsBreakdownResponseSchema,
@@ -784,6 +786,15 @@ export interface ApiV1GeneratedClient {
     input: SiteEventsTimeseriesQueryDtoInput,
     options?: ApiV1GeneratedRequestOptions,
   ): Promise<ApiV1GeneratedResult<AnalyticsEventsTimeseriesData>>;
+  siteAnalyticsExplore(
+    siteId: string,
+    input: ZodInput<typeof SiteExploreQueryDtoSchema>,
+    options?: ApiV1GeneratedRequestOptions,
+  ): Promise<
+    ApiV1GeneratedResult<
+      ZodInfer<typeof AnalyticsExploreResponseSchema>["data"]
+    >
+  >;
   siteAnalyticsEventsSearch(
     siteId: string,
     input: SiteEventsSearchQueryDtoInput,
@@ -1639,6 +1650,15 @@ export function createApiV1GeneratedClient(
         method: apiV1GeneratedRouteMethod("site.analytics.eventsTimeseries"),
         body: parsed,
         responseSchema: AnalyticsEventsTimeseriesResponseSchema,
+        signal: options?.signal,
+      });
+    },
+    siteAnalyticsExplore(siteId, input, options) {
+      return request(transport, {
+        path: apiV1GeneratedRoutePath("site.analytics.explore", { siteId }),
+        method: apiV1GeneratedRouteMethod("site.analytics.explore"),
+        body: SiteExploreQueryDtoSchema.parse(input),
+        responseSchema: AnalyticsExploreResponseSchema,
         signal: options?.signal,
       });
     },

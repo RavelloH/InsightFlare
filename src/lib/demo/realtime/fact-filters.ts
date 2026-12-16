@@ -2,7 +2,11 @@ import {
   classifyTrafficChannel,
   type TrafficChannelId,
 } from "@/lib/analytics/traffic-channel-rules";
-import { createDemoCustomEventFacts } from "@/lib/demo/realtime/events-facts";
+import {
+  createDemoCustomEventFacts,
+  createDemoSiteEventFacts,
+  demoEventFilterFields,
+} from "@/lib/demo/realtime/events-facts";
 import { demoEventRecordPayload } from "@/lib/demo/realtime/events-payload";
 import {
   buildDemoFactDataset,
@@ -437,6 +441,20 @@ function finalizeDemoFilteredFacts(
   }
   return result;
 }
+/** The two added fields need actual Event facts, not an approximation from a Visit. */
+export function usesTaggedDemoEventFields(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  if (Array.isArray(value)) return value.some(usesTaggedDemoEventFields);
+  const node = value as Record<string, unknown>;
+  if (node.kind === "field")
+    return node.field === "event.key" || node.field === "event.source";
+  if (
+    (node.kind === "member" || node.kind === "projection") &&
+    (node.member === "key" || node.member === "source")
+  )
+    return true;
+  return Object.values(node).some(usesTaggedDemoEventFields);
+}
 function applyCanonicalDemoFilters(
   dataset: DemoFactDataset,
   document: FilterDocument,
@@ -446,7 +464,8 @@ function applyCanonicalDemoFilters(
   const normalized = document.root
     ? normalizeFilterDocument(document, analyticsFilterRegistry)
     : document;
-  if (filterDocumentUsesAdvancedExpressions(normalized)) {
+  const usesEventIdentity = usesTaggedDemoEventFields(normalized.root);
+  if (usesEventIdentity || filterDocumentUsesAdvancedExpressions(normalized)) {
     if (dataset.to <= dataset.from) return finalizeDemoFilteredFacts([]);
     const candidateRange = filters.candidateRange ?? {
       startMs: dataset.from,
@@ -569,25 +588,32 @@ function applyCanonicalDemoFilters(
       fields: fieldsFor(visit, evaluationFacts),
       candidateFields: fieldsFor(visit, candidateFacts),
     }));
-    const events = createDemoCustomEventFacts(evaluationDataset.visits).map(
-      (event) => ({
-        kind: "event" as const,
-        id: event.eventId,
-        visitId: event.visit.visitId,
-        sessionId: event.visit.sessionId,
-        visitorId: event.visit.visitorId,
-        time: event.occurredAt,
-        fields: {
-          ...fieldsFor(event.visit, evaluationFacts),
-          "event.name": event.eventName,
-        },
-        candidateFields: {
-          ...fieldsFor(event.visit, candidateFacts),
-          "event.name": event.eventName,
-        },
-        payload: demoEventRecordPayload(event),
-      }),
-    );
+    const events = (
+      usesEventIdentity && filters.siteId
+        ? createDemoSiteEventFacts(
+            filters.siteId,
+            evaluationDataset.visits,
+            evaluationDataset.from,
+            evaluationDataset.to,
+          )
+        : createDemoCustomEventFacts(evaluationDataset.visits)
+    ).map((event) => ({
+      kind: "event" as const,
+      id: event.eventId,
+      visitId: event.visit.visitId,
+      sessionId: event.visit.sessionId,
+      visitorId: event.visit.visitorId,
+      time: event.occurredAt,
+      fields: {
+        ...fieldsFor(event.visit, evaluationFacts),
+        ...demoEventFilterFields(event),
+      },
+      candidateFields: {
+        ...fieldsFor(event.visit, candidateFacts),
+        ...demoEventFilterFields(event),
+      },
+      payload: demoEventRecordPayload(event),
+    }));
     const evaluation = evaluateFilterDocument(
       normalized,
       {
@@ -609,11 +635,14 @@ function applyCanonicalDemoFilters(
         capturedAtMs,
       },
     );
-    return finalizeDemoFilteredFacts(
+    const result = finalizeDemoFilteredFacts(
       dataset.visits.filter((visit) =>
         evaluation.matchingVisitIds.has(visit.visitId),
       ),
     );
+    if (usesEventIdentity)
+      result.matchingEventIds = evaluation.matchingEventIds;
+    return result;
   }
   const facts = buildCanonicalDemoFacts(dataset);
   if (!normalized.root) return finalizeDemoFilteredFacts(dataset.visits);
