@@ -18,13 +18,19 @@ export interface TypedQueryProviderResult<T> {
 }
 
 /** The only provider shape accepted by the application layer. */
+export interface ProviderExecutionContext {
+  readonly signal?: AbortSignal;
+  readonly deadlineMs?: number;
+  readonly now?: () => number;
+}
+
 export interface TypedQueryProvider<
   Operation extends QueryOperation = QueryOperation,
   Result = CanonicalResult<Operation>,
 > {
   execute(
     input: CanonicalQuery<Operation>,
-    execution?: { readonly signal?: AbortSignal },
+    execution?: ProviderExecutionContext,
   ): Promise<TypedQueryProviderResult<Result>>;
 }
 
@@ -32,7 +38,7 @@ export type TypedQueryProviderMiddleware = (
   operation: QueryOperation,
   input: unknown,
   next: (input: unknown) => Promise<unknown>,
-  execution?: { readonly signal?: AbortSignal },
+  execution?: ProviderExecutionContext,
 ) => Promise<unknown>;
 
 type AnyTypedQueryProvider = {
@@ -99,7 +105,7 @@ export function typedQueryProviderFor<Operation extends QueryOperation>(
   operation: Operation,
   reader: (
     input: CanonicalQuery<Operation>,
-    execution?: { readonly signal?: AbortSignal },
+    execution?: ProviderExecutionContext,
   ) => Promise<TypedQueryProviderResult<CanonicalResult<Operation>>>,
 ): TypedQueryProvider<Operation> {
   void operation;
@@ -112,7 +118,7 @@ export function createTypedQueryProviderRegistry<
   operation: Operation,
   reader: (
     input: CanonicalQuery<Operation>,
-    execution?: { readonly signal?: AbortSignal },
+    execution?: ProviderExecutionContext,
   ) => Promise<TypedQueryProviderResult<CanonicalResult<Operation>>>,
 ): AnalyticsProviderRegistry {
   return new AnalyticsProviderRegistry().register(operation, {

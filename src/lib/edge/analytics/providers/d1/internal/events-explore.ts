@@ -1,0 +1,661 @@
+import { createDatabaseRuntime } from "@/lib/db";
+import { exceedsQueryCost } from "@/lib/edge/analytics/application/cost";
+import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
+import {
+  type EventExploreExecution,
+  eventExploreProjectionDenied,
+  guardEventExploreExecution,
+} from "@/lib/edge/analytics/application/event-explore-policy";
+import type { TypedQueryProviderResult } from "@/lib/edge/analytics/application/provider-registry";
+import {
+  analyticsFilterRegistry,
+  attachScopedFilterMetadata,
+  EMPTY_FILTER_DOCUMENT,
+  filterFingerprint,
+  prepareScopedQuery,
+  scopedFilterMetadata,
+} from "@/lib/edge/analytics/contract";
+import {
+  eventExploreColumns,
+  orderEventExploreRows,
+} from "@/lib/edge/analytics/contract/event-explore-presentation";
+import {
+  eventKeySql,
+  eventTargetKey,
+} from "@/lib/edge/analytics/contract/event-identity";
+import {
+  type EventExploreDimensionValue,
+  EventExploreParamsSchema,
+  type EventExploreQuery,
+  type EventExploreResult,
+  type EventExploreRow,
+  type EventFieldRef,
+} from "@/lib/edge/analytics/contract/operations/events";
+import { readBoundedEventTotal } from "@/lib/edge/events/aggregation/hybrid";
+import type { Env } from "@/lib/edge/types";
+import { filterDocumentUsesAdvancedExpressions } from "@/lib/filter-contract/filter-types";
+import {
+  decodePageCursor,
+  encodePageCursor,
+  InvalidCursorError,
+  paginationBinding,
+} from "@/lib/pagination";
+
+import {
+  buildEventFilteredSourceCte,
+  buildTimeBuckets,
+  queryD1All,
+  timeBucketCase,
+} from "./core";
+import { compileJsonPointerValue } from "./filter-json-pointer-value";
+import { resolveFilterSqlCoverageTime } from "./filter-sql-history";
+
+const MAX_FACTS = 20_000;
+const MAX_GROUPS = 1_000;
+const MAX_RANGE = 90 * 86_400_000;
+const MAX_BUCKETS = 1_000;
+const MAX_VALUE_BYTES = 512;
+const MAX_PAYLOAD_NODES = 200_000;
+const MAX_PAYLOAD_BYTES = 8 * 1024 * 1024;
+const VISIT_COLUMNS = {
+  pathname: "pathname",
+  title: "title",
+  hostname: "hostname",
+  country: "country",
+  region: "region",
+  city: "city",
+  browser: "browser",
+  os: "os",
+  deviceType: "device_type",
+} as const;
+
+function invalid(path: string, code: string): never {
+  throw new AnalyticsProviderDomainError({
+    kind: "invalid-input",
+    issues: [{ path, code }],
+  });
+}
+
+function tooExpensive(): never {
+  throw new AnalyticsProviderDomainError({
+    kind: "query-cost-exceeded",
+    cost: 10_000,
+  });
+}
+
+function queryWindow(time: EventExploreQuery["time"]) {
+  return {
+    startMs: time.range.startMs,
+    endExclusiveMs: time.range.endExclusiveMs,
+    nowMs: time.capturedAtMs,
+    timeZone: time.reportingTimeZone,
+  };
+}
+
+function projectedPropertyCount(input: EventExploreQuery): number {
+  return [
+    ...(input.dimensions ?? []).map((d) => d.field),
+    ...input.measures.flatMap((m) =>
+      m.operation === "count" ? [] : [m.field],
+    ),
+  ].filter((f) => f.kind === "property").length;
+}
+
+function checkRangeBudget(input: EventExploreQuery) {
+  const range = input.time.readRange ?? input.time.range;
+  if (input.time.fullHistory && !input.time.readRange) tooExpensive();
+  if (
+    range.endExclusiveMs - range.startMs > MAX_RANGE ||
+    input.time.range.endExclusiveMs - input.time.range.startMs > MAX_RANGE ||
+    range.endExclusiveMs <= range.startMs
+  )
+    tooExpensive();
+  return range;
+}
+
+/** A bounded preflight over indexed candidate ranges, before payload expansion. */
+async function guardReadRange(
+  env: Env,
+  siteId: string,
+  input: EventExploreQuery,
+) {
+  const range = checkRangeBudget(input);
+  const needsPayload =
+    projectedPropertyCount(input) > 0 ||
+    input.scopePlan?.requiredSources.has("payload") ||
+    Boolean(input.filters?.root);
+  const [counts] = await queryD1All<{
+    events: number;
+    visits: number;
+    nodes: number;
+    bytes: number;
+  }>(
+    env,
+    `
+    WITH candidate AS MATERIALIZED (
+      SELECT node_count,payload_bytes FROM events WHERE site_pk = (SELECT site_pk FROM site_identities WHERE site_id = ?) AND occurred_at >= ? AND occurred_at < ? LIMIT ?
+    )
+    SELECT
+      (SELECT count(*) FROM candidate) AS events,
+      (SELECT coalesce(sum(node_count),0) FROM candidate) AS nodes,
+      (SELECT coalesce(sum(payload_bytes),0) FROM candidate) AS bytes,
+      (SELECT count(*) FROM (SELECT 1 FROM visits WHERE site_pk = (SELECT site_pk FROM site_identities WHERE site_id = ?) AND started_at >= ? AND started_at < ? LIMIT ?)) AS visits
+    `,
+    [
+      siteId,
+      range.startMs,
+      range.endExclusiveMs,
+      MAX_FACTS + 1,
+      siteId,
+      range.startMs,
+      range.endExclusiveMs,
+      MAX_FACTS + 1,
+    ],
+  );
+  if (
+    !counts ||
+    counts.events > MAX_FACTS ||
+    counts.visits > MAX_FACTS ||
+    (needsPayload &&
+      (counts.nodes > MAX_PAYLOAD_NODES || counts.bytes > MAX_PAYLOAD_BYTES))
+  )
+    tooExpensive();
+}
+
+type SqlField = {
+  readonly sql: string;
+  readonly bindings: readonly (string | number)[];
+  readonly type: number;
+};
+function fieldSql(field: EventFieldRef, bucket: string | undefined): SqlField {
+  if (field.kind === "property") {
+    return {
+      ...compileJsonPointerValue("fe", field.path),
+      type: { string: 1, number: 2, boolean: 3 }[field.valueType],
+    };
+  }
+  if (field.kind === "visit") {
+    const column = "fe." + VISIT_COLUMNS[field.field];
+    return {
+      sql: `CASE WHEN fe.linked_visit IS NULL THEN NULL WHEN ${column} IS NULL THEN json_object('t',0) ELSE json_object('t',1,'v',${column}) END`,
+      bindings: [],
+      type: 1,
+    };
+  }
+  if (field.field === "occurredAt") {
+    return {
+      sql: `json_object('t',2,'v',${bucket ?? "fe.occurred_at"})`,
+      bindings: [],
+      type: 2,
+    };
+  }
+  const value = field.field === "key" ? eventKeySql("fe") : "fe.fact_source";
+  return { sql: `json_object('t',1,'v',${value})`, bindings: [], type: 1 };
+}
+
+function dimensionValue(
+  raw: unknown,
+  buckets: ReturnType<typeof buildTimeBuckets> | undefined,
+  timeDimension: boolean,
+): EventExploreDimensionValue {
+  if (raw == null) return { kind: "missing" };
+  if (typeof raw !== "string")
+    return invalid("dimensions", "invalid_dimension_value");
+  const decoded = JSON.parse(raw) as { t: number; v: unknown };
+  if (decoded.t === 0) return { kind: "null" };
+  if (decoded.t === 1 && typeof decoded.v === "string")
+    return { kind: "value", value: decoded.v };
+  if (decoded.t === 3 && (decoded.v === 0 || decoded.v === 1))
+    return { kind: "value", value: decoded.v === 1 };
+  if (
+    decoded.t === 2 &&
+    typeof decoded.v === "number" &&
+    Number.isFinite(decoded.v)
+  ) {
+    if (Number.isInteger(decoded.v) && !Number.isSafeInteger(decoded.v))
+      invalid("dimensions", "unsafe_integer_dimension");
+    if (timeDimension) {
+      const timestamp = buckets?.[decoded.v]?.timestampMs;
+      if (timestamp === undefined) invalid("dimensions", "invalid_time_bucket");
+      return { kind: "value", value: timestamp };
+    }
+    return { kind: "value", value: decoded.v };
+  }
+  return invalid("dimensions", "array_or_object_field_not_aggregatable");
+}
+
+/** Group in SQLite, not in the Worker. Limit before projection; never return truncated statistics. */
+async function readRows(
+  env: Env,
+  siteId: string,
+  input: EventExploreQuery,
+): Promise<EventExploreRow[]> {
+  await guardReadRange(env, siteId, input);
+  const window = queryWindow(input.time);
+  const dimensions = input.dimensions ?? [];
+  const buckets = input.interval
+    ? buildTimeBuckets(window, input.interval)
+    : undefined;
+  if (buckets && buckets.length > MAX_BUCKETS) tooExpensive();
+  const bucket = buckets
+    ? timeBucketCase(buckets, "fe.occurred_at", { compactUniform: true }).sql
+    : undefined;
+  const source = buildEventFilteredSourceCte(
+    siteId,
+    window,
+    input.filters ?? EMPTY_FILTER_DOCUMENT,
+  );
+  const targets = input.eventTargets?.map(eventTargetKey);
+  const selector = targets
+    ? `WHERE ${eventKeySql("e")} IN (SELECT value FROM json_each(?))`
+    : "";
+  const fields: SqlField[] = [];
+  const dimensionNames = dimensions.map((d) => {
+    fields.push(fieldSql(d.field, bucket));
+    return "f" + (fields.length - 1);
+  });
+  const measureNames = input.measures.map((m) => {
+    if (m.operation === "count") return null;
+    // Distinct timestamps count exact occurrence times, not time-bucket indices.
+    fields.push(fieldSql(m.field, undefined));
+    return "f" + (fields.length - 1);
+  });
+  const projectedFields = fields.map((f, i) => `${f.sql} AS f${i}`);
+  const malformed = fields.map(
+    (f, i) =>
+      `COALESCE(MAX(CASE WHEN f${i} IS NOT NULL AND json_extract(f${i},'$.t') NOT IN (0,${f.type}) THEN 1 ELSE 0 END),0)`,
+  );
+  const longValues = fields.map(
+    (_, i) => `COALESCE(MAX(length(CAST(f${i} AS BLOB))),0)`,
+  );
+  const measures = input.measures.map((m, i) => {
+    const name = measureNames[i];
+    const alias = "m" + i;
+    if (m.operation === "count") {
+      const id = {
+        event: null,
+        visit: "linked_visit",
+        session: "session_id",
+        visitor: "visitor_id",
+      }[m.entity];
+      return id
+        ? `count(DISTINCT NULLIF(${id},'')) AS ${alias}`
+        : `count(*) AS ${alias}`;
+    }
+    const v = `CASE WHEN json_extract(${name},'$.t') NOT IN (0,4,5) THEN json_extract(${name},'$.v') END`;
+    if (m.operation === "count_distinct")
+      return `count(DISTINCT ${v}) AS ${alias}`;
+    return `CAST(${m.operation}(${v}) AS TEXT) AS ${alias}`;
+  });
+  const sql = `${source.cte},
+bounded AS MATERIALIZED (
+  SELECT e.*, (SELECT source FROM events WHERE event_pk=e.event_pk) AS fact_source,
+    CASE WHEN EXISTS(SELECT 1 FROM visits v WHERE v.site_pk=e.site_pk AND v.visit_id=e.visit_id) THEN e.visit_id END AS linked_visit
+  FROM filtered_events e ${selector} LIMIT ${MAX_FACTS + 1}
+), projected AS MATERIALIZED (
+  SELECT fe.linked_visit,fe.session_id,fe.visitor_id${projectedFields.length ? "," + projectedFields.join(",") : ""}
+  FROM bounded fe ${input.grain === "visit" ? "WHERE fe.linked_visit IS NOT NULL" : ""}
+)
+SELECT ${[
+    ...dimensionNames,
+    ...measures,
+    "(SELECT count(*) FROM bounded) AS candidate_count",
+    ...malformed.map((f, i) => f + " AS bad" + i),
+    ...longValues.map((f, i) => f + " AS len" + i),
+  ].join(",")}
+FROM projected
+${dimensionNames.length ? "GROUP BY " + dimensionNames.flatMap((name) => [`json_extract(${name},'$.t')`, `json_extract(${name},'$.v')`]).join(",") : ""}
+LIMIT ${MAX_GROUPS + 1}`;
+  let raw: Record<string, unknown>[];
+  try {
+    raw = await queryD1All<Record<string, unknown>>(env, sql, [
+      ...source.bindings,
+      ...(targets ? [JSON.stringify(targets)] : []),
+      ...fields.flatMap((f) => f.bindings),
+    ]);
+  } catch (error) {
+    if (error instanceof Error && /integer overflow/i.test(error.message))
+      invalid("measures", "numeric_integer_overflow");
+    throw error;
+  }
+  if (
+    raw.length > MAX_GROUPS ||
+    raw.some((r) => Number(r.candidate_count) > MAX_FACTS)
+  )
+    tooExpensive();
+  if (raw.some((r) => fields.some((_, i) => Number(r["bad" + i]) > 0)))
+    invalid("fields", "incompatible_or_container_field_type");
+  if (
+    raw.some((r) =>
+      fields.some((_, i) => Number(r["len" + i]) > MAX_VALUE_BYTES),
+    )
+  )
+    tooExpensive();
+  return raw.map((r) => {
+    const values = dimensions.map((d, i) =>
+      dimensionValue(
+        r[dimensionNames[i]!],
+        buckets,
+        d.field.kind === "event" && d.field.field === "occurredAt",
+      ),
+    );
+    return {
+      key: JSON.stringify(values),
+      dimensions: Object.fromEntries(
+        dimensions.map((d, i) => [d.id, values[i]!]),
+      ),
+      measures: Object.fromEntries(
+        input.measures.map((m, i) => {
+          const value = r["m" + i];
+          if (value === null || value === undefined) return [m.id, null];
+          if (m.operation === "count" || m.operation === "count_distinct")
+            return [m.id, Number(value)];
+          const decimal = String(value);
+          if (
+            !/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(decimal) ||
+            !Number.isFinite(Number(decimal))
+          )
+            invalid("measures", "non_finite_numeric_result");
+          return [m.id, decimal];
+        }),
+      ),
+    };
+  });
+}
+
+function canUseHybrid(input: EventExploreQuery): boolean {
+  return (
+    input.grain === "event" &&
+    !input.filters?.root &&
+    !input.scopePlan?.requiresRawSource &&
+    (!input.scopePreference ||
+      input.scopePreference === "auto" ||
+      input.scopePreference === "event") &&
+    !input.eventTargets &&
+    !input.dimensions?.length &&
+    !input.interval &&
+    input.measures.length === 1 &&
+    input.measures[0]?.operation === "count" &&
+    input.measures[0].entity === "event"
+  );
+}
+
+async function readResultRows(
+  env: Env,
+  siteId: string,
+  input: EventExploreQuery,
+): Promise<{ rows: EventExploreRow[]; source: "raw" | "rollup" | "mixed" }> {
+  checkRangeBudget(input);
+  if (canUseHybrid(input)) {
+    const [site] = await queryD1All<{ sitePk: number }>(
+      env,
+      "SELECT site_pk AS sitePk FROM site_identities WHERE site_id = ?",
+      [siteId],
+    );
+    if (!site)
+      return {
+        rows: [
+          {
+            key: "[]",
+            dimensions: {},
+            measures: { [input.measures[0]!.id]: 0 },
+          },
+        ],
+        source: "raw",
+      };
+    let result: Awaited<ReturnType<typeof readBoundedEventTotal>>;
+    try {
+      result = await readBoundedEventTotal(
+        createDatabaseRuntime(env.DB),
+        {
+          sitePk: site.sitePk,
+          fromMs: input.time.range.startMs,
+          toMs: input.time.range.endExclusiveMs,
+        },
+        MAX_FACTS,
+      );
+    } catch (error) {
+      if (error instanceof Error && /integer overflow/i.test(error.message))
+        invalid("measures", "numeric_integer_overflow");
+      throw error;
+    }
+    if (!result) tooExpensive();
+    return {
+      rows: [
+        {
+          key: "[]",
+          dimensions: {},
+          measures: { [input.measures[0]!.id]: result.total },
+        },
+      ],
+      source: result.source,
+    };
+  }
+  return { rows: await readRows(env, siteId, input), source: "raw" };
+}
+
+async function referenceInput(
+  env: Env,
+  siteId: string,
+  input: EventExploreQuery,
+): Promise<EventExploreQuery | undefined> {
+  if (!input.comparison) return undefined;
+  const side = prepareScopedQuery("explore", {
+    ...input,
+    time: input.comparison.referenceTime,
+    comparison: undefined,
+    page: undefined,
+  });
+  if (
+    !side.filters?.root ||
+    !filterDocumentUsesAdvancedExpressions(side.filters)
+  )
+    return side;
+  const metadata = scopedFilterMetadata(side.filters);
+  if (!metadata) invalid("filters", "scoped_dataset_metadata_required");
+  const [site] = await queryD1All<{ createdAtSeconds: number }>(
+    env,
+    "SELECT created_at AS createdAtSeconds FROM sites WHERE id = ?",
+    [siteId],
+  );
+  const coverage = new Map<string, number>();
+  if (site && Number.isSafeInteger(site.createdAtSeconds))
+    coverage.set(siteId, site.createdAtSeconds * 1000);
+  const time = resolveFilterSqlCoverageTime(metadata.time, [siteId], coverage);
+  return {
+    ...side,
+    time,
+    filters: attachScopedFilterMetadata(side.filters, { ...metadata, time }),
+  };
+}
+
+/** Internal typed provider; transport exposure requires the shared contract review. */
+export async function queryEventExploreFromD1(
+  env: Env,
+  siteId: string,
+  input: EventExploreQuery,
+  signal?: AbortSignal,
+  execution?: EventExploreExecution,
+): Promise<TypedQueryProviderResult<EventExploreResult>> {
+  const guard = () =>
+    guardEventExploreExecution({
+      ...execution,
+      signal: signal ?? execution?.signal,
+    });
+  guard();
+  if (
+    input.context.subject.kind !== "site" ||
+    input.context.subject.siteId !== siteId ||
+    !input.context.policy.allowedOperations.has("explore")
+  ) {
+    throw new AnalyticsProviderDomainError({
+      kind: "capability-denied",
+      capability: "explore",
+    });
+  }
+  const normalized = EventExploreParamsSchema.safeParse({
+    eventTargets: input.eventTargets,
+    grain: input.grain,
+    dimensions: input.dimensions,
+    measures: input.measures,
+    interval: input.interval,
+    sort: input.sort,
+    page: input.page
+      ? { limit: input.page.limit, cursor: input.page.cursor ?? undefined }
+      : undefined,
+    ...(input.comparison
+      ? {
+          comparison: {
+            referenceTimeRange: {
+              from: new Date(
+                input.comparison.referenceTime.range.startMs,
+              ).toISOString(),
+              to: new Date(
+                input.comparison.referenceTime.range.endExclusiveMs,
+              ).toISOString(),
+              timeZone: input.comparison.referenceTime.reportingTimeZone,
+            },
+          },
+        }
+      : {}),
+  });
+  if (!normalized.success)
+    throw new AnalyticsProviderDomainError({
+      kind: "invalid-input",
+      issues: normalized.error.issues.map((i) => ({
+        path: i.path.join("."),
+        code: "invalid_event_query",
+      })),
+    });
+  const denied = eventExploreProjectionDenied(input.context, input);
+  if (denied)
+    throw new AnalyticsProviderDomainError({
+      kind: "capability-denied",
+      capability: denied,
+    });
+  const limit = input.page?.limit ?? 50;
+  if (input.page?.cursor && !input.authorizationFingerprint)
+    throw new InvalidCursorError("event-explore");
+  const ref = await referenceInput(env, siteId, input);
+  guard();
+  const range = checkRangeBudget(input);
+  const refRange = ref ? checkRangeBudget(ref) : undefined;
+  const bucketCount = input.interval
+    ? buildTimeBuckets(queryWindow(input.time), input.interval).length
+    : 1;
+  const refBucketCount =
+    ref && ref.interval
+      ? buildTimeBuckets(queryWindow(ref.time), ref.interval).length
+      : 1;
+  if (
+    bucketCount > MAX_BUCKETS ||
+    refBucketCount > MAX_BUCKETS ||
+    exceedsQueryCost({
+      rangeMs: Math.max(
+        input.time.range.endExclusiveMs - input.time.range.startMs,
+        ref ? ref.time.range.endExclusiveMs - ref.time.range.startMs : 0,
+      ),
+      readRangeMs: Math.max(
+        range.endExclusiveMs - range.startMs,
+        refRange ? refRange.endExclusiveMs - refRange.startMs : 0,
+      ),
+      metricCount: input.measures.length,
+      projectionFields: input.measures.length + (input.dimensions?.length ?? 0),
+      dimensionCardinality: Math.max(1, (input.dimensions?.length ?? 0) * 10),
+      eventPayloadComplexity: Math.max(1, projectedPropertyCount(input)),
+      pageLimit: limit,
+      bucketCount: Math.max(bucketCount, refBucketCount),
+      sideCount: ref ? 2 : 1,
+      provider: canUseHybrid(input) ? "mixed" : "d1",
+      requiresRawSource: !canUseHybrid(input),
+    })
+  )
+    tooExpensive();
+  const binding = await paginationBinding([
+    "event-explore-v2",
+    siteId,
+    input.context.subject,
+    input.authorizationFingerprint,
+    input.context.policy.audience,
+    input.context.policy.revision,
+    [...input.context.policy.allowedOperations].sort(),
+    [...input.context.policy.allowedDetails].sort(),
+    [...input.context.policy.allowedFilters].sort(),
+    input.time.range,
+    input.time.reportingTimeZone,
+    input.time.capturedAtMs,
+    input.time.filterRange,
+    input.time.readRange,
+    input.time.fullHistory,
+    input.scopePreference,
+    input.scopePlan?.scope,
+    filterFingerprint(
+      input.filters ?? EMPTY_FILTER_DOCUMENT,
+      analyticsFilterRegistry,
+    ),
+    input.eventTargets?.map(eventTargetKey).sort(),
+    input.grain,
+    input.dimensions,
+    input.measures,
+    input.interval,
+    input.sort,
+    input.comparison,
+  ]);
+  const cursor = await decodePageCursor(
+    env,
+    binding,
+    input.page?.cursor,
+    "event-explore",
+    (v) => {
+      if (
+        typeof v === "object" &&
+        v !== null &&
+        "key" in v &&
+        typeof v.key === "string" &&
+        Object.keys(v).length === 1
+      )
+        return { key: v.key };
+      return null;
+    },
+  );
+  guard();
+  const current = await readResultRows(env, siteId, input);
+  guard();
+  const rows = orderEventExploreRows(current.rows, input);
+  const start = cursor ? rows.findIndex((r) => r.key === cursor.key) + 1 : 0;
+  if (cursor && !start) throw new InvalidCursorError("event-explore");
+  const page = rows.slice(start, start + limit);
+  const hasMore = start + page.length < rows.length;
+  const reference = input.comparison?.referenceTime;
+  if (reference && hasMore) tooExpensive();
+  if (hasMore && !input.authorizationFingerprint)
+    invalid("page", "authorization_fingerprint_required");
+  let comparison: EventExploreResult["comparison"];
+  let resultSource = current.source;
+  if (reference && ref) {
+    guard();
+    const referenceResult = await readResultRows(env, siteId, ref);
+    guard();
+    const refRows = orderEventExploreRows(referenceResult.rows, input);
+    if (refRows.length > limit) tooExpensive();
+    comparison = { referenceTime: reference, rows: refRows };
+    if (referenceResult.source !== resultSource) resultSource = "mixed";
+  }
+  return {
+    source: resultSource,
+    value: {
+      columns: eventExploreColumns(input),
+      rows: page,
+      pagination: {
+        limit,
+        returned: page.length,
+        hasMore,
+        nextCursor:
+          hasMore && page.length
+            ? await encodePageCursor(env, binding, { key: page.at(-1)!.key })
+            : null,
+      },
+      ...(comparison ? { comparison } : {}),
+    },
+  };
+}

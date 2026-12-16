@@ -1,0 +1,362 @@
+import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
+import { SiteAnalyticsQueryBaseDtoSchema } from "@/lib/api-v1/contract/dto/analytics";
+import {
+  createDemoSiteEventFacts,
+  type DemoCustomEventFact,
+} from "@/lib/demo/realtime/events-facts";
+import { demoEventRecordPayload } from "@/lib/demo/realtime/events-payload";
+import { filterDemoCustomEventsByPayload } from "@/lib/demo/realtime/events-payload-filter";
+import {
+  applyDemoFilters,
+  buildDemoFactDataset,
+} from "@/lib/demo/realtime/fact-builder";
+import {
+  decodeDemoCursor,
+  DemoInvalidCursorError,
+  encodeDemoCursor,
+} from "@/lib/demo/realtime/pagination";
+import {
+  buildDemoTimeBuckets,
+  findDemoTimeBucketIndex,
+} from "@/lib/demo/realtime/shared";
+import type { DemoVisitFact } from "@/lib/demo/realtime/types";
+import {
+  analyticsFilterRegistry,
+  createQueryTime,
+  EMPTY_FILTER_DOCUMENT,
+  siteQueryContext,
+} from "@/lib/edge/analytics/contract";
+import {
+  eventExploreColumns,
+  orderEventExploreRows,
+} from "@/lib/edge/analytics/contract/event-explore-presentation";
+import {
+  eventKey,
+  eventTargetKey,
+} from "@/lib/edge/analytics/contract/event-identity";
+import type {
+  EventExploreDimensionValue,
+  EventExploreQuery,
+  EventExploreResult,
+  EventExploreRow,
+  EventFieldRef,
+} from "@/lib/edge/analytics/contract/operations/events";
+import {
+  ExploreEventParamsSchema,
+  type ExploreResult,
+  normalizeExploreEventTarget,
+} from "@/lib/edge/analytics/contract/operations/explore";
+import type {
+  AnalyticsDomainError,
+  AnalyticsResult,
+} from "@/lib/edge/analytics/contract/types";
+import { normalizeFilterDocument, parseFilterDsl } from "@/lib/filter-contract";
+import { filterDocumentUsesAdvancedExpressions } from "@/lib/filter-contract/filter-types";
+
+const DemoEventExploreSchema = ExploreEventParamsSchema.safeExtend(
+  SiteAnalyticsQueryBaseDtoSchema.shape,
+);
+
+type Fact = { visit: DemoVisitFact; event?: DemoCustomEventFact };
+const missing = { kind: "missing" } as const;
+const nil = { kind: "null" } as const;
+const value = (v: string | number | boolean): EventExploreDimensionValue => ({
+  kind: "value",
+  value: v,
+});
+function project(
+  f: Fact,
+  field: EventFieldRef,
+  buckets?: ReturnType<typeof buildDemoTimeBuckets>,
+): EventExploreDimensionValue {
+  if (field.kind === "visit") {
+    const v = field.field === "os" ? f.visit.osVersion : f.visit[field.field];
+    return v == null ? nil : value(v);
+  }
+  const e = f.event;
+  if (!e) return missing;
+  if (field.kind === "event") {
+    if (field.field === "key") return value(eventKey(e.eventName, !!e.system));
+    if (field.field === "source") return value(e.system ? "server" : "browser");
+    if (!buckets) return value(e.occurredAt);
+    const index = findDemoTimeBucketIndex(buckets, e.occurredAt);
+    return index === null ? missing : value(buckets[index]!.timestampMs);
+  }
+  let v: unknown = demoEventRecordPayload(e);
+  for (const segment of field.path
+    .slice(1)
+    .split("/")
+    .map((s) => s.replaceAll("~1", "/").replaceAll("~0", "~"))) {
+    if (
+      !v ||
+      typeof v !== "object" ||
+      !Object.prototype.hasOwnProperty.call(v, segment)
+    )
+      return missing;
+    if (Array.isArray(v) && !/^(0|[1-9][0-9]*)$/.test(segment)) return missing;
+    v = (v as Record<string, unknown>)[segment];
+  }
+  if (v === null) return nil;
+  if (
+    typeof v !== field.valueType ||
+    (typeof v === "number" && !Number.isFinite(v))
+  )
+    throw new IncompatibleFieldError();
+  if (
+    new TextEncoder().encode(
+      JSON.stringify({
+        t:
+          field.valueType === "string"
+            ? 1
+            : field.valueType === "number"
+              ? 2
+              : 3,
+        v,
+      }),
+    ).length > 512
+  )
+    throw new BudgetError();
+  return value(v as string | number | boolean);
+}
+class BudgetError extends Error {}
+class IncompatibleFieldError extends Error {}
+function rowsFor(siteId: string, input: EventExploreQuery): EventExploreRow[] {
+  const { range, reportingTimeZone } = input.time;
+  const from = range.startMs,
+    to = range.endExclusiveMs;
+  if (to - from > 90 * 86400000) throw new BudgetError();
+  const dataset = buildDemoFactDataset(siteId, from, to);
+  const filter = {
+    filterDocument: input.filters ?? EMPTY_FILTER_DOCUMENT,
+    scope: input.scopePreference === "auto" ? undefined : input.scopePreference,
+    siteId,
+    candidateRange: range,
+    reportingTimeZone,
+    capturedAtMs: input.time.capturedAtMs,
+  };
+  const filtered = applyDemoFilters(dataset, filter);
+  const events = filterDemoCustomEventsByPayload(
+    createDemoSiteEventFacts(siteId, filtered.visits, from, to),
+    filter,
+    { allVisits: dataset.visits },
+  ).filter(
+    (e) =>
+      e.occurredAt >= from &&
+      e.occurredAt < to &&
+      (!input.eventTargets ||
+        input.eventTargets.some(
+          (t) => eventTargetKey(t) === eventKey(e.eventName, !!e.system),
+        )),
+  );
+  const eventVisits = new Map(events.map((e) => [e.visit.visitId, e.visit]));
+  const facts: Fact[] =
+    input.grain === "event"
+      ? events.map((event) => ({ event, visit: event.visit }))
+      : [...eventVisits.values()].map((visit) => ({ visit }));
+  if (facts.length > 20000) throw new BudgetError();
+  const buckets = input.interval
+    ? buildDemoTimeBuckets(from, to - 1, input.interval, reportingTimeZone)
+    : undefined;
+  if (buckets && buckets.length > 1000) throw new BudgetError();
+  const groups = new Map<
+    string,
+    { dimensions: Record<string, EventExploreDimensionValue>; facts: Fact[] }
+  >();
+  if (!input.dimensions?.length)
+    groups.set("[]", { dimensions: {}, facts: [] });
+  for (const f of facts) {
+    const dimensions = Object.fromEntries(
+      (input.dimensions ?? []).map((d) => [d.id, project(f, d.field, buckets)]),
+    );
+    const key = JSON.stringify(Object.values(dimensions));
+    let group = groups.get(key);
+    if (!group) {
+      if (groups.size >= 1000) throw new BudgetError();
+      group = { dimensions, facts: [] };
+      groups.set(key, group);
+    }
+    group.facts.push(f);
+  }
+  return orderEventExploreRows(
+    [...groups].map(([key, group]) => {
+      const measures = Object.fromEntries(
+        input.measures.map((m) => {
+          if (m.operation === "count") {
+            if (m.entity === "event") return [m.id, group.facts.length];
+            const ids = group.facts.map((f) =>
+              m.entity === "visit"
+                ? f.visit.visitId
+                : m.entity === "session"
+                  ? f.visit.sessionId
+                  : f.visit.visitorId,
+            );
+            return [m.id, new Set(ids).size];
+          }
+          const values = group.facts
+            .map((f) => project(f, m.field))
+            .flatMap((v) => (v.kind === "value" ? [v.value] : []));
+          if (m.operation === "count_distinct")
+            return [m.id, new Set(values).size];
+          const nums = values.filter((v): v is number => typeof v === "number");
+          if (!nums.length) return [m.id, null];
+          if (
+            m.operation === "sum" &&
+            m.field.path === "/amountMinor" &&
+            nums.every(Number.isSafeInteger)
+          )
+            return [m.id, nums.reduce((s, n) => s + BigInt(n), 0n).toString()];
+          const sum = nums.reduce((s, n) => s + n, 0);
+          const n =
+            m.operation === "sum"
+              ? sum
+              : m.operation === "avg"
+                ? sum / nums.length
+                : m.operation === "min"
+                  ? Math.min(...nums)
+                  : Math.max(...nums);
+          return [m.id, String(n)];
+        }),
+      );
+      return { key, dimensions: group.dimensions, measures };
+    }),
+    input,
+  );
+}
+function failure(status: number, error: AnalyticsDomainError) {
+  return { status, payload: { ok: false as const, error } };
+}
+function invalid(path: string, code: string) {
+  return failure(400, { kind: "invalid-input", issues: [{ path, code }] });
+}
+/** Deterministic sampled fixture only. No production database or signing secret.
+ * Source mock is explicit; unsupported advanced filters fail rather than invent
+ * exact production semantics. */
+export function executeDemoEventExplore(
+  siteId: string,
+  raw: unknown,
+  now = Date.now(),
+): { status: number; payload: AnalyticsResult<ExploreResult> } {
+  const parsed = DemoEventExploreSchema.safeParse(raw);
+  if (!parsed.success) return invalid("body", "invalid_event_query");
+  const {
+    timeRange,
+    filter,
+    scope,
+    page,
+    comparison,
+    source: _source,
+    eventTargets,
+    ...params
+  } = parsed.data;
+  let filters = EMPTY_FILTER_DOCUMENT;
+  try {
+    if (filter?.type === "saved")
+      return invalid("filter", "resolve_saved_filter_in_authorized_context");
+    if (filter?.type === "inline")
+      filters = normalizeFilterDocument(
+        { version: 1, root: filter.expression },
+        analyticsFilterRegistry,
+      );
+    if (filter?.type === "dsl")
+      filters = parseFilterDsl(filter.expression, analyticsFilterRegistry);
+  } catch {
+    return invalid("filter", "invalid_filter");
+  }
+  if (filterDocumentUsesAdvancedExpressions(filters))
+    return invalid("filter", "demo_advanced_filter_unavailable");
+  const resolved = resolveApiV1TimeRange(timeRange, now);
+  const reference = comparison
+    ? resolveApiV1TimeRange(
+        { kind: "absolute", ...comparison.referenceTimeRange },
+        now,
+      )
+    : undefined;
+  if (!resolved || (comparison && !reference))
+    return invalid("timeRange", "invalid_time_range");
+  const time = createQueryTime(
+    Date.parse(resolved.from),
+    Date.parse(resolved.to),
+    resolved.timeZone,
+    now,
+  );
+  const input: EventExploreQuery = {
+    ...params,
+    eventTargets: eventTargets?.flatMap((t) => {
+      const target = normalizeExploreEventTarget(t);
+      return target === null ? [] : [target];
+    }),
+    context: siteQueryContext(siteId, "private-dashboard"),
+    filters,
+    scopePreference: scope ?? "auto",
+    time,
+  };
+  const binding = [
+    "demo-explore-v1",
+    siteId,
+    time.range,
+    time.reportingTimeZone,
+    params,
+    input.eventTargets,
+    filters,
+    scope,
+  ];
+  const limit = page?.limit ?? 50;
+  try {
+    const all = rowsFor(siteId, input);
+    const cursor = decodeDemoCursor(
+      page?.cursor,
+      binding,
+      (v): v is string => typeof v === "string",
+    );
+    const start =
+      cursor === null ? 0 : all.findIndex((r) => r.key === cursor) + 1;
+    if (cursor !== null && start === 0) throw new DemoInvalidCursorError();
+    const rows = all.slice(start, start + limit),
+      hasMore = start + rows.length < all.length;
+    let comparisonResult: EventExploreResult["comparison"];
+    if (reference) {
+      const referenceTime = createQueryTime(
+        Date.parse(reference.from),
+        Date.parse(reference.to),
+        reference.timeZone,
+        now,
+      );
+      const referenceRows = rowsFor(siteId, { ...input, time: referenceTime });
+      if (hasMore || referenceRows.length > limit) throw new BudgetError();
+      comparisonResult = { referenceTime, rows: referenceRows };
+    }
+    return {
+      status: 200,
+      payload: {
+        ok: true,
+        data: {
+          source: "event",
+          columns: eventExploreColumns(input),
+          rows,
+          pagination: {
+            limit,
+            returned: rows.length,
+            hasMore,
+            nextCursor:
+              hasMore && rows.length
+                ? encodeDemoCursor(binding, rows.at(-1)!.key)
+                : null,
+          },
+          ...(comparisonResult ? { comparison: comparisonResult } : {}),
+        },
+        meta: { source: "mock", time, approximateVisitors: true },
+      },
+    };
+  } catch (error) {
+    if (error instanceof DemoInvalidCursorError)
+      return failure(400, {
+        kind: "invalid-cursor",
+        cursorKind: "event-explore",
+      });
+    if (error instanceof BudgetError)
+      return failure(422, { kind: "query-cost-exceeded", cost: 10000 });
+    if (error instanceof IncompatibleFieldError)
+      return invalid("fields", "incompatible_or_container_field_type");
+    throw error;
+  }
+}

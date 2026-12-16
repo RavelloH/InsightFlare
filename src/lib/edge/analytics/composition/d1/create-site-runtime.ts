@@ -5,6 +5,7 @@ import { d1FilterSqlHistoryMiddleware } from "@/lib/edge/analytics/providers/d1/
 import { createOverviewReader } from "@/lib/edge/analytics/providers/d1/operations/overview-reader";
 
 import { registerEventProviders } from "./events";
+import { registerExploreProviders } from "./explore";
 import { registerFunnelProvider } from "./funnels";
 import { registerGoalProviders } from "./goals";
 import { registerJourneyProviders } from "./journeys";
@@ -30,6 +31,7 @@ export function createD1SiteProviderRegistry(options: D1SiteRuntimeBindings) {
     .register("trend", trendProvider(reader));
   registerSiteContractProviders(registry, options);
   registerEventProviders(registry, options);
+  registerExploreProviders(registry, options);
   registerRevenueProviders(registry, options);
   registerJourneyProviders(registry, options);
   registerTechnologyProviders(registry, options);
