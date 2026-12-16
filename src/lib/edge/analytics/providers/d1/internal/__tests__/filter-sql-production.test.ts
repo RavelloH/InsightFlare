@@ -274,11 +274,13 @@ describe("P2 SQL regressions", () => {
     const db = sqlitePayloadFixture();
     try {
       setFixtureEventProperties(db, 104, { hetero: "1" });
-      const membership = "[null,1,2,3,4,5,6,7,8]";
+      const membership = "[1,2,3,4,5,6,7,8]";
       // In site-a/s1 the first known value is explicit null; in site-b/s1
       // it is number 1, and site-a/s2's string "1" must not coerce to it.
       const projected = 'first(EVENT -> payload("/hetero"))';
-      const allowed = dataset(`${projected} in ${membership}`);
+      const allowed = dataset(
+        `${projected} isNull OR ${projected} in ${membership}`,
+      );
       expect(allowed.ctes).toContain("SELECT value FROM json_each(?)");
       expect(readEvents(db, allowed)).toEqual([
         { site_pk: 1, event_id: "e-purchase" },
@@ -289,7 +291,7 @@ describe("P2 SQL regressions", () => {
         readEvents(
           db,
           dataset(
-            `${projected} notIn ${membership} AND count(EVENT) in [1, 3] AND first(EVENT).source notEmpty`,
+            `${projected} notNull AND ${projected} notIn ${membership} AND count(EVENT) in [1, 3] AND first(EVENT).source notEmpty`,
           ),
         ),
       ).toEqual([{ site_pk: 1, event_id: "e-view" }]);
