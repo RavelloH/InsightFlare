@@ -290,12 +290,9 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       const metric = card.locator("span.font-mono.font-semibold");
       await expect(metric).toHaveText("33.3%", { timeout: 20_000 });
       await page.getByRole("button", { name: "Edit", exact: true }).click();
-      await card
-        .getByRole("button", { name: "More actions", exact: true })
-        .click();
-      await page
-        .getByRole("menuitem", { name: "Edit card", exact: true })
-        .click();
+      // Double-clicking the card's value is the existing direct edit action.
+      // It does not run concurrently with a dropdown's close/focus restore.
+      await metric.dblclick();
 
       const cardEditor = page.getByRole("dialog", {
         name: "Edit card",
@@ -316,7 +313,18 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
             "/api/private/dashboards/" + encodeURIComponent(dashboardId),
       );
       await page.getByRole("button", { name: "Save", exact: true }).click();
-      expect((await save).status()).toBe(200);
+      const saved = await save;
+      expect(saved.status()).toBe(200);
+      expect(saved.request().postDataJSON()).toMatchObject({
+        config: {
+          cards: [
+            {
+              id: cardId,
+              slots: { value: { type: { semanticParams: { formula } } } },
+            },
+          ],
+        },
+      });
       await expect(metric).toHaveText("66.7%", { timeout: 20_000 });
       await page.reload({ waitUntil: "domcontentloaded" });
       await expect(metric).toHaveText("66.7%", { timeout: 20_000 });
