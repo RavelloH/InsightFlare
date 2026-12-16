@@ -263,6 +263,27 @@ async function savedFilterById(
   );
   return row ? savedFilterRow(row) : null;
 }
+/** Called only after the requested site's session ACL has been checked. */
+export async function readPrivateSavedFilterForQuery(
+  env: Env,
+  siteId: string,
+  userId: string,
+  id: string,
+): Promise<{
+  readonly filterDsl: string;
+  readonly scopePreference: SavedFilterScopePreference;
+} | null> {
+  const normalizedId = filterId(id);
+  if (!normalizedId) return null;
+  const row = await savedFilterById(env, siteId, normalizedId);
+  if (!row || (row.ownerUserId !== userId && row.visibility !== "team"))
+    return null;
+  return {
+    filterDsl: row.filterDsl,
+    scopePreference: row.scopePreference ?? "auto",
+  };
+}
+
 export async function handleSavedFilters(
   request: Request,
   env: Env,

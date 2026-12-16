@@ -1,3 +1,4 @@
+import { AGGREGATE_OPERATORS } from "@/lib/analytics/calculation";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import {
   type EventExploreExecution,
@@ -214,7 +215,6 @@ async function readRows(
     : "0";
   const validDuration =
     "CASE WHEN typeof(q.duration_ms) IN ('integer','real') AND q.duration_ms>=0 THEN q.duration_ms END";
-  const numericOps = { avg: "AVG", min: "MIN", max: "MAX" } as const;
   const measures = input.measures.flatMap((m, i) => {
     if (m.operation === "metric") return [];
     if (m.operation === "count_distinct")
@@ -222,7 +222,7 @@ async function readRows(
     const expr =
       m.operation === "sum"
         ? "CASE WHEN COUNT(explore_duration)>0 THEN TOTAL(explore_duration) END"
-        : `${numericOps[m.operation]}(explore_duration)`;
+        : `${AGGREGATE_OPERATORS[m.operation]}(explore_duration)`;
     return [`${expr} AS m${i}`];
   });
   const dimLimits = dimSql

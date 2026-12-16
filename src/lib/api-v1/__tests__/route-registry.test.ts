@@ -277,6 +277,11 @@ describe("target API v1 route registry", () => {
   it("keeps event summary and timeseries as separate saved-filter-gated operations", () => {
     expect(apiV1AnalyticsEventsRouteRegistry).toMatchObject([
       {
+        id: "site.analytics.explore",
+        path: "/api/v1/sites/{siteId}/analytics/explore",
+        operationId: "site.analytics.explore",
+      },
+      {
         id: "site.analytics.eventsSummary",
         path: "/api/v1/sites/{siteId}/analytics/events/summary",
         operationId: "site.analytics.eventsSummary",
@@ -478,7 +483,7 @@ describe("target API v1 route registry", () => {
 
   it("includes planned saved-filter collection and item contracts", () => {
     expect(apiV1ApplicationRouteRegistry).toHaveLength(34);
-    expect(apiV1RouteRegistry).toHaveLength(89);
+    expect(apiV1RouteRegistry).toHaveLength(90);
     expect(
       apiV1ApplicationRouteRegistry
         .filter((route) => route.id.startsWith("site.saved-filters."))

@@ -22334,6 +22334,1609 @@ paths:
           scopes:
             - analytics:read
             - analysis:read
+  /api/v1/sites/{siteId}/analytics/explore:
+    post:
+      operationId: site.analytics.explore
+      summary: Explore visits or events
+      description: Runs bounded, site-scoped aggregates on either the complete visit
+        population or selected events. Event visit grain only includes visits
+        linked to selected events. Grain and filter scope are independent.
+        Visits without events are included by source=visit; standalone events
+        never create visits. Send the original request and the returned
+        nextCursor for subsequent pages (the clock is frozen, not the database).
+        Payload filters and projections need both analytics_detail:read and
+        event_schema:read for OAuth; saved filters require analysis:read.
+        Monetary values are integer minor-unit strings where available;
+        different currencies are never combined.
+      tags:
+        - Analytics
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+          description: ID of the site (see List sites).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  properties:
+                    eventTargets:
+                      minItems: 1
+                      maxItems: 50
+                      type: array
+                      items:
+                        anyOf:
+                          - type: string
+                            minLength: 1
+                            maxLength: 255
+                          - type: object
+                            properties:
+                              system:
+                                type: boolean
+                                const: true
+                              name:
+                                type: string
+                                minLength: 1
+                                maxLength: 255
+                            required:
+                              - system
+                              - name
+                            additionalProperties: false
+                    grain:
+                      default: event
+                      type: string
+                      enum:
+                        - event
+                        - visit
+                    measures:
+                      minItems: 1
+                      maxItems: 5
+                      type: array
+                      items:
+                        oneOf:
+                          - type: object
+                            properties:
+                              id:
+                                type: string
+                                minLength: 1
+                                maxLength: 32
+                                pattern: ^[A-Za-z][A-Za-z0-9_]*$
+                              operation:
+                                type: string
+                                const: count
+                              entity:
+                                type: string
+                                enum:
+                                  - event
+                                  - visit
+                                  - session
+                                  - visitor
+                            required:
+                              - id
+                              - operation
+                              - entity
+                            additionalProperties: false
+                          - type: object
+                            properties:
+                              id:
+                                type: string
+                                minLength: 1
+                                maxLength: 32
+                                pattern: ^[A-Za-z][A-Za-z0-9_]*$
+                              operation:
+                                type: string
+                                enum:
+                                  - sum
+                                  - avg
+                                  - min
+                                  - max
+                              field:
+                                type: object
+                                properties:
+                                  kind:
+                                    type: string
+                                    const: property
+                                  path:
+                                    type: string
+                                    minLength: 2
+                                    maxLength: 512
+                                  valueType:
+                                    type: string
+                                    const: number
+                                required:
+                                  - kind
+                                  - path
+                                  - valueType
+                                additionalProperties: false
+                            required:
+                              - id
+                              - operation
+                              - field
+                            additionalProperties: false
+                          - type: object
+                            properties:
+                              id:
+                                type: string
+                                minLength: 1
+                                maxLength: 32
+                                pattern: ^[A-Za-z][A-Za-z0-9_]*$
+                              operation:
+                                type: string
+                                const: count_distinct
+                              field:
+                                oneOf:
+                                  - type: object
+                                    properties:
+                                      kind:
+                                        type: string
+                                        const: event
+                                      field:
+                                        type: string
+                                        enum:
+                                          - key
+                                          - source
+                                          - occurredAt
+                                    required:
+                                      - kind
+                                      - field
+                                    additionalProperties: false
+                                  - type: object
+                                    properties:
+                                      kind:
+                                        type: string
+                                        const: visit
+                                      field:
+                                        type: string
+                                        enum:
+                                          - pathname
+                                          - title
+                                          - hostname
+                                          - country
+                                          - region
+                                          - city
+                                          - browser
+                                          - os
+                                          - deviceType
+                                    required:
+                                      - kind
+                                      - field
+                                    additionalProperties: false
+                                  - type: object
+                                    properties:
+                                      kind:
+                                        type: string
+                                        const: property
+                                      path:
+                                        type: string
+                                        minLength: 2
+                                        maxLength: 512
+                                      valueType:
+                                        type: string
+                                        enum:
+                                          - string
+                                          - number
+                                          - boolean
+                                    required:
+                                      - kind
+                                      - path
+                                      - valueType
+                                    additionalProperties: false
+                            required:
+                              - id
+                              - operation
+                              - field
+                            additionalProperties: false
+                    dimensions:
+                      default: []
+                      maxItems: 3
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          id:
+                            type: string
+                            minLength: 1
+                            maxLength: 32
+                            pattern: ^[A-Za-z][A-Za-z0-9_]*$
+                          field:
+                            oneOf:
+                              - type: object
+                                properties:
+                                  kind:
+                                    type: string
+                                    const: event
+                                  field:
+                                    type: string
+                                    enum:
+                                      - key
+                                      - source
+                                      - occurredAt
+                                required:
+                                  - kind
+                                  - field
+                                additionalProperties: false
+                              - type: object
+                                properties:
+                                  kind:
+                                    type: string
+                                    const: visit
+                                  field:
+                                    type: string
+                                    enum:
+                                      - pathname
+                                      - title
+                                      - hostname
+                                      - country
+                                      - region
+                                      - city
+                                      - browser
+                                      - os
+                                      - deviceType
+                                required:
+                                  - kind
+                                  - field
+                                additionalProperties: false
+                              - type: object
+                                properties:
+                                  kind:
+                                    type: string
+                                    const: property
+                                  path:
+                                    type: string
+                                    minLength: 2
+                                    maxLength: 512
+                                  valueType:
+                                    type: string
+                                    enum:
+                                      - string
+                                      - number
+                                      - boolean
+                                required:
+                                  - kind
+                                  - path
+                                  - valueType
+                                additionalProperties: false
+                        required:
+                          - id
+                          - field
+                        additionalProperties: false
+                    interval:
+                      type: string
+                      enum:
+                        - minute
+                        - hour
+                        - day
+                        - week
+                        - month
+                    page:
+                      type: object
+                      properties:
+                        limit:
+                          default: 50
+                          type: integer
+                          minimum: 1
+                          maximum: 100
+                        cursor:
+                          anyOf:
+                            - type: string
+                              minLength: 1
+                              maxLength: 12288
+                            - type: "null"
+                      required:
+                        - limit
+                      additionalProperties: false
+                    sort:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          minLength: 1
+                          maxLength: 32
+                          pattern: ^[A-Za-z][A-Za-z0-9_]*$
+                        direction:
+                          type: string
+                          enum:
+                            - asc
+                            - desc
+                      required:
+                        - id
+                        - direction
+                      additionalProperties: false
+                    comparison:
+                      $ref: "#/components/schemas/SiteAnalyticsExploreComparison"
+                    source:
+                      type: string
+                      const: event
+                    timeRange:
+                      $ref: "#/components/schemas/SiteAnalyticsExploreTimeRange"
+                    filter:
+                      anyOf:
+                        - oneOf:
+                            - type: object
+                              properties:
+                                type:
+                                  type: string
+                                  const: inline
+                                expression:
+                                  $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                                    content/application~1json/schema/$defs/__sc\
+                                    hema0"
+                              required:
+                                - type
+                                - expression
+                              additionalProperties: false
+                            - type: object
+                              properties:
+                                type:
+                                  type: string
+                                  const: dsl
+                                expression:
+                                  type: string
+                                  minLength: 1
+                                  maxLength: 65536
+                              required:
+                                - type
+                                - expression
+                              additionalProperties: false
+                            - type: object
+                              properties:
+                                type:
+                                  type: string
+                                  const: saved
+                                id:
+                                  type: string
+                                  minLength: 1
+                                  maxLength: 256
+                              required:
+                                - type
+                                - id
+                              additionalProperties: false
+                        - type: "null"
+                    scope:
+                      type: string
+                      enum:
+                        - auto
+                        - event
+                        - session
+                        - visitor
+                  required:
+                    - grain
+                    - measures
+                    - dimensions
+                    - source
+                    - timeRange
+                  additionalProperties: false
+                - type: object
+                  properties:
+                    source:
+                      type: string
+                      const: visit
+                    grain:
+                      default: visit
+                      type: string
+                      const: visit
+                    measures:
+                      minItems: 1
+                      maxItems: 5
+                      type: array
+                      items:
+                        oneOf:
+                          - type: object
+                            properties:
+                              id:
+                                type: string
+                                minLength: 1
+                                maxLength: 32
+                                pattern: ^[A-Za-z][A-Za-z0-9_]*$
+                              operation:
+                                type: string
+                                const: metric
+                              metric:
+                                type: string
+                                enum:
+                                  - views
+                                  - sessions
+                                  - visitors
+                                  - bounces
+                                  - totalDurationMs
+                                  - durationViews
+                                  - avgDurationMs
+                                  - bounceRate
+                                  - viewsPerSession
+                            required:
+                              - id
+                              - operation
+                              - metric
+                            additionalProperties: false
+                          - type: object
+                            properties:
+                              id:
+                                type: string
+                                minLength: 1
+                                maxLength: 32
+                                pattern: ^[A-Za-z][A-Za-z0-9_]*$
+                              operation:
+                                type: string
+                                const: count_distinct
+                              field:
+                                type: object
+                                properties:
+                                  kind:
+                                    type: string
+                                    const: visit
+                                  field:
+                                    type: string
+                                    enum:
+                                      - pathname
+                                      - title
+                                      - hostname
+                                      - referrerHost
+                                      - utmSource
+                                      - utmMedium
+                                      - utmCampaign
+                                      - utmTerm
+                                      - utmContent
+                                      - country
+                                      - region
+                                      - city
+                                      - browser
+                                      - os
+                                      - deviceType
+                                      - visitedAt
+                                required:
+                                  - kind
+                                  - field
+                                additionalProperties: false
+                            required:
+                              - id
+                              - operation
+                              - field
+                            additionalProperties: false
+                          - type: object
+                            properties:
+                              id:
+                                type: string
+                                minLength: 1
+                                maxLength: 32
+                                pattern: ^[A-Za-z][A-Za-z0-9_]*$
+                              operation:
+                                type: string
+                                enum:
+                                  - sum
+                                  - avg
+                                  - min
+                                  - max
+                              field:
+                                type: object
+                                properties:
+                                  kind:
+                                    type: string
+                                    const: visit
+                                  field:
+                                    type: string
+                                    enum:
+                                      - durationMs
+                                required:
+                                  - kind
+                                  - field
+                                additionalProperties: false
+                            required:
+                              - id
+                              - operation
+                              - field
+                            additionalProperties: false
+                    dimensions:
+                      default: []
+                      maxItems: 3
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          id:
+                            type: string
+                            minLength: 1
+                            maxLength: 32
+                            pattern: ^[A-Za-z][A-Za-z0-9_]*$
+                          field:
+                            type: object
+                            properties:
+                              kind:
+                                type: string
+                                const: visit
+                              field:
+                                type: string
+                                enum:
+                                  - pathname
+                                  - title
+                                  - hostname
+                                  - referrerHost
+                                  - utmSource
+                                  - utmMedium
+                                  - utmCampaign
+                                  - utmTerm
+                                  - utmContent
+                                  - country
+                                  - region
+                                  - city
+                                  - browser
+                                  - os
+                                  - deviceType
+                                  - visitedAt
+                            required:
+                              - kind
+                              - field
+                            additionalProperties: false
+                        required:
+                          - id
+                          - field
+                        additionalProperties: false
+                    interval:
+                      type: string
+                      enum:
+                        - minute
+                        - hour
+                        - day
+                        - week
+                        - month
+                    page:
+                      type: object
+                      properties:
+                        limit:
+                          default: 50
+                          type: integer
+                          minimum: 1
+                          maximum: 100
+                        cursor:
+                          anyOf:
+                            - type: string
+                              minLength: 1
+                              maxLength: 12288
+                            - type: "null"
+                      required:
+                        - limit
+                      additionalProperties: false
+                    sort:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          minLength: 1
+                          maxLength: 32
+                          pattern: ^[A-Za-z][A-Za-z0-9_]*$
+                        direction:
+                          type: string
+                          enum:
+                            - asc
+                            - desc
+                      required:
+                        - id
+                        - direction
+                      additionalProperties: false
+                    comparison:
+                      $ref: "#/components/schemas/SiteAnalyticsExploreComparison"
+                    timeRange:
+                      $ref: "#/components/schemas/SiteAnalyticsExploreTimeRange"
+                    filter:
+                      anyOf:
+                        - oneOf:
+                            - type: object
+                              properties:
+                                type:
+                                  type: string
+                                  const: inline
+                                expression:
+                                  $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                                    content/application~1json/schema/$defs/__sc\
+                                    hema0"
+                              required:
+                                - type
+                                - expression
+                              additionalProperties: false
+                            - type: object
+                              properties:
+                                type:
+                                  type: string
+                                  const: dsl
+                                expression:
+                                  type: string
+                                  minLength: 1
+                                  maxLength: 65536
+                              required:
+                                - type
+                                - expression
+                              additionalProperties: false
+                            - type: object
+                              properties:
+                                type:
+                                  type: string
+                                  const: saved
+                                id:
+                                  type: string
+                                  minLength: 1
+                                  maxLength: 256
+                              required:
+                                - type
+                                - id
+                              additionalProperties: false
+                        - type: "null"
+                    scope:
+                      type: string
+                      enum:
+                        - auto
+                        - event
+                        - session
+                        - visitor
+                  required:
+                    - source
+                    - grain
+                    - measures
+                    - dimensions
+                    - timeRange
+                  additionalProperties: false
+              $defs:
+                __schema0:
+                  oneOf:
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          const: condition
+                        target:
+                          $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                            content/application~1json/schema/$defs/__schema1"
+                        operator:
+                          type: string
+                          minLength: 1
+                          maxLength: 32
+                        value:
+                          anyOf:
+                            - anyOf:
+                                - type: string
+                                  maxLength: 4096
+                                - type: number
+                                - type: boolean
+                                - type: "null"
+                            - minItems: 1
+                              maxItems: 128
+                              type: array
+                              items:
+                                anyOf:
+                                  - type: string
+                                    maxLength: 4096
+                                  - type: number
+                                  - type: boolean
+                                  - type: "null"
+                            - $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                                content/application~1json/schema/$defs/__schema\
+                                1"
+                      required:
+                        - kind
+                        - target
+                        - operator
+                      additionalProperties: false
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          const: and
+                        children:
+                          minItems: 1
+                          maxItems: 128
+                          type: array
+                          items:
+                            $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                              content/application~1json/schema/$defs/__schema0"
+                      required:
+                        - kind
+                        - children
+                      additionalProperties: false
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          const: or
+                        children:
+                          minItems: 1
+                          maxItems: 128
+                          type: array
+                          items:
+                            $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                              content/application~1json/schema/$defs/__schema0"
+                      required:
+                        - kind
+                        - children
+                      additionalProperties: false
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          const: not
+                        child:
+                          $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                            content/application~1json/schema/$defs/__schema0"
+                      required:
+                        - kind
+                        - child
+                      additionalProperties: false
+                __schema1:
+                  oneOf:
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          const: field
+                        field:
+                          type: string
+                          minLength: 1
+                          maxLength: 128
+                      required:
+                        - kind
+                        - field
+                      additionalProperties: false
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          const: event-payload
+                        path:
+                          type: string
+                          minLength: 1
+                          maxLength: 240
+                      required:
+                        - kind
+                        - path
+                      additionalProperties: false
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          const: current-payload
+                        path:
+                          type: string
+                          minLength: 1
+                          maxLength: 240
+                      required:
+                        - kind
+                        - path
+                      additionalProperties: false
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          const: entity-root
+                        entity:
+                          type: string
+                          enum:
+                            - event
+                            - page
+                            - session
+                            - visitor
+                      required:
+                        - kind
+                        - entity
+                      additionalProperties: false
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          const: context-root
+                        context:
+                          type: string
+                          enum:
+                            - current
+                            - sequence
+                            - period
+                            - bucket
+                      required:
+                        - kind
+                        - context
+                      additionalProperties: false
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          const: member
+                        object:
+                          $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                            content/application~1json/schema/$defs/__schema1"
+                        member:
+                          type: string
+                          minLength: 1
+                          maxLength: 64
+                      required:
+                        - kind
+                        - object
+                        - member
+                      additionalProperties: false
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          const: selector
+                        collection:
+                          $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                            content/application~1json/schema/$defs/__schema1"
+                        predicate:
+                          $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                            content/application~1json/schema/$defs/__schema0"
+                      required:
+                        - kind
+                        - collection
+                        - predicate
+                      additionalProperties: false
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          const: projection
+                        collection:
+                          $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                            content/application~1json/schema/$defs/__schema1"
+                        member:
+                          type: string
+                          minLength: 1
+                          maxLength: 64
+                        path:
+                          type: string
+                          minLength: 1
+                          maxLength: 240
+                      required:
+                        - kind
+                        - collection
+                        - member
+                      additionalProperties: false
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          const: reducer
+                        reducer:
+                          type: string
+                          enum:
+                            - count
+                            - first
+                            - last
+                            - nth
+                            - sum
+                            - avg
+                            - min
+                            - max
+                            - countDistinct
+                        input:
+                          $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                            content/application~1json/schema/$defs/__schema1"
+                        index:
+                          type: integer
+                          exclusiveMinimum: 0
+                          maximum: 9007199254740991
+                      required:
+                        - kind
+                        - reducer
+                        - input
+                      additionalProperties: false
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          const: arithmetic
+                        operator:
+                          type: string
+                          enum:
+                            - add
+                            - sub
+                            - mul
+                            - div
+                        left:
+                          $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                            content/application~1json/schema/$defs/__schema1"
+                        right:
+                          $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                            content/application~1json/schema/$defs/__schema1"
+                      required:
+                        - kind
+                        - operator
+                        - left
+                        - right
+                      additionalProperties: false
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          const: duration
+                        amount:
+                          type: number
+                        unit:
+                          type: string
+                          enum:
+                            - ms
+                            - s
+                            - m
+                            - h
+                            - d
+                            - w
+                            - mo
+                            - y
+                      required:
+                        - kind
+                        - amount
+                        - unit
+                      additionalProperties: false
+                    - $ref: "#/components/schemas/AnalyticsRequest"
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          const: bucket
+                        input:
+                          $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                            content/application~1json/schema/$defs/__schema1"
+                        interval:
+                          $ref: "#/components/schemas/AnalyticsInterval"
+                      required:
+                        - kind
+                        - input
+                        - interval
+                      additionalProperties: false
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          const: window
+                        collection:
+                          $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                            content/application~1json/schema/$defs/__schema1"
+                        anchor:
+                          $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                            content/application~1json/schema/$defs/__schema1"
+                        startOffset:
+                          type: object
+                          properties:
+                            kind:
+                              type: string
+                              const: duration
+                            amount:
+                              type: number
+                            unit:
+                              type: string
+                              enum:
+                                - ms
+                                - s
+                                - m
+                                - h
+                                - d
+                                - w
+                                - y
+                          required:
+                            - kind
+                            - amount
+                            - unit
+                          additionalProperties: false
+                        endOffset:
+                          type: object
+                          properties:
+                            kind:
+                              type: string
+                              const: duration
+                            amount:
+                              type: number
+                            unit:
+                              type: string
+                              enum:
+                                - ms
+                                - s
+                                - m
+                                - h
+                                - d
+                                - w
+                                - y
+                          required:
+                            - kind
+                            - amount
+                            - unit
+                          additionalProperties: false
+                      required:
+                        - kind
+                        - collection
+                        - anchor
+                        - startOffset
+                        - endOffset
+                      additionalProperties: false
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          const: periods
+                        collection:
+                          $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                            content/application~1json/schema/$defs/__schema1"
+                        interval:
+                          $ref: "#/components/schemas/AnalyticsInterval"
+                      required:
+                        - kind
+                        - collection
+                        - interval
+                      additionalProperties: false
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          const: sequence
+                        steps:
+                          minItems: 2
+                          maxItems: 16
+                          type: array
+                          items:
+                            $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                              content/application~1json/schema/$defs/__schema1"
+                      required:
+                        - kind
+                        - steps
+                      additionalProperties: false
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          const: adjacent
+                        sequence:
+                          $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                            content/application~1json/schema/$defs/__schema1"
+                      required:
+                        - kind
+                        - sequence
+                      additionalProperties: false
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          const: without
+                        sequence:
+                          $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                            content/application~1json/schema/$defs/__schema1"
+                        excluded:
+                          $ref: "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1explore/post/requestBody/\
+                            content/application~1json/schema/$defs/__schema1"
+                      required:
+                        - kind
+                        - sequence
+                        - excluded
+                      additionalProperties: false
+            example:
+              timeRange:
+                kind: preset
+                preset: last_7_days
+                timeZone: UTC
+              source: visit
+              measures:
+                - id: views
+                  operation: metric
+                  metric: views
+              dimensions:
+                - id: page
+                  field:
+                    kind: visit
+                    field: pathname
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      source:
+                        type: string
+                        enum:
+                          - visit
+                          - event
+                      columns:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                            role:
+                              type: string
+                              enum:
+                                - dimension
+                                - measure
+                            field:
+                              anyOf:
+                                - oneOf:
+                                    - type: object
+                                      properties:
+                                        kind:
+                                          type: string
+                                          const: event
+                                        field:
+                                          type: string
+                                          enum:
+                                            - key
+                                            - source
+                                            - occurredAt
+                                      required:
+                                        - kind
+                                        - field
+                                      additionalProperties: false
+                                    - type: object
+                                      properties:
+                                        kind:
+                                          type: string
+                                          const: visit
+                                        field:
+                                          type: string
+                                          enum:
+                                            - pathname
+                                            - title
+                                            - hostname
+                                            - country
+                                            - region
+                                            - city
+                                            - browser
+                                            - os
+                                            - deviceType
+                                      required:
+                                        - kind
+                                        - field
+                                      additionalProperties: false
+                                    - type: object
+                                      properties:
+                                        kind:
+                                          type: string
+                                          const: property
+                                        path:
+                                          type: string
+                                          minLength: 2
+                                          maxLength: 512
+                                        valueType:
+                                          type: string
+                                          enum:
+                                            - string
+                                            - number
+                                            - boolean
+                                      required:
+                                        - kind
+                                        - path
+                                        - valueType
+                                      additionalProperties: false
+                                - type: object
+                                  properties:
+                                    kind:
+                                      type: string
+                                      const: visit
+                                    field:
+                                      type: string
+                                      enum:
+                                        - pathname
+                                        - title
+                                        - hostname
+                                        - referrerHost
+                                        - utmSource
+                                        - utmMedium
+                                        - utmCampaign
+                                        - utmTerm
+                                        - utmContent
+                                        - country
+                                        - region
+                                        - city
+                                        - browser
+                                        - os
+                                        - deviceType
+                                        - visitedAt
+                                  required:
+                                    - kind
+                                    - field
+                                  additionalProperties: false
+                                - type: object
+                                  properties:
+                                    kind:
+                                      type: string
+                                      const: visit
+                                    field:
+                                      type: string
+                                      enum:
+                                        - durationMs
+                                  required:
+                                    - kind
+                                    - field
+                                  additionalProperties: false
+                            operation:
+                              type: string
+                              enum:
+                                - count
+                                - count_distinct
+                                - sum
+                                - avg
+                                - min
+                                - max
+                                - metric
+                            valueType:
+                              type: string
+                              enum:
+                                - string
+                                - number
+                                - boolean
+                                - integer
+                                - decimal
+                            nullable:
+                              type: boolean
+                            unit:
+                              type:
+                                - string
+                                - "null"
+                          required:
+                            - id
+                            - role
+                            - valueType
+                            - nullable
+                            - unit
+                          additionalProperties: false
+                      rows:
+                        $ref: "#/components/schemas/SiteAnalyticsExploreRows"
+                      pagination:
+                        $ref: "#/components/schemas/AnalyticsPagination"
+                      comparison:
+                        type: object
+                        properties:
+                          referenceTime:
+                            type: object
+                            properties:
+                              range:
+                                type: object
+                                properties:
+                                  startMs:
+                                    type: integer
+                                    minimum: -9007199254740991
+                                    maximum: 9007199254740991
+                                  endExclusiveMs:
+                                    type: integer
+                                    minimum: -9007199254740991
+                                    maximum: 9007199254740991
+                                required:
+                                  - startMs
+                                  - endExclusiveMs
+                                additionalProperties: false
+                              reportingTimeZone:
+                                type: string
+                              capturedAtMs:
+                                type: integer
+                                minimum: -9007199254740991
+                                maximum: 9007199254740991
+                            required:
+                              - range
+                              - reportingTimeZone
+                              - capturedAtMs
+                            additionalProperties: false
+                          rows:
+                            $ref: "#/components/schemas/SiteAnalyticsExploreRows"
+                        required:
+                          - referenceTime
+                          - rows
+                        additionalProperties: false
+                    required:
+                      - source
+                      - columns
+                      - rows
+                      - pagination
+                    additionalProperties: false
+                  meta:
+                    $ref: "#/components/schemas/AnalyticsMeta"
+                required:
+                  - data
+                  - meta
+                additionalProperties: false
+              example:
+                data:
+                  source: visit
+                  columns:
+                    - id: id_af881990
+                      role: dimension
+                      field:
+                        kind: event
+                        field: key
+                      operation: count
+                      valueType: string
+                      nullable: false
+                      unit: unit_1
+                    - id: id_a7666b7f
+                      role: dimension
+                      field:
+                        kind: event
+                        field: key
+                      operation: count
+                      valueType: string
+                      nullable: false
+                      unit: unit_1
+                    - id: id_6a8a78ae
+                      role: dimension
+                      field:
+                        kind: event
+                        field: key
+                      operation: count
+                      valueType: string
+                      nullable: false
+                      unit: unit_1
+                  rows:
+                    - key: overview
+                      dimensions: {}
+                      measures: {}
+                    - key: pages
+                      dimensions: {}
+                      measures: {}
+                    - key: referrers
+                      dimensions: {}
+                      measures: {}
+                  pagination:
+                    limit: 50
+                    returned: 3
+                    hasMore: true
+                    nextCursor: eyJvZmZzZXQiOjN9
+                  comparison:
+                    referenceTime:
+                      range:
+                        startMs: 0
+                        endExclusiveMs: 0
+                      reportingTimeZone: reportingTimeZone_1
+                      capturedAtMs: 0
+                    rows:
+                      - key: overview
+                        dimensions: {}
+                        measures: {}
+                      - key: pages
+                        dimensions: {}
+                        measures: {}
+                      - key: referrers
+                        dimensions: {}
+                        measures: {}
+                meta:
+                  requestId: req_0f289a6a1b85
+                  generatedAt: 2026-11-22T08:30:12Z
+                  timeRange:
+                    from: 2026-11-15T00:00:00Z
+                    to: 2026-11-22T00:00:00Z
+                    timeZone: UTC
+                  source: raw
+                  accuracy: exact
+                  filterScope:
+                    requested: auto
+                    resolved: event
+        "400":
+          description: "API v1 error: validation_failed, invalid_cursor."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: validation_failed
+                  message: Request validation failed.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "403":
+          description: "API v1 error: missing_scope."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: missing_scope
+                  message: The API key lacks the required scope.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "404":
+          description: "API v1 error: resource_not_found."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: resource_not_found
+                  message: Resource not found.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "405":
+          description: "API v1 error: method_not_allowed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: method_not_allowed
+                  message: The HTTP method is not allowed for this route.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "406":
+          description: "API v1 error: not_acceptable."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: not_acceptable
+                  message: The requested response media type is not acceptable.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "415":
+          description: "API v1 error: unsupported_media_type."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: unsupported_media_type
+                  message: The request media type is unsupported.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "422":
+          description: "API v1 error: query_too_expensive, unsupported_query,
+            range_too_wide, too_many_buckets, dimension_not_supported."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: query_too_expensive
+                  message: The requested analytics query is too expensive.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "499":
+          description: "API v1 error: request_cancelled."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: request_cancelled
+                  message: The request was cancelled by the client.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "500":
+          description: "API v1 error: internal_error."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: internal_error
+                  message: An internal error occurred.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "503":
+          description: "API v1 error: data_unavailable."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: data_unavailable
+                  message: Analytics data is temporarily unavailable.
+                  retryable: true
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "504":
+          description: "API v1 error: deadline_exceeded."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: deadline_exceeded
+                  message: The analytics query exceeded its deadline.
+                  retryable: true
+                meta:
+                  requestId: req_01J7EXAMPLE
+      x-api-v1-lifecycle: exposed
+      x-api-v1-scopes: &a34
+        - analytics:read
+      x-required-scopes: *a34
+      x-api-v1-batch-eligible: false
+      x-api-v1-conditional-scopes:
+        - when: filter.type=saved
+          scopes:
+            - analytics:read
+            - analysis:read
   /api/v1/sites/{siteId}/analytics/events/summary:
     post:
       operationId: site.analytics.eventsSummary
@@ -23203,9 +24806,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a34
+      x-api-v1-scopes: &a35
         - analytics:read
-      x-required-scopes: *a34
+      x-required-scopes: *a35
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -24092,9 +25695,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a35
+      x-api-v1-scopes: &a36
         - analytics:read
-      x-required-scopes: *a35
+      x-required-scopes: *a36
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -24467,9 +26070,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a36
+      x-api-v1-scopes: &a37
         - analytics:read
-      x-required-scopes: *a36
+      x-required-scopes: *a37
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/analytics/events/search:
     post:
@@ -25430,9 +27033,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a37
+      x-api-v1-scopes: &a38
         - analytics:read
-      x-required-scopes: *a37
+      x-required-scopes: *a38
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -25859,9 +27462,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a38
+      x-api-v1-scopes: &a39
         - analytics:read
-      x-required-scopes: *a38
+      x-required-scopes: *a39
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/event-types:
     post:
@@ -26666,9 +28269,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a39
+      x-api-v1-scopes: &a40
         - analytics:read
-      x-required-scopes: *a39
+      x-required-scopes: *a40
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -28035,9 +29638,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a40
+      x-api-v1-scopes: &a41
         - analytics:read
-      x-required-scopes: *a40
+      x-required-scopes: *a41
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -28881,9 +30484,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a41
+      x-api-v1-scopes: &a42
         - analytics:read
-      x-required-scopes: *a41
+      x-required-scopes: *a42
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -29747,9 +31350,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a42
+      x-api-v1-scopes: &a43
         - analytics:read
-      x-required-scopes: *a42
+      x-required-scopes: *a43
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -30241,9 +31844,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a43
+      x-api-v1-scopes: &a44
         - analytics:read
-      x-required-scopes: *a43
+      x-required-scopes: *a44
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/sessions/detail:
     post:
@@ -30748,9 +32351,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a44
+      x-api-v1-scopes: &a45
         - analytics:read
-      x-required-scopes: *a44
+      x-required-scopes: *a45
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/journey-events/detail:
     post:
@@ -31177,9 +32780,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a45
+      x-api-v1-scopes: &a46
         - analytics:read
-      x-required-scopes: *a45
+      x-required-scopes: *a46
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/visitors/search:
     post:
@@ -32104,9 +33707,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a46
+      x-api-v1-scopes: &a47
         - analytics:read
-      x-required-scopes: *a46
+      x-required-scopes: *a47
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -32977,9 +34580,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a47
+      x-api-v1-scopes: &a48
         - analytics:read
-      x-required-scopes: *a47
+      x-required-scopes: *a48
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -33815,9 +35418,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a48
+      x-api-v1-scopes: &a49
         - analytics:read
-      x-required-scopes: *a48
+      x-required-scopes: *a49
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -34664,9 +36267,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a49
+      x-api-v1-scopes: &a50
         - analytics:read
-      x-required-scopes: *a49
+      x-required-scopes: *a50
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -35501,9 +37104,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a50
+      x-api-v1-scopes: &a51
         - analytics:read
-      x-required-scopes: *a50
+      x-required-scopes: *a51
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -36146,9 +37749,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a51
+      x-api-v1-scopes: &a52
         - analytics:read
-      x-required-scopes: *a51
+      x-required-scopes: *a52
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/realtime/active-visitors:
     post:
@@ -36383,9 +37986,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a52
+      x-api-v1-scopes: &a53
         - analytics:read
-      x-required-scopes: *a52
+      x-required-scopes: *a53
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/realtime/events:
     post:
@@ -36828,9 +38431,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a53
+      x-api-v1-scopes: &a54
         - analytics:read
-      x-required-scopes: *a53
+      x-required-scopes: *a54
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/realtime/sessions:
     post:
@@ -37225,9 +38828,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a54
+      x-api-v1-scopes: &a55
         - analytics:read
-      x-required-scopes: *a54
+      x-required-scopes: *a55
       x-api-v1-batch-eligible: true
   /api/v1/sites:
     get:
@@ -37482,9 +39085,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a55
+      x-api-v1-scopes: &a56
         - site:read
-      x-required-scopes: *a55
+      x-required-scopes: *a56
       x-api-v1-batch-eligible: false
     post:
       operationId: sites.create
@@ -37719,9 +39322,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a56
+      x-api-v1-scopes: &a57
         - site:write
-      x-required-scopes: *a56
+      x-required-scopes: *a57
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}:
     get:
@@ -37851,9 +39454,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a57
+      x-api-v1-scopes: &a58
         - site:read
-      x-required-scopes: *a57
+      x-required-scopes: *a58
       x-api-v1-batch-eligible: false
     patch:
       operationId: sites.update
@@ -38101,9 +39704,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a58
+      x-api-v1-scopes: &a59
         - site:write
-      x-required-scopes: *a58
+      x-required-scopes: *a59
       x-api-v1-batch-eligible: false
     delete:
       operationId: sites.delete
@@ -38202,9 +39805,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a59
+      x-api-v1-scopes: &a60
         - site:write
-      x-required-scopes: *a59
+      x-required-scopes: *a60
       x-api-v1-batch-eligible: false
   /api/v1/projects:
     get:
@@ -38475,9 +40078,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a60
+      x-api-v1-scopes: &a61
         - site:read
-      x-required-scopes: *a60
+      x-required-scopes: *a61
       x-api-v1-batch-eligible: false
     post:
       operationId: projects.create
@@ -38708,9 +40311,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a61
+      x-api-v1-scopes: &a62
         - site:write
-      x-required-scopes: *a61
+      x-required-scopes: *a62
       x-api-v1-batch-eligible: false
   /api/v1/projects/{projectId}:
     get:
@@ -38841,9 +40444,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a62
+      x-api-v1-scopes: &a63
         - site:read
-      x-required-scopes: *a62
+      x-required-scopes: *a63
       x-api-v1-batch-eligible: false
     patch:
       operationId: projects.update
@@ -39124,9 +40727,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a63
+      x-api-v1-scopes: &a64
         - site:write
-      x-required-scopes: *a63
+      x-required-scopes: *a64
       x-api-v1-batch-eligible: false
     delete:
       operationId: projects.delete
@@ -39225,9 +40828,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a64
+      x-api-v1-scopes: &a65
         - site:write
-      x-required-scopes: *a64
+      x-required-scopes: *a65
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/settings/tracking:
     get:
@@ -39359,9 +40962,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a65
+      x-api-v1-scopes: &a66
         - site_config:read
-      x-required-scopes: *a65
+      x-required-scopes: *a66
       x-api-v1-batch-eligible: false
     patch:
       operationId: settings.tracking.update
@@ -39606,9 +41209,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a66
+      x-api-v1-scopes: &a67
         - site_config:write
-      x-required-scopes: *a66
+      x-required-scopes: *a67
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/settings/privacy:
     get:
@@ -39729,9 +41332,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a67
+      x-api-v1-scopes: &a68
         - site_config:read
-      x-required-scopes: *a67
+      x-required-scopes: *a68
       x-api-v1-batch-eligible: false
     patch:
       operationId: settings.privacy.update
@@ -39940,9 +41543,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a68
+      x-api-v1-scopes: &a69
         - site_config:write
-      x-required-scopes: *a68
+      x-required-scopes: *a69
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/settings/sharing:
     get:
@@ -40058,9 +41661,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a69
+      x-api-v1-scopes: &a70
         - site_config:read
-      x-required-scopes: *a69
+      x-required-scopes: *a70
       x-api-v1-batch-eligible: false
     patch:
       operationId: settings.sharing.update
@@ -40288,9 +41891,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a70
+      x-api-v1-scopes: &a71
         - site_config:write
-      x-required-scopes: *a70
+      x-required-scopes: *a71
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/settings/tracking-script:
     get:
@@ -40440,9 +42043,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a71
+      x-api-v1-scopes: &a72
         - site_config:read
-      x-required-scopes: *a71
+      x-required-scopes: *a72
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/funnels:
     get:
@@ -40759,9 +42362,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a72
+      x-api-v1-scopes: &a73
         - analysis:read
-      x-required-scopes: *a72
+      x-required-scopes: *a73
       x-api-v1-batch-eligible: false
     post:
       operationId: funnels.create
@@ -41065,9 +42668,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a73
+      x-api-v1-scopes: &a74
         - analysis:write
-      x-required-scopes: *a73
+      x-required-scopes: *a74
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/funnels/{funnelId}:
     get:
@@ -41215,9 +42818,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a74
+      x-api-v1-scopes: &a75
         - analysis:read
-      x-required-scopes: *a74
+      x-required-scopes: *a75
       x-api-v1-batch-eligible: false
     patch:
       operationId: funnels.update
@@ -41517,9 +43120,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a75
+      x-api-v1-scopes: &a76
         - analysis:write
-      x-required-scopes: *a75
+      x-required-scopes: *a76
       x-api-v1-batch-eligible: false
     delete:
       operationId: funnels.delete
@@ -41671,9 +43274,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a76
+      x-api-v1-scopes: &a77
         - analysis:write
-      x-required-scopes: *a76
+      x-required-scopes: *a77
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/annotations:
     get:
@@ -41932,9 +43535,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a77
+      x-api-v1-scopes: &a78
         - analysis:read
-      x-required-scopes: *a77
+      x-required-scopes: *a78
       x-api-v1-batch-eligible: false
     post:
       operationId: annotations.create
@@ -42155,9 +43758,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a78
+      x-api-v1-scopes: &a79
         - analysis:write
-      x-required-scopes: *a78
+      x-required-scopes: *a79
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/annotations/{annotationId}:
     get:
@@ -42286,9 +43889,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a79
+      x-api-v1-scopes: &a80
         - analysis:read
-      x-required-scopes: *a79
+      x-required-scopes: *a80
       x-api-v1-batch-eligible: false
     patch:
       operationId: annotations.update
@@ -42513,9 +44116,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a80
+      x-api-v1-scopes: &a81
         - analysis:write
-      x-required-scopes: *a80
+      x-required-scopes: *a81
       x-api-v1-batch-eligible: false
     delete:
       operationId: annotations.delete
@@ -42622,9 +44225,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a81
+      x-api-v1-scopes: &a82
         - analysis:write
-      x-required-scopes: *a81
+      x-required-scopes: *a82
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/goals:
     get:
@@ -42893,9 +44496,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a82
+      x-api-v1-scopes: &a83
         - analysis:read
-      x-required-scopes: *a82
+      x-required-scopes: *a83
       x-api-v1-batch-eligible: false
     post:
       operationId: goals.create
@@ -43142,9 +44745,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a83
+      x-api-v1-scopes: &a84
         - analysis:write
-      x-required-scopes: *a83
+      x-required-scopes: *a84
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/goals/{goalId}:
     get:
@@ -43282,9 +44885,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a84
+      x-api-v1-scopes: &a85
         - analysis:read
-      x-required-scopes: *a84
+      x-required-scopes: *a85
       x-api-v1-batch-eligible: false
     patch:
       operationId: goals.update
@@ -43545,9 +45148,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a85
+      x-api-v1-scopes: &a86
         - analysis:write
-      x-required-scopes: *a85
+      x-required-scopes: *a86
       x-api-v1-batch-eligible: false
     delete:
       operationId: goals.delete
@@ -43699,9 +45302,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a86
+      x-api-v1-scopes: &a87
         - analysis:write
-      x-required-scopes: *a86
+      x-required-scopes: *a87
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/saved-filters:
     get:
@@ -44047,9 +45650,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a87
+      x-api-v1-scopes: &a88
         - analysis:read
-      x-required-scopes: *a87
+      x-required-scopes: *a88
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/saved-filters/{savedFilterId}:
     get:
@@ -44308,9 +45911,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a88
+      x-api-v1-scopes: &a89
         - analysis:read
-      x-required-scopes: *a88
+      x-required-scopes: *a89
       x-api-v1-batch-eligible: true
   /api/v1/batch:
     post:
@@ -44608,9 +46211,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a89
+      x-api-v1-scopes: &a90
         - analytics:read
-      x-required-scopes: *a89
+      x-required-scopes: *a90
       x-api-v1-batch-eligible: false
   /collect:
     post:
@@ -44620,7 +46223,7 @@ paths:
       tags:
         - Ingestion
       x-required-scopes: []
-      security: &a90 []
+      security: &a91 []
       requestBody:
         description: Tracker event payload. The tracker SDK is the authoritative
           producer for this ingestion protocol.
@@ -44631,7 +46234,7 @@ paths:
               additionalProperties: true
             example: {}
       responses:
-        "200": &a91
+        "200": &a92
           description: JSON response. The response shape is owned by the dashboard
             protocol and is not part of the public API v1 contract.
           content:
@@ -44639,7 +46242,7 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
-        "400": &a92
+        "400": &a93
           description: Error response.
           content:
             application/json:
@@ -44653,7 +46256,7 @@ paths:
       tags:
         - Ingestion
       x-required-scopes: []
-      security: *a90
+      security: *a91
       parameters:
         - name: siteId
           in: query
@@ -44701,10 +46304,10 @@ paths:
       tags:
         - Discovery
       x-required-scopes: []
-      security: *a90
+      security: *a91
       responses:
-        "200": *a91
-        "400": *a92
+        "200": *a92
+        "400": *a93
   /.well-known/skills.json:
     get:
       operationId: wellKnown.skills
@@ -44713,10 +46316,10 @@ paths:
       tags:
         - Discovery
       x-required-scopes: []
-      security: *a90
+      security: *a91
       responses:
-        "200": *a91
-        "400": *a92
+        "200": *a92
+        "400": *a93
   /.well-known/health:
     get:
       operationId: wellKnown.health
@@ -44725,10 +46328,10 @@ paths:
       tags:
         - Health
       x-required-scopes: []
-      security: *a90
+      security: *a91
       responses:
-        "200": *a91
-        "400": *a92
+        "200": *a92
+        "400": *a93
 components:
   schemas:
     Meta:
@@ -46555,6 +48158,22 @@ components:
         - from
         - to
       additionalProperties: false
+    SiteAnalyticsExploreReferenceTimeRange:
+      type: object
+      properties:
+        from:
+          $ref: "#/components/schemas/IsoDateTime2"
+        to:
+          $ref: "#/components/schemas/IsoDateTime2"
+        timeZone:
+          type: string
+          minLength: 1
+          maxLength: 64
+      required:
+        - from
+        - to
+        - timeZone
+      additionalProperties: false
     AnalyticsValue2:
       type: object
       properties:
@@ -46784,6 +48403,14 @@ components:
           $ref: "#/components/schemas/AnalyticsComparisonMetrics"
       required:
         - metrics
+      additionalProperties: false
+    SiteAnalyticsExploreComparison:
+      type: object
+      properties:
+        referenceTimeRange:
+          $ref: "#/components/schemas/SiteAnalyticsExploreReferenceTimeRange"
+      required:
+        - referenceTimeRange
       additionalProperties: false
     AnalyticsComparisonTrend3:
       anyOf:
@@ -48205,6 +49832,63 @@ components:
           - type
           - description
         additionalProperties: false
+    SiteAnalyticsExploreRows:
+      type: array
+      items:
+        type: object
+        properties:
+          key:
+            type: string
+          dimensions:
+            type: object
+            propertyNames:
+              type: string
+            additionalProperties:
+              oneOf:
+                - type: object
+                  properties:
+                    kind:
+                      type: string
+                      const: value
+                    value:
+                      type:
+                        - string
+                        - number
+                        - boolean
+                  required:
+                    - kind
+                    - value
+                  additionalProperties: false
+                - type: object
+                  properties:
+                    kind:
+                      type: string
+                      const: "null"
+                  required:
+                    - kind
+                  additionalProperties: false
+                - type: object
+                  properties:
+                    kind:
+                      type: string
+                      const: missing
+                  required:
+                    - kind
+                  additionalProperties: false
+          measures:
+            type: object
+            propertyNames:
+              type: string
+            additionalProperties:
+              type:
+                - number
+                - string
+                - "null"
+        required:
+          - key
+          - dimensions
+          - measures
+        additionalProperties: false
     SiteAnalyticsValue4:
       type: array
       items:
@@ -48420,6 +50104,10 @@ components:
             - kind
             - path
           additionalProperties: false
+    SiteAnalyticsExploreTimeRange:
+      oneOf:
+        - $ref: "#/components/schemas/AnalyticsTimeRange"
+        - $ref: "#/components/schemas/AnalyticsTimeRange3"
     AnalyticsTimeRange7:
       oneOf:
         - $ref: "#/components/schemas/AnalyticsTimeRange2"

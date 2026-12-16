@@ -67,6 +67,7 @@ export function isDemoLocalMutationPath(
   path: string,
   method: DemoMutationMethod,
 ): boolean {
+  if (path === "/api/private/explore") return method === "POST";
   if (path === "/api/private/goals" || path === "/api/private/funnels")
     return method === "POST" || method === "PATCH" || method === "DELETE";
   if (path === "/api/private/saved-filters") return method === "POST";

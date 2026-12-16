@@ -630,6 +630,17 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   },
 
   /* Events */
+  "site.analytics.explore": {
+    summary: "Explore visits or events",
+    description:
+      "Runs bounded, site-scoped aggregates on either the complete visit population or selected events. Event visit grain only includes visits linked to selected events. Grain and filter scope are independent. Visits without events are included by source=visit; standalone events never create visits. Send the original request and the returned nextCursor for subsequent pages (the clock is frozen, not the database). Payload filters and projections need both analytics_detail:read and event_schema:read for OAuth; saved filters require analysis:read. Monetary values are integer minor-unit strings where available; different currencies are never combined.",
+    requestExample: {
+      timeRange: last7Days,
+      source: "visit",
+      measures: [{ id: "views", operation: "metric", metric: "views" }],
+      dimensions: [{ id: "page", field: { kind: "visit", field: "pathname" } }],
+    },
+  },
   "site.analytics.eventsSummary": {
     summary: "Get events summary",
     description:

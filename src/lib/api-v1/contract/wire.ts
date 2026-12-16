@@ -7,6 +7,10 @@ import {
   SavedFilterPageSchema,
 } from "@/lib/api-v1/contract/resources";
 import {
+  ExploreColumnSchema,
+  ExploreRowSchema,
+} from "@/lib/edge/analytics/contract/operations/explore";
+import {
   ActiveVisitorsSchema,
   RealtimeEventSchema,
   RealtimeSnapshotDataSchema,
@@ -79,6 +83,29 @@ export const AnalyticsPaginationSchema = z
   })
   .strict();
 export type AnalyticsPagination = z.infer<typeof AnalyticsPaginationSchema>;
+const ExploreResultSchema = z.strictObject({
+  source: z.enum(["visit", "event"]),
+  columns: z.array(ExploreColumnSchema),
+  rows: z.array(ExploreRowSchema),
+  pagination: AnalyticsPaginationSchema,
+  comparison: z
+    .strictObject({
+      referenceTime: z.strictObject({
+        range: z.strictObject({
+          startMs: z.number().int(),
+          endExclusiveMs: z.number().int(),
+        }),
+        reportingTimeZone: z.string(),
+        capturedAtMs: z.number().int(),
+      }),
+      rows: z.array(ExploreRowSchema),
+    })
+    .optional(),
+});
+export const AnalyticsExploreResponseSchema = apiV1SuccessEnvelopeSchema(
+  ExploreResultSchema,
+  ApiV1AnalyticsResponseMetaSchema,
+);
 export const TypedBatchItemResponseSchema = z
   .object({
     id: z.string().min(1),
