@@ -153,6 +153,39 @@ export const queryDetails = {
       "Use value (not display label) in the filter. Occurrences are not necessarily unique visitors.",
     ],
   },
+  explore: {
+    parameters: {
+      source:
+        "Required: visit or event. Select the corresponding schema branch.",
+      grain: "Visit uses visit; Event uses event or linked visit grain.",
+      eventTargets:
+        "Event source only: optional 1–50 observed event identities.",
+      measures:
+        "1–5 unique named measures using the selected source's metric or aggregate contract.",
+      dimensions:
+        "At most three named dimensions supported by the source and permission-aware capability list. IDs must not collide with measures.",
+      interval:
+        "Specify exactly when a visitedAt or occurredAt dimension is requested, according to source.",
+      page: "Optional limit 1–100 (default 50); pass the returned cursor unchanged with the same query.",
+      sort: "Optional declared column ID and asc/desc.",
+      comparison:
+        "Optional explicit reference time range and comparison parameters from the schema; bounded first-page query, incompatible with cursor continuation.",
+    },
+    resultFields: {
+      "data.source": "Visit or Event fact source.",
+      "data.columns[]": "Declared IDs, roles, types, units and nullability.",
+      "data.rows[]":
+        "Dimension cells and measure values keyed by declared column ID.",
+      "data.pagination": "Bounded page continuation.",
+      "data.comparison": "Optional reference time and reference rows.",
+    },
+    interpretation: [
+      "Source, grain and filter scope are separate. Standalone events do not create visits or sessions. Distinct counts and rates cannot be added across groups.",
+      "Visit bounces use qualifying single-visit sessions in the entire unfiltered window; divide by distinct Visit sessions in each group. Empty denominator is null.",
+      "Event evidence incurs bounded raw budgets; exceeding the budget is an error, not partial totals. Visit-only queries do not incur Event budgets.",
+      "Exact money amounts are integer minor-unit text; do not mix currencies. OAuth payload projection requires event_schema:read and analytics_detail:read. See capabilities for permitted fields.",
+    ],
+  },
   event_trend: {
     parameters: {
       interval: "hour/day/week/month; default day.",

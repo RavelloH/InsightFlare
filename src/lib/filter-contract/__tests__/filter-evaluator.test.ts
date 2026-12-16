@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   analyticsFilterRegistry,
+  assertFilterAudience,
   evaluateFilterDocument,
   type FilterEvaluationDataset,
   type FilterEvaluationEntity,
+  formatFilterDsl,
   parseFilterDsl,
 } from "@/lib/filter-contract";
 
@@ -45,6 +47,72 @@ function event(
     payload,
   };
 }
+
+it("keeps tagged identity and source through visual DSL roundtrip and real evaluation", () => {
+  const visits = [page("v", 10, "s", "u"), page("only-page", 11, "s2", "u2")];
+  const document = parseFilterDsl(
+    'event.key eq "system:@purchase" AND NOT (event.source eq "unknown")',
+    analyticsFilterRegistry,
+  );
+  expect(
+    parseFilterDsl(formatFilterDsl(document), analyticsFilterRegistry),
+  ).toEqual(document);
+  expect(() =>
+    assertFilterAudience(document, analyticsFilterRegistry, "public-share"),
+  ).toThrow();
+  expect(() =>
+    assertFilterAudience(
+      document,
+      analyticsFilterRegistry,
+      "private-dashboard",
+    ),
+  ).not.toThrow();
+  const evaluate = (dsl: string, scope: "event" | "session") =>
+    evaluateFilterDocument(
+      parseFilterDsl(dsl, analyticsFilterRegistry),
+      {
+        pages: visits,
+        coverageRange: { startMs: 0, endExclusiveMs: 50 },
+        events: [
+          {
+            ...event("system", "@purchase", 20, "s", "u"),
+            visitId: "v",
+            fields: {
+              "event.key": "system:@purchase",
+              "event.source": "server",
+            },
+          },
+          {
+            ...event("legacy", "@purchase", 24, "s", "u"),
+            visitId: "v",
+            fields: {
+              "event.name": "@purchase",
+              "event.key": "custom:@purchase",
+              "event.source": "unknown",
+            },
+          },
+        ],
+      },
+      {
+        scope,
+        candidateRange: { startMs: 0, endExclusiveMs: 50 },
+        reportingTimeZone: "UTC",
+        capturedAtMs: 49,
+      },
+    );
+  expect([
+    ...evaluate(formatFilterDsl(document), "event").matchingEventIds,
+  ]).toEqual(["system"]);
+  expect([
+    ...evaluate('event.name eq "@purchase"', "event").matchingEventIds,
+  ]).toEqual(["legacy"]);
+  expect([
+    ...evaluate(
+      'count(EVENT { $.key eq "custom:@purchase" AND $.source eq "unknown" }) gte 1',
+      "session",
+    ).matchingVisitIds,
+  ]).toEqual(["v"]);
+});
 
 const fixture: FilterEvaluationDataset = {
   pages: [
@@ -2608,6 +2676,69 @@ describe("filter evaluator", () => {
         reportingTimeZone: "UTC",
         capturedAtMs: 80,
         maxActivities: 1,
+      }),
+    ).toThrow("filter_activity_limit_exceeded");
+  });
+
+  it("matches an identityless Event only against its own tagged key and source", () => {
+    const standalone = (
+      id: string,
+      key: string,
+      source: string,
+    ): FilterEvaluationEntity => ({
+      kind: "event",
+      id,
+      time: 10,
+      fields: { "event.key": key, "event.source": source },
+    });
+    const result = evaluateFilterDocument(
+      parseFilterDsl(
+        'EVENT { $.key eq "custom:score" AND $.source eq "server" } exists',
+        analyticsFilterRegistry,
+      ),
+      {
+        pages: [],
+        events: [
+          standalone("score-server", "custom:score", "server"),
+          standalone("score-browser", "custom:score", "browser"),
+          standalone("other-server", "custom:other", "server"),
+        ],
+        coverageRange: { startMs: 0, endExclusiveMs: 20 },
+      },
+      {
+        scope: "event",
+        candidateRange: { startMs: 0, endExclusiveMs: 20 },
+        reportingTimeZone: "UTC",
+        capturedAtMs: 19,
+      },
+    );
+    expect(result.matchingEventIds).toEqual(new Set(["score-server"]));
+    expect(result.matchingVisitIds).toEqual(new Set());
+  });
+
+  it("rejects malformed explicit time and budgets the union of disjoint read and output activities", () => {
+    const document = parseFilterDsl(
+      "count(EVENT) gte 1",
+      analyticsFilterRegistry,
+    );
+    const options = {
+      scope: "event" as const,
+      candidateRange: { startMs: 25, endExclusiveMs: 28 },
+      readRange: { startMs: 0, endExclusiveMs: 6 },
+      reportingTimeZone: "UTC",
+      capturedAtMs: 99,
+    };
+    expect(() =>
+      evaluateFilterDocument(document, fixture, {
+        ...options,
+        filterRange: { startMs: 4, endExclusiveMs: 2 },
+      }),
+    ).toThrow("invalid_filter_range");
+    // One historical record fits independently; adding two output candidates does not.
+    expect(() =>
+      evaluateFilterDocument(document, fixture, {
+        ...options,
+        maxActivities: 2,
       }),
     ).toThrow("filter_activity_limit_exceeded");
   });

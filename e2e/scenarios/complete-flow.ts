@@ -7,6 +7,7 @@ import { registerBootstrapScenarios } from "./bootstrap";
 import { registerLayerSystemScenarios } from "./layer-system";
 import { registerNonFunnelCoverageScenarios } from "./non-funnel-coverage";
 import { registerNotificationScenarios } from "./notifications";
+import { registerP2AnalyticsScenario } from "./p2-analytics";
 import { registerPerceptionScenarios } from "./perception-search";
 import { registerPlatformIntegrationScenarios } from "./platform-integrations";
 import { registerSystemLifecycleScenarios } from "./system-lifecycle";
@@ -44,4 +45,5 @@ test.describe("InsightFlare independent E2E", () => {
   registerUiGalleryScenarios();
   registerOverviewPreviewScenario(context);
   registerRealtimeRevocationScenario(context);
+  registerP2AnalyticsScenario(context);
 });

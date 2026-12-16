@@ -57,6 +57,15 @@ export const queryGuides = {
     { field: "geo.country", limit: 20 },
     "Use discovered values as candidates, not a complete enumeration unless pagination finishes.",
   ),
+  explore: guide(
+    "Explore Visit or Event facts with explicit dimensions, measures and result grain.",
+    {
+      source: "visit",
+      measures: [{ id: "views", operation: "metric", metric: "views" }],
+    },
+    "Read the permission-aware capabilities and schema first. Source, result grain and filter scope are distinct. Event targets must be discovered, not invented. Use query directly; Explore is not batch eligible.",
+    "Visit counts include visits without events. Event at visit grain includes linked visits only. Never sum distinct counts or rates across groups.",
+  ),
   event_trend: guide(
     "Inspect event occurrence trends.",
     { interval: "day" },

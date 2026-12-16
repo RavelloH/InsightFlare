@@ -234,6 +234,11 @@ conditionDescription:
   filterNotEmpty: "{field} is not empty"
 filterBuilder:
   valueLocale: "en"
+  eventSourceValues:
+    browser: "Browser"
+    server: "Server"
+    internal: "Internal"
+    unknown: "Unknown"
   countrySearchPlaceholder: "Search by country name or code"
   fieldGroups:
     advanced: Advanced
@@ -287,6 +292,8 @@ filterBuilder:
     geo.organization: Network organization
     event.collection: Event collection
     event.name: Event name
+    event.key: "Event key"
+    event.source: "Event source"
     event.payload: Event properties
     page.durationMs: Time on page
     session.collection: Session collection
@@ -3917,6 +3924,8 @@ customDashboards:
     geo.timezone: "Time zone"
     geo.organization: "Organization"
     event.name: "Event name"
+    event.key: "Event key"
+    event.source: "Event source"
   visualizations:
     metric: "Metric"
     metric-list: "Metric group"

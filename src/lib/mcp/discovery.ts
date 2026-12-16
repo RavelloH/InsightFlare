@@ -15,6 +15,7 @@ import {
   type Tool,
   visible,
 } from "./contract";
+import { describeExplore } from "./explore-help";
 import { type Extra, extra, requiredScopes } from "./operations";
 
 export const staticDiscoveryTypes = new Set<string>([
@@ -167,6 +168,9 @@ export function describeMcpDiscovery(
                   : []),
               ]),
             ],
+            ...(id === "explore"
+              ? { capabilities: describeExplore(principal) }
+              : {}),
             help: { topic: "query", item: id },
           })),
           ...Object.keys(schemas)

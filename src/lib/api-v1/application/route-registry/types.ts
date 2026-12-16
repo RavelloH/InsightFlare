@@ -67,6 +67,7 @@ import type {
   AnalyticsEventsTimeseriesResponseSchema,
   AnalyticsEventTypeDetailResponseSchema,
   AnalyticsEventTypesResponseSchema,
+  AnalyticsExploreResponseSchema,
   AnalyticsFilterValuesResponseSchema,
   AnalyticsFunnelAnalysisResponseSchema,
   AnalyticsGoalSummaryResponseSchema,
@@ -318,22 +319,26 @@ export interface ApiV1AnalyticsPerformanceRouteDescriptor<Id extends string> {
     | typeof AnalyticsPerformanceBreakdownResponseSchema;
   readonly declaredErrors: readonly string[];
 }
+import type { SiteExploreQueryDtoSchema } from "@/lib/api-v1/contract/dto/explore";
 export interface ApiV1AnalyticsEventsRouteDescriptor<Id extends string> {
   readonly id: Id;
   readonly lifecycle: ApiV1RouteLifecycle;
   readonly method: "POST";
   readonly path: string;
   readonly operationId:
+    | "site.analytics.explore"
     | "site.analytics.eventsSummary"
     | "site.analytics.eventsTimeseries"
     | "site.analytics.revenueSummary";
   readonly scopes: readonly string[];
   readonly conditionalScopes?: ApiV1AnalyticsRouteDescriptor<string>["conditionalScopes"];
   readonly requestSchema:
+    | typeof SiteExploreQueryDtoSchema
     | typeof SiteEventsSummaryQueryDtoSchema
     | typeof SiteEventsTimeseriesQueryDtoSchema
     | typeof SiteRevenueSummaryQueryDtoSchema;
   readonly responseSchema:
+    | typeof AnalyticsExploreResponseSchema
     | typeof AnalyticsEventsSummaryResponseSchema
     | typeof AnalyticsEventsTimeseriesResponseSchema
     | typeof AnalyticsRevenueSummaryResponseSchema;

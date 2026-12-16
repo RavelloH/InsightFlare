@@ -253,6 +253,8 @@ export function parseFilterOptionKey(url: URL): FilterOptionKey | null {
     "geo.timeZone",
     "geo.organization",
     "event.name",
+    "event.key",
+    "event.source",
   ];
   return keys.includes(raw as FilterOptionKey)
     ? (raw as FilterOptionKey)

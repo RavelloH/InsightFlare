@@ -1182,7 +1182,8 @@ export function filterDocumentHasSimpleEventFacts(
     const target = expression.target;
     return (
       target.kind === "event-payload" ||
-      (target.kind === "field" && target.field === "event.name")
+      (target.kind === "field" &&
+        ["event.name", "event.key", "event.source"].includes(target.field))
     );
   };
   return contains(document.root);

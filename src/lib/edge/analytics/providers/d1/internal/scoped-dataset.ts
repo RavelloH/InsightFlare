@@ -61,6 +61,8 @@ export interface ScopedDatasetSql {
   readonly sessionRelation: string;
   readonly visitorRelation: string;
   readonly scope: FilterScope;
+  /** Present for the Visit-only Explore reader; otherwise the relation bundle is complete. */
+  readonly visitReadsEventFacts?: boolean;
   /** True only for the canonical materialized legacy Event qualification path. */
   readonly materializedEventFacts?: boolean;
   /** Canonical primary-key observations, with no amplifying qualification joins. */
@@ -86,6 +88,8 @@ export interface ScopedDatasetCompilerInput {
   readonly compatibilityEventSource?: boolean;
   /** Reader-proven hint; do not inline for other consumers of the shared dataset. */
   readonly inlineVisitEvidence?: boolean;
+  /** The reader consumes only visitRelation, never the Event/entity projections. */
+  readonly visitReportOnly?: boolean;
 }
 
 export function scopedDatasetFor(
@@ -93,7 +97,10 @@ export function scopedDatasetFor(
   window: QueryWindow,
   filters: FilterDocument,
   target?: ScopedDatasetTarget,
-  options?: { readonly inlineVisitEvidence?: boolean },
+  options?: {
+    readonly inlineVisitEvidence?: boolean;
+    readonly visitReportOnly?: boolean;
+  },
 ): ScopedDatasetSql | null {
   const metadata = scopedFilterMetadata(filters);
   return metadata
@@ -104,6 +111,7 @@ export function scopedDatasetFor(
         window,
         target,
         inlineVisitEvidence: options?.inlineVisitEvidence,
+        visitReportOnly: options?.visitReportOnly,
       })
     : null;
 }
@@ -169,9 +177,9 @@ export function scopedDatasetForUnpreparedReader(
     compatibilityEventSource: true,
   });
 }
-function emptyEventSourceCte(): string {
+function emptyEventSourceCte(relation = "scope_raw_events"): string {
   return `
-scope_raw_events AS MATERIALIZED (
+${relation} AS MATERIALIZED (
   SELECT
     CAST(NULL AS INTEGER) AS event_pk,
     CAST(NULL AS TEXT) AS event_id,
@@ -181,7 +189,11 @@ scope_raw_events AS MATERIALIZED (
     CAST(NULL AS TEXT) AS event_data_json,
     CAST(NULL AS TEXT) AS event_name,
     CAST(NULL AS INTEGER) AS event_system,
+    CAST(NULL AS TEXT) AS event_source,
     CAST(NULL AS INTEGER) AS occurred_at,
+    CAST(NULL AS INTEGER) AS received_at,
+    CAST(NULL AS INTEGER) AS sequence,
+    CAST(NULL AS INTEGER) AS node_count,
     CAST(NULL AS TEXT) AS visitor_id,
     CAST(NULL AS TEXT) AS session_id,
     CAST(NULL AS TEXT) AS pathname,
@@ -348,6 +360,7 @@ function eventSource(
     '{}' AS event_data_json,
     cen.name AS event_name,
     (ce.event_name_id < 0) AS event_system,
+    ce.source AS event_source,
     ce.occurred_at,
     ${EVENT_VISITOR_ID_SQL} AS visitor_id,
     ${EVENT_SESSION_ID_SQL} AS session_id,
@@ -1261,6 +1274,7 @@ function buildFilterSqlDomains(
   time: QueryTime,
   target?: ScopedDatasetTarget,
   preserveSessionTimeline = false,
+  omitEventFacts = false,
 ): FilterSqlDomains {
   const queryStart = input.window.startMs;
   const queryEnd = input.window.endExclusiveMs;
@@ -1328,20 +1342,24 @@ function buildFilterSqlDomains(
       ),
       boundCte(
         readEvents,
-        eventSource(
-          input.siteIds,
-          input.compatibilityEventSource,
-          target,
-        ).replace(
-          "scope_raw_events AS MATERIALIZED",
-          `${readEvents} AS MATERIALIZED`,
-        ),
-        [
-          ...input.siteIds,
-          readStart,
-          readEnd,
-          ...(target ? [target.value] : []),
-        ],
+        omitEventFacts
+          ? emptyEventSourceCte(readEvents)
+          : eventSource(
+              input.siteIds,
+              input.compatibilityEventSource,
+              target,
+            ).replace(
+              "scope_raw_events AS MATERIALIZED",
+              `${readEvents} AS MATERIALIZED`,
+            ),
+        omitEventFacts
+          ? []
+          : [
+              ...input.siteIds,
+              readStart,
+              readEnd,
+              ...(target ? [target.value] : []),
+            ],
       ),
     );
   }
@@ -1825,6 +1843,117 @@ function localRelationExpression(
   return localRelationTarget(expression.target, current, proof);
 }
 /**
+ * In observation scope an Event may qualify its linked Visit. A Visit-only
+ * expression is invariant under that substitution: linked Events carry the
+ * same Visit attributes and Session/Page relationship. Bare occurrence time
+ * and adjacency are not invariant. Entity membership can also use independent
+ * Events to establish the Session/Visitor universe, so retain it unchanged.
+ */
+export function visitReportCanOmitEvents(
+  input: Pick<ScopedDatasetCompilerInput, "filters" | "plan">,
+): boolean {
+  const time = scopedFilterMetadata(input.filters)?.time;
+  // Visit started_at and linked Event occurred_at are not interchangeable when
+  // the planner attaches a distinct observation domain.
+  if (time?.filterRange || time?.filterRangeEmpty) return false;
+  const root = input.filters.root;
+  if (!root) return true;
+  if (input.plan.mode !== "observation" || input.plan.scope !== "event")
+    return false;
+
+  const bindsPage = (target: FilterTargetExpression): boolean => {
+    if (target.kind === "entity-root") return target.entity === "page";
+    if (target.kind === "selector" || target.kind === "window")
+      return bindsPage(target.collection);
+    return false;
+  };
+  const visitTarget = (
+    target: FilterTargetExpression,
+    currentIsPage: boolean,
+  ): boolean => {
+    const canRead = (item: FilterTargetExpression) =>
+      visitTarget(item, currentIsPage);
+    switch (target.kind) {
+      case "field":
+        return analyticsFilterDefinition(target.field)?.source === "visit";
+      case "entity-root":
+        return target.entity === "page";
+      case "context-root":
+        return (
+          target.context === "period" ||
+          target.context === "bucket" ||
+          (target.context === "current" && currentIsPage)
+        );
+      case "duration":
+      case "time-anchor":
+        return true;
+      case "context-intrinsic":
+        return target.intrinsic === "items";
+      case "member":
+        return canRead(target.object);
+      case "selector":
+        return (
+          canRead(target.collection) &&
+          visitExpression(target.predicate, bindsPage(target.collection))
+        );
+      case "projection":
+        return target.member !== "payload" && canRead(target.collection);
+      case "occurrence-time":
+      case "reducer":
+      case "bucket":
+        return canRead(target.input);
+      case "periods":
+        return canRead(target.collection);
+      case "arithmetic":
+        return canRead(target.left) && canRead(target.right);
+      case "window":
+        return canRead(target.collection) && canRead(target.anchor);
+      default:
+        // Event/current Payload, relation expressions and any future construct
+        // are not proven Visit-only.
+        return false;
+    }
+  };
+  // Check both sides, including list/range operands. Today the canonical
+  // DSL only permits temporal RHS expressions; an unproven AST must never
+  // acquire the Visit-only source optimization if that surface is extended.
+  const visitValue = (value: unknown, currentIsPage: boolean): boolean => {
+    if (Array.isArray(value)) {
+      return value.every((item) => visitValue(item, currentIsPage));
+    }
+    if (value && typeof value === "object") {
+      return (
+        "kind" in value &&
+        visitTarget(value as FilterTargetExpression, currentIsPage)
+      );
+    }
+    return (
+      value === null ||
+      value === undefined ||
+      typeof value === "boolean" ||
+      typeof value === "number" ||
+      typeof value === "string"
+    );
+  };
+  const visitExpression = (
+    expression: FilterExpression,
+    currentIsPage: boolean,
+  ): boolean => {
+    if (expression.kind === "condition")
+      return (
+        visitTarget(expression.target, currentIsPage) &&
+        visitValue(expression.value, currentIsPage)
+      );
+    if (expression.kind === "not")
+      return visitExpression(expression.child, currentIsPage);
+    return expression.children.every((child) =>
+      visitExpression(child, currentIsPage),
+    );
+  };
+  return visitExpression(root, false);
+}
+
+/**
  * Compile the one relation bundle consumed by historical D1 providers.
  * Raw sources, entity universes, and membership sets stay inside this
  * compiler; the returned relations are already resolved to one scope.
@@ -1848,6 +1977,8 @@ export function compileScopedDatasetSql(
   const advanced =
     input.filters.root !== null &&
     filterDocumentUsesAdvancedExpressions(input.filters);
+  const omitEventFacts =
+    input.visitReportOnly === true && visitReportCanOmitEvents(input);
   const targetEvidence =
     input.target && input.filters.root && !advanced
       ? targetMembershipEvidence(input.filters.root, input.target.type)
@@ -1878,6 +2009,7 @@ export function compileScopedDatasetSql(
         metadata!.time,
         target,
         relationProof.needsAdjacency,
+        omitEventFacts,
       )
     : undefined;
   // Both observation predicates read the same linked Visit columns. An
@@ -2001,22 +2133,26 @@ scope_final_events AS (
     ),
     boundCte(
       "scope_raw_events",
-      allowSourceInlining
-        ? eventSource(
-            input.siteIds,
-            input.compatibilityEventSource,
-            target,
-          ).replace(
-            "scope_raw_events AS MATERIALIZED (",
-            "scope_raw_events AS (",
-          )
-        : eventSource(input.siteIds, input.compatibilityEventSource, target),
-      [
-        ...input.siteIds,
-        input.window.startMs,
-        input.window.endExclusiveMs,
-        ...(target ? [target.value] : []),
-      ],
+      omitEventFacts
+        ? emptyEventSourceCte()
+        : allowSourceInlining
+          ? eventSource(
+              input.siteIds,
+              input.compatibilityEventSource,
+              target,
+            ).replace(
+              "scope_raw_events AS MATERIALIZED (",
+              "scope_raw_events AS (",
+            )
+          : eventSource(input.siteIds, input.compatibilityEventSource, target),
+      omitEventFacts
+        ? []
+        : [
+            ...input.siteIds,
+            input.window.startMs,
+            input.window.endExclusiveMs,
+            ...(target ? [target.value] : []),
+          ],
     ),
     boundCte(
       "visit_source",
@@ -2086,6 +2222,7 @@ scope_final_visitors AS (
     sessionRelation: "scope_final_sessions",
     visitorRelation: "scope_final_visitors",
     scope: input.plan.scope,
+    ...(input.visitReportOnly ? { visitReadsEventFacts: !omitEventFacts } : {}),
     // Canonical raw Visits and Events have unique primary/source IDs.
     // Observation qualification projects those IDs with WHERE predicates;
     // matching Visit IDs use UNION. Entity membership leaves deduplicate

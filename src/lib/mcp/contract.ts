@@ -7,6 +7,7 @@ import {
   SiteQueryFilterDtoSchema,
 } from "@/lib/api-v1/contract/dto/analytics";
 import { analyticsFilterFieldsForPrincipal } from "@/lib/edge/analytics/contract/filter-access";
+import { ExploreParamsSchema } from "@/lib/edge/analytics/contract/operations/explore";
 import { aggregateFields } from "@/lib/edge/auth/principal";
 
 import {
@@ -65,6 +66,7 @@ export const registry = {
     subject: "site",
     scope: "analytics:read",
   },
+  explore: { operation: "explore", subject: "site", scope: "analytics:read" },
   event_trend: {
     operation: "event-trend",
     subject: "site",
@@ -222,6 +224,7 @@ export const options = {
     field: dimension,
     search: z.string().max(96).optional(),
   }),
+  explore: ExploreParamsSchema,
   event_trend: z.strictObject({ interval }),
   event_types: z.strictObject(list),
   event_detail: z.strictObject({ eventName: resourceId, interval }),
@@ -316,7 +319,12 @@ export const schemas = {
   query,
   query_batch: z.strictObject({
     queries: z
-      .array(query.extend({ id: z.string().min(1).max(64) }))
+      .array(
+        query.extend({
+          id: z.string().min(1).max(64),
+          type: queryTypes.exclude(["explore"]),
+        }),
+      )
       .min(1)
       .max(8),
   }),

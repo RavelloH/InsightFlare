@@ -6,6 +6,7 @@ import {
 } from "@/lib/edge/analytics/contract";
 import { eventKeySql } from "@/lib/edge/analytics/contract/event-identity";
 import type { Env } from "@/lib/edge/types";
+import { systemEventRegistry } from "@/lib/events/registry";
 
 import type {
   DimensionRow,
@@ -42,6 +43,8 @@ export interface EventTypeReadOptions {
    * addresses ordinary names only, so system identities are never offered.
    */
   readonly ordinaryOnly?: boolean;
+  /** Key suggestions include tagged names; never suggest unknown system names. */
+  readonly taggedKeys?: boolean;
 }
 
 function eventTypeRow(row: Record<string, unknown>): DimensionRow {
@@ -78,7 +81,7 @@ function eventTypeCursorBinding(
 ): Promise<string> {
   return paginationBindingForWindow(window, [
     "analytics-event-types-v2",
-    options?.ordinaryOnly ? "ordinary" : "all",
+    options?.ordinaryOnly ? "ordinary" : options?.taggedKeys ? "tagged" : "all",
     audience,
     siteId,
     window.startMs,
@@ -90,6 +93,23 @@ function eventTypeCursorBinding(
   ]);
 }
 
+const REGISTERED_EVENT_NAMES = systemEventRegistry.definitions.map(
+  ({ name }) => name,
+);
+function eventTypeSuggestionWhere(options?: EventTypeReadOptions): string {
+  if (!options?.taggedKeys) return "";
+  if (!REGISTERED_EVENT_NAMES.length) return "AND system = 0";
+  return (
+    "AND (system = 0 OR value IN (" +
+    REGISTERED_EVENT_NAMES.map(() => "?").join(", ") +
+    "))"
+  );
+}
+function eventTypeSearchExpression(options?: EventTypeReadOptions): string {
+  return options?.taggedKeys
+    ? "(CASE WHEN system = 1 THEN 'system:' ELSE 'custom:' END || value)"
+    : "value";
+}
 function searchPattern(search?: string): string | null {
   const normalized = search?.trim().toLowerCase();
   return normalized
@@ -129,13 +149,15 @@ event_rollup AS (
 SELECT value, system, views, sessions, visitors
 FROM event_rollup
 WHERE TRIM(value) != ''
-${search ? "AND LOWER(value) LIKE ? ESCAPE '\\'" : ""}
+${eventTypeSuggestionWhere(options)}
+${search ? "AND LOWER(" + eventTypeSearchExpression(options) + ") LIKE ? ESCAPE '\\'" : ""}
 ORDER BY views DESC, sessions DESC, value ASC, system ASC
 ${limitClause}
 `;
   return (
     await queryD1All<Record<string, unknown>>(env, sql, [
       ...source.bindings,
+      ...(options?.taggedKeys ? REGISTERED_EVENT_NAMES : []),
       ...(search
         ? [
             `%${search
@@ -214,7 +236,8 @@ event_rollup AS (
 SELECT value, system, views, sessions, visitors
 FROM event_rollup
 WHERE TRIM(value) != ''
-${pattern ? "AND LOWER(value) LIKE ? ESCAPE '\\'" : ""}
+${eventTypeSuggestionWhere(options)}
+${pattern ? "AND LOWER(" + eventTypeSearchExpression(options) + ") LIKE ? ESCAPE '\\'" : ""}
 ${cursorClause}
 ORDER BY views DESC, sessions DESC, value ASC, system ASC
 LIMIT ?
@@ -235,6 +258,7 @@ LIMIT ?
     : [];
   const rows = await queryD1All<Record<string, unknown>>(env, sql, [
     ...source.bindings,
+    ...(options?.taggedKeys ? REGISTERED_EVENT_NAMES : []),
     ...(pattern ? [pattern] : []),
     ...cursorBindings,
     limit + 1,

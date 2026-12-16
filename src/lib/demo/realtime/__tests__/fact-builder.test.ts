@@ -519,6 +519,53 @@ describe("mock/fact-builder", () => {
       expect(m.approximateVisitors).toBe(false);
     });
 
+    it("does not turn a multi-page Demo session into a bounce when a page is excluded", () => {
+      const dataset = emptyDemoFactDataset(0, 100);
+      dataset.visits.push(
+        makeVisit({
+          visitId: "home",
+          sessionId: "multi",
+          pathname: "/home",
+          startedAt: 10,
+        }),
+        makeVisit({
+          visitId: "away",
+          sessionId: "multi",
+          pathname: "/other",
+          startedAt: 20,
+        }),
+        makeVisit({
+          visitId: "only",
+          sessionId: "single",
+          pathname: "/home",
+          startedAt: 30,
+        }),
+      );
+      dataset.sessions.set("multi", {
+        sessionId: "multi",
+        visitorId: "u1",
+        entryPath: "/home",
+        exitPath: "/other",
+        bounce: false,
+        weight: 1,
+      });
+      dataset.sessions.set("single", {
+        sessionId: "single",
+        visitorId: "u1",
+        entryPath: "/home",
+        exitPath: "/home",
+        bounce: true,
+        weight: 1,
+      });
+      const filtered = applyDemoFilters(dataset, { path: "/home" });
+      expect(aggregateOverviewMetrics(dataset, filtered)).toMatchObject({
+        views: 2,
+        sessions: 2,
+        bounces: 1,
+        bounceRate: 0.5,
+      });
+    });
+
     it("returns zeros for an empty filtered set", () => {
       const empty: DemoFilteredFacts = {
         visits: [],

@@ -186,7 +186,7 @@ describe("agent help contracts", () => {
       expect(h.summary, item).toBeTruthy();
       expect(h.notes.length, item).toBeGreaterThan(0);
       expect(Object.keys(h.parameters).sort(), item).toEqual(
-        Object.keys(schema.properties ?? {}).sort(),
+        schemaKeys(schema),
       );
       expect(Object.keys(h.resultFields).length, item).toBeGreaterThan(0);
       expect(h.interpretation.length, item).toBeGreaterThan(0);

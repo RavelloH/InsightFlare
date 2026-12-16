@@ -232,6 +232,13 @@ export const apiV1GeneratedRouteMetadata = {
     path: "/api/v1/sites/{siteId}/analytics/performance/breakdowns/{dimension}",
     lifecycle: "exposed",
   },
+  "site.analytics.explore": {
+    id: "site.analytics.explore",
+    operationId: "site.analytics.explore",
+    method: "POST",
+    path: "/api/v1/sites/{siteId}/analytics/explore",
+    lifecycle: "exposed",
+  },
   "site.analytics.eventsSummary": {
     id: "site.analytics.eventsSummary",
     operationId: "site.analytics.eventsSummary",

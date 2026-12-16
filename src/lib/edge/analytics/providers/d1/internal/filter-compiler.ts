@@ -1,5 +1,6 @@
 import { buildTrafficChannelSqlExpression } from "@/lib/analytics/traffic-channel-rules";
 import { browserEngineCaseSql } from "@/lib/browser-engine";
+import { eventKeySql } from "@/lib/edge/analytics/contract/event-identity";
 import {
   analyticsFilterDefinition,
   analyticsFilterRegistry,
@@ -125,6 +126,8 @@ function directColumn(
   // ids) are never matched by a name, even a historical "@purchase".
   if (strategy === "event.name")
     return `CASE WHEN ${compiler.eventAlias}.event_system = 0 THEN ${compiler.eventAlias}.event_name END`;
+  if (strategy === "event.key") return eventKeySql(compiler.eventAlias);
+  if (strategy === "event.source") return `${compiler.eventAlias}.event_source`;
   if (strategy === "derived.trafficChannel") {
     if (compiler.sessionAttribution) {
       const channel = (alias: string) =>

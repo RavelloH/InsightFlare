@@ -72,6 +72,7 @@ import {
   type SiteVisitorsSearchQueryDto,
   SiteVisitorsSearchQueryDtoSchema,
 } from "@/lib/api-v1/contract/dto/analytics";
+import { SiteExploreQueryDtoSchema } from "@/lib/api-v1/contract/dto/explore";
 import {
   type ApiV1ErrorIssue,
   apiV1ErrorRegistry,
@@ -79,6 +80,7 @@ import {
   fromRequestBodyError,
   fromZodIssues,
 } from "@/lib/api-v1/contract/errors";
+import { fromAnalyticsDomainError } from "@/lib/api-v1/contract/errors";
 import type { AnalyticsOperationId } from "@/lib/edge/analytics/application/operation-registry";
 import { wrapAnalyticsPage } from "@/lib/edge/analytics/application/page-snapshot";
 import type { AnalyticsQueryExecutor } from "@/lib/edge/analytics/composition/query-runtime";
@@ -88,6 +90,7 @@ import {
   isReportingTimeZone,
   parseApiV1FilterDocument,
 } from "@/lib/edge/analytics/contract";
+import { assertAnalyticsFilterAccess } from "@/lib/edge/analytics/contract/filter-access";
 import {
   type ApiKeyPrincipal,
   canAccessSiteId,
@@ -99,6 +102,11 @@ import {
 import type { PageRequest } from "@/lib/pagination";
 import type { SecretSource } from "@/lib/secrets";
 
+import {
+  executeAuthorizedExplore,
+  explorePrincipalContext,
+  explorePrincipalIdentity,
+} from "./explore";
 import { createApiV1SiteQueryContext } from "./query-context";
 const MAX_BODY_BYTES = 64 * 1024;
 export interface SiteListReaderInput {
@@ -1212,4 +1220,133 @@ export function handlePlannedSiteRealtimeSessions(
     undefined,
     { source: "realtime" },
   );
+}
+
+/** Public Explore uses the same authorized service as MCP and the private UI. */
+export async function handleSiteExplore(
+  request: Request,
+  principal: AnalyticsPrincipal,
+  siteId: string,
+  executor: AnalyticsQueryExecutor,
+  execution: ExecutionContext,
+  definitions?: AnalysisDefinitionReader,
+): Promise<Response> {
+  if (request.method !== "POST") {
+    const result = errorResponse("method_not_allowed");
+    result.headers.set("Allow", "POST");
+    return result;
+  }
+  if (
+    request.headers.has("content-encoding") ||
+    request.headers
+      .get("content-type")
+      ?.split(";", 1)[0]
+      ?.trim()
+      .toLowerCase() !== "application/json"
+  )
+    return errorResponse("unsupported_media_type");
+  if (!acceptsJson(request)) return errorResponse("not_acceptable");
+  const trusted = explorePrincipalContext(principal, siteId);
+  if (!trusted.ok)
+    return errorResponse(
+      trusted.error === "site_not_found"
+        ? "resource_not_found"
+        : "missing_scope",
+    );
+  let raw: unknown;
+  try {
+    raw = await readBody(request);
+  } catch (error) {
+    return errorResponse("validation_failed", fromRequestBodyError(error));
+  }
+  const parsed = SiteExploreQueryDtoSchema.safeParse(raw);
+  if (!parsed.success)
+    return errorResponse(
+      "validation_failed",
+      fromZodIssues(parsed.error.issues),
+    );
+  const input = parsed.data;
+  if (
+    input.filter?.type === "saved" &&
+    !principal.scopes.includes("analysis:read")
+  )
+    return errorResponse("missing_scope");
+  try {
+    const filters = await resolveFilter(
+      input,
+      siteId,
+      definitions,
+      execution.signal,
+    );
+    if (!filters)
+      return errorResponse(
+        input.filter?.type === "saved"
+          ? "resource_not_found"
+          : "validation_failed",
+      );
+    try {
+      assertAnalyticsFilterAccess(
+        filters,
+        {
+          kind: "kind" in principal ? "oauth" : "apiKey",
+          scopes: principal.scopes,
+        },
+        "explore",
+      );
+    } catch {
+      return errorResponse("missing_scope");
+    }
+    if (!execution.paginationSecrets) return errorResponse("internal_error");
+    const result = await executeAuthorizedExplore({
+      input,
+      context: trusted.context,
+      authorizationIdentity: explorePrincipalIdentity(principal),
+      filters,
+      executor,
+      secrets: execution.paginationSecrets,
+      nowMs: execution.capturedAtMs ?? Date.now(),
+      signal: execution.signal,
+      deadlineMs: execution.deadlineMs,
+      now: execution.now,
+    });
+    if (!result.ok) {
+      if (result.error.kind === "request-cancelled") return cancelledResponse();
+      if (result.error.kind === "deadline-exceeded")
+        return errorResponse("deadline_exceeded");
+      if (result.error.kind === "query-cost-exceeded")
+        return errorResponse("query_too_expensive");
+      const error = fromAnalyticsDomainError(result.error);
+      return errorResponse(error.code, error.issues);
+    }
+    const requestId = crypto.randomUUID(),
+      time = result.meta.time;
+    return response(
+      200,
+      {
+        data: result.data,
+        meta: {
+          requestId,
+          generatedAt: new Date().toISOString(),
+          timeRange: {
+            from: new Date(time.range.startMs).toISOString(),
+            to: new Date(time.range.endExclusiveMs).toISOString(),
+            timeZone: time.reportingTimeZone,
+          },
+          source: result.meta.source,
+          accuracy: result.meta.source === "mock" ? "approximate" : "exact",
+          ...(result.meta.filterScope
+            ? { filterScope: result.meta.filterScope }
+            : {}),
+        },
+      },
+      requestId,
+    );
+  } catch (error) {
+    if (
+      execution.signal?.aborted ||
+      error instanceof AnalysisDefinitionReadCancelledError
+    )
+      return cancelledResponse();
+    return errorResponse("internal_error");
+  }
 }

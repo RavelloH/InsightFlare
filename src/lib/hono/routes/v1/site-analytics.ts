@@ -44,9 +44,11 @@ import {
   handlePlannedSiteVisitorsSearch,
   handleSiteComparison,
   handleSiteComparisonBreakdown,
+  handleSiteExplore,
   jsonError,
   SitePerformanceBreakdownDimensionSchema,
 } from "@/lib/api-v1";
+import { EVENT_EXPLORE_DEADLINE_MS } from "@/lib/edge/analytics/application/event-explore-policy";
 import { createEdgeSiteAnalyticsRuntime } from "@/lib/edge/analytics/composition";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
 import { resolveApiAnalyticsSiteMiddleware } from "@/lib/hono/middleware/site";
@@ -359,6 +361,22 @@ export function registerV1SiteAnalyticsRoutes(
       siteId,
       queryExecutor(c, siteId),
       { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+    );
+  });
+  routes.post("/sites/:siteId/analytics/explore", (c) => {
+    const siteId = c.req.param("siteId");
+    if (!siteId) return deps.resourceNotFound(c);
+    const principal = deps.resolvePrincipal(c);
+    return handleSiteExplore(
+      c.req.raw,
+      principal,
+      siteId,
+      queryExecutor(c, siteId),
+      {
+        ...queryExecution(c),
+        deadlineMs: Date.now() + EVENT_EXPLORE_DEADLINE_MS,
+      },
+      createAnalysisDefinitionReader(c.env, principal),
     );
   });
   routes.post("/sites/:siteId/analytics/events/summary", (c) => {

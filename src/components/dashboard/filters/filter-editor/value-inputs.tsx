@@ -45,6 +45,10 @@ import {
 } from "@/lib/dashboard/filter-country-values";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { EventField } from "@/lib/dashboard-api/client/edge";
+import {
+  STORED_EVENT_SOURCES,
+  type StoredEventSource,
+} from "@/lib/events/registry";
 import { type RegisteredFilterField } from "@/lib/filter-contract/filter-registry";
 import {
   analyticsFilterRegistry,
@@ -331,6 +335,7 @@ export function SearchableValueInput({
   const deferredSearchToken = useDeferredValue(searchToken);
   const isPayload = condition.field === "event.payload";
   const isCountry = condition.field === "geo.country";
+  const isEventSource = condition.field === "event.source";
   const locale = resolveLocale(messages.filterBuilder.valueLocale);
   const definition = isPayload
     ? undefined
@@ -425,7 +430,12 @@ export function SearchableValueInput({
         return { items: result.items, pagination: result.pagination };
       });
     },
-    enabled: open && canSearch && !disabled && suggestionMode !== "none",
+    enabled:
+      open &&
+      canSearch &&
+      !isEventSource &&
+      !disabled &&
+      suggestionMode !== "none",
     getNextPageParam: (lastPage) =>
       lastPage.pagination?.hasMore ? lastPage.pagination.nextCursor : undefined,
   });
@@ -443,11 +453,33 @@ export function SearchableValueInput({
         deferredSearchToken,
       )
     : [];
-  const suggestions = isCountry ? countryOptions : observedSuggestions;
+  const eventSourceLabels = messages.filterBuilder.eventSourceValues;
+  const sourceToken = deferredSearchToken.trim().toLowerCase();
+  const eventSourceOptions = isEventSource
+    ? STORED_EVENT_SOURCES.map((value) => ({
+        value,
+        label: eventSourceLabels[value],
+        occurrences: 0,
+      })).filter(
+        ({ value, label }) =>
+          !sourceToken ||
+          value.includes(sourceToken) ||
+          label.toLowerCase().includes(sourceToken),
+      )
+    : [];
+  const suggestions = isCountry
+    ? countryOptions
+    : isEventSource
+      ? eventSourceOptions
+      : observedSuggestions;
   const displayLabel = (value: FilterValue) =>
     isCountry && typeof value === "string"
       ? countryFilterLabel(value, locale)
-      : filterValueText(value);
+      : isEventSource &&
+          typeof value === "string" &&
+          Object.hasOwn(eventSourceLabels, value)
+        ? eventSourceLabels[value as StoredEventSource]
+        : filterValueText(value);
   // Synchronous local suggestions even when the existing scoped server picker is loading.
   const inputMode =
     valueKind === "number" || condition.scalarKind === "number"
@@ -593,7 +625,9 @@ export function SearchableValueInput({
                         : displayLabel(value),
                     )
                     .join(", ") || messages.filterBuilder.valueUnset
-                : displayValueText || messages.filterBuilder.valueUnset}
+                : (isEventSource
+                    ? displayLabel(condition.valueText)
+                    : displayValueText) || messages.filterBuilder.valueUnset}
             </span>
             <RiArrowDownSLine className="shrink-0 text-muted-foreground" />
           </Button>
@@ -642,6 +676,26 @@ export function SearchableValueInput({
                 }
                 return;
               }
+              if (isEventSource && event.key === "Enter") {
+                event.preventDefault();
+                const option =
+                  eventSourceOptions.find(
+                    ({ value, label }) =>
+                      value === sourceToken ||
+                      label.toLowerCase() === sourceToken,
+                  ) ??
+                  (eventSourceOptions.length === 1
+                    ? eventSourceOptions[0]
+                    : undefined);
+                if (!option) return;
+                if (isList) addListValue(option.value, true);
+                else {
+                  onChange(option.value);
+                  setSearchToken("");
+                  setOpen(false);
+                }
+                return;
+              }
               if (isList && event.key === "Enter") {
                 event.preventDefault();
                 addListValue(searchToken);
@@ -652,7 +706,8 @@ export function SearchableValueInput({
           syncKey={suggestions.length}
           onSearchValueChange={(next) => {
             setSearchToken(next);
-            if (!isList && !isCountry) onChange(canonicalTextFromDisplay(next));
+            if (!isList && !isCountry && !isEventSource)
+              onChange(canonicalTextFromDisplay(next));
           }}
           header={
             isList && selectedValues.length > 0 ? (
@@ -742,7 +797,7 @@ export function SearchableValueInput({
                                   )
                                 : valueText;
                             onChange(valueText);
-                            setSearchToken(displayText);
+                            setSearchToken(isEventSource ? "" : displayText);
                             setOpen(false);
                           }
                         }}

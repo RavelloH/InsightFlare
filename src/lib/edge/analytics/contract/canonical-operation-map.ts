@@ -1,5 +1,6 @@
 import type { PageRequest, PaginationMeta } from "@/lib/pagination";
 
+import type { ExploreQuery, ExploreResult } from "./operations/explore";
 import type { JourneyAnalysisContext } from "./journey-analysis";
 import type {
   CanonicalEventContextResult,
@@ -548,7 +549,10 @@ export interface CanonicalOperationMap {
     readonly query: LegacyTeamDashboardQuery;
     readonly result: TeamDashboardData;
   };
-  readonly explore: { readonly query: BaseQuery; readonly result: never };
+  readonly explore: {
+    readonly query: ExploreQuery;
+    readonly result: ExploreResult;
+  };
 }
 
 type MissingCanonicalOperations = Exclude<

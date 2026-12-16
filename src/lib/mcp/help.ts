@@ -20,6 +20,7 @@ import {
   visible,
 } from "./contract";
 import { dashboardWriteSchemas } from "./dashboard-resource";
+import { describeExplore } from "./explore-help";
 import {
   type Extra,
   extra,
@@ -162,6 +163,9 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
         : {}),
       scope: registry[key].scope,
       summary: guide.summary,
+      ...(key === "explore" && detail === "full"
+        ? { capabilities: describeExplore(principal) }
+        : {}),
       example: {
         type: key,
         subject:

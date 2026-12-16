@@ -1,0 +1,147 @@
+import { comparisonMetricRegistry } from "@/lib/edge/analytics/contract/comparison-metrics";
+import type {
+  EventExploreColumn,
+  EventExploreQuery,
+  EventExploreRow,
+} from "@/lib/edge/analytics/contract/operations/events";
+import type {
+  ExploreColumn,
+  VisitExploreQuery,
+} from "@/lib/edge/analytics/contract/operations/explore";
+
+export function eventExploreColumns(
+  input: EventExploreQuery,
+): EventExploreColumn[] {
+  return [
+    ...(input.dimensions ?? []).map((d): EventExploreColumn => ({
+      id: d.id,
+      role: "dimension",
+      field: d.field,
+      valueType:
+        d.field.kind === "property"
+          ? d.field.valueType
+          : d.field.kind === "event" && d.field.field === "occurredAt"
+            ? "integer"
+            : "string",
+      nullable: d.field.kind !== "event",
+      unit:
+        d.field.kind === "event" && d.field.field === "occurredAt"
+          ? "epoch-ms"
+          : null,
+    })),
+    ...input.measures.map((m): EventExploreColumn => ({
+      id: m.id,
+      role: "measure",
+      operation: m.operation,
+      ...(m.operation !== "count" ? { field: m.field } : {}),
+      valueType:
+        m.operation === "count" || m.operation === "count_distinct"
+          ? "integer"
+          : "decimal",
+      nullable: m.operation !== "count" && m.operation !== "count_distinct",
+      unit:
+        m.operation !== "count" &&
+        m.operation !== "count_distinct" &&
+        m.field.path === "/amountMinor" &&
+        input.eventTargets?.every(
+          (t) =>
+            typeof t === "object" &&
+            (t.name === "@purchase" || t.name === "@refund"),
+        )
+          ? "minor-unit"
+          : null,
+    })),
+  ];
+}
+
+function compareScalar(
+  a: number | string | boolean | null,
+  b: number | string | boolean | null,
+  numeric: boolean,
+): number {
+  if (a === b) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  if (numeric) {
+    const x = String(a),
+      y = String(b);
+    if (/^-?\d+$/.test(x) && /^-?\d+$/.test(y)) {
+      const u = BigInt(x),
+        v = BigInt(y);
+      return u < v ? -1 : u > v ? 1 : 0;
+    }
+    return Number(a) - Number(b);
+  }
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+export function orderEventExploreRows(
+  rows: EventExploreRow[],
+  input: EventExploreQuery,
+): EventExploreRow[] {
+  return orderExploreRows(rows, eventExploreColumns(input), input.sort);
+}
+
+export function orderExploreRows(
+  rows: EventExploreRow[],
+  columns: readonly ExploreColumn[],
+  sort: EventExploreQuery["sort"],
+): EventExploreRow[] {
+  const column = sort ? columns.find((c) => c.id === sort.id) : undefined;
+  return rows.sort((a, b) => {
+    if (sort && column) {
+      const read = (row: EventExploreRow) => {
+        if (column.role === "measure") return row.measures[column.id] ?? null;
+        const v = row.dimensions[column.id];
+        return v?.kind === "value" ? v.value : null;
+      };
+      const n = compareScalar(
+        read(a),
+        read(b),
+        ["integer", "decimal", "number"].includes(column.valueType),
+      );
+      if (n) return sort.direction === "asc" ? n : -n;
+    }
+    return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+  });
+}
+
+export function visitExploreColumns(
+  input: Pick<VisitExploreQuery, "dimensions" | "measures">,
+): ExploreColumn[] {
+  return [
+    ...(input.dimensions ?? []).map(({ id, field }): ExploreColumn => ({
+      id,
+      role: "dimension",
+      field,
+      valueType: field.field === "visitedAt" ? "integer" : "string",
+      nullable: field.field !== "visitedAt",
+      unit: field.field === "visitedAt" ? "epoch-ms" : null,
+    })),
+    ...input.measures.map((m): ExploreColumn => {
+      if (m.operation !== "metric")
+        return {
+          id: m.id,
+          role: "measure",
+          operation: m.operation,
+          field: m.field,
+          valueType: m.operation === "count_distinct" ? "integer" : "decimal",
+          nullable: m.operation !== "count_distinct",
+          unit: m.operation === "count_distinct" ? null : "ms",
+        };
+      const ratio = m.metric === "bounceRate" || m.metric === "viewsPerSession";
+      return {
+        id: m.id,
+        role: "measure",
+        operation: m.operation,
+        valueType: ratio ? "decimal" : "integer",
+        nullable: comparisonMetricRegistry[m.metric].kind === "derived",
+        unit: ratio
+          ? "ratio"
+          : m.metric === "totalDurationMs" || m.metric === "avgDurationMs"
+            ? "ms"
+            : null,
+      };
+    }),
+  ];
+}

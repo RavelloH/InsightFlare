@@ -113,6 +113,7 @@ import {
   AnalyticsEventsTimeseriesResponseSchema,
   AnalyticsEventTypeDetailResponseSchema,
   AnalyticsEventTypesResponseSchema,
+  AnalyticsExploreResponseSchema,
   AnalyticsFilterValuesResponseSchema,
   AnalyticsFunnelAnalysisResponseSchema,
   AnalyticsGoalSummaryResponseSchema,
@@ -848,7 +849,42 @@ export const apiV1AnalyticsRevenueRouteRegistry = [
     ],
   },
 ] as const satisfies readonly ApiV1AnalyticsEventsRouteDescriptor<string>[];
+import { SiteExploreQueryDtoSchema } from "@/lib/api-v1/contract/dto/explore";
 export const apiV1AnalyticsEventsRouteRegistry = [
+  {
+    id: "site.analytics.explore",
+    lifecycle: "exposed",
+    method: "POST",
+    path: "/api/v1/sites/{siteId}/analytics/explore",
+    operationId: "site.analytics.explore",
+    scopes: ["analytics:read"],
+    conditionalScopes: [
+      {
+        when: "filter.type=saved",
+        scopes: ["analytics:read", "analysis:read"],
+      },
+    ],
+    requestSchema: SiteExploreQueryDtoSchema,
+    responseSchema: AnalyticsExploreResponseSchema,
+    declaredErrors: [
+      "validation_failed",
+      "missing_scope",
+      "resource_not_found",
+      "deadline_exceeded",
+      "internal_error",
+      "method_not_allowed",
+      "not_acceptable",
+      "unsupported_media_type",
+      "invalid_cursor",
+      "query_too_expensive",
+      "data_unavailable",
+      "request_cancelled",
+      "unsupported_query",
+      "range_too_wide",
+      "too_many_buckets",
+      "dimension_not_supported",
+    ],
+  },
   {
     id: "site.analytics.eventsSummary",
     lifecycle: "exposed",

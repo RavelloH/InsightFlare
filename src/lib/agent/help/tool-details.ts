@@ -87,7 +87,7 @@ export const toolDetails = {
     ],
     parameters: {
       queries:
-        "1–8 query requests with unique id; each uses the query contract.",
+        "1–8 query requests with unique id; each uses the query contract except Explore, which must use query directly.",
     },
     result:
       "asOf (epoch ms), partial and results array in input order with caller id and ok per item. Successful items contain value (the normal query result); failed items contain error. Match by id, inspect ok, and retry only failed reads. Oversized results may be replaced with response_too_large.",

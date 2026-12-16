@@ -85,7 +85,7 @@ export const FILTER_ENTITY_ROOT_REGISTRY = {
     collections: ["session", "visitor"],
   },
   event: {
-    fields: ["event.name", "event.payload"],
+    fields: ["event.name", "event.key", "event.source", "event.payload"],
     collections: ["session", "visitor"],
   },
   session: {

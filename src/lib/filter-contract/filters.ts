@@ -1864,8 +1864,31 @@ export function assertFilterAudience(
   allowedFields?: ReadonlySet<string>,
 ): void {
   const normalized = normalizeFilterDocument(document, registry);
+  // Only Event collections bind the restricted Event members to "$".
+  // Selector and window retain their item type, unlike projections or buckets.
+  const selectsEvents = (target: FilterTargetExpression): boolean => {
+    if (target.kind === "entity-root") return target.entity === "event";
+    if (target.kind === "selector" || target.kind === "window")
+      return selectsEvents(target.collection);
+    return false;
+  };
+  const sequenceHasEvents = (
+    target: FilterTargetExpression,
+  ): boolean | undefined => {
+    if (target.kind === "sequence") return target.steps.some(selectsEvents);
+    if (target.kind === "selector") return sequenceHasEvents(target.collection);
+    if (target.kind === "adjacent" || target.kind === "without")
+      return sequenceHasEvents(target.sequence);
+    return undefined;
+  };
+  type FilterAudienceFrame = {
+    readonly currentIsEvent?: boolean;
+    readonly sequenceHasEvents?: boolean;
+  };
+
   const advancedFieldForTarget = (
     target: FilterTargetExpression,
+    currentIsEvent: boolean | undefined,
   ): string | null => {
     if (target.kind === "projection" && target.member === "payload") {
       return "event.payload";
@@ -1880,6 +1903,25 @@ export function assertFilterAudience(
           break;
         case "entity-root":
           entity = item.entity;
+          break;
+        case "context-root":
+          if (
+            item.context === "current" &&
+            currentIsEvent &&
+            members.length === 1 &&
+            (members[0] === "key" || members[0] === "source")
+          ) {
+            entity = "event";
+          }
+          break;
+        case "window":
+          if (
+            selectsEvents(item.collection) &&
+            members.length === 1 &&
+            (members[0] === "key" || members[0] === "source")
+          ) {
+            entity = "event";
+          }
           break;
         case "selector":
           find(item.collection);
@@ -1924,8 +1966,15 @@ export function assertFilterAudience(
       );
     }
   };
-  const visitTarget = (target: FilterTargetExpression): void => {
-    if (target.kind === "field" || target.kind === "event-payload") {
+  const visitTarget = (
+    target: FilterTargetExpression,
+    frame: FilterAudienceFrame,
+  ): void => {
+    if (
+      target.kind === "field" ||
+      target.kind === "event-payload" ||
+      target.kind === "current-payload"
+    ) {
       const field = target.kind === "field" ? target.field : "event.payload";
       assertFieldAudience(field);
       return;
@@ -1933,46 +1982,55 @@ export function assertFilterAudience(
     switch (target.kind) {
       case "member":
         {
-          const field = advancedFieldForTarget(target);
+          const field = advancedFieldForTarget(target, frame.currentIsEvent);
           if (field) assertFieldAudience(field);
         }
-        visitTarget(target.object);
+        visitTarget(target.object, frame);
         break;
       case "selector":
-        visitTarget(target.collection);
-        visit(target.predicate);
+        visitTarget(target.collection, frame);
+        visit(target.predicate, {
+          currentIsEvent: selectsEvents(target.collection),
+          sequenceHasEvents:
+            sequenceHasEvents(target.collection) ?? frame.sequenceHasEvents,
+        });
         break;
       case "projection":
         {
-          const field = advancedFieldForTarget(target);
+          const field = advancedFieldForTarget(target, frame.currentIsEvent);
           if (field) assertFieldAudience(field);
         }
-        visitTarget(target.collection);
+        visitTarget(target.collection, frame);
         break;
       case "context-root":
         break;
       case "context-intrinsic":
-        if (target.intrinsic === "same") visitTarget(target.input);
+        if (target.intrinsic === "same") {
+          visitTarget(target.input, {
+            ...frame,
+            currentIsEvent: frame.sequenceHasEvents,
+          });
+        }
         break;
       case "occurrence-time":
-        visitTarget(target.input);
+        visitTarget(target.input, frame);
         break;
       case "reducer":
-        visitTarget(target.input);
+        visitTarget(target.input, frame);
         break;
       case "arithmetic":
-        visitTarget(target.left);
-        visitTarget(target.right);
+        visitTarget(target.left, frame);
+        visitTarget(target.right, frame);
         break;
       case "bucket":
-        visitTarget(target.input);
+        visitTarget(target.input, frame);
         break;
       case "window":
-        visitTarget(target.collection);
-        visitTarget(target.anchor);
+        visitTarget(target.collection, frame);
+        visitTarget(target.anchor, frame);
         break;
       case "periods":
-        visitTarget(target.collection);
+        visitTarget(target.collection, frame);
         break;
       case "sequence":
         if (
@@ -1988,10 +2046,10 @@ export function assertFilterAudience(
             "Custom event filters are not allowed for this audience.",
           );
         }
-        target.steps.forEach(visitTarget);
+        target.steps.forEach((step) => visitTarget(step, frame));
         break;
       case "adjacent":
-        visitTarget(target.sequence);
+        visitTarget(target.sequence, frame);
         break;
       case "without":
         if (
@@ -2006,8 +2064,8 @@ export function assertFilterAudience(
             "Custom event filters are not allowed for this audience.",
           );
         }
-        visitTarget(target.sequence);
-        visitTarget(target.excluded);
+        visitTarget(target.sequence, frame);
+        visitTarget(target.excluded, frame);
         break;
       case "entity-root":
         if (
@@ -2026,10 +2084,16 @@ export function assertFilterAudience(
         break;
     }
   };
-  const visit = (expression: FilterExpression | null): void => {
+  const visit = (
+    expression: FilterExpression | null,
+    frame: FilterAudienceFrame,
+  ): void => {
     if (!expression) return;
     if (expression.kind === "condition") {
-      const field = advancedFieldForTarget(expression.target);
+      const field = advancedFieldForTarget(
+        expression.target,
+        frame.currentIsEvent,
+      );
       // Count reducers compare the numeric aggregate, not the projected
       // member's scalar type. Still check the underlying field's audience.
       const target = expression.target;
@@ -2038,11 +2102,11 @@ export function assertFilterAudience(
         (target.reducer === "count" || target.reducer === "countDistinct");
       if (field)
         assertFieldAudience(field, counts ? undefined : expression.operator);
-      visitTarget(expression.target);
+      visitTarget(expression.target, frame);
       return;
     }
-    if (expression.kind === "not") return visit(expression.child);
-    expression.children.forEach(visit);
+    if (expression.kind === "not") return visit(expression.child, frame);
+    expression.children.forEach((child) => visit(child, frame));
   };
-  visit(normalized.root);
+  visit(normalized.root, {});
 }

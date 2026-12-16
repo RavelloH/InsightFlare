@@ -1,3 +1,4 @@
+import { sessionBounceRatio } from "@/lib/analytics/calculation";
 import {
   buildCalendarBucketPlan,
   createTimeRange,
@@ -31,8 +32,8 @@ export function avgDuration(totalDuration: number, sessions: number): number {
   return Math.round(totalDuration / sessions);
 }
 export function bounceRate(bounces: number, sessions: number): number {
-  if (sessions <= 0) return 0;
-  return Number((bounces / sessions).toFixed(6));
+  const ratio = sessionBounceRatio(bounces, sessions);
+  return ratio === null ? 0 : Number(ratio.toFixed(6));
 }
 export function intervalBucketMs(interval: Interval): number {
   if (interval === "minute") return 60_000;

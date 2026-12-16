@@ -18,6 +18,7 @@ export const M3_EVENT_FIXTURE_DDL = `
     site_pk INTEGER NOT NULL,
     event_id TEXT NOT NULL,
     event_name_id INTEGER NOT NULL,
+    name_owner_scope INTEGER GENERATED ALWAYS AS (CASE WHEN event_name_id < 0 THEN 0 ELSE site_pk END) VIRTUAL,
     occurred_at INTEGER NOT NULL,
     received_at INTEGER NOT NULL DEFAULT 0,
     sequence INTEGER,

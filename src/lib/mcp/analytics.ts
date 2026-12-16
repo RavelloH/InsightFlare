@@ -1,12 +1,22 @@
 import type { z } from "zod";
 
 import { createAnalysisDefinitionReader } from "@/lib/api-v1/analytics/analysis-definition-reader";
+import {
+  executeAuthorizedExplore,
+  explorePrincipalContext,
+  explorePrincipalIdentity,
+} from "@/lib/api-v1/analytics/explore";
 import { resolveApiV1Filter } from "@/lib/api-v1/analytics/overview";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { serializedUtf8ByteLength } from "@/lib/api-v1/application/request-budget";
 import { executeBoundedBatch } from "@/lib/api-v1/batch/scheduler";
+import { SiteExploreQueryDtoSchema } from "@/lib/api-v1/contract/dto/explore";
 import { createResourceApplicationService } from "@/lib/api-v1/resources/application-service";
 import { createDatabaseRuntime } from "@/lib/db";
+import {
+  EVENT_EXPLORE_DEADLINE_MS,
+  exploreProjectionDenied,
+} from "@/lib/edge/analytics/application/event-explore-policy";
 import {
   analyticsPageSnapshot,
   wrapAnalyticsPage,
@@ -30,7 +40,12 @@ import {
   assertAnalyticsFilterAccess,
 } from "@/lib/edge/analytics/contract/filter-access";
 import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
-import { includesSite, siteAccess } from "@/lib/edge/auth/principal";
+import { ExploreParamsSchema } from "@/lib/edge/analytics/contract/operations/explore";
+import {
+  type AnalyticsPrincipal,
+  includesSite,
+  siteAccess,
+} from "@/lib/edge/auth/principal";
 import type { Env } from "@/lib/edge/types";
 import { formatFilterDsl } from "@/lib/filter-contract/filter-dsl";
 
@@ -184,6 +199,7 @@ export function toolsFor(
     id: string,
     filter: z.infer<typeof query>["filter"],
     abort: AbortSignal,
+    operation?: "explore",
   ) {
     if (id) await authorize(id);
     else if (filter?.type === "saved") throw Error("invalid_filter");
@@ -197,7 +213,7 @@ export function toolsFor(
       });
       if (!saved) throw Error("invalid_filter");
       try {
-        assertAnalyticsFilterAccess(saved.document, principal);
+        assertAnalyticsFilterAccess(saved.document, principal, operation);
       } catch {
         throw Error("invalid_filter");
       }
@@ -207,13 +223,17 @@ export function toolsFor(
     const result = await resolveApiV1Filter(id, filter, definitions, abort);
     if (!result.ok) throw Error("invalid_filter");
     try {
-      assertAnalyticsFilterAccess(result.value, principal);
+      assertAnalyticsFilterAccess(result.value, principal, operation);
     } catch {
       throw Error("invalid_filter");
     }
     return result.value;
   }
   async function run(input: z.infer<typeof query>, abort: AbortSignal) {
+    const exploreDeadline =
+      input.type === "explore"
+        ? Date.now() + EVENT_EXPLORE_DEADLINE_MS
+        : undefined;
     if (!allowedTypes.includes(input.type)) throw Error("denied");
     if (
       input.type === "realtime" &&
@@ -235,7 +255,134 @@ export function toolsFor(
             })
           ).results.map((row) => row.id)
         : [...siteIds].sort();
-    const document = await filters(team ? "" : siteId, input.filter, abort);
+    const document = await filters(
+      team ? "" : siteId,
+      input.filter,
+      abort,
+      input.type === "explore" ? "explore" : undefined,
+    );
+    if (input.type === "explore") {
+      if (abort.aborted) throwMcpAnalyticsError({ kind: "request-cancelled" });
+      if (exploreDeadline !== undefined && Date.now() >= exploreDeadline)
+        throwMcpAnalyticsError({ kind: "deadline-exceeded" });
+      const params = ExploreParamsSchema.parse(input.params ?? {});
+      const payload = SiteExploreQueryDtoSchema.parse({
+        ...params,
+        timeRange: input.timeRange,
+        filter: input.filter,
+        scope: input.scope,
+      });
+      // MCP has already re-authorized the site and saved filters above.
+      const actor: AnalyticsPrincipal =
+        principal.kind === "oauth"
+          ? {
+              kind: "oauth",
+              userId: principal.userId ?? "",
+              grantId: principal.grantId ?? "",
+              teamId,
+              siteIds: [...siteIds],
+              scopes: [...principal.scopes],
+            }
+          : {
+              keyId: principal.keyId ?? "",
+              prefix: "",
+              teamId,
+              siteIds: [...siteIds],
+              scopes: [...principal.scopes] as Extract<
+                AnalyticsPrincipal,
+                { keyId: string }
+              >["scopes"],
+            };
+      if (
+        principal.kind === "oauth"
+          ? !principal.grantId || !principal.userId
+          : !principal.keyId
+      )
+        throw Error("denied");
+      const trusted = explorePrincipalContext(actor, siteId);
+      if (!trusted.ok) throw Error("denied");
+      const denied = exploreProjectionDenied(trusted.context, params);
+      if (denied)
+        throwMcpAnalyticsError({
+          kind: "capability-denied",
+          capability: denied,
+        });
+      if (input.mode !== "execute") {
+        const range = resolveApiV1TimeRange(input.timeRange, now);
+        if (
+          !range ||
+          (params.comparison &&
+            !resolveApiV1TimeRange(
+              { kind: "absolute", ...params.comparison.referenceTimeRange },
+              now,
+            ))
+        )
+          throw Error("invalid_range");
+        const plan = createScopedFilterPlan(
+          "explore",
+          document,
+          reconcileFilterScopePreferences(
+            input.scope ?? "auto",
+            savedFilterScopePreferenceFromDocument(document) ?? "auto",
+          ),
+        );
+        return {
+          operation: "explore",
+          validation:
+            "site, parameters, time and filter plan only; no facts read",
+          range,
+          scope: plan?.scope,
+          params,
+          executed: false,
+          ...(input.resultFields !== undefined
+            ? {
+                resultFields: input.resultFields,
+                resultFieldValidation: "deferred_until_execution",
+              }
+            : {}),
+        };
+      }
+      const result = await executeAuthorizedExplore({
+        input: payload,
+        context: trusted.context,
+        authorizationIdentity: explorePrincipalIdentity(actor),
+        filters: document,
+        executor: createEdgeSiteAnalyticsRuntime({ env, siteId }),
+        secrets: env,
+        nowMs: now,
+        signal: abort,
+        deadlineMs: exploreDeadline,
+      });
+      if (!result.ok) throwMcpAnalyticsError(result.error);
+      return {
+        data: projectQueryResult(result.data, input.resultFields),
+        meta: {
+          ...result.meta,
+          queryType: input.type,
+          operation: "explore",
+          subject: input.subject,
+          requestedScope: input.scope ?? "auto",
+          plannedScope: createScopedFilterPlan(
+            "explore",
+            document,
+            reconcileFilterScopePreferences(
+              input.scope ?? "auto",
+              savedFilterScopePreferenceFromDocument(document) ?? "auto",
+            ),
+          )?.scope,
+          filterApplied: Boolean(document.root),
+          ...(input.resultFields !== undefined
+            ? { resultFields: input.resultFields }
+            : {}),
+          resolvedRange: {
+            from: new Date(result.meta.time.range.startMs).toISOString(),
+            to: new Date(result.meta.time.range.endExclusiveMs).toISOString(),
+            timeZone: result.meta.time.reportingTimeZone,
+          },
+          savedFilterFingerprint: fingerprints.get(document),
+        },
+      };
+    }
     const validated = options[input.type].parse(input.params ?? {});
     const {
       cursor: suppliedCursor,
@@ -398,6 +545,8 @@ export function toolsFor(
     const execution = { signal: abort, capturedAtMs: snapshot.capturedAtMs };
     async function dispatch() {
       switch (op) {
+        case "explore":
+          throw Error("unsupported_query"); // handled before generic pagination
         case "comparison-breakdown":
         case "comparison": {
           if (!reference || !comparison) throw Error("invalid_range");

@@ -78,9 +78,15 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
   event_analysis: {
     tools: ["query", "search_records", "get_record"],
     steps: [
-      "Start with events, event_trend and event_types; query event_detail using an observed event name. Use permitted search_records/get_record only for detail questions.",
+      "Start with events, event_trend and event_types; query event_detail using an observed event name. Use query explore for custom aggregate dimensions/measures, after reading its schema and permission-aware capabilities. Use permitted search_records/get_record only for detail questions.",
     ],
-    queries: ["events", "event_trend", "event_types", "event_detail"],
+    queries: [
+      "events",
+      "event_trend",
+      "event_types",
+      "event_detail",
+      "explore",
+    ],
   },
   event_schema_exploration: {
     tools: ["query"],
