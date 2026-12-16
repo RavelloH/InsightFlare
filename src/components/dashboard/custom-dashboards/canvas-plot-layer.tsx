@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { ChartContainer, ChartTooltip } from "@insightflare/ui/chart";
 import {
   Area,
@@ -812,36 +812,46 @@ function AxisChart({
   const xScale = plane.axisOptions?.x?.type;
   const hasProjection = (type: CanvasScaleKind | undefined) =>
     type === "log" || type === "symlog" || type === "sqrt";
-  const axes = {
-    left: plane.axisOptions?.left?.type,
-    right: plane.axisOptions?.right?.type,
-  };
-  let invalid = false;
-  const rawX = new Map<Scalar, Scalar>();
+  const { rows, layers } = plane;
+  const leftScale = plane.axisOptions?.left?.type;
+  const rightScale = plane.axisOptions?.right?.type;
+  const axes = { left: leftScale, right: rightScale };
+  // Recharts resets its travellers when its data array changes reference.
+  // The projected rows belong to the plane, not to legend or brush UI state.
+  const projection = useMemo(() => {
+    let invalid = false;
+    const rawX = new Map<Scalar, Scalar>();
+    const project = (scale: CanvasScaleKind | undefined, value: number) => {
+      const result = projectCanvasCoordinate(scale, value);
+      if (result === null) invalid = true;
+      return result ?? 0;
+    };
+    const chartRows = rows.map((row) => {
+      const xOriginal = row.x as Scalar;
+      const x =
+        typeof xOriginal === "number" ? project(xScale, xOriginal) : xOriginal;
+      if (rawX.has(x) && rawX.get(x) !== xOriginal) invalid = true;
+      rawX.set(x, xOriginal);
+      const result: ChartRow = { ...row, x, __canvasOriginalX: xOriginal };
+      for (const { key, axis } of layers) {
+        const val = row[key];
+        const scale = axis === "left" ? leftScale : rightScale;
+        if (scale !== "log" && scale !== "symlog" && scale !== "sqrt") continue;
+        if (typeof val === "number") result[key] = project(scale, val);
+        else if (Array.isArray(val))
+          result[key] = [project(scale, val[0]), project(scale, val[1])];
+      }
+      return result;
+    });
+    return { chartRows, rawX, invalid };
+  }, [rows, layers, xScale, leftScale, rightScale]);
+  const { chartRows, rawX } = projection;
+  let invalid = projection.invalid;
   const project = (scale: CanvasScaleKind | undefined, value: number) => {
     const result = projectCanvasCoordinate(scale, value);
     if (result === null) invalid = true;
     return result ?? 0;
   };
-  const chartRows = plane.rows.map((row) => {
-    const xOriginal = row.x as Scalar;
-    const x =
-      typeof xOriginal === "number" ? project(xScale, xOriginal) : xOriginal;
-    if (rawX.has(x) && rawX.get(x) !== xOriginal) invalid = true;
-    rawX.set(x, xOriginal);
-    const result: ChartRow = { ...row, x, __canvasOriginalX: xOriginal };
-    for (const { key, axis } of plane.layers) {
-      const val = row[key];
-      if (!hasProjection(axes[axis])) continue;
-      if (typeof val === "number") result[key] = project(axes[axis], val);
-      else if (Array.isArray(val))
-        result[key] = [
-          project(axes[axis], val[0]),
-          project(axes[axis], val[1]),
-        ];
-    }
-    return result;
-  });
   const formatTick = (v: unknown, scale: CanvasScaleKind | undefined) => {
     const raw =
       typeof v === "number" ? unprojectCanvasCoordinate(scale, v) : null;
@@ -854,7 +864,12 @@ function AxisChart({
 
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const choice = props.onSelect;
-  const [brush, setBrush] = useState<readonly [number, number] | null>(null);
+  const [pendingBrush, setBrush] = useState<{
+    readonly data: readonly ChartRow[];
+    readonly indices: readonly [number, number];
+  } | null>(null);
+  // Never apply indices selected against a different dataset or projection.
+  const brush = pendingBrush?.data === chartRows ? pendingBrush.indices : null;
   const canRange = Boolean(
     choice &&
     props.model.visual.mode === "spec" &&
@@ -1044,6 +1059,8 @@ function AxisChart({
           {canRange ? (
             <Brush
               dataKey="x"
+              startIndex={brush?.[0]}
+              endIndex={brush?.[1]}
               height={20}
               stroke={resolveCanvasColor()}
               fill="var(--card)"
@@ -1053,7 +1070,13 @@ function AxisChart({
                   typeof startIndex === "number" &&
                   typeof endIndex === "number"
                 )
-                  setBrush([startIndex, endIndex]);
+                  setBrush((prev) =>
+                    prev?.data === chartRows &&
+                    prev.indices[0] === startIndex &&
+                    prev.indices[1] === endIndex
+                      ? prev
+                      : { data: chartRows, indices: [startIndex, endIndex] },
+                  );
               }}
             />
           ) : null}

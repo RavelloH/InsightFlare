@@ -153,6 +153,11 @@ import {
 import { CanvasCard, useCanvasCardSelection } from "./canvas-card";
 import { legacyCanvasDefaultTitle } from "./canvas-card-heading";
 import { canvasChartLabel, canvasCopy } from "./canvas-editor-copy";
+import {
+  type CanvasExpandTrigger,
+  rememberCanvasExpand,
+  restoreCanvasExpand,
+} from "./canvas-expand-focus";
 import { canvasPresetHeaderGlyph } from "./canvas-preset-glyph";
 import { dashboardCanvasReadHost } from "./canvas-read-host";
 import { filterFromCanvasMark } from "./canvas-selection-client";
@@ -565,7 +570,7 @@ function DashboardBody({
   });
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [dragging, setDragging] = useState<string | null>(null);
-  const expandTrigger = useRef<HTMLButtonElement | null>(null);
+  const expandTrigger = useRef<CanvasExpandTrigger | null>(null);
   const [expanded, setExpanded] = useState<{
     card: DashboardCardV2;
     size: CardSize;
@@ -1243,8 +1248,14 @@ function DashboardBody({
                               className="opacity-0 transition-opacity group-hover/card:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
                               aria-label={copy.card.expand}
                               title={copy.card.expand}
+                              data-canvas-expand-dashboard={dashboard.id}
+                              data-canvas-expand-card={card.id}
                               onClick={(event) => {
-                                expandTrigger.current = event.currentTarget;
+                                expandTrigger.current = rememberCanvasExpand(
+                                  event.currentTarget,
+                                  dashboard.id,
+                                  card.id,
+                                );
                                 setExpanded({ card, size: placement.size });
                               }}
                             >
@@ -1413,9 +1424,12 @@ function DashboardBody({
           onCloseAutoFocus={(event) => {
             const trigger = expandTrigger.current;
             expandTrigger.current = null;
-            if (!trigger?.isConnected || trigger.disabled) return;
+            if (!trigger) return;
             event.preventDefault();
-            trigger.focus({ preventScroll: true });
+            restoreCanvasExpand(
+              trigger,
+              event.target instanceof Node ? event.target : null,
+            );
           }}
         >
           <ResponsiveDialogHeader>
