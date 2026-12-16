@@ -1,3 +1,5 @@
+import { calculateArithmetic } from "@/lib/analytics/calculation";
+
 import {
   COMPARISON_METRIC_KEYS,
   type ComparisonMetricDelta,
@@ -48,19 +50,22 @@ export const comparisonMetricRegistry: Readonly<
   avgDurationMs: derived(
     "avgDurationMs",
     ["totalDurationMs", "sessions"],
-    (metrics) =>
-      metrics.sessions === 0
-        ? null
-        : Math.round(metrics.totalDurationMs / metrics.sessions),
+    (metrics) => {
+      const average = calculateArithmetic(
+        "div",
+        metrics.totalDurationMs,
+        metrics.sessions,
+      );
+      return average === null ? null : Math.round(average);
+    },
   ),
   bounceRate: derived("bounceRate", ["bounces", "sessions"], (metrics) =>
-    metrics.sessions === 0 ? null : metrics.bounces / metrics.sessions,
+    calculateArithmetic("div", metrics.bounces, metrics.sessions),
   ),
   viewsPerSession: derived(
     "viewsPerSession",
     ["views", "sessions"],
-    (metrics) =>
-      metrics.sessions === 0 ? null : metrics.views / metrics.sessions,
+    (metrics) => calculateArithmetic("div", metrics.views, metrics.sessions),
   ),
   events: raw("events"),
 };
