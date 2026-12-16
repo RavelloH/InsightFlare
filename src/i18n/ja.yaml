@@ -4271,8 +4271,7 @@ projects:
   next: 次へ
   back: 戻る
   unavailable: 未提供
-  available: 利用できる機能
-  planned: 提供予定の機能
+  features: 機能
   dataCollection: データ収集
   analytics: 分析
   tools: 共通ツール

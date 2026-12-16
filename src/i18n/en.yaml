@@ -4380,8 +4380,7 @@ projects:
   next: Next
   back: Back
   unavailable: Not available yet
-  available: Available now
-  planned: Planned capabilities
+  features: Features
   dataCollection: Data collection
   analytics: Analytics
   tools: Shared tools

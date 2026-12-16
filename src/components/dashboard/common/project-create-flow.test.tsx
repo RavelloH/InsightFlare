@@ -110,10 +110,19 @@ describe("P1 project creation", () => {
     const trigger = webCard.querySelector<HTMLButtonElement>(
       '[data-slot="disclosure-trigger"]',
     )!;
+    expect(trigger.textContent).toBe(messages.projects.features);
+    const webRadioClick = vi.fn();
+    types[0]!.addEventListener("click", webRadioClick);
+    const cardLabel = webCard.querySelector<HTMLLabelElement>("label")!;
+    await act(async () =>
+      cardLabel.querySelector<HTMLElement>('[id$="-use-cases"]')!.click(),
+    );
+    expect(webRadioClick).toHaveBeenCalledOnce();
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(webCard.querySelectorAll("li")).toHaveLength(0);
     await act(async () => trigger.click());
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(webRadioClick).toHaveBeenCalledOnce();
     expect(types[0]!.getAttribute("aria-checked")).toBe("true");
     const badges = Array.from(webCard.querySelectorAll("li")).map(
       (el) => el.textContent,

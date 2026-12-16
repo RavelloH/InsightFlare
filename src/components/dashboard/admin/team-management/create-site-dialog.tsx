@@ -75,25 +75,24 @@ export function CreateSiteDialog(props: CreateSiteDialogProps) {
           </DialogTitle>
           <DialogDescription>{siteCreateCopy.createSubtitle}</DialogDescription>
         </DialogHeader>
-        {createSiteDialogOpen ? (
-          <ProjectCreateFlow
-            dialog
-            copy={siteCreateCopy}
-            domain={createSiteDomain}
-            error={createSiteError}
-            name={createSiteName}
-            publicSlug={createSitePublicSlug}
-            creating={creatingSite}
-            messages={messages}
-            onCancel={() => changeOpen(false)}
-            onSubmit={() => void handleCreateSite()}
-            setDomain={setCreateSiteDomain}
-            setName={setCreateSiteName}
-            setPublicSlug={setCreateSitePublicSlug}
-            teamField={props.teamField}
-            preview={props.preview}
-          />
-        ) : null}
+        {/* Keep the full surface mounted until the dialog/drawer finishes exiting. */}
+        <ProjectCreateFlow
+          dialog
+          copy={siteCreateCopy}
+          domain={createSiteDomain}
+          error={createSiteError}
+          name={createSiteName}
+          publicSlug={createSitePublicSlug}
+          creating={creatingSite}
+          messages={messages}
+          onCancel={() => changeOpen(false)}
+          onSubmit={() => void handleCreateSite()}
+          setDomain={setCreateSiteDomain}
+          setName={setCreateSiteName}
+          setPublicSlug={setCreateSitePublicSlug}
+          teamField={props.teamField}
+          preview={props.preview}
+        />
       </DialogContent>
     </Dialog>
   );

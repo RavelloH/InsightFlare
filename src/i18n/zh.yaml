@@ -4255,8 +4255,7 @@ projects:
   next: 下一步
   back: 上一步
   unavailable: 暂未开放
-  available: 当前支持
-  planned: 计划支持
+  features: 功能
   dataCollection: 数据接入
   analytics: 分析能力
   tools: 通用工具

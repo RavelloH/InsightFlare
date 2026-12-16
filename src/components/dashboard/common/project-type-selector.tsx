@@ -1,16 +1,12 @@
 import { useId } from "react";
 import { Badge } from "@insightflare/ui/badge";
 import { Disclosure } from "@insightflare/ui/disclosure";
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldLabel,
-} from "@insightflare/ui/field";
+import { Field, FieldDescription, FieldLabel } from "@insightflare/ui/field";
 import { RadioGroup, RadioGroupItem } from "@insightflare/ui/radio-group";
 
 import type { AppMessages } from "@/lib/i18n/messages";
 import { isCreatableProjectType, PROJECT_TYPES } from "@/lib/project-type";
+import { cn } from "@/lib/utils";
 
 import { PROJECT_TYPE_ICONS, projectTypeCopy } from "./project-type-icons";
 
@@ -83,45 +79,58 @@ export function ProjectTypeSelector({ messages }: { messages: AppMessages }) {
           return (
             <Field
               key={type}
-              className="min-w-0 gap-2 border border-border px-4 pt-4 pb-1 has-[[data-state=checked]]:border-ring"
+              className="min-w-0 gap-0 border border-border has-[[data-state=checked]]:border-foreground/30 has-[[data-state=checked]]:bg-muted/30"
             >
-              <div className="flex min-h-8 min-w-0 items-start justify-between gap-3">
-                <div className="flex min-w-0 flex-wrap items-center gap-2 pt-1">
-                  <FieldLabel htmlFor={typeId} className="text-sm">
-                    {profile.name}
-                  </FieldLabel>
-                  {disabled ? (
-                    <Badge id={typeId + "-status"} variant="secondary">
-                      {copy.unavailable}
-                    </Badge>
-                  ) : null}
-                </div>
-                <div className="flex shrink-0 items-center gap-2.5">
-                  <RadioGroupItem
-                    id={typeId}
-                    className="size-5 rounded-none [&_[data-slot=radio-group-indicator]>span]:size-2.5 [&_[data-slot=radio-group-indicator]>span]:rounded-none"
-                    value={type}
-                    disabled={disabled}
-                    aria-describedby={
-                      typeId +
-                      "-description " +
-                      typeId +
-                      "-use-cases" +
-                      (disabled ? " " + typeId + "-status" : "")
-                    }
-                  />
-                  <Icon className="size-8 text-muted-foreground" aria-hidden />
-                </div>
-              </div>
-              <FieldContent className="min-w-0">
-                <FieldDescription id={typeId + "-description"}>
-                  {profile.description}
-                </FieldDescription>
-                <FieldDescription id={typeId + "-use-cases"}>
-                  {profile.useCases}
-                </FieldDescription>
-              </FieldContent>
-              <Disclosure title={disabled ? copy.planned : copy.available}>
+              <FieldLabel
+                htmlFor={typeId}
+                className={cn(
+                  "grid min-w-0 gap-2 px-4 pt-4 pb-2 text-xs leading-normal font-normal transition-colors has-[:disabled]:opacity-100",
+                  !disabled && "cursor-pointer hover:bg-muted/20",
+                )}
+              >
+                <span className="flex min-h-8 min-w-0 items-start justify-between gap-3">
+                  <span className="flex min-w-0 flex-wrap items-center gap-2 pt-1">
+                    <span
+                      id={typeId + "-label"}
+                      className="text-sm font-medium"
+                    >
+                      {profile.name}
+                    </span>
+                    {disabled ? (
+                      <Badge id={typeId + "-status"} variant="secondary">
+                        {copy.unavailable}
+                      </Badge>
+                    ) : null}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-2.5">
+                    <RadioGroupItem
+                      id={typeId}
+                      className="size-5 rounded-none [&_[data-slot=radio-group-indicator]>span]:size-2.5 [&_[data-slot=radio-group-indicator]>span]:rounded-none"
+                      value={type}
+                      disabled={disabled}
+                      aria-labelledby={typeId + "-label"}
+                      aria-describedby={
+                        typeId +
+                        "-description " +
+                        typeId +
+                        "-use-cases" +
+                        (disabled ? " " + typeId + "-status" : "")
+                      }
+                    />
+                    <Icon
+                      className="size-8 text-muted-foreground"
+                      aria-hidden
+                    />
+                  </span>
+                </span>
+                <span className="grid gap-1 text-muted-foreground">
+                  <span id={typeId + "-description"}>
+                    {profile.description}
+                  </span>
+                  <span id={typeId + "-use-cases"}>{profile.useCases}</span>
+                </span>
+              </FieldLabel>
+              <Disclosure title={copy.features} className="mx-4 mb-1">
                 {capabilities[type].map(([label, entries]) => (
                   <div key={label} className="space-y-1">
                     <FieldDescription>{label}</FieldDescription>
