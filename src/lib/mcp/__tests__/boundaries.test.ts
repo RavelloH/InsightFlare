@@ -782,6 +782,16 @@ describe("bounded resource previews", () => {
 });
 
 describe("MCP result field projection", () => {
+  it.each([null, 1, "text", []])(
+    "rejects non-object result selection on %j",
+    (value) => {
+      expect(() => projectQueryResult(value, ["items"])).toThrow(
+        "invalid_input",
+      );
+      expect(projectQueryResult(value, undefined)).toEqual(value);
+    },
+  );
+
   it("keeps pagination even for empty or nested page projections", () => {
     const pagination = { hasMore: true, nextCursor: "cursor" };
     expect(projectQueryResult({ items: [1], pagination }, [])).toEqual({

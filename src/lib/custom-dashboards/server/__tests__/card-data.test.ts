@@ -494,6 +494,164 @@ describe("authorized dashboard card reads", () => {
       ],
     });
   });
+  it("rejects unsupported category dimensions and comparisons without querying", async () => {
+    const config = fixture("traffic.views", "category-series");
+    const execute = vi.fn(async () => ({ data: { items: [] } }));
+    config.cards[0].slots.series.type!.semanticParams = {
+      dimension: "not-a-field",
+    };
+    expect(
+      await readDashboardCardData(
+        config,
+        config.cards[0],
+        execute,
+        undefined,
+        now,
+      ),
+    ).toMatchObject({
+      status: "unavailable",
+      queriesExecuted: 0,
+      bindings: [
+        { status: "unsupported", reason: "card_dimension_not_supported" },
+      ],
+    });
+    config.cards[0].slots.series.type!.semanticParams = {
+      dimension: "geo.country",
+    };
+    config.defaults.comparison.mode = "previous";
+    expect(
+      await readDashboardCardData(
+        config,
+        config.cards[0],
+        execute,
+        undefined,
+        now,
+      ),
+    ).toMatchObject({
+      status: "unavailable",
+      queriesExecuted: 0,
+      bindings: [
+        { status: "unsupported", reason: "card_comparison_not_supported" },
+      ],
+    });
+    expect(execute).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["traffic.views", "geo-series"],
+    ["traffic.sessions", "matrix"],
+    ["traffic.views", "category-series"],
+    ["realtime.active-visitors", "scalar"],
+  ])("redacts provider failures for %s / %s", async (definition, shape) => {
+    const config = fixture(definition, shape);
+    if (shape === "category-series")
+      config.cards[0].slots.series.type!.semanticParams = {
+        dimension: "geo.country",
+      };
+    const execute = vi.fn(async () => {
+      throw Error("PRIVATE PROVIDER DETAIL");
+    });
+    const result = await readDashboardCardData(
+      config,
+      config.cards[0],
+      execute,
+      undefined,
+      now,
+    );
+    expect(result).toMatchObject({
+      status: "unavailable",
+      queriesExecuted: 1,
+      bindings: [{ status: "error", reason: "data_unavailable" }],
+    });
+    expect(JSON.stringify(result)).not.toContain("PRIVATE");
+  });
+  it("rejects invalid formulas and missing operands without fabricating numbers", async () => {
+    const config = fixture("calculated");
+    const slot = config.cards[0].slots.value;
+    const execute = vi.fn(async () => ({ data: { current: metrics } }));
+    slot.type!.semanticParams = { operands: {}, formula: "(" };
+    expect(
+      await readDashboardCardData(
+        config,
+        config.cards[0],
+        execute,
+        undefined,
+        now,
+      ),
+    ).toMatchObject({
+      status: "unavailable",
+      queriesExecuted: 0,
+      bindings: [{ status: "error", reason: "invalid_formula" }],
+    });
+    slot.type!.semanticParams = {
+      operands: {
+        A: { definitionId: "traffic.views" },
+        B: { definitionId: "traffic.visitors" },
+      },
+      formula: "A + B",
+    };
+    const failing = vi.fn(async () => {
+      throw Error("PRIVATE PROVIDER DETAIL");
+    });
+    expect(
+      await readDashboardCardData(
+        config,
+        config.cards[0],
+        failing,
+        undefined,
+        now,
+      ),
+    ).toMatchObject({
+      status: "unavailable",
+      bindings: [
+        {
+          status: "error",
+          reason: "operand_unavailable",
+          operands: { B: { status: "error" } },
+        },
+      ],
+    });
+  });
+  it("rejects an excessive retention range and missing goal or funnel identifiers before reading", async () => {
+    const execute = vi.fn(async () => ({ data: {} }));
+    const retention = fixture("retention.cohorts", "cohort-matrix");
+    expect(
+      await readDashboardCardData(
+        retention,
+        retention.cards[0],
+        execute,
+        {
+          kind: "absolute",
+          from: "2026-07-01T00:00:00Z",
+          to: "2026-12-01T00:00:00Z",
+          timeZone: "UTC",
+        },
+        now,
+      ),
+    ).toMatchObject({
+      status: "unavailable",
+      queriesExecuted: 0,
+      bindings: [{ status: "error", reason: "retention_range_too_long" }],
+    });
+    for (const config of [
+      fixture("goal.converted"),
+      fixture("funnel.steps", "ordered-steps"),
+    ]) {
+      expect(
+        await readDashboardCardData(
+          config,
+          config.cards[0],
+          execute,
+          undefined,
+          now,
+        ),
+      ).toMatchObject({
+        status: "unavailable",
+        queriesExecuted: 0,
+        bindings: [{ status: "error", reason: "data_unavailable" }],
+      });
+    }
+    expect(execute).not.toHaveBeenCalled();
+  });
   it("does not expose provider errors or interpret missing goal data as zero", async () => {
     const config = fixture("goal.converted");
     config.cards[0].slots.value.bindings[0].sourceParams = { goalId: "goal" };
