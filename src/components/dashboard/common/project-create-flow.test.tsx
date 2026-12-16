@@ -100,8 +100,13 @@ describe("P1 project creation", () => {
       ["false", true],
     ]);
     expect(container.textContent?.match(/Not available yet/g)).toHaveLength(2);
-    const webCard = types[0]!.parentElement!.parentElement!;
-    const badges = Array.from(webCard.querySelectorAll("li")).map(
+    const webCard = types[0]!.closest('[data-slot="field"]')!;
+    const details = webCard.querySelector("details")!;
+    expect(details.open).toBe(false);
+    await act(async () => details.querySelector("summary")!.click());
+    expect(details.open).toBe(true);
+    expect(types[0]!.getAttribute("aria-checked")).toBe("true");
+    const badges = Array.from(details.querySelectorAll("li")).map(
       (el) => el.textContent,
     );
     expect(badges).toEqual(

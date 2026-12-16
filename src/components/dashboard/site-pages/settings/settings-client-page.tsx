@@ -62,7 +62,6 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { HighlightedCode } from "@/components/code/highlighted-code";
-import { projectTypeCopy } from "@/components/dashboard/common/project-type-icons";
 import {
   BLOCKING_FIELD_IDS,
   type BlockingFieldId,
@@ -798,18 +797,6 @@ export function SettingsClientPage({
                 void handleSave();
               }}
             >
-              <div className="space-y-2">
-                <Label htmlFor="project-settings-type">
-                  {messages.projects.type}
-                </Label>
-                <Input
-                  id="project-settings-type"
-                  value={
-                    projectTypeCopy(messages, site.projectType ?? "web").name
-                  }
-                  readOnly
-                />
-              </div>
               <div className="space-y-2">
                 <Label htmlFor="site-settings-name">{copy.nameLabel}</Label>
                 <Input

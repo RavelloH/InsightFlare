@@ -45,8 +45,7 @@ export function registerTeamSiteManagementScenarios(context: E2eContext) {
       .locator("xpath=ancestor::form");
     const projectType = page.locator("#project-settings-type");
     const settingsDomain = page.locator("#site-settings-domain");
-    await expect(projectType).toHaveAttribute("readonly", "");
-    await expect(projectType).toHaveValue("网站");
+    await expect(projectType).toHaveCount(0);
     await expect(settingsDomain).toHaveAttribute("required", "");
 
     let siteUpdateRequests = 0;

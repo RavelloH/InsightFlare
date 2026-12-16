@@ -28,7 +28,7 @@
   --chart-secondary-3: oklch(0.7 0.16 75);
   --chart-secondary-4: oklch(0.6 0.14 70);
   --chart-secondary-5: oklch(0.51 0.11 66);
-  --radius: 0.625rem;
+  --radius: 0px;
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.6 0.13 163);

@@ -1135,9 +1135,6 @@ export function DashboardShell({
                         ) : (
                           <>
                             <SidebarGroup>
-                              <SidebarGroupLabel>
-                                {messages.projects.list}
-                              </SidebarGroupLabel>
                               <SidebarGroupContent>
                                 <SidebarSiteDetails
                                   locale={locale}
