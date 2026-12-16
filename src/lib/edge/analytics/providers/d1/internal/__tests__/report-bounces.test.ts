@@ -52,6 +52,7 @@ it("uses the same report-window bounce eligibility in Visit Explore and filtered
       [1, "b", "multi", "/else", startMs + 100, "mobile"],
       [1, "c", "single", "/home", startMs + 200, "desktop"],
       [1, "d", "single", "/home", endExclusiveMs, "desktop"],
+      [1, "blank", " ", "/home", startMs + 250, "desktop"],
       [2, "foreign", "single", "/else", startMs + 300, "desktop"],
     ] as const) {
       insert.run(
@@ -77,7 +78,7 @@ it("uses the same report-window bounce eligibility in Visit Explore and filtered
       scopePreference: "event",
     }).filters!;
     const legacy = await queryOverviewFromD1(env, "site-a", window, prepared);
-    expect(legacy).toMatchObject({ views: 2, sessions: 2, bounces: 1 });
+    expect(legacy).toMatchObject({ views: 3, sessions: 2, bounces: 1 });
     const trend = await queryTrendFromD1(
       env,
       "site-a",
@@ -85,7 +86,7 @@ it("uses the same report-window bounce eligibility in Visit Explore and filtered
       "hour",
       prepared,
     );
-    expect(trend).toMatchObject([{ views: 2, sessions: 2, bounces: 1 }]);
+    expect(trend).toMatchObject([{ views: 3, sessions: 2, bounces: 1 }]);
     const team = prepareScopedQuery("team-dashboard", {
       context: teamQueryContext("t", "private-dashboard", ["site-a", "site-b"]),
       time,
@@ -137,7 +138,7 @@ it("uses the same report-window bounce eligibility in Visit Explore and filtered
         rows: [
           {
             dimensions: { device: { kind: "value", value: "desktop" } },
-            measures: { visits: 2, sessions: 2, bounces: 1, bounceRate: 0.5 },
+            measures: { visits: 3, sessions: 2, bounces: 1, bounceRate: 0.5 },
           },
         ],
       },

@@ -81,7 +81,7 @@ export async function queryOverviewFromD1(
   count(DISTINCT CASE WHEN TRIM(COALESCE(session_id, '')) != '' THEN session_id END) AS sessions,
   count(DISTINCT CASE WHEN TRIM(COALESCE(visitor_id, '')) != '' THEN visitor_id END) AS visitors,`
     : `
-  count(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS sessions,
+  count(DISTINCT CASE WHEN trim(coalesce(session_id, '')) != '' THEN session_id END) AS sessions,
   count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors,`;
   const metadata = scopedFilterMetadata(filters);
   // Empty observation scopes can seek Visits directly for the bounce rollup.
@@ -237,7 +237,7 @@ session_rollup AS (
     MIN(observed_at) AS session_observed_at,
     COUNT(CASE WHEN is_visit_observation = 1 THEN 1 END) AS visit_count
   FROM scope_entity_observations
-  WHERE session_id != ''
+  WHERE trim(coalesce(session_id, '')) != ''
   GROUP BY session_id
 ),`
     : `
@@ -247,7 +247,7 @@ session_rollup AS (
     MIN(vs.started_at) AS session_started_at,
     count(*) AS visit_count
   FROM ${metricSource} vs
-  WHERE vs.session_id != ''
+  WHERE trim(coalesce(vs.session_id, '')) != ''
   GROUP BY vs.session_id
 ),`;
   const combined = `

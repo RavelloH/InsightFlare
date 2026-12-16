@@ -2509,7 +2509,7 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
           ["u-event-only", "u1", "u2"].map((visitor_id) => ({ visitor_id })),
         );
         // Preserve the original independent Visit and entity rollups as the
-        // differential oracle, including whitespace-only bounce identities,
+        // differential oracle, excluding blank session identities from bounces,
         // Event-only entities, duplicate Events, negative and zero durations.
         const expected = run(`
           SELECT count(*) AS views,
@@ -2517,7 +2517,7 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
             (SELECT count(*) FROM ${compiled.visitorRelation}) AS visitors,
             (SELECT count(*) FROM (
               SELECT session_id FROM ${compiled.visitRelation}
-              WHERE session_id != '' GROUP BY session_id HAVING count(*) = 1
+              WHERE trim(coalesce(session_id, '')) != '' GROUP BY session_id HAVING count(*) = 1
             )) AS bounces,
             COALESCE(sum(CASE WHEN duration_ms >= 0 THEN duration_ms ELSE 0 END),0) AS totalDuration,
             COALESCE(sum(CASE WHEN duration_ms >= 0 THEN 1 ELSE 0 END),0) AS durationViews

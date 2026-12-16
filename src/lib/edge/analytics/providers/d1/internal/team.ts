@@ -167,14 +167,14 @@ function teamOverviewCtes(metricSource: string, verifyBounce = false): string {
   return `session_rollup AS (
   SELECT site_id AS siteId, session_id, count(*) AS visit_count
   FROM ${metricSource}
-  WHERE session_id != ''
+  WHERE trim(coalesce(session_id, '')) != ''
   GROUP BY siteId, session_id
 ),
 combined AS (
   SELECT
     site_id AS siteId,
     count(*) AS views,
-    count(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS sessions,
+    count(DISTINCT CASE WHEN trim(coalesce(session_id, '')) != '' THEN session_id END) AS sessions,
     count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors,
     0 AS bounces,
     COALESCE(sum(CASE WHEN duration_ms IS NOT NULL AND duration_ms >= 0 THEN duration_ms ELSE 0 END), 0) AS totalDuration,
