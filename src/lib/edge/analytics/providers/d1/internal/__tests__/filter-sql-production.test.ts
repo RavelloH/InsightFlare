@@ -241,12 +241,12 @@ describe("P2 SQL regressions", () => {
       source.bindings.map((binding) => binding.value),
     );
 
-  it("keeps vectorized Event keys tagged when combined with source and linked Visit duration", () => {
+  it("keeps large Event key sets tagged when combined with source and linked Visit duration", () => {
     const db = new DatabaseSync(":memory:");
     try {
       const sql = compileFilterDocument(
         parse(
-          '(event.key eq "custom:@purchase" OR event.key eq "custom:signup") AND event.source eq "server" AND page.durationMs between [10, 20]',
+          'event.key in ["custom:@purchase","custom:signup","custom:r1","custom:r2","custom:r3","custom:r4","custom:r5","custom:r6"] AND event.source eq "server" AND page.durationMs between [10, 20]',
         ),
         { alias: "e", eventAlias: "e" },
       );
