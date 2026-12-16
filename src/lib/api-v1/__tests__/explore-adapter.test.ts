@@ -1,9 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  AnalysisDefinitionReadCancelledError,
+  type AnalysisDefinitionReader,
+} from "@/lib/api-v1/analytics/analysis-definition-reader";
+import {
   type AuthorizedExploreRequest,
   executeAuthorizedExplore,
 } from "@/lib/api-v1/analytics/explore";
+import { handleSiteExplore } from "@/lib/api-v1/analytics/site-list";
 import {
   type SiteExploreQueryDto,
   SiteExploreQueryDtoSchema,
@@ -13,6 +18,7 @@ import {
   EMPTY_FILTER_DOCUMENT,
   siteQueryContext,
 } from "@/lib/edge/analytics/contract";
+import type { OAuthPrincipal } from "@/lib/edge/auth/principal";
 
 const current = {
   from: "2026-12-14T00:00:00Z",
@@ -200,5 +206,223 @@ describe("Authorized Explore shared transport boundary", () => {
         },
       }),
     ).rejects.toBe(failure);
+  });
+});
+
+describe("Public Explore HTTP handler", () => {
+  const principal: OAuthPrincipal = {
+    kind: "oauth",
+    userId: "user",
+    grantId: "grant",
+    teamId: "team",
+    scopes: ["analytics:read"],
+    siteIds: ["s"],
+  };
+  const saved = { ...visitRequest, filter: { type: "saved", id: "filter" } };
+  const makeRequest = (
+    input: unknown = visitRequest,
+    overrides: RequestInit = {},
+  ) =>
+    new Request("https://local.example/v1/sites/s/analytics/explore", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+      ...overrides,
+    });
+  async function failure(response: Response, status: number, code: string) {
+    expect(response.status).toBe(status);
+    expect(await response.json()).toMatchObject({ error: { code } });
+  }
+
+  it("rejects unsupported HTTP methods, representations and malformed input before dispatch", async () => {
+    const { options, execute } = request();
+    const run = (req: Request) =>
+      handleSiteExplore(req, principal, "s", options.executor, {});
+    const wrongMethod = await run(
+      makeRequest(visitRequest, { method: "GET", body: null }),
+    );
+    expect(wrongMethod.headers.get("allow")).toBe("POST");
+    await failure(wrongMethod, 405, "method_not_allowed");
+    await failure(
+      await run(
+        makeRequest(visitRequest, {
+          headers: {
+            "content-type": "application/json",
+            "content-encoding": "gzip",
+          },
+        }),
+      ),
+      415,
+      "unsupported_media_type",
+    );
+    await failure(
+      await run(
+        makeRequest(visitRequest, {
+          headers: { "content-type": "application/json", accept: "text/plain" },
+        }),
+      ),
+      406,
+      "not_acceptable",
+    );
+    await failure(
+      await run(makeRequest(visitRequest, { body: "{" })),
+      400,
+      "validation_failed",
+    );
+    await failure(
+      await run(makeRequest({ ...visitRequest, extra: true })),
+      400,
+      "validation_failed",
+    );
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("hides unauthorized sites and does not disclose inaccessible saved or payload filters", async () => {
+    const { options, execute } = request();
+    const get = (
+      input: unknown,
+      actor = principal,
+      site = "s",
+      definitions?: AnalysisDefinitionReader,
+    ) =>
+      handleSiteExplore(
+        makeRequest(input),
+        actor,
+        site,
+        options.executor,
+        {},
+        definitions,
+      );
+    const analysisPrincipal = {
+      ...principal,
+      scopes: [...principal.scopes, "analysis:read"],
+    };
+    const resolveTeamVisibleSavedFilter =
+      vi.fn<AnalysisDefinitionReader["resolveTeamVisibleSavedFilter"]>();
+    const definitions = { resolveTeamVisibleSavedFilter };
+    await failure(
+      await get(visitRequest, principal, "other"),
+      404,
+      "resource_not_found",
+    );
+    await failure(
+      await get(visitRequest, { ...principal, scopes: [] }),
+      403,
+      "missing_scope",
+    );
+    await failure(
+      await get(saved, principal, "s", definitions),
+      403,
+      "missing_scope",
+    );
+    expect(resolveTeamVisibleSavedFilter).not.toHaveBeenCalled();
+    resolveTeamVisibleSavedFilter.mockResolvedValueOnce(null);
+    await failure(
+      await get(saved, analysisPrincipal, "s", definitions),
+      404,
+      "resource_not_found",
+    );
+    await failure(
+      await get({
+        ...eventRequest,
+        filter: {
+          type: "dsl",
+          expression: 'EVENT { $.payload("/private") exists } exists',
+        },
+      }),
+      403,
+      "missing_scope",
+    );
+    resolveTeamVisibleSavedFilter.mockRejectedValueOnce(
+      new AnalysisDefinitionReadCancelledError(),
+    );
+    await failure(
+      await get(saved, analysisPrincipal, "s", definitions),
+      499,
+      "request_cancelled",
+    );
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("preserves budget, timeout and unexpected storage failure response semantics", async () => {
+    const { options, execute } = request();
+    const run = () =>
+      handleSiteExplore(makeRequest(), principal, "s", options.executor, {
+        paginationSecrets: options.secrets,
+        capturedAtMs: options.nowMs,
+      });
+    execute
+      .mockResolvedValueOnce({
+        ok: false,
+        error: { kind: "query-cost-exceeded", cost: 10_000 },
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        error: { kind: "deadline-exceeded" },
+      })
+      .mockRejectedValueOnce(new Error("storage unavailable"));
+    await failure(await run(), 422, "query_too_expensive");
+    await failure(await run(), 504, "deadline_exceeded");
+    await failure(await run(), 500, "internal_error");
+    expect(execute).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("Explore DTO incompatibility detection", () => {
+  it("rejects colliding identifiers, undeclared sort, unbucketed time and continuation comparisons", () => {
+    for (const [patch, issuePath] of [
+      [
+        {
+          dimensions: [
+            { id: "views", field: { kind: "visit", field: "pathname" } },
+          ],
+        },
+        "measures",
+      ],
+      [{ sort: { id: "missing", direction: "asc" } }, "sort.id"],
+      [
+        {
+          dimensions: [
+            { id: "when", field: { kind: "visit", field: "visitedAt" } },
+          ],
+        },
+        "interval",
+      ],
+      [
+        {
+          comparison: { referenceTimeRange: current },
+          page: { cursor: "previous" },
+        },
+        "page.cursor",
+      ],
+    ] as const) {
+      const result = SiteExploreQueryDtoSchema.safeParse({
+        ...visitRequest,
+        ...patch,
+      });
+      expect(result.success).toBe(false);
+      if (result.success) throw new Error("Expected DTO rejection");
+      expect(
+        result.error.issues.map((issue) => issue.path.join(".")),
+      ).toContain(issuePath);
+    }
+  });
+
+  it("rejects event projections and counts at Visit grain instead of silently fanning out", () => {
+    const result = SiteExploreQueryDtoSchema.safeParse({
+      ...eventRequest,
+      grain: "visit",
+      dimensions: [
+        {
+          id: "score",
+          field: { kind: "property", path: "/score", valueType: "number" },
+        },
+      ],
+    });
+    expect(result.success).toBe(false);
+    if (result.success) throw new Error("Expected DTO rejection");
+    expect(result.error.issues.map((issue) => issue.path.join("."))).toEqual(
+      expect.arrayContaining(["dimensions", "measures"]),
+    );
   });
 });
