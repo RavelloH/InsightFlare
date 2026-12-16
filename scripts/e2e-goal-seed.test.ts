@@ -8,14 +8,16 @@ describe("goal E2E seed", () => {
   it("writes two visit-linked events to the current migrated event schema", () => {
     const db = createMigratedDatabase();
     try {
-      db.exec(
-        buildGoalSeed({
-          eventName: "test-goal",
-          nowMs: 1_800_000_000_000,
-          runId: "run-1",
-          siteId: "site-1",
-        }),
-      );
+      const fixture = buildGoalSeed({
+        eventName: "test-goal",
+        nowMs: 1_800_000_000_000,
+        runId: "run-1",
+        siteId: "site-1",
+      });
+      for (const statement of fixture.trim().split("\n")) {
+        expect(statement).toMatch(/;$/);
+        db.exec(statement);
+      }
       expect(db.prepare("SELECT COUNT(*) AS total FROM visits").get()).toEqual({
         total: 3,
       });

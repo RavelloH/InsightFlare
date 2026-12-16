@@ -103,9 +103,12 @@ function goalEventSql(
   const sitePk = `(SELECT site_pk FROM site_identities WHERE site_id = ${site})`;
   const eventNameId = `(SELECT id FROM event_names WHERE owner_scope = ${sitePk} AND name = ${eventName})`;
   const properties = JSON.stringify({ plan: "pro" });
-  return `INSERT INTO events (site_pk, event_id, event_name_id, occurred_at, received_at, sequence, source, visit_id, properties_json, node_count, payload_bytes)
-    SELECT ${sitePk}, ${event}, ${eventNameId}, ${sqlLiteral(occurredAt)}, ${sqlLiteral(occurredAt)}, 0, 'browser', ${visit}, ${sqlLiteral(properties)}, 2, ${new TextEncoder().encode(properties).byteLength}
-    FROM visits WHERE site_pk = ${sitePk} AND visit_id = ${visit} LIMIT 1;`;
+  // D1 exec splits on newlines; return one complete statement on each line.
+  return [
+    `INSERT INTO events (site_pk, event_id, event_name_id, occurred_at, received_at, sequence, source, visit_id, properties_json, node_count, payload_bytes)`,
+    `SELECT ${sitePk}, ${event}, ${eventNameId}, ${sqlLiteral(occurredAt)}, ${sqlLiteral(occurredAt)}, 0, 'browser', ${visit}, ${sqlLiteral(properties)}, 2, ${new TextEncoder().encode(properties).byteLength}`,
+    `FROM visits WHERE site_pk = ${sitePk} AND visit_id = ${visit} LIMIT 1;`,
+  ].join(" ");
 }
 export function buildGoalSeed(input: GoalSeedInput): string {
   const visitorA = `${input.runId}-goal-visitor-a`;
