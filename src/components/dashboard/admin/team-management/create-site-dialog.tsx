@@ -68,7 +68,7 @@ export function CreateSiteDialog(props: CreateSiteDialogProps) {
 
   return (
     <Dialog open={createSiteDialogOpen} onOpenChange={changeOpen}>
-      <DialogContent desktopClassName="sm:max-w-lg">
+      <DialogContent desktopClassName="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle icon={RiGlobalLine}>
             {siteCreateCopy.createTitle}

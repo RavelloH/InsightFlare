@@ -1,5 +1,6 @@
 import { useId } from "react";
 import { Badge } from "@insightflare/ui/badge";
+import { Disclosure } from "@insightflare/ui/disclosure";
 import {
   Field,
   FieldContent,
@@ -7,7 +8,6 @@ import {
   FieldLabel,
 } from "@insightflare/ui/field";
 import { RadioGroup, RadioGroupItem } from "@insightflare/ui/radio-group";
-import { RiArrowRightSLine } from "@remixicon/react";
 
 import type { AppMessages } from "@/lib/i18n/messages";
 import { isCreatableProjectType, PROJECT_TYPES } from "@/lib/project-type";
@@ -72,7 +72,7 @@ export function ProjectTypeSelector({ messages }: { messages: AppMessages }) {
         value="web"
         aria-labelledby={id + "-title"}
         aria-describedby={id + "-description"}
-        className="min-w-0 gap-2"
+        className="min-w-0 gap-3"
       >
         {PROJECT_TYPES.map((type) => {
           const disabled = !isCreatableProjectType(type);
@@ -83,27 +83,11 @@ export function ProjectTypeSelector({ messages }: { messages: AppMessages }) {
           return (
             <Field
               key={type}
-              orientation="horizontal"
-              className="min-w-0 grid-cols-[auto_minmax(0,1fr)] has-[[data-state=checked]]:border-ring"
+              className="min-w-0 gap-2 border border-border px-4 pt-4 pb-1 has-[[data-state=checked]]:border-ring"
             >
-              <RadioGroupItem
-                id={typeId}
-                className="mt-0.5 rounded-none [&_[data-slot=radio-group-indicator]>span]:rounded-none"
-                value={type}
-                disabled={disabled}
-                aria-describedby={
-                  typeId +
-                  "-description" +
-                  (disabled ? " " + typeId + "-status" : "")
-                }
-              />
-              <FieldContent className="min-w-0">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <FieldLabel
-                    htmlFor={typeId}
-                    className="inline-flex min-h-5 items-center gap-1.5"
-                  >
-                    <Icon className="size-4 shrink-0" aria-hidden />
+              <div className="flex min-h-8 min-w-0 items-start justify-between gap-3">
+                <div className="flex min-w-0 flex-wrap items-center gap-2 pt-1">
+                  <FieldLabel htmlFor={typeId} className="text-sm">
                     {profile.name}
                   </FieldLabel>
                   {disabled ? (
@@ -112,39 +96,50 @@ export function ProjectTypeSelector({ messages }: { messages: AppMessages }) {
                     </Badge>
                   ) : null}
                 </div>
+                <div className="flex shrink-0 items-center gap-2.5">
+                  <RadioGroupItem
+                    id={typeId}
+                    className="size-5 rounded-none [&_[data-slot=radio-group-indicator]>span]:size-2.5 [&_[data-slot=radio-group-indicator]>span]:rounded-none"
+                    value={type}
+                    disabled={disabled}
+                    aria-describedby={
+                      typeId +
+                      "-description " +
+                      typeId +
+                      "-use-cases" +
+                      (disabled ? " " + typeId + "-status" : "")
+                    }
+                  />
+                  <Icon className="size-8 text-muted-foreground" aria-hidden />
+                </div>
+              </div>
+              <FieldContent className="min-w-0">
                 <FieldDescription id={typeId + "-description"}>
                   {profile.description}
                 </FieldDescription>
-                <details className="group/capabilities">
-                  <summary className="flex w-fit cursor-pointer list-none items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-                    <RiArrowRightSLine
-                      className="size-3.5 shrink-0 group-open/capabilities:rotate-90"
-                      aria-hidden
-                    />
-                    {disabled ? copy.planned : copy.available}
-                  </summary>
-                  <div className="space-y-2 pt-2">
-                    <FieldDescription>{profile.useCases}</FieldDescription>
-                    {capabilities[type].map(([label, entries]) => (
-                      <div key={label} className="space-y-1">
-                        <FieldDescription>{label}</FieldDescription>
-                        <ul className="flex flex-wrap gap-1">
-                          {entries.map((entry) => (
-                            <li key={entry} className="min-w-0 max-w-full">
-                              <Badge
-                                variant="outline"
-                                className="h-auto max-w-full whitespace-normal wrap-anywhere"
-                              >
-                                {entry}
-                              </Badge>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ))}
-                  </div>
-                </details>
+                <FieldDescription id={typeId + "-use-cases"}>
+                  {profile.useCases}
+                </FieldDescription>
               </FieldContent>
+              <Disclosure title={disabled ? copy.planned : copy.available}>
+                {capabilities[type].map(([label, entries]) => (
+                  <div key={label} className="space-y-1">
+                    <FieldDescription>{label}</FieldDescription>
+                    <ul className="flex flex-wrap gap-1">
+                      {entries.map((entry) => (
+                        <li key={entry} className="min-w-0 max-w-full">
+                          <Badge
+                            variant="outline"
+                            className="h-auto max-w-full whitespace-normal wrap-anywhere"
+                          >
+                            {entry}
+                          </Badge>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </Disclosure>
             </Field>
           );
         })}

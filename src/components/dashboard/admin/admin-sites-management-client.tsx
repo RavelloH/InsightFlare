@@ -131,7 +131,7 @@ export function AdminSitesManagementClient({
     <div className="space-y-4">
       <PageHeading title={t.title} subtitle={t.subtitle} />
 
-      <Card className="max-w-lg">
+      <Card className="max-w-xl">
         <CardHeader>
           <CardTitle className="inline-flex items-center gap-2">
             <RiAddLine className="size-4" />

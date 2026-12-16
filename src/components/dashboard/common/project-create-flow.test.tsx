@@ -101,12 +101,21 @@ describe("P1 project creation", () => {
     ]);
     expect(container.textContent?.match(/Not available yet/g)).toHaveLength(2);
     const webCard = types[0]!.closest('[data-slot="field"]')!;
-    const details = webCard.querySelector("details")!;
-    expect(details.open).toBe(false);
-    await act(async () => details.querySelector("summary")!.click());
-    expect(details.open).toBe(true);
+    for (const radio of types) {
+      const card = radio.closest('[data-slot="field"]')!;
+      const useCases = card.querySelector('[id$="-use-cases"]')!;
+      expect(useCases.textContent).toContain("For ");
+      expect(useCases.closest('[data-slot="disclosure"]')).toBeNull();
+    }
+    const trigger = webCard.querySelector<HTMLButtonElement>(
+      '[data-slot="disclosure-trigger"]',
+    )!;
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(webCard.querySelectorAll("li")).toHaveLength(0);
+    await act(async () => trigger.click());
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(types[0]!.getAttribute("aria-checked")).toBe("true");
-    const badges = Array.from(details.querySelectorAll("li")).map(
+    const badges = Array.from(webCard.querySelectorAll("li")).map(
       (el) => el.textContent,
     );
     expect(badges).toEqual(
