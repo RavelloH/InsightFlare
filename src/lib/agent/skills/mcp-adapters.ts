@@ -52,9 +52,9 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
   site_traffic_segmentation: {
     tools: ["discover", "query"],
     steps: [
-      "Discover dimensions; run breakdown or cross_breakdown with bounded limits.",
+      "Discover dimensions; run breakdown or cross_breakdown for standard metrics. For custom Visit dimensions and measures read query/explore, use source=visit and validate the intended query before executing. Do not add distinct counts or average group ratios.",
     ],
-    queries: ["breakdown", "cross_breakdown"],
+    queries: ["breakdown", "cross_breakdown", "explore"],
   },
   team_traffic_segmentation: {
     tools: ["discover", "query"],
@@ -78,7 +78,8 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
   event_analysis: {
     tools: ["query", "search_records", "get_record"],
     steps: [
-      "Start with events, event_trend and event_types; query event_detail using an observed event name. Use query explore for custom aggregate dimensions/measures, after reading its schema and permission-aware capabilities. Use permitted search_records/get_record only for detail questions.",
+      "Start with events, event_trend and event_types. Preserve eventKey rather than merging equal display names. Use query event_detail for an ordinary observed name; for system identity or custom aggregate dimensions/measures use Explore with observed eventTargets.",
+      "Read query/explore and filter/event_identity. Select source and grain deliberately; validate via query(mode=validate) when filtering on event.key/source. Discover event fields before using payload, and use search_records/get_record only for permitted detail questions.",
     ],
     queries: [
       "events",

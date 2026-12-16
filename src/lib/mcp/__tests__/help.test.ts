@@ -10,6 +10,7 @@ import {
   readAgentSkill,
   skillDirectory,
 } from "@/lib/agent/skills/registry";
+import { parseApiV1FilterDsl } from "@/lib/api-v1/analytics/overview";
 import {
   CreateAnnotationBodySchema,
   CreateFunnelBodySchema,
@@ -31,6 +32,9 @@ import {
   cardDataDimensions,
   supportsCardData,
 } from "@/lib/custom-dashboards/server/card-data-capabilities";
+import { assertAnalyticsFilterAccess } from "@/lib/edge/analytics/contract/filter-access";
+import { normalizeExploreEventTarget } from "@/lib/edge/analytics/contract/operations/explore";
+import { STORED_EVENT_SOURCES } from "@/lib/events/registry";
 import { FILTER_DSL_SYNTAX } from "@/lib/filter-contract/filter-dsl";
 import {
   describeMcpDiscovery,
@@ -199,6 +203,52 @@ describe("agent help contracts", () => {
       for (const key of schema.required ?? [])
         expect(h.example.params, item).toHaveProperty(key);
     }
+  });
+  it("documents Explore examples, tagged identities and operation-specific filter access", () => {
+    const full = help(
+      { topic: "query", item: "explore", detail: "full" },
+      basic,
+    );
+    const capability = full.capabilities;
+    expect(capability.eventPayload).toBe(false);
+    expect(capability.sources.event.eventSources).toEqual(STORED_EVENT_SOURCES);
+    expect(
+      capability.sources.event.targetExamples.map(normalizeExploreEventTarget),
+    ).toEqual([
+      "signup",
+      { system: true, name: "@purchase" },
+      { system: true, name: "@purchase" },
+    ]);
+    for (const params of Object.values(capability.examples))
+      expect(validateQueryHelpParams("explore", params)).toBe(true);
+    const identity = help(
+      { topic: "filter", item: "event_identity", detail: "full" },
+      basic,
+    );
+    expect(identity.examples.length).toBeGreaterThan(2);
+    for (const expression of identity.examples) {
+      const document = parseApiV1FilterDsl(expression);
+      expect(() =>
+        assertAnalyticsFilterAccess(document, basic, "explore"),
+      ).not.toThrow();
+      expect(() => assertAnalyticsFilterAccess(document, basic)).toThrow();
+    }
+    expect(
+      help({ topic: "query", item: "explore", detail: "full" }, principal)
+        .capabilities.eventPayload,
+    ).toBe(true);
+    const discovered = describeMcpDiscovery("capability", basic, {
+      subject: { type: "site", id: "s" },
+      search: "explore",
+      limit: 100,
+    }) as Record<string, any>;
+    expect(
+      discovered.items.find((item: { id: string }) => item.id === "explore")
+        .capabilities,
+    ).toEqual(capability);
+    const skill = agentSkills.find((s) => s.id === "site_traffic_segmentation");
+    expect(skill?.mcp?.queries).toContain("explore");
+    expect(skill?.api?.operations).toContain("site.analytics.explore");
   });
   it("exposes separate resource schemas and avoids repeating dashboard schemas in explicit brief mode", () => {
     for (const item of [

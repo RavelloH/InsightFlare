@@ -106,7 +106,7 @@ export const helpTopics: Topic[] = [
     id: "filter",
     summary: "Filter syntax, validation and scope.",
     tools: ["process_filter", "query"],
-    items: ["syntax", "operators", "scope", "examples"],
+    items: ["syntax", "operators", "scope", "examples", "event_identity"],
   },
   {
     id: "tracking",
@@ -265,7 +265,8 @@ export function domainHelp(
 ) {
   const entry = helpTopics.find((t) => t.id === topic);
   if (!entry || (item && !entry.items?.includes(item))) return undefined;
-  const related = entry.tools.map((topic) => ({ topic }));
+  const related: { topic: string; item?: string; detail?: Depth }[] =
+    entry.tools.map((topic) => ({ topic }));
   if (!item && entry.items)
     return {
       summary: entry.summary,
@@ -454,6 +455,26 @@ export function domainHelp(
         warning:
           "These are grammar examples; field access, event names and query scopes depend on the target. Validate before execution.",
       };
+    if (item === "event_identity") {
+      notes = [
+        "Discover event_types first. Its label is a display name; eventKey (custom:<name> or system:<name>) is the stable identity. Historical ordinary @/# names are not system facts. Do not merge equal display names.",
+        "event.source records browser, server, internal or unknown provenance. Unknown is not proof of a browser or server source. Namespace alone does not establish provenance.",
+        "OAuth grants expose event.key and event.source for Explore only. For Explore use query(mode=validate) with the actual source, grain, measures and filter; process_filter validates overview and may reject an otherwise valid Explore filter. The API key field contract differs. Payload still requires both event_schema:read and analytics_detail:read for OAuth, including nested selectors.",
+        "Explore eventTargets accepts observed tagged keys, bare ordinary names or explicit registered system objects. Name-only event_detail/event_fields/event_field_values are not system-identity target interfaces. Use Explore for identity-specific aggregation.",
+      ];
+      facts = {
+        examples: [
+          'event.key eq "system:@purchase"',
+          'event.source eq "server"',
+          'EVENT { $.key eq "custom:signup" } exists',
+          'EVENT { $.key eq "system:@purchase" AND $.source eq "server" } exists',
+        ],
+      };
+      related.push(
+        { topic: "query", item: "explore", detail: "full" },
+        { topic: "query", item: "event_types", detail: "full" },
+      );
+    }
     if (item === "scope")
       notes = [
         "Use auto unless a specific event/session/visitor scope is required. A filter may need a wider native entity scope; use process_filter explain and retain its effective scope.",

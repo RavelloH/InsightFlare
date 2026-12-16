@@ -157,9 +157,10 @@ export const queryDetails = {
     parameters: {
       source:
         "Required: visit or event. Select the corresponding schema branch.",
-      grain: "Visit uses visit; Event uses event or linked visit grain.",
+      grain:
+        "Visit uses visit; Event uses event or linked visit grain. Linked Visit grain permits only Visit dimensions, visit/session/visitor counts or distinct Visit fields.",
       eventTargets:
-        "Event source only: optional 1–50 observed event identities.",
+        "Event source only: optional 1–50 observed eventKey strings, bare ordinary event names or {system:true,name} for a registered system event. Tagged keys are normalized only by Explore.",
       measures:
         "1–5 unique named measures using the selected source's metric or aggregate contract.",
       dimensions:
@@ -175,7 +176,7 @@ export const queryDetails = {
       "data.source": "Visit or Event fact source.",
       "data.columns[]": "Declared IDs, roles, types, units and nullability.",
       "data.rows[]":
-        "Dimension cells and measure values keyed by declared column ID.",
+        "Stable row key, dimensions keyed by column ID as {kind:value,value} / {kind:null} / {kind:missing}, and measures keyed by column ID as number, exact decimal string or null.",
       "data.pagination": "Bounded page continuation.",
       "data.comparison": "Optional reference time and reference rows.",
     },
@@ -184,6 +185,7 @@ export const queryDetails = {
       "Visit bounces use qualifying single-visit sessions in the entire unfiltered window; divide by distinct Visit sessions in each group. Empty denominator is null.",
       "Event evidence incurs bounded raw budgets; exceeding the budget is an error, not partial totals. Visit-only queries do not incur Event budgets.",
       "Exact money amounts are integer minor-unit text; do not mix currencies. OAuth payload projection requires event_schema:read and analytics_detail:read. See capabilities for permitted fields.",
+      "For event.key/source filters use Explore's validate mode rather than generic process_filter. Discover the target capability first. Read filter/event_identity for identity mapping and nested selectors.",
     ],
   },
   event_trend: {
@@ -223,11 +225,11 @@ export const queryDetails = {
     },
     resultFields: {
       "data.items[]":
-        "Event label, views (event occurrences), sessions, visitors, and available identity fields.",
+        "label (display name), eventKey (stable custom:/system: identity), kind (custom/observation/business), views (event occurrences), sessions and visitors.",
       "data.pagination": "Next page.",
     },
     interpretation: [
-      "Use actual discovered names/identity as supported by the query schema. An absent event may simply not have occurred in the selected range.",
+      "Do not merge rows with equal labels but different eventKey. Use the observed eventKey for Explore eventTargets; name-only detail/schema queries have a different contract. An absent event may simply not have occurred in the selected range.",
     ],
   },
   event_fields: {

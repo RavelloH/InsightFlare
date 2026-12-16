@@ -13,7 +13,7 @@ export const toolDetails = {
     ],
     parameters: {},
     result:
-      "authentication, scopes, and connection access mode (or team/site restriction for legacy credentials); reauthorization includes permission guidance.",
+      "authentication, current scopes and access mode (or API-key team/site restriction). The reauthorization guidance field describes how to edit connection permissions; ordinary edits do not require reauthorization.",
     limitations: [
       "Connection scope is not target permission. Use discover for a specific site or team.",
     ],
@@ -110,7 +110,7 @@ export const toolDetails = {
     result:
       "validate returns valid, validated, scope, executed=false; explain returns scope, expansion, requiresRawSource, operation=overview, executed=false. normalize/combine return expression AST, scope, optional fingerprint; convert additionally returns dsl. Preserve scope when reusing the expression. Validation is for overview, not every possible operation.",
     limitations: [
-      "Saved filters require analysis:read and actual resource visibility.",
+      "Saved filters require analysis:read and actual resource visibility. For Explore-specific event.key/source fields use query(type=explore,mode=validate) instead of the overview-based process_filter.",
     ],
   },
   get_resource: {

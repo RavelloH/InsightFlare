@@ -334,11 +334,13 @@
       "preparation": ["site.analytics.schema"],
       "operations": [
         "site.analytics.breakdown",
-        "site.analytics.crossBreakdown"
+        "site.analytics.crossBreakdown",
+        "site.analytics.explore"
       ],
       "decisionBranches": [
         "Validate dimensions against the selected analytics schema.",
-        "Use cross-breakdown when the question requires two dimensions."
+        "Use cross-breakdown when the question requires two dimensions.",
+        "Use site.analytics.explore with source=visit for custom measures and dimensions; read its operation schema first and preserve per-group distinct counts and ratios."
       ],
       "result": "Report ranked segments, selected metrics, filters, and the portion of traffic represented."
     },
@@ -411,7 +413,8 @@
         "site.analytics.journeyEventDetail"
       ],
       "decisionBranches": [
-        "Use summary and timeseries for aggregate questions; use search and detail only when record-level investigation is requested."
+        "Use summary and timeseries for aggregate questions; use search and detail only when record-level investigation is requested.",
+        "Use Explore for identity-specific or custom aggregates. Preserve observed eventKey values; Explore normalizes tagged targets. Choose Event or linked Visit grain and do not merge ordinary and system identities sharing a label. Use the selected operation schema to validate field and payload access."
       ],
       "result": "Report event metrics, trend, selected event context, and any pagination limitation."
     },
