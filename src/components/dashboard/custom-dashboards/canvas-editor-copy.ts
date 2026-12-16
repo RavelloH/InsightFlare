@@ -182,6 +182,18 @@ const labels = {
   ],
   independent: ["Independent filter", "独立筛选", "獨立篩選", "独立フィルター"],
   appearance: ["Chart options", "图表选项", "圖表選項", "グラフのオプション"],
+  clearTimeBrush: [
+    "Clear temporary time range",
+    "清除临时时间范围",
+    "清除暫時時間範圍",
+    "一時的な時間範囲を解除",
+  ],
+  saveFiltersWithoutTimeBrush: [
+    "Save default filters without the temporary range",
+    "保存默认筛选（不含临时时间范围）",
+    "儲存預設篩選（不含暫時時間範圍）",
+    "一時的な時間範囲を除いて既定のフィルターを保存",
+  ],
   selectionNotApplicable: [
     "This selection cannot be used as a dashboard filter.",
     "此选择无法应用为仪表盘筛选。",

@@ -320,6 +320,7 @@ export function readDemoCanvasCardData(input: {
   readonly timeRange?: unknown;
   readonly interval?: CanvasCardReadOptions["interval"];
   readonly reference?: CanvasCardReadOptions["reference"];
+  readonly factBrush?: CanvasCardReadOptions["factBrush"];
   readonly signal?: AbortSignal;
   readonly nowMs?: number;
 }) {
@@ -330,6 +331,7 @@ export function readDemoCanvasCardData(input: {
     timeRange: input.timeRange,
     interval: input.interval,
     reference: input.reference,
+    factBrush: input.factBrush,
     signal: input.signal,
     authorize: async (intent) => {
       const id =
@@ -346,9 +348,9 @@ export function readDemoCanvasCardData(input: {
       signal.throwIfAborted();
       return demoFixedCardRead(query, nowMs);
     },
-    executeExplore: async (siteId, dto, _filters, signal) => {
+    executeExplore: async (siteId, dto, _filters, signal, factBrush) => {
       signal.throwIfAborted();
-      return executeDemoExplore(siteId, dto, nowMs).payload;
+      return executeDemoExplore(siteId, dto, nowMs, factBrush).payload;
     },
   });
 }

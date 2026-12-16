@@ -55,6 +55,7 @@ export function readPrivateCanvasCardData(
     readonly timeRange?: unknown;
     readonly interval?: CanvasCardReadOptions["interval"];
     readonly reference?: CanvasCardReadOptions["reference"];
+    readonly factBrush?: CanvasCardReadOptions["factBrush"];
     /** Trusted server prefetch only; never populate from a user request body. */
     readonly nowMs?: number;
     readonly scheduler?: CanvasCardReadOptions["scheduler"];
@@ -419,6 +420,7 @@ export function readPrivateCanvasCardData(
     timeRange,
     interval: input.interval,
     reference: input.reference,
+    factBrush: input.factBrush,
     authorize,
     executeFixed,
     executeExplore,

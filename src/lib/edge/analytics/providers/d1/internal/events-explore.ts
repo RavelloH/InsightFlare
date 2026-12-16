@@ -255,9 +255,14 @@ async function readRows(
     input.filters ?? EMPTY_FILTER_DOCUMENT,
   );
   const targets = input.eventTargets?.map(eventTargetKey);
-  const selector = targets
-    ? `WHERE ${eventKeySql("e")} IN (SELECT value FROM json_each(?))`
-    : "";
+  const brush = input.factBrush;
+  const predicates = [
+    ...(targets
+      ? [`${eventKeySql("e")} IN (SELECT value FROM json_each(?))`]
+      : []),
+    ...(brush ? ["e.occurred_at >= ? AND e.occurred_at < ?"] : []),
+  ];
+  const selector = predicates.length ? "WHERE " + predicates.join(" AND ") : "";
   const fields: SqlField[] = [];
   const dimensionNames = dimensions.map((d) => {
     fields.push(fieldSql(d.field, bucket));
@@ -351,6 +356,7 @@ bounded AS MATERIALIZED (
   const bindings = [
     ...source.bindings,
     ...(targets ? [JSON.stringify(targets)] : []),
+    ...(brush ? [brush.fromMs, brush.toMs] : []),
     ...fields.flatMap((f) => f.bindings),
   ];
   let raw: Record<string, unknown>[];
@@ -433,6 +439,7 @@ bounded AS MATERIALIZED (
 function canUseHybrid(input: EventExploreQuery): boolean {
   return (
     input.grain === "event" &&
+    !input.factBrush &&
     !input.statistics?.length &&
     !input.filters?.root &&
     !input.scopePlan?.requiresRawSource &&
@@ -512,6 +519,7 @@ async function referenceInput(
   const side = prepareScopedQuery("explore", {
     ...input,
     time: input.comparison.referenceTime,
+    factBrush: undefined,
     comparison: undefined,
     page: undefined,
   });
@@ -674,6 +682,7 @@ export async function queryEventExploreFromD1(
     input.interval,
     input.sort,
     input.comparison,
+    ...(input.factBrush ? [input.factBrush] : []),
   ]);
   const cursor = await decodePageCursor(
     env,

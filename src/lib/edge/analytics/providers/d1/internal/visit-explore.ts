@@ -243,10 +243,12 @@ async function readRows(
   const bindings = dataset
     ? dataset.bindings.map((b) => b.value)
     : visitSourceBindings(siteId, w);
+  const brush = input.factBrush;
   const ctes = `WITH ${dataset?.ctes ?? buildVisitSourceCte()},
 qualified AS MATERIALIZED (
  SELECT q.*, ${validDuration} AS explore_duration${dimSql.length ? ", " + dimSql.map((d) => d.sql).join(", ") : ""}
- FROM ${dataset?.visitRelation ?? "visit_source"} q LIMIT ${MAX_VISITS + 1}
+ FROM ${dataset?.visitRelation ?? "visit_source"} q
+ ${brush ? "WHERE q.started_at >= ? AND q.started_at < ?" : ""} LIMIT ${MAX_VISITS + 1}
 )${bounceCte}`;
   const aggregateFields = [
     ...dimSql.map((d) => d.alias),
@@ -265,6 +267,7 @@ qualified AS MATERIALIZED (
     ${names.length ? "GROUP BY " + names.join(", ") : ""} LIMIT ${MAX_GROUPS + 1}`;
   const allBindings = [
     ...bindings,
+    ...(brush ? [brush.fromMs, brush.toMs] : []),
     ...(wantBounces ? visitSourceBindings(siteId, w) : []),
   ];
   const decode = (
@@ -368,6 +371,7 @@ async function referenceInput(
   const side = prepareScopedQuery("explore", {
     ...input,
     time,
+    factBrush: undefined,
     comparison: undefined,
     page: undefined,
   });
@@ -477,6 +481,7 @@ export async function queryVisitExploreFromD1(
     input.interval,
     input.sort,
     input.comparison,
+    ...(input.factBrush ? [input.factBrush] : []),
   ]);
   const cursor = await decodePageCursor(
     env,

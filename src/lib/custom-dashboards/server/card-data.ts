@@ -86,6 +86,7 @@ import { EVENT_EXPLORE_DEADLINE_MS } from "@/lib/edge/analytics/application/even
 import type { AnalyticsResult } from "@/lib/edge/analytics/contract";
 import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
 import type { ExploreResult } from "@/lib/edge/analytics/contract/operations/explore";
+import type { ExploreFactBrush } from "@/lib/edge/analytics/contract/operations/explore-fact-brush";
 import type { FilterDocument } from "@/lib/filter-contract";
 import {
   filterScopePreferenceFromDocument,
@@ -1434,6 +1435,7 @@ export type CanvasQueryIntent =
       readonly siteId: string;
       readonly input: SiteExploreQueryDto;
       readonly filters: FilterDocument;
+      readonly factBrush?: ExploreFactBrush;
     };
 
 export interface CanvasHeaderReference {
@@ -1452,6 +1454,7 @@ export interface CanvasCardReadOptions {
   readonly interval?: DashboardInterval;
   /** Private Web header choice, parsed by the host, never from stored query. */
   readonly reference?: CanvasHeaderReference;
+  readonly factBrush?: ExploreFactBrush;
   readonly authorize: (
     intent: CanvasQueryIntent,
   ) => Promise<readonly unknown[] | null>;
@@ -1464,6 +1467,7 @@ export interface CanvasCardReadOptions {
     input: SiteExploreQueryDto,
     filters: FilterDocument,
     signal: AbortSignal,
+    factBrush?: ExploreFactBrush,
   ) => Promise<AnalyticsResult<ExploreResult>>;
 }
 
@@ -1647,7 +1651,7 @@ async function exploreCanvasQuery(
       referenceConfig(config, header),
       queryWithoutReference,
       refWindow,
-      noHeader,
+      { ...noHeader, factBrush: undefined },
       run,
       firstPage,
     );
@@ -1707,9 +1711,15 @@ async function exploreCanvasQuery(
   assertCanvasExploreGrain(input);
   const siteId = query.source.siteId;
   const execute = options.executeExplore;
+  const factBrush =
+    options.privateDashboard &&
+    query.context.filterMode === "inherit" &&
+    options.factBrush?.source === input.source
+      ? options.factBrush
+      : undefined;
   const result = await run(
-    { kind: "explore", siteId, input, filters: effective.filters },
-    (signal) => execute(siteId, input, effective.filters, signal),
+    { kind: "explore", siteId, input, filters: effective.filters, factBrush },
+    (signal) => execute(siteId, input, effective.filters, signal, factBrush),
   );
   options.signal?.throwIfAborted();
   if (!result.ok)
@@ -1755,8 +1765,10 @@ async function exploreCanvasQuery(
         siteId,
         input: continuation,
         filters: effective.filters,
+        factBrush,
       },
-      (signal) => execute(siteId, continuation, effective.filters, signal),
+      (signal) =>
+        execute(siteId, continuation, effective.filters, signal, factBrush),
     );
     if (!page.ok) {
       if (
@@ -2128,6 +2140,7 @@ export async function readCanvasCardData(
             intent.input,
             intent.filters,
             options.nowMs,
+            ...(intent.factBrush ? [intent.factBrush] : []),
           ];
     const key = canonicalCanvasQueryKey([authority, operation]);
     const existing = cache.get(key);

@@ -10,13 +10,13 @@ function expand(dashboard = "dashboard-a", card = "card-a") {
   button.textContent = "Expand";
   button.dataset.canvasExpandDashboard = dashboard;
   button.dataset.canvasExpandCard = card;
-  document.body.append(button);
+  document.body.appendChild(button);
   return button;
 }
 function unrelatedControl() {
   const button = document.createElement("button");
   button.textContent = "Save";
-  document.body.append(button);
+  document.body.appendChild(button);
   return button;
 }
 
@@ -29,8 +29,8 @@ describe("Canvas Focus return after a dashboard remount", () => {
     const original = expand();
     const scope = document.createElement("section");
     const close = unrelatedControl();
-    scope.append(close);
-    document.body.append(scope);
+    scope.appendChild(close);
+    document.body.appendChild(scope);
     close.focus();
     const defer = vi.fn();
     restoreCanvasExpand(

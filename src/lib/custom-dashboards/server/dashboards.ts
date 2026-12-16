@@ -39,6 +39,7 @@ import {
   incompleteCardIds,
   unsupportedSizeCardIds,
 } from "@/lib/custom-dashboards/contract/visualizations";
+import { parseCanvasFactBrushSelection } from "@/lib/custom-dashboards/query/canvas-fact-brush";
 import { dimensionsFor } from "@/lib/custom-dashboards/query/category";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
 import {
@@ -907,12 +908,8 @@ async function canvasCardData(
     selection = draftSelection;
   }
   const reference = parseCanvasCardReference(selection?.reference);
-  if (
-    !selection ||
-    reference === null ||
-    (selection.filterDsl !== undefined &&
-      !parseBindingFilter(selection.filterDsl))
-  )
+  const selectedFilter = parseCanvasFactBrushSelection(selection?.filterDsl);
+  if (!selection || reference === null || !selectedFilter)
     return fail(request, 400, "invalid_dashboard");
   const card = config.cards.find((entry) => entry.id === cardId);
   if (!card) return fail(request, 404, "dashboard_not_found");
@@ -925,7 +922,11 @@ async function canvasCardData(
     const data = await readPrivateCanvasCardData(request, env, {
       session,
       dashboardTeamId: row.teamId,
-      config: applyCanvasCardSelection(config, selection),
+      config: applyCanvasCardSelection(config, {
+        ...selection,
+        filterDsl: selectedFilter.filterDsl,
+      }),
+      factBrush: selectedFilter.factBrush,
       card,
       timeRange: selection.timeRange,
       interval: selection.interval,

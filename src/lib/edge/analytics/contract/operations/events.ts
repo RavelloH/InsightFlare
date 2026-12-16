@@ -9,6 +9,7 @@ import {
   type PaginationMeta,
 } from "@/lib/pagination";
 
+import type { ExploreFactBrush } from "./explore-fact-brush";
 import {
   type ExploreStatistic,
   exploreStatisticFields,
@@ -349,6 +350,8 @@ export type EventExploreStatisticField = z.infer<typeof eventStatisticField>;
 export type EventExploreInterval = "minute" | "hour" | "day" | "week" | "month";
 
 export interface EventExploreQuery extends BaseQuery {
+  /** Trusted private Canvas raw-row restriction. Public DTOs do not admit it. */
+  readonly factBrush?: ExploreFactBrush;
   /** Trusted transport-generated identity; never accepted from the public DTO. */
   readonly authorizationFingerprint?: string;
   readonly eventTargets?: readonly EventTargetInput[];

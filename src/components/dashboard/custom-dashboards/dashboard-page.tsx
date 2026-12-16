@@ -117,6 +117,7 @@ import {
   effectiveLayoutItems,
   isAutomaticLayout,
 } from "@/lib/custom-dashboards/layout/solver";
+import { withoutCanvasTimeBrush } from "@/lib/custom-dashboards/query/canvas-selection";
 import { fetchFunnels } from "@/lib/dashboard/client/data";
 import {
   replaceUrlWithoutNavigation,
@@ -700,6 +701,8 @@ function DashboardBody({
   } = useDashboardQuery();
   const { setRange, setUiFilters, setScopePreference, refreshWindow } =
     useDashboardQueryControls();
+  const defaultFilters = withoutCanvasTimeBrush(currentFilters);
+  const hasTemporaryBrush = defaultFilters !== currentFilters;
   const [rangeApplied, setRangeApplied] = useState(
     () => appliedDefaults.current === dashboard.id,
   );
@@ -970,8 +973,18 @@ function DashboardBody({
               {copy.actions.saveDefaultRange}
             </DropdownMenuItem>
           ) : null}
+          {hasTemporaryBrush ? (
+            <DropdownMenuItem
+              onSelect={() =>
+                setUiFilters(defaultFilters, formatFilterDsl(defaultFilters))
+              }
+            >
+              <RiCloseLine />
+              {canvasCopy(locale, "clearTimeBrush")}
+            </DropdownMenuItem>
+          ) : null}
           {dashboard.canEdit &&
-          (formatFilterDsl(currentFilters) !==
+          (formatFilterDsl(defaultFilters) !==
             dashboard.config.defaults.filterDsl ||
             currentScope !== dashboard.config.defaults.scopePreference) ? (
             <DropdownMenuItem
@@ -984,8 +997,8 @@ function DashboardBody({
                       ...dashboard.config,
                       defaults: {
                         ...dashboard.config.defaults,
-                        filterDsl: formatFilterDsl(currentFilters),
-                        scopePreference: currentFilters.root
+                        filterDsl: formatFilterDsl(defaultFilters),
+                        scopePreference: defaultFilters.root
                           ? currentScope
                           : "auto",
                       },
@@ -999,7 +1012,9 @@ function DashboardBody({
               }
             >
               <RiCheckLine />
-              {copy.actions.saveDefaultFilters}
+              {hasTemporaryBrush
+                ? canvasCopy(locale, "saveFiltersWithoutTimeBrush")
+                : copy.actions.saveDefaultFilters}
             </DropdownMenuItem>
           ) : null}
           {dashboard.canEdit ? (

@@ -29,7 +29,7 @@ import {
   isHiddenCanvasShowcase,
 } from "@/lib/custom-dashboards/demo/canvas-showcases";
 import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
-import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
+import { parseCanvasFactBrushSelection } from "@/lib/custom-dashboards/query/canvas-fact-brush";
 import { getDemoTeams } from "@/lib/demo/admin/users";
 import {
   MAX_DEMO_SESSION_DASHBOARDS,
@@ -361,12 +361,8 @@ export async function handleDemoCanvasCardData(input: {
     return error(405, "method_not_allowed");
   }
   const reference = parseCanvasCardReference(selection?.reference);
-  if (
-    !selection ||
-    reference === null ||
-    (selection.filterDsl !== undefined &&
-      !parseBindingFilter(selection.filterDsl))
-  )
+  const selectedFilter = parseCanvasFactBrushSelection(selection?.filterDsl);
+  if (!selection || reference === null || !selectedFilter)
     return error(400, "invalid_dashboard");
   const card = config.cards.find((candidate) => candidate.id === cardId);
   if (!card) return error(404, "dashboard_not_found");
@@ -377,7 +373,11 @@ export async function handleDemoCanvasCardData(input: {
     ]);
   try {
     const data = await readDemoCanvasCardData({
-      config: applyCanvasCardSelection(config, selection),
+      config: applyCanvasCardSelection(config, {
+        ...selection,
+        filterDsl: selectedFilter.filterDsl,
+      }),
+      factBrush: selectedFilter.factBrush,
       card,
       timeRange: selection.timeRange,
       interval: selection.interval,

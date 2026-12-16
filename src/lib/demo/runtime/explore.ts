@@ -39,6 +39,11 @@ import type {
   ExploreRow,
   VisitExploreParams,
 } from "@/lib/edge/analytics/contract/operations/explore";
+import {
+  type ExploreFactBrush,
+  validExploreFactBrush,
+  withinExploreFactBrush,
+} from "@/lib/edge/analytics/contract/operations/explore-fact-brush";
 import type {
   AnalyticsDomainError,
   AnalyticsResult,
@@ -67,12 +72,24 @@ export function executeDemoExplore(
   siteId: string,
   raw: unknown,
   now = Date.now(),
+  factBrush?: ExploreFactBrush,
 ): { status: number; payload: AnalyticsResult<ExploreResult> } {
   const parsed = SiteExploreQueryDtoSchema.safeParse(raw);
   if (!parsed.success) return invalid("body", "invalid_explore_query");
   const { page, ...query } = parsed.data;
+  if (
+    factBrush &&
+    (factBrush.source !== query.source || !validExploreFactBrush(factBrush))
+  )
+    return invalid("filter", "invalid_fact_brush");
   const limit = page?.limit ?? 50;
-  const binding = ["demo-explore-clock-v1", siteId, query, limit];
+  const binding = [
+    "demo-explore-clock-v1",
+    siteId,
+    query,
+    limit,
+    ...(factBrush ? [factBrush] : []),
+  ];
   try {
     const token = decodeDemoCursor(
       page?.cursor,
@@ -96,6 +113,7 @@ export function executeDemoExplore(
       siteId,
       { ...query, page: { limit, ...(token ? { cursor: token.cursor } : {}) } },
       capturedAtMs,
+      factBrush,
     );
     if (!result.payload.ok || !result.payload.data.pagination.nextCursor)
       return result;
@@ -127,9 +145,10 @@ function runDemoExplore(
   siteId: string,
   input: SiteExploreQueryDto,
   now: number,
+  factBrush?: ExploreFactBrush,
 ): { status: number; payload: AnalyticsResult<ExploreResult> } {
   if (input.source === "event")
-    return executeDemoEventExplore(siteId, input, now);
+    return executeDemoEventExplore(siteId, input, now, factBrush);
   const { timeRange, filter, comparison, page, scope, ...query } = input;
   if (filter?.type === "saved")
     return invalid("filter", "demo_saved_filter_unavailable");
@@ -169,7 +188,10 @@ function runDemoExplore(
     return invalid("dimensions", "demo_utm_field_unavailable");
 
   const columns = visitExploreColumns(query);
-  const getRows = (t: typeof time): ExploreRow[] | null => {
+  const getRows = (
+    t: typeof time,
+    brush?: ExploreFactBrush,
+  ): ExploreRow[] | null => {
     const { startMs, endExclusiveMs } = t.range;
     if (endExclusiveMs - startMs > 90 * 86400000) return null;
     const dataset = buildDemoFactDataset(siteId, startMs, endExclusiveMs);
@@ -182,7 +204,10 @@ function runDemoExplore(
       capturedAtMs: t.capturedAtMs,
       reportingTimeZone: t.reportingTimeZone,
     }).visits.filter(
-      (v) => v.startedAt >= startMs && v.startedAt < endExclusiveMs,
+      (v) =>
+        v.startedAt >= startMs &&
+        v.startedAt < endExclusiveMs &&
+        withinExploreFactBrush(v.startedAt, brush),
     );
     const buckets =
       query.interval &&
@@ -299,7 +324,7 @@ function runDemoExplore(
   const limit = page?.limit ?? 50;
   const budget = () =>
     failure(422, { kind: "query-cost-exceeded", cost: 20000 });
-  const all = getRows(time);
+  const all = getRows(time, factBrush);
   const referenceRows = referenceTime && getRows(referenceTime);
   if (
     !all ||
@@ -309,6 +334,7 @@ function runDemoExplore(
     return budget();
   const binding = [
     "demo-visit-explore",
+    ...(factBrush ? [factBrush] : []),
     siteId,
     time.range,
     time.reportingTimeZone,

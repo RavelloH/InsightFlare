@@ -74,6 +74,47 @@ function resolveTarget(
   return { kind: "field", field: field.id as FilterFieldId };
 }
 
+function removeCanvasTimeBrush(
+  root: FilterExpression | null,
+): FilterExpression | null {
+  if (root?.kind !== "and") return root;
+  // A Canvas has one transient time brush. Remove only the generated,
+  // positive top-level pair; retain authored filters and groups.
+  const previous = root.children.filter(
+    (child): child is FilterCondition =>
+      child.kind === "condition" &&
+      child.target.kind === "occurrence-time" &&
+      child.target.input.kind === "entity-root" &&
+      (child.target.input.entity === "page" ||
+        child.target.input.entity === "event") &&
+      typeof child.value === "string" &&
+      (child.operator === "gte" ||
+        child.operator === "lt" ||
+        child.operator === "lte"),
+  );
+  const lower = previous.find((child) => child.operator === "gte")?.target;
+  const upper = previous.find((child) => child.operator !== "gte")?.target;
+  if (
+    previous.length !== 2 ||
+    lower?.kind !== "occurrence-time" ||
+    upper?.kind !== "occurrence-time" ||
+    lower.input.kind !== "entity-root" ||
+    upper.input.kind !== "entity-root" ||
+    lower.input.entity !== upper.input.entity
+  )
+    return root;
+  const replaced = new Set<FilterExpression>(previous);
+  const retained = root.children.filter((child) => !replaced.has(child));
+  return retained.length > 1
+    ? { kind: "and", children: retained }
+    : (retained[0] ?? null);
+}
+
+export function withoutCanvasTimeBrush(filter: FilterDocument): FilterDocument {
+  const root = removeCanvasTimeBrush(filter.root);
+  return root === filter.root ? filter : { ...filter, root };
+}
+
 export function canvasSelectionFilter(
   selection: CanvasSelection,
   policy: CanvasSelectionPolicy,
@@ -140,10 +181,11 @@ export function canvasSelectionFilter(
       },
     ];
   }
-  const roots: FilterExpression[] = [
-    ...(base.root ? [base.root] : []),
-    ...predicates,
-  ];
+  const root =
+    selection.kind === "range" && selection.field.kind === "time"
+      ? removeCanvasTimeBrush(base.root)
+      : base.root;
+  const roots: FilterExpression[] = [...(root ? [root] : []), ...predicates];
   try {
     const filter = normalizeFilterDocument(
       {

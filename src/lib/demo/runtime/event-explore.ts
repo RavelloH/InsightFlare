@@ -56,6 +56,10 @@ import {
   type ExploreResult,
   normalizeExploreEventTarget,
 } from "@/lib/edge/analytics/contract/operations/explore";
+import {
+  type ExploreFactBrush,
+  withinExploreFactBrush,
+} from "@/lib/edge/analytics/contract/operations/explore-fact-brush";
 import type {
   AnalyticsDomainError,
   AnalyticsResult,
@@ -252,7 +256,25 @@ function rowsFor(siteId: string, input: EventExploreQuery): EventExploreRow[] {
         eventTargetKey(target) ===
         eventKey(event.eventName, "system" in event && !!event.system),
     );
-  const eventObservations = [...events, ...modelFacts.filter(matchesTarget)];
+  const scopedEventObservations = [
+    ...events,
+    ...modelFacts.filter(matchesTarget),
+  ];
+  if (input.factBrush) {
+    // A narrow brush does not make the full scoped observation scan cheaper.
+    const beforeBrush =
+      input.grain === "event"
+        ? scopedEventObservations.length
+        : new Set(
+            scopedEventObservations.flatMap((event) =>
+              event.visit ? [event.visit.visitId] : [],
+            ),
+          ).size;
+    if (beforeBrush > 20000) throw new BudgetError();
+  }
+  const eventObservations = scopedEventObservations.filter((event) =>
+    withinExploreFactBrush(event.occurredAt, input.factBrush),
+  );
   const eventVisits = new Map(
     eventObservations.flatMap((event) =>
       event.visit ? [[event.visit.visitId, event.visit] as const] : [],
@@ -365,6 +387,7 @@ export function executeDemoEventExplore(
   siteId: string,
   raw: unknown,
   now = Date.now(),
+  factBrush?: ExploreFactBrush,
 ): { status: number; payload: AnalyticsResult<ExploreResult> } {
   const parsed = DemoEventExploreSchema.safeParse(raw);
   if (!parsed.success) return invalid("body", "invalid_event_query");
@@ -418,6 +441,7 @@ export function executeDemoEventExplore(
     context: siteQueryContext(siteId, "private-dashboard"),
     filters,
     scopePreference: scope ?? "auto",
+    factBrush,
     time,
   };
   const binding = [
@@ -429,6 +453,7 @@ export function executeDemoEventExplore(
     input.eventTargets,
     filters,
     scope,
+    ...(factBrush ? [factBrush] : []),
   ];
   const limit = page?.limit ?? 50;
   try {
@@ -451,7 +476,11 @@ export function executeDemoEventExplore(
         reference.timeZone,
         now,
       );
-      const referenceRows = rowsFor(siteId, { ...input, time: referenceTime });
+      const referenceRows = rowsFor(siteId, {
+        ...input,
+        time: referenceTime,
+        factBrush: undefined,
+      });
       if (hasMore || referenceRows.length > limit) throw new BudgetError();
       comparisonResult = { referenceTime, rows: referenceRows };
     }

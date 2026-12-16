@@ -27,6 +27,10 @@ import {
   type ExploreResult,
   normalizeExploreEventTarget,
 } from "@/lib/edge/analytics/contract/operations/explore";
+import {
+  type ExploreFactBrush,
+  validExploreFactBrush,
+} from "@/lib/edge/analytics/contract/operations/explore-fact-brush";
 import type { AnalyticsPrincipal } from "@/lib/edge/auth/principal";
 import { savedFilterScopePreferenceFromDocument } from "@/lib/filter-contract/scope-preference";
 import { InvalidCursorError, paginationBinding } from "@/lib/pagination";
@@ -85,6 +89,7 @@ export interface AuthorizedExploreRequest {
    * Each transport re-authorizes the request before supplying this identity. */
   readonly authorizationIdentity: readonly unknown[];
   readonly filters: FilterDocument;
+  readonly factBrush?: ExploreFactBrush;
   readonly executor: AnalyticsQueryExecutor;
   readonly secrets: SecretSource;
   readonly nowMs: number;
@@ -112,6 +117,7 @@ export async function executeAuthorizedExplore(
     input,
     context,
     filters,
+    factBrush,
     executor,
     secrets,
     nowMs,
@@ -141,6 +147,13 @@ export async function executeAuthorizedExplore(
       ok: false,
       error: { kind: "capability-denied", capability: "explore" },
     };
+  if (
+    factBrush &&
+    (context.policy.audience !== "private-dashboard" ||
+      input.source !== factBrush.source ||
+      !validExploreFactBrush(factBrush))
+  )
+    return invalid("filter", "invalid_fact_brush");
   const denied = exploreProjectionDenied(context, input);
   if (denied)
     return {
@@ -186,6 +199,7 @@ export async function executeAuthorizedExplore(
     page?.limit ?? 50,
     filterFingerprint(filters, analyticsFilterRegistry),
     savedFilterScopePreferenceFromDocument(filters),
+    ...(factBrush ? [factBrush] : []),
   ];
   try {
     const snapshot = await analyticsPageSnapshot(
@@ -218,6 +232,7 @@ export async function executeAuthorizedExplore(
       context,
       authorizationFingerprint,
       filters,
+      ...(factBrush ? { factBrush } : {}),
       scopePreference: reconcileFilterScopePreferences(
         scope ?? "auto",
         savedFilterScopePreferenceFromDocument(filters) ?? "auto",

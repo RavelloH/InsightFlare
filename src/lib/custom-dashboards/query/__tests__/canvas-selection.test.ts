@@ -3,10 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   canvasSelectionFilter,
   type CanvasSelectionPolicy,
+  withoutCanvasTimeBrush,
 } from "@/lib/custom-dashboards/query/canvas-selection";
 import {
   analyticsFilterRegistry,
   formatFilterDsl,
+  normalizeFilterDocument,
   parseFilterDsl,
 } from "@/lib/filter-contract";
 
@@ -56,6 +58,46 @@ describe("Canvas selection scopes", () => {
         `time(${source === "visit" ? "PAGE" : "EVENT"}) gte "2025-01-01T00:00:00.000Z" AND time(${source === "visit" ? "PAGE" : "EVENT"}) lt "2025-01-02T00:00:00.000Z"`,
       );
     }
+  });
+
+  it("replaces the previous transient brush without disturbing an authored filter group", () => {
+    const base = parseFilterDsl(
+      'client.deviceType eq "desktop" OR geo.country eq "US"',
+      analyticsFilterRegistry,
+    );
+    const earlier = canvasSelectionFilter(
+      {
+        kind: "range",
+        field: { kind: "time", factSource: "event" },
+        lower: Date.UTC(2025, 0, 1),
+        upper: Date.UTC(2025, 0, 2),
+      },
+      { ...policy, factSource: "event" },
+      base,
+    );
+    const later = canvasSelectionFilter(
+      {
+        kind: "range",
+        field: { kind: "time", factSource: "visit" },
+        lower: Date.UTC(2025, 0, 3),
+        upper: Date.UTC(2025, 0, 4),
+      },
+      policy,
+      earlier!.filter,
+    );
+    const durable = withoutCanvasTimeBrush(later!.filter);
+    expect(formatFilterDsl(durable)).toBe(
+      formatFilterDsl(normalizeFilterDocument(base, analyticsFilterRegistry)),
+    );
+    expect(withoutCanvasTimeBrush(base)).toBe(base);
+    const dsl = formatFilterDsl(later!.filter);
+    expect(dsl).toContain(
+      '(client.deviceType eq "desktop" OR geo.country eq "us")',
+    );
+    expect(dsl).not.toContain("time(EVENT)");
+    expect(dsl).toContain(
+      'time(PAGE) gte "2025-01-03T00:00:00.000Z" AND time(PAGE) lt "2025-01-04T00:00:00.000Z"',
+    );
   });
 
   it("rejects absent, synthetic, approximate and unauthorized selections", () => {
