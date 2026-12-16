@@ -18,7 +18,7 @@ import {
   verifiedClient,
 } from "./cimd";
 import { digest, opaque } from "./core";
-import { allSupportedScopes, supported } from "./scopes";
+import { allSupportedScopes, connectionScope, supported } from "./scopes";
 import { UserOAuthStore } from "./user-store";
 afterEach(() => vi.unstubAllGlobals());
 const id = "https://chatgpt.com/oauth/codex/client.json";
@@ -206,7 +206,7 @@ it("preserves client registrations across V2 and updates capabilities without tr
       access_token: string;
       scope: string;
     };
-    expect(issued.scope).toBe("analytics:read event_schema:read");
+    expect(issued.scope).toBe(connectionScope);
     expect(
       await store.authenticate(issued.access_token, resource),
     ).not.toBeNull();

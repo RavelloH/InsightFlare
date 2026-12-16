@@ -82,7 +82,6 @@ export const Route = createFileRoute("/$locale/app/integrations")({
 interface Grant {
   access: Selection["access"];
   revision: number;
-  demoCeiling?: Selection;
   site_count: number;
   team_count: number;
   site_name: string | null;
@@ -171,7 +170,6 @@ function examples() {
       access,
       resource: demoUrl,
       scope,
-      demoCeiling: { access, scope },
       active: Number(i < 3 || i === 4),
       revoked: Number(i === 5),
       created_at: now - (i + 2) * 86400,
@@ -723,7 +721,7 @@ function Management({
                   expiresAt: selected.expires_at,
                   allowedScopes: supported,
                   systemAdmin: true,
-                  demoCeiling: selected.demoCeiling,
+                  authorizationModel: "dynamic",
                 }
               : undefined
           }

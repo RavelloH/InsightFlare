@@ -6,11 +6,10 @@ import {
 } from "@/lib/edge/auth/session-auth";
 import type { Env } from "@/lib/edge/types";
 
-import { digest, opaque } from "./core";
+import { digest } from "./core";
 import { body, error, unique } from "./http";
 import { parseProtocolJson } from "./json";
 import {
-  editHintCookie,
   grantEdit,
   grantSelection,
   type UserGrantService,
@@ -110,17 +109,8 @@ export async function userGrantApi(
     }
     const data = grantEdit.safeParse(parsed);
     if (!data.success) return error();
-    const nonce = opaque();
-    const result = await service.edit(user, data.data, { sessionHash, nonce });
+    const result = await service.edit(user, data.data);
     return Response.json(result, {
-      headers:
-        result.status === "ok" &&
-        result.reconnect &&
-        /^[A-Za-z0-9_-]{1,120}$/.test(data.data.id)
-          ? {
-              "Set-Cookie": `${editHintCookie}=${data.data.id}.${nonce}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax`,
-            }
-          : undefined,
       status:
         result.status === "ok"
           ? 200

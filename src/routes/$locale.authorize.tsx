@@ -54,7 +54,6 @@ type Info = {
   account: string;
   allowedScopes: string[];
   requestedScopes: string[];
-  prefill?: Selection;
   systemAdmin: boolean;
 };
 const demoInfo: Info = {
@@ -91,14 +90,14 @@ function Page() {
   const value: Selection =
     draft?.key === key
       ? draft.value
-      : (info?.prefill ?? {
+      : {
           access: { mode: "sites", ids: [] },
           scope: initialScopeSelection(
             info?.requestedScopes ?? [],
             info?.allowedScopes ?? [scope],
             info?.systemAdmin ?? false,
           ),
-        });
+        };
   const setValue = (value: Selection) => setDraft({ key, value });
   const [submitting, setSubmitting] = useState<"approve" | "deny" | null>(null);
   const busy = submitting !== null;
@@ -158,9 +157,7 @@ function Page() {
                 }
               />
             </div>
-            <CardDescription>
-              {info?.prefill ? t.consentPrefill : t.consentSubtitle}
-            </CardDescription>
+            <CardDescription>{t.consentSubtitle}</CardDescription>
           </CardHeader>
           <CardContent className="pb-8">
             <AutoTransition

@@ -40,12 +40,13 @@ export type ChoiceLoader = (
   q: string,
   signal: AbortSignal,
 ) => Promise<ChoicePage>;
-export function selectionValid(value: Selection) {
+export function selectionValid(value: Selection, allowEmpty = false) {
   return (
     validScopes(value.scope) &&
     (value.access.mode === "all"
       ? value.access.ids.length === 0
-      : value.access.ids.length > 0 && value.access.ids.length <= 100)
+      : (allowEmpty || value.access.ids.length > 0) &&
+        value.access.ids.length <= 100)
   );
 }
 export function GrantSelectionEditor({

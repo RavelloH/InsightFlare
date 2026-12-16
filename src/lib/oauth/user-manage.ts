@@ -66,7 +66,7 @@ export async function manageUserGrants(
     const result = await store.db.all<Row>({
       sql: `WITH listing AS (
       SELECT g.id,g.client_id,c.name,g.redirect_uri,g.resource,g.scope,g.access_mode,g.revision,g.revoked_at IS NOT NULL AS revoked,min(g.expires_at,c.expires_at) AS expires_at,g.created_at,g.last_used_at,
-      (${live} AND EXISTS(SELECT 1 ${reachableTeams}) AND EXISTS(SELECT 1 FROM oauth_credentials a WHERE a.grant_id=g.id AND a.version=g.version AND a.kind IN ('access','refresh') AND a.consumed_by IS NULL AND a.expires_at>unixepoch())) AS active
+      (${live} AND (g.authorization_model='dynamic' OR EXISTS(SELECT 1 ${reachableTeams})) AND EXISTS(SELECT 1 FROM oauth_credentials a WHERE a.grant_id=g.id AND a.version=g.version AND a.kind IN ('access','refresh') AND a.consumed_by IS NULL AND a.expires_at>unixepoch())) AS active
       FROM oauth_grants g JOIN oauth_clients c ON c.id=g.client_id
       WHERE g.user_id=? AND g.resource=? AND (?='' OR EXISTS(SELECT 1 ${reachableTeams} AND m.team_id=?)) AND instr(lower(c.name),lower(?))>0 AND ${epoch}
       ), paged AS (SELECT * FROM listing WHERE (?='' OR active=?) ORDER BY created_at DESC,id LIMIT 51 OFFSET ?)

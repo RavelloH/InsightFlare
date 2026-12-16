@@ -115,7 +115,7 @@ export function toolsForUser(
         accessMode: identity.accessMode,
         scopes: identity.scopes,
         scopeMeaning:
-          "Token ceiling; effective scopes depend on the target team's current permissions.",
+          "Current connection permissions; effective permissions depend on the target team and credential restrictions.",
         reauthorization: mcpAuthorizationHints(),
       };
     }
@@ -165,7 +165,7 @@ export function toolsForUser(
       return {
         ...describeMcpDiscovery(input.type, ceiling),
         scopeMeaning:
-          "Token ceiling; discover sites or teams for effective scopes.",
+          "Current connection permissions; discover sites or teams for effective permissions.",
       };
     }
     if (name === "query_batch") {

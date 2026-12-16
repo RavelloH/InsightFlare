@@ -1,61 +1,44 @@
 import { describe, expect, it } from "vitest";
 
-import { demoGrantEditState, grantSelectionExpands } from "./grant-edit-state";
+import { grantSelectionExpands } from "./grant-edit-state";
 import type { Selection } from "./grant-selection-editor";
 
-const base = "analytics:read";
-const wide = base + " analysis:read";
-const expanded = wide + " analysis:write";
-const teamForSite = (id: string) =>
-  id === "a" || id === "b" ? "one" : id === "c" ? "two" : undefined;
+const siteTeam = (id: string) =>
+  ({ a: "t1", b: "t1", c: "t2" })[id as "a" | "b" | "c"];
 const make = (
-  scope: string,
   mode: Selection["access"]["mode"],
-  ...ids: string[]
-) => ({ scope, access: { mode, ids } }) satisfies Selection;
+  ids: string[],
+  scope = "analytics:read",
+): Selection => ({ access: { mode, ids }, scope });
 
-describe("Demo OAuth grant edit preview", () => {
-  it("shrinks immediately while retaining the original ceiling for restoration", () => {
-    const ceiling = make(wide, "teams", "one");
-    const reduced = make(base, "sites", "a");
-    expect(grantSelectionExpands(ceiling, reduced, teamForSite)).toBe(false);
-    expect(demoGrantEditState(ceiling, reduced, teamForSite)).toEqual({
-      effective: reduced,
-      reauthorization: { scope: [], access: false },
-    });
-    expect(grantSelectionExpands(reduced, ceiling, teamForSite)).toBe(true);
-    expect(demoGrantEditState(ceiling, ceiling, teamForSite)).toEqual({
-      effective: ceiling,
-      reauthorization: { scope: [], access: false },
-    });
-  });
-
-  it("retains the old effective scopes and resources when wider choices are saved", () => {
-    const ceiling = make(wide, "sites", "a", "b");
-    const next = make(expanded, "teams", "one", "two");
-    expect(demoGrantEditState(ceiling, next, teamForSite)).toEqual({
-      effective: ceiling,
-      reauthorization: { scope: ["analysis:write"], access: true },
-    });
-  });
-
-  it("keeps a disjoint explicit resource selection empty rather than interpreting it as all", () => {
-    const ceiling = make(wide, "teams", "one");
-    const selected = make(wide, "sites", "c", "unknown");
-    expect(demoGrantEditState(ceiling, selected, teamForSite)).toEqual({
-      effective: make(wide, "sites"),
-      reauthorization: { scope: [], access: true },
-    });
-  });
-
-  it("handles all as a broad intent rather than an empty explicit selection", () => {
-    const ceiling = make(base, "teams", "one");
-    const selected = make(base, "all");
-    expect(grantSelectionExpands(ceiling, selected, teamForSite)).toBe(true);
-    expect(demoGrantEditState(ceiling, selected, teamForSite)).toEqual({
-      effective: ceiling,
-      reauthorization: { scope: [], access: true },
-    });
-    expect(grantSelectionExpands(selected, ceiling, teamForSite)).toBe(false);
+describe("dynamic grant edit confirmation", () => {
+  it("requires confirmation for new scopes or resources, not reductions", () => {
+    expect(
+      grantSelectionExpands(
+        make("sites", ["a"]),
+        make("sites", ["a", "b"]),
+        siteTeam,
+      ),
+    ).toBe(true);
+    expect(
+      grantSelectionExpands(
+        make("teams", ["t1"]),
+        make("sites", ["a"]),
+        siteTeam,
+      ),
+    ).toBe(false);
+    expect(
+      grantSelectionExpands(make("sites", ["a"]), make("sites", []), siteTeam),
+    ).toBe(false);
+    expect(
+      grantSelectionExpands(
+        make("sites", ["a"]),
+        make("sites", ["a"], "analytics:read analysis:read"),
+        siteTeam,
+      ),
+    ).toBe(true);
+    expect(
+      grantSelectionExpands(make("sites", ["a"]), make("all", []), siteTeam),
+    ).toBe(true);
   });
 });

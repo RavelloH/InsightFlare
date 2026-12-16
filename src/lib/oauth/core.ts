@@ -24,7 +24,12 @@ SOFTWARE.
 */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
-import { normalizeScopeRequest, permitted, validScopes } from "./scopes";
+import {
+  normalizeScopeRequest,
+  permitted,
+  validProtocolScopes,
+  validScopes,
+} from "./scopes";
 
 // S256 validation adapted from wille/mcp-oauth-server 1.1.0 c3c3a1b
 // https://github.com/wille/mcp-oauth-server/blob/c3c3a1b/src/pkce.ts
@@ -57,6 +62,8 @@ export interface Binding {
   grant_id: string;
   allow_refresh: number;
   issued_scope: string | null;
+  authorization_model?: "legacy" | "dynamic";
+  permission_ceiling?: string | null;
   /** Null for user-owned grants; team roles are resolved at execution. */
   role: string | null;
   system_role: string;
@@ -76,6 +83,7 @@ export interface ExchangeStore {
     accessHash: string,
     refreshHash: string,
     issuedScope: string,
+    permissionCeiling?: string | null,
   ): Promise<number>;
 }
 export async function exchange(store: ExchangeStore, input: Exchange) {
@@ -110,23 +118,42 @@ export async function exchange(store: ExchangeStore, input: Exchange) {
       binding.scope_ceiling.split(" ").includes(s) &&
       (!binding.issued_scope || binding.issued_scope.split(" ").includes(s)),
   );
-  // Authorization-code issuance follows the approved grant, not a second client hint.
-  // Refresh may narrow the previous issuance but may never widen it.
+  // Dynamic grants keep their connection protocol scope independent of
+  // business permission changes. Legacy grants retain their original behavior.
+  const dynamic = binding.authorization_model === "dynamic";
+  const previous = binding.issued_scope?.split(" ") ?? [];
+  if (
+    dynamic &&
+    (!binding.issued_scope || !validProtocolScopes(binding.issued_scope))
+  )
+    return null;
+  const protocol = dynamic ? previous : effective;
   const requested =
     input.kind === "code"
-      ? effective.join(" ")
-      : normalizeScopeRequest(input.scope ?? effective.join(" "));
+      ? protocol.join(" ")
+      : normalizeScopeRequest(input.scope ?? protocol.join(" "));
   if (
     requested === null ||
-    !validScopes(requested) ||
-    requested.split(" ").some((s) => !effective.includes(s))
+    !(dynamic ? validProtocolScopes(requested) : validScopes(requested)) ||
+    requested.split(" ").some((s) => !protocol.includes(s))
   ) {
     input.onInvalidScope?.();
     return null;
   }
-  const issuedScope = effective
+  const issuedScope = protocol
     .filter((s) => requested.split(" ").includes(s))
     .join(" ");
+  // An explicit strict subset of a legacy protocol issuance is a deliberate
+  // credential restriction. Preserve it even if the owner later switches the
+  // grant to the dynamic model. Implicit refresh must not create such a limit.
+  const explicitlyNarrowed =
+    input.kind === "refresh" &&
+    input.scope !== undefined &&
+    validScopes(issuedScope) &&
+    previous.some((s) => !requested.split(" ").includes(s));
+  const permissionCeiling = explicitlyNarrowed
+    ? issuedScope
+    : (binding.permission_ceiling ?? null);
   const access = opaque(),
     refresh = opaque();
   const ttl = await store.consume(
@@ -135,6 +162,7 @@ export async function exchange(store: ExchangeStore, input: Exchange) {
     digest(access),
     digest(refresh),
     issuedScope,
+    permissionCeiling,
   );
   if (!ttl) return null;
   return {

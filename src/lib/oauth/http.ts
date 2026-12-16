@@ -7,7 +7,12 @@ import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 import { authenticateDocumentClient } from "./cimd";
 import { digest, exchange, opaque } from "./core";
 import { parseProtocolJson } from "./json";
-import { allSupportedScopes, supported, validScopeRequest } from "./scopes";
+import {
+  allSupportedScopes,
+  connectionScope,
+  supported,
+  validScopeRequest,
+} from "./scopes";
 import type { UserOAuthStore } from "./user-store";
 export function error(code = "invalid_request", status = 400) {
   return Response.json({ error: code }, { status });
@@ -180,7 +185,7 @@ export async function oauthEndpoint(
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
-      scopes_supported: supported,
+      scopes_supported: [connectionScope, ...supported],
     });
   if (
     request.method === "GET" &&
@@ -190,7 +195,7 @@ export async function oauthEndpoint(
       resource,
       authorization_servers: [issuer],
       bearer_methods_supported: ["header"],
-      scopes_supported: supported,
+      scopes_supported: [connectionScope, ...supported],
     });
   if (request.method !== "POST" || request.headers.has("authorization"))
     return error();
@@ -254,7 +259,7 @@ export async function oauthEndpoint(
         grant_types: grants,
         application_type: parsed.data.application_type,
         response_types: ["code"],
-        scope: allowed,
+        scope: connectionScope,
       },
       { status: 201 },
     );

@@ -26,24 +26,16 @@ describe("route language dictionaries", () => {
     expect(getRuntimeMessages("en")).toEqual(getMessages("en"));
   });
 
-  it("distinguishes retained OAuth access from additions needing approval in every locale", async () => {
+  it("explains dynamic OAuth edits and legacy upgrades in all locales", async () => {
     const { loadRuntimeMessages } = await import("@/lib/i18n/runtime-messages");
-    const approvalTitles = {
-      en: "Additional access needs approval",
-      zh: "新增访问权限需要批准",
-      "zh-tw": "新增存取權限需要核准",
-      ja: "追加のアクセスには承認が必要です",
-    };
     for (const locale of SUPPORTED_LOCALES) {
       const copy = (await loadRuntimeMessages(locale)).integrations;
-      expect(copy.grantPendingTitle).toBe(approvalTitles[locale]);
-      expect(copy.grantPendingTitle).not.toBe(copy.grantConnection);
+      expect(copy.grantInEffect).not.toBe(copy.grantLegacyHint);
+      expect(copy.grantLegacyTitle).not.toBe(copy.grantExpand);
     }
-    const { grantExpandHint, grantReconnect } = getMessages("en").integrations;
-    expect(grantExpandHint).toMatch(
-      /apply immediately.*keep working.*authorized again/,
+    expect(getMessages("en").integrations.grantExpandHint).toContain(
+      "No reconnection is needed",
     );
-    expect(grantReconnect).toMatch(/^The changes are saved\./);
   });
 
   it("keeps the independently generated error and mail copy identical", () => {
