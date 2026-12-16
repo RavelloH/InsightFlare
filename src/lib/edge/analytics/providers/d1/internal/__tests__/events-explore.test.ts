@@ -17,6 +17,7 @@ import {
 } from "@/lib/edge/analytics/contract/operations/explore";
 import { VISIT_SOURCE_COLUMNS } from "@/lib/edge/analytics/providers/d1/internal/core-sources";
 import { queryEventExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-explore";
+import { queryVisitExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/visit-explore";
 import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
 
 import { insertFixtureEvent, M3_EVENT_FIXTURE_DDL } from "./m3-event-fixture";
@@ -395,6 +396,172 @@ describe("A2 Event Explore SQLite raw oracle", () => {
       db.close();
     }
   });
+  it("evaluates the advanced selector separately per period and preserves Boolean and numeric group values", async () => {
+    const { db, env } = fixture();
+    try {
+      for (const [id, at, flag, score] of [
+        ["current", 130, true, 7],
+        ["ref", 330, false, 9],
+      ] as const) {
+        insertFixtureEvent(db, {
+          sitePk: 1,
+          eventId: id,
+          eventNameId: 2,
+          occurredAt: at,
+          properties: { flag, score },
+          source: "server",
+        });
+      }
+      const runtime = createD1SiteQueryRuntime({ env, siteId: "site-a" });
+      const result = await runtime.execute("explore", {
+        ...query({
+          filters: parseFilterDsl(
+            'EVENT { $.key eq "custom:score" AND $.source eq "server" AND $.payload("/flag") exists } exists',
+            analyticsFilterRegistry,
+          ),
+          dimensions: [
+            {
+              id: "flag",
+              field: { kind: "property", valueType: "boolean", path: "/flag" },
+            },
+            {
+              id: "score",
+              field: { kind: "property", valueType: "number", path: "/score" },
+            },
+          ],
+          comparison: { referenceTime: createQueryTime(300, 400, "UTC", 400) },
+        }),
+        source: "event",
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        data: {
+          rows: [
+            {
+              dimensions: {
+                flag: { kind: "value", value: true },
+                score: { kind: "value", value: 7 },
+              },
+              measures: { events: 1 },
+            },
+          ],
+          comparison: {
+            rows: [
+              {
+                dimensions: {
+                  flag: { kind: "value", value: false },
+                  score: { kind: "value", value: 9 },
+                },
+                measures: { events: 1 },
+              },
+            ],
+          },
+        },
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("never returns oversized or unsafe Event grouping values or infinite numeric sums", async () => {
+    const { db, env } = fixture();
+    try {
+      insertFixtureEvent(db, {
+        sitePk: 1,
+        eventId: "extreme-1",
+        eventNameId: 2,
+        occurredAt: 200,
+        properties: {
+          category: "汉".repeat(180),
+          unsafe: 2 ** 53,
+          amount: 1e308,
+        },
+      });
+      insertFixtureEvent(db, {
+        sitePk: 1,
+        eventId: "extreme-2",
+        eventNameId: 2,
+        occurredAt: 201,
+        properties: { amount: 1e308 },
+      });
+      const property = (path: string, valueType: "string" | "number") =>
+        ({ kind: "property", path, valueType }) as const;
+      const overflowRange = { time: createQueryTime(200, 202, "UTC", 400) };
+      await expect(
+        queryEventExploreFromD1(
+          env,
+          "site-a",
+          query({
+            ...overflowRange,
+            dimensions: [
+              { id: "category", field: property("/category", "string") },
+            ],
+          }),
+        ),
+      ).rejects.toMatchObject({ domainError: { kind: "query-cost-exceeded" } });
+      await expect(
+        queryEventExploreFromD1(
+          env,
+          "site-a",
+          query({
+            ...overflowRange,
+            dimensions: [
+              { id: "unsafe", field: property("/unsafe", "number") },
+            ],
+          }),
+        ),
+      ).rejects.toMatchObject({
+        domainError: {
+          kind: "invalid-input",
+          issues: [{ path: "dimensions", code: "unsafe_integer_dimension" }],
+        },
+      });
+      await expect(
+        queryEventExploreFromD1(
+          env,
+          "site-a",
+          query({
+            ...overflowRange,
+            measures: [
+              {
+                id: "amount",
+                operation: "sum",
+                field: property("/amount", "number"),
+              },
+            ],
+          }),
+        ),
+      ).rejects.toMatchObject({
+        domainError: {
+          kind: "invalid-input",
+          issues: [{ path: "measures", code: "non_finite_numeric_result" }],
+        },
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("returns an empty raw total for a newly-created site without a storage identity", async () => {
+    const { db, env } = fixture();
+    try {
+      await expect(
+        queryEventExploreFromD1(
+          env,
+          "empty",
+          query({
+            context: siteQueryContext("empty", "private-dashboard"),
+            eventTargets: undefined,
+          }),
+        ),
+      ).resolves.toMatchObject({
+        source: "raw",
+        value: { rows: [{ measures: { events: 0 } }] },
+      });
+    } finally {
+      db.close();
+    }
+  });
   it("reads reference periods independently and preserves half-open time buckets", async () => {
     const { db, env } = fixture();
     try {
@@ -729,6 +896,159 @@ describe("P2 Visit Explore SQLite oracle", () => {
     }
   });
 
+  it("buckets Visit groups after evaluating advanced Event evidence independently on each comparison window", async () => {
+    const { db, env } = fixture();
+    try {
+      const hour = 3_600_000;
+      db.exec(`
+        INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,started_at)
+        VALUES(1,'site-a','reference','s-ref','u-ref',${hour + 15});
+        UPDATE events SET source='server' WHERE site_pk=1 AND event_id='a';
+      `);
+      insertFixtureEvent(db, {
+        sitePk: 1,
+        eventId: "ref-score",
+        eventNameId: 2,
+        occurredAt: hour + 20,
+        visitId: "reference",
+        source: "server",
+      });
+      const runtime = createD1SiteQueryRuntime({ env, siteId: "site-a" });
+      const result = await runtime.execute(
+        "explore",
+        visit({
+          time: createQueryTime(0, hour, "UTC", hour * 2),
+          comparison: {
+            referenceTime: createQueryTime(hour, hour * 2, "UTC", hour * 2),
+          },
+          filters: parseFilterDsl(
+            'EVENT { $.key eq "custom:score" AND $.source eq "server" } exists',
+            analyticsFilterRegistry,
+          ),
+          interval: "hour",
+          dimensions: [
+            { id: "bucket", field: { kind: "visit", field: "visitedAt" } },
+          ],
+          measures: [{ id: "pv", operation: "metric", metric: "views" }],
+        }),
+      );
+      expect(result).toMatchObject({
+        ok: true,
+        data: {
+          rows: [
+            {
+              dimensions: { bucket: { kind: "value", value: 0 } },
+              measures: { pv: 2 },
+            },
+          ],
+          comparison: {
+            rows: [
+              {
+                dimensions: { bucket: { kind: "value", value: hour } },
+                measures: { pv: 1 },
+              },
+            ],
+          },
+        },
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rejects inappropriate authority, unsupported measures and unbound continuations before returning Visit rows", async () => {
+    const { db, env } = fixture();
+    try {
+      const direct = (input: VisitExploreQuery) =>
+        queryVisitExploreFromD1(env, "site-a", input, {});
+      await expect(
+        direct(
+          visit({
+            context: siteQueryContext("site-b", "private-dashboard"),
+          }),
+        ),
+      ).rejects.toMatchObject({
+        domainError: { kind: "capability-denied", capability: "explore" },
+      });
+      await expect(direct(visit({ measures: [] }))).rejects.toMatchObject({
+        domainError: {
+          kind: "invalid-input",
+          issues: [{ path: "measures", code: "invalid_visit_query" }],
+        },
+      });
+      const input = visit({
+        dimensions: [
+          { id: "path", field: { kind: "visit", field: "pathname" } },
+        ],
+        authorizationFingerprint: undefined,
+        page: { limit: 1, cursor: null },
+      });
+      await expect(direct(input)).rejects.toMatchObject({
+        domainError: {
+          kind: "invalid-input",
+          issues: [
+            { path: "page", code: "authorization_fingerprint_required" },
+          ],
+        },
+      });
+      await expect(
+        direct({ ...input, page: { limit: 1, cursor: "unbound" } }),
+      ).rejects.toMatchObject({ cursorKind: "visit-explore" });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rejects Visit group-size, event-evidence, bucket and unsafe-duration budgets instead of returning partial results", async () => {
+    const { db, env } = fixture();
+    try {
+      const runtime = createD1SiteQueryRuntime({ env, siteId: "site-a" });
+      const execute = (input: Partial<VisitExploreQuery>) =>
+        runtime.execute("explore", visit(input));
+      const hour = 3_600_000;
+      const expensive = { ok: false, error: { kind: "query-cost-exceeded" } };
+      expect(
+        await execute({
+          interval: "hour",
+          time: createQueryTime(0, hour * 1001, "UTC", hour * 1001),
+          dimensions: [
+            { id: "bucket", field: { kind: "visit", field: "visitedAt" } },
+          ],
+        }),
+      ).toMatchObject(expensive);
+      db.prepare(
+        "UPDATE visits SET pathname=? WHERE site_pk=1 AND visit_id='v2'",
+      ).run("汉".repeat(180));
+      expect(
+        await execute({
+          dimensions: [
+            { id: "path", field: { kind: "visit", field: "pathname" } },
+          ],
+        }),
+      ).toMatchObject(expensive);
+      db.exec(
+        "UPDATE events SET node_count=200001 WHERE site_pk=1 AND event_id='a'",
+      );
+      expect(
+        await execute({
+          filters: parseFilterDsl(
+            'EVENT { $.key eq "custom:score" } exists',
+            analyticsFilterRegistry,
+          ),
+        }),
+      ).toMatchObject(expensive);
+      db.exec("UPDATE visits SET duration_ms=9007199254740991 WHERE site_pk=1");
+      expect(await execute({})).toMatchObject({
+        ok: false,
+        error: {
+          kind: "invalid-input",
+          issues: [{ path: "measures", code: "unsafe_measure_value" }],
+        },
+      });
+    } finally {
+      db.close();
+    }
+  });
   it("compares complete groups, counts numeric observations and rejects unauthorised projections", async () => {
     const { db, env } = fixture();
     try {
