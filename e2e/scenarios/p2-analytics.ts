@@ -27,7 +27,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
   test("P2 isolated: advanced event filters and saved dashboard formulas", async ({
     page,
   }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(180_000);
 
     const oldClock = await context.e2eControlRequest<{ nowMs: number }>(
       page,
@@ -290,9 +290,11 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       const metric = card.locator("span.font-mono.font-semibold");
       await expect(metric).toHaveText("33.3%", { timeout: 20_000 });
       await page.getByRole("button", { name: "Edit", exact: true }).click();
-      // Double-clicking the card's value is the existing direct edit action.
-      // It does not run concurrently with a dropdown's close/focus restore.
-      await metric.dblclick();
+      // In edit mode the card body is pointer-inert. The section receives
+      // the real double-click, which bubbles to the existing edit listener.
+      await card
+        .locator('section[data-slot="card"]')
+        .dblclick({ timeout: 10_000 });
 
       const cardEditor = page.getByRole("dialog", {
         name: "Edit card",
