@@ -20,13 +20,19 @@ import {
   ResponsiveDialogTitle,
 } from "@insightflare/ui/responsive-dialog";
 import { Spinner } from "@insightflare/ui/spinner";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 
+import { resolveLocale, SUPPORTED_LOCALES } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
-import { supported } from "@/lib/oauth/scopes";
+import { permissionLabels, supported } from "@/lib/oauth/scopes";
 
+import {
+  demoGrantEditState,
+  type GrantEditState,
+  grantSelectionExpands,
+} from "./grant-edit-state";
 import {
   type ChoiceLoader,
   demoChoices,
@@ -39,7 +45,7 @@ import {
 } from "./grant-selection-editor";
 import { getMcpClientIcon } from "./mcp-connection";
 
-export type EditableGrant = {
+export type EditableGrant = GrantEditState & {
   id: string;
   name: string;
   host: string;
@@ -55,29 +61,80 @@ export type EditableGrant = {
   allowedScopes: string[];
   systemAdmin: boolean;
 };
-type EditResult = {
+type EditResult = GrantEditState & {
   status: "ok" | "conflict" | "confirmation_required" | "invalid" | "not_found";
   revision?: number;
-  reconnect?: boolean;
 };
-export function demoGrantExpansion(before: Selection, after: Selection) {
-  if (after.scope.split(" ").some((s) => !before.scope.split(" ").includes(s)))
-    return true;
-  if (before.access.mode === "all") return false;
-  if (after.access.mode === "all") return true;
-  if (after.access.mode === "teams")
-    return (
-      before.access.mode !== "teams" ||
-      after.access.ids.some((id) => !before.access.ids.includes(id))
-    );
-  return after.access.ids.some((id) =>
-    before.access.mode === "sites"
-      ? !before.access.ids.includes(id)
-      : !before.access.ids.includes(
-          demoChoices.find((c) => c.id === id)?.teamId ?? "",
-        ),
+function demoTeamForSite(id: string) {
+  return demoChoices.find((choice) => choice.id === id)?.teamId;
+}
+
+function permissionNames(keys: string[], locale: string) {
+  const index = SUPPORTED_LOCALES.indexOf(resolveLocale(locale));
+  return new Intl.ListFormat(locale).format(
+    keys.flatMap((key) =>
+      Object.hasOwn(permissionLabels, key)
+        ? [permissionLabels[key as keyof typeof permissionLabels][index]]
+        : [],
+    ),
   );
 }
+
+function GrantEditSummary({
+  info,
+  locale,
+  messages,
+}: {
+  info: EditableGrant;
+  locale: string;
+  messages: AppMessages;
+}) {
+  const t = messages.integrations;
+  const pending = info.reauthorization;
+  const needsApproval = pending && (pending.access || pending.scope.length > 0);
+  const effective = info.effective;
+  const pendingNames = permissionNames(pending?.scope ?? [], locale);
+  return (
+    <section className="space-y-2 border-t pt-4" aria-live="polite">
+      <h3 className="text-sm font-medium">{t.grantConnection}</h3>
+      <p className="text-muted-foreground">
+        {needsApproval ? t.grantReconnect : t.grantInEffect}
+      </p>
+      {needsApproval && pendingNames ? (
+        <p>
+          <span className="font-medium">{t.grantPendingPermissions}</span>{" "}
+          {pendingNames}
+        </p>
+      ) : null}
+      {needsApproval && pending.access ? <p>{t.grantPendingAccess}</p> : null}
+      {needsApproval && effective ? (
+        <div className="space-y-1 text-muted-foreground">
+          <p>
+            <span className="font-medium">{t.grantCurrentPermissions}</span>{" "}
+            {permissionNames(effective.scope.split(" "), locale) || t.grantNone}
+          </p>
+          <p>
+            <span className="font-medium">{t.grantCurrentAccess}</span>{" "}
+            {effective.access.mode === "all"
+              ? t.grantAll
+              : effective.access.ids.length === 0
+                ? t.grantNone
+                : (effective.access.mode === "sites"
+                    ? t.grantSiteCount
+                    : t.grantTeamCount
+                  ).replace(
+                    "{count}",
+                    new Intl.NumberFormat(locale).format(
+                      effective.access.ids.length,
+                    ),
+                  )}
+          </p>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 export function UserGrantDialog({
   open,
   id,
@@ -97,8 +154,8 @@ export function UserGrantDialog({
   clientType?: string;
   locale: string;
   messages: AppMessages;
-  demoDetail?: EditableGrant;
-  onDemoSave?: (value: Selection, revision: number, expand: boolean) => void;
+  demoDetail?: EditableGrant & { demoCeiling?: Selection };
+  onDemoSave?: (value: Selection, revision: number) => void;
   onSaved: () => void;
   onRevoke: (all: boolean) => Promise<void>;
   close: () => void;
@@ -106,6 +163,7 @@ export function UserGrantDialog({
   const t = messages.integrations;
   const reducedMotion = useReducedMotion();
   const endpoint = "/oauth/grant?id=" + encodeURIComponent(id);
+  const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: ["oauth-grant-detail", id],
     enabled: open && !demoDetail,
@@ -116,7 +174,16 @@ export function UserGrantDialog({
       return (await res.json()) as EditableGrant;
     },
   });
-  const info = demoDetail ?? query.data;
+  const info = demoDetail
+    ? {
+        ...demoDetail,
+        ...demoGrantEditState(
+          demoDetail.demoCeiling ?? demoDetail,
+          demoDetail,
+          demoTeamForSite,
+        ),
+      }
+    : query.data;
   const [busy, setBusy] = useState(false);
   const [edit, setEdit] = useState<{
     value: Selection;
@@ -134,7 +201,6 @@ export function UserGrantDialog({
   const [confirm, setConfirm] = useState<"expand" | "revoke" | "client" | null>(
     null,
   );
-  const [reconnect, setReconnect] = useState(false);
   const current = info ? { scope: info.scope, access: info.access } : null;
   const value = draft ?? current;
   const changed = !!(
@@ -167,15 +233,15 @@ export function UserGrantDialog({
     try {
       let result: EditResult;
       if (demoDetail) {
-        const expands = demoGrantExpansion(current!, value);
-        if (expands && !expand) result = { status: "confirmation_required" };
+        if (
+          current &&
+          grantSelectionExpands(current, value, demoTeamForSite) &&
+          !expand
+        )
+          result = { status: "confirmation_required" };
         else {
-          onDemoSave?.(value, info.revision + 1, expands);
-          result = {
-            status: "ok",
-            revision: info.revision + 1,
-            reconnect: expands,
-          };
+          onDemoSave?.(value, info.revision + 1);
+          result = { status: "ok" };
         }
       } else {
         const response = await fetch("/oauth/grant", {
@@ -202,10 +268,27 @@ export function UserGrantDialog({
         return;
       }
       if (result.status !== "ok") throw Error("save");
-      setReconnect(!!result.reconnect);
       setDraft(null);
       setConfirm(null);
-      if (!demoDetail) await query.refetch();
+      if (!demoDetail) {
+        const revision = result.revision;
+        if (revision != null) {
+          queryClient.setQueryData<EditableGrant>(
+            ["oauth-grant-detail", id],
+            (previous) =>
+              previous && previous.revision > revision
+                ? previous
+                : {
+                    ...info,
+                    ...value,
+                    revision,
+                    effective: result.effective,
+                    reauthorization: result.reauthorization,
+                  },
+          );
+        }
+        await query.refetch();
+      }
       onSaved();
       toast.success(t.updated);
     } catch {
@@ -290,10 +373,12 @@ export function UserGrantDialog({
                     {t.grantConflict}
                   </p>
                 ) : null}
-                {reconnect ? (
-                  <p role="status" className="text-muted-foreground">
-                    {t.grantReconnect}
-                  </p>
+                {info.editable && (info.effective || info.reauthorization) ? (
+                  <GrantEditSummary
+                    info={info}
+                    locale={locale}
+                    messages={messages}
+                  />
                 ) : null}
                 {info.editable ? (
                   <div className="flex flex-wrap gap-2 border-t pt-4">
