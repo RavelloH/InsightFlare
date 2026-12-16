@@ -161,7 +161,6 @@ const SidebarSiteRow = memo(function SidebarSiteRow({
           siteName={site.name}
           domain={site.domain}
           iconSrc={site.iconPath}
-          projectType={site.projectType ?? "web"}
           size="sm"
         />
         <div className={SITE_ROW_DETAIL_CLASS}>
