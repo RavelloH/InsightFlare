@@ -4,7 +4,10 @@ import {
   type AuthorizedExploreRequest,
   executeAuthorizedExplore,
 } from "@/lib/api-v1/analytics/explore";
-import type { SiteExploreQueryDto } from "@/lib/api-v1/contract/dto/explore";
+import {
+  type SiteExploreQueryDto,
+  SiteExploreQueryDtoSchema,
+} from "@/lib/api-v1/contract/dto/explore";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import {
   EMPTY_FILTER_DOCUMENT,
@@ -94,11 +97,17 @@ describe("Authorized Explore shared transport boundary", () => {
     expect(execute).not.toHaveBeenCalled();
   });
 
-  it("rejects an unknown reserved Event target and empty current or reversed reference periods without dispatching", async () => {
+  it("rejects malformed Event targets and unusable current or reference periods without dispatching", async () => {
+    expect(
+      SiteExploreQueryDtoSchema.safeParse({
+        ...eventRequest,
+        eventTargets: ["system:@unregistered"],
+      }).success,
+    ).toBe(false);
     const { options, execute } = request();
     for (const [input, path, code] of [
       [
-        { ...eventRequest, eventTargets: ["system:@unregistered"] },
+        { ...eventRequest, eventTargets: ["system:"] },
         "eventTargets",
         "invalid_event_target",
       ],
