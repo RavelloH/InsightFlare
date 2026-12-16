@@ -881,6 +881,78 @@ describe("useCalculatedSeries", () => {
     ]);
   });
 
+  it("combines only shared finite buckets and ignores undefined ratios", async () => {
+    mocks.fetchOverview.mockImplementation(async (_site, _window, filters) => {
+      const numerator = Boolean(filters?.root);
+      const buckets: Array<[number, number]> = numerator
+        ? [
+            [5, 1],
+            [6, 9],
+            [8, 3],
+            [9, 1e308],
+          ]
+        : [
+            [5, 2],
+            [7, 14],
+            [8, 0],
+            [9, 0.25],
+          ];
+      return {
+        ...overview(numerator ? 1 : 2),
+        detail: {
+          interval: "day",
+          data: buckets.map(([timestampMs, views], bucket) => ({
+            bucket,
+            timestampMs,
+            ...metrics(views),
+            source: "detail",
+          })),
+        },
+      };
+    });
+    const result = renderHook(() =>
+      useCalculatedSeries(
+        binding(site),
+        calc("A / B", {
+          A: { definitionId: "traffic.views", filterDsl: 'page.path eq "/"' },
+          B: { definitionId: "traffic.views" },
+        }),
+        options,
+      ),
+    );
+    await flush();
+    expect(result.current).toMatchObject({
+      status: "ready",
+      series: {
+        value: 0.5,
+        reference: 0.5,
+        points: [{ timestampMs: 5, value: 0.5 }],
+      },
+    });
+  });
+
+  it("propagates an operand source failure instead of calculating an apparent zero", async () => {
+    mocks.fetchOverview.mockImplementation(async (siteId) => {
+      if (siteId === "fixed") throw new Error("unreadable operand");
+      return overview(5);
+    });
+    const result = renderHook(() =>
+      useCalculatedSeries(
+        binding(site),
+        calc("A - B", {
+          A: { definitionId: "traffic.views" },
+          B: {
+            definitionId: "traffic.views",
+            source: { type: "site", siteId: "fixed" },
+          },
+        }),
+        options,
+      ),
+    );
+    await flush();
+    expect(result.current).toEqual({ status: "error", series: null });
+  });
+
   it("layers operand filters on the binding filter and honours fixed sources", async () => {
     mocks.fetchOverview.mockResolvedValue(overview(20));
     const withFilter = binding(site, {
