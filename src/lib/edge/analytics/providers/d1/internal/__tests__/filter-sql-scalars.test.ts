@@ -6,6 +6,12 @@ import { describe, expect, it } from "vitest";
 import { arithmeticFixtures } from "@/lib/analytics/__tests__/arithmetic-fixtures";
 import { composeBoundCtes } from "@/lib/edge/analytics/providers/d1/internal/filter-qualification";
 import { compileCollectionSqlQualification } from "@/lib/edge/analytics/providers/d1/internal/filter-sql-collections";
+import {
+  boundTimeAnchorMs,
+  compileSqlScalar,
+  durationMilliseconds,
+  type ScalarCollectionCompiler,
+} from "@/lib/edge/analytics/providers/d1/internal/filter-sql-scalars";
 import { expandCustomEventData } from "@/lib/edge/ingest/custom-event-json";
 import { evaluateFilterDocument } from "@/lib/filter-contract";
 import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
@@ -347,5 +353,85 @@ describe("P3 typed SQL scalar aggregation", () => {
     } finally {
       db.close();
     }
+  });
+});
+
+describe("typed SQL scalar adapter defaults and safeguards", () => {
+  const eventRoot = { kind: "entity-root", entity: "event" } as const;
+  const day = { kind: "duration", amount: 1, unit: "d" } as const;
+  const start = Date.parse("2026-03-08T06:00:00Z");
+  const end = Date.parse("2026-03-10T04:00:00Z");
+  const clock = {
+    nowMs: end,
+    rangeStartMs: start,
+    rangeEndExclusiveMs: end,
+    timeZone: "America/New_York",
+  };
+  const compile: ScalarCollectionCompiler = () => ({
+    sql: "SELECT ? AS occurred_at, 'a' AS event_id UNION ALL SELECT ?, 'b' UNION ALL SELECT ?, 'c' UNION ALL SELECT ?, 'out'",
+    bindings: [start, start + 1, start + 23 * 3_600_000, end],
+    entityKind: "event",
+  });
+  const bucket = { kind: "bucket", input: eventRoot, interval: day } as const;
+  const take = (reducer: "count" | "countDistinct") =>
+    compileSqlScalar(
+      { kind: "reducer", reducer, input: bucket },
+      compile,
+      clock,
+    );
+
+  it("distinguishes occurrence count from bucket count across DST and excludes the upper boundary", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      for (const [reducer, expected] of [
+        ["count", 3],
+        ["countDistinct", 2],
+      ] as const) {
+        const compiled = take(reducer);
+        const result = db
+          .prepare("SELECT " + compiled.sql + " AS tally")
+          .get(...compiled.bindings);
+        expect(result?.tally).toBe(expected);
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it("binds elapsed constants as SQL parameters and calendar anchors through the zone", () => {
+    expect(compileSqlScalar(day, compile, clock)).toEqual({
+      sql: "?",
+      bindings: [86_400_000],
+      type: "number",
+    });
+    const now = { kind: "time-anchor", anchor: "now" } as const;
+    expect(() => boundTimeAnchorMs(now)).toThrow("explicit query time context");
+    expect(
+      boundTimeAnchorMs(
+        { ...now, offset: { kind: "duration", unit: "mo", amount: -1 } },
+        { ...clock, nowMs: Date.parse("2024-03-31T16:30:00Z") },
+      ),
+    ).toBe(Date.parse("2024-02-29T17:30:00Z"));
+    expect(() =>
+      durationMilliseconds({ kind: "duration", unit: "y", amount: 1 }),
+    ).toThrow("timezone-aware");
+  });
+
+  it("rejects non-numeric arithmetic and unbounded calendar history at the SQL handoff", () => {
+    const now = { kind: "time-anchor", anchor: "now" } as const;
+    expect(() =>
+      compileSqlScalar(
+        { kind: "arithmetic", operator: "add", left: now, right: day },
+        compile,
+        clock,
+      ),
+    ).toThrow("numeric SQL Scalars");
+    expect(() =>
+      compileSqlScalar(
+        { kind: "reducer", reducer: "count", input: bucket },
+        compile,
+        { ...clock, filterStartMs: Number.MIN_SAFE_INTEGER },
+      ),
+    ).toThrow("filter_calendar_history_requires_retained_start");
   });
 });

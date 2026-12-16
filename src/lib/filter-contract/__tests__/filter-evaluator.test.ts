@@ -2680,6 +2680,69 @@ describe("filter evaluator", () => {
     ).toThrow("filter_activity_limit_exceeded");
   });
 
+  it("matches an identityless Event only against its own tagged key and source", () => {
+    const standalone = (
+      id: string,
+      key: string,
+      source: string,
+    ): FilterEvaluationEntity => ({
+      kind: "event",
+      id,
+      time: 10,
+      fields: { "event.key": key, "event.source": source },
+    });
+    const result = evaluateFilterDocument(
+      parseFilterDsl(
+        'EVENT { $.key eq "custom:score" AND $.source eq "server" } exists',
+        analyticsFilterRegistry,
+      ),
+      {
+        pages: [],
+        events: [
+          standalone("score-server", "custom:score", "server"),
+          standalone("score-browser", "custom:score", "browser"),
+          standalone("other-server", "custom:other", "server"),
+        ],
+        coverageRange: { startMs: 0, endExclusiveMs: 20 },
+      },
+      {
+        scope: "event",
+        candidateRange: { startMs: 0, endExclusiveMs: 20 },
+        reportingTimeZone: "UTC",
+        capturedAtMs: 19,
+      },
+    );
+    expect(result.matchingEventIds).toEqual(new Set(["score-server"]));
+    expect(result.matchingVisitIds).toEqual(new Set());
+  });
+
+  it("rejects malformed explicit time and budgets the union of disjoint read and output activities", () => {
+    const document = parseFilterDsl(
+      "count(EVENT) gte 1",
+      analyticsFilterRegistry,
+    );
+    const options = {
+      scope: "event" as const,
+      candidateRange: { startMs: 25, endExclusiveMs: 28 },
+      readRange: { startMs: 0, endExclusiveMs: 6 },
+      reportingTimeZone: "UTC",
+      capturedAtMs: 99,
+    };
+    expect(() =>
+      evaluateFilterDocument(document, fixture, {
+        ...options,
+        filterRange: { startMs: 4, endExclusiveMs: 2 },
+      }),
+    ).toThrow("invalid_filter_range");
+    // One historical record fits independently; adding two output candidates does not.
+    expect(() =>
+      evaluateFilterDocument(document, fixture, {
+        ...options,
+        maxActivities: 2,
+      }),
+    ).toThrow("filter_activity_limit_exceeded");
+  });
+
   it("enforces the relation match-count limit", () => {
     expect(() =>
       evaluateFilterDocument(
