@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { canvasSavedCardRequest } from "@/lib/custom-dashboards/contract/canvas-http";
+import { parseCanvasCardSelection } from "@/lib/custom-dashboards/contract/resource-v2";
 import { previousComparisonWindow } from "@/lib/dashboard/comparison-query";
 
 describe("authorized Canvas comparison wire", () => {
@@ -43,6 +44,25 @@ describe("authorized Canvas comparison wire", () => {
         reference: { mode: "previous" },
       }).params.reference,
     ).toBe('{"mode":"previous"}');
+  });
+
+  it("carries the selected grain in the saved read identity and rejects malformed or duplicate values", () => {
+    const minute = canvasSavedCardRequest("abc", "card", {
+      interval: "minute",
+    });
+    const hour = canvasSavedCardRequest("abc", "card", { interval: "hour" });
+    expect(minute.params).not.toEqual(hour.params);
+    expect(
+      parseCanvasCardSelection(new URLSearchParams(minute.params))?.interval,
+    ).toBe("minute");
+    expect(
+      parseCanvasCardSelection(
+        new URLSearchParams("interval=day&interval=month"),
+      ),
+    ).toBeNull();
+    expect(
+      parseCanvasCardSelection(new URLSearchParams("interval=decade")),
+    ).toBeNull();
   });
 
   it("uses the existing explicit previous-window boundary", () => {

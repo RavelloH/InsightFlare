@@ -7,8 +7,10 @@ import {
 } from "@/lib/custom-dashboards/contract/config";
 import {
   dashboardConfigV2Schema,
+  dashboardV2UnknownQueries,
   migrateDashboardConfigV1,
   normalizeDashboardConfig,
+  projectLegacyDashboardCard,
   projectLegacyDashboardConfig,
   serializeDashboardConfigV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
@@ -169,5 +171,208 @@ describe("P3 legacy dashboard migration", () => {
       { datasetId: "other-card", fieldId: "value" },
     ];
     expect(dashboardConfigV2Schema.safeParse(v2).success).toBe(false);
+  });
+});
+
+describe("strict Canvas persistence and recovery", () => {
+  function native() {
+    const v2 = migrateDashboardConfigV1(single("metric", "cube"));
+    delete v2.cards[0]!.legacy;
+    return v2;
+  }
+
+  function paths(value: unknown) {
+    const parsed = dashboardConfigV2Schema.safeParse(value);
+    expect(parsed.success).toBe(false);
+    return parsed.success
+      ? []
+      : parsed.error.issues.map((issue) => issue.path.join("."));
+  }
+
+  const formula = (id: string, input: string) => ({
+    id,
+    kind: "formula" as const,
+    inputs: [input],
+    params: {
+      dialect: "legacy-af" as const,
+      outputs: [
+        {
+          fieldId: "value",
+          expression: "A",
+          variables: [
+            {
+              name: "A",
+              ref: { datasetId: input, fieldId: "value" },
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  it("rejects authored over-limit sets and DAG aliases, forward references and excessive depth", () => {
+    const tooMany = native();
+    const card = tooMany.cards[0]!;
+    const query = card.queries[0]!;
+    card.queries.push(
+      ...Array.from({ length: 32 }, (_, i) => ({
+        ...query,
+        id: "query-" + i,
+      })),
+    );
+    card.transforms.push(
+      ...Array.from({ length: 17 }, (_, i) =>
+        formula("formula-" + i, card.queries[0]!.id),
+      ),
+    );
+    expect(paths(tooMany)).toEqual(
+      expect.arrayContaining(["cards.0.queries", "cards.0.transforms"]),
+    );
+
+    const invalid = native();
+    const duplicate = invalid.cards[0]!.queries[0]!;
+    invalid.cards[0]!.queries.push({ ...duplicate });
+    invalid.cards[0]!.transforms = [
+      formula(duplicate.id, "future"),
+      ...Array.from({ length: 9 }, (_, i) =>
+        formula("chain-" + i, i === 0 ? duplicate.id : "chain-" + (i - 1)),
+      ),
+    ];
+    expect(paths(invalid)).toEqual(
+      expect.arrayContaining([
+        "cards.0.queries.1.id",
+        "cards.0.transforms.0.id",
+        "cards.0.transforms.0.inputs",
+        "cards.0.transforms.9",
+      ]),
+    );
+  });
+
+  it("checks named layers, facets and specialized dataset refs against the card and no other scope", () => {
+    const invalid = native();
+    const card = invalid.cards[0]!;
+    const ref = (datasetId: string) => ({ datasetId, fieldId: "value" });
+    card.visualization = {
+      mode: "spec",
+      specVersion: 1,
+      coordinate: "cartesian",
+      layers: [
+        {
+          id: "mark",
+          mark: "line",
+          channels: { x: ref("foreign-layer") },
+          axis: "left",
+        },
+      ],
+      scales: [],
+      composition: { kind: "facet", by: ref("foreign-facet"), visible: 2 },
+      interaction: { hover: true, selection: "none", crossFilter: false },
+      specialized: { kind: "funnel", datasetId: "foreign-specialized" },
+      overrides: [],
+    };
+    expect(paths(invalid)).toEqual(
+      expect.arrayContaining([
+        "cards.0.visualization.layers.0.channels.x",
+        "cards.0.visualization.composition.by",
+        "cards.0.visualization.specialized.datasetId",
+      ]),
+    );
+  });
+
+  it("refuses duplicate cards, unknown layout identities, and independently unplaced cards", () => {
+    const invalid = native();
+    invalid.cards.push({ ...invalid.cards[0]! });
+    invalid.layout.items.push({ cardId: "not-a-card", size: "cube" });
+    expect(paths(invalid)).toEqual(
+      expect.arrayContaining(["cards.1.id", "layout.items.1.cardId"]),
+    );
+
+    const unplaced = native();
+    unplaced.cards.push({ ...unplaced.cards[0]!, id: "unplaced" });
+    expect(paths(unplaced)).toEqual(["layout.items"]);
+  });
+
+  it("enforces P2 Explore column uniqueness and sorting in the persisted card, not only during queries", () => {
+    const invalid = native();
+    const card = invalid.cards[0]!;
+    card.queries[0] = {
+      id: card.queries[0]!.id,
+      kind: "explore",
+      source: { type: "site", siteId: "project" },
+      context: {
+        filterMode: "inherit",
+        filterDsl: "",
+        scopePreference: "auto",
+      },
+      definition: {
+        source: "visit",
+        grain: "visit",
+        dimensions: [],
+        measures: [
+          { id: "duplicate", operation: "metric", metric: "views" },
+          { id: "duplicate", operation: "metric", metric: "sessions" },
+        ],
+        sort: { id: "missing", direction: "asc" },
+      },
+    };
+    expect(paths(invalid)).toEqual(
+      expect.arrayContaining([
+        "cards.0.queries.0.definition.measures",
+        "cards.0.queries.0.definition.sort.id",
+      ]),
+    );
+  });
+
+  it("reconstructs inert old source parameters and archives broken formulas without executing them", () => {
+    const legacy = single("metric", "cube");
+    const slot = legacy.cards[0]!.slots.value!;
+    slot.bindings[0]!.sourceParams.futureSort = "original opaque value";
+    const reasonable = migrateDashboardConfigV1(legacy);
+    const card = reasonable.cards[0]!;
+    expect(card.legacy?.slots.value?.sourceParams).toEqual({
+      [slot.bindings[0]!.id]: { futureSort: "original opaque value" },
+    });
+    expect(projectLegacyDashboardCard(card)).toEqual(legacy.cards[0]);
+    expect(dashboardV2UnknownQueries(reasonable)).toEqual([]);
+    const fixed = card.queries[0]!;
+    if (fixed.kind !== "fixed") throw Error("Expected fixed fixture");
+    fixed.definitionId = "legacy.missing";
+    expect(dashboardV2UnknownQueries(reasonable)).toEqual([
+      card.id + "." + fixed.id,
+    ]);
+    expect(projectLegacyDashboardCard(card)).toBeNull();
+
+    slot.type = {
+      definitionId: "calculated",
+      shape: "scalar",
+      semanticParams: { formula: "C +", operands: {} },
+    };
+    const broken = migrateDashboardConfigV1(legacy);
+    expect(broken.cards[0]).toMatchObject({ queries: [], transforms: [] });
+    expect(projectLegacyDashboardConfig(broken)).toEqual(legacy);
+  });
+
+  it("fails closed for invalid or non-JSON archived data without hanging on a cycle", () => {
+    expect(normalizeDashboardConfig("invalid", 1)).toMatchObject({
+      ok: false,
+      reason: "invalid",
+    });
+    expect(normalizeDashboardConfig("invalid", 2)).toMatchObject({
+      ok: false,
+      reason: "invalid",
+    });
+    const v2 = migrateDashboardConfigV1(single("metric", "cube"));
+    const archive = v2.cards[0]!.legacy!;
+    const loop: Record<string, unknown> = {};
+    loop.self = loop;
+    for (const invalid of [Number.POSITIVE_INFINITY, new Date(0), loop]) {
+      const candidate = {
+        ...v2,
+        cards: [
+          { ...v2.cards[0], legacy: { ...archive, options: { invalid } } },
+        ],
+      };
+      expect(paths(candidate)).toContain("cards.0.legacy.options.invalid");
+    }
   });
 });

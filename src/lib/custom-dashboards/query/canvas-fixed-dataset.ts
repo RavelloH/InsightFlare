@@ -139,6 +139,7 @@ export function adaptFixedDataset(
   id: string,
   input: FixedDatasetRead,
   reference = false,
+  grain?: string,
 ): TypedDataset {
   const definition = dataDefinition(input.definitionId);
   const value = measure("value", input.definitionId, definition?.unit);
@@ -154,6 +155,7 @@ export function adaptFixedDataset(
     : undefined;
   const provider = reference ? input.referenceMeta : input.meta;
   const info = providerInfo(provider);
+  const bucketGrain = grain ?? info?.interval;
   const facts = {
     id,
     metadata: {
@@ -167,7 +169,7 @@ export function adaptFixedDataset(
       Number.isFinite(timeWindow.toMs)
         ? { window: timeWindow }
         : {}),
-      ...(info?.interval ? { grain: info.interval } : {}),
+      ...(bucketGrain ? { grain: bucketGrain } : {}),
       provider,
     } satisfies DatasetMetadata,
   };

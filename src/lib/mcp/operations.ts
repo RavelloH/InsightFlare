@@ -75,27 +75,36 @@ export const extra = {
   get_resource: {
     scope: "analysis:read",
     description:
-      "Read a definition, data or both. Use a site ID matching subject.id for site overview or Project definition (type, stable slug and domain; null domain indicates legacy data needing repair). Use includeConfig=true for site management metadata, or tracking_settings for the current tracking configuration. Data returns goal summary, funnel analysis or overview with the shared filter applied.",
-    schema: z.strictObject({
-      subject: resourceSubject,
-      type: z.enum([
-        "site",
-        "project",
-        "tracking_settings",
-        "goal",
-        "funnel",
-        "saved_filter",
-        "annotation",
-        "dashboard",
-      ]),
-      id,
-      view: z.enum(["definition", "data", "both"]).default("definition"),
-      timeRange: AnalyticsTimeRangeInputDtoSchema.optional(),
-      includeConfig: z.boolean().optional(),
-      configVersion: z.literal(2).optional(),
-      includeReferences: z.boolean().optional(),
-      cardId: id.optional(),
-    }),
+      "Read a definition, data or both. For dashboards, cardId selects one card for data/both; configVersion=2 selects Canvas V2 even for a stored V1 dashboard without writing. Use a matching site ID for a site overview or Project definition, includeConfig=true for site management metadata, or tracking_settings for the current tracking configuration.",
+    schema: z
+      .strictObject({
+        subject: resourceSubject,
+        type: z.enum([
+          "site",
+          "project",
+          "tracking_settings",
+          "goal",
+          "funnel",
+          "saved_filter",
+          "annotation",
+          "dashboard",
+        ]),
+        id,
+        view: z.enum(["definition", "data", "both"]).default("definition"),
+        timeRange: AnalyticsTimeRangeInputDtoSchema.optional(),
+        includeConfig: z.boolean().optional(),
+        configVersion: z.literal(2).optional(),
+        includeReferences: z.boolean().optional(),
+        cardId: id.optional(),
+      })
+      .refine(
+        ({ type, configVersion }) =>
+          configVersion === undefined || type === "dashboard",
+        {
+          path: ["configVersion"],
+          message: "Canvas configVersion is dashboard-only",
+        },
+      ),
   },
   save_resource: {
     scope: "analysis:write",

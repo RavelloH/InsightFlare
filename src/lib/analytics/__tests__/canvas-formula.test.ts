@@ -9,8 +9,10 @@ import {
   approximateCanvasNumeric,
   arithmeticCanvasNumeric,
   canvasNumericValue,
+  compareCanvasNumeric,
   convertCanvasNumeric,
   parseCanvasNumeric,
+  powerCanvasNumeric,
   resolveCanvasUnit,
   roundCanvasNumeric,
 } from "@/lib/analytics/canvas-units";
@@ -321,5 +323,175 @@ describe("authored exact literals and derived units", () => {
       compileCanvasFormula("i + j", { i: col("instant"), j: col("instant") })
         .ok,
     ).toBe(false);
+  });
+});
+
+describe("exact source mixes and authored presentation", () => {
+  it("normalizes base-ten zeros, parses currency codes, and bounds literal input", () => {
+    expect(canvasNumericValue(parse("1.2300"))).toBe("1.23");
+    expect(canvasNumericValue(parse("-0.000"))).toBe("0");
+    expect(resolveCanvasUnit("currency:QQQ")).toBeNull();
+    expect(parseCanvasNumeric("0".repeat(70))).toEqual({
+      ok: false,
+      error: "precision",
+    });
+    expect(parseCanvasNumeric(Number.POSITIVE_INFINITY)).toEqual({
+      ok: false,
+      error: "non_finite",
+    });
+  });
+
+  it("compares exact decimals at aligned scales without pretending binary fractions are exact", () => {
+    expect(compareCanvasNumeric(parse("1.2"), parse("1.21"))).toEqual({
+      ok: true,
+      value: -1,
+    });
+    expect(compareCanvasNumeric(parse("2.00"), parse(2))).toEqual({
+      ok: true,
+      value: 0,
+    });
+    expect(compareCanvasNumeric(parse("0.5"), parse(0.5))).toEqual({
+      ok: false,
+      error: "precision",
+    });
+    expect(arithmeticCanvasNumeric("+", parse("0.5"), parse(0.5))).toEqual({
+      ok: false,
+      error: "precision",
+    });
+    const debt = arithmeticCanvasNumeric("-", parse("2.01"), parse("4.76"));
+    expect(debt.ok && canvasNumericValue(debt.value)).toBe("-2.75");
+  });
+
+  it("handles exact rounding, positive powers, reciprocal powers, and non-representable exponents", () => {
+    const rounded = roundCanvasNumeric(parse("1.234"), 2, "ceil");
+    expect(rounded.ok && canvasNumericValue(rounded.value)).toBe("1.24");
+    expect(roundCanvasNumeric(parse("1.2"), 4)).toMatchObject({
+      ok: true,
+      value: { coefficient: 12n, scale: 1 },
+    });
+    expect(roundCanvasNumeric(parse("1.2"), -1)).toEqual({
+      ok: false,
+      error: "domain",
+    });
+    const square = powerCanvasNumeric(parse("1.5"), parse(2));
+    const reciprocal = powerCanvasNumeric(parse("2"), parse(-3));
+    expect(square.ok && canvasNumericValue(square.value)).toBe("2.25");
+    expect(reciprocal.ok && canvasNumericValue(reciprocal.value)).toBe("0.125");
+    expect(powerCanvasNumeric(parse("2"), parse("0.5"))).toEqual({
+      ok: false,
+      error: "precision",
+    });
+    expect(powerCanvasNumeric(parse("2"), parse(33))).toEqual({
+      ok: false,
+      error: "precision",
+    });
+    expect(powerCanvasNumeric(parse(0), parse(-1))).toEqual({
+      ok: false,
+      error: "domain",
+    });
+  });
+});
+
+describe("typed formula selectors and non-representable functions", () => {
+  it("maintains string and boolean comparisons and preserves malformed cell diagnostics", () => {
+    const strings = { a: col("string"), b: col("string") };
+    expect(
+      evalFormula("a < b", { a: value("alpha"), b: value("beta") }, strings),
+    ).toEqual({ value: value(true) });
+    expect(
+      evalFormula("a > b", { a: value("beta"), b: value("alpha") }, strings),
+    ).toEqual({ value: value(true) });
+    expect(
+      evalFormula("a == b", { a: value("alpha"), b: value("alpha") }, strings),
+    ).toEqual({ value: value(true) });
+    const flags = { a: col("boolean"), b: col("boolean") };
+    expect(
+      evalFormula("a != b", { a: value(true), b: value(false) }, flags),
+    ).toEqual({ value: value(true) });
+    expect(
+      evalFormula("a == b", { a: value(false), b: value(false) }, flags),
+    ).toEqual({ value: value(true) });
+    expect(
+      evalFormula("a == b", { a: value(false), b: value(true) }, flags),
+    ).toEqual({ value: value(false) });
+    expect(compileCanvasFormula("a < b", flags)).toMatchObject({
+      ok: false,
+      issue: { code: "invalid_type" },
+    });
+    expect(evalFormula("!a", { a: nullValue }, { a: col("boolean") })).toEqual({
+      value: nullValue,
+    });
+    expect(
+      evalFormula("a + 1", { a: value(false) }, { a: col() }),
+    ).toMatchObject({ value: nullValue, issue: { code: "invalid_type" } });
+  });
+
+  it("distinguishes authored null propagation from domain and precision", () => {
+    expect(evalFormula("null + 3")).toEqual({ value: nullValue });
+    expect(evalFormula("sqrt(a)", { a: missing }, { a: col() })).toEqual({
+      value: missing,
+    });
+    expect(evalFormula("sqrt(-1)")).toMatchObject({
+      value: nullValue,
+      issue: { code: "domain" },
+    });
+    expect(evalFormula("log(2, 1)")).toMatchObject({
+      value: nullValue,
+      issue: { code: "domain" },
+    });
+    expect(
+      evalFormula("log(2, a)", { a: value("2.0") }, { a: col("decimal") }),
+    ).toMatchObject({ value: nullValue, issue: { code: "precision" } });
+    expect(
+      evalFormula(
+        "round(1.25, a)",
+        { a: value("9007199254740993") },
+        { a: col("decimal") },
+      ),
+    ).toMatchObject({ value: nullValue, issue: { code: "precision" } });
+  });
+
+  it("converts both multiplication orders and duration plus instant in physical units", () => {
+    expect(
+      evalFormula(
+        "duration + at",
+        { duration: value(1.25), at: value(1000) },
+        { duration: col("number", "s"), at: col("instant") },
+      ),
+    ).toEqual({ value: value(2250) });
+    expect(
+      evalFormula(
+        "half * price",
+        { half: value(50), price: value(25) },
+        { half: col("number", "percent"), price: col("number", "USD") },
+      ),
+    ).toEqual({ value: value(12.5) });
+    expect(
+      compileCanvasFormula("price * seconds", {
+        price: col("number", "USD"),
+        seconds: col("number", "s"),
+      }),
+    ).toMatchObject({ ok: false, issue: { code: "incompatible_units" } });
+    expect(
+      compileCanvasFormula("sqrt(seconds)", { seconds: col("number", "s") }),
+    ).toMatchObject({ ok: false, issue: { code: "incompatible_units" } });
+    expect(compileCanvasFormula("-at", { at: col("instant") })).toMatchObject({
+      ok: false,
+      issue: { code: "incompatible_units" },
+    });
+    expect(
+      compileCanvasFormula("round(at)", { at: col("instant") }),
+    ).toMatchObject({ ok: false, issue: { code: "incompatible_units" } });
+    expect(
+      compileCanvasFormula("bad", { bad: col("number", "currency:QQQ") }),
+    ).toMatchObject({ ok: false, issue: { code: "incompatible_units" } });
+    expect(compileCanvasFormula("if(1, 2, 3)", {})).toMatchObject({
+      ok: false,
+      issue: { code: "invalid_type" },
+    });
+    expect(compileCanvasFormula("if(true, 1, false)", {})).toMatchObject({
+      ok: false,
+      issue: { code: "invalid_type" },
+    });
   });
 });

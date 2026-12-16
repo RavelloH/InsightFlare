@@ -166,6 +166,7 @@ describe("authorized initial V2 Canvas reads", () => {
         to: new Date(window.to).toISOString(),
         timeZone: window.timeZone,
       },
+      interval: window.interval,
       filterDsl: "",
       scopePreference: "auto",
       comparison: "off",
@@ -185,6 +186,7 @@ describe("authorized initial V2 Canvas reads", () => {
         session: viewer,
         dashboardTeamId: "team-a",
         nowMs: now,
+        interval: window.interval,
       });
       expect(input.scheduler).toBe(calls[0]![2].scheduler);
     }

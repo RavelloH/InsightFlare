@@ -529,10 +529,10 @@ export function buildCanvasViewModel(
     visual.mode === "preset" ? visual.bindings : (project?.bindings ?? {});
   const roles = resolveRoles(bindings, datasets);
   const ids = new Set<string>();
-  if (visual.mode === "preset") {
-    for (const refs of Object.values(visual.bindings))
-      for (const ref of refs) ids.add(ref.datasetId);
-  } else {
+  // Synthetic native specs such as tables bind actual roles via their projected fields.
+  for (const refs of Object.values(bindings))
+    for (const ref of refs) ids.add(ref.datasetId);
+  if (visual.mode === "spec") {
     for (const layer of visual.layers)
       for (const ref of Object.values(layer.channels))
         if (ref) ids.add(ref.datasetId);

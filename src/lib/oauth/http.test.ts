@@ -1594,12 +1594,41 @@ for (const method of ["none", "client_secret_post"]) {
               config: dashboardConfig({ type: "site", siteId: "s" }),
             },
           };
-          const dashboardHelp = await callResult("get_help", {
+          const dashboardHelpResult = await call("get_help", {
             topic: "save_resource",
             item: "dashboard",
             detail: "schema",
           });
+          expect(dashboardHelpResult.isError).not.toBe(true);
+          const dashboardHelp = dashboardHelpResult.structuredContent;
+          expect(JSON.parse(dashboardHelpResult.content[0].text)).toEqual(
+            dashboardHelp,
+          );
           expect(dashboardHelp.dataSchemas.create).toBeTruthy();
+          expect(dashboardHelp.dataSchemas.update).toBeTruthy();
+          expect(dashboardHelp.dataSchemas.cardEdits).toBeTruthy();
+          const modules: { id: string; help: object }[] =
+            dashboardHelp.schemaModules;
+          expect(modules).toHaveLength(5);
+          const moduleIds = new Set(modules.map(({ id }) => id));
+          const refs = (value: unknown) =>
+            JSON.stringify(value).match(
+              /urn:insightflare:dashboard:canvas-v2:[a-z]+/g,
+            ) ?? [];
+          const rootRefs = refs(dashboardHelp.dataSchemas);
+          expect(rootRefs).toEqual(
+            expect.arrayContaining([
+              "urn:insightflare:dashboard:canvas-v2:config",
+              "urn:insightflare:dashboard:canvas-v2:card",
+            ]),
+          );
+          for (const { id, help } of modules) {
+            const module = await call("get_help", help);
+            expect(module.isError).not.toBe(true);
+            expect(module.structuredContent.schema.$id).toBe(id);
+            for (const ref of refs(module.structuredContent.schema))
+              expect(moduleIds.has(ref)).toBe(true);
+          }
           expect(
             (await callResult("save_resource", dashboardCreate)).executed,
           ).toBe(false);
@@ -1640,6 +1669,7 @@ for (const method of ["none", "client_secret_post"]) {
             cardCount: 1,
             isOwner: true,
             revision: 1,
+            configVersion: 2,
           });
           expect(dashboard.data).not.toHaveProperty("config");
           expect(
@@ -1675,25 +1705,37 @@ for (const method of ["none", "client_secret_post"]) {
               })
             ).items,
           ).toEqual([expect.objectContaining({ id: dashboardItem.id })]);
+          const dashboardWindow = {
+            kind: "preset",
+            preset: "last_7_days",
+            timeZone: "UTC",
+          } as const;
           const cardData = await callResult("get_resource", {
             ...dashboardItem,
-            view: "data",
+            view: "both",
             cardId: "views",
-            timeRange: {
-              kind: "preset",
-              preset: "last_7_days",
-              timeZone: "UTC",
-            },
+            timeRange: dashboardWindow,
+          });
+          expect(cardData.definition.data).toMatchObject({
+            configVersion: 2,
+            card: { id: "views" },
           });
           expect(cardData.data).toMatchObject({
             cardId: "views",
             status: "ok",
             queriesExecuted: 1,
-            bindings: [
+            datasetEncoding: "typed-dataset-refs-v1",
+            queries: [
               {
-                bindingId: "views-binding",
+                queryId: "views-binding",
                 status: "ok",
-                value: expect.any(Number),
+                datasetId: "views-binding",
+              },
+            ],
+            datasets: [
+              {
+                id: "views-binding",
+                totals: { value: { kind: "value", value: expect.any(Number) } },
               },
             ],
           });
@@ -1706,9 +1748,78 @@ for (const method of ["none", "client_secret_post"]) {
               timeZone: "UTC",
             },
           });
-          expect(cardData.data.bindings[0].value).toBe(
-            comparisonOverview.data.current.views,
+          const actualViews = comparisonOverview.data.current.views;
+          expect(cardData.data.datasets[0].totals.value.value).toBe(
+            actualViews,
           );
+          expect(cardData.data.queries[0]).not.toHaveProperty("current");
+          // The legacy read format belongs to an actual V1 row, not to a
+          // newly created canvas which accepted a V1 write payload.
+          const legacyDashboardId = "p3-stored-v1";
+          db.prepare(
+            "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(?,'u',NULL,'private','Historical dashboard',?,1,1)",
+          ).run(legacyDashboardId, JSON.stringify(dashboardCreate.data.config));
+          const legacyItem = { ...dashboardItem, id: legacyDashboardId };
+          const legacyData = await callResult("get_resource", {
+            ...legacyItem,
+            view: "both",
+            cardId: "views",
+            timeRange: dashboardWindow,
+          });
+          expect(legacyData).toMatchObject({
+            version: "1",
+            definition: { data: { configVersion: 1 } },
+            data: {
+              bindings: [{ bindingId: "views-binding", value: actualViews }],
+            },
+          });
+          const normalizedLegacyData = await callResult("get_resource", {
+            ...legacyItem,
+            configVersion: 2,
+            view: "both",
+            cardId: "views",
+            timeRange: dashboardWindow,
+          });
+          expect(normalizedLegacyData).toMatchObject({
+            version: "1",
+            definition: { data: { configVersion: 2, storedConfigVersion: 1 } },
+            data: {
+              datasetEncoding: "typed-dataset-refs-v1",
+              queries: [
+                { queryId: "views-binding", datasetId: "views-binding" },
+              ],
+              datasets: [
+                {
+                  id: "views-binding",
+                  totals: { value: { kind: "value", value: actualViews } },
+                },
+              ],
+            },
+          });
+          expect(
+            db
+              .prepare(
+                "SELECT config_version,revision FROM dashboards WHERE id=?",
+              )
+              .get(legacyDashboardId),
+          ).toEqual({
+            config_version: 1,
+            revision: 1,
+          });
+          db.prepare("DELETE FROM dashboards WHERE id=?").run(
+            legacyDashboardId,
+          );
+          expect(
+            (
+              await call("save_resource", {
+                ...dashboardItem,
+                action: "update",
+                expectedVersion: dashboard.version,
+                dryRun: false,
+                data: { config: dashboardCreate.data.config },
+              })
+            ).isError,
+          ).toBe(true);
           expect(
             (await call("get_resource", { ...dashboardItem, view: "data" }))
               .isError,
@@ -1899,6 +2010,117 @@ for (const method of ["none", "client_secret_post"]) {
             (await restDashboard("/team/dashboards/" + dashboardItem.id))
               .status,
           ).toBe(404);
+          // Exercise the native Explore card through the actual OAuth and
+          // API-key dispatchers, not only the fixed legacy binding above.
+          const nativeTeamDashboard = await callResult("save_resource", {
+            subject: teamDashboardCreate.subject,
+            type: "dashboard",
+            id: teamDashboard.data.id,
+            action: "update",
+            expectedVersion: teamDashboard.version,
+            dryRun: false,
+            data: {
+              cardEdits: [
+                {
+                  action: "upsert",
+                  card: {
+                    id: "views",
+                    title: "Visit Explore views",
+                    queries: [
+                      {
+                        kind: "explore",
+                        id: "native-views",
+                        source: { type: "site", siteId: "s" },
+                        context: { filterMode: "inherit" },
+                        definition: {
+                          source: "visit",
+                          measures: [
+                            {
+                              id: "views",
+                              operation: "metric",
+                              metric: "views",
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                    transforms: [],
+                    visualization: {
+                      mode: "preset",
+                      presetId: "metric",
+                      presetVersion: 1,
+                      bindings: {
+                        value: [
+                          { datasetId: "native-views", fieldId: "views" },
+                        ],
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          });
+          expect(nativeTeamDashboard.version).toBe("2");
+          const nativeCardRead = {
+            subject: teamDashboardCreate.subject,
+            type: "dashboard",
+            id: teamDashboard.data.id,
+            cardId: "views",
+            view: "both",
+            configVersion: 2,
+            timeRange: dashboardWindow,
+          };
+          const nativeCard = await callResult("get_resource", nativeCardRead);
+          expect(nativeCard.data).toMatchObject({
+            status: "ok",
+            queriesExecuted: 1,
+            datasetEncoding: "typed-dataset-refs-v1",
+            queries: [
+              {
+                queryId: "native-views",
+                status: "ok",
+                datasetId: "native-views",
+              },
+            ],
+            datasets: [
+              {
+                id: "native-views",
+                metadata: { factSource: "visit", precision: "exact" },
+                totals: { views: { kind: "value", value: actualViews } },
+              },
+            ],
+          });
+          const keyNativeResponse = await rpc(
+            "tools/call",
+            { name: "get_resource", arguments: nativeCardRead },
+            "2026-07-28",
+            "tools/call",
+            key.apiKey,
+          );
+          const keyNative = JSON.parse(await keyNativeResponse.text()).result;
+          expect(keyNative.isError).not.toBe(true);
+          expect(keyNative.structuredContent.data.datasets[0].totals).toEqual(
+            nativeCard.data.datasets[0].totals,
+          );
+          expect(
+            (
+              await call("get_resource", {
+                type: "site",
+                subject,
+                id: subject.id,
+                configVersion: 2,
+              })
+            ).isError,
+          ).toBe(true);
+          expect(
+            (
+              await call("discover", {
+                type: "resource",
+                resourceType: "dashboard",
+                subject,
+              })
+            ).isError,
+          ).toBe(true);
           // A shared dashboard does not override the key's current site restriction.
           db.prepare("UPDATE api_keys SET site_ids_json=? WHERE id='k'").run(
             JSON.stringify(["s2"]),
@@ -1907,6 +2129,18 @@ for (const method of ["none", "client_secret_post"]) {
             (await restDashboard("/team/dashboards/" + teamDashboard.data.id))
               .status,
           ).toBe(404);
+          const restrictedNativeResponse = await rpc(
+            "tools/call",
+            { name: "get_resource", arguments: nativeCardRead },
+            "2026-07-28",
+            "tools/call",
+            key.apiKey,
+          );
+          const restrictedNative = JSON.parse(
+            await restrictedNativeResponse.text(),
+          ).result;
+          expect(restrictedNative.isError).toBe(true);
+          expect(restrictedNative).not.toHaveProperty("structuredContent");
           const hiddenList = await restDashboard("/team/dashboards");
           expect(hiddenList.status).toBe(200);
           expect(
@@ -1916,7 +2150,9 @@ for (const method of ["none", "client_secret_post"]) {
           db.prepare("UPDATE api_keys SET site_ids_json=? WHERE id='k'").run(
             "[]",
           );
-          db.prepare("UPDATE dashboards SET config_json=? WHERE id=?").run(
+          db.prepare(
+            "UPDATE dashboards SET config_json=?,config_version=1 WHERE id=?",
+          ).run(
             JSON.stringify(
               dashboardConfig({ type: "site", siteId: "outside" }),
             ),
@@ -2010,38 +2246,36 @@ for (const method of ["none", "client_secret_post"]) {
                 },
               },
             };
+            const fixtureConfig = {
+              ...config,
+              defaults: {
+                ...config.defaults,
+                comparison: { mode: comparison },
+              },
+              cards: [card],
+              layout: {
+                ...config.layout,
+                items: [
+                  {
+                    cardId: "views",
+                    size: shape === "scalar" ? "cube" : "bigCube",
+                  },
+                ],
+              },
+            };
             const created = await callResult("save_resource", {
               ...dashboardCreate,
               idempotencyKey: key,
               dryRun: false,
-              data: {
-                name: key,
-                config: {
-                  ...config,
-                  defaults: {
-                    ...config.defaults,
-                    comparison: { mode: comparison },
-                  },
-                  cards: [card],
-                  layout: {
-                    ...config.layout,
-                    items: [
-                      {
-                        cardId: "views",
-                        size: shape === "scalar" ? "cube" : "bigCube",
-                      },
-                    ],
-                  },
-                },
-              },
+              data: { name: key, config: fixtureConfig },
             });
+            expect(created.data.configVersion).toBe(2);
             const target = {
               subject: dashboardCreate.subject,
               type: "dashboard",
               id: created.data.id,
             };
-            const result = await callResult("get_resource", {
-              ...target,
+            const selection = {
               view: "data",
               cardId: "views",
               timeRange: {
@@ -2049,6 +2283,22 @@ for (const method of ["none", "client_secret_post"]) {
                 preset: shape === "matrix" ? "yesterday" : "last_7_days",
                 timeZone: "UTC",
               },
+            };
+            const result = await call("get_resource", {
+              ...target,
+              ...selection,
+            });
+            expect(
+              result.isError,
+              `${key}: ${result.content[0].text.slice(0, 240)}`,
+            ).not.toBe(true);
+            const v2 = result.structuredContent.data;
+            expect(v2).toMatchObject({
+              status: "ok",
+              datasetEncoding: "typed-dataset-refs-v1",
+              datasets: expect.arrayContaining([
+                expect.objectContaining({ id: "views-binding" }),
+              ]),
             });
             if (sourceParams.goalId || sourceParams.funnelId) {
               const referenced = {
@@ -2084,7 +2334,56 @@ for (const method of ["none", "client_secret_post"]) {
                 })
               ).deleted,
             ).toBe(true);
-            return result.data;
+            // Keep all the original #258 fixture assertions on the
+            // compatibility read of a genuinely stored historical version.
+            const historicalId = target.id + "-v1";
+            db.prepare(
+              "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(?,'u',NULL,'private',?,?,1,1)",
+            ).run(historicalId, key, JSON.stringify(fixtureConfig));
+            try {
+              const legacy = (
+                await callResult("get_resource", {
+                  ...target,
+                  ...selection,
+                  id: historicalId,
+                })
+              ).data;
+              if (shape === "matrix") {
+                const matrix = v2.datasets[0];
+                expect(v2.queries[0].datasetId).toBe(matrix.id);
+                expect(matrix.rows).toHaveLength(168);
+                expect(
+                  matrix.rows.map(
+                    ({
+                      values,
+                    }: {
+                      values: Record<string, { kind: string; value?: number }>;
+                    }) => ({
+                      day: values.x.value,
+                      hour: values.y.value,
+                      value:
+                        values.value.kind === "null"
+                          ? null
+                          : values.value.value,
+                    }),
+                  ),
+                ).toEqual(legacy.bindings[0].cells);
+                const textMirror = JSON.parse(result.content[0].text);
+                if (textMirror.type === "canvas_card_data_reference") {
+                  expect(textMirror).toMatchObject({
+                    cardId: "views",
+                    status: "ok",
+                    datasetEncoding: "typed-dataset-refs-v1",
+                    dataAt: "structuredContent.data",
+                  });
+                } else {
+                  expect(textMirror).toEqual(result.structuredContent);
+                }
+              }
+              return legacy;
+            } finally {
+              db.prepare("DELETE FROM dashboards WHERE id=?").run(historicalId);
+            }
           }
           const funnelCardData = await verifyDashboardBinding(
             "funnel.steps",

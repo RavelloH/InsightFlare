@@ -68,6 +68,7 @@ export function parseCanvasCardReference(
 
 const canvasSelection = {
   timeRange: AnalyticsTimeRangeInputDtoSchema.optional(),
+  interval: z.enum(["minute", "hour", "day", "week", "month"]).optional(),
   filterDsl: dashboardDefaultsSchema.shape.filterDsl.unwrap().optional(),
   scopePreference: dashboardDefaultsSchema.shape.scopePreference
     .unwrap()
@@ -84,6 +85,7 @@ export const previewCanvasCardSchema = z.strictObject({
 export function parseCanvasCardSelection(search: URLSearchParams) {
   const names = [
     "timeRange",
+    "interval",
     "filterDsl",
     "scopePreference",
     "comparison",
@@ -110,6 +112,7 @@ export function parseCanvasCardSelection(search: URLSearchParams) {
   }
   const result = canvasCardSelectionSchema.safeParse({
     timeRange,
+    interval: search.get("interval") ?? undefined,
     reference,
     filterDsl: search.get("filterDsl") ?? undefined,
     scopePreference: search.get("scopePreference") ?? undefined,

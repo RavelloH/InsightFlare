@@ -1,0 +1,505 @@
+// @vitest-environment node
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+
+import { describe, expect, it, vi } from "vitest";
+
+import { datasetValue, type TypedDataset } from "@/lib/analytics/dataset";
+import {
+  dashboardConfigV2Schema,
+  type DashboardQueryV2,
+} from "@/lib/custom-dashboards/contract/config-v2";
+import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
+import { readPrivateCanvasCardData } from "@/lib/custom-dashboards/server/canvas-private";
+import {
+  CanvasRequestWindowError,
+  readCanvasCardData,
+} from "@/lib/custom-dashboards/server/card-data";
+import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import { createD1FunnelDefinitionResource } from "@/lib/edge/analytics/providers/d1/resources/funnels";
+import { createD1GoalDefinitionResource } from "@/lib/edge/analytics/providers/d1/resources/goals";
+import type { EdgeSessionClaims } from "@/lib/edge/auth/session-auth";
+import type { Env } from "@/lib/edge/types";
+
+const nowMs = Date.parse("2026-12-16T15:30:00Z");
+const startMs = nowMs - 30 * 60_000;
+const timeRange = {
+  kind: "absolute",
+  from: new Date(startMs).toISOString(),
+  to: new Date(nowMs).toISOString(),
+  timeZone: "UTC",
+} as const;
+const a = { type: "site", siteId: "a" } as const;
+const team = { type: "team", teamId: "t" } as const;
+const context = { filterMode: "inherit", scopePreference: "auto" } as const;
+const request = new Request("https://app.test/api/private/dashboards/d");
+type Fixed = Extract<DashboardQueryV2, { kind: "fixed" }>;
+function fixed(
+  id: string,
+  definitionId: string,
+  shape: Fixed["shape"],
+  attrs: Partial<
+    Pick<Fixed, "source" | "sourceParams" | "semanticParams" | "context">
+  > = {},
+) {
+  return {
+    kind: "fixed",
+    id,
+    definitionId,
+    shape,
+    source: a,
+    context,
+    ...attrs,
+  };
+}
+function claims(userId: string): EdgeSessionClaims {
+  return {
+    userId,
+    username: userId,
+    displayName: userId,
+    systemRole: "user",
+    exp: 9_999_999_999,
+  };
+}
+function createFixture() {
+  const db = new DatabaseSync(":memory:");
+  db.exec(readFileSync("docs/schema.sql", "utf8"));
+  db.exec(`PRAGMA foreign_keys=ON;
+    INSERT INTO users(id,email,username,system_role) VALUES
+      ('owner','owner@example.test','owner','user'),
+      ('member','member@example.test','member','user'),
+      ('other','other@example.test','other','user');
+    INSERT INTO teams(id,name,slug,owner_user_id) VALUES
+      ('t','Team','team','owner'), ('outside','Other','outside','other');
+    INSERT INTO team_members(team_id,user_id,role,site_ids_json) VALUES ('t','member','member','["a"]');
+    INSERT INTO sites(id,team_id,name,domain,created_at) VALUES
+      ('a','t','Allowed','a.test',0), ('b','t','Hidden','b.test',0), ('c','outside','Other','c.test',0);
+    INSERT INTO site_identities(site_pk,site_id) VALUES (1,'a'),(2,'b'),(3,'c');
+    INSERT INTO event_names(id,site_pk,name) VALUES (100,1,'complete'),(101,2,'complete');
+  `);
+  const visit = db.prepare(`INSERT INTO visits
+    (site_pk,site_id,visit_id,session_id,visitor_id,started_at,last_activity_at,duration_ms,status,pathname,hostname,country,perf_lcp_ms)
+    VALUES(?1,?2,?3,?4,?5,?6,?6,100,'complete',?7,'fixture.test',?8,?9)`);
+  visit.run(
+    1,
+    "a",
+    "p1",
+    "s1",
+    "u1",
+    startMs + 2 * 60_000,
+    "/start",
+    "US",
+    1200,
+  );
+  visit.run(
+    1,
+    "a",
+    "p2",
+    "s1",
+    "u1",
+    startMs + 5 * 60_000,
+    "/done",
+    "US",
+    2200,
+  );
+  visit.run(
+    1,
+    "a",
+    "p3",
+    "s2",
+    "u2",
+    startMs + 7 * 60_000,
+    "/start",
+    "DE",
+    null,
+  );
+  visit.run(
+    1,
+    "a",
+    "earlier",
+    "s-before",
+    "u1",
+    startMs - 86_400_000,
+    "/start",
+    "US",
+    null,
+  );
+  visit.run(
+    2,
+    "b",
+    "b1",
+    "s3",
+    "u3",
+    startMs + 9 * 60_000,
+    "/done",
+    "GB",
+    3000,
+  );
+  visit.run(
+    3,
+    "c",
+    "c1",
+    "s4",
+    "u4",
+    startMs + 9 * 60_000,
+    "/done",
+    "CN",
+    4000,
+  );
+  const event = db.prepare(`INSERT INTO events
+    (site_pk,event_id,event_name_id,occurred_at,received_at,source,visit_id,node_count,payload_bytes)
+    VALUES(?1,?2,?3,?4,?4,?5,?6,1,2)`);
+  event.run(1, "browser", 100, startMs + 6 * 60_000, "browser", "p2");
+  event.run(1, "server", 100, startMs + 8 * 60_000, "server", null);
+  event.run(2, "private", 101, startMs + 7 * 60_000, "browser", "b1");
+  const doRead = vi.fn(async () => Response.json({ activeNow: 7 }));
+  const namespace = {
+    idFromName: vi.fn((siteId: string) => siteId),
+    get: vi.fn(() => ({ fetch: doRead })),
+  };
+  return {
+    db,
+    env: {
+      DB: createSqliteD1Database(db),
+      MAIN_SECRET: "local-native-provider-fixture",
+      INGEST_DO: namespace,
+    } as unknown as Env,
+    doRead,
+    namespace,
+  };
+}
+function config(queries: readonly unknown[], filterDsl = "") {
+  return dashboardConfigV2Schema.parse({
+    version: 2,
+    defaults: { comparison: { mode: "off" }, filterDsl },
+    layout: { baseColumns: 6, items: [{ cardId: "card", size: "bigCube" }] },
+    cards: [
+      {
+        id: "card",
+        queries,
+        transforms: [],
+        visualization: {
+          mode: "preset",
+          presetId: "metric-list",
+          presetVersion: 1,
+          bindings: {},
+        },
+      },
+    ],
+  });
+}
+function get(datasets: readonly TypedDataset[], id: string): TypedDataset {
+  const result = datasets.find((x) => x.id === id);
+  if (!result) throw new Error("Missing data: " + id);
+  return result;
+}
+function numberOf(value: ReturnType<typeof datasetValue> | undefined): number {
+  return value?.kind === "value" ? Number(value.value) : 0;
+}
+
+describe("P3 private Canvas executes the authenticated native providers", () => {
+  it("does not let a team scalar, trend, or ranking widen a site-limited membership", async () => {
+    const { db, env } = createFixture();
+    try {
+      const chosen = config([
+        fixed("overview", "traffic.views", "scalar", { source: team }),
+        fixed("trend", "traffic.views", "time-series", { source: team }),
+        fixed("sites", "traffic.views", "category-series", {
+          source: team,
+          semanticParams: { dimension: "site" },
+        }),
+      ]);
+      const read = (userId: string, dashboardTeamId: string | null) =>
+        readPrivateCanvasCardData(request, env, {
+          session: claims(userId),
+          dashboardTeamId,
+          config: chosen,
+          card: chosen.cards[0]!,
+          timeRange,
+          nowMs,
+        });
+      const limited = await read("member", "t");
+      expect(limited).toMatchObject({ status: "ok", queriesExecuted: 3 });
+      expect(get(limited.datasets, "overview").totals?.value).toEqual(
+        datasetValue(3),
+      );
+      expect(
+        get(limited.datasets, "trend").rows.reduce(
+          (sum, row) => sum + numberOf(row.values.value),
+          0,
+        ),
+      ).toBe(3);
+      expect(
+        get(limited.datasets, "sites").rows.map((row) => row.values.category),
+      ).toEqual([datasetValue("a")]);
+      const owner = await read("owner", "t");
+      expect(owner).toMatchObject({ status: "ok", queriesExecuted: 3 });
+      expect(get(owner.datasets, "overview").totals?.value).toEqual(
+        datasetValue(4),
+      );
+      expect(
+        get(owner.datasets, "sites").rows.map((row) => row.values.category),
+      ).toEqual([datasetValue("a"), datasetValue("b")]);
+      const denied = await read("other", "outside");
+      expect(denied).toMatchObject({
+        status: "unavailable",
+        queriesExecuted: 0,
+        datasets: [],
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("reads a goal scalar, goal history, named funnel, Event inventory and RUM from genuine D1 facts", async () => {
+    const { db, env } = createFixture();
+    try {
+      const goal = await createD1GoalDefinitionResource(env).create(
+        "a",
+        "Finish",
+        {
+          filterDslVersion: 1,
+          filterDsl: 'page.path eq "/done"',
+        },
+      );
+      const funnel = await createD1FunnelDefinitionResource(env).create(
+        "a",
+        "Start then finish",
+        {
+          filterDslVersion: 1,
+          progressionScope: "session",
+          conversionWindowMs: null,
+          steps: [
+            { id: "start", name: "Start", filterDsl: 'page.path eq "/start"' },
+            { id: "finish", name: "Finish", filterDsl: 'page.path eq "/done"' },
+          ],
+        },
+      );
+      const sourceParams = { goalId: goal.id };
+      const chosen = config([
+        fixed("goalTotal", "goal.converted", "scalar", { sourceParams }),
+        fixed("goalTrend", "goal.converted", "time-series", { sourceParams }),
+        fixed("funnel", "funnel.steps", "ordered-steps", {
+          sourceParams: { funnelId: funnel.id },
+        }),
+        fixed("events", "event.count", "scalar"),
+        fixed("eventTrend", "event.count", "time-series"),
+        fixed("eventNames", "event.count", "category-series", {
+          semanticParams: { dimension: "event.name" },
+        }),
+        fixed("vitals", "performance.lcp", "scalar", {
+          semanticParams: { statistic: "avg" },
+        }),
+        fixed("vitalTrend", "performance.lcp", "time-series", {
+          semanticParams: { statistic: "avg" },
+        }),
+      ]);
+      const result = await readPrivateCanvasCardData(request, env, {
+        session: claims("member"),
+        dashboardTeamId: "t",
+        config: chosen,
+        card: chosen.cards[0]!,
+        timeRange,
+        nowMs,
+      });
+      expect(
+        result.queries.map(({ queryId, status }) => [queryId, status]),
+      ).toEqual(chosen.cards[0]!.queries.map(({ id }) => [id, "ok"]));
+      expect(result.queriesExecuted).toBe(8);
+      expect(get(result.datasets, "goalTotal").totals?.value).toEqual(
+        datasetValue(1),
+      );
+      // The /done Visit and its real linked Browser Event qualify in
+      // separate minutes. Each bucket deduplicates its own sessions; the
+      // independent scalar deduplicates the same session across the window.
+      expect(
+        get(result.datasets, "goalTrend")
+          .rows.filter(({ values }) => numberOf(values.value) > 0)
+          .map(({ values }) => [values.time, values.value]),
+      ).toEqual([
+        [datasetValue(startMs + 5 * 60_000), datasetValue(1)],
+        [datasetValue(startMs + 6 * 60_000), datasetValue(1)],
+      ]);
+      const steps = get(result.datasets, "funnel");
+      expect(steps.kind).toBe("funnel");
+      if (steps.kind !== "funnel") throw new Error("funnel lost progression");
+      expect(
+        steps.business.steps.map(({ label, progression }) => [
+          label,
+          progression.count,
+        ]),
+      ).toEqual([
+        ["Start", 2],
+        ["Finish", 1],
+      ]);
+      expect(get(result.datasets, "events").totals?.value).toEqual(
+        datasetValue(2),
+      );
+      expect(
+        get(result.datasets, "eventTrend").rows.reduce(
+          (sum, row) => sum + numberOf(row.values.value),
+          0,
+        ),
+      ).toBe(2);
+      expect(
+        get(result.datasets, "eventNames").rows.map(({ values }) => [
+          values.category,
+          values.value,
+        ]),
+      ).toEqual([[datasetValue("custom:complete"), datasetValue(2)]]);
+      expect(get(result.datasets, "vitals").totals?.value).toEqual(
+        datasetValue(1700),
+      );
+      // The provider emits only observed Vitals buckets; empty minutes are not zero or null measurements.
+      expect(
+        get(result.datasets, "vitalTrend").rows.map(
+          ({ values }) => values.value,
+        ),
+      ).toEqual([datasetValue(1200), datasetValue(2200)]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("uses actual retention facts and routes the realtime snapshot solely to the authorized site's DO", async () => {
+    const { db, env, doRead, namespace } = createFixture();
+    try {
+      const chosen = config([
+        fixed("cohort", "retention.cohorts", "cohort-matrix", {
+          semanticParams: { granularity: "day" },
+        }),
+        {
+          kind: "realtime",
+          id: "live",
+          definitionId: "realtime.active-visitors",
+          shape: "scalar",
+          source: a,
+          context,
+        },
+      ]);
+      const read = (userId: string) =>
+        readPrivateCanvasCardData(request, env, {
+          session: claims(userId),
+          dashboardTeamId: "t",
+          config: chosen,
+          card: chosen.cards[0]!,
+          timeRange: {
+            ...timeRange,
+            from: new Date(startMs - 2 * 86_400_000).toISOString(),
+          },
+          nowMs,
+        });
+      const result = await read("member");
+      const retained = get(result.datasets, "cohort");
+      expect(retained.kind).toBe("cohort");
+      if (retained.kind !== "cohort") throw new Error("missing cohort");
+      expect(
+        retained.business.cohorts.some(
+          (row) =>
+            row.size === 1 &&
+            row.periods.some(
+              (period) => period.index === 1 && period.visitors === 1,
+            ),
+        ),
+      ).toBe(true);
+      expect(get(result.datasets, "live").totals?.value).toEqual(
+        datasetValue(7),
+      );
+      expect(namespace.idFromName).toHaveBeenCalledExactlyOnceWith("a");
+      expect(doRead).toHaveBeenCalledExactlyOnceWith(
+        "https://ingest.internal/active",
+        expect.objectContaining({ method: "GET" }),
+      );
+      expect(await read("other")).toMatchObject({
+        status: "unavailable",
+        queriesExecuted: 0,
+      });
+      expect(doRead).toHaveBeenCalledTimes(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("keeps comparison filters separate and normalizes unsupported windows before provider access", async () => {
+    const { db, env } = createFixture();
+    try {
+      db.exec(
+        "UPDATE visits SET pathname='/done', country='US' WHERE visit_id='p3'",
+      );
+      db.prepare(
+        `INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,started_at,last_activity_at,duration_ms,status,pathname,hostname,country)
+        VALUES(1,'a','extra','s-extra','u-extra',?1,?1,100,'complete','/done','forbidden.test','US')`,
+      ).run(startMs + 11 * 60_000);
+      const chosen = config(
+        [
+          {
+            kind: "explore",
+            id: "visit",
+            source: a,
+            context: { ...context, filterDsl: 'geo.country eq "US"' },
+            definition: {
+              source: "visit",
+              measures: [{ id: "Views", operation: "metric", metric: "views" }],
+            },
+          },
+          fixed("fixed", "traffic.views", "scalar", {
+            context: {
+              ...context,
+              filterDsl: 'geo.country eq "US"',
+              operandFilterDsl: 'page.hostname eq "fixture.test"',
+            },
+          }),
+        ],
+        'page.path eq "/start"',
+      );
+      const filters = parseBindingFilter('page.path eq "/done"')!;
+      const result = await readPrivateCanvasCardData(request, env, {
+        config: chosen,
+        card: chosen.cards[0]!,
+        session: claims("member"),
+        dashboardTeamId: "t",
+        timeRange,
+        nowMs,
+        reference: { mode: "same", filters },
+      });
+      expect(result.queriesExecuted).toBe(4);
+      expect(get(result.datasets, "visit").totals?.Views).toEqual(
+        datasetValue(1),
+      );
+      expect(get(result.referenceDatasets, "visit").totals?.Views).toEqual(
+        datasetValue(3),
+      );
+      expect(get(result.datasets, "fixed").totals?.value).toEqual(
+        datasetValue(1),
+      );
+      expect(get(result.referenceDatasets, "fixed").totals?.value).toEqual(
+        datasetValue(2),
+      );
+      const authorize = vi.fn(async () => null);
+      for (const invalid of [
+        {
+          timeRange: { ...timeRange, from: "not-a-date" },
+          code: "invalid_range",
+        },
+        {
+          timeRange: { ...timeRange, timeZone: "Not/A_Zone" },
+          code: "invalid_time_zone",
+        },
+      ]) {
+        const pending = readCanvasCardData(chosen, chosen.cards[0]!, {
+          timeRange: invalid.timeRange,
+          nowMs,
+          authorize,
+          executeFixed: async () => {
+            throw new Error("unexpected read");
+          },
+        });
+        await expect(pending).rejects.toBeInstanceOf(CanvasRequestWindowError);
+        await expect(pending).rejects.toMatchObject({ code: invalid.code });
+      }
+      expect(authorize).not.toHaveBeenCalled();
+    } finally {
+      db.close();
+    }
+  });
+});

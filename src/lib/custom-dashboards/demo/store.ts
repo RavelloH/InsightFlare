@@ -30,10 +30,17 @@ import {
 } from "@/lib/custom-dashboards/demo/canvas-showcases";
 import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
+import { getDemoTeams } from "@/lib/demo/admin/users";
+import {
+  MAX_DEMO_SESSION_DASHBOARDS,
+  sessionDashboardId,
+  sessionRecord,
+} from "@/lib/demo/transport/dashboard-session";
 
 /**
  * In-memory dashboards for the public demo. Per-isolate and reset on deploy,
- * like the other demo resources; nothing here is persisted.
+ * like the other demo resources. The browser can overlay validated edits from
+ * its own tab session; nothing is persisted on this server.
  */
 const DEMO_USER_ID = "demo-user-001";
 const DEMO_USER_NAME = "Demo User";
@@ -373,6 +380,7 @@ export async function handleDemoCanvasCardData(input: {
       config: applyCanvasCardSelection(config, selection),
       card,
       timeRange: selection.timeRange,
+      interval: selection.interval,
       reference,
       signal: input.signal,
     });
@@ -381,6 +389,93 @@ export async function handleDemoCanvasCardData(input: {
     if (selection.timeRange && caught instanceof CanvasRequestWindowError)
       return error(400, caught.code);
     throw caught;
+  }
+}
+
+/** Overlay saved dashboard resources only, over freshly seeded fixture data.
+ * The normal full in-memory Worker checkpoint has its own restore path. */
+export function restoreDemoDashboardSession(input: readonly unknown[]): void {
+  if (!Array.isArray(input) || input.length > MAX_DEMO_SESSION_DASHBOARDS)
+    return;
+  seed();
+  for (const item of input) {
+    const entry = sessionRecord(item);
+    const id = entry?.id;
+    if (!entry || !sessionDashboardId(id)) continue;
+    const existing = store.get(id)?.detail;
+    if (entry.kind === "deleted") {
+      if (existing?.canDelete) store.delete(id);
+      continue;
+    }
+    if (entry.kind !== "saved" || typeof entry.created !== "boolean") continue;
+    if (entry.created ? !!existing : !existing?.canEdit) continue;
+    const detail = sessionRecord(entry.detail);
+    if (!detail) continue;
+    const {
+      teamId,
+      name,
+      description,
+      icon,
+      visibility,
+      config,
+      revision,
+      createdAt,
+      updatedAt,
+    } = detail;
+    if (
+      typeof revision !== "number" ||
+      !Number.isSafeInteger(revision) ||
+      revision < 1 ||
+      typeof createdAt !== "number" ||
+      !Number.isSafeInteger(createdAt) ||
+      createdAt < 0 ||
+      typeof updatedAt !== "number" ||
+      !Number.isSafeInteger(updatedAt) ||
+      updatedAt < createdAt ||
+      (existing &&
+        (existing.teamId !== teamId || revision <= existing.revision)) ||
+      (teamId !== null && !getDemoTeams().some((team) => team.id === teamId))
+    )
+      continue;
+    const validated = createCanvasDashboardInputSchema.safeParse({
+      teamId,
+      name,
+      description,
+      icon,
+      visibility,
+      config,
+    });
+    if (!validated.success) continue;
+    const base = {
+      id,
+      ownerUserId: DEMO_USER_ID,
+      ownerName: DEMO_USER_NAME,
+      isOwner: true,
+      canEdit: true,
+      canDelete: true,
+      ...existing,
+      ...validated.data,
+      revision,
+      createdAt,
+      updatedAt,
+    };
+    if (isDashboardConfigV2(validated.data.config)) {
+      const normalized = demoConfig(validated.data.config);
+      if ("status" in normalized) continue;
+      store.set(id, {
+        detail: {
+          ...base,
+          config: normalized,
+          configVersion: 2,
+          storedConfigVersion: 2,
+        },
+      });
+    } else if (existing && !isDashboardConfigV2(existing.config)) {
+      // A metadata-only save on V1 must not promote the stored config.
+      store.set(id, {
+        detail: { ...base, config: validated.data.config, configVersion: 1 },
+      });
+    }
   }
 }
 

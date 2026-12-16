@@ -310,6 +310,108 @@ describe("dashboard resource API", () => {
     });
   });
 
+  it("preserves the V1 binding predicate for implicit previous and replaces it for explicit custom references", async () => {
+    const { database, env } = fixture();
+    database.exec(
+      "INSERT OR IGNORE INTO site_identities(site_id) VALUES ('site-a1')",
+    );
+    const sitePk = database
+      .prepare("SELECT site_pk FROM site_identities WHERE site_id='site-a1'")
+      .get()?.site_pk;
+    if (typeof sitePk !== "number") throw Error("Missing site");
+    const now = Date.now();
+    const hour = 3600000;
+    const insert = database.prepare(
+      "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) VALUES (?,'site-a1',?,?,?,?,?,?,'complete','fixture.test')",
+    );
+    for (const [id, path, at] of [
+      ["current-a", "/current", now - 10000],
+      ["current-b", "/current", now - 9000],
+      ["reference", "/reference", now - 8000],
+      ["past-a", "/current", now - 3 * hour],
+      ["past-b", "/reference", now - 3 * hour + 1000],
+      ["past-c", "/reference", now - 3 * hour + 2000],
+    ] as const)
+      insert.run(sitePk, id, id, id, path, at, at);
+
+    const timeRange = {
+      kind: "absolute",
+      from: new Date(now - 2 * hour).toISOString(),
+      to: new Date(now).toISOString(),
+      timeZone: "UTC",
+    };
+    for (const filterMode of ["inherit", "independent"] as const) {
+      const config = dashboardConfigSchema.parse({
+        defaults: { filterDsl: 'page.path neq "/reference"' },
+        layout: {
+          baseColumns: 6,
+          items: [{ cardId: "kpi", size: "cube" }],
+        },
+        cards: [
+          {
+            id: "kpi",
+            visualization: { type: "metric", options: { trend: "off" } },
+            slots: {
+              value: {
+                type: { shape: "scalar", definitionId: "traffic.views" },
+                bindings: [
+                  {
+                    id: "views",
+                    source: { type: "site", siteId: "site-a1" },
+                    context: {
+                      filterMode,
+                      filterDsl: 'page.path eq "/current"',
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      });
+      const created = await call(env, "owner", "POST", {
+        body: { teamId: "team-a", name: "Classic " + filterMode, config },
+      });
+      expect(created.status).toBe(201);
+      const id = created.json.dashboard.id as string;
+      const params = new URLSearchParams({
+        configVersion: "2",
+        view: "data",
+        cardId: "kpi",
+        timeRange: JSON.stringify(timeRange),
+      });
+      for (const [comparison, reference, value] of [
+        ["previous", undefined, 1],
+        ["off", { mode: "previous" }, 1],
+        ["off", { mode: "same", filterDsl: 'page.path eq "/reference"' }, 1],
+        [
+          "off",
+          { mode: "previous", filterDsl: 'page.path eq "/reference"' },
+          2,
+        ],
+      ] as const) {
+        params.set("comparison", comparison);
+        if (reference) params.set("reference", JSON.stringify(reference));
+        const response = await call(env, "owner", "GET", {
+          id,
+          query: "?" + params,
+        });
+        expect(response.status).toBe(200);
+        const rows = (n: number) => ({
+          rows: [{ values: { value: { kind: "value", value: n } } }],
+        });
+        expect(response.json.data.queries).toMatchObject([
+          {
+            queryId: "views",
+            status: "ok",
+            current: rows(2),
+            reference: rows(value),
+          },
+        ]);
+      }
+    }
+  });
+
   it("executes scoped SQLite Visit data for saved cards and authorized drafts without writes", async () => {
     const { env, database } = fixture();
     database.exec(

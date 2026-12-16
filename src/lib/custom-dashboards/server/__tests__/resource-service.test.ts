@@ -1,0 +1,638 @@
+// @vitest-environment node
+import type { DatabaseSync } from "node:sqlite";
+
+import { describe, expect, it } from "vitest";
+
+import { createMigratedDatabase } from "@/../scripts/schema/database";
+import {
+  DASHBOARD_LIMITS,
+  dashboardConfigSchema,
+} from "@/lib/custom-dashboards/contract/config";
+import {
+  dashboardConfigV2Schema,
+  migrateDashboardConfigV1,
+} from "@/lib/custom-dashboards/contract/config-v2";
+import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
+import {
+  dashboardReferences,
+  scanVisibleDashboardReferences,
+} from "@/lib/custom-dashboards/server/references";
+import {
+  type DashboardAccess,
+  runDashboardResource,
+} from "@/lib/custom-dashboards/server/resource-service";
+import { createDatabaseRuntime } from "@/lib/db";
+import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import type { Env } from "@/lib/edge/types";
+import { toolsForUser } from "@/lib/mcp/user-dispatch";
+import { GrantAccessResolver } from "@/lib/oauth/grant-access";
+import type { UserOAuthIdentity } from "@/lib/oauth/user-store";
+
+const team = { type: "team", id: "project-team" } as const;
+const personal = { type: "personal" } as const;
+const scopes = ["analytics:read", "analysis:read", "analysis:write"];
+const credentialScope = scopes.join(" ");
+const resource = "https://app.example.test/api/mcp";
+
+function fixture() {
+  const database: DatabaseSync = createMigratedDatabase();
+  database.exec(
+    "INSERT INTO users(id,email,username) VALUES ('owner','owner@example.test','owner'),('other','other@example.test','other');" +
+      "INSERT INTO teams(id,slug,name,owner_user_id) VALUES ('project-team','project-team','Team','owner');" +
+      "INSERT INTO team_members(team_id,user_id,role,site_ids_json) VALUES ('project-team','owner','owner','[]'),('project-team','other','member','[\"site-a\"]');" +
+      "INSERT INTO sites(id,team_id,name,domain) VALUES ('site-a','project-team','A','a.example.test'),('site-b','project-team','B','b.example.test');" +
+      "INSERT OR IGNORE INTO site_identities(site_id) VALUES ('site-a'),('site-b');",
+  );
+  database
+    .prepare(
+      "INSERT INTO oauth_clients(id,name,redirects,allowed_scope,registration,expires_at) VALUES ('test-client','Test client','[]',?,'manual',unixepoch()+86400)",
+    )
+    .run(credentialScope);
+  database
+    .prepare(
+      "INSERT INTO oauth_grants(id,client_id,user_id,resource,redirect_uri,scope,access_mode,authorization_model,expires_at) VALUES ('test-grant','test-client','owner',?,'https://client.example.test/',?,'all','dynamic',unixepoch()+86400)",
+    )
+    .run(resource, credentialScope);
+  const env = {
+    DB: createSqliteD1Database(database),
+    MAIN_SECRET: "local-sqlite-canvas",
+  } as Env;
+  const identity: UserOAuthIdentity = {
+    kind: "oauth-user",
+    grantId: "test-grant",
+    userId: "owner",
+    resource,
+    version: 1,
+    scopes,
+    permissionCeiling: scopes,
+    protocolScopes: ["analytics:read"],
+    accessMode: "all",
+    authorizationModel: "dynamic",
+  };
+  const execute = toolsForUser(
+    env,
+    identity,
+    new GrantAccessResolver(createDatabaseRuntime(env.DB), identity),
+    new AbortController().signal,
+  );
+  const access: DashboardAccess = {
+    ...identity,
+    allowWholeTeam: true,
+    resolveTeam: async (id) =>
+      id === team.id ? { scopes, siteIds: ["site-a", "site-b"] } : null,
+  };
+  return { database, env, execute, access };
+}
+
+function legacyMetric(ids = ["views"]) {
+  return dashboardConfigSchema.parse({
+    defaults: {},
+    layout: {
+      baseColumns: 6,
+      items: ids.map((cardId) => ({ cardId, size: "cube" })),
+      overrides: { "2": { order: ids, sizes: { [ids[0]!]: "cube" } } },
+    },
+    cards: ids.map((id) => ({
+      id,
+      visualization: { type: "metric", options: { trend: "off" } },
+      slots: {
+        value: {
+          type: { definitionId: "traffic.views", shape: "scalar" },
+          bindings: [
+            {
+              id: id + "-binding",
+              source: { type: "site", siteId: "site-a" },
+              context: { filterMode: "inherit" },
+            },
+          ],
+        },
+      },
+    })),
+  });
+}
+
+function nativeExplore(siteId: string) {
+  return dashboardConfigV2Schema.parse({
+    version: 2,
+    defaults: {},
+    layout: { baseColumns: 6, items: [{ cardId: "explore", size: "cube" }] },
+    cards: [
+      {
+        id: "explore",
+        queries: [
+          {
+            id: "visit-query",
+            kind: "explore",
+            source: { type: "site", siteId },
+            context: { filterMode: "inherit" },
+            definition: {
+              source: "visit",
+              measures: [{ id: "count", operation: "metric", metric: "views" }],
+            },
+          },
+        ],
+        transforms: [],
+        visualization: {
+          mode: "preset",
+          presetId: "metric",
+          presetVersion: 1,
+          bindings: { value: [{ datasetId: "visit-query", fieldId: "count" }] },
+        },
+      },
+    ],
+  });
+}
+
+function insertRow(
+  db: DatabaseSync,
+  id: string,
+  config: unknown,
+  version: number,
+  scope: "team" | "private" = "team",
+) {
+  db.prepare(
+    "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(?,'owner','project-team',?,?,?,?,1)",
+  ).run(id, scope, id, JSON.stringify(config), version);
+}
+
+function snapshot(db: DatabaseSync, id: string) {
+  return db
+    .prepare(
+      "SELECT name,config_json,config_version,revision FROM dashboards WHERE id=?",
+    )
+    .get(id);
+}
+
+function renderFixtureFacts(db: DatabaseSync, now: number) {
+  const visit = db.prepare(
+    "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) SELECT site_pk,site_id,?1,?1,?1,'/check',?2,?2,'complete','demo.test' FROM site_identities WHERE site_id=?3",
+  );
+  visit.run("first", now - 1000, "site-a");
+  visit.run("second", now - 900, "site-a");
+  visit.run("excluded-cross-site", now - 1000, "site-b");
+}
+
+describe("dashboard resources with actual SQLite providers and OAuth grant", () => {
+  it("normalizes old Card Data without writing, creates one V2 receipt on replay, and reads exact scoped P2 facts", async () => {
+    const { database, env, execute } = fixture();
+    try {
+      const now = Date.now();
+      renderFixtureFacts(database, now);
+      const timeRange = {
+        kind: "absolute",
+        from: new Date(now - 10000).toISOString(),
+        to: new Date(now).toISOString(),
+        timeZone: "UTC",
+      };
+      insertRow(database, "legacy", legacyMetric(), 1);
+      const baseline = snapshot(database, "legacy");
+      const base = {
+        subject: team,
+        type: "dashboard",
+        view: "data",
+        timeRange,
+      } as const;
+
+      await expect(
+        execute("get_resource", { ...base, id: "legacy", cardId: "views" }),
+      ).resolves.toMatchObject({
+        data: { cardId: "views", bindings: [{ status: "ok", value: 2 }] },
+      });
+      await expect(
+        execute("get_resource", {
+          ...base,
+          id: "legacy",
+          cardId: "views",
+          configVersion: 2,
+        }),
+      ).resolves.toMatchObject({
+        data: {
+          cardId: "views",
+          datasets: [{ totals: { value: { kind: "value", value: 2 } } }],
+        },
+      });
+      expect(snapshot(database, "legacy")).toEqual(baseline);
+      await expect(
+        execute("get_resource", { ...base, id: "legacy" }),
+      ).rejects.toThrow("invalid_input");
+      await expect(
+        execute("get_resource", {
+          ...base,
+          id: "legacy",
+          cardId: "unknown",
+        }),
+      ).rejects.toThrow("unavailable");
+
+      const create = {
+        subject: team,
+        type: "dashboard",
+        action: "create",
+        idempotencyKey: "sqlite-canvas-explore",
+        dryRun: false,
+        data: {
+          name: "Explore facts",
+          visibility: "team",
+          config: nativeExplore("site-a"),
+        },
+      } as const;
+      const result = await execute("save_resource", create);
+      expect(result).toMatchObject({
+        version: "1",
+        data: { configVersion: 2 },
+      });
+      const id = (result as { data: { id: string } }).data.id;
+      await expect(execute("save_resource", create)).resolves.toEqual(result);
+      await expect(
+        execute("save_resource", {
+          ...create,
+          data: { ...create.data, name: "Conflicting replay" },
+        }),
+      ).rejects.toThrow("conflict");
+      expect(
+        database
+          .prepare(
+            "SELECT resource_id,kind,status FROM mcp_resource_create_receipts",
+          )
+          .all(),
+      ).toEqual([{ resource_id: id, kind: "dashboard", status: "ready" }]);
+      const read = { ...base, id, cardId: "explore" };
+      await expect(execute("get_resource", read)).resolves.toMatchObject({
+        version: "1",
+        data: {
+          queriesExecuted: 1,
+          datasets: [{ totals: { count: { kind: "value", value: 2 } } }],
+        },
+      });
+
+      database
+        .prepare(
+          "UPDATE team_members SET site_ids_json=? WHERE user_id='owner'",
+        )
+        .run('["site-b"]');
+      await expect(execute("get_resource", read)).rejects.toThrow(
+        "unavailable",
+      );
+      expect(snapshot(database, id)).toMatchObject({
+        config_version: 2,
+        revision: 1,
+        name: "Explore facts",
+      });
+    } finally {
+      database.close();
+    }
+  });
+
+  it("previews one atomic edit set, rejects detours around V2/CAS, then confirms a matching delete", async () => {
+    const { database, env, access } = fixture();
+    try {
+      const id = "editable";
+      const legacy = legacyMetric(["keep", "remove"]);
+      insertRow(database, id, legacy, 1);
+      const before = snapshot(database, id);
+      const card = migrateDashboardConfigV1(legacyMetric(["added"])).cards[0]!;
+      const keep = { ...legacy.cards[0]!, title: "Updated on a V1 client" };
+      const edits = [
+        { action: "upsert", card, size: "cube" },
+        { action: "upsert", card: keep },
+        { action: "remove", cardId: "remove" },
+      ];
+      const update = {
+        subject: team,
+        id,
+        action: "update",
+        expectedVersion: "1",
+        data: { name: "Transformed", cardEdits: edits },
+      } as const;
+      await expect(
+        runDashboardResource(env, access, "save_resource", {
+          ...update,
+          dryRun: true,
+        }),
+      ).resolves.toMatchObject({
+        valid: true,
+        executed: false,
+        version: "1",
+        preview: {
+          cardCount: 2,
+          cardsAdded: ["added"],
+          cardsRemoved: ["remove"],
+          cardsChanged: ["keep"],
+          changedFields: ["name", "config"],
+          versionReserved: false,
+        },
+      });
+      expect(snapshot(database, id)).toEqual(before);
+      const saved = await runDashboardResource(
+        env,
+        access,
+        "save_resource",
+        update,
+      );
+      expect(saved).toMatchObject({ version: "2", data: { configVersion: 2 } });
+      const after = snapshot(database, id);
+      expect(after).toMatchObject({
+        config_version: 2,
+        revision: 2,
+        name: "Transformed",
+      });
+      if (typeof after?.config_json !== "string")
+        throw Error("Missing saved config");
+      const config = dashboardConfigV2Schema.parse(
+        JSON.parse(after.config_json),
+      );
+      expect(config.cards.map(({ id }) => id)).toEqual(["keep", "added"]);
+      expect(config.layout.overrides[2]?.order).toEqual(["keep"]);
+
+      await expect(
+        runDashboardResource(env, access, "save_resource", update),
+      ).rejects.toThrow("conflict");
+      await expect(
+        runDashboardResource(env, access, "save_resource", {
+          ...update,
+          expectedVersion: "2",
+          data: { cardEdits: [{ action: "upsert", card: keep }] },
+        }),
+      ).rejects.toThrow("conflict");
+      await expect(
+        runDashboardResource(env, access, "save_resource", {
+          ...update,
+          expectedVersion: "2",
+          data: { config: legacy },
+        }),
+      ).rejects.toThrow("conflict");
+      await expect(
+        runDashboardResource(env, access, "delete_resource", {
+          subject: team,
+          id,
+        }),
+      ).resolves.toMatchObject({ preview: true, id, version: "2" });
+      await expect(
+        runDashboardResource(env, access, "delete_resource", {
+          subject: team,
+          id,
+          expectedVersion: "2",
+          confirmId: "other",
+        }),
+      ).rejects.toThrow("conflict");
+      expect(snapshot(database, id)).toEqual(after);
+      await expect(
+        runDashboardResource(env, access, "delete_resource", {
+          subject: team,
+          id,
+          expectedVersion: "2",
+          confirmId: id,
+        }),
+      ).resolves.toEqual({ deleted: true, id });
+      expect(snapshot(database, id)).toBeUndefined();
+    } finally {
+      database.close();
+    }
+  });
+});
+
+describe("dashboard write and dependency guardrails", () => {
+  it("shows precise old slot and responsive-size diagnostics, and rejects a V2-overflowing legacy create", async () => {
+    const { database, env, access } = fixture();
+    try {
+      const invalid = legacyMetric();
+      invalid.cards[0]!.slots.value = { type: null, bindings: [] };
+      invalid.layout.items[0]!.size = "tall";
+      invalid.layout.overrides[2]!.sizes.views = "tall";
+      const create = {
+        subject: team,
+        action: "create",
+        dryRun: true,
+        data: { name: "Diagnostic", config: invalid },
+      } as const;
+      await expect(
+        runDashboardResource(env, access, "save_resource", create),
+      ).rejects.toMatchObject({
+        message: "invalid_input",
+        help: { topic: "dashboard", item: "bindings" },
+        issues: expect.arrayContaining([
+          {
+            path: ["data", "config", "cards", 0, "slots", "value"],
+            reason: "missing-slot",
+          },
+          {
+            path: ["data", "config", "layout", "items", 0, "size"],
+            reason: "unsupported-card-size",
+          },
+          {
+            path: [
+              "data",
+              "config",
+              "layout",
+              "overrides",
+              "2",
+              "sizes",
+              "views",
+            ],
+            reason: "unsupported-card-size",
+          },
+        ]),
+      });
+      const oversized = legacyMetric();
+      oversized.cards[0]!.visualization.options.retained = "";
+      const bytes = Buffer.byteLength(JSON.stringify(oversized));
+      oversized.cards[0]!.visualization.options.retained = "x".repeat(
+        DASHBOARD_LIMITS.configBytes - bytes,
+      );
+      expect(Buffer.byteLength(JSON.stringify(oversized))).toBe(
+        DASHBOARD_LIMITS.configBytes,
+      );
+      await expect(
+        runDashboardResource(env, access, "save_resource", {
+          ...create,
+          data: { name: "At original limit", config: oversized },
+        }),
+      ).rejects.toThrow("response_too_large");
+      expect(
+        database.prepare("SELECT count(*) AS n FROM dashboards").get(),
+      ).toEqual({ n: 0 });
+      expect(
+        database
+          .prepare("SELECT count(*) AS n FROM mcp_resource_create_receipts")
+          .get(),
+      ).toEqual({ n: 0 });
+    } finally {
+      database.close();
+    }
+  });
+
+  it("refuses private preview against malformed inputs, missing cards or unreadable storage", async () => {
+    const { database, env } = fixture();
+    try {
+      const id = "00000000-0000-4000-8000-000000000605";
+      const config = nativeExplore("site-a");
+      insertRow(database, id, config, 2);
+      const initial = snapshot(database, id);
+      const endpoint = "https://app.example.test/api/private/dashboards/" + id;
+      const session = {
+        userId: "owner",
+        username: "owner",
+        displayName: "Owner",
+        systemRole: "user",
+        exp: 9_999_999_999,
+      } as const;
+      const query = "?configVersion=2&view=data&cardId=";
+      const invoke = async (suffix: string, options?: RequestInit) =>
+        handleDashboards(new Request(endpoint + query + suffix, options), env, {
+          session,
+          dashboardId: id,
+        });
+      const bad = await invoke("explore", {
+        method: "POST",
+        body: "{not-json",
+      });
+      expect(bad.status).toBe(400);
+      expect((await invoke("explore&cardId=other")).status).toBe(400);
+      expect((await invoke("missing")).status).toBe(404);
+      const draft = structuredClone(config);
+      draft.defaults.filterDsl = "invalid DSL";
+      const rejected = await invoke("explore", {
+        method: "POST",
+        body: JSON.stringify({ config: draft }),
+      });
+      expect(rejected.status).toBe(400);
+      expect(await rejected.json()).toMatchObject({
+        error: { code: "invalid_dashboard" },
+      });
+      expect(snapshot(database, id)).toEqual(initial);
+      database
+        .prepare("UPDATE dashboards SET config_json=? WHERE id=?")
+        .run("not-json", id);
+      expect((await invoke("explore")).status).toBe(422);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("matches actual typed goal operands without double-counting a legacy archive", () => {
+    const config = legacyMetric();
+    const slot = config.cards[0]!.slots.value!;
+    const target = { type: "goal", siteId: "site-a", id: "checkout" } as const;
+    slot.type = {
+      definitionId: "calculated",
+      shape: "scalar",
+      semanticParams: {
+        formula: "A + B",
+        operands: {
+          A: {
+            definitionId: "goal.converted",
+            goalId: "checkout",
+            source: { type: "site", siteId: "site-a" },
+          },
+          B: { definitionId: "traffic.views", source: "inherit" },
+          C: {
+            definitionId: "goal.converted",
+            goalId: "checkout",
+            source: { type: "site", siteId: "site-b" },
+          },
+        },
+      },
+    };
+    const expected = [
+      {
+        cardId: "views",
+        slotId: "value",
+        bindingId: "views-binding",
+        operand: "A",
+      },
+    ];
+    expect(dashboardReferences(config, target)).toEqual(expected);
+    const migrated = migrateDashboardConfigV1(config);
+    expect(dashboardReferences(migrated, target)).toEqual(expected);
+    const card = migrated.cards[0]!;
+    const goal = card.queries[0]!;
+    goal.context.comparison = "off"; // Native editing prevents exact V1 projection.
+    expect(dashboardReferences(migrated, target)).toEqual([
+      { cardId: "views", slotId: "queries", bindingId: goal.id },
+      {
+        cardId: "views",
+        slotId: "views-binding",
+        bindingId: goal.id,
+        operand: "A",
+      },
+    ]);
+    expect(
+      dashboardReferences(migrated, { ...target, siteId: "site-b" }),
+    ).toEqual([]);
+  });
+
+  it("caps the visible dependency scan before it exposes extra bindings or claims completeness", async () => {
+    const { database, env, access } = fixture();
+    try {
+      const config = legacyMetric(
+        Array.from({ length: 26 }, (_, index) => "metric-" + index),
+      );
+      for (const card of config.cards) {
+        const slot = card.slots.value!;
+        slot.type!.definitionId = "goal.converted";
+        slot.bindings[0]!.sourceParams.goalId = "checkout";
+      }
+      insertRow(database, "many", migrateDashboardConfigV1(config), 2);
+      const result = await scanVisibleDashboardReferences(
+        env,
+        access,
+        team.id,
+        { type: "goal", siteId: "site-a", id: "checkout" },
+        new AbortController().signal,
+      );
+      expect(result).toMatchObject({
+        complete: false,
+        matchLimitReached: true,
+      });
+      expect(result.items).toHaveLength(24);
+      expect(
+        new Set(result.items.map(({ dashboardId }) => dashboardId)),
+      ).toEqual(new Set(["many"]));
+      expect(result.items.map(({ cardId }) => cardId)).toEqual(
+        config.cards.slice(0, 24).map(({ id }) => id),
+      );
+    } finally {
+      database.close();
+    }
+  });
+
+  it("requires the capability for whole-team sources and the stored site for a personal edit", async () => {
+    const { database, env, access } = fixture();
+    try {
+      const legacy = legacyMetric();
+      legacy.cards[0]!.slots.value!.bindings[0]!.source = {
+        type: "team",
+        teamId: team.id,
+      };
+      const proposed = {
+        subject: personal,
+        action: "create",
+        dryRun: true,
+        data: { name: "Team aggregate", config: legacy },
+      } as const;
+      await expect(
+        runDashboardResource(
+          env,
+          { ...access, allowWholeTeam: false },
+          "save_resource",
+          proposed,
+        ),
+      ).rejects.toThrow("denied");
+      const other = legacyMetric();
+      other.cards[0]!.slots.value!.bindings[0]!.source = {
+        type: "site",
+        siteId: "missing-site",
+      };
+      await expect(
+        runDashboardResource(env, access, "save_resource", {
+          ...proposed,
+          data: { name: "Missing project", config: other },
+        }),
+      ).rejects.toThrow("denied");
+      expect(
+        database.prepare("SELECT count(*) AS n FROM dashboards").get(),
+      ).toEqual({ n: 0 });
+    } finally {
+      database.close();
+    }
+  });
+});

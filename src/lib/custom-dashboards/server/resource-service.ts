@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { AgentValidationError } from "@/lib/agent/validation/issues";
+import { canvasTransformSchema } from "@/lib/analytics/canvas-transforms-schema";
 import {
   DASHBOARD_CONFIG_VERSION,
   type DashboardConfig,
@@ -9,8 +10,10 @@ import {
 import {
   DASHBOARD_CONFIG_VERSION_V2,
   dashboardCardInputSchema,
+  dashboardCardV2Schema,
   type DashboardConfigV2,
   dashboardConfigV2Schema,
+  dashboardQueryV2Schema,
   isDashboardConfigV2,
   migrateDashboardCardV1,
   migrateDashboardConfigV1,
@@ -23,6 +26,7 @@ import {
   updateCanvasDashboardInputSchema,
 } from "@/lib/custom-dashboards/contract/resource-v2";
 import { LAYOUT_COLUMN_COUNTS } from "@/lib/custom-dashboards/contract/sizes";
+import { visualizationV2Schema } from "@/lib/custom-dashboards/contract/visualization-v2";
 import {
   cardIssues,
   VISUALIZATIONS,
@@ -101,11 +105,41 @@ type Input = {
 const projection =
   "id,owner_user_id AS ownerUserId,team_id AS teamId,visibility,name,description,icon,config_json AS configJson,config_version AS configVersion,revision,created_at AS createdAt,updated_at AS updatedAt";
 
-function omitDerivedField(schema: z.ZodType, field: string) {
-  const result = z.toJSONSchema(schema, {
+const canvasWriteModules = {
+  config: dashboardConfigV2Schema,
+  card: dashboardCardV2Schema,
+  query: dashboardQueryV2Schema,
+  visualization: visualizationV2Schema,
+  transform: canvasTransformSchema,
+} as const;
+type CanvasWriteModule = keyof typeof canvasWriteModules;
+const canvasWriteSchemaUri = (module: CanvasWriteModule) =>
+  "urn:insightflare:dashboard:canvas-v2:" + module;
+
+/** The SDK carries both text and structured copies. Keep shared Canvas
+ * subtrees as exact standalone documents rather than tripling them in one
+ * response. These identifiers are not network URLs. */
+function dashboardWireSchema(schema: z.ZodType) {
+  const references = new WeakMap<object, CanvasWriteModule>();
+  for (const module of Object.keys(canvasWriteModules) as CanvasWriteModule[]) {
+    const contract: z.ZodType = canvasWriteModules[module];
+    if (schema !== contract) references.set(contract, module);
+  }
+  return z.toJSONSchema(schema, {
     io: "input",
     unrepresentable: "any",
+    override({ zodSchema, jsonSchema }) {
+      const module = references.get(zodSchema);
+      if (!module) return;
+      for (const field of Object.keys(jsonSchema))
+        Reflect.deleteProperty(jsonSchema, field);
+      jsonSchema.$ref = canvasWriteSchemaUri(module);
+    },
   });
+}
+
+function omitDerivedField(schema: z.ZodType, field: string) {
+  const result = dashboardWireSchema(schema);
   if (result.properties && typeof result.properties === "object")
     result.properties = Object.fromEntries(
       Object.entries(result.properties).filter(([key]) => key !== field),
@@ -183,8 +217,29 @@ export const dashboardWriteSchemas = () => ({
     updateCanvasDashboardInputSchema,
     "expectedRevision",
   ),
-  cardEdits: z.toJSONSchema(cardEdits, { io: "input", unrepresentable: "any" }),
+  cardEdits: dashboardWireSchema(cardEdits),
 });
+
+export const dashboardWriteSchemaLinks = (
+  Object.keys(canvasWriteModules) as CanvasWriteModule[]
+).map((module) => ({
+  id: canvasWriteSchemaUri(module),
+  help: {
+    topic: "save_resource",
+    item: "dashboard_schema_" + module,
+    detail: "schema",
+  },
+}));
+
+export function dashboardWriteSchemaModule(item: string) {
+  const module = item.slice("dashboard_schema_".length);
+  if (!Object.hasOwn(canvasWriteModules, module)) return undefined;
+  const key = module as CanvasWriteModule;
+  return {
+    ...dashboardWireSchema(canvasWriteModules[key]),
+    $id: canvasWriteSchemaUri(key),
+  };
+}
 
 export async function runDashboardResource(
   env: Env,

@@ -27,10 +27,11 @@ import type {
   DashboardConfig,
   SlotType,
 } from "@/lib/custom-dashboards/contract/config";
-import type {
-  DashboardCardV2,
-  DashboardConfigV2,
-  DashboardQueryV2,
+import {
+  type DashboardCardV2,
+  type DashboardConfigV2,
+  type DashboardQueryV2,
+  projectLegacyDashboardCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
 import {
@@ -75,7 +76,10 @@ import {
   supportsCardData,
 } from "@/lib/custom-dashboards/server/card-data-capabilities";
 import { previousComparisonWindow } from "@/lib/dashboard/comparison-query";
-import type { TimeWindow } from "@/lib/dashboard/query-state";
+import type {
+  DashboardInterval,
+  TimeWindow,
+} from "@/lib/dashboard/query-state";
 import { resolveTimeWindow } from "@/lib/dashboard/query-state";
 import { EVENT_EXPLORE_DEADLINE_MS } from "@/lib/edge/analytics/application/event-explore-policy";
 import type { AnalyticsResult } from "@/lib/edge/analytics/contract";
@@ -230,7 +234,7 @@ const perfSummary = z.object({
 });
 const perfTrend = z.object({
   data: z.object({
-    interval: z.literal("day"),
+    interval: z.enum(["minute", "hour", "day", "week", "month"]),
     series: z.record(
       z.string(),
       z.array(
@@ -330,6 +334,7 @@ export async function readDashboardCardData(
   privateDashboard = false,
   legacyGeo = false,
   legacyTable = false,
+  requestedInterval?: DashboardInterval,
 ): Promise<CardRead> {
   const requested =
     timeRange === undefined
@@ -346,15 +351,19 @@ export async function readDashboardCardData(
       Date.parse(resolved.to) - Date.parse(resolved.from) > 366 * 86400000)
   )
     throw Error("invalid_range");
+  const windowOptions = {
+    timeZone: zone,
+    interval: privateDashboard ? requestedInterval : undefined,
+  };
   const global = resolved
     ? resolveTimeWindow("custom", now, {
-        timeZone: zone,
+        ...windowOptions,
         customRange: {
           from: Date.parse(resolved.from),
           to: Date.parse(resolved.to),
         },
       })
-    : resolveTimeWindow(config.defaults.range.preset, now, { timeZone: zone });
+    : resolveTimeWindow(config.defaults.range.preset, now, windowOptions);
   const globalFilter = parseBindingFilter(config.defaults.filterDsl);
   if (!globalFilter) throw Error("invalid_input");
   let remaining = DASHBOARD_CARD_QUERY_LIMIT;
@@ -402,6 +411,7 @@ export async function readDashboardCardData(
       privateDashboard,
       legacyGeo,
       legacyTable,
+      requestedInterval,
     );
     return result.bindings[0];
   }
@@ -700,7 +710,11 @@ export async function readDashboardCardData(
         results.push({ ...identity, status: "error", reason: "invalid_range" });
         continue;
       }
-      if (shape === "time-series" && window.interval === "minute") {
+      if (
+        !privateDashboard &&
+        shape === "time-series" &&
+        window.interval === "minute"
+      ) {
         results.push({
           ...identity,
           status: "unsupported",
@@ -1121,6 +1135,7 @@ export async function readDashboardCardData(
       }
       const performance = performanceMetric(definitionId);
       if (
+        !privateDashboard &&
         performance &&
         shape === "time-series" &&
         window.interval !== CARD_DATA_LIMITS.performanceTrendInterval
@@ -1171,9 +1186,14 @@ export async function readDashboardCardData(
               await query({
                 ...args,
                 type: "performance",
-                params: { mode: "timeseries" },
+                params: {
+                  mode: "timeseries",
+                  ...(privateDashboard ? { interval: window.interval } : {}),
+                },
               }),
             );
+            if (response.data.interval !== window.interval)
+              throw Error("invalid_performance_interval");
             results.push({
               ...identity,
               status: "ok",
@@ -1407,6 +1427,8 @@ export interface CanvasCardReadOptions {
   readonly scheduler?: CanvasRequestScheduler;
   /** Trusted host mode; never configurable from a dashboard or API input. */
   readonly privateDashboard?: boolean;
+  /** Private Web granularity, bounded by the existing binding-window rules. */
+  readonly interval?: DashboardInterval;
   /** Private Web header choice, parsed by the host, never from stored query. */
   readonly reference?: CanvasHeaderReference;
   readonly authorize: (
@@ -1473,9 +1495,10 @@ function comparisonMode(config: DashboardConfigV2, query: DashboardQueryV2) {
 function headerReference(
   query: DashboardQueryV2,
   options: CanvasCardReadOptions,
+  exactLegacy = false,
 ): CanvasHeaderReference | undefined {
   return options.privateDashboard &&
-    query.context.filterMode === "inherit" &&
+    (query.context.filterMode === "inherit" || exactLegacy) &&
     (query.context.comparison === undefined ||
       query.context.comparison === "inherit")
     ? options.reference
@@ -1517,6 +1540,7 @@ function canvasGlobalWindow(
   if (options.timeRange === undefined)
     return resolveTimeWindow(config.defaults.range.preset, options.nowMs, {
       timeZone: "UTC",
+      interval: options.privateDashboard ? options.interval : undefined,
     });
   const requested = AnalyticsTimeRangeInputDtoSchema.safeParse(
     options.timeRange,
@@ -1533,6 +1557,7 @@ function canvasGlobalWindow(
     throw new CanvasRequestWindowError("invalid_range");
   return resolveTimeWindow("custom", options.nowMs, {
     timeZone: zone,
+    interval: options.privateDashboard ? options.interval : undefined,
     customRange: { from, to },
   });
 }
@@ -1782,7 +1807,14 @@ async function fixedCanvasQuery(
 ): Promise<CanvasQueryRead> {
   const cardId = sourceCard.id;
   const { context } = query;
-  const header = headerReference(query, options);
+  // The presence of an archive alone is not a compatibility marker. Native
+  // Canvas queries keep their authored per-binding comparison semantics.
+  const exactLegacy = Boolean(
+    options.privateDashboard &&
+    options.reference &&
+    projectLegacyDashboardCard(sourceCard),
+  );
+  const header = headerReference(query, options, exactLegacy);
   const comparability =
     ["scalar", "time-series", "category-series"].includes(query.shape) &&
     query.kind !== "realtime";
@@ -1812,16 +1844,31 @@ async function fixedCanvasQuery(
         status: "partial",
         referenceReason: "invalid_reference_range",
       };
+    const referenceContext = {
+      ...queryWithoutReference.context,
+      range: undefined,
+    };
+    if (exactLegacy && header.filters) {
+      // Classic replaces the whole effective reference predicate, not just
+      // the inherited global portion. Preserve the current binding's scope.
+      // Current already succeeded, so conflicting inherited scopes are out.
+      referenceContext.filterMode = "independent";
+      referenceContext.scopePreference =
+        context.filterMode === "independent" ||
+        context.scopePreference !== "auto"
+          ? context.scopePreference
+          : config.defaults.scopePreference;
+      referenceContext.filterDsl = formatFilterDsl(header.filters);
+      referenceContext.operandFilterDsl = undefined;
+    }
     const ref = await fixedCanvasQuery(
-      referenceConfig(config, header),
-      {
-        ...queryWithoutReference,
-        context: { ...queryWithoutReference.context, range: undefined },
-      },
+      exactLegacy ? config : referenceConfig(config, header),
+      { ...queryWithoutReference, context: referenceContext },
       sourceCard,
       {
         ...noHeader,
         timeRange: { kind: "absolute", ...absoluteCanvasRange(refWindow) },
+        interval: refWindow.interval,
       },
       run,
     );
@@ -1889,6 +1936,7 @@ async function fixedCanvasQuery(
     options.privateDashboard,
     sourceCard.legacy?.type === "geo-map",
     sourceCard.legacy?.type === "table",
+    options.interval,
   );
   options.signal?.throwIfAborted();
   const binding = read.bindings[0];
@@ -1901,7 +1949,16 @@ async function fixedCanvasQuery(
           ? binding.reason
           : "data_unavailable",
     };
-  const current = adaptFixedDataset(query.id, binding);
+  // Production QueryResultMeta supplies range/source, not granularity.
+  const grain =
+    options.privateDashboard && query.shape === "time-series"
+      ? bindingWindow(
+          canvasGlobalWindow(config, options),
+          context.range,
+          options.nowMs,
+        ).interval
+      : undefined;
+  const current = adaptFixedDataset(query.id, binding, false, grain);
   return {
     queryId: query.id,
     ...(!canCompare &&
@@ -1916,7 +1973,7 @@ async function fixedCanvasQuery(
         ? "partial"
         : "ok",
     ...(binding.referenceStatus === "ok"
-      ? { reference: adaptFixedDataset(query.id, binding, true) }
+      ? { reference: adaptFixedDataset(query.id, binding, true, grain) }
       : {}),
     ...(typeof binding.referenceReason === "string"
       ? { referenceReason: binding.referenceReason }
@@ -2066,44 +2123,108 @@ export async function readCanvasCardData(
     return pending;
   };
   const queries: CanvasQueryRead[] = [];
+  type FixedQuery = Exclude<DashboardQueryV2, { kind: "explore" }>;
+  const delayedReferences: { index: number; query: FixedQuery }[] = [];
+  // Classic private Dashboard cards contain only fixed providers. All
+  // distinct current reads take precedence over separate reference reads.
+  // Explore comparisons can arrive in one already-bounded provider result.
+  const currentFirst =
+    options.privateDashboard &&
+    card.queries.every((query) => query.kind !== "explore");
+  const currentOptions = { ...options, reference: undefined };
+  const errorCode = (error: unknown) =>
+    error instanceof CanvasDatasetError
+      ? error.code
+      : options.signal?.aborted
+        ? timeLimit.aborted
+          ? "deadline-exceeded"
+          : "request-cancelled"
+        : error instanceof Error && error.message === "query_too_expensive"
+          ? "query_budget_exceeded"
+          : error instanceof Error && error.message === "capability-denied"
+            ? "capability-denied"
+            : "data_unavailable";
   // Stable ordering makes the <=8-unique budget deterministic. Cross-card
   // scheduling still permits four genuine simultaneous provider reads.
   for (const [queryIndex, query] of card.queries.entries()) {
     try {
       options.signal?.throwIfAborted();
-      queries.push(
-        query.kind === "explore"
-          ? await exploreCanvasQuery(
-              config,
-              query,
-              global,
-              options,
-              run,
-              () =>
-                cache.size + (card.queries.length - queryIndex - 1) <
-                DASHBOARD_CARD_QUERY_LIMIT,
-            )
-          : await fixedCanvasQuery(config, query, card, options, run),
+      if (query.kind === "explore") {
+        queries.push(
+          await exploreCanvasQuery(
+            config,
+            query,
+            global,
+            options,
+            run,
+            () =>
+              cache.size + (card.queries.length - queryIndex - 1) <
+              DASHBOARD_CARD_QUERY_LIMIT,
+          ),
+        );
+        continue;
+      }
+      const defer =
+        currentFirst &&
+        query.kind === "fixed" &&
+        ["scalar", "time-series", "category-series"].includes(query.shape) &&
+        (options.reference || comparisonMode(config, query) === "previous");
+      const current = await fixedCanvasQuery(
+        config,
+        defer
+          ? { ...query, context: { ...query.context, comparison: "off" } }
+          : query,
+        card,
+        defer ? currentOptions : options,
+        run,
       );
+      queries.push(current);
+      if (defer && current.status !== "error")
+        delayedReferences.push({ index: queryIndex, query });
     } catch (error) {
-      const code =
-        error instanceof CanvasDatasetError
-          ? error.code
-          : options.signal?.aborted
-            ? timeLimit.aborted
-              ? "deadline-exceeded"
-              : "request-cancelled"
-            : error instanceof Error && error.message === "query_too_expensive"
-              ? "query_budget_exceeded"
-              : error instanceof Error && error.message === "capability-denied"
-                ? "capability-denied"
-                : "data_unavailable";
       queries.push({
         queryId: query.id,
         status: "error",
-        code,
+        code: errorCode(error),
         ...(error instanceof CanvasDatasetError ? { path: error.path } : {}),
       });
+    }
+  }
+  for (const { index, query } of delayedReferences) {
+    const current = queries[index];
+    if (!current || current.status === "error") continue;
+    try {
+      // Reuse the authorized current intent from request-local cache. The
+      // same authority checks and hard 8-unique cap still cover each side.
+      const complete = await fixedCanvasQuery(
+        config,
+        query,
+        card,
+        options,
+        run,
+      );
+      if (complete.status === "error") {
+        queries[index] = {
+          ...current,
+          status: "partial",
+          referenceReason: complete.code,
+        };
+      } else {
+        queries[index] = {
+          ...complete,
+          current: current.current,
+          status:
+            current.status === "partial" || complete.status === "partial"
+              ? "partial"
+              : "ok",
+        };
+      }
+    } catch (error) {
+      queries[index] = {
+        ...current,
+        status: "partial",
+        referenceReason: errorCode(error),
+      };
     }
   }
   const inputs = queries.flatMap((query) =>

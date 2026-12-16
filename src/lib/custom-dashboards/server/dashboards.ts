@@ -928,6 +928,7 @@ async function canvasCardData(
       config: applyCanvasCardSelection(config, selection),
       card,
       timeRange: selection.timeRange,
+      interval: selection.interval,
       reference,
     });
     return jsonResponseFor(request, { data });

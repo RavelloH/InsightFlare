@@ -40,19 +40,14 @@ export function useCanvasCardSelection(
   const { window, filters, scopePreference } = useDashboardQuery();
   const explicitComparison = useDashboardComparisonQuery(window, filters);
   const filterDsl = formatFilterDsl(filters);
-  const referenceDsl = explicitComparison
-    ? formatFilterDsl(explicitComparison.filters)
-    : "";
-  const reference =
-    explicitComparison &&
-    (explicitComparison.mode === "previous" || referenceDsl.trim())
-      ? {
-          mode: explicitComparison.mode,
-          ...(explicitComparison.mode === "same" || referenceDsl !== filterDsl
-            ? { filterDsl: referenceDsl }
-            : {}),
-        }
-      : undefined;
+  const reference = explicitComparison
+    ? {
+        mode: explicitComparison.mode,
+        ...(explicitComparison.explicitFilter
+          ? { filterDsl: formatFilterDsl(explicitComparison.explicitFilter) }
+          : {}),
+      }
+    : undefined;
   return {
     timeRange: {
       kind: "absolute",
@@ -60,6 +55,7 @@ export function useCanvasCardSelection(
       to: new Date(window.to).toISOString(),
       timeZone: window.timeZone,
     },
+    interval: window.interval,
     filterDsl,
     scopePreference,
     comparison,
@@ -110,6 +106,13 @@ export function useCanvasCardData(input: {
     retry: false,
   });
 }
+
+const referenceBudgetNote = {
+  en: "The query limit left comparison data incomplete. Current-period data is shown.",
+  zh: "已达到查询上限，对照数据不完整；仍显示当前时段的数据。",
+  "zh-tw": "已達查詢上限，對照資料不完整；仍顯示目前時段的資料。",
+  ja: "クエリ上限により比較データの一部を取得できませんでした。現在の期間のデータを表示しています。",
+} satisfies Record<Locale, string>;
 
 export function CanvasCard({
   card,
@@ -174,6 +177,11 @@ export function CanvasCard({
   const noQuery = card.queries.length === 0;
   const issue = read.data?.queries.find((query) => query.status === "error");
   const transformIssue = read.data?.transformIssues[0];
+  const referenceBudgetExceeded = read.data?.queries.some(
+    (query) =>
+      query.status === "partial" &&
+      query.referenceReason === "query_budget_exceeded",
+  );
   return (
     <div
       className="h-full min-h-0 min-w-0"
@@ -211,11 +219,18 @@ export function CanvasCard({
                       : "ready"
             }
             note={
-              transformIssue
-                ? `${transformIssue.side}: ${transformIssue.issue.code}`
-                : issue?.status === "error"
-                  ? issue.code
-                  : undefined
+              [
+                referenceBudgetExceeded
+                  ? referenceBudgetNote[locale]
+                  : undefined,
+                transformIssue
+                  ? `${transformIssue.side}: ${transformIssue.issue.code}`
+                  : issue?.status === "error"
+                    ? issue.code
+                    : undefined,
+              ]
+                .filter(Boolean)
+                .join(" \u00b7 ") || undefined
             }
             focus={focus}
             legacy={legacy}

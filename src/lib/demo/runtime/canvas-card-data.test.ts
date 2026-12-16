@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { migrateDashboardConfigV1 } from "@/lib/custom-dashboards/contract/config-v2";
 import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
+import { readCanvasCardData } from "@/lib/custom-dashboards/server/card-data";
 
 import { readDemoCanvasCardData } from "./canvas-card-data";
 
@@ -47,6 +48,59 @@ describe("Demo Canvas #258 fixed-query compatibility", () => {
       ],
     });
   });
+
+  it.each(["Website overview", "Web Vitals"])(
+    "keeps selected private buckets for migrated %s",
+    async (name) => {
+      const showcase = demoShowcaseDashboards().find(
+        (fixture) => fixture.name === name,
+      )!;
+      const config = migrateDashboardConfigV1(showcase.config);
+      const card = config.cards.find((candidate) =>
+        candidate.queries.some(
+          (query) => query.kind === "fixed" && query.shape === "time-series",
+        ),
+      )!;
+      const recentRange = {
+        ...timeRange,
+        from: "2026-12-15T15:00:00Z",
+        to: "2026-12-15T15:30:00Z",
+      };
+      const run = (interval: "minute" | "hour") =>
+        readDemoCanvasCardData({
+          config,
+          card,
+          timeRange: recentRange,
+          nowMs,
+          interval,
+        });
+      const detailed = await run("minute");
+      const grouped = await run("hour");
+      expect(detailed.status).toBe("ok");
+      expect(grouped.status).toBe("ok");
+      expect(detailed.datasets[0]?.metadata.grain).toBe("minute");
+      expect(grouped.datasets[0]?.metadata.grain).toBe("hour");
+      expect(detailed.datasets[0]?.rows.length).toBeGreaterThan(
+        grouped.datasets[0]?.rows.length ?? Infinity,
+      );
+      const publicResult = await readCanvasCardData(config, card, {
+        timeRange: recentRange,
+        nowMs,
+        interval: "hour",
+        authorize: async () => {
+          throw new Error("legacy API minute must stop before provider");
+        },
+        executeFixed: async () => {
+          throw new Error("unexpected API call");
+        },
+      });
+      expect(publicResult.queriesExecuted).toBe(0);
+      expect(publicResult.queries[0]).toMatchObject({
+        status: "error",
+        code: "minute_interval_not_supported",
+      });
+    },
+  );
 
   it("returns real legacy funnel progression instead of inferring from generic group totals", async () => {
     const showcase = demoShowcaseDashboards().find(

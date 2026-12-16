@@ -140,6 +140,103 @@ describe("Canvas private real Dashboard data authority", () => {
     }
   });
 
+  it("keeps all eight real V1 current series when separate comparisons have no budget", async () => {
+    const { db, env } = fixture();
+    try {
+      const hour = 3600000;
+      const range = {
+        kind: "absolute",
+        from: new Date(now - 2 * hour).toISOString(),
+        to: new Date(now).toISOString(),
+        timeZone: "UTC",
+      };
+      const insert = db.prepare(
+        "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) VALUES (1,'a',?1,?1,?1,?2,?3,?3,'complete','demo.test')",
+      );
+      const paths = Array.from({ length: 8 }, (_, index) => "/series-" + index);
+      for (const [index, path] of paths.entries()) {
+        // Distinct actual current/previous facts make a fake copied reference
+        // detectable. The eight filters, not fabricated providers, differ.
+        insert.run("current-" + index, path, now - 2_000);
+        insert.run("past-a-" + index, path, now - 3 * hour);
+        insert.run("past-b-" + index, path, now - 3 * hour + 1_000);
+      }
+      const request = new Request(
+        "https://app.test/api/private/dashboards/authorised",
+      );
+      for (const explicit of [false, true]) {
+        const config = migrateDashboardConfigV1(
+          dashboardConfigSchema.parse({
+            defaults: { comparison: { mode: explicit ? "off" : "previous" } },
+            layout: {
+              baseColumns: 6,
+              items: [{ cardId: "trends", size: "fat" }],
+            },
+            cards: [
+              {
+                id: "trends",
+                visualization: {
+                  type: "time-series",
+                  options: { style: "line" },
+                },
+                slots: {
+                  series: {
+                    type: {
+                      definitionId: "traffic.views",
+                      shape: "time-series",
+                    },
+                    bindings: paths.map((path, index) => ({
+                      id: "series-" + index,
+                      source: { type: "site", siteId: "a" },
+                      context: {
+                        filterMode: "inherit",
+                        filterDsl: `page.path eq "${path}"`,
+                      },
+                    })),
+                  },
+                },
+              },
+            ],
+          }),
+        );
+        const result = await readPrivateCanvasCardData(request, env, {
+          session: session("limited"),
+          dashboardTeamId: "t",
+          config,
+          card: config.cards[0]!,
+          timeRange: range,
+          ...(explicit ? { reference: { mode: "previous" as const } } : {}),
+        });
+        expect(result).toMatchObject({
+          status: "partial",
+          queriesExecuted: 8,
+          queryLimit: 8,
+          referenceDatasets: [],
+        });
+        expect(result.datasets.map(({ id }) => id)).toEqual(
+          paths.map((_, index) => "series-" + index),
+        );
+        for (const dataset of result.datasets) {
+          const values = dataset.rows.flatMap((row) => {
+            const cell = row.values.value;
+            return cell?.kind === "value" && typeof cell.value === "number"
+              ? [cell.value]
+              : [];
+          });
+          expect(values.reduce((sum, cell) => sum + cell, 0)).toBe(1);
+        }
+        expect(result.queries).toMatchObject(
+          paths.map(() => ({
+            status: "partial",
+            referenceReason: "query_budget_exceeded",
+          })),
+        );
+      }
+    } finally {
+      db.close();
+    }
+  });
+
   it("rejects a request for both an unauthorized member site and a mismatched dashboard team before data loads", async () => {
     const { db, env, trace } = fixture();
     try {

@@ -198,10 +198,10 @@ function demoFixedCardRead(query: DashboardQueryInput, nowMs: number): unknown {
       return { data: result.data, meta };
     }
     case "performance": {
-      const data = generateDemoPerformance(siteId, {
-        ...params,
-        interval: "day",
-      });
+      const interval = z
+        .enum(["minute", "hour", "day", "week", "month"])
+        .parse(params.interval ?? "day");
+      const data = generateDemoPerformance(siteId, { ...params, interval });
       if (params.mode !== "timeseries")
         return { data: { metrics: data.summaries }, meta };
       const series = z
@@ -212,7 +212,7 @@ function demoFixedCardRead(query: DashboardQueryInput, nowMs: number): unknown {
         .parse(data.trends);
       return {
         data: {
-          interval: "day",
+          interval,
           series: Object.fromEntries(
             Object.entries(series).map(([key, samples]) => [
               key,
@@ -318,6 +318,7 @@ export function readDemoCanvasCardData(input: {
   readonly config: DashboardConfigV2;
   readonly card: DashboardCardV2;
   readonly timeRange?: unknown;
+  readonly interval?: CanvasCardReadOptions["interval"];
   readonly reference?: CanvasCardReadOptions["reference"];
   readonly signal?: AbortSignal;
   readonly nowMs?: number;
@@ -327,6 +328,7 @@ export function readDemoCanvasCardData(input: {
     nowMs,
     privateDashboard: true,
     timeRange: input.timeRange,
+    interval: input.interval,
     reference: input.reference,
     signal: input.signal,
     authorize: async (intent) => {

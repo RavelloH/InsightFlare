@@ -14,6 +14,8 @@ export interface DashboardComparisonQuery {
   readonly mode: DashboardComparisonMode;
   readonly window: TimeWindow;
   readonly filters: FilterDocument;
+  /** Present only when the URL explicitly supplied a valid alternate filter. */
+  readonly explicitFilter?: FilterDocument;
 }
 
 /** Shared boundary for explicit prior-period comparisons in Dashboard/Canvas. */
@@ -56,9 +58,12 @@ export function resolveDashboardComparisonQuery(
       : previousComparisonWindow(currentWindow);
   if (!comparisonWindow) return null;
 
-  const comparisonFilters = state.filterDocument.root
+  const explicitFilter = state.filterDocument.root
+    ? state.filterDocument
+    : undefined;
+  const comparisonFilters = explicitFilter
     ? attachFilterScopePreference(
-        state.filterDocument,
+        explicitFilter,
         filterScopePreferenceFromDocument(currentFilters) ?? "auto",
       )
     : currentFilters;
@@ -67,5 +72,6 @@ export function resolveDashboardComparisonQuery(
     mode: state.mode,
     window: comparisonWindow,
     filters: comparisonFilters,
+    ...(explicitFilter ? { explicitFilter } : {}),
   };
 }

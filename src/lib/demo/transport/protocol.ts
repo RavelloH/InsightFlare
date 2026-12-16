@@ -23,6 +23,7 @@ export type DemoMutationMethod = "POST" | "PUT" | "PATCH" | "DELETE";
 export type DemoWorkerRequest =
   | DemoQueryMessage
   | { readonly restoreState: DemoMutableState }
+  | { readonly restoreDashboardSession: readonly unknown[] }
   | DemoSocketRequest;
 
 // Other management resources remain on the server state domain.

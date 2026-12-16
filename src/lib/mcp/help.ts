@@ -19,7 +19,11 @@ import {
   type Tool,
   visible,
 } from "./contract";
-import { dashboardWriteSchemas } from "./dashboard-resource";
+import {
+  dashboardWriteSchemaLinks,
+  dashboardWriteSchemaModule,
+  dashboardWriteSchemas,
+} from "./dashboard-resource";
 import { describeExplore } from "./explore-help";
 import {
   type Extra,
@@ -212,6 +216,15 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
     };
   }
   if (topic === "save_resource" && selectedItem) {
+    if (detail === "schema" && selectedItem.startsWith("dashboard_schema_")) {
+      const schema = dashboardWriteSchemaModule(selectedItem);
+      if (!schema) throw Error("invalid_topic");
+      return {
+        item,
+        schema,
+        schemaModules: dashboardWriteSchemaLinks,
+      };
+    }
     const guide = domainHelp("resources", selectedItem, detail);
     if (!guide) throw Error("invalid_topic");
     if (selectedItem === "dashboard")
@@ -219,7 +232,12 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
         item,
         ...guide,
         ...(detail === "schema"
-          ? { dataSchemas: dashboardWriteSchemas() }
+          ? {
+              dataSchemas: dashboardWriteSchemas(),
+              schemaModules: dashboardWriteSchemaLinks,
+              schemaUsage:
+                "V1 remains an input format and new saves return V2. Resolve Canvas V2 $ref identifiers by fetching the listed Help items and registering each schema by its $id; do not fetch the URNs over the network. Validation also applies stored-version, layout, role, authorization, and CAS checks.",
+            }
           : {}),
       };
     if (

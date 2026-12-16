@@ -53,6 +53,7 @@ export function readPrivateCanvasCardData(
     readonly config: DashboardConfigV2;
     readonly card: DashboardCardV2;
     readonly timeRange?: unknown;
+    readonly interval?: CanvasCardReadOptions["interval"];
     readonly reference?: CanvasCardReadOptions["reference"];
     /** Trusted server prefetch only; never populate from a user request body. */
     readonly nowMs?: number;
@@ -303,7 +304,11 @@ export function readPrivateCanvasCardData(
           await runtime.execute(
             "performance",
             params.mode === "timeseries"
-              ? { ...base, mode: "timeseries", interval: "day" }
+              ? {
+                  ...base,
+                  mode: "timeseries",
+                  interval: interval.parse(params.interval ?? "day"),
+                }
               : { ...base, mode: "summary" },
             execution,
           ),
@@ -412,6 +417,7 @@ export function readPrivateCanvasCardData(
     privateDashboard: true,
     scheduler: input.scheduler,
     timeRange,
+    interval: input.interval,
     reference: input.reference,
     authorize,
     executeFixed,

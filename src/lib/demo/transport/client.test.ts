@@ -11,6 +11,7 @@ class FakeWorker {
   static instances: FakeWorker[] = [];
   messages: DemoQueryMessage[] = [];
   restores: unknown[] = [];
+  dashboardRestores: (readonly unknown[])[] = [];
   sockets: DemoSocketRequest[] = [];
   onmessage: ((event: MessageEvent<DemoWorkerReply>) => void) | null = null;
   onerror: (() => void) | null = null;
@@ -21,6 +22,8 @@ class FakeWorker {
   }
   postMessage(message: DemoWorkerRequest) {
     if ("restoreState" in message) this.restores.push(message.restoreState);
+    else if ("restoreDashboardSession" in message)
+      this.dashboardRestores.push(message.restoreDashboardSession);
     else if ("socketId" in message) this.sockets.push(message);
     else this.messages.push(message);
   }

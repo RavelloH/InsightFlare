@@ -24,6 +24,7 @@ import {
   toolsFor,
   visible,
 } from "./analytics";
+import { boundedMcpCanvasCardReceipt } from "./canvas-card-wire";
 import { describeMcpError } from "./errors";
 import {
   type Extra,
@@ -227,8 +228,16 @@ export async function mcp(
                 ],
                 structuredContent: result,
               };
-              if (serializedUtf8ByteLength(output) > limit - 1024)
+              if (serializedUtf8ByteLength(output) > limit - 1024) {
+                // Keep the exact legacy prose/JSON mirror unless its second
+                // copy alone would exceed the normal MCP transport budget.
+                const compact =
+                  name === "get_resource"
+                    ? boundedMcpCanvasCardReceipt(result, limit - 1024)
+                    : null;
+                if (compact) return compact;
                 throw Error("response_too_large");
+              }
               return output;
             } catch (error) {
               return {

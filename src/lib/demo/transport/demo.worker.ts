@@ -73,6 +73,16 @@ workerScope.onmessage = ({ data }) => {
       restoreDemoState(data.restoreState);
       return;
     }
+    if ("restoreDashboardSession" in data) {
+      try {
+        const { restoreDemoDashboardSession } =
+          await import("@/lib/custom-dashboards/demo/store");
+        restoreDemoDashboardSession(data.restoreDashboardSession);
+      } catch {
+        // An optional tab resume must never stall subsequent Demo reads.
+      }
+      return;
+    }
     try {
       const result = await executeDemoBrowserQuery(
         data.url,

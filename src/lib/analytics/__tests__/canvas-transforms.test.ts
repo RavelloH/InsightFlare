@@ -772,3 +772,714 @@ describe("independent total and exact partition provenance", () => {
     });
   });
 });
+
+describe("typed filtering and deterministic mixed presentation axes", () => {
+  const amounts = table(
+    "q",
+    [dim("k"), measure("value")],
+    [
+      row([v("below")], { k: v("below"), value: v(-1) }),
+      row([v("zero")], { k: v("zero"), value: v(0) }),
+      row([v("above")], { k: v("above"), value: v(1) }),
+      row([v("null")], { k: v("null"), value: nul }),
+      row([v("missing")], { k: v("missing") }),
+    ],
+  );
+
+  it.each([
+    ["isNull", undefined, ["null"]],
+    ["isMissing", undefined, ["missing"]],
+    ["isPresent", undefined, ["below", "zero", "above"]],
+    ["ne", 0, ["below", "above"]],
+    ["gt", 0, ["above"]],
+    ["lt", 0, ["below"]],
+    ["le", 0, ["below", "zero"]],
+  ] as const)(
+    "keeps only the explicitly matched rows for %s",
+    (operator, literal, expected) => {
+      const filter = step({
+        id: "f",
+        kind: "filter",
+        inputs: ["q"],
+        params: {
+          mode: "all",
+          predicates: [
+            {
+              fieldId: "value",
+              operator,
+              ...(literal === undefined ? {} : { value: literal }),
+            },
+          ],
+        },
+      });
+      expect(
+        read(executeCanvasTransforms([amounts], [filter]), "f").rows.map(
+          (r) => r.key[0],
+        ),
+      ).toEqual(expected.map(v));
+    },
+  );
+
+  it("supports disjunction without defaulting an absent field to zero", () => {
+    const filter = (value: number | string) =>
+      step({
+        id: "f",
+        kind: "filter",
+        inputs: ["q"],
+        params: {
+          mode: "any",
+          predicates: [
+            { fieldId: "value", operator: "gt", value },
+            { fieldId: "value", operator: "isNull" },
+          ],
+        },
+      });
+    expect(
+      read(executeCanvasTransforms([amounts], [filter(0)]), "f").rows.map(
+        (r) => r.key[0],
+      ),
+    ).toEqual([v("above"), v("null")]);
+    expect(executeCanvasTransforms([amounts], [filter("0")])).toMatchObject({
+      ok: false,
+      issue: { code: "incompatible_keys" },
+    });
+  });
+
+  it("orders interval endpoints and closure, then boolean values and tagged absence", () => {
+    const interval = (lower: number, upper: number, upperInclusive: boolean) =>
+      ({
+        kind: "value",
+        value: { lower, upper, upperInclusive },
+      }) as const;
+    const data = table(
+      "q",
+      [dim("band", "interval"), dim("flag", "boolean")],
+      [
+        row([v("closed")], { band: interval(1, 2, true), flag: v(false) }),
+        row([v("open-true")], { band: interval(1, 2, false), flag: v(true) }),
+        row([v("missing")], { band: missing, flag: v(false) }),
+        row([v("wide")], { band: interval(1, 3, false), flag: v(false) }),
+        row([v("open-false")], { band: interval(1, 2, false), flag: v(false) }),
+        row([v("null")], { band: nul, flag: v(false) }),
+      ],
+    );
+    const sort = step({
+      id: "s",
+      kind: "sort",
+      inputs: ["q"],
+      params: {
+        order: [
+          { fieldId: "band", direction: "asc", absent: "first" },
+          ...ordering("flag"),
+        ],
+      },
+    });
+    expect(
+      read(executeCanvasTransforms([data], [sort]), "s").rows.map(
+        (r) => r.key[0],
+      ),
+    ).toEqual(
+      ["missing", "null", "open-false", "open-true", "closed", "wide"].map(v),
+    );
+  });
+});
+
+describe("aggregate shape and exact diagnostic oracles", () => {
+  const decimal = { ...measure("value"), type: "decimal" } as const;
+  const group = step({
+    id: "g",
+    kind: "group",
+    inputs: ["q"],
+    params: {
+      keys: [],
+      measures: [
+        { as: "rows", operator: "countRows" },
+        { fieldId: "value", as: "present", operator: "countPresent" },
+        { fieldId: "value", as: "min", operator: "min" },
+        { fieldId: "value", as: "max", operator: "max" },
+      ],
+    },
+  });
+
+  it("produces an empty scalar with zero counts while extrema remain null", () => {
+    const empty = read(
+      executeCanvasTransforms([table("q", [decimal], [])], [group]),
+      "g",
+    );
+    expect(empty.rows).toEqual([
+      row([], { rows: v(0), present: v(0), min: nul, max: nul }),
+    ]);
+  });
+
+  it("computes exact extrema independently of input order and excludes absent cells", () => {
+    const values = [
+      "9007199254740993.10",
+      "9007199254740993.09",
+      "-0.01",
+      "9007199254740993.11",
+    ];
+    const data = table(
+      "q",
+      [decimal],
+      [
+        ...values.map((x, i) => row([v(i)], { value: v(x) })),
+        row([v(4)], { value: nul }),
+        row([v(5)], {}),
+      ],
+    );
+    const grouped = read(executeCanvasTransforms([data], [group]), "g");
+    expect(grouped.rows).toEqual([
+      row([], {
+        rows: v(6),
+        present: v(4),
+        min: v("-0.01"),
+        max: v("9007199254740993.11"),
+      }),
+    ]);
+    const mixed = table(
+      "q",
+      [decimal],
+      [row([v(0)], { value: v("0.11") }), row([v(1)], { value: v(0.1) })],
+    );
+    expect(executeCanvasTransforms([mixed], [group])).toMatchObject({
+      ok: false,
+      issue: { code: "precision" },
+    });
+  });
+
+  it("keeps exact formula cells, deduplicates value errors, and downgrades only precision evidence", () => {
+    const data = table(
+      "q",
+      [decimal, { ...decimal, id: "divisor" }],
+      [
+        row([v(0)], { value: v("1"), divisor: v("3") }),
+        row([v(1)], { value: v("2"), divisor: v("3") }),
+        row([v(2)], { value: v("1"), divisor: v("0") }),
+        row([v(3)], { value: v("9"), divisor: v("4") }),
+        row([v(4)], { divisor: v("2") }),
+      ],
+    );
+    const params = {
+      dialect: "expr-v1",
+      outputs: [
+        {
+          fieldId: "ratio",
+          expression: "a / b",
+          variables: [
+            { name: "a", ref: { datasetId: "q", fieldId: "value" } },
+            { name: "b", ref: { datasetId: "q", fieldId: "divisor" } },
+          ],
+        },
+      ],
+    };
+    const evaluate = step({ id: "f", kind: "formula", inputs: ["q"], params });
+    const result = executeCanvasTransforms([data], [evaluate]);
+    const evaluated = read(result, "f");
+    expect(evaluated.rows.map((r) => r.values.ratio)).toEqual([
+      nul,
+      nul,
+      nul,
+      v("2.25"),
+      missing,
+    ]);
+    expect(evaluated.columns.at(-1)).toMatchObject({
+      id: "ratio",
+      type: "decimal",
+    });
+    expect(evaluated.metadata).toMatchObject({
+      precision: "unknown",
+      completeness: "partial",
+    });
+    if (!result.ok) throw Error("formula should collect cell-level issues");
+    expect(result.issues.map((issue) => issue.code)).toEqual([
+      "precision",
+      "invalid_formula",
+    ]);
+    const alter = (
+      fieldId: string,
+      expression: string,
+      variableField = "value",
+    ) =>
+      step({
+        id: "f",
+        kind: "formula",
+        inputs: ["q"],
+        params: {
+          ...params,
+          outputs: [
+            {
+              fieldId,
+              expression,
+              variables: [
+                { name: "a", ref: { datasetId: "q", fieldId: variableField } },
+              ],
+            },
+          ],
+        },
+      });
+    expect(
+      executeCanvasTransforms([data], [alter("value", "a")]),
+    ).toMatchObject({ ok: false, issue: { code: "duplicate_field" } });
+    expect(
+      executeCanvasTransforms([data], [alter("result", "a", "absentColumn")]),
+    ).toMatchObject({ ok: false, issue: { code: "unknown_field" } });
+    expect(
+      executeCanvasTransforms([data], [alter("result", "sqrt(")]),
+    ).toMatchObject({ ok: false, issue: { code: "invalid_formula" } });
+  });
+});
+
+describe("calendar boundary windows and conservative normalization", () => {
+  const starts = [
+    Date.UTC(2026, 2, 8, 5),
+    Date.UTC(2026, 2, 9, 4),
+    Date.UTC(2026, 2, 10, 4),
+    Date.UTC(2026, 2, 12, 4),
+    Date.UTC(2026, 2, 13, 4),
+    Date.UTC(2026, 2, 14, 4),
+  ];
+  const end = [
+    ...starts.slice(1, 3),
+    Date.UTC(2026, 2, 11, 4),
+    ...starts.slice(4),
+    Date.UTC(2026, 2, 15, 4),
+  ];
+  const buckets: DatasetTable = {
+    ...table(
+      "q",
+      [dim("time", "instant"), dim("end", "instant"), measure("value")],
+      [v(0), v(10), nul, v(6), missing, v(12)].map((value, i) =>
+        row([v(starts[i]!)], { time: v(starts[i]!), end: v(end[i]!), value }),
+      ),
+    ),
+    metadata: {
+      ...metadata,
+      window: {
+        fromMs: starts[0]!,
+        toMs: end.at(-1)!,
+        timeZone: "America/New_York",
+      },
+    },
+  };
+  const window = (operation: string, extra: Record<string, unknown> = {}) =>
+    step({
+      id: "w",
+      kind: "window",
+      inputs: ["q"],
+      params: {
+        operation,
+        fieldId: "value",
+        as: "calc",
+        partitionBy: [],
+        order: ordering("time"),
+        gap: "contiguous",
+        bucketEndField: "end",
+        ...extra,
+      },
+    });
+  const normalize = (method: string, extra: Record<string, unknown> = {}) =>
+    step({
+      id: "n",
+      kind: "normalize",
+      inputs: ["q"],
+      params: {
+        method,
+        fieldId: "value",
+        as: "normalized",
+        partitionBy: [],
+        ...extra,
+      },
+    });
+
+  it("retains real 23-hour bucket adjacency through DST without bridging the absent report day", () => {
+    expect(starts[1]! - starts[0]!).toBe(23 * hour);
+    expect(
+      read(executeCanvasTransforms([buckets], [window("lead")]), "w").rows.map(
+        (r) => r.values.calc,
+      ),
+    ).toEqual([v(10), nul, missing, missing, v(12), missing]);
+    expect(
+      read(
+        executeCanvasTransforms([buckets], [window("rateOfChange")]),
+        "w",
+      ).rows.map((r) => r.values.calc),
+    ).toEqual([missing, nul, nul, missing, missing, missing]);
+  });
+
+  it("rejects overlapping or unproven bounds and a non-additive rolling sum", () => {
+    const overlaps = {
+      ...buckets,
+      rows: buckets.rows.map((r, i) =>
+        i === 0
+          ? { ...r, values: { ...r.values, end: v(starts[1]! + hour) } }
+          : r,
+      ),
+    };
+    expect(executeCanvasTransforms([overlaps], [window("lag")])).toMatchObject({
+      ok: false,
+      issue: { code: "non_unique_key" },
+    });
+    expect(
+      executeCanvasTransforms(
+        [{ ...buckets, metadata: { ...metadata, window: undefined } }],
+        [window("lag")],
+      ),
+    ).toMatchObject({ ok: false, issue: { code: "incompatible_keys" } });
+    const distinct = {
+      ...buckets,
+      columns: [
+        dim("time", "instant"),
+        dim("end", "instant"),
+        measure("value", false),
+      ],
+    };
+    expect(
+      executeCanvasTransforms([distinct], [window("rollingSum", { frame: 2 })]),
+    ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+  });
+
+  it("retains absence, handles zero totals without infinity, and rejects negative shares", () => {
+    const data = (values: DatasetValue[], total = v(0)): DatasetTable => ({
+      ...table(
+        "q",
+        [measure("value"), dim("time", "instant")],
+        values.map((value, i) => row([v(i)], { value, time: v(i) })),
+        { value: total },
+      ),
+      metadata: { ...metadata, totalBasis: "independent-query" },
+    });
+    const output = (input: DatasetTable, method: string) =>
+      read(executeCanvasTransforms([input], [normalize(method)]), "n").rows.map(
+        (r) => r.values.normalized,
+      );
+    expect(output(data([v(5), nul, v(2), missing, v(5)]), "minMax")).toEqual([
+      v(1),
+      nul,
+      v(0),
+      missing,
+      v(1),
+    ]);
+    expect(output(data([v(0), nul, missing]), "percentOfTotal")).toEqual([
+      nul,
+      nul,
+      missing,
+    ]);
+    expect(
+      executeCanvasTransforms(
+        [data([v(-1), v(6)], v(5))],
+        [normalize("percentOfTotal")],
+      ),
+    ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+    expect(
+      executeCanvasTransforms(
+        [{ ...data([v(1)], v(2)), metadata }],
+        [normalize("percentOfTotal")],
+      ),
+    ).toMatchObject({ ok: false, issue: { code: "incomplete_data" } });
+    expect(
+      executeCanvasTransforms(
+        [items],
+        [normalize("indexBase100", { order: ordering("k") })],
+      ),
+    ).toMatchObject({ ok: false, issue: { code: "non_unique_key" } });
+  });
+});
+
+describe("fail-closed shapes and independent ranked series", () => {
+  const split = (other: "off" | "verified", ranked = false) =>
+    step({
+      id: "s",
+      kind: "seriesSplit",
+      inputs: ranked ? ["q", "ranked"] : ["q"],
+      params: {
+        seriesField: "category",
+        periodKeys: ["k"],
+        weightField: "value",
+        limit: 1,
+        other,
+        ...(ranked
+          ? { ranking: { seriesField: "category", weightField: "value" } }
+          : {}),
+      },
+    });
+  const setFirst = (value: DatasetValue) => ({
+    ...items,
+    rows: items.rows.map((r, i) =>
+      i === 0 ? { ...r, values: { ...r.values, value } } : r,
+    ),
+  });
+
+  it("rejects missing/negative weights for verified Other but does not count them when Other is off", () => {
+    expect(
+      executeCanvasTransforms([setFirst(nul)], [split("verified")]),
+    ).toMatchObject({ ok: false, issue: { code: "incomplete_data" } });
+    expect(
+      executeCanvasTransforms([setFirst(v(-1))], [split("verified")]),
+    ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+    const top = read(
+      executeCanvasTransforms([setFirst(nul)], [split("off")]),
+      "s",
+    );
+    expect(top.rows.map((r) => r.values.category)).toEqual([v("y")]);
+    expect(
+      executeCanvasTransforms([setFirst(v(false))], [split("off")]),
+    ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+  });
+
+  it("rejects duplicate within-period series and independent ranks which omit a visible group", () => {
+    const duplicates = { ...items, rows: [...items.rows, items.rows[0]!] };
+    expect(executeCanvasTransforms([duplicates], [split("off")])).toMatchObject(
+      { ok: false, issue: { code: "non_unique_key" } },
+    );
+    const ranked = table(
+      "ranked",
+      [dim("category"), measure("value")],
+      [
+        row([v("x")], { category: v("x"), value: v(5) }),
+        row([v("y")], { category: v("y"), value: v(3) }),
+      ],
+    );
+    expect(
+      executeCanvasTransforms([items, ranked], [split("off", true)]),
+    ).toMatchObject({ ok: false, issue: { code: "incomplete_data" } });
+  });
+
+  it("rejects heterogeneous unpivot measures, duplicate output keys and keyed scalar broadcast", () => {
+    const unfold = (fields: string[]) =>
+      step({
+        id: "u",
+        kind: "unpivot",
+        inputs: ["q"],
+        params: {
+          keyFields: ["k"],
+          fields,
+          nameField: "field",
+          valueField: "cell",
+        },
+      });
+    expect(
+      executeCanvasTransforms([items], [unfold(["category", "value"])]),
+    ).toMatchObject({ ok: false, issue: { code: "incompatible_keys" } });
+    expect(executeCanvasTransforms([items], [unfold(["value"])])).toMatchObject(
+      { ok: false, issue: { code: "non_unique_key" } },
+    );
+    const keyed = table(
+      "s",
+      [measure("scale")],
+      [row([v("keyed")], { scale: v(2) })],
+    );
+    const broadcast = step({
+      id: "a",
+      kind: "align",
+      inputs: ["q", "s"],
+      params: {
+        mode: "inner",
+        keys: [],
+        matchAbsent: "tagged",
+        broadcast: "right",
+      },
+    });
+    expect(executeCanvasTransforms([items, keyed], [broadcast])).toMatchObject({
+      ok: false,
+      issue: { code: "non_unique_key" },
+    });
+  });
+
+  it("fails an overly long graph or deep chain before reading another intermediate result", () => {
+    const project = (id: string, input: string) =>
+      step({
+        id,
+        kind: "project",
+        inputs: [input],
+        params: { fields: [{ fieldId: "value" }] },
+      });
+    expect(
+      executeCanvasTransforms(
+        [items],
+        Array.from({ length: 17 }, (_, i) => project("n" + i, "q")),
+      ),
+    ).toMatchObject({ ok: false, issue: { code: "budget" } });
+    expect(
+      executeCanvasTransforms(
+        [items],
+        Array.from({ length: 9 }, (_, i) =>
+          project("n" + i, i === 0 ? "q" : "n" + (i - 1)),
+        ),
+      ),
+    ).toMatchObject({ ok: false, issue: { code: "budget" } });
+    const wide = table(
+      "q",
+      Array.from({ length: 33 }, (_, i) => measure("m" + i)),
+      [],
+    );
+    expect(executeCanvasTransforms([wide], [project("p", "q")])).toMatchObject({
+      ok: false,
+      issue: { code: "budget" },
+    });
+  });
+});
+
+describe("authored Canvas contract rejects operations whose semantics are ambiguous", () => {
+  const single = {
+    fieldId: "result",
+    expression: "A",
+    variables: [{ name: "A", ref: { datasetId: "q", fieldId: "value" } }],
+  };
+  const order = ordering("time");
+  const window = {
+    id: "w",
+    kind: "window",
+    inputs: ["q"],
+    params: {
+      operation: "lag",
+      fieldId: "value",
+      as: "out",
+      partitionBy: [],
+      order,
+    },
+  };
+  const norm = {
+    id: "n",
+    kind: "normalize",
+    inputs: ["q"],
+    params: {
+      method: "percentOfTotal",
+      fieldId: "value",
+      as: "out",
+      partitionBy: [],
+    },
+  };
+  const aligned = {
+    id: "a",
+    kind: "align",
+    inputs: ["q", "other"],
+    params: {
+      mode: "inner",
+      keys: [],
+      matchAbsent: "never",
+      broadcast: "none",
+    },
+  };
+  const formula = {
+    id: "f",
+    kind: "formula",
+    inputs: ["q"],
+    params: { dialect: "expr-v1", outputs: [single] },
+  };
+  it.each([
+    [
+      "rank without its independent query",
+      {
+        id: "s",
+        kind: "seriesSplit",
+        inputs: ["q"],
+        params: {
+          seriesField: "category",
+          periodKeys: ["k"],
+          weightField: "value",
+          limit: 2,
+          other: "off",
+          ranking: { seriesField: "category", weightField: "value" },
+        },
+      },
+      ["params", "ranking"],
+    ],
+    ["keyless keyed join", aligned, ["params", "keys"]],
+    [
+      "outer scalar broadcast",
+      {
+        ...aligned,
+        params: { ...aligned.params, broadcast: "right", mode: "full" },
+      },
+      ["params", "mode"],
+    ],
+    [
+      "unaligned expr inputs",
+      { ...formula, inputs: ["q", "other"] },
+      ["inputs"],
+    ],
+    [
+      "multiple legacy outputs",
+      {
+        ...formula,
+        params: {
+          dialect: "legacy-af",
+          outputs: [single, { ...single, fieldId: "second" }],
+        },
+      },
+      ["params", "outputs"],
+    ],
+    [
+      "duplicate named output",
+      { ...formula, params: { ...formula.params, outputs: [single, single] } },
+      ["params", "outputs", 1, "fieldId"],
+    ],
+    [
+      "forward self-reference",
+      {
+        ...formula,
+        params: {
+          ...formula.params,
+          outputs: [
+            {
+              ...single,
+              variables: [
+                { name: "A", ref: { datasetId: "f", fieldId: "later" } },
+              ],
+            },
+            { ...single, fieldId: "later" },
+          ],
+        },
+      },
+      ["params", "outputs", 0, "variables", 0],
+    ],
+    [
+      "rolling without a declared frame",
+      { ...window, params: { ...window.params, operation: "rollingAvg" } },
+      ["params", "frame"],
+    ],
+    [
+      "rank offset",
+      { ...window, params: { ...window.params, operation: "rank", offset: 2 } },
+      ["params", "offset"],
+    ],
+    [
+      "contiguous without end bounds",
+      { ...window, params: { ...window.params, gap: "contiguous" } },
+      ["params", "bucketEndField"],
+    ],
+    [
+      "backward contiguous order",
+      {
+        ...window,
+        params: {
+          ...window.params,
+          gap: "contiguous",
+          bucketEndField: "end",
+          order: [{ fieldId: "time", direction: "desc", absent: "last" }],
+        },
+      },
+      ["params", "order"],
+    ],
+    [
+      "unsorted base 100",
+      { ...norm, params: { ...norm.params, method: "indexBase100" } },
+      ["params", "order"],
+    ],
+    [
+      "unproved partition denominator",
+      { ...norm, params: { ...norm.params, partitionBy: ["k"] } },
+      ["params", "partitionBy"],
+    ],
+  ] as const)(
+    "reports the actionable field path for %s",
+    (_label, input, issuePath) => {
+      const saved = canvasTransformSchema.safeParse(input);
+      expect(saved.success).toBe(false);
+      if (saved.success) throw Error("invalid chart contract accepted");
+      expect(saved.error.issues.map((issue) => issue.path)).toContainEqual([
+        ...issuePath,
+      ]);
+    },
+  );
+});

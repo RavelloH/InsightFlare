@@ -121,6 +121,7 @@ export async function startCanvasDashboardReads(
       to: new Date(window.to).toISOString(),
       timeZone: window.timeZone,
     },
+    interval: window.interval,
     filterDsl,
     scopePreference: config.defaults.scopePreference,
     comparison: "off" as const,
@@ -143,6 +144,7 @@ export async function startCanvasDashboardReads(
         config: effectiveConfig,
         card,
         timeRange: selection.timeRange,
+        interval: selection.interval,
         nowMs,
         scheduler,
       })

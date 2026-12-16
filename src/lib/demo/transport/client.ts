@@ -1,5 +1,9 @@
 import type { DemoMutableState } from "@/lib/demo/runtime/state";
 
+import {
+  loadDemoDashboardSession,
+  rememberDemoDashboardSession,
+} from "./dashboard-session";
 import type {
   DemoMutationMethod,
   DemoQueryMessage,
@@ -120,6 +124,8 @@ function getWorker(): Worker {
     if ("state" in data && data.state) confirmedState = data.state;
     clearActive();
     const request = finish(data.id);
+    if (request && "result" in data)
+      rememberDemoDashboardSession(request.message, data.result, data.state);
     if (request && !request.aborted) {
       if ("error" in data) request.reject(new Error(data.error));
       else {
@@ -138,6 +144,11 @@ function getWorker(): Worker {
       new Error("Demo analytics worker message could not be read"),
     );
   if (confirmedState) instance.postMessage({ restoreState: confirmedState });
+  else {
+    const overlay = loadDemoDashboardSession();
+    if (overlay.length)
+      instance.postMessage({ restoreDashboardSession: overlay });
+  }
   return instance;
 }
 

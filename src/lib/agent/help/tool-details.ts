@@ -135,7 +135,7 @@ export const toolDetails = {
     result:
       "Most analysis definition reads return data and version; project definition returns data (type, slug, domain) only. Use site metadata for the edit version. Dashboard summaries provide card IDs, revision and edit/delete indicators. Tracking settings contain tracking/privacy/blocking and one shared version.",
     limitations: [
-      "Dashboard data/both requires cardId, no includeConfig. V1 returns binding results; V2 returns per-query datasets and per-side transform issues. See dashboard/data and dashboard/canvas_v2 for supported shapes, source limits and status. A definition read is not proof of data execution or rendering.",
+      "Dashboard data/both requires cardId, no includeConfig. V1 returns binding results. V2 MCP responses use typed-dataset-refs-v1: resolve each query's datasetId/referenceDatasetId in datasets/referenceDatasets. If MCP text is a canvas_card_data_reference receipt, read the full result in structuredContent.data. See dashboard/data for limits and statuses.",
     ],
   },
   save_resource: {

@@ -214,3 +214,214 @@ describe("Canvas native palette", () => {
     );
   });
 });
+
+describe("Canvas editor validation gates", () => {
+  const preset = (presetId: string, bindings = {}, options = {}) =>
+    visualizationV2Schema.parse({
+      mode: "preset",
+      presetVersion: 1,
+      presetId,
+      bindings,
+      options,
+    });
+  const spec = (coordinate: string, extra = {}) =>
+    visualizationV2Schema.parse({
+      mode: "spec",
+      specVersion: 1,
+      coordinate,
+      ...extra,
+    });
+  const issue = (path: (string | number)[], code: string) =>
+    expect.objectContaining({ path, code });
+  const codes = (
+    outcome: ReturnType<typeof compileCanvasVisualization>,
+    issues: unknown[],
+  ) =>
+    expect(outcome).toMatchObject({
+      ok: false,
+      issues: expect.arrayContaining(issues),
+    });
+
+  it("turns missing and stale mappings into typed, actionable failures before it attempts drawing", () => {
+    codes(
+      compileCanvasVisualization(
+        preset("line", {
+          time: [ref("clock"), ref("other")],
+          fabricated: [ref("value")],
+        }),
+        "cube",
+        ({ fieldId }) =>
+          fieldId === "clock" ? { type: "instant" } : undefined,
+      ),
+      [
+        issue(["size"], "SIZE_NOT_SUPPORTED"),
+        issue(["bindings", "time"], "ROLE_CARDINALITY"),
+        issue(["bindings", "time", 1], "FIELD_UNKNOWN"),
+        issue(["bindings", "value"], "ROLE_REQUIRED"),
+        issue(["bindings", "fabricated"], "ROLE_FORBIDDEN"),
+      ],
+    );
+    codes(compileCanvasVisualization(preset("table"), "fat"), [
+      issue(["bindings"], "ROLE_REQUIRED"),
+    ]);
+    codes(
+      compileCanvasVisualization(
+        preset("gauge", { value: [ref("actual")] }, { stack: "percent" }),
+        "cube",
+      ),
+      [
+        issue(["options", "stack"], "INVALID_LAYOUT"),
+        issue(["options", "range"], "ROLE_REQUIRED"),
+      ],
+    );
+  });
+
+  it("requires comparable paired measures and nonnegative Bubble size, but permits constant targets", () => {
+    const numeric = ({ fieldId }: { fieldId: string }) => ({
+      type: "number" as const,
+      unit: fieldId === "duration" ? "ms" : "count",
+      extent: fieldId === "radius" ? ([-1, 8] as const) : ([0, 8] as const),
+    });
+    codes(
+      compileCanvasVisualization(
+        preset("bullet", { actual: [ref("duration")], target: [ref("count")] }),
+        "fat",
+        numeric,
+      ),
+      [issue(["bindings", "actual"], "INCOMPATIBLE_UNIT")],
+    );
+    expect(
+      compileCanvasVisualization(
+        preset("bullet", { actual: [ref("duration")] }, { target: 10 }),
+        "fat",
+        numeric,
+      ),
+    ).toMatchObject({ ok: true, runtime: { family: "metric" } });
+    codes(
+      compileCanvasVisualization(
+        preset("bubble", {
+          x: [ref("x")],
+          y: [ref("y")],
+          size: [ref("radius")],
+        }),
+        "bigCube",
+        numeric,
+      ),
+      [issue(["bindings", "size"], "FIELD_TYPE")],
+    );
+    expect(
+      compileCanvasVisualization(
+        preset("geo-map", {
+          location: [ref("country")],
+          value: [ref("count")],
+        }),
+        "bigCube",
+        ({ fieldId }) =>
+          fieldId === "country"
+            ? { type: "string", semanticType: "country" }
+            : { type: "integer" },
+      ),
+    ).toMatchObject({ ok: true, runtime: { family: "geographic" } });
+  });
+
+  it("rejects specialized vocabulary outside its dedicated renderer and incompatible author layering", () => {
+    const business = { kind: "cohort", datasetId: "query" };
+    const paint = { id: "mark", mark: "rect", channels: {} };
+    codes(
+      compileCanvasVisualization(
+        spec("funnel", {
+          specialized: business,
+          layers: [paint],
+          composition: { kind: "facet", by: ref("color"), visible: 2 },
+        }),
+        "bigCube",
+      ),
+      [
+        issue(["specialized"], "INVALID_LAYOUT"),
+        issue(["layers"], "INVALID_LAYOUT"),
+        issue(["composition"], "INVALID_LAYOUT"),
+      ],
+    );
+    codes(
+      compileCanvasVisualization(
+        spec("cartesian", {
+          specialized: business,
+          layers: [
+            { id: "dup", mark: "arc", channels: {} },
+            {
+              id: "dup",
+              mark: "point",
+              channels: {},
+              reference: { value: 3, label: "This is not data" },
+            },
+          ],
+          scales: [
+            { axis: "x", type: "linear" },
+            { axis: "x", type: "time" },
+          ],
+        }),
+        "bigCube",
+      ),
+      [
+        issue(["specialized"], "INVALID_LAYOUT"),
+        issue(["layers", 0, "mark"], "MARK_NOT_SUPPORTED"),
+        issue(["layers", 1, "id"], "INVALID_LAYOUT"),
+        issue(["layers", 1, "reference"], "MARK_NOT_SUPPORTED"),
+        issue(["scales", 1], "INVALID_LAYOUT"),
+      ],
+    );
+    expect(
+      compileCanvasVisualization(
+        spec("cohort", { specialized: business }),
+        "bigCube",
+      ),
+    ).toMatchObject({ ok: true, runtime: { family: "cohort" } });
+  });
+
+  it("validates authored layers, annotations and facets with scoped, independent axis units", () => {
+    const visual = spec("cartesian", {
+      composition: { kind: "facet", by: ref("region"), visible: 3 },
+      layers: [
+        {
+          id: "elapsed",
+          mark: "line",
+          channels: { x: ref("time"), y: ref("duration") },
+        },
+        {
+          id: "volume",
+          mark: "bar",
+          axis: "right",
+          channels: { x: ref("time"), y: ref("count") },
+        },
+        {
+          id: "slo",
+          mark: "rule",
+          channels: {},
+          reference: { value: 250, label: "SLO" },
+        },
+      ],
+      scales: [
+        { axis: "x", type: "time" },
+        { axis: "left", type: "log", domain: { min: 1, max: 2000 } },
+      ],
+    });
+    const checked = compileCanvasVisualization(
+      visual,
+      "bigCube",
+      ({ fieldId }) =>
+        fieldId === "time"
+          ? { type: "instant" }
+          : fieldId === "duration"
+            ? { type: "number", unit: "ms", extent: [2, 300] }
+            : { type: "integer", unit: "count" },
+    );
+    expect(checked).toMatchObject({
+      ok: true,
+      runtime: { family: "cartesian", visual },
+    });
+    expect(compileCanvasVisualization(visual, "bigCube")).toMatchObject({
+      ok: true,
+      runtime: { family: "cartesian", visual },
+    });
+  });
+});
