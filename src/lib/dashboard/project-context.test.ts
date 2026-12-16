@@ -57,6 +57,32 @@ describe("Project slug and context", () => {
     expect(normalizeExplicitProjectSlug("x".repeat(256))).toBeNull();
   });
 
+  it("does not let project creation or edits shadow static team routes", () => {
+    for (const path of [
+      "Account",
+      "API Keys",
+      "Dashboards",
+      "Manage",
+      "Members",
+      "Notifications",
+      "Public Links",
+      "Settings",
+      "Widgets",
+    ]) {
+      expect(normalizeExplicitProjectSlug(path)).toBeNull();
+      expect(createProjectSlug(path, "12345678-rest")).toBe(
+        path.toLowerCase().replaceAll(" ", "-") + "-project",
+      );
+    }
+    expect(
+      getProjectSlug({
+        id: "existing-site",
+        domain: "settings",
+        projectSlug: "settings",
+      }),
+    ).toBe("settings");
+  });
+
   it("normalizes empty display domains and resolves IDs before colliding slugs", () => {
     const idOwner = site({
       id: "site-1",

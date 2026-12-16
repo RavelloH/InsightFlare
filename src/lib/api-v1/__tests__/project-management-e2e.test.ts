@@ -173,6 +173,9 @@ describe("authenticated project management", () => {
       expect((await call("projects/s", "PATCH", { slug: "---" })).status).toBe(
         400,
       );
+      expect(
+        (await call("projects/s", "PATCH", { slug: "Settings" })).status,
+      ).toBe(400);
       expect(sites()).toEqual(beforeConflicts);
       expect([...kv]).toEqual(beforeConflictSettings);
       const current = (await call("projects/s", "GET")).headers.get("etag");
@@ -211,14 +214,22 @@ describe("authenticated project management", () => {
       ).toBe(400);
       expect(sites()).toEqual(editedSites);
       expect([...kv]).toEqual(editedKv);
-      expect(sites()).toHaveLength(6);
+      const reserved = await call("projects", "POST", {
+        name: "Settings",
+        domain: "settings.test",
+      });
+      expect(reserved.status).toBe(201);
+      expect(await reserved.json()).toMatchObject({
+        data: { slug: "settings-project", type: "web" },
+      });
+      expect(sites()).toHaveLength(7);
       expect(
         db
           .prepare(
             "SELECT COUNT(DISTINCT project_slug) AS paths FROM sites WHERE project_type='web'",
           )
           .get(),
-      ).toEqual({ paths: 6 });
+      ).toEqual({ paths: 7 });
     } finally {
       db.close();
     }
