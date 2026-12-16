@@ -484,8 +484,10 @@ describe("A2 Event Explore SQLite raw oracle", () => {
         occurredAt: 201,
         properties: { amount: 1e308 },
       });
-      const property = (path: string, valueType: "string" | "number") =>
-        ({ kind: "property", path, valueType }) as const;
+      const property = <T extends "string" | "number">(
+        path: string,
+        valueType: T,
+      ) => ({ kind: "property", path, valueType }) as const;
       const overflowRange = { time: createQueryTime(200, 202, "UTC", 400) };
       await expect(
         queryEventExploreFromD1(

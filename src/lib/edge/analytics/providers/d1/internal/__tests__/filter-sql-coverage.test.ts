@@ -2,10 +2,10 @@
 import { describe, expect, it } from "vitest";
 
 import { registerComparisonQueryProviders } from "@/lib/edge/analytics/composition/comparison-query-providers";
-import { registerExploreProviders } from "@/lib/edge/analytics/composition/d1/explore";
 import { createComparisonRuntime } from "@/lib/edge/analytics/composition/comparison-runtime";
 import { createD1SiteProviderRegistry } from "@/lib/edge/analytics/composition/d1/create-site-runtime";
 import { createD1TeamProviderRegistry } from "@/lib/edge/analytics/composition/d1/create-team-runtime";
+import { registerExploreProviders } from "@/lib/edge/analytics/composition/d1/explore";
 import {
   attachScopedFilterMetadata,
   createQueryTime,
