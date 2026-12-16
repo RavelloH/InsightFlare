@@ -69,9 +69,25 @@ export function registerTeamSiteManagementScenarios(context: E2eContext) {
     expect(siteUpdateRequests).toBe(0);
     page.off("request", countSiteUpdate);
 
+    await expect(page.locator("#site-settings-project-slug")).toHaveValue(
+      "e2e-site-a",
+    );
     await page.locator("#site-settings-name").fill("E2E Analytics Site A");
     await settingsDomain.fill("analytics-a.example.test");
-    await settingsForm.locator('button[type="submit"]').click();
+    const [saved] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.url().includes("/api/private/admin/sites") &&
+          response.request().method() === "PATCH",
+      ),
+      settingsForm.locator('button[type="submit"]').click(),
+    ]);
+    expect(saved.status()).toBe(200);
+    expect(saved.request().postDataJSON()).not.toHaveProperty("projectSlug");
+    expect(await saved.json()).toMatchObject({
+      ok: true,
+      data: { projectSlug: "e2e-site-a", projectType: "web" },
+    });
     await expect(page).toHaveURL(
       new RegExp(`/zh/app/${teamA?.slug}/e2e-site-a/settings$`),
     );

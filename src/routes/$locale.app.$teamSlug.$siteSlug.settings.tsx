@@ -71,6 +71,8 @@ function Page() {
         id: c.activeSite.id,
         name: c.activeSite.name,
         domain: c.activeSite.domain,
+        projectSlug: c.activeSite.projectSlug,
+        projectType: c.activeSite.projectType,
         publicEnabled: c.activeSite.publicEnabled,
         publicSlug: c.activeSite.publicSlug,
       }}

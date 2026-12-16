@@ -278,11 +278,13 @@ export function SettingsClientPage({
     savingAutoTracking;
 
   const hasDomainChanges = domain.trim() !== persistedDomain.trim();
+  const hasProjectSlugChanges =
+    projectSlug.trim() !== persistedProjectSlug.trim();
   const browserTrackingDisabled = !persistedDomain.trim();
   const hasSiteInfoChanges =
     name.trim() !== persistedName.trim() ||
     hasDomainChanges ||
-    projectSlug.trim() !== persistedProjectSlug.trim();
+    hasProjectSlugChanges;
 
   const hasPublicSharingChanges =
     publicEnabled !== persistedPublicEnabled ||
@@ -436,7 +438,7 @@ export function SettingsClientPage({
           siteId: site.id,
           name: name.trim(),
           ...(hasDomainChanges ? { domain: domain.trim() } : {}),
-          projectSlug: projectSlug.trim(),
+          ...(hasProjectSlugChanges ? { projectSlug: projectSlug.trim() } : {}),
         },
         "PATCH",
       );
