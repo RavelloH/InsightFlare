@@ -1409,6 +1409,52 @@ describe("edge query handlers", () => {
     expect(dimensionStatement?.bindings.at(-1)).toBe(201);
   });
 
+  it("offers tagged Event keys and stored sources only in private filter pickers", async () => {
+    const { env } = createEnv({
+      matches: [
+        ...authMatches(),
+        ...publicAuthMatches(),
+        allMatch(
+          [
+            "event_rollup AS",
+            "event_system AS system",
+            "system = 0 OR value IN (",
+          ],
+          [{ value: "Signup", system: 0, views: 7, sessions: 4, visitors: 3 }],
+        ),
+        ...commonQueryMatches(),
+      ],
+    });
+
+    for (const [field, value, occurrences] of [
+      ["event.key", "custom:Signup", 7],
+      ["event.source", "browser", 0],
+    ] as const) {
+      const params = `filterKey=${field}&limit=12&scope=event`;
+      const privateResult = await privateQuery(
+        privatePath("filter-values", params),
+        env,
+      );
+      expect(privateResult.status).toBe(200);
+      expect(await privateResult.json()).toMatchObject({
+        ok: true,
+        field,
+        data: {
+          items: expect.arrayContaining([{ value, label: value, occurrences }]),
+        },
+      });
+      const publicResult = await publicQuery(
+        publicPath("filter-values", params),
+        env,
+      );
+      expect(publicResult.status).toBe(400);
+      expect(await publicResult.json()).toMatchObject({
+        ok: false,
+        error: { message: "Invalid filter field" },
+      });
+    }
+  });
+
   it("shapes events summary, trend, records, type detail, fields, field values, and record detail", async () => {
     const { env } = createEnv({
       matches: [...authMatches(), ...commonQueryMatches()],
