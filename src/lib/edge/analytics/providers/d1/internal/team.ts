@@ -580,6 +580,8 @@ export async function listTeamSites(
         team_id AS teamId,
         name,
         domain,
+        project_slug AS projectSlug,
+        project_type AS projectType,
         public_enabled AS publicEnabled,
         public_slug AS publicSlug,
         created_at AS createdAt,

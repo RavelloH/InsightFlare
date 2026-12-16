@@ -13,6 +13,7 @@ import {
   integrateViews,
   siteRatios,
 } from "@/lib/demo/realtime/site-curves";
+import { getProjectSlug } from "@/lib/project-slug";
 export function generateDemoTeamDashboard(
   teamId: string,
   params: Record<string, string | number>,
@@ -40,6 +41,8 @@ export function generateDemoTeamDashboard(
       teamId: site.teamId,
       name: site.name,
       domain: site.domain,
+      projectSlug: getProjectSlug(site),
+      projectType: "web",
       iconPath: site.iconPath,
       publicEnabled: true,
       publicSlug: demoSitePublicSlug(site),
