@@ -24,6 +24,8 @@ import { insertFixtureEvent, M3_EVENT_FIXTURE_DDL } from "./m3-event-fixture";
 function fixture() {
   const db = new DatabaseSync(":memory:");
   db.exec(`
+    CREATE TABLE sites(id TEXT PRIMARY KEY, created_at INTEGER);
+    INSERT INTO sites VALUES ('site-a',0),('site-b',0);
     CREATE TABLE site_identities(site_pk INTEGER PRIMARY KEY,site_id TEXT UNIQUE);
     CREATE TABLE visits(${VISIT_SOURCE_COLUMNS.split(",")
       .map((c) => {
@@ -349,6 +351,50 @@ describe("A2 Event Explore SQLite raw oracle", () => {
     }
   });
 
+  it("allows a standalone Event to satisfy its own selector without sharing other standalone evidence", async () => {
+    const { db, env } = fixture();
+    try {
+      db.exec(`
+        UPDATE visits SET session_id='s2' WHERE site_pk=1 AND visit_id='v2';
+        UPDATE events SET source='server' WHERE site_pk=1 AND event_id IN ('a','b');
+      `);
+      insertFixtureEvent(db, {
+        sitePk: 1,
+        eventId: "standalone-browser",
+        eventNameId: 2,
+        occurredAt: 165,
+        source: "browser",
+      });
+      // A server Event with the same ID on another site cannot qualify it.
+      insertFixtureEvent(db, {
+        sitePk: 2,
+        eventId: "standalone-browser",
+        eventNameId: 3,
+        occurredAt: 165,
+        source: "server",
+      });
+      const runtime = createD1SiteQueryRuntime({ env, siteId: "site-a" });
+      const input = query({
+        filters: parseFilterDsl(
+          'EVENT { $.key eq "custom:score" AND $.source eq "server" } exists',
+          analyticsFilterRegistry,
+        ),
+        measures: [
+          { id: "events", operation: "count", entity: "event" },
+          { id: "visits", operation: "count", entity: "visit" },
+        ],
+      });
+      expect(
+        await runtime.execute("explore", { ...input, source: "event" }),
+      ).toMatchObject({
+        ok: true,
+        data: { rows: [{ measures: { events: 3, visits: 1 } }] },
+        meta: { source: "raw" },
+      });
+    } finally {
+      db.close();
+    }
+  });
   it("reads reference periods independently and preserves half-open time buckets", async () => {
     const { db, env } = fixture();
     try {

@@ -341,12 +341,18 @@ class SqlCollectionCompiler {
       clauses.push(`${inner}.session_id = ${outer}.session_id`);
     } else {
       // Visit/Event roots in observation scope normally use the local
-      // Session. For sessionless observations, only the same Visit is local.
+      // Session, falling back to the same Visit. With neither identity, a
+      // standalone Event can only witness its own Event collection.
+      const sessionlessRelationship =
+        frame.anchorKind === "event" && itemKind === "event"
+          ? `(${inner}.visit_id = ${outer}.visit_id OR
+            (${outer}.visit_id IS NULL AND ${inner}.event_id = ${outer}.event_id))`
+          : `${inner}.visit_id = ${outer}.visit_id`;
       clauses.push(`(
         (TRIM(COALESCE(${outer}.session_id, '')) != ''
           AND ${inner}.session_id = ${outer}.session_id)
         OR (TRIM(COALESCE(${outer}.session_id, '')) = ''
-          AND ${inner}.visit_id = ${outer}.visit_id)
+          AND ${sessionlessRelationship})
       )`);
     }
     return clauses.join(" AND ");
