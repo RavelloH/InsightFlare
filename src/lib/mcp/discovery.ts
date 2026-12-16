@@ -54,7 +54,6 @@ export function describeMcpDiscovery(
 ) {
   if (type === "dimension")
     return {
-      dimensions: fields,
       ...discoveryPage(
         fields.map((id) => ({
           id,
@@ -67,8 +66,6 @@ export function describeMcpDiscovery(
     const comparison = comparisonParams.shape.metrics.unwrap().element.options;
     const performance = performanceMetric.options;
     return {
-      comparison,
-      performance,
       ...discoveryPage(
         [
           ...comparison.map((id) => ({
@@ -96,7 +93,6 @@ export function describeMcpDiscovery(
   if (type === "filter_field") {
     const allowed = filterFields(principal);
     return {
-      fields: allowed,
       ...discoveryPage(
         allowed.map((id) => {
           const field = analyticsFilterRegistry.get(
@@ -153,10 +149,6 @@ export function describeMcpDiscovery(
         registry[t].subject === subject,
     );
     return {
-      queries: allowedTypes,
-      teamQueries: allowedTypes.filter((t) => registry[t].subject !== "site"),
-      siteQueries: allowedTypes.filter((t) => registry[t].subject !== "team"),
-      effectiveQueries: eligible,
       scopeMeaning: subject
         ? "Target-resolved permissions; operation-specific parameter and resource checks still apply."
         : "Connection-level scope ceiling; discover a site or team for target-specific permissions.",
@@ -166,6 +158,7 @@ export function describeMcpDiscovery(
           ...eligible.map((id) => ({
             id,
             kind: "query",
+            subject: registry[id].subject,
             requiredScopes: [
               ...new Set([
                 ...requiredScopes(registry[id].scope),

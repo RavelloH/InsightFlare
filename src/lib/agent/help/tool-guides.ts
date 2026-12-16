@@ -21,7 +21,7 @@ export const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
       "Use type resource with a site subject and resourceType to find analysis definitions; dashboards use a team or personal subject.",
       "Use dashboard_definition and visualization to discover dashboard binding IDs and chart compatibility. These are static product definitions, not proof that a source is accessible.",
       "Use capability with a site/team subject to inspect effective query types. Connection-level capability is only a ceiling.",
-      "For static catalogs use items, cursor and hasMore with search and limit. Legacy flat arrays remain for compatibility; items are the paged results.",
+      "For static catalogs use items, cursor and hasMore with search and limit. Each item describes a capability; continue pagination when needed.",
     ],
   },
   query: {

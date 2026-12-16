@@ -102,7 +102,7 @@ export async function scanVisibleDashboardReferences(
   }[] = [];
   let limited = false;
   for (const subject of scopes) {
-    if (signal.aborted) throw Error("denied");
+    if (signal.aborted) throw Error("request_cancelled");
     try {
       const page = await runDashboardResource(env, access, "discover", {
         subject,
@@ -110,7 +110,7 @@ export async function scanVisibleDashboardReferences(
       });
       if (!("items" in page) || !page.items) continue;
       for (const entry of page.items) {
-        if (signal.aborted) throw Error("denied");
+        if (signal.aborted) throw Error("request_cancelled");
         if (items.length >= REFERENCE_SCAN_LIMITS.bindings) {
           limited = true;
           break;
@@ -148,6 +148,7 @@ export async function scanVisibleDashboardReferences(
       if (signal.aborted) throw error;
     }
   }
+  if (signal.aborted) throw Error("request_cancelled");
   return {
     coverage: "bounded_visible_dashboard_sample",
     complete: false,

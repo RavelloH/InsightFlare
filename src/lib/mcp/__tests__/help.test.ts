@@ -80,9 +80,9 @@ function schemaKeys(schema: {
 }
 describe("agent help contracts", () => {
   it("covers every tool and validates its full-help example", () => {
-    expect(
-      help({ topic: "tools", item: "query", detail: "full" }).description,
-    ).toBe(toolDescriptions.query);
+    expect(help({ topic: "query", detail: "full" }).description).toBe(
+      toolDescriptions.query,
+    );
     expect(Object.keys(toolDescriptions).sort()).toEqual(
       Object.keys(schemas).sort(),
     );
@@ -102,13 +102,15 @@ describe("agent help contracts", () => {
       );
     }
   });
-  it("offers a compact permission-aware index without changing the legacy directory", () => {
+  it("offers a compact permission-aware default directory", () => {
     for (const p of [basic, principal]) {
-      const compact = help({ topic: "index" }, p);
-      expect(compact.tools).toEqual(Object.keys(help({}, p).tools));
-      expect(compact.topics.items.map((x: { id: string }) => x.id)).toEqual(
-        help({}, p).topics.items.map((x: { id: string }) => x.id),
+      const compact = help({}, p);
+      expect([...compact.tools].sort()).toEqual(
+        Object.keys(schemas)
+          .filter((t) => visible(t as keyof typeof schemas, p))
+          .sort(),
       );
+      expect(() => help({ topic: "index" }, p)).toThrow("invalid_topic");
       const bytes = Buffer.byteLength(
         JSON.stringify({
           structuredContent: compact,
@@ -178,10 +180,13 @@ describe("agent help contracts", () => {
     expect(Object.keys(queryGuides).sort()).toEqual([...types].sort());
     for (const item of types) {
       const h = help({ topic: "query", item, detail: "full" });
+      const schema = help({ topic: "query", item, detail: "schema" }).params;
+      expect(h.params).toBeUndefined();
+      expect(help({ topic: "query", item }).params).toBeUndefined();
       expect(h.summary, item).toBeTruthy();
       expect(h.notes.length, item).toBeGreaterThan(0);
       expect(Object.keys(h.parameters).sort(), item).toEqual(
-        Object.keys(h.params.properties ?? {}).sort(),
+        Object.keys(schema.properties ?? {}).sort(),
       );
       expect(Object.keys(h.resultFields).length, item).toBeGreaterThan(0);
       expect(h.interpretation.length, item).toBeGreaterThan(0);
@@ -191,7 +196,7 @@ describe("agent help contracts", () => {
       expect(schemas.query.safeParse(h.example).success, item).toBe(true);
       expect(validateQueryHelpParams(item, h.example.params), item).toBe(true);
       // Required input fields must be present even before business validation.
-      for (const key of h.params.required ?? [])
+      for (const key of schema.required ?? [])
         expect(h.example.params, item).toHaveProperty(key);
     }
   });
@@ -216,8 +221,8 @@ describe("agent help contracts", () => {
         .dataSchemas,
     ).toBeUndefined();
     expect(
-      help({ topic: "save_resource", item: "dashboard" }).dataSchemas.create,
-    ).toBeTruthy();
+      help({ topic: "save_resource", item: "dashboard" }).dataSchemas,
+    ).toBeUndefined();
   });
   it("validates resource-specific examples against actual business input schemas", () => {
     const schemasByType = {
@@ -250,7 +255,8 @@ describe("agent help contracts", () => {
       topic: "dashboard",
       item: "definitions",
       detail: "full",
-    }).definitions;
+      limit: 100,
+    }).definitions.items;
     for (const definition of Object.values(DATA_DEFINITIONS)) {
       const entry = definitions.find(
         (item: { id: string }) => item.id === definition.id,
@@ -308,11 +314,16 @@ describe("agent help contracts", () => {
     ).toEqual(CARD_SIZE_SPANS);
     expect(
       help({ topic: "dashboard", item: "visualizations", detail: "full" })
-        .visualizations,
-    ).toEqual(Object.values(VISUALIZATIONS));
+        .visualizations.items,
+    ).toEqual(
+      Object.values(VISUALIZATIONS).map((entry) => ({
+        ...entry,
+        id: entry.type,
+      })),
+    );
   });
   it("preserves the restricted tool directory and supports search/pagination", () => {
-    expect(Object.keys(help({}, basic).tools).sort()).toEqual(
+    expect(help({}, basic).tools.sort()).toEqual(
       Object.keys(schemas)
         .filter((t) => visible(t as keyof typeof schemas, basic))
         .sort(),
@@ -434,12 +445,12 @@ describe("runtime capability discovery", () => {
       describeMcpDiscovery("metric", principal, { cursor: "unknown" }),
     ).toThrow("invalid_cursor");
   });
-  it("keeps legacy fields while exposing paged field and capability metadata", () => {
+  it("returns only paged field and capability metadata", () => {
     const fields = describeMcpDiscovery("filter_field", basic, {
       search: "geo.country",
       limit: 1,
     }) as Record<string, any>;
-    expect(fields.fields).toContain("geo.country");
+    expect(fields.fields).toBeUndefined();
     expect(fields.items[0]).toMatchObject({
       id: "geo.country",
       valueKind: expect.any(String),
@@ -447,9 +458,12 @@ describe("runtime capability discovery", () => {
     });
     const target = describeMcpDiscovery("capability", basic, {
       subject: { type: "site", id: "s" },
+      limit: 100,
     }) as Record<string, any>;
-    expect(target.effectiveQueries).not.toContain("team_sites");
-    expect(target.effectiveQueries).not.toContain("event_field_values");
-    expect(target.queries).toContain("team_sites");
+    const ids = target.items.map((x: { id: string }) => x.id);
+    expect(ids).not.toContain("team_sites");
+    expect(ids).not.toContain("event_field_values");
+    expect(target.queries).toBeUndefined();
+    expect(target.effectiveQueries).toBeUndefined();
   });
 });

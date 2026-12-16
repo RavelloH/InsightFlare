@@ -35,7 +35,7 @@ export const toolDetails = {
       limit: "Bound the page; use items or sites/teams as documented.",
     },
     result:
-      "Project discovery returns items and pagination.nextCursor; search name/domain/private slug. Site/team discovery returns sites/teams with cursor. Concrete resources include identifiers and a continuation. Static catalogs retain legacy arrays; use paged items for new clients. effectiveQueries/effectiveScopes describe target-resolved access when subject is supplied.",
+      "Project discovery returns items and pagination.nextCursor; search name/domain/private slug. Site/team discovery returns sites/teams with cursor. Concrete resources include identifiers and a continuation. Static catalogs return paged items, hasMore and cursor. Capability items include their query subject and requiredScopes; effectiveScopes describes target-resolved access when a subject is supplied.",
     limitations: [
       "Static definitions and visible tools are not proof that every operation or binding is authorized.",
     ],
@@ -45,8 +45,7 @@ export const toolDetails = {
       "Find tool instructions, exact contracts, domain semantics and workflows.",
     ],
     parameters: {
-      topic:
-        "Use index for the compact directory, omit for the legacy detailed directory, or select a tool/topic ID.",
+      topic: "Omit for the compact directory, or select a tool/topic ID.",
       item: "Select a listed query, resource, skill or domain subtopic.",
       detail:
         "brief is concise; full contains operational guidance; schema contains exact machine contracts where applicable.",

@@ -73,8 +73,8 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
       visible(key as Tool, principal),
     ),
   );
-  const topic = requested === "tools" && item ? item : requested;
-  const selectedItem = requested === "tools" ? undefined : item;
+  const topic = requested;
+  const selectedItem = item;
   const tool =
     topic && Object.hasOwn(schemas, topic) ? (topic as Tool) : undefined;
   const topics = helpTopics.filter(
@@ -97,28 +97,13 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
       cursor: hasMore ? selected.at(-1)?.id : null,
     };
   }
-  if (topic === "index") {
+  if (!topic) {
     if (item) throw Error("invalid_topic");
     return {
       tools: Object.keys(tools),
       topics: page(topics.map(({ id }) => ({ id }))),
       usage:
-        "Call get_help with topic=<tool or topic>, detail=full for guidance; item selects a query or subtopic; detail=schema gives exact contracts. Use topic=skills for workflows. Use get_help() for the legacy detailed directory.",
-    };
-  }
-  if (!topic || topic === "tools") {
-    if (item && !topic) throw Error("invalid_topic");
-    return {
-      tools,
-      topics: page(
-        topics.map(({ id, summary, items }) => ({
-          id,
-          summary,
-          ...(items ? { items } : {}),
-        })),
-      ),
-      usage:
-        "Use topic and item from the directory. brief summarizes, full explains, schema returns exact contracts. Use search for directory entries.",
+        "Select a tool or topic by its ID; item selects a query or subtopic. Use detail=full for operational guidance and detail=schema for exact contracts. Use topic=skills for workflows.",
     };
   }
   if (topic === "skills") {
@@ -172,8 +157,9 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
           ...(key === "event_field_values" ? ["analytics_detail:read"] : []),
         ]),
       ],
-      // Preserve the existing query-item schema for clients omitting detail.
-      params: z.toJSONSchema(options[key], { io: "input" }),
+      ...(detail === "schema"
+        ? { params: z.toJSONSchema(options[key], { io: "input" }) }
+        : {}),
       scope: registry[key].scope,
       summary: guide.summary,
       example: {
@@ -222,7 +208,7 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
       return {
         item,
         ...guide,
-        ...(detail === "schema" || !schemas.get_help.parse(args).detail
+        ...(detail === "schema"
           ? { dataSchemas: dashboardWriteSchemas() }
           : {}),
       };
@@ -255,10 +241,7 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
     if (!entry) throw Error("invalid_topic");
     const guide = domainHelp(topic, item, detail);
     if (!guide) throw Error("invalid_topic");
-    if (
-      topic === "dashboard" &&
-      (search !== undefined || limit !== undefined || cursor !== undefined)
-    ) {
+    if (topic === "dashboard") {
       const entries = guide as typeof guide & {
         definitions?: readonly { id: string }[];
         visualizations?: readonly { type: string }[];

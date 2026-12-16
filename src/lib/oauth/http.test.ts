@@ -969,13 +969,17 @@ for (const method of ["none", "client_secret_post"]) {
           JSON.parse(await tool(name, args)).result.structuredContent;
         const capabilities = await callResult("discover", {
           type: "capability",
+          limit: 100,
         });
         const targetCapabilities = await callResult("discover", {
           type: "capability",
           subject,
+          limit: 100,
         });
         expect(targetCapabilities.subject).toBe("site");
-        expect(targetCapabilities.effectiveQueries).not.toContain("team_sites");
+        expect(
+          targetCapabilities.items.map((x: { id: string }) => x.id),
+        ).not.toContain("team_sites");
         expect(targetCapabilities.effectiveScopes).toContain("analytics:read");
         const unauthorizedDiscovery = await rpc("tools/call", {
           name: "discover",
@@ -1011,9 +1015,15 @@ for (const method of ["none", "client_secret_post"]) {
           const allowed = elevated || scope === "analytics:read";
           expect(help.scope, item).toBe(scope);
           expect(help.available, item).toBe(allowed);
-          expect(capabilities.queries.includes(item), item).toBe(allowed);
-          expect(capabilities.teamQueries.includes(item), item).toBe(
-            allowed &&
+          const entry = capabilities.items.find(
+            (x: { id: string }) => x.id === item,
+          );
+          expect(Boolean(entry), item).toBe(allowed);
+          if (entry) {
+            expect(
+              entry.subject === "team" || entry.subject === "both",
+              item,
+            ).toBe(
               [
                 "overview",
                 "comparison",
@@ -1021,10 +1031,12 @@ for (const method of ["none", "client_secret_post"]) {
                 "team_sites",
                 "breakdown",
               ].includes(item),
-          );
-          expect(capabilities.siteQueries.includes(item), item).toBe(
-            allowed && item !== "team_sites",
-          );
+            );
+            expect(
+              entry.subject === "site" || entry.subject === "both",
+              item,
+            ).toBe(item !== "team_sites");
+          }
           const check = await rpc("tools/call", {
             name: "query",
             arguments: { type: item, mode: "validate", subject },
@@ -1196,8 +1208,12 @@ for (const method of ["none", "client_secret_post"]) {
             ).isError,
           ).toBe(true);
           expect(
-            (await call("discover", { type: "filter_field" })).structuredContent
-              .fields,
+            (
+              await call("discover", {
+                type: "filter_field",
+                search: "page.path",
+              })
+            ).structuredContent.items.map((item: { id: string }) => item.id),
           ).toContain("page.path");
           const saved = { type: "saved", id: "us" };
           const dsl = { type: "dsl", expression: 'geo.country eq "US"' };

@@ -14,7 +14,7 @@ export async function runAgentKnowledgeWorkflow(call: Call) {
     read("get_help", { topic, ...(item ? { item } : {}), detail });
   const context = await read("get_context", {});
   expect(context.scopes).toContain("analysis:write");
-  const index = await help("index");
+  const index = await read("get_help", {});
   expect(index.tools).toContain("save_resource");
   const skill = await help("skills", "dashboard_creation");
   expect(skill.mcp.steps.length).toBeGreaterThan(2);
@@ -25,8 +25,16 @@ export async function runAgentKnowledgeWorkflow(call: Call) {
   );
   expect(site).toBeTruthy();
   const subject = { type: "site", id: site.id };
-  const capabilities = await read("discover", { type: "capability", subject });
-  expect(capabilities.effectiveQueries).toContain("goal_summary");
+  const capabilities = await read("discover", {
+    type: "capability",
+    subject,
+    limit: 100,
+  });
+  expect(capabilities.items).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: "goal_summary", kind: "query" }),
+    ]),
+  );
   const pageGuide = await help("query", "pages");
   const pages = await read("query", {
     ...pageGuide.executeExample,
