@@ -1,0 +1,292 @@
+import type { Tool } from "@/lib/mcp/analytics";
+
+type ToolDetail = {
+  useCases: string[];
+  parameters: Record<string, string>;
+  result: string;
+  limitations: string[];
+};
+export const toolDetails = {
+  get_context: {
+    useCases: [
+      "Inspect the current connection before choosing operations or diagnosing permission errors.",
+    ],
+    parameters: {},
+    result:
+      "authentication, current scopes and access mode (or API-key team/site restriction). The reauthorization guidance field describes how to edit connection permissions; ordinary edits do not require reauthorization.",
+    limitations: [
+      "Connection scope is not target permission. Use discover for a specific site or team.",
+    ],
+  },
+  discover: {
+    useCases: [
+      "Find IDs and effective permissions; select a valid metric, dimension or dashboard definition.",
+    ],
+    parameters: {
+      type: "Select site/project/team/resource for concrete objects, or metric/dimension/filter_field/capability/dashboard_definition/visualization for capability catalogs.",
+      subject:
+        "Select a site or team for target-resolved discovery; dashboard resources require personal or team ownership.",
+      teamId:
+        "Only with type=site or project; required for OAuth project discovery.",
+      resourceType:
+        "Required for type=resource. goal/funnel/saved_filter/annotation use site subject; dashboard uses personal/team subject.",
+      search: "Search returned catalog entries or names.",
+      cursor: "Continuation from the same discovery type, search and subject.",
+      limit: "Bound the page; use items or sites/teams as documented.",
+    },
+    result:
+      "Project discovery returns items and pagination.nextCursor; search name/domain/private slug. Site/team discovery returns sites/teams with cursor. Concrete resources include identifiers and a continuation. Static catalogs return paged items, hasMore and cursor. Capability items include their query subject and requiredScopes; effectiveScopes describes target-resolved access when a subject is supplied.",
+    limitations: [
+      "Static definitions and visible tools are not proof that every operation or binding is authorized.",
+    ],
+  },
+  get_help: {
+    useCases: [
+      "Find tool instructions, exact contracts, domain semantics and workflows.",
+    ],
+    parameters: {
+      topic: "Omit for the compact directory, or select a tool/topic ID.",
+      item: "Select a listed query, resource, skill or domain subtopic.",
+      detail:
+        "brief is concise; full contains operational guidance; schema contains exact machine contracts where applicable.",
+      search: "Filter directory entries.",
+      cursor: "Continue the same directory search.",
+      limit: "Bound directory page length.",
+    },
+    result:
+      "A directory, selected guide, or input schema with related references. Follow returned topic/item pairs.",
+    limitations: ["Static help never grants additional permissions."],
+  },
+  query: {
+    useCases: [
+      "Read numerical traffic, event, conversion, retention or performance evidence.",
+    ],
+    parameters: {
+      subject:
+        "Use a discovered site or team ID. Not all query types support teams.",
+      type: "Choose an available query type; read its individual help before constructing params.",
+      mode: "execute returns results; validate/explain do not execute analytics.",
+      timeRange:
+        "Preset or absolute range; absolute end exclusive; default last_7_days.",
+      filter:
+        "Optional discriminated filter: {type:dsl,expression:string}, {type:inline,expression:expression AST}, or {type:saved,id}. Saved filters require analysis:read; team queries do not support saved filters.",
+      scope: "auto/event/session/visitor; affects which observations match.",
+      params: "Type-specific inputs; use query/item schema.",
+      resultFields:
+        "Optional array of up to 16 unique exact top-level data field names from the executed response; [] omits data fields except pagination. Not JSON paths or wildcards. Omit for the full result. Selection happens after authorization and query execution, not in the provider. Pagination and meta are retained; unknown fields fail on execution.",
+    },
+    result:
+      "data contains operation-specific results. meta includes queryType, operation, subject, requestedScope, plannedScope, filterApplied, resolvedRange, provider metadata and referenceRange if applicable. plannedScope is the logical plan, not a guarantee about physical execution. Realtime omits resolvedRange. resultFields is echoed if supplied. Non-execution modes return validated params and logical plan information; selection keys are checked only on execution.",
+    limitations: [
+      "Do not infer causation from a breakdown or sum distinct counts across buckets.",
+    ],
+  },
+  query_batch: {
+    useCases: [
+      "Combine independent read questions with a consistent captured time.",
+    ],
+    parameters: {
+      queries:
+        "1–8 query requests with unique id; each uses the query contract except Explore, which must use query directly.",
+    },
+    result:
+      "asOf (epoch ms), partial and results array in input order with caller id and ok per item. Successful items contain value (the normal query result); failed items contain error. Match by id, inspect ok, and retry only failed reads. Oversized results may be replaced with response_too_large.",
+    limitations: [
+      "Shared clock is not a database snapshot. Concurrency, weighted query cost, deadline and response size are bounded; 8 expensive queries may exceed the weight budget. Do not batch dependent operations.",
+    ],
+  },
+  process_filter: {
+    useCases: [
+      "Build, normalize, combine or explain a filter before using it.",
+    ],
+    parameters: {
+      subject: "Authorized site.",
+      action: "validate, normalize, convert, combine or explain.",
+      filter:
+        "Use the exact filter union: dsl with expression string, inline with expression AST, or saved with id.",
+      other: "Second filter only for combine.",
+      operator: "and/or only for combine.",
+    },
+    result:
+      "validate returns valid, validated, scope, executed=false; explain returns scope, expansion, requiresRawSource, operation=overview, executed=false. normalize/combine return expression AST, scope, optional fingerprint; convert additionally returns dsl. Preserve scope when reusing the expression. Validation is for overview, not every possible operation.",
+    limitations: [
+      "Saved filters require analysis:read and actual resource visibility. For Explore-specific event.key/source fields use query(type=explore,mode=validate) instead of the overview-based process_filter.",
+    ],
+  },
+  get_resource: {
+    useCases: [
+      "Read an existing definition or resource-specific analysis; obtain a version for mutation.",
+    ],
+    parameters: {
+      subject: "Site for site-level resources, personal/team for dashboards.",
+      type: "Select actual resource type.",
+      id: "Discovered resource ID; site and tracking_settings must match site subject.",
+      view: "definition; data/both for supported analysis resources or one dashboard card.",
+      timeRange:
+        "Optional data read range. For dashboard cards, omission uses the dashboard default range in UTC; binding-specific ranges override it.",
+      includeConfig: "Site metadata or complete dashboard configuration.",
+      includeReferences:
+        "OAuth definition reads for goal/funnel/saved_filter only. Bounded visible dashboard reference scan; never a global dependency check.",
+      cardId: "Single dashboard card; mutually exclusive with includeConfig.",
+    },
+    result:
+      "Most analysis definition reads return data and version; project definition returns data (type, slug, domain) only. Use site metadata for the edit version. Dashboard summaries provide card IDs, revision and edit/delete indicators. Tracking settings contain tracking/privacy/blocking and one shared version.",
+    limitations: [
+      "Dashboard data/both requires cardId and supports a bounded subset of dashboard definitions; see dashboard/data and dashboard/definitions for the executable shapes, dimensions and constraints. Unsupported bindings are explicitly reported; configuration alone is not evidence of rendered values.",
+    ],
+  },
+  save_resource: {
+    useCases: [
+      "Create or update goal, funnel, annotation, saved filter or dashboard.",
+    ],
+    parameters: {
+      subject: "Match resource ownership.",
+      type: "Select the resource contract via get_help(topic=save_resource,item=type,detail=schema).",
+      action: "create or update.",
+      data: "Resource-specific fields. For dashboard updates use config or cardEdits, not both.",
+      id: "Required for update; omit on create.",
+      expectedVersion: "Current resource version, required on update.",
+      idempotencyKey: "Required for actual create; reuse on exact retry.",
+      dryRun: "Defaults true; use false only for the authorized write.",
+    },
+    result:
+      "Preview returns valid/executed and a resource-specific preview. Goal, funnel, saved_filter and annotation return changed fields with before/after, current version for updates and versionReserved=false. Long values may be represented as {truncated,jsonPrefix,jsonLength}; fetch the full definition rather than executing a truncated prefix. Configuration-only validation does not reserve uniqueness or an idempotency receipt. Execution returns saved resource and version. Dashboard layout preview is not actual data execution.",
+    limitations: ["Dry run does not reserve the resource/version."],
+  },
+  delete_resource: {
+    useCases: [
+      "Remove a known analysis resource after reviewing its identity and impact.",
+    ],
+    parameters: {
+      subject: "Match resource ownership.",
+      type: "Analysis resource type only.",
+      id: "Exact target.",
+      confirmId: "Omit for preview; match id for execution.",
+      expectedVersion: "Current preview version for execution.",
+    },
+    result:
+      "Preview contains target and version. OAuth goal/funnel previews also return a bounded visible dashboard reference sample; saved filters have no persisted dashboard ID reference. Review references before confirming. Execution reports deletion or archival, with no cascade or reservation.",
+    limitations: ["No site/team deletion through this tool."],
+  },
+  create_site: {
+    useCases: [
+      "Provision an independent site in a team the connection can manage.",
+    ],
+    parameters: {
+      teamId: "Discover a whole-team grant with owner/admin rights.",
+      data: "Web project name/domain and supported sharing options; omit type or set web. A valid domain is required.",
+      idempotencyKey: "Required for actual creation; stable across retries.",
+      dryRun: "Defaults true.",
+    },
+    result:
+      "Preview contains normalized creation metadata; execution returns data and version.",
+    limitations: [
+      "Site-only grants cannot create sites, including grants covering all currently existing sites. MCP cannot delete sites.",
+    ],
+  },
+  update_site: {
+    useCases: ["Change name/domain/public sharing of an existing site."],
+    parameters: {
+      subject: "Authorized site.",
+      id: "Must match subject.id.",
+      expectedVersion: "Version from get_resource(includeConfig=true).",
+      data: "Metadata patch only. Type is immutable; omit domain to keep it, and never clear it.",
+      dryRun: "Defaults true.",
+    },
+    result:
+      "Preview lists changed fields and old/new values; execution reads back saved metadata.",
+    limitations: ["Tracking settings are edited separately."],
+  },
+  update_site_settings: {
+    useCases: ["Change tracking, privacy or blocking policy."],
+    parameters: {
+      subject: "Authorized site.",
+      id: "Must match subject.id.",
+      type: "tracking/privacy/blocking.",
+      expectedVersion: "Shared current tracking_settings version.",
+      data: "Patch fields from the selected subtype schema; rule lists replace supplied fields.",
+      dryRun: "Defaults true.",
+    },
+    result:
+      "Preview reports normalized changed settings; execution returns updated settings and version.",
+    limitations: [
+      "KV version checks are best effort. Privacy euMode and trackingStrength are coupled; do not infer all readable fields are writable.",
+    ],
+  },
+  get_tracking_setup: {
+    useCases: ["Retrieve actual supported installation instructions."],
+    parameters: {
+      subject: "Authorized site.",
+    },
+    result: "data includes supported script type, source and snippet.",
+    limitations: ["Does not install code on a website or send traffic."],
+  },
+  verify_tracking: {
+    useCases: ["Check configuration and recent collection evidence."],
+    parameters: {
+      subject: "Authorized site.",
+    },
+    result:
+      "configuration, recentAnalyticsStatus, recentAnalytics, clientInstallation and testTrafficSent. Analytics evidence requires additional analysis:read.",
+    limitations: ["Recent traffic is not proof of client installation."],
+  },
+  search_records: {
+    useCases: [
+      "Find permitted event, visitor or session records for a specific investigation.",
+    ],
+    parameters: {
+      subject: "Authorized site.",
+      type: "event, visitor or session.",
+      timeRange: "Required; maximum seven days.",
+      relatedTo:
+        "Optional {type:visitor|session,id}. Use only visitor→session, visitor→event, or session→event; other combinations are rejected.",
+      page: "page.limit 1–100 (default 20) and page.cursor from pagination.nextCursor.",
+    },
+    result:
+      "data array, pagination and range. Standalone event rows expose eventId/eventName/occurredAt; related events expose id/kind/occurredAt. Visitors expose visitorId/firstSeenAt/lastSeenAt/sessions/views; sessions expose sessionId/startedAt/endedAt/durationMs/views/events. Use actual returned IDs and range.",
+    limitations: [
+      "Visitor/session/related activity requires journey:read. Record identities are pseudonymous.",
+    ],
+  },
+  get_record: {
+    useCases: ["Read one known permitted event, session or visitor summary."],
+    parameters: {
+      subject: "Authorized site.",
+      type: "Match the searched record type.",
+      id: "Returned record ID.",
+      timeRange: "Use the same resolved range, maximum seven days.",
+    },
+    result:
+      "data record summary and resolved range; no visitor identity, URLs or payload detail. Event name is included for standalone event records.",
+    limitations: ["Do not identify pseudonymous visitors."],
+  },
+  query_system: {
+    useCases: [
+      "Inspect aggregate scheduled task performance and locate recent task runs.",
+    ],
+    parameters: {
+      type: "tasks or task_runs.",
+      taskKey: "Optional filter for task_runs.",
+      status: "Optional run status filter.",
+      limit: "Run page size 1–100, default 20; applies to task_runs only.",
+      cursor: "Continuation for the same run filters.",
+    },
+    result:
+      "Task performance data or data array with pagination and run identifiers.",
+    limitations: [
+      "Requires system:read and actual system administrator access.",
+    ],
+  },
+  get_system_detail: {
+    useCases: ["Read the status and timing of one scheduled system task run."],
+    parameters: {
+      type: "task_run.",
+      id: "Run ID from query_system.",
+    },
+    result:
+      "data includes task_key, status, started_at_ms, finished_at_ms and duration_ms.",
+    limitations: [
+      "No private logs or error messages. Status alone cannot prove root cause.",
+    ],
+  },
+} satisfies Record<Tool, ToolDetail>;

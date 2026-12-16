@@ -348,7 +348,10 @@ export interface HeatmapCell {
  * days; distinct visitors per hour cannot be added without double counting.
  */
 export function hourlyMatrix(
-  points: readonly OverviewDetailPoint[],
+  points: readonly Pick<
+    OverviewDetailPoint,
+    "timestampMs" | "views" | "sessions"
+  >[],
   measure: "views" | "sessions",
   timeZone: string,
 ): HeatmapCell[] {

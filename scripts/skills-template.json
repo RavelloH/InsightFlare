@@ -140,11 +140,13 @@
   "openapiGuidance": {
     "sourceOfTruth": "OpenAPI is the authoritative contract for every operation. Do not infer request fields, response fields, enum values, scopes, pagination, or errors from this manifest.",
     "readingRules": [
-      "Fetch OpenAPI before the first API call in a session and use its server URL.",
+      "Prefer the instance operation index and the selected operation document; use the full OpenAPI document as a compatible fallback. Obtain the server URL from the contract.",
       "Resolve only the operationIds relevant to the current task instead of reading the entire document for every request.",
       "Before each call, read the selected operation's security, parameters, request body, examples, success response, error responses, and extension fields.",
       "Use only fields and values permitted by the selected operation. Never invent undocumented parameters or response fields."
-    ]
+    ],
+    "operationIndex": "/.well-known/api-operations.json",
+    "operationSchema": "/.well-known/api-operations/{operationId}.json"
   },
   "discovery": {
     "sessionInitialization": [
@@ -332,11 +334,13 @@
       "preparation": ["site.analytics.schema"],
       "operations": [
         "site.analytics.breakdown",
-        "site.analytics.crossBreakdown"
+        "site.analytics.crossBreakdown",
+        "site.analytics.explore"
       ],
       "decisionBranches": [
         "Validate dimensions against the selected analytics schema.",
-        "Use cross-breakdown when the question requires two dimensions."
+        "Use cross-breakdown when the question requires two dimensions.",
+        "Use site.analytics.explore with source=visit for custom measures and dimensions; read its operation schema first and preserve per-group distinct counts and ratios."
       ],
       "result": "Report ranked segments, selected metrics, filters, and the portion of traffic represented."
     },
@@ -409,7 +413,8 @@
         "site.analytics.journeyEventDetail"
       ],
       "decisionBranches": [
-        "Use summary and timeseries for aggregate questions; use search and detail only when record-level investigation is requested."
+        "Use summary and timeseries for aggregate questions; use search and detail only when record-level investigation is requested.",
+        "Use Explore for identity-specific or custom aggregates. Preserve observed eventKey values; Explore normalizes tagged targets. Choose Event or linked Visit grain and do not merge ordinary and system identities sharing a label. Use the selected operation schema to validate field and payload access."
       ],
       "result": "Report event metrics, trend, selected event context, and any pagination limitation."
     },
@@ -673,5 +678,6 @@
     "rateLimit": "For rate limits, follow any documented retry guidance and use bounded retries.",
     "serviceFailure": "For retryable service failures, use bounded retries; otherwise report the service response and request identifier when available.",
     "unsupported": "If the capability, field, filter, or operation is absent from runtime discovery or OpenAPI, say it is unsupported rather than guessing a substitute."
-  }
+  },
+  "skillIndex": "/.well-known/skills/index.json"
 }

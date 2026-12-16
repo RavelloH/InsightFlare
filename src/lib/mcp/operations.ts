@@ -40,6 +40,10 @@ import {
   encodePageCursor,
   paginationBinding,
 } from "@/lib/pagination";
+import {
+  previewResourceCreate,
+  previewResourceUpdate,
+} from "@/lib/resources/mutation/preview";
 import { assertExpectedVersion } from "@/lib/resources/mutation/version";
 
 import { runAnnotation } from "./annotation-resource";
@@ -88,6 +92,7 @@ export const extra = {
       view: z.enum(["definition", "data", "both"]).default("definition"),
       timeRange: AnalyticsTimeRangeInputDtoSchema.optional(),
       includeConfig: z.boolean().optional(),
+      includeReferences: z.boolean().optional(),
       cardId: id.optional(),
     }),
   },
@@ -627,7 +632,7 @@ export async function runExtra(
       } catch {
         throw Error("invalid_input");
       }
-      if (parsed.dryRun) return { valid: true, executed: false };
+      if (parsed.dryRun) return previewResourceCreate("funnel", data);
       if (!parsed.idempotencyKey || !grantId) throw Error("invalid_input");
       const result = await service.execute(
         {
@@ -696,7 +701,8 @@ export async function runExtra(
     } catch {
       throw Error("invalid_input");
     }
-    if (input.dryRun) return { valid: true, executed: false };
+    if (input.dryRun)
+      return previewResourceUpdate("funnel", current.value, data, version);
     const result = await service.execute(
       { ...context, expectedFunnelVersion: version },
       "funnels.update",
@@ -746,7 +752,8 @@ export async function runExtra(
       filterDslVersion: 1,
       filterDsl: data.filterDsl,
     });
-    if (parsed.dryRun) return { valid: true, executed: false };
+    if (parsed.dryRun)
+      return previewResourceCreate("goal", { ...data, name: data.name.trim() });
     if (!parsed.idempotencyKey || !grantId) throw Error("invalid_input");
     const result = await service.execute(
       {
@@ -789,7 +796,18 @@ export async function runExtra(
     filterDslVersion: 1,
     filterDsl: data.filterDsl ?? current.value.filterDsl,
   });
-  if (input.dryRun) return { valid: true, executed: false };
+  if (input.dryRun)
+    return previewResourceUpdate(
+      "goal",
+      current.value,
+      {
+        ...data,
+        ...(data.name !== undefined
+          ? { name: data.name.trim() || current.value.name }
+          : {}),
+      },
+      version,
+    );
   const result = await service.execute(
     { ...context, expectedGoalVersion: version },
     "goals.update",

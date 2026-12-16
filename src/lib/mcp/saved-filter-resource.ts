@@ -8,6 +8,10 @@ import {
   FILTER_DSL_MAX_LENGTH,
   FILTER_DSL_VERSION,
 } from "@/lib/filter-contract";
+import {
+  previewResourceCreate,
+  previewResourceUpdate,
+} from "@/lib/resources/mutation/preview";
 import { createWithReceipt } from "@/lib/resources/mutation/receipts";
 import {
   assertExpectedVersion,
@@ -127,7 +131,7 @@ export async function runSavedFilter(
     if (input.id || input.expectedVersion) throw Error("invalid_input");
     const data = createSavedFilterSchema.parse(input.data);
     validate(data, context.scopes ?? []);
-    if (input.dryRun) return { valid: true, executed: false };
+    if (input.dryRun) return previewResourceCreate("saved_filter", data);
     if (!input.idempotencyKey || !grantId || !actorUserId)
       throw Error("invalid_input");
     const id = await createWithReceipt(
@@ -209,7 +213,8 @@ export async function runSavedFilter(
     ...patch,
   });
   validate(data, context.scopes ?? []);
-  if (input.dryRun) return { valid: true, executed: false };
+  if (input.dryRun)
+    return previewResourceUpdate("saved_filter", row, data, currentVersion);
   const result = await db.run({
     sql:
       "UPDATE saved_filters SET name=?,description=?,visibility=?,scope_preference=?,filter_dsl=?,filter_dsl_version=?,updated_at=unixepoch() WHERE " +

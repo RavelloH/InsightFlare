@@ -4,9 +4,13 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { dispatchApiV1CoreRoute } from "@/lib/api-v1/application/core-dispatcher";
-import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
+import {
+  DASHBOARD_CONFIG_VERSION,
+  dashboardConfigSchema,
+} from "@/lib/custom-dashboards/contract/config";
 import { demoOverviewConfig } from "@/lib/custom-dashboards/demo/store";
 import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
+import { scanVisibleDashboardReferences } from "@/lib/custom-dashboards/server/references";
 import {
   type DashboardAccess,
   runDashboardResource,
@@ -673,6 +677,155 @@ describe("shared dashboard application service", () => {
       },
     });
   }
+  it("limits reference scans to visible dashboards and independently authorized sources", async () => {
+    const { env, database } = fixture();
+    const config = metricConfig(["team-a"]);
+    const slot = config.cards[0].slots.value;
+    slot.type!.definitionId = "goal.converted";
+    slot.bindings[0].source = { type: "site", siteId: "site-a1" };
+    slot.bindings[0].sourceParams = { goalId: "target" };
+    const insert = database.prepare(
+      "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(?,?,?,?,?,?,?,1)",
+    );
+    const add = (
+      id: string,
+      user: string,
+      teamId: string | null,
+      visibility: string,
+      body = config,
+    ) =>
+      insert.run(
+        id,
+        user,
+        teamId,
+        visibility,
+        id,
+        JSON.stringify(body),
+        DASHBOARD_CONFIG_VERSION,
+      );
+    add("a-personal", "owner", null, "private");
+    add("b-private-other", "member", "team-a", "private");
+    add("c-visible-team", "member", "team-a", "team");
+    const inaccessible = structuredClone(config);
+    const extra = structuredClone(config.cards[0]);
+    extra.id = "outside-card";
+    extra.slots.value.bindings[0].id = "outside-binding";
+    extra.slots.value.bindings[0].source = { type: "site", siteId: "site-a2" };
+    inaccessible.cards.push(extra);
+    inaccessible.layout.items.push({ cardId: extra.id, size: "cube" });
+    add("d-hidden-source", "owner", "team-a", "team", inaccessible);
+    add("e-private-other", "member", null, "private");
+    const limitedAccess = {
+      ...access,
+      allowWholeTeam: false,
+      resolveTeam: async (id: string) =>
+        id === "team-a" ? { siteIds: ["site-a1"], scopes } : null,
+    };
+    const target = { type: "goal" as const, siteId: "site-a1", id: "target" };
+    const result = await scanVisibleDashboardReferences(
+      env,
+      limitedAccess,
+      "team-a",
+      target,
+      new AbortController().signal,
+    );
+    expect(result.complete).toBe(false);
+    expect(result.items.map((item) => item.dashboardId).sort()).toEqual([
+      "a-personal",
+      "c-visible-team",
+    ]);
+    expect(JSON.stringify(result)).not.toMatch(
+      /private-other|hidden-source|outside-card/,
+    );
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      scanVisibleDashboardReferences(
+        env,
+        limitedAccess,
+        "team-a",
+        target,
+        controller.signal,
+      ),
+    ).rejects.toThrow("request_cancelled");
+  });
+  it("previews the maximum supported dashboard without writing any resources", async () => {
+    const { env, database } = fixture();
+    const before = database
+      .prepare("SELECT count(*) AS count FROM dashboards")
+      .get();
+    const config = metricConfig(Array(48).fill("team-a"));
+    config.layout.overrides["2"] = {
+      order: ["card-47"],
+      sizes: { "card-47": "fat" },
+    };
+    const result = await runDashboardResource(env, access, "save_resource", {
+      subject: personal,
+      action: "create",
+      dryRun: true,
+      data: { name: "Layout test", config },
+    });
+    expect(result).toMatchObject({
+      valid: true,
+      executed: false,
+      preview: { cardCount: 48, dataExecution: "not_run" },
+    });
+    if (
+      !("preview" in result) ||
+      typeof result.preview !== "object" ||
+      !result.preview
+    )
+      throw Error("missing preview");
+    for (const layout of result.preview.layouts) {
+      expect(layout.placements).toHaveLength(48);
+      const occupied = new Set();
+      for (const card of layout.placements) {
+        expect(card.x + card.columns).toBeLessThanOrEqual(layout.columns);
+        for (let y = card.y; y < card.y + card.rows; y++)
+          for (let x = card.x; x < card.x + card.columns; x++) {
+            const key = x + ":" + y;
+            expect(occupied.has(key)).toBe(false);
+            occupied.add(key);
+          }
+      }
+    }
+    expect(
+      result.preview.layouts.find((x) => x.columns === 2)?.placements[0],
+    ).toMatchObject({ cardId: "card-47", size: "fat" });
+    expect(
+      database.prepare("SELECT count(*) AS count FROM dashboards").get(),
+    ).toEqual(before);
+    expect(
+      JSON.stringify({
+        structuredContent: result,
+        content: [{ type: "text", text: JSON.stringify(result) }],
+      }).length,
+    ).toBeLessThan(60000);
+    config.layout.overrides["2"] = { sizes: { "card-0": "tall" } };
+    await expect(
+      runDashboardResource(env, access, "save_resource", {
+        subject: personal,
+        action: "create",
+        dryRun: true,
+        data: { name: "Invalid layout", config },
+      }),
+    ).rejects.toMatchObject({
+      issues: expect.arrayContaining([
+        {
+          path: [
+            "data",
+            "config",
+            "layout",
+            "overrides",
+            "2",
+            "sizes",
+            "card-0",
+          ],
+          reason: "unsupported-card-size",
+        },
+      ]),
+    });
+  });
   it("requires the correct principal, resource subject and explicit detail selection", async () => {
     const { env } = fixture();
     const shared = await createTeamDashboard(env, "owner", "team");
@@ -768,7 +921,20 @@ describe("shared dashboard application service", () => {
         dryRun: true,
         data: { name: "Test", config },
       }),
-    ).resolves.toEqual({ valid: true, executed: false });
+    ).resolves.toMatchObject({
+      valid: true,
+      executed: false,
+      preview: {
+        configuration: "validated",
+        dataExecution: "not_run",
+        versionReserved: false,
+        layouts: expect.arrayContaining([
+          expect.objectContaining({ columns: 2 }),
+          expect.objectContaining({ columns: 4 }),
+          expect.objectContaining({ columns: 6 }),
+        ]),
+      },
+    });
     await expect(
       runDashboardResource(
         env,

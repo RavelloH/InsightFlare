@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { AgentValidationError } from "@/lib/agent/validation/issues";
 import {
   cardSchema,
   DASHBOARD_CONFIG_VERSION,
@@ -11,6 +12,19 @@ import {
   createDashboardInputSchema,
   updateDashboardInputSchema,
 } from "@/lib/custom-dashboards/contract/resource";
+import { LAYOUT_COLUMN_COUNTS } from "@/lib/custom-dashboards/contract/sizes";
+import {
+  cardIssues,
+  VISUALIZATIONS,
+} from "@/lib/custom-dashboards/contract/visualizations";
+import {
+  effectiveLayoutItems,
+  solveLayout,
+} from "@/lib/custom-dashboards/layout/solver";
+import {
+  type DashboardQuery,
+  readDashboardCardData,
+} from "@/lib/custom-dashboards/server/card-data";
 import {
   configProblem,
   configSources,
@@ -35,6 +49,8 @@ export type DashboardAccess = {
   resolveTeam: (teamId: string) => Promise<TeamAccess | null>;
   /** Only a dynamic team authorization can authorize whole-team data sources. */
   allowWholeTeam: boolean;
+  executeQuery?: DashboardQuery;
+  capturedAtMs?: number;
 };
 type Row = {
   id: string;
@@ -352,8 +368,71 @@ export async function runDashboardResource(
       cursor: hasMore ? (page[processed - 1]?.id ?? null) : null,
     };
   }
+  function layoutPreview(config: DashboardConfig) {
+    return LAYOUT_COLUMN_COUNTS.map((columns) => {
+      const solved = solveLayout(
+        effectiveLayoutItems(config.layout, columns),
+        columns,
+      );
+      const used = solved.placements.reduce(
+        (sum, item) => sum + item.columns * item.rows,
+        0,
+      );
+      return {
+        ...solved,
+        utilization: solved.rows ? used / (columns * solved.rows) : 0,
+      };
+    });
+  }
   async function validate(config: DashboardConfig) {
-    if (configProblem(config)) throw Error("invalid_input");
+    if (configProblem(config)) {
+      const issues: { path: (string | number)[]; reason: string }[] =
+        config.cards.flatMap((card, index) =>
+          cardIssues(card).map((issue) => ({
+            path: ["data", "config", "cards", index, "slots", issue.slotId],
+            reason: issue.kind,
+          })),
+        );
+      const cards = new Map(
+        config.cards.map((card) => [
+          card.id,
+          VISUALIZATIONS[card.visualization.type],
+        ]),
+      );
+      for (const [index, item] of config.layout.items.entries()) {
+        if (!cards.get(item.cardId)?.sizes.includes(item.size))
+          issues.push({
+            path: ["data", "config", "layout", "items", index, "size"],
+            reason: "unsupported-card-size",
+          });
+      }
+      for (const [columns, override] of Object.entries(
+        config.layout.overrides,
+      )) {
+        for (const [cardId, size] of Object.entries(override?.sizes ?? {})) {
+          const definition = cards.get(cardId);
+          if (definition && !definition.sizes.includes(size))
+            issues.push({
+              path: [
+                "data",
+                "config",
+                "layout",
+                "overrides",
+                columns,
+                "sizes",
+                cardId,
+              ],
+              reason: "unsupported-card-size",
+            });
+        }
+      }
+      throw new AgentValidationError(
+        issues.length
+          ? issues
+          : [{ path: ["data", "config"], reason: "invalid-binding-or-filter" }],
+        { topic: "dashboard", item: "bindings" },
+      );
+    }
     if (!(await checkSources(config))) throw Error("denied");
     const json = serializeConfig(config);
     if (json === null) throw Error("response_too_large");
@@ -365,7 +444,19 @@ export async function runDashboardResource(
     if (Object.hasOwn(body, "teamId")) throw Error("invalid_input");
     const data = createDashboardInputSchema.parse({ ...body, teamId });
     const configJson = await validate(data.config);
-    if (input.dryRun) return { valid: true, executed: false };
+    if (input.dryRun)
+      return {
+        valid: true,
+        executed: false,
+        preview: {
+          action: "create",
+          cardCount: data.config.cards.length,
+          layouts: layoutPreview(data.config),
+          configuration: "validated",
+          dataExecution: "not_run",
+          versionReserved: false,
+        },
+      };
     if (!input.idempotencyKey || !access.grantId || !actor)
       throw Error("invalid_input");
     const id = await createWithReceipt(
@@ -405,6 +496,24 @@ export async function runDashboardResource(
   const config = await getConfig(row);
   if (!config) throw Error("unavailable");
   if (operation === "get_resource") {
+    if (input.view === "data" || input.view === "both") {
+      if (!input.cardId || input.includeConfig || !access.executeQuery)
+        throw Error("invalid_input");
+      const card = config.cards.find((card) => card.id === input.cardId);
+      if (!card) throw Error("unavailable");
+      const data = await readDashboardCardData(
+        config,
+        card,
+        access.executeQuery,
+        input.timeRange,
+        access.capturedAtMs ?? Date.now(),
+      );
+      return {
+        data,
+        version: revisionVersion(row.revision),
+        ...(input.view === "both" ? { definition: detail(row, config) } : {}),
+      };
+    }
     if (
       input.view !== "definition" ||
       input.timeRange ||
@@ -457,7 +566,36 @@ export async function runDashboardResource(
   const configJson = patch.config
     ? await validate(patch.config)
     : row.configJson;
-  if (input.dryRun) return { valid: true, executed: false };
+  if (input.dryRun) {
+    const next = patch.config ?? config;
+    const oldCards = new Map(
+      config.cards.map((card) => [card.id, JSON.stringify(card)]),
+    );
+    const nextCards = new Map(
+      next.cards.map((card) => [card.id, JSON.stringify(card)]),
+    );
+    return {
+      valid: true,
+      executed: false,
+      version: revisionVersion(row.revision),
+      preview: {
+        action: "update",
+        cardCount: next.cards.length,
+        layouts: layoutPreview(next),
+        changedFields: Object.keys(patch).filter(
+          (key) => key !== "expectedRevision",
+        ),
+        cardsAdded: [...nextCards.keys()].filter((id) => !oldCards.has(id)),
+        cardsRemoved: [...oldCards.keys()].filter((id) => !nextCards.has(id)),
+        cardsChanged: [...nextCards.keys()].filter(
+          (id) => oldCards.has(id) && oldCards.get(id) !== nextCards.get(id),
+        ),
+        configuration: "validated",
+        dataExecution: "not_run",
+        versionReserved: false,
+      },
+    };
+  }
   const result = await db.run({
     sql: "UPDATE dashboards SET name=?,description=?,icon=?,visibility=?,config_json=?,revision=revision+1,updated_at=unixepoch() WHERE id=? AND team_id IS ? AND owner_user_id=? AND revision=?",
     bindings: [

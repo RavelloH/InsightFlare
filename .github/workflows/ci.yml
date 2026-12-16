@@ -114,6 +114,9 @@ jobs:
       - name: Verify OpenAPI and Skills
         if: ${{ !cancelled() }}
         run: pnpm run check:openapi
+      - name: Verify Agent knowledge contracts
+        if: ${{ !cancelled() }}
+        run: pnpm run check:agent
       - name: Verify schema
         if: ${{ !cancelled() }}
         run: pnpm run check:schema

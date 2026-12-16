@@ -1,4 +1,4 @@
-import { z } from "zod";
+import type { z } from "zod";
 
 import { createAnalysisDefinitionReader } from "@/lib/api-v1/analytics/analysis-definition-reader";
 import {
@@ -10,20 +10,12 @@ import { resolveApiV1Filter } from "@/lib/api-v1/analytics/overview";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { serializedUtf8ByteLength } from "@/lib/api-v1/application/request-budget";
 import { executeBoundedBatch } from "@/lib/api-v1/batch/scheduler";
-import {
-  AnalyticsTimeRangeInputDtoSchema,
-  FilterScopePreferenceDtoSchema,
-  SiteEventFieldValuesQueryDtoSchema,
-  SiteQueryFilterDtoSchema,
-} from "@/lib/api-v1/contract/dto/analytics";
 import { SiteExploreQueryDtoSchema } from "@/lib/api-v1/contract/dto/explore";
 import { createResourceApplicationService } from "@/lib/api-v1/resources/application-service";
 import { createDatabaseRuntime } from "@/lib/db";
 import {
   EVENT_EXPLORE_DEADLINE_MS,
-  eventExploreProjectionDenied,
   exploreProjectionDenied,
-  visitExploreProjectionDenied,
 } from "@/lib/edge/analytics/application/event-explore-policy";
 import {
   analyticsPageSnapshot,
@@ -48,16 +40,9 @@ import {
   assertAnalyticsFilterAccess,
 } from "@/lib/edge/analytics/contract/filter-access";
 import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
-import { EventFieldRefSchema } from "@/lib/edge/analytics/contract/operations/events";
+import { ExploreParamsSchema } from "@/lib/edge/analytics/contract/operations/explore";
 import {
-  ExploreParamsSchema,
-  VISIT_EXPLORE_DIMENSIONS,
-  VISIT_EXPLORE_METRICS,
-  VISIT_EXPLORE_NUMERIC_FIELDS,
-} from "@/lib/edge/analytics/contract/operations/explore";
-import type { AnalyticsPrincipal } from "@/lib/edge/auth/principal";
-import {
-  aggregateFields,
+  type AnalyticsPrincipal,
   includesSite,
   siteAccess,
 } from "@/lib/edge/auth/principal";
@@ -65,782 +50,44 @@ import type { Env } from "@/lib/edge/types";
 import { formatFilterDsl } from "@/lib/filter-contract/filter-dsl";
 
 import {
+  allowedQueryTypes,
+  fields,
+  options,
+  type Principal,
+  query,
+  registry,
+  schemas,
+  type Tool,
+  visible,
+} from "./contract";
+import {
   type DashboardAccess,
-  dashboardWriteSchemas,
   runDashboardResource,
 } from "./dashboard-resource";
+import { describeMcpDiscovery, staticDiscoveryTypes } from "./discovery";
 import { mcpErrorCode, throwMcpAnalyticsError } from "./errors";
+import { describeMcpTool, mcpAuthorizationHints } from "./help";
 import {
-  canUse,
   type Extra,
   extra,
-  goalWriteSchemas,
   requiredScopes,
   resourceOperationScope,
-  resourceSubject,
   runExtra,
-  subject,
 } from "./operations";
+import { projectQueryResult } from "./query-result";
 
-export interface Principal {
-  kind: "oauth" | "apiKey";
-  grantId?: string;
-  keyId?: string;
-  userId?: string;
-  teamId: string;
-  siteIds: string[];
-  scopes: readonly string[];
-}
-const dimension = z.enum(aggregateFields);
-const fields = dimension.options;
-function filterFields(principal: ScopePrincipal) {
-  return [...analyticsFilterFieldsForPrincipal(principal)];
-}
-const registry = {
-  team_sites: {
-    operation: "team-sites",
-    subject: "team",
-    scope: "analytics:read",
-  },
-  comparison: {
-    operation: "comparison",
-    subject: "both",
-    scope: "analytics:read",
-  },
-  comparison_breakdown: {
-    operation: "comparison-breakdown",
-    subject: "site",
-    scope: "analytics:read",
-  },
-  performance_breakdown: {
-    operation: "performance",
-    subject: "site",
-    scope: "analytics:read",
-  },
-  overview: { operation: "overview", subject: "both", scope: "analytics:read" },
-  timeseries: { operation: "trend", subject: "both", scope: "analytics:read" },
-  pages: { operation: "pages", subject: "site", scope: "analytics:read" },
-  referrers: {
-    operation: "referrers",
-    subject: "site",
-    scope: "analytics:read",
-  },
-  filter_values: {
-    operation: "filter-values",
-    subject: "site",
-    scope: "analytics:read",
-  },
-  explore: { operation: "explore", subject: "site", scope: "analytics:read" },
-  event_trend: {
-    operation: "event-trend",
-    subject: "site",
-    scope: "analytics:read",
-  },
-  event_detail: {
-    operation: "event-type-detail",
-    subject: "site",
-    scope: "analytics:read",
-  },
-  event_types: {
-    operation: "event-types",
-    subject: "site",
-    scope: "analytics:read",
-  },
-  event_fields: {
-    operation: "event-fields",
-    subject: "site",
-    scope: "event_schema:read",
-  },
-  event_field_values: {
-    operation: "event-field-values",
-    subject: "site",
-    scope: "event_schema:read",
-  },
-  realtime: { operation: "realtime", subject: "site", scope: "analytics:read" },
-  goal_summary: {
-    operation: "goal-summary",
-    subject: "site",
-    scope: "analysis:read",
-  },
-  goal_timeseries: {
-    operation: "goal-timeseries",
-    subject: "site",
-    scope: "analysis:read",
-  },
-  funnel: {
-    operation: "funnel-analysis",
-    subject: "site",
-    scope: "analysis:read",
-  },
-  channels: { operation: "channels", subject: "site", scope: "analytics:read" },
-  retention: {
-    operation: "retention",
-    subject: "site",
-    scope: "analytics:read",
-  },
-  performance: {
-    operation: "performance",
-    subject: "site",
-    scope: "analytics:read",
-  },
-  events: {
-    operation: "event-summary",
-    subject: "site",
-    scope: "analytics:read",
-  },
-  breakdown: {
-    operation: "dimension",
-    subject: "both",
-    scope: "analytics:read",
-  },
-  cross_breakdown: {
-    operation: "cross-dimension",
-    subject: "site",
-    scope: "analytics:read",
-  },
-} as const;
-const queryTypes = z.enum(
-  Object.keys(registry) as [
-    keyof typeof registry,
-    ...(keyof typeof registry)[],
-  ],
-);
-export function queryScopes(value: unknown) {
-  const q = value as {
-    type?: unknown;
-    filter?: { type?: unknown };
-    params?: { referenceFilter?: { type?: unknown } };
-  } | null;
-  const type = queryTypes.safeParse(q?.type);
-  return [
-    ...(type.success ? [registry[type.data].scope] : []),
-    ...(q?.filter?.type === "saved" ||
-    q?.params?.referenceFilter?.type === "saved"
-      ? ["analysis:read"]
-      : []),
-    ...(type.success && type.data === "event_field_values"
-      ? ["analytics_detail:read"]
-      : []),
-  ];
-}
-const pageLimit = z.number().int().min(1).max(100).default(20);
-const list = { limit: pageLimit, cursor: z.string().max(12288).optional() };
-const interval = z.enum(["hour", "day", "week", "month"]).default("day");
-const resourceId = z.string().min(1).max(120);
-const comparisonParams = z.strictObject({
-  reference: AnalyticsTimeRangeInputDtoSchema,
-  referenceFilter: SiteQueryFilterDtoSchema.nullable()
-    .optional()
-    .describe(
-      "Omit to reuse the current filter; null for an unfiltered reference; otherwise supply a separate filter.",
-    ),
-  metrics: z
-    .array(
-      z.enum([
-        "views",
-        "visitors",
-        "sessions",
-        "events",
-        "bounceRate",
-        "avgDurationMs",
-      ]),
-    )
-    .min(1)
-    .max(6)
-    .default(["views", "sessions", "visitors"]),
-});
-const performanceMetric = z.enum(["ttfb", "fcp", "lcp", "cls", "inp"]);
-const options = {
-  team_sites: z.strictObject({
-    ...list,
-    interval: interval
-      .removeDefault()
-      .optional()
-      .describe("Include per-site trend only when an interval is specified."),
-  }),
-  comparison: comparisonParams.extend({
-    interval: interval.removeDefault().optional(),
-  }),
-  comparison_breakdown: comparisonParams.extend({
-    dimension,
-    ...list,
-  }),
-  performance_breakdown: z.strictObject({
-    dimension: z.literal("geo.country"),
-    metric: performanceMetric,
-    ...list,
-  }),
-  pages: z.strictObject(list),
-  referrers: z.strictObject({
-    ...list,
-    sort: z.enum(["views", "visitors"]).default("views"),
-    direction: z.enum(["asc", "desc"]).default("desc"),
-    search: z.string().max(96).optional(),
-  }),
-  filter_values: z.strictObject({
-    ...list,
-    field: dimension,
-    search: z.string().max(96).optional(),
-  }),
-  explore: ExploreParamsSchema,
-  event_trend: z.strictObject({ interval }),
-  event_types: z.strictObject(list),
-  event_detail: z.strictObject({ eventName: resourceId, interval }),
-  event_fields: z.strictObject({ ...list, eventName: resourceId.optional() }),
-  event_field_values: SiteEventFieldValuesQueryDtoSchema.pick({
-    eventName: true,
-    fieldPath: true,
-    fieldValueType: true,
-    search: true,
-  })
-    .extend(list)
-    .strict(),
-  realtime: z.strictObject({}),
-  goal_summary: z.strictObject({ goalId: resourceId }),
-  goal_timeseries: z.strictObject({ goalId: resourceId, interval }),
-  funnel: z.strictObject({ funnelId: resourceId }),
-  overview: z.strictObject({}),
-  timeseries: z.strictObject({
-    interval: z.enum(["hour", "day", "week", "month"]).default("day"),
-  }),
-  channels: z.strictObject({ limit: pageLimit }),
-  retention: z.strictObject({
-    granularity: z.enum(["day", "week", "month"]).default("day"),
-  }),
-  performance: z.strictObject({
-    mode: z.enum(["summary", "timeseries"]).default("summary"),
-  }),
-  events: z.strictObject({}),
-  breakdown: z.strictObject({ dimension, ...list }),
-  cross_breakdown: z.strictObject({
-    primaryDimension: dimension,
-    secondaryDimension: dimension,
-    primaryLimit: z.number().int().min(1).max(20).default(10),
-    secondaryLimit: z.number().int().min(1).max(10).default(5),
-  }),
-} satisfies Record<keyof typeof registry, z.ZodType>;
+export {
+  type Principal,
+  queryScopes,
+  type QueryType,
+  schemas,
+  type Tool,
+  validateQueryHelpParams,
+  visible,
+} from "./contract";
+export { describeMcpDiscovery } from "./discovery";
+export { describeMcpTool, mcpAuthorizationHints } from "./help";
 
-const query = z.strictObject({
-  type: queryTypes,
-  params: z.record(z.string(), z.unknown()).optional(),
-  subject: z.union([
-    subject,
-    z.strictObject({ type: z.literal("team"), id: resourceId }),
-  ]),
-  mode: z.enum(["execute", "validate", "explain"]).default("execute"),
-  timeRange: AnalyticsTimeRangeInputDtoSchema.default({
-    kind: "preset",
-    preset: "last_7_days",
-  }),
-  filter: SiteQueryFilterDtoSchema.optional(),
-  scope: FilterScopePreferenceDtoSchema,
-});
-export const schemas = {
-  ...(Object.fromEntries(
-    Object.entries(extra).map(([key, v]) => [key, v.schema]),
-  ) as { [K in Extra]: (typeof extra)[K]["schema"] }),
-  get_context: z.strictObject({}),
-  discover: z.strictObject({
-    type: z.enum([
-      "site",
-      "project",
-      "team",
-      "dimension",
-      "resource",
-      "filter_field",
-      "metric",
-      "capability",
-    ]),
-    search: z.string().max(96).default(""),
-    teamId: resourceId
-      .optional()
-      .describe("Filter site discovery to this team."),
-    subject: resourceSubject.optional(),
-    resourceType: z
-      .enum(["goal", "funnel", "saved_filter", "annotation", "dashboard"])
-      .optional(),
-    cursor: z.string().max(12288).optional(),
-    limit: z.number().int().min(1).max(100).default(20),
-  }),
-  query,
-  query_batch: z.strictObject({
-    queries: z
-      .array(
-        query.extend({
-          id: z.string().min(1).max(64),
-          type: queryTypes.exclude(["explore"]),
-        }),
-      )
-      .min(1)
-      .max(8),
-  }),
-  process_filter: z.strictObject({
-    action: z.enum(["validate", "normalize", "convert", "combine", "explain"]),
-    other: SiteQueryFilterDtoSchema.optional(),
-    operator: z.enum(["and", "or"]).optional(),
-    subject,
-    filter: SiteQueryFilterDtoSchema,
-  }),
-  get_help: z.strictObject({
-    item: z.union([queryTypes, z.literal("dashboard")]).optional(),
-    topic: z.string().max(64).optional(),
-    detail: z.enum(["brief", "full", "schema"]).optional(),
-  }),
-};
-export const help = {
-  ...(Object.fromEntries(
-    Object.entries(extra).map(([key, v]) => [key, v.description]),
-  ) as Record<Extra, string>),
-  get_context:
-    "Read the authorization scope and access mode. OAuth user permissions are resolved per target team.",
-  discover:
-    "Search permitted sites by name/domain, or projects by name/domain/slug (OAuth requires teamId). Project discovery uses the shared opaque pagination cursor. Discover team, metrics, dimensions, queries and resources. Resource discovery requires subject and resourceType.",
-  query:
-    "Read aggregate analytics. Use discover capability for site and team queries. Default last_7_days UTC. Use subject {type:'site' or 'team',id}. Get parameters via get_help topic=query and item.",
-  query_batch:
-    "Run up to eight independent queries with unique IDs and one captured clock.",
-  process_filter:
-    "Validate, normalize, explain, combine or convert site filters. DSL, inline and accessible saved references are accepted for permitted fields.",
-  get_help: "List tools or request a tool schema by topic.",
-  create_site:
-    "Create a Web project with a required domain in an explicitly authorized whole team. Preview with dryRun, then execute with an idempotencyKey.",
-  update_site:
-    "Update site metadata with optimistic concurrency using the version from get_resource.",
-  update_site_settings:
-    "Update tracking, privacy or blocking rules using a best-effort KV version check from get_resource; this is not atomic CAS.",
-};
-export type Tool = keyof typeof schemas;
-type ScopePrincipal = Pick<Principal, "kind" | "scopes">;
-export function visible(name: Tool, principal: ScopePrincipal) {
-  return (
-    principal.scopes.includes("analytics:read") &&
-    (!Object.hasOwn(extra, name) || canUse(name as Extra, principal))
-  );
-}
-function allowedQueryTypes(principal: ScopePrincipal) {
-  return queryTypes.options.filter(
-    (type) =>
-      principal.scopes.includes(registry[type].scope) &&
-      (type !== "event_field_values" ||
-        principal.scopes.includes("analytics_detail:read")) &&
-      (registry[type].scope !== "event_schema:read" ||
-        principal.kind === "oauth"),
-  );
-}
-export function mcpAuthorizationHints() {
-  return {
-    method:
-      "Ask the owner to edit this connection in InsightFlare authorization management. New business permissions take effect without reconnecting; a deliberately downscoped credential may remain restricted.",
-    queryScopes: Object.fromEntries(
-      queryTypes.options.map((t) => [
-        t,
-        [
-          ...new Set([
-            ...requiredScopes(registry[t].scope),
-            ...(t === "event_field_values" ? ["analytics_detail:read"] : []),
-          ]),
-        ],
-      ]),
-    ),
-    journeyScopes: requiredScopes("journey:read"),
-    resourceScopes: {
-      "get_resource.site.includeConfig": requiredScopes("site:read"),
-      "get_resource.tracking_settings": requiredScopes("tracking:read"),
-      create_site: requiredScopes("site:write"),
-      update_site: requiredScopes("site:write"),
-      update_site_settings: requiredScopes("tracking:write"),
-    },
-    scopesByTool: Object.fromEntries(
-      Object.entries(extra).map(([tool, entry]) => [
-        tool,
-        requiredScopes(entry.scope),
-      ]),
-    ),
-  };
-}
-const helpSite = { type: "site", id: "<site id>" };
-const helpRange = { kind: "preset", preset: "last_7_days", timeZone: "UTC" };
-function describeExplore(principal: ScopePrincipal) {
-  const context = siteQueryContext(helpSite.id, "api-v1");
-  const allowedFilters = analyticsFilterFieldsForPrincipal(
-    principal,
-    "explore",
-  );
-  const supported = {
-    ...context,
-    policy: { ...context.policy, allowedFilters },
-  };
-  const eventFields = EventFieldRefSchema.options[0].shape.field.options;
-  const linkedVisitFields =
-    EventFieldRefSchema.options[1].shape.field.options.filter(
-      (field) =>
-        !eventExploreProjectionDenied(supported, {
-          measures: [],
-          dimensions: [{ id: "field", field: { kind: "visit", field } }],
-        }),
-    );
-  return {
-    sources: {
-      visit: {
-        grains: ["visit"],
-        metrics: VISIT_EXPLORE_METRICS,
-        dimensions: VISIT_EXPLORE_DIMENSIONS.filter(
-          (field) =>
-            !visitExploreProjectionDenied(supported, {
-              measures: [],
-              dimensions: [{ id: "field", field: { kind: "visit", field } }],
-            }),
-        ),
-        numericFields: VISIT_EXPLORE_NUMERIC_FIELDS.filter(
-          (field) =>
-            !visitExploreProjectionDenied(supported, {
-              dimensions: [],
-              measures: [
-                {
-                  id: "field",
-                  operation: "sum",
-                  field: { kind: "visit", field },
-                },
-              ],
-            }),
-        ),
-      },
-      event: {
-        grains: ["event", "visit"],
-        targetExamples: ["custom:signup", "system:@purchase"],
-        aggregates: ["count", "count_distinct", "sum", "avg", "min", "max"],
-        countEntities: ["event", "visit", "session", "visitor"],
-        dimensions: {
-          event: eventFields,
-          linkedVisit: linkedVisitFields,
-          payloadScalarTypes: allowedFilters.has("event.payload")
-            ? ["string", "number", "boolean"]
-            : [],
-        },
-      },
-    },
-    maxDimensions: 3,
-    maxMeasures: 5,
-    maxPageSize: 100,
-    rawBudget: {
-      days: 90,
-      candidateRows: 20000,
-      groups: 1000,
-      fieldBytes: 512,
-      payloadBytes: 8 * 1024 * 1024,
-      payloadNodes: 200000,
-      deadlineMs: EVENT_EXPLORE_DEADLINE_MS,
-    },
-    savedFilters: principal.scopes.includes("analysis:read"),
-    eventFilterFields: ["event.name", "event.key", "event.source"].filter(
-      (field) => allowedFilters.has(field),
-    ),
-    eventPayload: allowedFilters.has("event.payload"),
-    notes: [
-      "Visit includes visits without events; Event at visit grain counts linked visits only. Standalone events do not create visits or sessions.",
-      "Scope chooses the filter's observation grain and is distinct from both source and result grain.",
-      "Use only listed field shapes; aggregates are recomputed per group, so distinct counts and rates cannot be added across groups.",
-      "Visit bounces are qualifying sessions with exactly one Visit in the entire unfiltered report window. Grouping cannot turn a multi-visit session into a bounce; the rate divides by distinct Visit sessions in the group, and is null with no sessions. The legacy Pages entry metric instead divides entry bounces by entrances.",
-      "Visit Explore reads exact Visit facts; existing Visit hourly rollups do not prove those facts are current. Event budgets apply when the plan reads Event evidence, not to proven Visit-only plans.",
-      "Execute supports comparison and paged results. Keep the complete query unchanged with the returned cursor. The request time is frozen; contents may change as facts arrive.",
-      "OAuth event payload projection/filtering needs analytics_detail:read and event_schema:read. Saved filters require analysis:read.",
-      "Exact money amounts are integer minor-unit text and cannot mix currencies. Queries exceeding bounded range, candidate or result limits fail instead of returning truncated totals.",
-      "Validate/explain do not read facts and do not promise the query fits a cost budget.",
-    ],
-  };
-}
-const queryHelpExample = {
-  type: "overview",
-  subject: helpSite,
-  timeRange: helpRange,
-};
-const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
-  get_context: {
-    example: {},
-    notes: [
-      "OAuth scopes are a ceiling. Discover the effective team and site permissions before querying.",
-    ],
-  },
-  discover: {
-    example: { type: "site", teamId: "<team id>", limit: 20 },
-    notes: [
-      "Use the returned cursor for additional pages. Empty teams are valid.",
-      "Use type resource with a site subject and resourceType to find analysis definitions.",
-    ],
-  },
-  query: {
-    example: queryHelpExample,
-    notes: [
-      "Get query-specific parameters with get_help(topic=query,item=...).",
-      "Absolute end is exclusive; presets use calendar days in the specified IANA time zone.",
-      "Reuse the same time range, subject and filters when continuing a cursor. A frozen time window is not a database snapshot.",
-      "UV and sessions are distinct counts and are not additive across breakdown cells.",
-    ],
-  },
-  query_batch: {
-    example: { queries: [{ id: "overview", ...queryHelpExample }] },
-    notes: [
-      "At most 8 queries; unique IDs are required. Results are independent and partial failures contain an error code.",
-      "A batch shares a clock, not a database snapshot. Use query directly for Explore. Reduce page sizes or split queries when a response is too large.",
-    ],
-  },
-  process_filter: {
-    example: {
-      subject: helpSite,
-      action: "validate",
-      filter: { type: "dsl", expression: 'geo.country eq "US"' },
-    },
-    notes: [
-      "For combine supply other and operator (and/or). Preserve the returned scope when converting.",
-      "Saved filters require analysis:read and resource visibility to the current identity. Discover filter_field for the currently supported fields.",
-    ],
-  },
-  get_help: {
-    example: { topic: "query", item: "team_sites", detail: "schema" },
-    notes: [
-      "Use brief for an overview, full for a workflow example, and schema for exact input definitions.",
-    ],
-  },
-  get_resource: {
-    example: {
-      subject: helpSite,
-      type: "goal",
-      id: "<goal id>",
-      view: "definition",
-    },
-    notes: [
-      "Discover resource IDs first. Use data or both with timeRange to request analysis results.",
-      "For site management metadata pass includeConfig=true with view=definition (site:read). For tracking and privacy settings use type=tracking_settings, id=subject.id, view=definition (tracking:read). The result contains tracking, privacy and canonical blocking-rule fields plus a shared version.",
-    ],
-  },
-  save_resource: {
-    example: {
-      subject: helpSite,
-      type: "goal",
-      action: "create",
-      dryRun: true,
-      data: { name: "US visitors", filterDsl: 'geo.country eq "US"' },
-    },
-    notes: [
-      "Dry run validates without writing. Execute create with a unique idempotencyKey. Update requires id and expectedVersion from get_resource.",
-    ],
-  },
-  delete_resource: {
-    example: { subject: helpSite, type: "goal", id: "<goal id>" },
-    notes: [
-      "First request returns a preview. Repeat with confirmId and expectedVersion to delete or archive.",
-    ],
-  },
-  create_site: {
-    example: {
-      teamId: "<team id>",
-      idempotencyKey: "<unique key>",
-      dryRun: true,
-      data: { name: "Documentation", domain: "docs.example.org" },
-    },
-    notes: [
-      "Only Web is available. Set data.type to web or omit it. A valid domain is required.",
-      "Requires a whole-team grant and owner/admin role. Execution requires idempotencyKey; retry with the same key and payload after an interrupted response.",
-      "A site-only grant cannot create a site, even when it covers every currently existing site.",
-    ],
-  },
-  update_site: {
-    example: {
-      subject: helpSite,
-      id: helpSite.id,
-      expectedVersion: "<version from get_resource>",
-      dryRun: true,
-      data: { name: "Documentation" },
-    },
-    notes: [
-      "Type is read-only. Omit domain to keep the current value; it cannot be cleared.",
-      "Read the site with includeConfig=true first. A stale version returns conflict; fetch the latest version and review before retrying.",
-    ],
-  },
-  update_site_settings: {
-    example: {
-      subject: helpSite,
-      id: helpSite.id,
-      type: "tracking",
-      expectedVersion: "<version from get_resource>",
-      dryRun: true,
-      data: { trackHash: false },
-    },
-    notes: [
-      "Read type=tracking_settings first. Tracking, privacy and blocking writes share one content version. The check bypasses Edge Cache but KV is eventually consistent; concurrent writes can still race.",
-      "When updating allowedDomains, pass the complete list returned in tracking.allowedDomains, including the primary site domain as the first entry.",
-      "For versioned domain/path rules use type=blocking instead of legacy allowedDomains/excludedPaths. Patch only the desired fields; each supplied field replaces its complete rule list. Read blocking.fields for canonical lines and sources. A leading '-' is an allow exception.",
-      "Dry runs validate the patch and visible version without changing settings. A dry run does not reserve a version.",
-    ],
-  },
-  get_tracking_setup: {
-    example: { subject: helpSite },
-    notes: [
-      "Returns only installation methods supported by the running server.",
-    ],
-  },
-  verify_tracking: {
-    example: { subject: helpSite },
-    notes: [
-      "Recent aggregate evidence is best-effort and included only with analysis:read. It does not prove the SDK is installed; no synthetic traffic is sent.",
-    ],
-  },
-  search_records: {
-    example: {
-      subject: helpSite,
-      type: "event",
-      timeRange: helpRange,
-      page: { limit: 20 },
-    },
-    notes: [
-      "Maximum seven days. Visitor/session and related events require journey:read. Pass pagination.nextCursor unchanged for the next page.",
-    ],
-  },
-  get_record: {
-    example: {
-      subject: helpSite,
-      type: "session",
-      id: "<session id>",
-      timeRange: helpRange,
-    },
-    notes: [
-      "Use the same resolved range as the list. Identity, URLs and payload are excluded.",
-    ],
-  },
-  query_system: {
-    example: { type: "task_runs", limit: 20 },
-    notes: [
-      "Use tasks for aggregated performance or task_runs to list individual run IDs. Instance administrator and system:read required.",
-    ],
-  },
-  get_system_detail: {
-    example: { type: "task_run", id: "<run id>" },
-    notes: [
-      "Get a run ID from query_system(type=task_runs). Logs and error messages are excluded.",
-    ],
-  },
-};
-export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
-  const allowedTypes = allowedQueryTypes(principal);
-  const { topic: requested, detail, item } = schemas.get_help.parse(args);
-  if (requested !== undefined && !Object.hasOwn(schemas, requested))
-    throw Error("invalid_topic");
-  const topic = requested as Tool | undefined;
-  if (item === "dashboard") {
-    if (topic !== "save_resource" || !visible(topic, principal))
-      throw Error("invalid_topic");
-    return {
-      item,
-      dataSchemas: dashboardWriteSchemas(),
-      notes: [
-        "Use subject {type:personal} or {type:team,id}. The subject fixes teamId. For updates pass the current revision as expectedVersion. All data sources must be covered by the grant.",
-      ],
-    };
-  }
-  if (item) {
-    if (topic !== "query") throw Error("invalid_topic");
-    return {
-      item,
-      operation: registry[item].operation,
-      available: allowedTypes.includes(item),
-      subject: registry[item].subject,
-      requiredScopes: [
-        ...new Set([
-          ...requiredScopes(registry[item].scope),
-          ...(item === "event_field_values" ? ["analytics_detail:read"] : []),
-        ]),
-      ],
-      params: z.toJSONSchema(options[item], { io: "input" }),
-      scope: registry[item].scope,
-      ...(item === "explore"
-        ? { capabilities: describeExplore(principal) }
-        : {}),
-      ...(item === "team_sites"
-        ? {
-            notes: [
-              "Trends are omitted unless interval is explicitly provided.",
-            ],
-          }
-        : {}),
-      example: {
-        type: item,
-        subject:
-          registry[item].subject === "team"
-            ? { type: "team", id: "<team id>" }
-            : { type: "site", id: "<site id>" },
-        mode: "validate",
-        ...(item === "explore"
-          ? {
-              params: {
-                source: "visit",
-                measures: [
-                  { id: "views", operation: "metric", metric: "views" },
-                ],
-              },
-            }
-          : {}),
-      },
-    };
-  }
-  if (!topic)
-    return {
-      tools: Object.fromEntries(
-        Object.entries(help).filter(([key]) => visible(key as Tool, principal)),
-      ),
-    };
-  if (!visible(topic, principal)) throw Error("denied");
-  return {
-    description: help[topic],
-    ...(detail === "full" ? toolGuides[topic] : {}),
-    ...(topic === "query" || topic === "process_filter"
-      ? {
-          fields: filterFields(principal),
-          savedFilters: principal.scopes.includes("analysis:read"),
-        }
-      : {}),
-    ...(detail === "schema"
-      ? {
-          schema: z.toJSONSchema(schemas[topic], { io: "input" }),
-          ...(topic === "save_resource"
-            ? { dataSchemas: goalWriteSchemas() }
-            : {}),
-          ...(topic === "query"
-            ? {
-                params: Object.fromEntries(
-                  Object.entries(options)
-                    .filter(([key]) => allowedTypes.some((t) => t === key))
-                    .map(([key, value]) => [
-                      key,
-                      z.toJSONSchema(value, { io: "input" }),
-                    ]),
-                ),
-              }
-            : {}),
-        }
-      : {}),
-  };
-}
-export function describeMcpDiscovery(type: string, principal: ScopePrincipal) {
-  if (type === "dimension") return { dimensions: fields };
-  if (type === "metric")
-    return {
-      comparison: comparisonParams.shape.metrics.unwrap().element.options,
-      performance: performanceMetric.options,
-    };
-  if (type === "filter_field") return { fields: filterFields(principal) };
-  if (type === "capability") {
-    const allowedTypes = allowedQueryTypes(principal);
-    return {
-      queries: allowedTypes,
-      teamQueries: allowedTypes.filter((t) => registry[t].subject !== "site"),
-      ...(allowedTypes.includes("explore")
-        ? { explore: describeExplore(principal) }
-        : {}),
-      siteQueries: allowedTypes.filter((t) => registry[t].subject !== "team"),
-    };
-  }
-  throw Error("invalid_input");
-}
 type BatchQuery = z.infer<typeof schemas.query_batch>["queries"][number];
 export async function executeMcpQueryBatch<T>(
   args: unknown,
@@ -1087,6 +334,12 @@ export function toolsFor(
           scope: plan?.scope,
           params,
           executed: false,
+          ...(input.resultFields !== undefined
+            ? {
+                resultFields: input.resultFields,
+                resultFieldValidation: "deferred_until_execution",
+              }
+            : {}),
         };
       }
       const result = await executeAuthorizedExplore({
@@ -1102,9 +355,25 @@ export function toolsFor(
       });
       if (!result.ok) throwMcpAnalyticsError(result.error);
       return {
-        data: result.data,
+        data: projectQueryResult(result.data, input.resultFields),
         meta: {
           ...result.meta,
+          queryType: input.type,
+          operation: "explore",
+          subject: input.subject,
+          requestedScope: input.scope ?? "auto",
+          plannedScope: createScopedFilterPlan(
+            "explore",
+            document,
+            reconcileFilterScopePreferences(
+              input.scope ?? "auto",
+              savedFilterScopePreferenceFromDocument(document) ?? "auto",
+            ),
+          )?.scope,
+          filterApplied: Boolean(document.root),
+          ...(input.resultFields !== undefined
+            ? { resultFields: input.resultFields }
+            : {}),
           resolvedRange: {
             from: new Date(result.meta.time.range.startMs).toISOString(),
             to: new Date(result.meta.time.range.endExclusiveMs).toISOString(),
@@ -1218,7 +487,34 @@ export function toolsFor(
         range,
         scope: plan?.scope,
         params: validated,
+        ...(input.resultFields !== undefined
+          ? {
+              resultFields: input.resultFields,
+              resultFieldValidation: "deferred_until_execution",
+            }
+          : {}),
         executed: false,
+        ...(input.mode === "explain"
+          ? {
+              explanation: {
+                subject: input.subject.type,
+                queryType: input.type,
+                effectiveScope: plan?.scope ?? scopePreference,
+                sourceRequirement: plan?.requiresRawSource
+                  ? "raw_required"
+                  : "runtime_selected",
+                referenceRange: reference,
+                queryExecution: "not_run",
+                limits: [
+                  "Physical source selection, actual cost and data availability are determined at execution time.",
+                  "Validation does not prove an analysis resource exists or that data is available.",
+                ],
+              },
+            }
+          : {
+              checked: ["subject", "parameters", "time_range", "filter_plan"],
+              dataExecution: "not_run",
+            }),
       };
     const base = team
       ? teamQueryContext(teamId, "api-v1", allowedSiteIds)
@@ -1528,19 +824,29 @@ export function toolsFor(
             approximateVisitors: result.meta.approximateVisitors,
           }
         : result.meta;
+    const data =
+      op === "filter-values" &&
+      result.data &&
+      typeof result.data === "object" &&
+      "data" in result.data
+        ? {
+            ...result.data,
+            data: await wrapAnalyticsPage(result.data.data, snapshot),
+          }
+        : await wrapAnalyticsPage(result.data, snapshot);
     return {
-      data:
-        op === "filter-values" &&
-        result.data &&
-        typeof result.data === "object" &&
-        "data" in result.data
-          ? {
-              ...result.data,
-              data: await wrapAnalyticsPage(result.data.data, snapshot),
-            }
-          : await wrapAnalyticsPage(result.data, snapshot),
+      data: projectQueryResult(data, input.resultFields),
       meta: {
         ...meta,
+        queryType: input.type,
+        operation: op,
+        subject: input.subject,
+        requestedScope: input.scope ?? "auto",
+        plannedScope: plan?.scope ?? scopePreference,
+        filterApplied: Boolean(document.root),
+        ...(input.resultFields !== undefined
+          ? { resultFields: input.resultFields }
+          : {}),
         resolvedRange: op === "realtime" ? undefined : range,
         referenceRange: reference ?? undefined,
         savedFilterFingerprint: fingerprints.get(document),
@@ -1550,6 +856,8 @@ export function toolsFor(
   const dashboardAccess: DashboardAccess = {
     scopes: principal.scopes,
     allowWholeTeam: all,
+    capturedAtMs: now,
+    executeQuery: (input) => run(query.parse(input), signal),
     resolveTeam: async (id) => {
       if (id !== teamId) return null;
       const rows = await db.all<{ id: string }>({
@@ -1576,6 +884,7 @@ export function toolsFor(
     if (principal.kind === "apiKey") {
       if (name === "get_resource") {
         const input = extra.get_resource.schema.parse(args);
+        if (input.includeReferences) throw Error("invalid_input");
         if (input.type === "dashboard") {
           if (input.subject.type !== "team") throw Error("unsupported_subject");
           return runDashboardResource(env, dashboardAccess, name, {
@@ -1719,7 +1028,18 @@ export function toolsFor(
               bindings: [teamId],
             }),
           };
-        if (type === "dimension") return { dimensions: fields };
+        if (staticDiscoveryTypes.has(type)) {
+          if (target?.type === "personal") throw Error("unsupported_subject");
+          if (target?.type === "site") await authorize(target.id);
+          if (target?.type === "team" && target.id !== teamId)
+            throw Error("denied");
+          return describeMcpDiscovery(type, principal, {
+            cursor,
+            limit,
+            search,
+            subject: target,
+          });
+        }
         if (type === "resource") {
           if (
             !target ||
@@ -1766,22 +1086,6 @@ export function toolsFor(
               rows.results.length > limit ? rows.results[limit - 1].id : null,
           };
         }
-        if (type === "metric")
-          return {
-            comparison: comparisonParams.shape.metrics.unwrap().element.options,
-            performance: performanceMetric.options,
-          };
-        if (type === "filter_field") return { fields: filterFields(principal) };
-        if (type === "capability")
-          return {
-            queries: allowedTypes,
-            teamQueries: allowedTypes.filter(
-              (t) => registry[t].subject !== "site",
-            ),
-            siteQueries: allowedTypes.filter(
-              (t) => registry[t].subject !== "team",
-            ),
-          };
         if (requestedTeamId && requestedTeamId !== teamId)
           return { sites: [], hasMore: false, cursor: null };
         const rows = await db.all<{ id: string }>({

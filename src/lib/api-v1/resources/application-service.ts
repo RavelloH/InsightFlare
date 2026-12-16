@@ -331,7 +331,7 @@ export function trackingSettings(
     trackWebVitals: settings.performanceSampleRate > 0,
     autoTrackOutboundLinks: settings.autoTrackOutboundLinks,
     trackingStrength: settings.trackingStrength,
-    allowedDomains: [domain, ...settings.domainWhitelist],
+    allowedDomains: [...new Set([domain, ...settings.domainWhitelist])],
     excludedPaths: settings.pathBlacklist,
   };
 }

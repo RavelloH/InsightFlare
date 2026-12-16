@@ -9,6 +9,10 @@ import {
   type SiteAnnotation,
 } from "@/lib/edge/sites/annotations-store";
 import type { Env } from "@/lib/edge/types";
+import {
+  previewResourceCreate,
+  previewResourceUpdate,
+} from "@/lib/resources/mutation/preview";
 import { createWithReceipt } from "@/lib/resources/mutation/receipts";
 import {
   assertExpectedVersion,
@@ -64,7 +68,7 @@ export async function runAnnotation(
     if (input.id || input.expectedVersion) throw Error("invalid_input");
     const parsed = CreateAnnotationBodySchema.parse(input.data);
     const data = { ...parsed, description: parsed.description ?? "" };
-    if (input.dryRun) return { valid: true, executed: false };
+    if (input.dryRun) return previewResourceCreate("annotation", data);
     if (!input.idempotencyKey || !grantId || !actorUserId)
       throw Error("invalid_input");
     const now = Math.floor(Date.now() / 1000);
@@ -102,7 +106,8 @@ export async function runAnnotation(
   }
   assertExpectedVersion(input.expectedVersion, currentVersion);
   const data = UpdateAnnotationBodySchema.parse(input.data);
-  if (input.dryRun) return { valid: true, executed: false };
+  if (input.dryRun)
+    return previewResourceUpdate("annotation", row, data, currentVersion);
   const updated = await store.patch(siteId, row.id, data, row);
   if (!updated) throw Error("conflict");
   return resource(updated);

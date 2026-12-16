@@ -1,0 +1,192 @@
+import type { QueryType, Tool } from "@/lib/mcp/analytics";
+
+export interface McpSkillAdapter {
+  tools: readonly Tool[];
+  steps: readonly string[];
+  queries?: readonly QueryType[];
+  limitations?: readonly string[];
+}
+export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
+  connect_and_authorize: {
+    tools: ["get_context", "discover"],
+    steps: [
+      "Call get_context; inspect current connection permissions and accessMode. No additional API key is needed.",
+      "Discover the requested team or site; verify effective access before acting.",
+    ],
+  },
+  site_inventory: {
+    tools: ["discover", "get_resource"],
+    steps: [
+      "Discover sites with search and optional teamId. Follow cursor if needed.",
+      "Use the returned site ID; get_resource(type=site, includeConfig=true) when site metadata is required and permitted.",
+    ],
+  },
+  site_traffic_overview: {
+    tools: ["query"],
+    steps: [
+      "Discover site; query overview and timeseries with the same range and filter.",
+    ],
+    queries: ["overview", "timeseries"],
+  },
+  team_traffic_overview: {
+    tools: ["query"],
+    steps: [
+      "Discover team; query overview, timeseries and team_sites. Team distinct counts are sums of per-site distinct counts.",
+    ],
+    queries: ["overview", "timeseries", "team_sites"],
+  },
+  site_traffic_comparison: {
+    tools: ["query"],
+    steps: [
+      "Compare current and reference ranges; use comparison_breakdown to investigate changes.",
+    ],
+    queries: ["comparison", "comparison_breakdown"],
+  },
+  team_traffic_comparison: {
+    tools: ["query"],
+    steps: [
+      "Compare aggregate team ranges; use team_sites or per-site comparison for site contributions. Team comparison_breakdown is not available through MCP.",
+    ],
+    queries: ["comparison", "team_sites"],
+  },
+  site_traffic_segmentation: {
+    tools: ["discover", "query"],
+    steps: [
+      "Discover dimensions; run breakdown or cross_breakdown for standard metrics. For custom Visit dimensions and measures read query/explore, use source=visit and validate the intended query before executing. Do not add distinct counts or average group ratios.",
+    ],
+    queries: ["breakdown", "cross_breakdown", "explore"],
+  },
+  team_traffic_segmentation: {
+    tools: ["discover", "query"],
+    steps: ["Discover supported team dimensions; run breakdown."],
+    queries: ["breakdown"],
+  },
+  page_referrer_and_filter_exploration: {
+    tools: ["discover", "query", "process_filter"],
+    steps: [
+      "Use pages, channels and referrers; use filter_values to find candidates and process_filter to validate a filter.",
+    ],
+    queries: ["pages", "channels", "referrers", "filter_values"],
+  },
+  performance_analysis: {
+    tools: ["query"],
+    steps: [
+      "Run performance summary or timeseries; performance_breakdown supports geo.country. Do not assume page-level performance breakdown is available.",
+    ],
+    queries: ["performance", "performance_breakdown"],
+  },
+  event_analysis: {
+    tools: ["query", "search_records", "get_record"],
+    steps: [
+      "Start with events, event_trend and event_types. Preserve eventKey rather than merging equal display names. Use query event_detail for an ordinary observed name; for system identity or custom aggregate dimensions/measures use Explore with observed eventTargets.",
+      "Read query/explore and filter/event_identity. Select source and grain deliberately; validate via query(mode=validate) when filtering on event.key/source. Discover event fields before using payload, and use search_records/get_record only for permitted detail questions.",
+    ],
+    queries: [
+      "events",
+      "event_trend",
+      "event_types",
+      "event_detail",
+      "explore",
+    ],
+  },
+  event_schema_exploration: {
+    tools: ["query"],
+    steps: [
+      "Discover event_types, then event_fields, then event_field_values using the actual path and type. Additional schema/detail permission is required.",
+    ],
+    queries: ["event_types", "event_fields", "event_field_values"],
+  },
+  funnel_analysis_and_management: {
+    tools: [
+      "discover",
+      "get_resource",
+      "save_resource",
+      "delete_resource",
+      "query",
+    ],
+    steps: [
+      "Discover funnel resources; read the definition. Analyze with query funnel. Only when requested, preview a mutation and execute with idempotencyKey or expectedVersion; read back. Preview deletion and confirm exact ID/version.",
+    ],
+    queries: ["funnel"],
+  },
+  goal_analysis_and_management: {
+    tools: [
+      "discover",
+      "get_resource",
+      "save_resource",
+      "delete_resource",
+      "query",
+      "process_filter",
+    ],
+    steps: [
+      "Discover goals and validate the conversion definition. Query goal_summary or goal_timeseries. For requested changes, preview, execute and read back; delete only with exact ID/version confirmation.",
+    ],
+    queries: ["goal_summary", "goal_timeseries"],
+  },
+  site_annotation_management: {
+    tools: ["discover", "get_resource", "save_resource", "delete_resource"],
+    steps: [
+      "Discover annotations; read the current definition. Preview requested writes, confirm deletion explicitly, and verify by reading back.",
+    ],
+  },
+  retention_analysis: {
+    tools: ["query"],
+    steps: [
+      "Query retention with appropriate granularity; distinguish incomplete cohorts from observed zero.",
+    ],
+    queries: ["retention"],
+  },
+  visitor_and_session_investigation: {
+    tools: ["search_records", "get_record"],
+    steps: [
+      "Use a range no longer than seven days. Search permitted visitor/session summaries and related events, then get_record using the same range. Do not identify pseudonymous individuals.",
+    ],
+  },
+  realtime_monitoring: {
+    tools: ["query"],
+    steps: [
+      "Use realtime for the current aggregate snapshot. Specialized realtime record lists are not exposed through MCP; do not substitute historical records as live results.",
+    ],
+    queries: ["realtime"],
+  },
+  saved_filter_inspection: {
+    tools: ["discover", "get_resource", "process_filter"],
+    steps: [
+      "Discover saved_filter resources. Read the selected definition and preserve its scope when applying it.",
+    ],
+  },
+  project_inventory_and_management: {
+    tools: ["discover", "get_resource", "create_site", "update_site"],
+    steps: [
+      "Discover teams, then discover(type=project,teamId) and follow pagination.nextCursor. Read get_resource(type=project,subject={type:site,id},id) for type, stable slug and domain.",
+      "For Web creation use create_site with a whole-team grant, valid domain and type=web or omitted. For changes read site metadata with includeConfig=true and use its version, preview and execute update_site. Verify project identity afterwards.",
+    ],
+    limitations: [
+      "MCP cannot delete projects. The public API has a separately authorized delete operation. Type is immutable; null legacy domain requires repair.",
+    ],
+  },
+  site_management: {
+    tools: ["discover", "get_resource", "create_site", "update_site"],
+    steps: [
+      "Discover an authorized whole team for creation; preview and execute with an idempotency key. For update, read metadata/version and preview the patch. MCP does not support deleting sites.",
+    ],
+  },
+  site_settings_management: {
+    tools: ["get_resource", "update_site", "update_site_settings"],
+    steps: [
+      "Read current tracking_settings and site metadata. Preview requested changes; use latest versions, then verify with a read. Sharing is changed via update_site.",
+    ],
+  },
+  batch_reporting: {
+    tools: ["query_batch"],
+    steps: [
+      "Select up to eight independent queries, each with unique ID and valid parameters. Report partial failures individually.",
+    ],
+  },
+  tracker_installation_and_ingestion: {
+    tools: ["get_tracking_setup", "verify_tracking"],
+    steps: [
+      "Retrieve supported installation instructions. After user installs the script, verify configuration and recent collection evidence. Do not send synthetic traffic.",
+    ],
+  },
+};

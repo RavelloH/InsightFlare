@@ -18,6 +18,7 @@ import {
 import { createDatabaseRuntime } from "@/lib/db";
 import { ensurePublicSlugAvailable } from "@/lib/edge/admin/sites/handler";
 import {
+  previewSiteTrackingConfig,
   readSiteTrackingConfigDirect,
   readSiteTrackingConfigVersioned,
   upsertSiteTrackingConfig,
@@ -27,6 +28,7 @@ import type { Env } from "@/lib/edge/types";
 import { canonicalOrigin } from "@/lib/instance-origin";
 import type { ResolvedGrantAccess } from "@/lib/oauth/grant-access";
 import { createProjectSlug } from "@/lib/project-slug";
+import { previewChanges } from "@/lib/resources/mutation/preview";
 import { createWithReceipt } from "@/lib/resources/mutation/receipts";
 import { assertExpectedVersion } from "@/lib/resources/mutation/version";
 import { normalizeSiteScriptSettings } from "@/lib/site-settings";
@@ -97,7 +99,21 @@ export async function createManagedSite(
   if (input.dryRun) {
     if (publicSlug && !(await ensurePublicSlugAvailable(env, publicSlug)))
       throw Error("conflict");
-    return { valid: true, executed: false };
+    return {
+      valid: true,
+      executed: false,
+      preview: {
+        action: "create",
+        site: {
+          type: data.type ?? "web",
+          name: data.name,
+          domain: data.domain,
+          publicEnabled: data.publicEnabled,
+          publicSlug,
+        },
+        versionReserved: false,
+      },
+    };
   }
   if (!input.idempotencyKey) throw Error("invalid_input");
   if (signal.aborted) throw Error("cancelled");
@@ -225,7 +241,27 @@ export async function updateManagedSite(
       : null;
     if (slug && !(await ensurePublicSlugAvailable(env, slug, siteId)))
       throw Error("conflict");
-    return { valid: true, executed: false, version: current.version };
+    const before = {
+      name: current.data.name,
+      domain: current.data.domain,
+      publicEnabled: current.data.sharing.publicEnabled,
+      publicSlug: current.data.sharing.publicSlug,
+    };
+    const after = {
+      ...before,
+      ...data,
+      publicEnabled: enabled,
+      publicSlug: slug,
+    };
+    return {
+      valid: true,
+      executed: false,
+      version: current.version,
+      preview: {
+        changes: previewChanges(before, after),
+        versionReserved: false,
+      },
+    };
   }
   const result = await createResourceApplicationService(env).execute(
     {
@@ -298,6 +334,32 @@ export async function updateTrackingSettings(
   assertExpectedVersion(input.expectedVersion, current.version);
   if (signal?.aborted) throw Error("cancelled");
 
+  function previewSettings(patch: {
+    siteDomain?: unknown;
+    settings?: unknown;
+    blockingPatch?: unknown;
+  }) {
+    const before = current.data!;
+    const after = previewSiteTrackingConfig(siteId, before, patch);
+    const publicSettings = (config: typeof before) => ({
+      ...trackingSettings(
+        normalizeSiteScriptSettings(config),
+        config.siteDomain,
+      ),
+      ...privacySettings(normalizeSiteScriptSettings(config)),
+      blocking: blockingSettings(config).fields,
+    });
+    return {
+      valid: true,
+      executed: false,
+      version: current.version,
+      preview: {
+        changes: previewChanges(publicSettings(before), publicSettings(after)),
+        versionReserved: false,
+        consistency: "best_effort",
+      },
+    };
+  }
   if (input.type === "blocking") {
     // Use exactly the Web settings rule parser. Do not silently truncate,
     // flatten or reinterpret rule layers.
@@ -306,8 +368,7 @@ export async function updateTrackingSettings(
     } catch {
       throw Error("validation_failed");
     }
-    if (input.dryRun)
-      return { valid: true, executed: false, version: current.version };
+    if (input.dryRun) return previewSettings({ blockingPatch: input.data });
     const next = await upsertSiteTrackingConfigVersioned(
       env,
       siteId,
@@ -332,8 +393,6 @@ export async function updateTrackingSettings(
         rules.fields.paths.source === "versioned")
     )
       throw Error("invalid_input");
-    if (input.dryRun)
-      return { valid: true, executed: false, version: current.version };
     if (signal?.aborted) throw Error("cancelled");
     const settings: Record<string, unknown> = {};
     if (data.trackQuery !== undefined)
@@ -349,6 +408,8 @@ export async function updateTrackingSettings(
       settings.pathBlacklist = data.excludedPaths;
     if (data.trackWebVitals !== undefined)
       settings.performanceSampleRate = data.trackWebVitals ? 100 : 0;
+    if (input.dryRun)
+      return previewSettings({ siteDomain: current.data.siteDomain, settings });
     const next = await upsertSiteTrackingConfigVersioned(
       env,
       siteId,
@@ -365,14 +426,14 @@ export async function updateTrackingSettings(
   }
 
   const data = UpdatePrivacySettingsBodySchema.parse(input.data);
-  if (input.dryRun)
-    return { valid: true, executed: false, version: current.version };
   if (signal?.aborted) throw Error("cancelled");
   const settings: Record<string, unknown> = {};
   if (data.respectDoNotTrack !== undefined)
     settings.ignoreDoNotTrack = !data.respectDoNotTrack;
   if (data.euMode !== undefined)
     settings.trackingStrength = data.euMode ? "weak" : "strong";
+  if (input.dryRun)
+    return previewSettings({ siteDomain: current.data.siteDomain, settings });
   const next = await upsertSiteTrackingConfigVersioned(
     env,
     siteId,
