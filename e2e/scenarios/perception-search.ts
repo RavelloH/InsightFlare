@@ -12,10 +12,7 @@ export function registerPerceptionScenarios(context: E2eContext) {
     const site = context.seed.sites.siteA;
     expect(team).toBeDefined();
     expect(site).toBeDefined();
-    const slug = site!.domain
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/gu, "-")
-      .replace(/^-+|-+$/gu, "");
+    const slug = site!.projectSlug;
     const route = "/zh/app/" + team!.slug + "/" + slug;
     await signIn(page, "owner-a", context.passwords.ownerA);
     await page.goto(route, { waitUntil: "domcontentloaded" });
@@ -132,10 +129,7 @@ export function registerPerceptionScenarios(context: E2eContext) {
   }) => {
     const team = context.seed.teams.teamA!;
     const site = context.seed.sites.siteA!;
-    const slug = site.domain
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/gu, "-")
-      .replace(/^-+|-+$/gu, "");
+    const slug = site.projectSlug;
     await signIn(page, "owner-a", context.passwords.ownerA);
     await page.goto("/zh/app/" + team.slug + "/" + slug + "/pages", {
       waitUntil: "domcontentloaded",
@@ -223,10 +217,7 @@ export function registerPerceptionScenarios(context: E2eContext) {
     const user = context.seed.users.ownerA!;
     const team = context.seed.teams.teamA!;
     const site = context.seed.sites.siteA!;
-    const slug = site.domain
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/gu, "-")
-      .replace(/^-+|-+$/gu, "");
+    const slug = site.projectSlug;
     const route = "/zh/app/" + team.slug + "/" + slug + "/pages";
     await page.goto("/zh/login", { waitUntil: "domcontentloaded" });
     // The legacy IndexedDB schema has only values; the current schema adds meta.
@@ -388,10 +379,7 @@ export function registerPerceptionScenarios(context: E2eContext) {
   }) => {
     const team = context.seed.teams.teamA!;
     const site = context.seed.sites.siteA!;
-    const slug = site.domain
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/gu, "-")
-      .replace(/^-+|-+$/gu, "");
+    const slug = site.projectSlug;
     await signIn(page, "owner-a", context.passwords.ownerA);
     await page.goto("/zh/app/" + team.slug + "/" + slug + "/pages", {
       waitUntil: "domcontentloaded",
@@ -461,10 +449,7 @@ export function registerPerceptionScenarios(context: E2eContext) {
   }) => {
     const team = context.seed.teams.teamA!;
     const site = context.seed.sites.siteA!;
-    const slug = site.domain
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/gu, "-")
-      .replace(/^-+|-+$/gu, "");
+    const slug = site.projectSlug;
     await signIn(page, "owner-a", context.passwords.ownerA);
     await page.goto("/zh/app/" + team.slug, { waitUntil: "domcontentloaded" });
     const trigger = page.getByTestId("perception-search-trigger");
@@ -519,10 +504,7 @@ export function registerPerceptionScenarios(context: E2eContext) {
     test.setTimeout(60_000);
     const team = context.seed.teams.teamA!;
     const site = context.seed.sites.siteA!;
-    const slug = site.domain
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/gu, "-")
-      .replace(/^-+|-+$/gu, "");
+    const slug = site.projectSlug;
     const uuid = "f2b07f9c-8a13-4c26-9f98-3f5bc63aee9c";
     const requests: URL[] = [];
     await signIn(page, "owner-a", context.passwords.ownerA);
@@ -605,10 +587,7 @@ export function registerPerceptionScenarios(context: E2eContext) {
     test.setTimeout(90_000);
     const team = context.seed.teams.teamA!;
     const site = context.seed.sites.siteA!;
-    const slug = site.domain
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/gu, "-")
-      .replace(/^-+|-+$/gu, "");
+    const slug = site.projectSlug;
     const route = "/zh/app/" + team.slug + "/" + slug + "/pages";
     await signIn(page, "owner-a", context.passwords.ownerA);
     await page.goto(route, { waitUntil: "domcontentloaded" });

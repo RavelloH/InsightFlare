@@ -94,17 +94,15 @@ export async function createSiteThroughUi(
   const payload = (await createResponse.json()) as ApiEnvelope<{
     domain: string;
     name: string;
+    projectSlug: string;
     projectType: "web" | "app" | "server";
   }>;
   expect(payload).toMatchObject({
     data: { domain: input.domain, name: input.name, projectType: "web" },
     ok: true,
   });
-  const routeSlug = input.name
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+  const routeSlug = payload.data?.projectSlug;
+  expect(routeSlug).toBeTruthy();
   await expect(page).toHaveURL(
     new RegExp(`/zh/app/${input.teamSlug}/${routeSlug}/settings$`),
   );
