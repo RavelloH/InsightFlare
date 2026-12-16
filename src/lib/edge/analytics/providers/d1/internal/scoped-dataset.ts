@@ -1852,6 +1852,10 @@ function localRelationExpression(
 export function visitReportCanOmitEvents(
   input: Pick<ScopedDatasetCompilerInput, "filters" | "plan">,
 ): boolean {
+  const time = scopedFilterMetadata(input.filters)?.time;
+  // Visit started_at and linked Event occurred_at are not interchangeable when
+  // the planner attaches a distinct observation domain.
+  if (time?.filterRange || time?.filterRangeEmpty) return false;
   const root = input.filters.root;
   if (!root) return true;
   if (input.plan.mode !== "observation" || input.plan.scope !== "event")

@@ -101,7 +101,7 @@ it("uses the same report-window bounce eligibility in Visit Explore and filtered
       team,
     );
     expect(teamSummary.get("site-a")).toMatchObject({
-      views: 2,
+      views: 3,
       sessions: 2,
       bounces: 1,
     });

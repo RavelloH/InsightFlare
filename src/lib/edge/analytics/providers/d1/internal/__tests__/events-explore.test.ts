@@ -9,6 +9,7 @@ import {
 } from "@/lib/db/__tests__/sqlite-d1";
 import { createD1SiteQueryRuntime } from "@/lib/edge/analytics/composition/d1/create-site-runtime";
 import {
+  attachScopedFilterMetadata,
   createQueryTime,
   createScopedFilterPlan,
   EMPTY_FILTER_DOCUMENT,
@@ -1018,6 +1019,19 @@ describe("P2 Visit Explore SQLite oracle", () => {
       input: { kind: "entity-root", entity: "event" },
     };
     expect(visitReportCanOmitEvents({ filters, plan })).toBe(true);
+    const temporalFilters = attachScopedFilterMetadata(filters, {
+      requestedScope: "event",
+      resolvedScope: "event",
+      time: {
+        ...createQueryTime(100, 300, "UTC", 400),
+        filterRange: { startMs: 120 },
+      },
+      plan,
+      siteIds: ["site-a"],
+    });
+    expect(visitReportCanOmitEvents({ filters: temporalFilters, plan })).toBe(
+      false,
+    );
     // The canonical public DSL forbids those operands today, but the planner
     // must not infer independence from the left side if the grammar evolves.
     for (const value of [eventCount, [0, eventCount], { kind: "future" }]) {
