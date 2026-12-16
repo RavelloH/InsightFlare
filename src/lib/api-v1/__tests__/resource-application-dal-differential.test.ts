@@ -269,6 +269,355 @@ describe("API v1 resource Typed DAL differential", () => {
     });
   });
 
+  it("exposes projects through the shared service, HTTP and MCP while preserving historical Web rows in the legacy resource", async () => {
+    const { database, env } = createFixture();
+    database
+      .prepare("UPDATE sites SET project_slug=?, domain='' WHERE id=?")
+      .run("stable-server", "site-b");
+    database
+      .prepare("UPDATE sites SET project_slug=? WHERE id=?")
+      .run("stable-web", "site-a");
+    database
+      .prepare(
+        "INSERT INTO teams (id,name,slug,owner_user_id) VALUES ('team-2','Other','other','owner-1')",
+      )
+      .run();
+    database
+      .prepare(
+        "INSERT INTO sites (id,team_id,name,domain,project_slug) VALUES ('other-site','team-2','Other','','stable-server')",
+      )
+      .run();
+    const service = createResourceApplicationService(env);
+    const context = { teamId: "team-1", siteIds: [] };
+    const projects = await service.execute(
+      context,
+      "projects.list",
+      { page: { limit: 2 } },
+      {},
+    );
+    expect(projects).toMatchObject({
+      ok: true,
+      value: {
+        items: [
+          { id: "site-a", slug: "stable-web" },
+          { id: "site-b", type: "web", domain: null, slug: "stable-server" },
+        ],
+        pagination: { hasMore: true },
+      },
+    });
+    if (!projects.ok) throw Error("expected_project_page");
+    const cursor = projects.value.pagination.nextCursor;
+    expect(
+      await service.execute(
+        context,
+        "projects.list",
+        { page: { limit: 2, cursor } },
+        {},
+      ),
+    ).toMatchObject({
+      ok: true,
+      value: { items: [{ id: "site-c" }, { id: "site-d" }] },
+    });
+    expect(
+      await service.execute(
+        context,
+        "projects.list",
+        { page: { limit: 2, cursor, search: "stable" } },
+        {},
+      ),
+    ).toMatchObject({ ok: false, error: { code: "invalid_cursor" } });
+    expect(
+      await service.execute(
+        { teamId: "team-2", siteIds: [] },
+        "projects.list",
+        { page: { limit: 2, cursor } },
+        {},
+      ),
+    ).toMatchObject({ ok: false, error: { code: "invalid_cursor" } });
+    expect(
+      await service.execute(
+        { teamId: "team-1", siteIds: ["site-a"] },
+        "projects.list",
+        { page: { limit: 2, cursor } },
+        {},
+      ),
+    ).toMatchObject({ ok: false, error: { code: "invalid_cursor" } });
+    expect(
+      await service.execute(
+        context,
+        "projects.list",
+        { page: { limit: 10, search: "stable-server" } },
+        {},
+      ),
+    ).toMatchObject({ ok: true, value: { items: [{ id: "site-b" }] } });
+    expect(
+      await service.execute(context, "sites.list", { page: { limit: 10 } }, {}),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        items: [
+          { id: "site-a" },
+          { id: "site-b", domain: "" },
+          { id: "site-c" },
+          { id: "site-d" },
+        ],
+      },
+    });
+    expect(
+      await service.execute(context, "sites.get", { siteId: "site-b" }, {}),
+    ).toMatchObject({ ok: true, value: { domain: "" } });
+    expect(
+      await service.execute(
+        context,
+        "settings.trackingScript.get",
+        { siteId: "site-b", origin: "https://example.test" },
+        {},
+      ),
+    ).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(
+      await service.execute(
+        context,
+        "projects.get",
+        { projectId: "other-site" },
+        {},
+      ),
+    ).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(
+      await service.execute(
+        { teamId: "team-1", siteIds: ["site-a"] },
+        "projects.get",
+        { projectId: "site-b" },
+        {},
+      ),
+    ).toMatchObject({ ok: false, error: { code: "not_found" } });
+    const principal = {
+      keyId: "key-1",
+      teamId: "team-1",
+      prefix: "if_test",
+      scopes: ["site:read"] as const,
+      siteIds: ["site-b"],
+    };
+    const response = await handlePlannedResourceRoute({
+      request: new Request("https://app.test/api/v1/projects/site-b"),
+      env,
+      principal: { ...principal, scopes: [...principal.scopes] },
+      routeId: "projects.get",
+      projectId: "site-b",
+    });
+    expect(response.status).toBe(200);
+    const { data } = (await response.json()) as { data: unknown };
+    expect(data).toMatchObject({
+      id: "site-b",
+      slug: "stable-server",
+      domain: null,
+    });
+    const { runExtra } = await import("@/lib/mcp/operations");
+    const mcp = await runExtra(
+      "get_resource",
+      {
+        subject: { type: "site", id: "site-b" },
+        type: "project",
+        id: "site-b",
+      },
+      env,
+      "team-1",
+      async (id) => {
+        if (id !== "site-b") throw Error("denied");
+      },
+      new AbortController().signal,
+      Date.now(),
+      undefined,
+      ["analytics:read", "analysis:read"],
+    );
+    expect(mcp).toEqual({ data });
+    const { toolsFor } = await import("@/lib/mcp/analytics");
+    const dispatch = toolsFor(
+      env,
+      {
+        kind: "apiKey",
+        teamId: "team-1",
+        scopes: ["analytics:read"],
+        siteIds: ["site-b"],
+      },
+      new AbortController().signal,
+    );
+    expect(
+      await dispatch("discover", {
+        type: "project",
+        search: "stable",
+        limit: 10,
+      }),
+    ).toMatchObject({
+      items: [{ id: "site-b", domain: null }],
+      pagination: { returned: 1 },
+    });
+    const noAccess = toolsFor(
+      env,
+      {
+        kind: "oauth",
+        teamId: "team-1",
+        scopes: ["analytics:read"],
+        siteIds: [],
+      },
+      new AbortController().signal,
+    );
+    expect(await noAccess("discover", { type: "project" })).toMatchObject({
+      items: [],
+      pagination: { returned: 0 },
+    });
+  });
+
+  it("creates and updates Web projects with real migrated storage and KV settings", async () => {
+    const { database, env } = createFixture();
+    const kv = new Map<string, string>();
+    const boundEnv = {
+      ...env,
+      SITE_SETTINGS_KV: {
+        get: async (key: string) => kv.get(key) ?? null,
+        put: async (key: string, value: string) => {
+          kv.set(key, value);
+        },
+        delete: async (key: string) => {
+          kv.delete(key);
+        },
+      },
+    } as unknown as Env;
+    const service = createResourceApplicationService(boundEnv);
+    const context = { teamId: "team-1", siteIds: [] };
+    const restricted = { teamId: "team-1", siteIds: ["site-a"] };
+    const input = {
+      name: "Webhook Ingestion",
+      domain: "web.test",
+      publicEnabled: false,
+    };
+    expect(
+      await service.execute(restricted, "projects.create", input, {}),
+    ).toMatchObject({ ok: false, error: { code: "forbidden" } });
+    const created = await service.execute(
+      context,
+      "projects.create",
+      input,
+      {},
+    );
+    expect(created).toMatchObject({
+      ok: true,
+      value: { domain: "web.test", type: "web", slug: "webhook-ingestion" },
+    });
+    if (!created.ok) throw Error("expected_created_project");
+    const projectId = created.value.id;
+    expect(
+      database
+        .prepare("SELECT domain,project_slug FROM sites WHERE id=?")
+        .get(projectId),
+    ).toMatchObject({ domain: "web.test", project_slug: "webhook-ingestion" });
+    expect(JSON.parse(kv.get(projectId)!)).toMatchObject({
+      siteDomain: "web.test",
+    });
+    const collision = await service.execute(
+      context,
+      "projects.create",
+      input,
+      {},
+    );
+    expect(collision).toMatchObject({
+      ok: true,
+      value: { domain: "web.test" },
+    });
+    if (!collision.ok) throw Error("expected_second_project");
+    expect(collision.value.slug).not.toBe(created.value.slug);
+    const changed = await service.execute(
+      context,
+      "projects.update",
+      { projectId, name: "Renamed", domain: "example.org" },
+      {},
+    );
+    expect(changed).toMatchObject({
+      ok: true,
+      value: {
+        slug: "webhook-ingestion",
+        domain: "example.org",
+        name: "Renamed",
+      },
+    });
+    expect(JSON.parse(kv.get(projectId)!)).toMatchObject({
+      siteDomain: "example.org",
+    });
+    expect(
+      await service.execute(context, "sites.get", { siteId: projectId }, {}),
+    ).toMatchObject({ ok: true, value: { domain: "example.org" } });
+    expect(
+      await service.execute(
+        context,
+        "projects.update",
+        { projectId, slug: collision.value.slug },
+        {},
+      ),
+    ).toMatchObject({ ok: false, error: { code: "conflict" } });
+    expect(
+      await service.execute(
+        restricted,
+        "projects.update",
+        { projectId, domain: "" },
+        {},
+      ),
+    ).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(
+      await service.execute(
+        context,
+        "projects.update",
+        { projectId, domain: "", slug: "private-ingestion" },
+        {},
+      ),
+    ).toMatchObject({ ok: false, error: { code: "invalid_input" } });
+    expect(JSON.parse(kv.get(projectId)!)).toMatchObject({
+      siteDomain: "example.org",
+    });
+    expect(
+      await service.execute(
+        context,
+        "projects.update",
+        { projectId, slug: "private-ingestion" },
+        {},
+      ),
+    ).toMatchObject({
+      ok: true,
+      value: { domain: "example.org", slug: "private-ingestion" },
+    });
+    database.prepare("UPDATE sites SET domain='' WHERE id=?").run(projectId);
+    expect(
+      await service.execute(
+        context,
+        "projects.update",
+        { projectId, name: "Repaired name" },
+        {},
+      ),
+    ).toMatchObject({
+      ok: true,
+      value: { domain: null, slug: "private-ingestion" },
+    });
+    expect(
+      await service.execute(
+        context,
+        "sites.update",
+        { siteId: projectId, domain: "repaired.test" },
+        {},
+      ),
+    ).toMatchObject({ ok: true, value: { domain: "repaired.test" } });
+    expect(
+      await service.execute(context, "projects.get", { projectId }, {}),
+    ).toMatchObject({
+      ok: true,
+      value: { domain: "repaired.test", slug: "private-ingestion" },
+    });
+    expect(
+      await service.execute(context, "projects.delete", { projectId }, {}),
+    ).toMatchObject({ ok: true });
+    expect(
+      await service.execute(context, "projects.get", { projectId }, {}),
+    ).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(kv.has(projectId)).toBe(false);
+  });
+
   it("supports optional HTTP idempotency and If-Match for goals and funnels", async () => {
     const { env, database } = createFixture();
     database

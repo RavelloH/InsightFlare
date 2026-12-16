@@ -1211,7 +1211,7 @@ realtime:
   eventTime: 事件時間
   eventKind: 事件種類
   eventName: 事件名稱
-  siteId: 站點 ID
+  siteId: "專案 ID"
   traceId: 追蹤 ID
   receivedAt: 接收時間
   startedAt: 開始時間
@@ -1843,12 +1843,12 @@ performance:
   statusColumn: 狀態
 share: {}
 siteSettings:
-  title: 站點設定
-  subtitle: 管理目前站點的基礎資訊與生命週期。
+  title: "專案設定"
+  subtitle: "管理專案資訊、資料蒐集和公開分享。"
   sections:
     basic:
-      title: 基本資訊
-      description: 管理站點身份資訊與公開分享設定。
+      title: "基本資訊"
+      description: "管理專案資訊與公開分享。"
     tracking:
       title: 追蹤設定
       description: 設定追蹤器如何採集造訪與效能資料。
@@ -1861,12 +1861,14 @@ siteSettings:
     danger:
       title: 危險區域
       description: 包含破壞性操作和需要謹慎處理的設定。
-  editTitle: 修改站點資訊
-  editSubtitle: 更新站點名稱和網域。
-  nameLabel: 站點名稱
-  domainLabel: 網域
+  editTitle: "專案資訊"
+  editSubtitle: "修改專案名稱、私人路徑和網域。"
+  nameLabel: "專案名稱"
+  domainLabel: "網域"
+  projectSlugLabel: 私有專案路徑
+  projectSlugHint: 用於團隊內的私有分析網址，與公開分享 Slug 相互獨立。修改後舊私有路徑將不再使用。
   publicSharingTitle: 公開分享
-  publicSharingSubtitle: 設定站點的公開存取連結，啟用後任何人都可透過連結檢視分析資料。
+  publicSharingSubtitle: "設定專案的公開連結。啟用後，任何擁有連結的人都能查看分析資料。"
   publicEnabledLabel: 啟用公開存取
   publicSlugLabel: 公開 Slug
   publicSlugPlaceholder: 例如 my-site
@@ -2152,9 +2154,9 @@ siteSettings:
   save: 儲存修改
   saving: 儲存中...
   transferTitle: 轉移到其他團隊
-  transferSubtitle: 將目前站點遷移到你可管理的其他團隊。
+  transferSubtitle: "將目前專案遷移到你可管理的其他團隊。"
   transferTeamLabel: 目標團隊
-  transfer: 轉移站點
+  transfer: "轉移專案"
   transferring: 轉移中...
   scriptTitle: 安裝統計指令碼
   scriptSubtitle: 將此指令碼新增到你的網站後即可開始採集分析資料。
@@ -2163,22 +2165,23 @@ siteSettings:
   copiedScript: 指令碼已複製。
   loadingScript: 正在載入指令碼...
   scriptUnavailable: 目前無法取得指令碼。
-  deleteTitle: 刪除站點
-  deleteSubtitle: 此操作會將目前站點從團隊中移除。
-  delete: 刪除站點
+  serverOnlyHint: 此專案未設定網域，採僅伺服器模式運作；不會產生瀏覽器指令碼或收集瀏覽器來源資料。
+  deleteTitle: "刪除專案"
+  deleteSubtitle: "此操作會將目前專案從團隊中移除。"
+  delete: "刪除專案"
   deleting: 刪除中...
   deleteConfirm: 該操作不可撤銷，是否繼續？
   toasts:
-    saved: 站點設定已儲存。
-    saveFailed: 站點設定儲存失敗。
-    transferred: 站點已轉移。
-    transferFailed: 站點轉移失敗。
+    saved: "專案設定已儲存。"
+    saveFailed: "專案設定儲存失敗。"
+    transferred: "專案已轉移。"
+    transferFailed: "專案轉移失敗。"
     scriptLoadFailed: 載入指令碼片段失敗。
     settingsLoadFailed: 載入指令碼設定失敗。
     settingsPropagationHint: 設定分發到全球節點可能需要最多 1 小時。
-    deleted: 站點已刪除。
-    deleteFailed: 刪除站點失敗。
-    invalidInput: 請填寫有效的站點名稱和網域。
+    deleted: "專案已刪除。"
+    deleteFailed: "刪除專案失敗。"
+    invalidInput: "請填寫有效的專案名稱。"
 accountSettings:
   displayPreferencesTitle: "輔助顯示"
   displayPreferencesDescription: "調整介面與資料圖表的可辨識度，設定隨帳戶在裝置間同步。"
@@ -2525,7 +2528,7 @@ teamSelect:
   createSuccess: 團隊已建立。
 teamManagement:
   stats:
-    sites: 站點
+    sites: "專案"
     members: 成員
   toasts:
     teamSaved: 團隊設定已儲存。
@@ -2536,8 +2539,8 @@ teamManagement:
     memberRemoveFailed: 移除成員失敗。
     roleChanged: 成員角色已更新。
     roleChangeFailed: 更新成員角色失敗。
-    siteAccessChanged: 成員站點權限已更新。
-    siteAccessChangeFailed: 更新站點權限失敗。
+    siteAccessChanged: "成員專案權限已更新。"
+    siteAccessChangeFailed: "更新專案權限失敗。"
     invalidTeamName: 團隊名稱至少 2 個字元。
     inviteCreated: 邀請連結已建立。
     inviteCreateFailed: 建立邀請連結失敗。
@@ -2551,11 +2554,11 @@ teamManagement:
     ownerTransferFailed: 轉移所有權失敗。
     invalidTransferTarget: 請選擇新的所有者。
   sites:
-    title: 站點總覽
-    subtitle: 聚合檢視該團隊下所有站點的造訪表現。
+    title: "專案總覽"
+    subtitle: "聚合檢視該團隊下所有專案的造訪表現。"
     aggregateTitle: 總造訪量
     pagesPerSession: 每工作階段頁面數
-    noSites: 目前團隊還沒有站點。
+    noSites: "此團隊還沒有專案。"
     openAnalytics: 檢視分析
   widgets:
     title: 小工具
@@ -2589,8 +2592,8 @@ teamManagement:
     summarySection: 摘要
     liveSummaryDescription: 即時確認這條規則會如何執行。
     nameLabel: 名稱
-    siteLabel: 站點
-    chooseSite: 選擇站點
+    siteLabel: "專案"
+    chooseSite: "選擇專案"
     ruleTypeLabel: 規則型別
     recipientLabel: 接收人
     enabledLabel: 啟用
@@ -2621,7 +2624,7 @@ teamManagement:
     cooldownLabel: 冷卻時間
     cooldownDescription: 在這段時間內，不會重複傳送通知。
     noDataHoursLabel: 無資料小時數
-    pleaseChooseSite: 請選擇一個站點。
+    pleaseChooseSite: "請選擇一個專案。"
     pleaseChooseRecipients: 請至少選擇一個接收人。
     ruleCreated: 規則已建立。
     ruleUpdated: 規則已更新。
@@ -2670,7 +2673,7 @@ teamManagement:
     columns:
       name: 名稱
       type: 型別
-      site: 站點
+      site: "專案"
       recipient: 接收人
       schedule: 計劃
       condition: 條件
@@ -2702,7 +2705,7 @@ teamManagement:
       health: 健康
       test: 測試
     ruleTypeDescriptions:
-      report: 定期傳送站點概覽
+      report: "定期傳送專案概覽"
       milestone: 指標達到階段值時通知
       threshold: 指標高於或低於閾值時通知
       change: 指標相對上個週期變化時通知
@@ -2778,13 +2781,13 @@ teamManagement:
     subtitle: 管理目前團隊可公開存取的分享連結。
     enabled: 已啟用
     disabled: 未啟用
-    disabledHint: 未啟用公開存取。前往站點設定開啟。
+    disabledHint: "未啟用公開存取。前往專案設定開啟。"
     viewSettings: 檢視設定
     copyLink: 複製連結
     linkCopied: 連結已複製
-    noSites: 目前團隊還沒有站點。
+    noSites: "此團隊還沒有專案。"
     columns:
-      site: 站點
+      site: "專案"
       domain: 網域
       publicUrl: 公開連結
       status: 狀態
@@ -2801,9 +2804,9 @@ teamManagement:
     namePlaceholder: 生產同步任務
     scopesTitle: 權限
     scopesDescription: API 金鑰永遠不能管理成員、使用者、所有權或其他金鑰。
-    siteScopeTitle: 站點範圍
-    siteScopeDescription: 不選擇站點表示目前團隊所有現有和未來站點。
-    allSites: 全部站點
+    siteScopeTitle: "專案範圍"
+    siteScopeDescription: "不選擇專案表示目前團隊所有現有和未來專案。"
+    allSites: "全部專案"
     expirationLabel: 過期時間
     expiration30: 30 天
     expiration90: 90 天
@@ -2834,8 +2837,8 @@ teamManagement:
       analyticsRead: 讀取分析
       analysisRead: 讀取分析定義
       analysisWrite: 寫入分析定義
-      siteRead: 讀取站點
-      siteWrite: 寫入站點
+      siteRead: "讀取專案"
+      siteWrite: "寫入專案"
       siteConfigRead: 讀取設定
       siteConfigWrite: 寫入設定
       eventsWrite: 寫入事件
@@ -2844,22 +2847,22 @@ teamManagement:
       analyticsRead: 檢視造訪量、訪客、頁面瀏覽等分析資料
       analysisRead: 檢視團隊共享的已儲存篩選器和漏斗定義
       analysisWrite: 建立、更新或刪除漏斗定義
-      siteRead: 檢視站點列表和站點詳情
-      siteWrite: 建立、更新或刪除站點
-      siteConfigRead: 檢視站點設定，如追蹤程式碼、網域允許清單等
-      siteConfigWrite: 修改站點設定，如追蹤強度、路徑黑名單等
+      siteRead: "檢視專案列表和專案詳情"
+      siteWrite: "建立、更新或刪除專案"
+      siteConfigRead: "檢視專案設定，如追蹤程式碼、網域允許清單等"
+      siteConfigWrite: "修改專案設定，如追蹤強度、路徑黑名單等"
       eventsWrite: 透過事件擷取 API 傳送伺服器端自訂事件
       eventsSystemWrite: 傳送購買、退款等可信系統事件（收入資料）
     scopeGroups:
       analytics: 分析
       analysis: 分析定義
-      site: 站點
-      siteConfig: 站點設定
+      site: "專案"
+      siteConfig: "專案設定"
       events: 事件
     columns:
       name: 名稱
       scopes: 權限
-      sites: 站點
+      sites: "專案"
       expires: 過期
       lastUsed: 最近使用
       status: 狀態
@@ -2905,16 +2908,16 @@ teamManagement:
     revokeInvite: 撤銷邀請
     revokeInviteAction: 撤銷「{target}」的邀請
     revokeInviteConfirm: 確認撤銷「{target}」的邀請嗎？該邀請連結將立即失效。
-    siteAccessLabel: 站點權限
-    siteAccessAll: 全部站點
+    siteAccessLabel: "專案權限"
+    siteAccessAll: "全部專案"
     siteAccessRestricted: 限定站點
-    siteAccessSelected: "已選擇 {count} 個站點"
-    siteAccessDescription: 保持為全部站點，或選擇此成員可以存取的具體站點。
-    siteAccessAdmins: 管理員可以存取此團隊內的全部站點。
-    siteAccessDialogTitle: 編輯站點權限
+    siteAccessSelected: "已選擇 {count} 個專案"
+    siteAccessDescription: "保持為全部專案，或選擇此成員可以存取的具體專案。"
+    siteAccessAdmins: "管理員可以存取此團隊內的全部專案。"
+    siteAccessDialogTitle: "編輯專案權限"
     saveSiteAccess: 儲存權限
     cancelSiteAccess: 取消
-    noSitesForAccess: 目前團隊暫無站點。
+    noSitesForAccess: "此團隊還沒有專案。"
     inviteStatuses:
       active: 有效
       used: 已使用
@@ -2926,7 +2929,7 @@ teamManagement:
       email: 電子郵件
       inviteCode: 邀請碼
       role: 角色
-      siteAccess: 站點權限
+      siteAccess: "專案權限"
       joinedAt: 加入時間
       createdAt: 建立時間
       expiresAt: 過期時間
@@ -2939,7 +2942,7 @@ teamManagement:
       member: 成員
 managementNav:
   users: 使用者管理
-  sites: 站點管理
+  sites: "專案管理"
   teams: 團隊管理
   versionUpdates: 版本更新
   scheduledTasks: 排程任務
@@ -3111,23 +3114,24 @@ adminUsers:
     created: 建立時間
     action: 操作
 adminSites:
-  title: 站點管理
-  subtitle: 管理目前團隊下的站點。
+  title: 專案管理
+  subtitle: 管理目前團隊的專案。
   team: 團隊
-  createTitle: 新建站點
-  createSubtitle: 新建後可直接進入分析頁面。
-  name: 站點名稱
+  createTitle: 建立專案
+  createSubtitle: 選擇專案類型，再填寫專案資訊。
+  name: 專案名稱
   domain: 網域
+  serverOnly: 未填寫網域
   publicSlug: 公開 Slug（可選）
-  create: 建立站點
-  creating: 建立中...
-  listTitle: 站點列表
-  listSubtitle: 目前團隊下所有站點。
-  noData: 暫無站點資料。
-  loadFailed: 載入站點失敗。
-  createSuccess: 站點建立成功。
-  createFailed: 站點建立失敗。
-  invalidInput: 請填寫有效的站點名稱和網域。
+  create: 建立專案
+  creating: 建立中…
+  listTitle: 專案清單
+  listSubtitle: 目前團隊的所有專案。
+  noData: 找不到專案。
+  loadFailed: 無法載入專案。
+  createSuccess: 專案已建立。
+  createFailed: 無法建立專案。
+  invalidInput: 請輸入有效的專案名稱。
   open: 開啟分析
   columns:
     name: 名稱
@@ -3641,10 +3645,10 @@ onboarding:
   aeDeployDescription: "建議使用 InsightFlare Deploy 為目前執行個體一鍵啟用 Analytics Engine 並設定存取權限。"
   aeManual: "手動設定"
   aeManualDescription: "如果自行管理部署，也可以手動啟用並設定 Analytics Engine。"
-  welcome: "歡迎使用 InsightFlare，連接你的第一個網站。"
-  firstSite: "新增你的第一個站點"
-  firstSiteDescription: "連接網站，瞭解訪問趨勢、訪客與轉換行為。"
-  noPermission: "你沒有建立站點的權限，請聯絡團隊管理員。"
+  welcome: "歡迎使用 InsightFlare，連接你的第一個專案。"
+  firstSite: "建立第一個專案"
+  firstSiteDescription: "連接網站，瞭解造訪、訪客和轉換情形。"
+  noPermission: "你沒有建立專案的權限，請聯絡團隊管理員。"
   explore: "探索 InsightFlare"
   traffic: "流量分析"
   trafficDescription: "瞭解訪問趨勢與流量來源。"
@@ -3669,8 +3673,8 @@ onboarding:
   deployDocs: "查看部署文件"
 workspace:
   title: 工作台
-  pulseTitle: "網站脈搏"
-  pulseHint: "每格對比該網站訪客與它自己的平常水準。"
+  pulseTitle: "專案動態"
+  pulseHint: "每格對比該專案訪客與它自己的平常水準。"
   pulse:
     usual: "平常水準"
     above: "高於平常"
@@ -3680,25 +3684,25 @@ workspace:
     morning: "早安，{name}"
     afternoon: "午安，{name}"
     evening: "晚安，{name}"
-  allSitesTitle: "全部網站"
-  totalsTitle: "我的網站合計"
-  totalsHint: "你能存取的所有網站，與上一週期相比"
-  summary: "{teams} 個團隊 · {sites} 個網站"
+  allSitesTitle: "所有專案"
+  totalsTitle: "專案總覽"
+  totalsHint: "比較所有可存取專案的上一期資料"
+  summary: "{teams} 個團隊 · {sites} 個專案"
   recentSites: 繼續工作
   attention: 待處理
   noAttention: 沒有需要處理的通知
   viewAllNotifications: 全部通知
-  searchSites: 搜尋網站…
+  searchSites: "搜尋專案…"
   columns:
-    site: 網站
+    site: "專案"
     team: 團隊
     change: 環比
     trend: 趨勢
-  noSites: 還沒有可以存取的網站
-  noMatch: 沒有符合的網站
+  noSites: "你還沒有可存取的專案"
+  noMatch: "沒有符合的專案"
   changesTitle: 明顯變化
-  changesHint: "橫軸為訪客規模，縱軸為較上一週期的變化，超過 ±{percent}% 的網站會被標出。"
-  noChanges: 與上一週期相比，各網站訪客沒有明顯變化
+  changesHint: "橫軸為訪客規模，縱軸為較上一週期的變化，超過 ±{percent}% 的專案會被標出。"
+  noChanges: "與上一週期相比，各專案訪客沒有明顯變化"
   partial: "部分團隊的資料暫時無法載入：{teams}"
   limited: "只顯示前 {count} 個團隊的資料"
   backToWorkspace: 返回個人工作台
@@ -4052,7 +4056,7 @@ search:
   empty: 沒有符合的結果
   unavailable: 目標已不存在，或你已無權存取。
 siteAnnotations:
-  title: "站點標註"
+  title: "專案標註"
   description: "記錄發布、故障等事件，為分析資料提供歷史背景。"
   currentRange: "目前範圍"
   allHistory: "全部歷史"
@@ -4245,3 +4249,78 @@ integrations:
   inactive: "已失效"
   failed: "操作失敗，請重試。"
   developer: "開發者資源"
+projects:
+  list: 專案
+  type: 專案類型
+  chooseType: 選擇專案類型
+  chooseTypeDescription: 依照要分析的產品與資料接入方式，選擇專案類型。
+  webDetails: 網站專案詳細資料
+  next: 下一步
+  back: 上一步
+  unavailable: 尚未開放
+  features: 功能
+  dataCollection: 資料接入
+  analytics: 分析功能
+  tools: 共用工具
+  invalidDomain: 請輸入有效的網域，例如 example.com。
+  missingDomainHint: 請補上網域，以啟用此專案的瀏覽器追蹤。
+  demoCreated: 示範專案已建立，變更不會儲存。
+  eventFilters: 事件篩選
+  advancedFilters: "進階篩選"
+  types:
+    web:
+      name: 網站
+      description: 透過瀏覽器 SDK 蒐集造訪與使用者操作，也能從瀏覽器或伺服器回報業務事件。
+      useCases: 適用於官網、部落格、網路商店和網頁應用程式。
+    app:
+      name: 應用程式
+      description: 透過原生 SDK 蒐集應用程式的使用情況，也能從伺服器補充業務事件。
+      useCases: 適用於行動應用程式、桌面軟體、遊戲與命令列工具。
+    server:
+      name: 服務
+      description: 透過驗證後的 API 從後端回報業務事件與指標，無須追蹤瀏覽器或造訪週期。
+      useCases: 適用於 API、後端服務、排程工作與業務系統。
+  capabilities:
+    webCollection:
+      - 瀏覽器 SDK
+      - 用戶端事件
+      - 伺服器端事件
+    appCollection:
+      - 原生 SDK
+      - 匿名用戶端蒐集
+      - 伺服器端事件
+    appAnalytics:
+      - 應用程式總覽
+      - 即時使用者與工作階段
+      - 活躍使用者
+      - 匿名安裝執行個體
+      - 應用程式工作階段
+      - 使用時長
+      - 留存分析
+      - 自訂事件
+      - 行為漏斗
+      - 事件目標
+      - 地理位置
+      - 裝置與平台
+      - 應用程式版本
+      - 原生效能
+    serverCollection:
+      - 伺服器端事件 API
+      - API 金鑰驗證
+    serverAnalytics:
+      - 事件總覽
+      - 即時事件
+      - 自訂事件
+      - 事件屬性
+      - 業務指標
+      - 事件漏斗
+      - 事件目標
+    tools:
+      - 比較分析
+      - 自訂儀表板
+      - 儲存篩選條件
+      - 公開分享
+      - 嵌入元件
+      - API 與 MCP
+      - 團隊權限
+      - 通知

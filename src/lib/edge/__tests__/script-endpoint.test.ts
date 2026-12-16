@@ -129,6 +129,20 @@ describe("edge script endpoint", () => {
     expect(notFoundResponse.status).toBe(404);
   });
 
+  it("does not issue browser scripts for server-only projects", async () => {
+    readSiteTrackingConfigMock.mockResolvedValueOnce(
+      makeSettings({ siteDomain: "", allowedHostnames: [] }),
+    );
+
+    const response = await handleTrackerScriptRequest(
+      makeRequest({}),
+      makeEnv({ MAIN_SECRET: "main-secret" }),
+    );
+
+    await expect(response.text()).resolves.toBe("Not Found");
+    expect(response.status).toBe(404);
+  });
+
   it("injects site settings into the full SDK and writes cache entries", async () => {
     const cache = {
       match: vi.fn().mockResolvedValue(null),

@@ -11,6 +11,7 @@ import {
   type FunnelResourceSchema,
   type GoalResourceSchema,
   type PrivacySettingsSchema,
+  type ProjectResourceSchema,
   type SharingSettingsSchema,
   type SiteResourceSchema,
   type TrackingScriptSchema,
@@ -47,6 +48,7 @@ import {
 import {
   createSiteWithDefaultSettings,
   deleteSiteData,
+  ensureProjectSlugAvailable,
   ensurePublicSlugAvailable,
 } from "@/lib/edge/admin/sites/handler";
 import {
@@ -78,12 +80,23 @@ import {
   paginationBinding,
 } from "@/lib/pagination";
 import {
+  getProjectSlug,
+  normalizeExplicitProjectSlug,
+} from "@/lib/project-slug";
+import {
+  hasProjectTypeField,
+  isWebProjectInput,
+  normalizeWebDomain,
+  parseProjectType,
+} from "@/lib/project-type";
+import {
   analysisCreateId,
   createAnalysisResource,
 } from "@/lib/resources/mutation/idempotency";
 import { contentVersion } from "@/lib/resources/mutation/version";
 import { DEFAULT_SITE_SCRIPT_SETTINGS } from "@/lib/site-settings";
 type SiteResource = z.infer<typeof SiteResourceSchema>;
+type ProjectResource = z.infer<typeof ProjectResourceSchema>;
 type FunnelResource = z.infer<typeof FunnelResourceSchema>;
 type GoalResource = z.infer<typeof GoalResourceSchema>;
 type TrackingSettings = z.infer<typeof TrackingSettingsSchema>;
@@ -100,6 +113,8 @@ interface SiteRow {
   readonly teamId: string;
   readonly name: string;
   readonly domain: string;
+  readonly projectSlug: string | null;
+  readonly projectType: string;
   readonly publicEnabled: number;
   readonly publicSlug: string | null;
   readonly createdAt: number;
@@ -144,16 +159,19 @@ function decodeResourcePageKey(value: unknown): ResourcePageKey | null {
 }
 async function resourcePaginationBinding(
   context: ApiV1ApplicationContext,
-  operation: "sites" | "funnels" | "goals",
+  operation: "sites" | "projects" | "funnels" | "goals",
   siteId?: string,
+  search?: string,
 ): Promise<string> {
-  return paginationBinding([
+  const binding: unknown[] = [
     "api-v1-resource-pagination-v1",
     operation,
     context.teamId,
     [...new Set(context.siteIds)].sort(),
     siteId ?? null,
-  ]);
+  ];
+  if (operation === "projects") binding.push(search ?? "");
+  return paginationBinding(binding);
 }
 function iso(seconds: number): string {
   return new Date(seconds * 1_000).toISOString();
@@ -180,6 +198,40 @@ export function siteVersion(value: SiteResource, revision: number) {
     value.sharing,
     value.updatedAt,
   ]);
+}
+function projectLinks(projectId: string): Record<string, string> {
+  const encoded = encodeURIComponent(projectId);
+  return {
+    self: "/api/v1/projects/" + encoded,
+    analyticsOverview: "/api/v1/sites/" + encoded + "/analytics/overview",
+  };
+}
+function projectResource(row: SiteRow): ProjectResource {
+  const type = parseProjectType(row.projectType);
+  if (!type) throw Error("invalid_project_type");
+  return {
+    type,
+    id: row.id,
+    teamId: row.teamId,
+    name: row.name,
+    slug: getProjectSlug(row),
+    domain: row.domain.trim() || null,
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+    sharing: {
+      publicEnabled: row.publicEnabled === 1,
+      publicSlug: row.publicSlug,
+    },
+    links: projectLinks(row.id),
+  };
+}
+// Use the same version as legacy site management, captured with the row.
+async function projectResult(row: VersionedSiteRow) {
+  return {
+    ok: true as const,
+    value: projectResource(row),
+    version: await siteVersion(siteResource(row), row.siteVersion),
+  };
 }
 function siteResource(row: SiteRow): SiteResource {
   return {
@@ -338,6 +390,8 @@ async function siteById(
         teamId: matching.columns.team_id,
         name: matching.columns.name,
         domain: matching.columns.domain,
+        projectSlug: matching.columns.project_slug,
+        projectType: matching.columns.project_type,
         publicEnabled: matching.columns.public_enabled,
         publicSlug: matching.columns.public_slug,
         createdAt: matching.columns.created_at,
@@ -429,6 +483,7 @@ function ok<T>(value: T): ApiV1ApplicationOutcome<T, never> {
 function failed(
   code:
     | "not_found"
+    | "precondition_failed"
     | "conflict"
     | "forbidden"
     | "invalid_input"
@@ -459,9 +514,87 @@ export function createResourceApplicationService(
     try {
       const request = input as {
         readonly siteId?: string;
+        readonly projectId?: string;
         readonly funnelId?: string;
         readonly goalId?: string;
       };
+      if (operation === "projects.list") {
+        const value =
+          input as ApiV1ApplicationOperationMap["projects.list"]["input"];
+        const search = value.page.search?.trim().toLowerCase() ?? "";
+        const binding = await resourcePaginationBinding(
+          context,
+          "projects",
+          undefined,
+          search,
+        );
+        let cursor: ResourcePageKey | null;
+        try {
+          cursor = await decodePageCursor(
+            env,
+            binding,
+            value.page.cursor,
+            "api-v1-projects",
+            decodeResourcePageKey,
+          );
+        } catch (error) {
+          if (error instanceof InvalidCursorError)
+            return failed("invalid_cursor") as never;
+          throw error;
+        }
+        const allowedSiteIds = [...new Set(context.siteIds)];
+        const siteFilter = allowedSiteIds.length
+          ? " AND id IN (SELECT value FROM json_each(?))"
+          : "";
+        const cursorFilter = cursor
+          ? " AND (created_at < ? OR (created_at = ? AND id > ?))"
+          : "";
+        const sql =
+          "SELECT id, team_id AS teamId, name, domain, project_slug AS projectSlug, project_type AS projectType, " +
+          "public_enabled AS publicEnabled, public_slug AS publicSlug, " +
+          "created_at AS createdAt, updated_at AS updatedAt FROM sites " +
+          "WHERE team_id = ?" +
+          siteFilter +
+          " AND (? = '' OR instr(lower(name), lower(?)) > 0 " +
+          "OR instr(lower(domain), lower(?)) > 0 " +
+          "OR instr(lower(project_slug), lower(?)) > 0)" +
+          cursorFilter +
+          " ORDER BY created_at DESC, id ASC LIMIT ?";
+        const bindings: (string | number | null)[] = [
+          context.teamId,
+          ...(allowedSiteIds.length ? [JSON.stringify(allowedSiteIds)] : []),
+          search,
+          search,
+          search,
+          search,
+          ...(cursor ? [cursor.createdAt, cursor.createdAt, cursor.id] : []),
+          value.page.limit + 1,
+        ];
+        const rows = await createDatabaseRuntime(env.DB).all<SiteRow>({
+          sql,
+          bindings,
+          tag: "projects.list",
+        });
+        const projectRows = (rows.results ?? []).map((row) => {
+          requireResourceId(row, "project");
+          return row;
+        });
+        const page = pageResult(projectRows, value.page.limit);
+        const nextCursor =
+          page.hasMore && page.last
+            ? await encodePageCursor(env, binding, {
+                createdAt: page.last.createdAt,
+                id: page.last.id,
+              })
+            : null;
+        return ok(
+          pageResponse(
+            page.rows.map(projectResource),
+            value.page.limit,
+            nextCursor,
+          ),
+        ) as never;
+      }
       if (operation === "sites.list") {
         const value =
           input as ApiV1ApplicationOperationMap["sites.list"]["input"];
@@ -509,6 +642,8 @@ export function createResourceApplicationService(
           teamId: matching.columns.team_id,
           name: matching.columns.name,
           domain: matching.columns.domain,
+          projectSlug: matching.columns.project_slug,
+          projectType: matching.columns.project_type,
           publicEnabled: matching.columns.public_enabled,
           publicSlug: matching.columns.public_slug,
           createdAt: matching.columns.created_at,
@@ -549,6 +684,8 @@ export function createResourceApplicationService(
         const value =
           input as ApiV1ApplicationOperationMap["sites.create"]["input"];
         if (context.siteIds.length > 0) return failed("forbidden") as never;
+        if (!isWebProjectInput(value) || !normalizeWebDomain(value.domain))
+          return failed("invalid_input") as never;
         const publicSlug = value.publicEnabled
           ? (value.publicSlug ?? null)
           : null;
@@ -567,11 +704,118 @@ export function createResourceApplicationService(
           ? (ok(siteResource(row)) as never)
           : (failed("internal_error") as never);
       }
-      if (!request.siteId || !isAllowed(context, request.siteId)) {
+      if (operation === "projects.create") {
+        const value =
+          input as ApiV1ApplicationOperationMap["projects.create"]["input"];
+        if (context.siteIds.length > 0) return failed("forbidden") as never;
+        if (!isWebProjectInput(value) || !normalizeWebDomain(value.domain))
+          return failed("invalid_input") as never;
+        const publicSlug = value.publicEnabled
+          ? (value.publicSlug ?? null)
+          : null;
+        if (publicSlug && !(await ensurePublicSlugAvailable(env, publicSlug))) {
+          return failed("conflict") as never;
+        }
+        const projectId = await createSiteWithDefaultSettings(env, {
+          teamId: context.teamId,
+          name: value.name,
+          domain: value.domain,
+          publicEnabled: value.publicEnabled,
+          publicSlug,
+        });
+        const row = await siteById(env, { ...context, siteIds: [] }, projectId);
+        return row
+          ? ((await projectResult(row)) as never)
+          : (failed("internal_error") as never);
+      }
+      const siteId = request.siteId ?? request.projectId;
+      if (!siteId || !isAllowed(context, siteId)) {
         return failed("not_found") as never;
       }
-      const site = await siteById(env, context, request.siteId);
+      const site = await siteById(env, context, siteId);
       if (!site) return failed("not_found") as never;
+      if (operation === "projects.get")
+        return (await projectResult(site)) as never;
+      if (operation === "projects.delete") {
+        await deleteSiteData(env, site.id);
+        return ok(undefined) as never;
+      }
+      if (operation === "projects.update") {
+        const value =
+          input as ApiV1ApplicationOperationMap["projects.update"]["input"];
+        if (
+          context.expectedSiteVersion !== undefined &&
+          context.expectedSiteVersion !==
+            (await siteVersion(siteResource(site), site.siteVersion))
+        )
+          return failed("precondition_failed") as never;
+        const slug =
+          value.slug === undefined
+            ? getProjectSlug(site)
+            : normalizeExplicitProjectSlug(value.slug);
+        if (!slug) return failed("invalid_input") as never;
+        if (
+          !(await ensureProjectSlugAvailable(
+            env,
+            context.teamId,
+            slug,
+            site.id,
+          ))
+        ) {
+          return failed("conflict") as never;
+        }
+        const publicEnabled = value.publicEnabled ?? site.publicEnabled === 1;
+        const publicSlug = publicEnabled
+          ? (value.publicSlug ?? site.publicSlug)
+          : null;
+        if (
+          publicSlug &&
+          !(await ensurePublicSlugAvailable(env, publicSlug, site.id))
+        ) {
+          return failed("conflict") as never;
+        }
+        const domain =
+          value.domain === undefined
+            ? site.domain
+            : normalizeWebDomain(value.domain);
+        if (domain === null || hasProjectTypeField(value))
+          return failed("invalid_input") as never;
+        const mutation = await database(env).run(
+          compileD1Mutation(
+            update(schema.sites, (columns) => ({
+              set: {
+                name: param(value.name ?? site.name),
+                domain: param(domain),
+                project_slug: param(slug),
+                public_enabled: param(publicEnabled ? 1 : 0),
+                public_slug: param(publicSlug),
+                updated_at: unixepoch(),
+                site_version: param(site.siteVersion + 1),
+              },
+              where: and(
+                eq(columns.id, param(site.id)),
+                eq(columns.team_id, param(context.teamId)),
+                eq(columns.site_version, param(site.siteVersion)),
+              ),
+            })),
+            { tag: "api_v1.projects.update" },
+          ),
+        );
+        if (mutation.meta.changes !== 1)
+          return failed(
+            context.expectedSiteVersion !== undefined
+              ? "precondition_failed"
+              : "conflict",
+          ) as never;
+        await upsertSiteScriptSettings(env, site.id, { siteDomain: domain });
+        const updated = await siteById(env, context, site.id);
+        return updated
+          ? ((await projectResult(updated)) as never)
+          : (failed("internal_error") as never);
+      }
+      if (operation === "settings.trackingScript.get" && !site.domain.trim()) {
+        return failed("not_found") as never;
+      }
       if (operation.startsWith("annotations.")) {
         return (await executeAuthorizedAnnotationOperation(
           env,
@@ -606,7 +850,12 @@ export function createResourceApplicationService(
         ) {
           return failed("conflict") as never;
         }
-        const domain = value.domain ?? site.domain;
+        const domain =
+          value.domain === undefined
+            ? site.domain
+            : normalizeWebDomain(value.domain);
+        if (domain === null || hasProjectTypeField(value))
+          return failed("invalid_input") as never;
         if (
           context.expectedSiteVersion &&
           context.expectedSiteVersion !==

@@ -8,6 +8,7 @@ import {
   demoSitePublicSlug,
 } from "@/lib/demo/data/site-profiles";
 import { fnv1a, mulberry32, sInt } from "@/lib/demo/generators/utils";
+import { getProjectSlug } from "@/lib/project-slug";
 // ---------------------------------------------------------------------------
 //  Admin data generators (fixed structure)
 // ---------------------------------------------------------------------------
@@ -110,6 +111,8 @@ export function getDemoSites(teamId: string) {
     teamId: s.teamId,
     name: s.name,
     domain: s.domain,
+    projectSlug: getProjectSlug(s),
+    projectType: "web" as const,
     iconPath: s.iconPath,
     publicEnabled: true,
     publicSlug: demoSitePublicSlug(s),

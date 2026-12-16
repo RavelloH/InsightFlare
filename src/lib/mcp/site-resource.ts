@@ -26,6 +26,7 @@ import {
 import type { Env } from "@/lib/edge/types";
 import { canonicalOrigin } from "@/lib/instance-origin";
 import type { ResolvedGrantAccess } from "@/lib/oauth/grant-access";
+import { createProjectSlug } from "@/lib/project-slug";
 import { createWithReceipt } from "@/lib/resources/mutation/receipts";
 import { assertExpectedVersion } from "@/lib/resources/mutation/version";
 import { normalizeSiteScriptSettings } from "@/lib/site-settings";
@@ -118,18 +119,35 @@ export async function createManagedSite(
       key: input.idempotencyKey,
     },
     payload,
-    (id) => ({
-      sql: "INSERT INTO sites(id,team_id,name,domain,public_enabled,public_slug,created_at,updated_at) VALUES(?,?,?,?,?,?,unixepoch(),unixepoch())",
-      bindings: [
-        id,
-        principal.teamId,
-        data.name,
-        data.domain,
-        data.publicEnabled ? 1 : 0,
-        publicSlug,
-      ],
-      tag: "mcp.site_create.insert",
-    }),
+    (id) => {
+      // Choose a stable, unshadowed path in the same statement as the receipt's
+      // insert. A retry must not change the existing site's private slug.
+      const baseSlug = createProjectSlug(data.name, id);
+      return {
+        sql: [
+          "INSERT INTO sites(id,team_id,name,domain,public_enabled,public_slug,project_slug,created_at,updated_at)",
+          "SELECT ?,?,?,?,?,?,candidate.slug,unixepoch(),unixepoch()",
+          "FROM (SELECT ? AS slug, 1 AS priority UNION ALL SELECT ?, 2 UNION ALL SELECT ?, 3) AS candidate",
+          "WHERE NOT EXISTS (SELECT 1 FROM sites WHERE team_id=? AND project_slug=candidate.slug)",
+          "AND NOT EXISTS (SELECT 1 FROM sites WHERE team_id=? AND id=candidate.slug)",
+          "ORDER BY candidate.priority LIMIT 1",
+        ].join(" "),
+        bindings: [
+          id,
+          principal.teamId,
+          data.name,
+          data.domain,
+          data.publicEnabled ? 1 : 0,
+          publicSlug,
+          baseSlug,
+          baseSlug + "-" + id.slice(0, 8),
+          baseSlug + "-" + id,
+          principal.teamId,
+          principal.teamId,
+        ],
+        tag: "mcp.site_create.insert",
+      };
+    },
     {
       resourceId: siteIdFromDigest,
       mapCreateError: async (error) => {

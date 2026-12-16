@@ -7,6 +7,7 @@ import type { MemberData, SiteData } from "@/lib/dashboard-api/client/edge";
 import type { AdminServiceRoute } from "@/lib/dashboard-api/contract/admin-service";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+import { getProjectSlug } from "@/lib/project-slug";
 
 import type { SiteMetricChangeRates } from "./types";
 export function emptyOverviewMetrics() {
@@ -46,18 +47,8 @@ export function changeRateClass(
 export function epochSecondsToMs(value: number): number {
   return value > 0 && value < 100_000_000_000 ? value * 1000 : value;
 }
-export function safeSlug(value: string): string {
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
 export function getSiteSlug(site: SiteData): string {
-  const domain = String(site.domain || "").trim();
-  const candidate = safeSlug(domain);
-  if (candidate.length > 0) return candidate;
-  return site.id.slice(0, 8);
+  return getProjectSlug(site);
 }
 export function withSiteSlug<T extends SiteData>(
   site: T,

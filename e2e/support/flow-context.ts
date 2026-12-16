@@ -39,6 +39,8 @@ export type Site = {
   domain: string;
   id: string;
   name: string;
+  projectSlug: string;
+  projectType?: "web" | "app" | "server";
   publicEnabled: boolean | number;
   publicSlug: string | null;
   teamId: string;

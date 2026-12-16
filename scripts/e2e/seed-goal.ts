@@ -1,4 +1,3 @@
-import { hashCustomEventStringValue } from "../../src/lib/edge/ingest/custom-event-json";
 import {
   type SqlBinding,
   VISIT_D1_COLUMNS,
@@ -91,30 +90,25 @@ function visitSql(input: GoalSeedInput, row: VisitBindingRow): string {
   );
   return `INSERT OR IGNORE INTO visits (${VISIT_D1_COLUMNS.join(", ")}) VALUES (${values.join(", ")});`;
 }
-function customEventSql(
+function goalEventSql(
   input: GoalSeedInput,
   eventId: string,
   visitId: string,
   occurredAt: number,
-): string[] {
+): string {
   const site = sqlLiteral(input.siteId);
   const event = sqlLiteral(eventId);
   const visit = sqlLiteral(visitId);
   const eventName = sqlLiteral(input.eventName);
   const sitePk = `(SELECT site_pk FROM site_identities WHERE site_id = ${site})`;
-  const eventNameId = `(SELECT id FROM custom_event_names WHERE site_pk = ${sitePk} AND name = ${eventName})`;
-  const eventPk = `(SELECT event_pk FROM custom_events WHERE event_id = ${event})`;
-  const rootPathId = `(SELECT id FROM custom_event_json_paths WHERE site_pk = ${sitePk} AND path = '/')`;
-  const planPathId = `(SELECT id FROM custom_event_json_paths WHERE site_pk = ${sitePk} AND path = '/plan')`;
-  const planKeyId = `(SELECT id FROM custom_event_json_keys WHERE site_pk = ${sitePk} AND "key" = 'plan')`;
-  const proHash = sqlLiteral(hashCustomEventStringValue("pro"));
-
+  const eventNameId = `(SELECT id FROM event_names WHERE owner_scope = ${sitePk} AND name = ${eventName})`;
+  const properties = JSON.stringify({ plan: "pro" });
+  // D1 exec splits on newlines; return one complete statement on each line.
   return [
-    `INSERT INTO custom_events (event_id, site_id, site_pk, visit_id, event_name_id, occurred_at, received_at, sequence, node_count, value_count, user_id, created_at) SELECT ${event}, ${site}, ${sitePk}, ${visit}, ${eventNameId}, ${sqlLiteral(occurredAt)}, ${sqlLiteral(occurredAt)}, 0, 2, 1, NULL, ${sqlLiteral(occurredAt)} FROM visits WHERE site_pk = ${sitePk} AND visit_id = ${visit} LIMIT 1;`,
-    `INSERT OR IGNORE INTO custom_event_json_nodes (event_pk, node_id, parent_node_id, key_id, path_id, value_type, member_order, array_index, depth) VALUES (${eventPk}, 1, NULL, NULL, ${rootPathId}, 4, NULL, NULL, 0);`,
-    `INSERT OR IGNORE INTO custom_event_json_nodes (event_pk, node_id, parent_node_id, key_id, path_id, value_type, member_order, array_index, depth) VALUES (${eventPk}, 2, 1, ${planKeyId}, ${planPathId}, 1, 0, NULL, 1);`,
-    `INSERT OR IGNORE INTO custom_event_json_values (event_pk, node_id, site_id, event_name_id, path_id, occurred_at, scope_node_id, value_type, string_value, string_hash, number_value, boolean_value, site_pk) VALUES (${eventPk}, 2, ${site}, ${eventNameId}, ${planPathId}, ${sqlLiteral(occurredAt)}, NULL, 1, 'pro', ${proHash}, NULL, NULL, ${sitePk});`,
-  ];
+    `INSERT INTO events (site_pk, event_id, event_name_id, occurred_at, received_at, sequence, source, visit_id, properties_json, node_count, payload_bytes)`,
+    `SELECT ${sitePk}, ${event}, ${eventNameId}, ${sqlLiteral(occurredAt)}, ${sqlLiteral(occurredAt)}, 0, 'browser', ${visit}, ${sqlLiteral(properties)}, 2, ${new TextEncoder().encode(properties).byteLength}`,
+    `FROM visits WHERE site_pk = ${sitePk} AND visit_id = ${visit} LIMIT 1;`,
+  ].join(" ");
 }
 export function buildGoalSeed(input: GoalSeedInput): string {
   const visitorA = `${input.runId}-goal-visitor-a`;
@@ -153,13 +147,10 @@ export function buildGoalSeed(input: GoalSeedInput): string {
   const sql = [
     `PRAGMA foreign_keys = ON;`,
     `INSERT OR IGNORE INTO site_identities (site_id) VALUES (${sqlLiteral(input.siteId)});`,
-    `INSERT INTO custom_event_names (site_id, name, site_pk, created_at, last_seen_at) VALUES (${sqlLiteral(input.siteId)}, ${sqlLiteral(input.eventName)}, (SELECT site_pk FROM site_identities WHERE site_id = ${sqlLiteral(input.siteId)}), ${sqlLiteral(input.nowMs)}, ${sqlLiteral(input.nowMs)}) ON CONFLICT(site_pk, name) DO UPDATE SET last_seen_at = excluded.last_seen_at;`,
-    `INSERT INTO custom_event_json_keys (site_id, "key", site_pk, created_at, last_seen_at) VALUES (${sqlLiteral(input.siteId)}, 'plan', (SELECT site_pk FROM site_identities WHERE site_id = ${sqlLiteral(input.siteId)}), ${sqlLiteral(input.nowMs)}, ${sqlLiteral(input.nowMs)}) ON CONFLICT(site_pk, "key") DO UPDATE SET last_seen_at = excluded.last_seen_at;`,
-    `INSERT INTO custom_event_json_paths (site_id, path, site_pk, created_at, last_seen_at) VALUES (${sqlLiteral(input.siteId)}, '/', (SELECT site_pk FROM site_identities WHERE site_id = ${sqlLiteral(input.siteId)}), ${sqlLiteral(input.nowMs)}, ${sqlLiteral(input.nowMs)}) ON CONFLICT(site_pk, path) DO UPDATE SET last_seen_at = excluded.last_seen_at;`,
-    `INSERT INTO custom_event_json_paths (site_id, path, site_pk, created_at, last_seen_at) VALUES (${sqlLiteral(input.siteId)}, '/plan', (SELECT site_pk FROM site_identities WHERE site_id = ${sqlLiteral(input.siteId)}), ${sqlLiteral(input.nowMs)}, ${sqlLiteral(input.nowMs)}) ON CONFLICT(site_pk, path) DO UPDATE SET last_seen_at = excluded.last_seen_at;`,
+    `INSERT INTO event_names (site_pk, name) VALUES ((SELECT site_pk FROM site_identities WHERE site_id = ${sqlLiteral(input.siteId)}), ${sqlLiteral(input.eventName)}) ON CONFLICT(owner_scope, name) DO NOTHING;`,
     ...rows.map((row) => visitSql(input, row)),
-    ...customEventSql(input, `${input.runId}-goal-event-a`, visitA, firstAt),
-    ...customEventSql(input, `${input.runId}-goal-event-b`, visitB, secondAt),
+    goalEventSql(input, `${input.runId}-goal-event-a`, visitA, firstAt),
+    goalEventSql(input, `${input.runId}-goal-event-b`, visitB, secondAt),
   ];
   return `${sql.join("\n")}\n`;
 }

@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { CREATABLE_PROJECT_TYPE, normalizeWebDomain } from "@/lib/project-type";
+
 import { createEnvelopeSchema, registerSchema } from "./common";
 
 // ─── Output ─────────────────────────────────────────────────────────────
@@ -19,10 +21,18 @@ export const SiteSchema = z
 
 // ─── Input ──────────────────────────────────────────────────────────────
 
+const WebDomainSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(255)
+  .refine((value) => normalizeWebDomain(value) !== null, "Invalid Web domain");
+
 export const SiteCreateInputSchema = z
   .object({
     name: z.string().trim().min(1).max(120),
-    domain: z.string().trim().min(1).max(255),
+    domain: WebDomainSchema,
+    type: z.literal(CREATABLE_PROJECT_TYPE).optional(),
     publicEnabled: z.boolean().default(false),
     publicSlug: z.string().trim().max(120).optional(),
   })
@@ -31,7 +41,7 @@ export const SiteCreateInputSchema = z
 export const SiteUpdateInputSchema = z
   .object({
     name: z.string().trim().min(1).max(120).optional(),
-    domain: z.string().trim().min(1).max(255).optional(),
+    domain: WebDomainSchema.optional(),
     publicEnabled: z.boolean().optional(),
     publicSlug: z.string().trim().max(120).optional(),
   })

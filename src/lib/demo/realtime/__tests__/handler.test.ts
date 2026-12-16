@@ -416,13 +416,13 @@ describe("mock — handleDemoRequest", () => {
       expect(revoked.status).toBe("revoked");
     });
 
-    it("routes demo site writes with fallback body handling", () => {
+    it("validates project updates and rejects missing create bodies", () => {
       const updated = ok(
         handleDemoRequest({
-          path: "/api/private/admin/site",
+          path: "/api/private/admin/sites",
           method: "PATCH",
           body: {
-            siteId: "site-new",
+            siteId: SITE_ID,
             teamId: "demo-team-001",
             name: "Updated",
             domain: "updated.example.test",
@@ -432,21 +432,20 @@ describe("mock — handleDemoRequest", () => {
         }),
       ).data as Record<string, unknown>;
       expect(updated).toMatchObject({
-        id: "site-new",
+        id: SITE_ID,
         name: "Updated",
         domain: "updated.example.test",
         publicEnabled: false,
         publicSlug: "updated",
       });
 
-      const fallback = ok(
+      expect(
         handleDemoRequest({
-          path: "/api/private/admin/site",
+          path: "/api/private/admin/sites",
           method: "POST",
           body: null,
         }),
-      ).data as Record<string, unknown>;
-      expect(fallback.id).toBeTruthy();
+      ).toMatchObject({ ok: false });
     });
 
     it("PATCH /profile tolerates non-object bodies", () => {

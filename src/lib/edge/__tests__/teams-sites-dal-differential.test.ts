@@ -1350,7 +1350,7 @@ describe("Teams and Sites admin Typed DAL differential checks", () => {
 
     const expected = database
       .prepare(
-        "SELECT id,team_id AS teamId,name,domain,public_enabled AS publicEnabled,public_slug AS publicSlug,created_at AS createdAt,updated_at AS updatedAt FROM sites WHERE team_id=? ORDER BY created_at DESC",
+        "SELECT id,team_id AS teamId,name,domain,project_slug AS projectSlug,project_type AS projectType,public_enabled AS publicEnabled,public_slug AS publicSlug,created_at AS createdAt,updated_at AS updatedAt FROM sites WHERE team_id=? ORDER BY created_at DESC",
       )
       .all("team-1");
     const listed = await handleSitesAdmin(
@@ -1378,6 +1378,62 @@ describe("Teams and Sites admin Typed DAL differential checks", () => {
       "site-1",
       expect.objectContaining({ siteDomain: "one.example.test" }),
     );
+  });
+
+  it("rejects type edits and invalid Web writes without side effects, leaving old rows repairable", async () => {
+    const { database, env } = createFixture();
+    const url = new URL("https://app.test/admin/sites");
+    const send = (method: "POST" | "PATCH", body: Record<string, unknown>) =>
+      handleSitesAdmin(request("/admin/sites", method, body), env, url);
+    const before = database.prepare("SELECT * FROM sites ORDER BY id").all();
+    for (const invalid of [
+      { type: "server" },
+      { projectType: "app" },
+      { type: "web", projectType: "other" },
+      { project_type: "server" },
+      { projectType: null },
+      { domain: null },
+      { domain: "" },
+      { domain: " " },
+      { domain: "bad_host" },
+      { domain: "..." },
+      { domain: 42 },
+    ]) {
+      expect(
+        (
+          await send("POST", {
+            teamId: "team-1",
+            name: "Bad",
+            domain: "good.test",
+            ...invalid,
+          })
+        ).status,
+      ).toBe(400);
+      expect(
+        (await send("PATCH", { siteId: "site-1", name: "Bad", ...invalid }))
+          .status,
+      ).toBe(400);
+    }
+    expect(database.prepare("SELECT * FROM sites ORDER BY id").all()).toEqual(
+      before,
+    );
+    expect(mocks.upsertSiteScriptSettings).not.toHaveBeenCalled();
+    database.exec(
+      "UPDATE sites SET domain='',project_slug='stable' WHERE id='site-1'",
+    );
+    expect(
+      (await send("PATCH", { siteId: "site-1", name: "Edited" })).status,
+    ).toBe(200);
+    const fixed = await send("PATCH", {
+      siteId: "site-1",
+      domain: "fixed.example.test",
+    });
+    expect(await responseData(fixed)).toMatchObject({
+      projectType: "web",
+      name: "Edited",
+      domain: "fixed.example.test",
+      projectSlug: "stable",
+    });
   });
 
   it("preserves site create, compensation, and update-before-KV ordering", async () => {
@@ -1415,6 +1471,9 @@ describe("Teams and Sites admin Typed DAL differential checks", () => {
         "INSERT INTO sites (id,team_id,name,domain,public_enabled,public_slug,created_at,updated_at) VALUES (?,?,?,?,?,?,unixepoch(),unixepoch())",
       )
       .run(siteId, "team-1", "Created", "created.example.test", 0, null);
+    legacy.database
+      .prepare("UPDATE sites SET project_slug=? WHERE id=?")
+      .run("created", siteId);
     expect(
       database.prepare("SELECT * FROM sites WHERE id=?").get(siteId),
     ).toEqual(
@@ -1497,12 +1556,13 @@ describe("Teams and Sites admin Typed DAL differential checks", () => {
     ).toEqual({ domain: "updated.example.test" });
     legacy.database
       .prepare(
-        "UPDATE sites SET team_id=?,name=?,domain=?,public_enabled=?,public_slug=?,updated_at=unixepoch(),site_version=site_version+1 WHERE id=?",
+        "UPDATE sites SET team_id=?,name=?,domain=?,project_slug=?,public_enabled=?,public_slug=?,updated_at=unixepoch(),site_version=site_version+1 WHERE id=?",
       )
       .run(
         "team-1",
         "Site One",
         "updated.example.test",
+        "one-example-test",
         1,
         "site-one",
         "site-1",

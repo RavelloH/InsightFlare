@@ -236,10 +236,11 @@ for (const [path, pathItem] of Object.entries(openapi.paths ?? {})) {
         method === "post" &&
         /^\/api\/v1\/sites\/\{siteId\}\/(goals|funnels)$/.test(path);
       const conditionalWrite =
-        ["patch", "delete"].includes(method) &&
-        /^\/api\/v1\/sites\/\{siteId\}\/(goals\/\{goalId\}|funnels\/\{funnelId\})$/.test(
-          path,
-        );
+        (method === "patch" && path === "/api/v1/projects/{projectId}") ||
+        (["patch", "delete"].includes(method) &&
+          /^\/api\/v1\/sites\/\{siteId\}\/(goals\/\{goalId\}|funnels\/\{funnelId\})$/.test(
+            path,
+          ));
       if (
         parameter.name === "Idempotency-Key" &&
         (!idempotentCreate ||
@@ -257,7 +258,7 @@ for (const [path, pathItem] of Object.entries(openapi.paths ?? {})) {
           parameter.required === true)
       ) {
         issues.push(
-          `${key} must not expose If-Match outside an optional Goal/Funnel conditional write header`,
+          `${key} must not expose If-Match outside an optional Project/Goal/Funnel conditional write header`,
         );
       }
     }

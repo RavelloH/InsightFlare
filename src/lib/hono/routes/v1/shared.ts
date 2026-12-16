@@ -22,6 +22,15 @@ export function resourceNotFound(c: Context<AppEnv>): Response {
   );
 }
 
+export function withProjectId(
+  c: Context<AppEnv>,
+  handler: (projectId: string) => Promise<Response>,
+): Promise<Response> | Response {
+  const projectId = c.req.param("projectId");
+  if (!projectId) return resourceNotFound(c);
+  return handler(projectId);
+}
+
 export function withSiteId(
   c: Context<AppEnv>,
   handler: (siteId: string) => Promise<Response>,

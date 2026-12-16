@@ -33,7 +33,14 @@ export function registerPlatformIntegrationScenarios(context: E2eContext) {
     test.setTimeout(60_000);
     await signIn(page, "admin", context.adminPassword);
     await page.goto("/zh/app/manage/system-settings", {
-      waitUntil: "networkidle",
+      waitUntil: "domcontentloaded",
+    });
+    // Readiness is the hydrated settings UI, not network silence (live
+    // dashboard queries and browser asset requests may remain in flight).
+    await expect(
+      page.locator("[data-page-transition]").first(),
+    ).toHaveAttribute("data-page-transition-ready", "true", {
+      timeout: 25_000,
     });
     const analyticsEngine = page.locator("#analytics-engine");
     await expect(

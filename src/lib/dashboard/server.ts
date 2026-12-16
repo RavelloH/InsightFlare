@@ -2,6 +2,7 @@ import "@tanstack/react-start/server-only";
 
 import { getRequest } from "@tanstack/react-start/server";
 
+import type { ProjectContext } from "@/lib/dashboard/project-context";
 import { dashboardSiteContext } from "@/lib/dashboard/site-context";
 import {
   type AccountUserData,
@@ -20,6 +21,7 @@ import {
   enableRequestReadCache,
   memoizeRequestRead,
 } from "@/lib/edge/runtime/request-read-cache";
+import { getProjectSlug } from "@/lib/project-slug";
 export { buildSitePath } from "@/lib/dashboard/paths";
 export interface SiteWithSlug extends SiteData {
   slug: string;
@@ -31,6 +33,7 @@ export interface DashboardContext {
   activeTeam: TeamData;
   sites: SiteWithSlug[];
   activeSite: SiteWithSlug;
+  project: ProjectContext;
 }
 export interface DashboardTeamContext {
   user: AccountUserData;
@@ -46,18 +49,8 @@ export interface DashboardRootContext {
   teamGroups: SessionTeamGroups;
   unreadAttentionCount: number;
 }
-function safeSlug(value: string): string {
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
 export function getSiteSlug(site: SiteData): string {
-  const domain = String(site.domain || "").trim();
-  const candidate = safeSlug(domain);
-  if (candidate.length > 0) return candidate;
-  return site.id.slice(0, 8);
+  return getProjectSlug(site);
 }
 function withSiteSlug(site: SiteData): SiteWithSlug {
   return {

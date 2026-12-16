@@ -88,6 +88,7 @@ import {
   type WorkspaceSortDirection,
 } from "./model";
 import { AttentionRow, ChangeText, greeting } from "./parts";
+import { WorkspaceProjectCreate } from "./workspace-project-create";
 
 const TEAM_LIMIT = WORKSPACE_TEAM_LIMIT;
 type WorkspaceInventory = Record<string, SiteData[] | null>;
@@ -438,6 +439,14 @@ export function WorkspaceClient({
         <AutoResizer>
           <PageHeading
             title={copy.title}
+            actions={
+              <WorkspaceProjectCreate
+                dashboard={dashboard}
+                locale={locale}
+                messages={messages}
+                preview={false}
+              />
+            }
             subtitle={[
               greeting(copy.greetings, now, user.name || user.username),
               formatI18nTemplate(copy.summary, {
@@ -748,7 +757,8 @@ export function WorkspaceClient({
                                           {row.site.name}
                                         </span>
                                         <span className="block truncate font-mono text-[11px] text-muted-foreground">
-                                          {row.site.domain}
+                                          {row.site.domain ||
+                                            messages.adminSites.serverOnly}
                                         </span>
                                       </span>
                                     </Link>

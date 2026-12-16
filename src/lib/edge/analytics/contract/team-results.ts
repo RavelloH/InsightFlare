@@ -1,3 +1,5 @@
+import type { ProjectType } from "@/lib/project-type";
+
 import type {
   OverviewMetrics,
   PageResult,
@@ -9,6 +11,8 @@ export interface TeamSiteRow {
   readonly teamId: string;
   readonly name: string;
   readonly domain: string;
+  readonly projectSlug?: string | null;
+  readonly projectType?: ProjectType;
   readonly publicEnabled: number;
   readonly publicSlug: string | null;
   readonly createdAt: number;

@@ -614,8 +614,16 @@ describe("admin handler low branches", () => {
     const siteUuid = vi
       .spyOn(crypto, "randomUUID")
       .mockReturnValue("00000000-0000-4000-8000-000000000456");
-    const slugCheck = statement({ first: null });
+    const publicSlugCheck = statement({ first: null });
+    const projectSlugCheck = statement({ first: null });
+    const projectIdCheck = statement({ first: null });
     const insertSite = statement();
+    const createdSite = statement({
+      first: {
+        id: "00000000-0000-4000-8000-000000000456",
+        projectSlug: "docs-site",
+      },
+    });
 
     const created = await handleSitesAdmin(
       request(
@@ -627,18 +635,26 @@ describe("admin handler low branches", () => {
           publicEnabled: "on",
         }),
       ),
-      createEnv([slugCheck, insertSite]).env,
+      createEnv([
+        publicSlugCheck,
+        projectSlugCheck,
+        projectIdCheck,
+        insertSite,
+        createdSite,
+      ]).env,
       new URL("https://edge.test/admin/sites"),
     );
     expect(created.status).toBe(200);
     expect(siteUuid).toHaveBeenCalled();
-    expect(insertSite.bind).toHaveBeenCalledWith(
-      "00000000-0000-4000-8000-000000000456",
-      "team-1",
-      "Docs Site",
-      "docs.example.test",
-      1,
-      "docs-site",
+    expect(insertSite.sql).toContain("project_slug");
+    expect(insertSite.bind.mock.calls[0]).toEqual(
+      expect.arrayContaining([
+        "00000000-0000-4000-8000-000000000456",
+        "team-1",
+        "Docs Site",
+        "docs.example.test",
+        "docs-site",
+      ]),
     );
     expect(upsertSiteScriptSettingsMock).toHaveBeenCalledWith(
       expect.anything(),
@@ -648,6 +664,7 @@ describe("admin handler low branches", () => {
         settings: DEFAULT_SITE_SCRIPT_SETTINGS,
       },
     );
+    siteUuid.mockRestore();
 
     const existingSite = statement({
       first: {
@@ -655,18 +672,30 @@ describe("admin handler low branches", () => {
         teamId: "team-1",
         name: "Docs",
         domain: "docs.example.test",
+        projectSlug: null,
         publicEnabled: 0,
         publicSlug: null,
       },
     });
-    const slugCheckUpdate = statement({ first: null });
+    const projectSlugCheckUpdate = statement({ first: null });
+    const projectIdCheckUpdate = statement({ first: null });
+    const publicSlugCheckUpdate = statement({ first: null });
     const updateSite = statement();
     const published = await handleSitesAdmin(
       request(
         "/admin/sites",
-        jsonInit({ siteId: "site-1", publicEnabled: true }, "PATCH"),
+        jsonInit(
+          { siteId: "site-1", publicEnabled: true, projectSlug: "Docs New" },
+          "PATCH",
+        ),
       ),
-      createEnv([existingSite, slugCheckUpdate, updateSite]).env,
+      createEnv([
+        existingSite,
+        projectSlugCheckUpdate,
+        projectIdCheckUpdate,
+        publicSlugCheckUpdate,
+        updateSite,
+      ]).env,
       new URL("https://edge.test/admin/sites"),
     );
     expect(published.status).toBe(200);
@@ -674,6 +703,7 @@ describe("admin handler low branches", () => {
       "team-1",
       "Docs",
       "docs.example.test",
+      "docs-new",
       1,
       "docs",
       1,
@@ -686,6 +716,105 @@ describe("admin handler low branches", () => {
       new URL("https://edge.test/admin/sites?teamId=team-1"),
     );
     expect(configResponse.status).toBe(405);
+  });
+
+  it("rejects clearing a Web domain without changing settings or its private slug", async () => {
+    const existingSite = statement({
+      first: {
+        id: "site-1",
+        teamId: "team-1",
+        name: "Project",
+        domain: "old.example.test",
+        projectSlug: "stable-project",
+        publicEnabled: 0,
+        publicSlug: null,
+      },
+    });
+    const projectSlugCheck = statement({ first: null });
+    const projectIdCheck = statement({ first: null });
+    const updateSite = statement();
+    const env = createEnv([
+      existingSite,
+      projectSlugCheck,
+      projectIdCheck,
+      updateSite,
+    ]);
+
+    const response = await handleSitesAdmin(
+      request(
+        "/admin/sites",
+        jsonInit({ siteId: "site-1", domain: "" }, "PATCH"),
+      ),
+      env.env,
+      new URL("https://edge.test/admin/sites"),
+    );
+
+    expect(response.status).toBe(400);
+    expect(updateSite.bind).not.toHaveBeenCalled();
+    expect(upsertSiteScriptSettingsMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects a team transfer when the private project slug already exists", async () => {
+    const existingSite = statement({
+      first: {
+        id: "site-1",
+        teamId: "team-1",
+        name: "Project",
+        domain: "project.example.test",
+        projectSlug: "stable-project",
+        publicEnabled: 0,
+        publicSlug: null,
+      },
+    });
+    const conflictingSlug = statement({ first: { id: "target-project" } });
+    const env = createEnv([existingSite, conflictingSlug]);
+
+    const response = await handleSitesAdmin(
+      request(
+        "/admin/sites",
+        jsonInit({ siteId: "site-1", teamId: "team-2" }, "PATCH"),
+      ),
+      env.env,
+      new URL("https://edge.test/admin/sites"),
+    );
+
+    expect(response.status).toBe(400);
+    await expect(jsonOf(response)).resolves.toMatchObject({
+      error: { message: "Project slug already exists in this team" },
+    });
+    expect(env.batch).not.toHaveBeenCalled();
+    expect(upsertSiteScriptSettingsMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects creation without a domain and leaves historic empty-domain scripts unavailable", async () => {
+    const created = await handleSitesAdmin(
+      request("/admin/sites", jsonInit({ teamId: "team-1", name: "Legacy" })),
+      createEnv().env,
+      new URL("https://edge.test/admin/sites"),
+    );
+    expect(created.status).toBe(400);
+    expect(upsertSiteScriptSettingsMock).not.toHaveBeenCalled();
+
+    const { handleScriptSnippetAdmin } =
+      await import("@/lib/edge/admin/sites/handler");
+    const snippet = await handleScriptSnippetAdmin(
+      request("/admin/script-snippet?siteId=server-only", { method: "GET" }),
+      createEnv([
+        statement({
+          first: {
+            id: "server-only",
+            teamId: "team-1",
+            name: "Server Project",
+            domain: "",
+            projectSlug: "server-project",
+          },
+        }),
+      ]).env,
+      new URL("https://edge.test/admin/script-snippet?siteId=server-only"),
+    );
+    await expect(jsonOf(snippet)).resolves.toMatchObject({
+      data: { src: "", snippet: "" },
+    });
   });
 
   it("returns default site config and builds script snippets from trimmed edge base URLs", async () => {
@@ -706,7 +835,17 @@ describe("admin handler low branches", () => {
 
     const snippet = await handleScriptSnippetAdmin(
       request("/admin/script-snippet?siteId=site 1", { method: "GET" }),
-      createEnv().env,
+      createEnv([
+        statement({
+          first: {
+            id: "site 1",
+            teamId: "team-1",
+            name: "Docs",
+            domain: "docs.example.test",
+            projectSlug: "docs",
+          },
+        }),
+      ]).env,
       new URL("https://edge.test/admin/script-snippet?siteId=site%201"),
     );
     expect(snippet.status).toBe(200);

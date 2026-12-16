@@ -740,7 +740,7 @@ export function registerNonFunnelCoverageScenarios(context: E2eContext) {
     expect(privateSummary.status).toBe(200);
     expect(privateSummary.payload.data?.summary).toBeDefined();
 
-    const route = `/zh/app/${teamA?.slug}/analytics-a-example-test/goals`;
+    const route = `/zh/app/${teamA?.slug}/e2e-site-a/goals`;
     const cardSummary = page.waitForResponse(
       (response) =>
         response.url().includes("/api/private/goal-summary") &&

@@ -508,7 +508,7 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
       ]),
     );
 
-    await page.goto(`/zh/app/${teamA?.slug}/analytics-a-example-test`, {
+    await page.goto(`/zh/app/${teamA?.slug}/e2e-site-a`, {
       waitUntil: "domcontentloaded",
     });
     await expect(
@@ -525,7 +525,7 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
     });
 
     const dashboardSsr = await page.request.get(
-      `/zh/app/${teamA?.slug}/analytics-a-example-test`,
+      `/zh/app/${teamA?.slug}/e2e-site-a`,
     );
     expect(dashboardSsr.status()).toBe(200);
     const dashboardHtml = await dashboardSsr.text();
@@ -534,7 +534,7 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
       'aria-busy="true" aria-label="Loading"',
     );
 
-    await page.goto(`/zh/app/${teamA?.slug}/analytics-a-example-test/pages`, {
+    await page.goto(`/zh/app/${teamA?.slug}/e2e-site-a/pages`, {
       waitUntil: "domcontentloaded",
     });
     await expect(
@@ -699,7 +699,7 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
       );
       expect(owner.status).toBe(200);
       const team = owner.payload.data!.team;
-      const site = await apiRequest<{ id: string }>(
+      const site = await apiRequest<{ id: string; projectSlug: string }>(
         page,
         "POST",
         "/api/private/admin/sites",
@@ -720,7 +720,7 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           })
         ).status,
       ).toBe(200);
-      const otherSite = await apiRequest<{ id: string }>(
+      const otherSite = await apiRequest<{ id: string; projectSlug: string }>(
         page,
         "POST",
         "/api/private/admin/sites",
@@ -962,8 +962,8 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
         // and the already established channel. The team page is a transit
         // route, not an independent realtime consumer.
         const documentStart = await page.evaluate(() => performance.timeOrigin);
-        const sitePath = teamPath + "/p4-native-example-test";
-        const otherPath = teamPath + "/p4-empty-example-test";
+        const sitePath = teamPath + "/" + site.payload.data!.projectSlug;
+        const otherPath = teamPath + "/" + otherSite.payload.data!.projectSlug;
         const navigate = async (href: string) => {
           const link = page
             .locator('a[href="' + href + '"]')
@@ -1054,7 +1054,7 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
       );
       expect(created.status).toBe(200);
       const team = created.payload.data!.team;
-      const site = await apiRequest<{ id: string }>(
+      const site = await apiRequest<{ id: string; projectSlug: string }>(
         page,
         "POST",
         "/api/private/admin/sites",
@@ -1185,9 +1185,12 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           r.url().includes("includeViewsBaseline=1"),
         );
         const navigationAt = Date.now();
-        await page.goto("/zh/app/" + team.slug + "/preview-example-test", {
-          waitUntil: "domcontentloaded",
-        });
+        await page.goto(
+          "/zh/app/" + team.slug + "/" + site.payload.data!.projectSlug,
+          {
+            waitUntil: "domcontentloaded",
+          },
+        );
         const response = await capture;
         const baselineResponseAt = Date.now();
         expect(response.status()).toBe(200);

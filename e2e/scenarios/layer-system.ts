@@ -437,7 +437,7 @@ export function registerLayerSystemScenarios(context: E2eContext) {
     );
 
     await signIn(page, "admin", context.adminPassword);
-    const base = `/zh/app/${team?.slug}/analytics-a-example-test`;
+    const base = `/zh/app/${team?.slug}/e2e-site-a`;
     const goalRoute = `${base}/goals`;
     const funnelRoute = `${base}/funnels`;
     const goalName = `E2E layer purchase ${context.runId}`;

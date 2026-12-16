@@ -25,6 +25,7 @@ import { registerV1CoreRoutes } from "@/lib/hono/routes/v1/core";
 import {
   principal,
   resourceNotFound,
+  withProjectId,
   withSiteId,
 } from "@/lib/hono/routes/v1/shared";
 import { registerV1SiteAnalyticsRoutes } from "@/lib/hono/routes/v1/site-analytics";
@@ -253,6 +254,32 @@ registerV1SiteAnalyticsRoutes(v1Routes, {
   resolvePrincipal: principal,
   resourceNotFound,
 });
+v1Routes.all("/projects", (c) =>
+  handlePlannedResourceRoute({
+    request: c.req.raw,
+    env: c.env,
+    principal: principal(c),
+    routeId: c.req.method === "POST" ? "projects.create" : "projects.list",
+    allow: "GET, POST",
+  }),
+);
+v1Routes.all("/projects/:projectId", (c) =>
+  withProjectId(c, (projectId) =>
+    handlePlannedResourceRoute({
+      request: c.req.raw,
+      env: c.env,
+      principal: principal(c),
+      projectId,
+      routeId:
+        c.req.method === "PATCH"
+          ? "projects.update"
+          : c.req.method === "DELETE"
+            ? "projects.delete"
+            : "projects.get",
+      allow: "GET, PATCH, DELETE",
+    }),
+  ),
+);
 v1Routes.all("/sites", (c) =>
   handlePlannedResourceRoute({
     request: c.req.raw,

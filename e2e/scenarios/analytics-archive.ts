@@ -85,12 +85,14 @@ export function registerAnalyticsArchiveScenarios(context: E2eContext) {
       "no-store",
     );
     expect(referrers.status).toBe(200);
+    // Each three-view fixture session starts with Google. Acquisition follows
+    // the existing session-entry attribution, not each pageview's raw referrer.
     expect(referrers.payload.data?.items).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           referrer: "google.com",
           sessions: 40,
-          views: 40,
+          views: history.totalVisits,
         }),
       ]),
     );
@@ -103,11 +105,13 @@ export function registerAnalyticsArchiveScenarios(context: E2eContext) {
       "no-store",
     );
     expect(campaign.status).toBe(200);
+    // The fixture tags every fifth view; only eight of those tags are session
+    // entries. Its historical rows can contribute more than one visitor per session.
     expect(campaign.payload.data?.items).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           label: "summer-launch",
-          sessions: 24,
+          sessions: 8,
           views: 24,
           visitors: 24,
         }),

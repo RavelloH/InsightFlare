@@ -215,6 +215,17 @@ function queryParameters(
                   },
                 ]
               : []),
+            ...(pageProperties.search
+              ? [
+                  {
+                    name: "search",
+                    in: "query",
+                    required: false,
+                    schema: clone(pageProperties.search),
+                    description: "Search project name, domain or private slug.",
+                  },
+                ]
+              : []),
           ];
         }
       }
@@ -264,7 +275,8 @@ function tagForOperation(operationId: string): string {
   if (operationId.startsWith("core.team")) return "Team";
   if (operationId.startsWith("core.")) return "Discovery";
   if (operationId === "batch") return "Batch";
-  if (operationId.startsWith("sites.")) return "Sites";
+  if (operationId.startsWith("sites.") || operationId.startsWith("projects."))
+    return "Sites";
   if (operationId.startsWith("settings.")) return "Settings";
   if (operationId.startsWith("funnels.")) return "Funnels";
   return "Sites";
@@ -282,6 +294,7 @@ function successStatus(method: string, operationId: string): string {
   if (method === "DELETE") return "204";
   if (
     operationId === "sites.create" ||
+    operationId === "projects.create" ||
     operationId === "funnels.create" ||
     operationId === "annotations.create"
   ) {
@@ -395,9 +408,11 @@ export function buildApiV1OpenApiPaths(): ApiV1OpenApiPaths {
             doc,
             aliases,
           );
-    const versionedResource =
+    const analysisResource =
       /^(goals|funnels)\.(get|create|update|delete)$/.test(operationId);
-    if (versionedResource && route.method === "POST") {
+    const versionedResource =
+      analysisResource || /^projects\.(get|create|update)$/.test(operationId);
+    if (analysisResource && route.method === "POST") {
       parameters.push({
         name: "Idempotency-Key",
         in: "header",

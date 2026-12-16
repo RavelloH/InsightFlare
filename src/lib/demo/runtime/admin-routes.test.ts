@@ -38,6 +38,89 @@ function call(
 }
 
 describe("demo admin route dispatch", () => {
+  it("rejects unavailable project types and invalid Web domains without creating a Demo project", () => {
+    const path = "/api/private/admin/sites";
+    const valid = { teamId, name: "Demo project", domain: "example.net" };
+    const initialIds = getDemoSites(teamId).map((site) => site.id);
+    for (const body of [
+      { ...valid, projectType: "app" },
+      { ...valid, type: "server", projectType: "web" },
+      { ...valid, projectType: "unexpected" },
+      { ...valid, domain: null },
+      { ...valid, domain: "" },
+      { ...valid, domain: "  " },
+      { teamId, name: "Missing domain" },
+    ]) {
+      expect(call(path, "POST", body)).toMatchObject({ ok: false });
+    }
+    expect(call(path, "POST", valid)).toMatchObject({
+      ok: true,
+      data: {
+        teamId,
+        domain: "example.net",
+        projectType: "web",
+        projectSlug: "demo-project",
+      },
+    });
+    expect(getDemoSites(teamId).map((site) => site.id)).toEqual(initialIds);
+  });
+
+  it("keeps Demo project management isolated, including rejected metadata and simulated removal", () => {
+    const path = "/api/private/admin/sites";
+    const existing = getDemoSites(teamId)[0]!;
+    const valid = { teamId, name: "Demo project", domain: "docs.example.net" };
+    expect(
+      call(path, "POST", { ...valid, teamId: "missing-team" }),
+    ).toMatchObject({ ok: false });
+    expect(call(path, "POST", { ...valid, name: "   " })).toMatchObject({
+      ok: false,
+    });
+    expect(
+      call(path, "PATCH", { siteId: existing.id, projectSlug: "---" }),
+    ).toMatchObject({ ok: false });
+    expect(
+      call(path, "PATCH", { siteId: existing.id, intent: "remove" }),
+    ).toMatchObject({
+      ok: true,
+      data: { siteId: existing.id, teamId, removed: true },
+    });
+    expect(getDemoSites(teamId).some((site) => site.id === existing.id)).toBe(
+      true,
+    );
+  });
+
+  it("preserves the private slug when changing a Demo domain and rejects clearing it or changing type", () => {
+    const path = "/api/private/admin/sites";
+    const existing = getDemoSites(teamId)[1]!;
+    const patch = { siteId: existing.id };
+    for (const change of [
+      { domain: "" },
+      { domain: null },
+      { projectType: "web" },
+      { type: "app" },
+    ]) {
+      expect(call(path, "PATCH", { ...patch, ...change })).toMatchObject({
+        ok: false,
+      });
+    }
+    expect(
+      call(path, "PATCH", { ...patch, domain: "new.example.net" }),
+    ).toMatchObject({
+      ok: true,
+      data: {
+        id: existing.id,
+        domain: "new.example.net",
+        projectSlug: existing.projectSlug,
+        projectType: "web",
+      },
+    });
+    expect(
+      call(path, "PATCH", { ...patch, projectSlug: "New Project" }),
+    ).toMatchObject({
+      ok: true,
+      data: { domain: existing.domain, projectSlug: "new-project" },
+    });
+  });
   it("serves the read-only administration collections and status endpoints", () => {
     const paths = [
       "/api/private/session",
@@ -368,7 +451,7 @@ describe("demo admin route dispatch", () => {
     });
 
     expect(
-      call("/api/private/admin/site", "POST", {
+      call("/api/private/admin/sites", "PATCH", {
         siteId,
         name: "Renamed",
         domain: "new.example.com",
@@ -379,9 +462,9 @@ describe("demo admin route dispatch", () => {
       ok: true,
       data: { name: "Renamed", publicEnabled: false, publicSlug: "new" },
     });
-    expect(call("/api/private/admin/site", "POST", {}, {}, null)).toMatchObject(
-      { ok: true },
-    );
+    expect(
+      call("/api/private/admin/sites", "PATCH", {}, {}, null),
+    ).toMatchObject({ ok: false });
     expect(call("/api/private/admin/teams", "PATCH", {})).toMatchObject({
       ok: false,
     });

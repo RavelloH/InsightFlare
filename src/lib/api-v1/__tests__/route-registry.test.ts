@@ -477,8 +477,8 @@ describe("target API v1 route registry", () => {
   });
 
   it("includes planned saved-filter collection and item contracts", () => {
-    expect(apiV1ApplicationRouteRegistry).toHaveLength(29);
-    expect(apiV1RouteRegistry).toHaveLength(84);
+    expect(apiV1ApplicationRouteRegistry).toHaveLength(34);
+    expect(apiV1RouteRegistry).toHaveLength(89);
     expect(
       apiV1ApplicationRouteRegistry
         .filter((route) => route.id.startsWith("site.saved-filters."))
@@ -490,6 +490,37 @@ describe("target API v1 route registry", () => {
       expect(route.lifecycle).toBe("exposed");
       expect(route.method).toBe("GET");
       expect(route.scopes).toEqual(["analysis:read"]);
+    }
+  });
+
+  it("exposes additive Project routes with existing site permissions", () => {
+    expect(
+      apiV1ApplicationRouteRegistry
+        .filter((route) => route.id.startsWith("projects."))
+        .map((route) => [route.id, route.method, route.path, route.scopes]),
+    ).toEqual([
+      ["projects.list", "GET", "/api/v1/projects", ["site:read"]],
+      ["projects.create", "POST", "/api/v1/projects", ["site:write"]],
+      ["projects.get", "GET", "/api/v1/projects/{projectId}", ["site:read"]],
+      [
+        "projects.update",
+        "PATCH",
+        "/api/v1/projects/{projectId}",
+        ["site:write"],
+      ],
+      [
+        "projects.delete",
+        "DELETE",
+        "/api/v1/projects/{projectId}",
+        ["site:write"],
+      ],
+    ]);
+    for (const id of [
+      "projects.create",
+      "projects.update",
+      "projects.delete",
+    ]) {
+      expect(apiV1BatchEligibleRouteIds).not.toContain(id);
     }
   });
 

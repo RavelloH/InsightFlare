@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Request, test } from "@playwright/test";
 
 import { apiRequest } from "../support/api";
 import { createSiteThroughUi, signIn } from "../support/browser";
@@ -43,13 +43,52 @@ export function registerTeamSiteManagementScenarios(context: E2eContext) {
     const settingsForm = page
       .locator("#site-settings-name")
       .locator("xpath=ancestor::form");
-    await page.locator("#site-settings-name").fill("E2E Analytics Site A");
-    await page
-      .locator("#site-settings-domain")
-      .fill("analytics-a.example.test");
+    const projectType = page.locator("#project-settings-type");
+    const settingsDomain = page.locator("#site-settings-domain");
+    await expect(projectType).toHaveCount(0);
+    await expect(settingsDomain).toHaveAttribute("required", "");
+
+    let siteUpdateRequests = 0;
+    const countSiteUpdate = (request: Request) => {
+      if (
+        request.url().includes("/api/private/admin/sites") &&
+        request.method() === "PATCH"
+      ) {
+        siteUpdateRequests += 1;
+      }
+    };
+    page.on("request", countSiteUpdate);
+    await settingsDomain.fill("");
     await settingsForm.locator('button[type="submit"]').click();
+    expect(
+      await settingsDomain.evaluate(
+        (input: HTMLInputElement) => input.validity.valueMissing,
+      ),
+    ).toBe(true);
+    expect(siteUpdateRequests).toBe(0);
+    page.off("request", countSiteUpdate);
+
+    await expect(page.locator("#site-settings-project-slug")).toHaveValue(
+      "e2e-site-a",
+    );
+    await page.locator("#site-settings-name").fill("E2E Analytics Site A");
+    await settingsDomain.fill("analytics-a.example.test");
+    const [saved] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.url().includes("/api/private/admin/sites") &&
+          response.request().method() === "PATCH",
+      ),
+      settingsForm.locator('button[type="submit"]').click(),
+    ]);
+    expect(saved.status()).toBe(200);
+    expect(saved.request().postDataJSON()).not.toHaveProperty("projectSlug");
+    expect(await saved.json()).toMatchObject({
+      ok: true,
+      data: { projectSlug: "e2e-site-a", projectType: "web" },
+    });
     await expect(page).toHaveURL(
-      new RegExp(`/zh/app/${teamA?.slug}/analytics-a-example-test/settings$`),
+      new RegExp(`/zh/app/${teamA?.slug}/e2e-site-a/settings$`),
     );
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(page.locator("#site-settings-name")).toHaveValue(
@@ -78,6 +117,7 @@ export function registerTeamSiteManagementScenarios(context: E2eContext) {
     expect(persistedSiteA).toMatchObject({
       domain: "analytics-a.example.test",
       name: "E2E Analytics Site A",
+      projectType: "web",
       teamId: teamA?.id,
     });
     seed.sites.siteA = persistedSiteA;
@@ -114,8 +154,26 @@ export function registerTeamSiteManagementScenarios(context: E2eContext) {
     expect(teamA).toBeDefined();
     expect(siteA).toBeDefined();
 
-    // The reserved fixture domain has no public DNS. Serve only its synthetic
-    // favicon locally; keep all other console and network errors observable.
+    // Fixture hosts have no public DNS and the Worker intentionally refuses
+    // metadata discovery for .test. Mock that exact synthetic lookup, not errors
+    // from real requests, then serve the synthetic favicon locally.
+    await page.route("**/api/private/resources/site-meta?*", (route) => {
+      const requested = new URL(route.request().url()).searchParams;
+      const target = requested.get("url");
+      if (
+        target &&
+        requested.get("fields") === "icon" &&
+        /^(?:[a-z0-9-]+\.)+example\.test$/i.test(new URL(target).hostname)
+      ) {
+        return route.fulfill({
+          json: {
+            ok: true,
+            data: { icon: new URL("/favicon.ico", target).href },
+          },
+        });
+      }
+      return route.fallback();
+    });
     await page.route(
       /^https?:\/\/(?:[a-z0-9-]+\.)+example\.test\/favicon\.ico$/i,
       (route) =>

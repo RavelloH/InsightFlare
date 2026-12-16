@@ -71,11 +71,12 @@ export const extra = {
   get_resource: {
     scope: "analysis:read",
     description:
-      "Read a definition, data or both. Use a site ID matching subject.id for site overview. Use includeConfig=true for site management metadata, or tracking_settings for the current tracking configuration. Data returns goal summary, funnel analysis or overview with the shared filter applied.",
+      "Read a definition, data or both. Use a site ID matching subject.id for site overview or Project definition (type, stable slug and domain; null domain indicates legacy data needing repair). Use includeConfig=true for site management metadata, or tracking_settings for the current tracking configuration. Data returns goal summary, funnel analysis or overview with the shared filter applied.",
     schema: z.strictObject({
       subject: resourceSubject,
       type: z.enum([
         "site",
+        "project",
         "tracking_settings",
         "goal",
         "funnel",
@@ -118,7 +119,7 @@ export const extra = {
   create_site: {
     scope: "site:write",
     description:
-      "Create a site in a fully authorized team. Use dryRun first; execution requires a stable idempotencyKey.",
+      "Create a Web project with a required domain in a fully authorized team. Use dryRun first; execution requires a stable idempotencyKey.",
     schema: z.strictObject({
       teamId: id,
       idempotencyKey: z.string().min(8).max(128).optional(),
@@ -605,6 +606,17 @@ export async function runExtra(
     if (!site.ok) throw Error("unavailable");
     const { id, name, domain, createdAt, updatedAt } = site.value;
     return { data: { id, name, domain, createdAt, updatedAt } };
+  }
+  if (parsed.type === "project") {
+    if (parsed.id !== siteId) throw Error("denied");
+    const project = await service.execute(
+      context,
+      "projects.get",
+      { projectId: siteId },
+      execution,
+    );
+    if (!project.ok) throw Error("unavailable");
+    return { data: project.value };
   }
   if (parsed.type === "funnel") {
     if ("action" in parsed && parsed.action === "create") {

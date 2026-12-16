@@ -590,6 +590,7 @@ export function DashboardShell({
         name: site.name,
         domain: site.domain,
         iconPath: site.iconPath,
+        projectType: site.projectType,
       })),
     [resolvedSites],
   );
@@ -1134,9 +1135,6 @@ export function DashboardShell({
                         ) : (
                           <>
                             <SidebarGroup>
-                              <SidebarGroupLabel>
-                                {messages.common.site}
-                              </SidebarGroupLabel>
                               <SidebarGroupContent>
                                 <SidebarSiteDetails
                                   locale={locale}
@@ -1149,6 +1147,7 @@ export function DashboardShell({
                                   loading={isSidebarSitesLoading}
                                   loadingLabel={messages.common.loading}
                                   labels={sidebarLabels}
+                                  typeLabels={messages.projects.types}
                                 />
                               </SidebarGroupContent>
                             </SidebarGroup>

@@ -95,6 +95,7 @@ function fixture() {
   db.exec(
     readFileSync("migrations/0061_oauth_dynamic_authorization.sql", "utf8"),
   );
+  db.exec(readFileSync("migrations/0062_project_model.sql", "utf8"));
   const runtime = createDatabaseRuntime(createSqliteD1Database(db));
   const resolver = (
     grantId: string,
@@ -583,6 +584,49 @@ describe("resource resolution", () => {
         publicSlug: "docs",
       },
     };
+    const storedSites = () =>
+      db.prepare("SELECT * FROM sites ORDER BY id").all();
+    const beforeSites = storedSites();
+    for (const dryRun of [true, false]) {
+      for (const patch of [
+        { type: "server" },
+        { type: "app" },
+        { type: "other" },
+        { projectType: "server" },
+        { domain: undefined },
+        { domain: null },
+        { domain: "   " },
+        { domain: "bad_host" },
+      ]) {
+        await expect(
+          run("create_site", {
+            ...createInput,
+            dryRun,
+            data: { ...createInput.data, ...patch },
+          }),
+        ).rejects.toThrow();
+      }
+    }
+    expect(storedSites()).toEqual(beforeSites);
+    expect(
+      db
+        .prepare("SELECT * FROM mcp_resource_create_receipts WHERE kind='site'")
+        .all(),
+    ).toEqual([]);
+    expect(kv.size).toBe(0);
+    // No candidate available: a zero-row INSERT must not leave a receipt or initialize KV.
+    db.exec(
+      "CREATE TRIGGER simulate_no_project_slug BEFORE INSERT ON sites BEGIN SELECT RAISE(IGNORE); END",
+    );
+    await expect(run("create_site", createInput)).rejects.toThrow("conflict");
+    db.exec("DROP TRIGGER simulate_no_project_slug");
+    expect(storedSites()).toEqual(beforeSites);
+    expect(
+      db
+        .prepare("SELECT * FROM mcp_resource_create_receipts WHERE kind='site'")
+        .all(),
+    ).toEqual([]);
+    expect(kv.size).toBe(0);
     await expect(
       run("create_site", { ...createInput, dryRun: true }),
     ).resolves.toMatchObject({ valid: true, executed: false });
@@ -623,6 +667,11 @@ describe("resource resolution", () => {
     ).toEqual({ status: "ready" });
 
     const siteId = (created as { data: { id: string } }).data.id;
+    expect(
+      db
+        .prepare("SELECT project_type,project_slug FROM sites WHERE id=?")
+        .get(siteId),
+    ).toEqual({ project_type: "web", project_slug: "docs" });
     const subject = { type: "site" as const, id: siteId };
     const before = (await run("get_resource", {
       subject,
@@ -630,6 +679,30 @@ describe("resource resolution", () => {
       id: siteId,
       includeConfig: true,
     })) as { version: string };
+    const beforeEdit = storedSites();
+    const beforeKv = [...kv];
+    for (const dryRun of [true, false]) {
+      for (const data of [
+        { type: "web" },
+        { type: "app" },
+        { type: "server" },
+        { domain: "" },
+        { domain: null },
+        { domain: "bad_host" },
+      ]) {
+        await expect(
+          run("update_site", {
+            subject,
+            id: siteId,
+            expectedVersion: before.version,
+            dryRun,
+            data,
+          }),
+        ).rejects.toThrow();
+      }
+    }
+    expect(storedSites()).toEqual(beforeEdit);
+    expect([...kv]).toEqual(beforeKv);
     db.prepare(
       "UPDATE sites SET public_enabled=1,public_slug='taken' WHERE id='a1'",
     ).run();

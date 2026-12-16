@@ -1212,7 +1212,7 @@ realtime:
   eventTime: Event time
   eventKind: Event kind
   eventName: Event name
-  siteId: Site ID
+  siteId: "Project ID"
   traceId: Trace ID
   receivedAt: Received at
   startedAt: Started at
@@ -1872,12 +1872,12 @@ performance:
   statusColumn: Status
 share: {}
 siteSettings:
-  title: Site Settings
-  subtitle: Configure this site's basic information and lifecycle.
+  title: "Project settings"
+  subtitle: "Configure project details, tracking, and sharing."
   sections:
     basic:
-      title: Basic Information
-      description: Manage site identity and public sharing.
+      title: "Project information"
+      description: "Manage project identity and public sharing."
     tracking:
       title: Tracking Settings
       description: Configure how the tracker captures visits and performance data.
@@ -1892,13 +1892,14 @@ siteSettings:
     danger:
       title: Danger Zone
       description: Destructive actions and operationally sensitive settings.
-  editTitle: Update Site Info
-  editSubtitle: Keep display name and domain up to date.
-  nameLabel: Site Name
-  domainLabel: Domain
+  editTitle: "Project details"
+  editSubtitle: "Update the project name, private path, and domain."
+  nameLabel: "Project name"
+  domainLabel: "Domain"
+  projectSlugLabel: Private project path
+  projectSlugHint: Used for the private team dashboard URL and independent of the public sharing slug. Changing it replaces the previous private path.
   publicSharingTitle: Public Sharing
-  publicSharingSubtitle: Configure this site's public access link. When enabled,
-    anyone with the link can view analytics data.
+  publicSharingSubtitle: "Configure this project’s public access link. When enabled, anyone with the link can view analytics data."
   publicEnabledLabel: Enable Public Access
   publicSlugLabel: Public Slug
   publicSlugPlaceholder: e.g. my-site
@@ -2215,9 +2216,9 @@ siteSettings:
   save: Save Changes
   saving: Saving...
   transferTitle: Transfer to Another Team
-  transferSubtitle: Move this site to another team you can manage.
+  transferSubtitle: "Move this project to another team you can manage."
   transferTeamLabel: Target Team
-  transfer: Transfer Site
+  transfer: "Transfer Project"
   transferring: Transferring...
   scriptTitle: Install Tracking Script
   scriptSubtitle: Add this script to your website to start collecting analytics.
@@ -2227,22 +2228,23 @@ siteSettings:
   copiedScript: Script copied.
   loadingScript: Loading script...
   scriptUnavailable: Script is currently unavailable.
-  deleteTitle: Delete Site
-  deleteSubtitle: This action will remove the site from this team.
-  delete: Delete Site
+  serverOnlyHint: This project has no domain and runs in server-only mode. No browser script or browser-origin collection is enabled.
+  deleteTitle: "Delete Project"
+  deleteSubtitle: "This action will remove the project from this team."
+  delete: "Delete Project"
   deleting: Deleting...
   deleteConfirm: This action cannot be undone. Continue?
   toasts:
-    saved: Site settings saved.
-    saveFailed: Failed to save site settings.
-    transferred: Site transferred.
-    transferFailed: Failed to transfer site.
+    saved: "Project settings saved."
+    saveFailed: "Failed to save project settings."
+    transferred: "Project transferred."
+    transferFailed: "Failed to transfer project."
     scriptLoadFailed: Failed to load script snippet.
     settingsLoadFailed: Failed to load script settings.
     settingsPropagationHint: Global propagation to edge nodes may take up to 1 hour.
-    deleted: Site deleted.
-    deleteFailed: Failed to delete site.
-    invalidInput: Please provide a valid site name and domain.
+    deleted: "Project deleted."
+    deleteFailed: "Failed to delete project."
+    invalidInput: "Please provide a valid project name."
 accountSettings:
   displayPreferencesTitle: "Accessible Display"
   displayPreferencesDescription: "Adjust contrast and chart colors. These preferences follow your account across devices."
@@ -2607,7 +2609,7 @@ teamSelect:
   createSuccess: Team created.
 teamManagement:
   stats:
-    sites: Sites
+    sites: "Projects"
     members: Members
   toasts:
     teamSaved: Team settings saved.
@@ -2618,8 +2620,8 @@ teamManagement:
     memberRemoveFailed: Failed to remove member.
     roleChanged: Member role updated.
     roleChangeFailed: Failed to update member role.
-    siteAccessChanged: Member site access updated.
-    siteAccessChangeFailed: Failed to update site access.
+    siteAccessChanged: "Member project access updated."
+    siteAccessChangeFailed: "Failed to update project access."
     invalidTeamName: Team name must be at least 2 characters.
     inviteCreated: Invite link created.
     inviteCreateFailed: Failed to create invite link.
@@ -2633,11 +2635,11 @@ teamManagement:
     ownerTransferFailed: Failed to transfer ownership.
     invalidTransferTarget: Please choose a new owner.
   sites:
-    title: Site Overview
-    subtitle: Aggregated traffic view across all sites in this team.
+    title: "Project Overview"
+    subtitle: "Aggregated traffic view across all projects in this team."
     aggregateTitle: Total Visits
     pagesPerSession: Pages / Session
-    noSites: No site is available under this team.
+    noSites: "No projects in this team."
     openAnalytics: Open analytics
   widgets:
     title: Widgets
@@ -2674,8 +2676,8 @@ teamManagement:
     summarySection: Summary
     liveSummaryDescription: Confirm how this rule will run.
     nameLabel: Name
-    siteLabel: Site
-    chooseSite: Choose site
+    siteLabel: "Project"
+    chooseSite: "Choose project"
     ruleTypeLabel: Rule type
     recipientLabel: Recipient
     enabledLabel: Enabled
@@ -2706,7 +2708,7 @@ teamManagement:
     cooldownLabel: Cooldown
     cooldownDescription: Notifications will not be sent again during this cooldown window.
     noDataHoursLabel: No data hours
-    pleaseChooseSite: Please choose a site.
+    pleaseChooseSite: "Please choose a project."
     pleaseChooseRecipients: Please choose at least one recipient.
     ruleCreated: Rule created.
     ruleUpdated: Rule updated.
@@ -2756,7 +2758,7 @@ teamManagement:
     columns:
       name: Name
       type: Type
-      site: Site
+      site: "Project"
       recipient: Recipient
       schedule: Schedule
       condition: Condition
@@ -2788,7 +2790,7 @@ teamManagement:
       health: Health
       test: Test
     ruleTypeDescriptions:
-      report: Send a site overview on a schedule
+      report: "Send a project overview on a schedule"
       milestone: Notify when a metric reaches each step
       threshold: Notify when a metric crosses a limit
       change: Notify on period-over-period movement
@@ -2865,13 +2867,13 @@ teamManagement:
     subtitle: Manage publicly accessible sharing links for this team.
     enabled: Enabled
     disabled: Disabled
-    disabledHint: Public access is disabled. Open site settings to enable it.
+    disabledHint: "Public access is disabled. Open project settings to enable it."
     viewSettings: View Settings
     copyLink: Copy Link
     linkCopied: Link copied
-    noSites: This team has no sites yet.
+    noSites: "This team has no projects yet."
     columns:
-      site: Site
+      site: "Project"
       domain: Domain
       publicUrl: Public Link
       status: Status
@@ -2888,9 +2890,9 @@ teamManagement:
     namePlaceholder: Production sync
     scopesTitle: Permissions
     scopesDescription: API keys can never manage members, users, ownership, or other keys.
-    siteScopeTitle: Site access
-    siteScopeDescription: No selection means every current and future site in this team.
-    allSites: All sites
+    siteScopeTitle: "Project access"
+    siteScopeDescription: "No selection means every current and future project in this team."
+    allSites: "All projects"
     expirationLabel: Expires
     expiration30: 30 days
     expiration90: 90 days
@@ -2921,8 +2923,8 @@ teamManagement:
       analyticsRead: Analytics read
       analysisRead: Analysis definitions read
       analysisWrite: Analysis definitions write
-      siteRead: Site read
-      siteWrite: Site write
+      siteRead: "Project read"
+      siteWrite: "Project write"
       siteConfigRead: Config read
       siteConfigWrite: Config write
       eventsWrite: Event write
@@ -2931,22 +2933,22 @@ teamManagement:
       analyticsRead: View visits, visitors, page views, and other analytics data
       analysisRead: View shared saved filters and funnel definitions
       analysisWrite: Create, update, or delete funnel definitions
-      siteRead: View site list and site details
-      siteWrite: Create, update, or delete sites
-      siteConfigRead: View site settings like tracking code and domain whitelist
-      siteConfigWrite: Modify site settings like tracking strength and path blacklist
+      siteRead: "View project list and project details"
+      siteWrite: "Create, update, or delete projects"
+      siteConfigRead: "View project settings like tracking code and domain whitelist"
+      siteConfigWrite: "Modify project settings like tracking strength and path blacklist"
       eventsWrite: Send custom server-side events to the event ingestion API
       eventsSystemWrite: Send trusted system events such as purchases and refunds (revenue)
     scopeGroups:
       analytics: Analytics
       analysis: Analysis definitions
-      site: Site
-      siteConfig: Site Configuration
+      site: "Project"
+      siteConfig: "Project Configuration"
       events: Events
     columns:
       name: Name
       scopes: Permissions
-      sites: Sites
+      sites: "Projects"
       expires: Expires
       lastUsed: Last used
       status: Status
@@ -2996,18 +2998,16 @@ teamManagement:
     revokeInvite: Revoke invite
     revokeInviteAction: Revoke invite for "{target}"
     revokeInviteConfirm: Revoke the invite for "{target}"? The link will stop working.
-    siteAccessLabel: Site access
-    siteAccessAll: All sites
+    siteAccessLabel: "Project access"
+    siteAccessAll: "All projects"
     siteAccessRestricted: Restricted
-    siteAccessSelected: "Selected {count} sites"
-    siteAccessDescription:
-      Leave this set to all sites, or choose the specific sites
-      this member can access.
-    siteAccessAdmins: Admins can access every site in this team.
-    siteAccessDialogTitle: Edit site access
+    siteAccessSelected: "Selected {count} projects"
+    siteAccessDescription: "Leave this set to all projects, or choose the specific projects this member can access."
+    siteAccessAdmins: "Admins can access every project in this team."
+    siteAccessDialogTitle: "Edit project access"
     saveSiteAccess: Save access
     cancelSiteAccess: Cancel
-    noSitesForAccess: This team has no sites yet.
+    noSitesForAccess: "This team has no projects yet."
     inviteStatuses:
       active: Active
       used: Used
@@ -3019,7 +3019,7 @@ teamManagement:
       email: Email
       inviteCode: Invite token
       role: Role
-      siteAccess: Site access
+      siteAccess: "Project access"
       joinedAt: Joined
       createdAt: Created
       expiresAt: Expires
@@ -3032,7 +3032,7 @@ teamManagement:
       member: Member
 managementNav:
   users: User Management
-  sites: Site Management
+  sites: "Project Management"
   teams: Team Management
   versionUpdates: Version Updates
   scheduledTasks: Scheduled Tasks
@@ -3211,23 +3211,24 @@ adminUsers:
     created: Created
     action: Action
 adminSites:
-  title: Site Management
-  subtitle: Manage sites under the current team.
+  title: Project Management
+  subtitle: Manage projects under the current team.
   team: Team
-  createTitle: Create Site
-  createSubtitle: The new site can be opened immediately.
-  name: Site Name
+  createTitle: Create project
+  createSubtitle: Choose a project type, then enter its details.
+  name: Project name
   domain: Domain
+  serverOnly: Domain missing
   publicSlug: Public Slug (optional)
-  create: Create Site
-  creating: Creating...
-  listTitle: Sites
-  listSubtitle: All sites under the current team.
-  noData: No site found.
-  loadFailed: Failed to load sites.
-  createSuccess: Site created.
-  createFailed: Failed to create site.
-  invalidInput: Please provide a valid site name and domain.
+  create: Create project
+  creating: Creating…
+  listTitle: Projects
+  listSubtitle: All projects under the current team.
+  noData: No projects found.
+  loadFailed: Failed to load projects.
+  createSuccess: Project created.
+  createFailed: Failed to create the project.
+  invalidInput: Enter a valid project name.
   open: Open analytics
   columns:
     name: Name
@@ -3766,10 +3767,10 @@ onboarding:
   aeDeployDescription: "Recommended: use InsightFlare Deploy to enable Analytics Engine for your instance and configure access automatically."
   aeManual: "Manual setup"
   aeManualDescription: "Set up Analytics Engine manually if you manage your deployment yourself."
-  welcome: "Welcome to InsightFlare. Connect your first website."
-  firstSite: "Add your first site"
-  firstSiteDescription: "Connect a website to understand traffic, visitors and conversions."
-  noPermission: "You do not have permission to create sites. Contact a team administrator."
+  welcome: "Welcome to InsightFlare. Connect your first project."
+  firstSite: "Create your first project"
+  firstSiteDescription: "Connect a website to understand traffic, visitors, and conversions."
+  noPermission: "You don’t have permission to create projects. Contact a team administrator."
   explore: "Explore InsightFlare"
   traffic: "Traffic analytics"
   trafficDescription: "Understand traffic trends and sources."
@@ -3794,8 +3795,8 @@ onboarding:
   deployDocs: "Open deployment documentation"
 workspace:
   title: Workspace
-  pulseTitle: "Site pulse"
-  pulseHint: "Each cell compares visitors with the site's own usual level."
+  pulseTitle: "Project pulse"
+  pulseHint: "Each cell compares visitors with the project's own usual level."
   pulse:
     usual: "Usual"
     above: "Above usual"
@@ -3805,25 +3806,25 @@ workspace:
     morning: "Good morning, {name}"
     afternoon: "Good afternoon, {name}"
     evening: "Good evening, {name}"
-  allSitesTitle: "All sites"
-  totalsTitle: "Across your sites"
-  totalsHint: "All sites you can access, against the previous period"
-  summary: "{teams} teams · {sites} sites"
+  allSitesTitle: "All projects"
+  totalsTitle: "Across your projects"
+  totalsHint: "Projects you can access, compared with the previous period"
+  summary: "{teams} teams · {sites} projects"
   recentSites: Continue working
   attention: Needs attention
   noAttention: Nothing needs your attention
   viewAllNotifications: All notifications
-  searchSites: Search sites…
+  searchSites: "Search projects…"
   columns:
-    site: Site
+    site: "Project"
     team: Team
     change: Change
     trend: Trend
-  noSites: You don't have access to any sites yet
-  noMatch: No matching sites
+  noSites: "You don’t have access to any projects yet"
+  noMatch: "No matching projects"
   changesTitle: Notable changes
-  changesHint: "Visitor size against change from the previous period. Sites beyond ±{percent}% are labelled."
-  noChanges: No site's visitors moved much against the previous period
+  changesHint: "Visitor size against change from the previous period. Projects beyond ±{percent}% are labelled."
+  noChanges: "No project's visitors moved much against the previous period"
   partial: "Data for some teams could not be loaded: {teams}"
   limited: "Showing data for the first {count} teams only"
   backToWorkspace: Back to workspace
@@ -4177,7 +4178,7 @@ search:
   empty: No matches
   unavailable: This item no longer exists, or you no longer have access.
 siteAnnotations:
-  title: "Site annotations"
+  title: "Project annotations"
   description: "Record releases, incidents and other events to add context to your analytics."
   currentRange: "Current range"
   allHistory: "All history"
@@ -4370,3 +4371,78 @@ integrations:
   inactive: "Inactive"
   failed: "Action failed. Please retry."
   developer: "Developer resources"
+projects:
+  list: Projects
+  type: Project type
+  chooseType: Choose a project type
+  chooseTypeDescription: Choose based on what you want to measure and how you’ll send data.
+  webDetails: Website details
+  next: Next
+  back: Back
+  unavailable: Not available yet
+  features: Features
+  dataCollection: Data collection
+  analytics: Analytics
+  tools: Shared tools
+  invalidDomain: Enter a valid domain, such as example.com.
+  missingDomainHint: Add a domain to enable browser tracking for this project.
+  demoCreated: Demo project created. Changes are not saved.
+  eventFilters: Event filters
+  advancedFilters: "Advanced filters"
+  types:
+    web:
+      name: Web
+      description: Collect visits and user activity with the browser SDK, and send business events from the browser or your server.
+      useCases: For websites, blogs, online stores, and web apps.
+    app:
+      name: App
+      description: Collect activity with a native SDK and supplement it with events from your server.
+      useCases: For mobile apps, desktop software, games, and command-line tools.
+    server:
+      name: Server
+      description: Send authenticated events and business metrics directly from your backend. No browser tracking or visit lifecycle is needed.
+      useCases: For APIs, backend services, scheduled jobs, and business systems.
+  capabilities:
+    webCollection:
+      - Browser SDK
+      - Client-side events
+      - Server-side events
+    appCollection:
+      - Native SDK
+      - Anonymous client collection
+      - Server-side events
+    appAnalytics:
+      - App overview
+      - Real-time users and sessions
+      - Active users
+      - Anonymous installations
+      - App sessions
+      - Time spent
+      - Retention
+      - Custom events
+      - Behavior funnels
+      - Event goals
+      - Location
+      - Device and platform
+      - App versions
+      - Native performance
+    serverCollection:
+      - Server event API
+      - API key authentication
+    serverAnalytics:
+      - Event overview
+      - Real-time events
+      - Custom events
+      - Event properties
+      - Business metrics
+      - Event funnels
+      - Event goals
+    tools:
+      - Comparison
+      - Custom dashboards
+      - Saved filters
+      - Public sharing
+      - Embedded widgets
+      - API and MCP
+      - Team permissions
+      - Notifications

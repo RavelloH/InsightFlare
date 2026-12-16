@@ -1,6 +1,4 @@
 import { useEffect, useState } from "react";
-import { AutoTransition } from "@insightflare/ui/auto-transition";
-import { Button } from "@insightflare/ui/button";
 import {
   Card,
   CardContent,
@@ -12,13 +10,13 @@ import { DataTableSwitch } from "@insightflare/ui/data-table-switch";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 import { PageHeading } from "@insightflare/ui/page-heading";
-import { Spinner } from "@insightflare/ui/spinner";
 import { TableCell, TableHead, TableRow } from "@insightflare/ui/table";
 import { TableActionButton } from "@insightflare/ui/table-action-button";
 import { RiAddLine, RiFileList3Line, RiLineChartLine } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import { ProjectCreateFlow } from "@/components/dashboard/common/project-create-flow";
 import { useDashboardTimeZone } from "@/components/dashboard/shell/dashboard-query-provider";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { shortDateTime } from "@/lib/dashboard/format";
@@ -27,6 +25,7 @@ import type { SiteData, TeamData } from "@/lib/dashboard-api/client/edge";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { navigateWithTransition } from "@/lib/page-transition";
+import { getProjectSlug } from "@/lib/project-slug";
 import { useRouter } from "@/lib/router";
 interface AdminSitesManagementClientProps {
   locale: Locale;
@@ -34,18 +33,8 @@ interface AdminSitesManagementClientProps {
   activeTeam: TeamData;
   initialSites?: readonly SiteData[] | null;
 }
-function safeSlug(value: string): string {
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
 function siteSlug(site: SiteData): string {
-  const domain = String(site.domain || "").trim();
-  const candidate = safeSlug(domain);
-  if (candidate.length > 0) return candidate;
-  return site.id.slice(0, 8);
+  return getProjectSlug(site);
 }
 async function fetchSites(
   teamId: string,
@@ -67,6 +56,7 @@ export function AdminSitesManagementClient({
   const router = useRouter();
   const t = messages.adminSites;
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState("");
   const [name, setName] = useState("");
   const [domain, setDomain] = useState("");
   const [publicSlug, setPublicSlug] = useState("");
@@ -96,17 +86,19 @@ export function AdminSitesManagementClient({
   async function handleCreateSite() {
     const team = activeTeam;
     if (!team?.id) return;
-    if (name.trim().length < 2 || domain.trim().length < 3) {
-      toast.error(t.invalidInput);
+    if (name.trim().length < 2) {
+      setFormError(t.invalidInput);
       return;
     }
 
+    setFormError("");
     setSubmitting(true);
     try {
       const data = await requestAdminService<SiteData>("sites", {
         method: "POST",
         body: {
           teamId: team.id,
+          projectType: "web",
           name: name.trim(),
           domain: domain.trim(),
           publicSlug: publicSlug.trim() || undefined,
@@ -115,6 +107,10 @@ export function AdminSitesManagementClient({
       setName("");
       setDomain("");
       setPublicSlug("");
+      if (import.meta.env.VITE_DEMO_MODE === "1") {
+        toast.success(messages.projects.demoCreated);
+        return;
+      }
       toast.success(t.createSuccess);
       navigateWithTransition(
         router,
@@ -123,7 +119,7 @@ export function AdminSitesManagementClient({
       router.refresh();
     } catch (error) {
       const message = error instanceof Error ? error.message : t.createFailed;
-      toast.error(message || t.createFailed);
+      setFormError(message || t.createFailed);
     } finally {
       setSubmitting(false);
     }
@@ -135,7 +131,7 @@ export function AdminSitesManagementClient({
     <div className="space-y-4">
       <PageHeading title={t.title} subtitle={t.subtitle} />
 
-      <Card className="max-w-3xl">
+      <Card className="max-w-xl">
         <CardHeader>
           <CardTitle className="inline-flex items-center gap-2">
             <RiAddLine className="size-4" />
@@ -144,70 +140,26 @@ export function AdminSitesManagementClient({
           <CardDescription>{t.createSubtitle}</CardDescription>
         </CardHeader>
         <CardContent>
-          <form
-            className="grid gap-3 md:grid-cols-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void handleCreateSite();
-            }}
-          >
-            <div className="space-y-1.5 md:col-span-2">
-              <Label htmlFor="admin-site-team">{t.team}</Label>
-              <Input id="admin-site-team" value={activeTeam.name} readOnly />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="admin-site-name">{t.name}</Label>
-              <Input
-                id="admin-site-name"
-                disabled={!hydrated}
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                required
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="admin-site-domain">{t.domain}</Label>
-              <Input
-                id="admin-site-domain"
-                disabled={!hydrated}
-                value={domain}
-                onChange={(event) => setDomain(event.target.value)}
-                required
-              />
-            </div>
-            <div className="space-y-1.5 md:col-span-2">
-              <Label htmlFor="admin-site-public-slug">{t.publicSlug}</Label>
-              <Input
-                id="admin-site-public-slug"
-                disabled={!hydrated}
-                value={publicSlug}
-                onChange={(event) => setPublicSlug(event.target.value)}
-              />
-            </div>
-            <div className="md:col-span-2">
-              <Button type="submit" disabled={!hydrated || submitting}>
-                <AutoTransition className="inline-flex items-center gap-[var(--button-content-gap)]">
-                  {submitting ? (
-                    <span
-                      key="creating"
-                      className="inline-flex items-center gap-[var(--button-content-gap)]"
-                    >
-                      <Spinner data-icon="inline-start" />
-                      {t.creating}
-                    </span>
-                  ) : (
-                    <span
-                      key="create"
-                      className="inline-flex items-center gap-[var(--button-content-gap)]"
-                    >
-                      <RiAddLine data-icon="inline-start" />
-                      {t.create}
-                    </span>
-                  )}
-                </AutoTransition>
-              </Button>
-            </div>
-          </form>
+          <ProjectCreateFlow
+            copy={t}
+            domain={domain}
+            error={formError}
+            name={name}
+            publicSlug={publicSlug}
+            creating={submitting}
+            messages={messages}
+            onSubmit={() => void handleCreateSite()}
+            setDomain={setDomain}
+            setName={setName}
+            setPublicSlug={setPublicSlug}
+            disabled={!hydrated}
+            teamField={
+              <div className="mt-3 space-y-1.5">
+                <Label htmlFor="admin-site-team">{t.team}</Label>
+                <Input id="admin-site-team" value={activeTeam.name} readOnly />
+              </div>
+            }
+          />
         </CardContent>
       </Card>
 
@@ -238,7 +190,9 @@ export function AdminSitesManagementClient({
             rows={sites.map((site) => (
               <TableRow key={site.id}>
                 <TableCell className="font-medium">{site.name}</TableCell>
-                <TableCell className="font-mono">{site.domain}</TableCell>
+                <TableCell className="font-mono">
+                  {site.domain || t.serverOnly}
+                </TableCell>
                 <TableCell className="font-mono">{siteSlug(site)}</TableCell>
                 <TableCell>
                   {shortDateTime(locale, site.createdAt, timeZone)}
