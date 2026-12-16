@@ -61,6 +61,7 @@ import {
   queryEventsTrendFromD1,
   queryEventTotalsTrendFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/events-trend";
+import { compileFilterDocument } from "@/lib/edge/analytics/providers/d1/internal/filter-compiler";
 import { queryFilterValuesPageFromD1 } from "@/lib/edge/analytics/providers/d1/internal/filter-values";
 import {
   buildFunnelMembershipSqlPlan,
@@ -85,6 +86,7 @@ import { queryReferrerSummaryFromD1 } from "@/lib/edge/analytics/providers/d1/in
 import {
   applyObservationFilterToScopedDataset,
   compileScopedDatasetSql,
+  compileSqlQualification,
   scopedDatasetForUnpreparedReader,
 } from "@/lib/edge/analytics/providers/d1/internal/scoped-dataset";
 import {
@@ -226,6 +228,159 @@ function select(
 ) {
   return database.prepare(sql).all(...parameters);
 }
+
+describe("P2 SQL regressions", () => {
+  const parse = (source: string) =>
+    parseFilterDsl(source, analyticsFilterRegistry);
+  const readEvents = (db: DatabaseSync, source: ReturnType<typeof dataset>) =>
+    select(
+      db,
+      `WITH ${source.ctes}
+       SELECT site_pk, event_id FROM ${source.eventRelation}
+       ORDER BY site_pk, event_id`,
+      source.bindings.map((binding) => binding.value),
+    );
+
+  it("keeps vectorized Event keys tagged when combined with source and linked Visit duration", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      const sql = compileFilterDocument(
+        parse(
+          '(event.key eq "custom:@purchase" OR event.key eq "custom:signup") AND event.source eq "server" AND page.durationMs between [10, 20]',
+        ),
+        { alias: "e", eventAlias: "e" },
+      );
+      expect(sql.clause).toContain("json_each(?)");
+      expect(
+        select(
+          db,
+          `WITH event_candidates(id,event_name,event_system,event_source,duration_ms) AS (
+            VALUES ('custom-purchase','@purchase',0,'server',10),
+                   ('system-purchase','@purchase',1,'server',10),
+                   ('browser-signup','signup',0,'browser',20),
+                   ('slow-signup','signup',0,'server',21),
+                   ('valid-signup','signup',0,'server',20)
+          )
+          SELECT id FROM event_candidates e ${sql.clause} ORDER BY id`,
+          sql.bindings,
+        ),
+      ).toEqual([{ id: "custom-purchase" }, { id: "valid-signup" }]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("keeps large ordered Payload membership sets typed and tenant-local", () => {
+    const db = sqlitePayloadFixture();
+    try {
+      setFixtureEventProperties(db, 104, { hetero: "1" });
+      const membership = "[null,1,2,3,4,5,6,7,8]";
+      // In site-a/s1 the first known value is explicit null; in site-b/s1
+      // it is number 1, and site-a/s2's string "1" must not coerce to it.
+      const projected = 'first(EVENT -> payload("/hetero"))';
+      const allowed = dataset(`${projected} in ${membership}`);
+      expect(allowed.ctes).toContain("SELECT value FROM json_each(?)");
+      expect(readEvents(db, allowed)).toEqual([
+        { site_pk: 1, event_id: "e-purchase" },
+        { site_pk: 1, event_id: "e-signup" },
+        { site_pk: 2, event_id: "e-purchase" },
+      ]);
+      expect(
+        readEvents(
+          db,
+          dataset(
+            `${projected} notIn ${membership} AND count(EVENT) in [1, 3] AND first(EVENT).source notEmpty`,
+          ),
+        ),
+      ).toEqual([{ site_pk: 1, event_id: "e-view" }]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("combines session fact presence, ranges and sets without leaking mixed scopes", () => {
+    const db = sqliteFixture();
+    try {
+      expect(
+        readEvents(
+          db,
+          dataset(
+            "session.views notNull AND session.views between [1, 1] AND session.events notIn [0, 2]",
+          ),
+        ),
+      ).toEqual([
+        { site_pk: 1, event_id: "e-view" },
+        { site_pk: 2, event_id: "e-purchase" },
+      ]);
+      expect(
+        readEvents(
+          db,
+          dataset("session.views isNull AND session.events gte 1"),
+        ),
+      ).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("preserves exact Page/Event tie order through the local sequence shortcut", () => {
+    const db = sqliteFixture();
+    try {
+      db.exec(
+        "UPDATE visits SET started_at=130 WHERE site_pk=1 AND visit_id='v-new'",
+      );
+      const siteIds = ["site-a"];
+      const time = createQueryTime(100, 300, "UTC", 400);
+      const prepare = (expression: string) => {
+        const filter = parse(expression);
+        const plan = createScopedFilterPlan(
+          "session-events",
+          filter,
+          "session",
+        )!;
+        const filters = attachScopedFilterMetadata(filter, {
+          requestedScope: "session",
+          resolvedScope: "session",
+          plan,
+          time,
+          siteIds,
+        });
+        return compileScopedDatasetSql({
+          filters,
+          plan,
+          siteIds,
+          window: WINDOW,
+          target: { type: "session", value: "s1" },
+        });
+      };
+      const page = 'PAGE { $.path eq "/home" }';
+      const event = 'EVENT { $.name eq "signup" }';
+      const forward = prepare(`sequence([${page}, ${event}]) exists`);
+      expect(forward.ctes).toContain("MIN(started_at)");
+      expect(forward.ctes).toContain("MAX(occurred_at)");
+      expect(readEvents(db, forward)).toEqual([
+        { site_pk: 1, event_id: "e-purchase" },
+        { site_pk: 1, event_id: "e-signup" },
+      ]);
+      expect(
+        readEvents(db, prepare(`sequence([${event}, ${page}]) exists`)),
+      ).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rejects a collection query when a legacy caller omitted authorized time domains", () => {
+    const filters = parse('EVENT { $.key eq "custom:purchase" } exists');
+    const plan = createScopedFilterPlan("overview", filters, "event")!;
+    expect(() => compileSqlQualification(filters, plan)).toThrow(
+      "Advanced SQL requires authorized time domains",
+    );
+    expect(() => compileFilterDocument(filters)).toThrow(
+      "unsupported_filter_expression",
+    );
+  });
+});
 
 describe("FSQL-07 ordinary Event Payload through real ScopedDataset SQL", () => {
   const a = [{ site_pk: 1, event_id: "e-purchase" }];
