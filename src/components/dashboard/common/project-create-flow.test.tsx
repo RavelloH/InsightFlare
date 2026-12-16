@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { groupProjectsByType } from "@/components/dashboard/shell/dashboard-shell/navigation";
 import { getMessages } from "@/lib/i18n/messages";
+import type { ProjectType } from "@/lib/project-type";
 
 import { ProjectCreateFlow } from "./project-create-flow";
 import {
@@ -74,7 +75,7 @@ function submitForm() {
 describe("P1 project creation", () => {
   beforeEach(() => {
     container = document.createElement("div");
-    document.body.append(container);
+    document.body.appendChild(container);
     root = createRoot(container);
   });
 
@@ -88,9 +89,9 @@ describe("P1 project creation", () => {
       root.render(<ProjectTypeSelector messages={messages} />),
     );
     const group = container.querySelector('[role="radiogroup"]')!;
-    const types = [
-      ...group.querySelectorAll<HTMLButtonElement>('[role="radio"]'),
-    ];
+    const types = Array.from(
+      group.querySelectorAll<HTMLButtonElement>('[role="radio"]'),
+    );
     expect(
       types.map((type) => [type.getAttribute("aria-checked"), type.disabled]),
     ).toEqual([
@@ -100,7 +101,7 @@ describe("P1 project creation", () => {
     ]);
     expect(container.textContent?.match(/Not available yet/g)).toHaveLength(2);
     const webCard = types[0]!.parentElement!.parentElement!;
-    const badges = [...webCard.querySelectorAll("li")].map(
+    const badges = Array.from(webCard.querySelectorAll("li")).map(
       (el) => el.textContent,
     );
     expect(badges).toEqual(
@@ -148,7 +149,9 @@ describe("P1 project creation", () => {
   });
 
   it("groups projects in type order and recognizes old Web rows", () => {
-    const legacy = { name: "Legacy website" };
+    const legacy: { name: string; projectType?: ProjectType } = {
+      name: "Legacy website",
+    };
     const web = { name: "Website", projectType: "web" as const };
     const server = { name: "Server", projectType: "server" as const };
     expect(groupProjectsByType([server, web, legacy])).toEqual([

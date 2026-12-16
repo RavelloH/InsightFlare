@@ -151,6 +151,30 @@ describe("authenticated project management", () => {
           });
         }
       }
+      const shared = {
+        ...valid,
+        publicEnabled: true,
+        publicSlug: "published-docs",
+      };
+      expect((await call("projects", "POST", shared)).status).toBe(201);
+      const beforeConflicts = sites();
+      const beforeConflictSettings = [...kv];
+      for (const path of ["sites", "projects"]) {
+        expect((await call(path, "POST", shared)).status).toBe(409);
+        expect(
+          (
+            await call(path + "/s", "PATCH", {
+              publicEnabled: true,
+              publicSlug: shared.publicSlug,
+            })
+          ).status,
+        ).toBe(409);
+      }
+      expect((await call("projects/s", "PATCH", { slug: "---" })).status).toBe(
+        400,
+      );
+      expect(sites()).toEqual(beforeConflicts);
+      expect([...kv]).toEqual(beforeConflictSettings);
       const current = (await call("projects/s", "GET")).headers.get("etag");
       if (!current) throw Error("missing_project_version");
       expect(
@@ -187,14 +211,14 @@ describe("authenticated project management", () => {
       ).toBe(400);
       expect(sites()).toEqual(editedSites);
       expect([...kv]).toEqual(editedKv);
-      expect(sites()).toHaveLength(5);
+      expect(sites()).toHaveLength(6);
       expect(
         db
           .prepare(
             "SELECT COUNT(DISTINCT project_slug) AS paths FROM sites WHERE project_type='web'",
           )
           .get(),
-      ).toEqual({ paths: 5 });
+      ).toEqual({ paths: 6 });
     } finally {
       db.close();
     }

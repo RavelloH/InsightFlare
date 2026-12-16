@@ -159,6 +159,7 @@ describe("api v1 public docs", () => {
       "funnels.update",
       "goals.delete",
       "goals.update",
+      "projects.update",
     ]);
 
     expect(

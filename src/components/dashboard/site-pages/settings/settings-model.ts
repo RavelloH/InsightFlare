@@ -39,7 +39,13 @@ export interface SiteSettingsClientPageProps {
   }>;
   site: Pick<
     SiteData,
-    "id" | "name" | "domain" | "publicEnabled" | "publicSlug" | "projectSlug"
+    | "id"
+    | "name"
+    | "domain"
+    | "publicEnabled"
+    | "publicSlug"
+    | "projectSlug"
+    | "projectType"
   >;
   initialData?: SiteSettingsInitialData | null;
   userId?: string;

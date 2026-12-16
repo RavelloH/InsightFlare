@@ -65,6 +65,30 @@ describe("demo admin route dispatch", () => {
     expect(getDemoSites(teamId).map((site) => site.id)).toEqual(initialIds);
   });
 
+  it("keeps Demo project management isolated, including rejected metadata and simulated removal", () => {
+    const path = "/api/private/admin/sites";
+    const existing = getDemoSites(teamId)[0]!;
+    const valid = { teamId, name: "Demo project", domain: "docs.example.net" };
+    expect(
+      call(path, "POST", { ...valid, teamId: "missing-team" }),
+    ).toMatchObject({ ok: false });
+    expect(call(path, "POST", { ...valid, name: "   " })).toMatchObject({
+      ok: false,
+    });
+    expect(
+      call(path, "PATCH", { siteId: existing.id, projectSlug: "---" }),
+    ).toMatchObject({ ok: false });
+    expect(
+      call(path, "PATCH", { siteId: existing.id, intent: "remove" }),
+    ).toMatchObject({
+      ok: true,
+      data: { siteId: existing.id, teamId, removed: true },
+    });
+    expect(getDemoSites(teamId).some((site) => site.id === existing.id)).toBe(
+      true,
+    );
+  });
+
   it("preserves the private slug when changing a Demo domain and rejects clearing it or changing type", () => {
     const path = "/api/private/admin/sites";
     const existing = getDemoSites(teamId)[1]!;
