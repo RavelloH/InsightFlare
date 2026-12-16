@@ -96,7 +96,9 @@ function GrantEditSummary({
   const pendingNames = permissionNames(pending?.scope ?? [], locale);
   return (
     <section className="space-y-2 border-t pt-4" aria-live="polite">
-      <h3 className="text-sm font-medium">{t.grantConnection}</h3>
+      <h3 className="text-sm font-medium">
+        {needsApproval ? t.grantPendingTitle : t.grantConnection}
+      </h3>
       <p className="text-muted-foreground">
         {needsApproval ? t.grantReconnect : t.grantInEffect}
       </p>
