@@ -20,10 +20,9 @@ export function aggregateOverviewMetrics(
   const sessions = Math.round(weightedSessionCount(dataset, filtered.sessions));
   const visitors = Math.round(weightedVisitorCount(dataset, filtered.visitors));
   let bouncesWeighted = 0;
-  for (const [sessionId, count] of filtered.visitsBySession.entries()) {
-    if (count === 1) {
-      bouncesWeighted += dataset.sessions.get(sessionId)?.weight ?? 0;
-    }
+  for (const sessionId of filtered.visitsBySession.keys()) {
+    const session = dataset.sessions.get(sessionId);
+    if (session?.bounce) bouncesWeighted += session.weight;
   }
   const bounces = Math.min(sessions, Math.round(bouncesWeighted));
   const totalDurationMs = Math.round(

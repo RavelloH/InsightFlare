@@ -44,6 +44,7 @@ import {
   visitSourceBindings,
 } from "./core";
 import { resolveFilterSqlCoverageTime } from "./filter-sql-history";
+import { reportSingleVisitSessionSql } from "./report-bounces";
 import { scopedDatasetFor } from "./scoped-dataset";
 
 const MAX_VISITS = 20_000,
@@ -201,13 +202,11 @@ async function readRows(
       m.operation === "metric" &&
       (m.metric === "bounces" || m.metric === "bounceRate"),
   );
-  // Bounce eligibility uses the unfiltered report window, before qualification
-  // or grouping. Filtering out a PV cannot create a new bounce.
   const bounceCte = wantBounces
     ? `, bounce_sessions AS MATERIALIZED (
-    SELECT session_id FROM visits WHERE site_pk=${SITE_PK_FROM_SITE_ID_SQL}
-    AND started_at>=? AND started_at<? AND trim(coalesce(session_id,''))<>''
-    GROUP BY session_id HAVING count(*)=1
+    SELECT q.session_id FROM qualified q
+    WHERE trim(coalesce(q.session_id,''))<>''
+    GROUP BY q.session_id HAVING ${reportSingleVisitSessionSql("q.session_id")}
   )`
     : "";
   const bounceSQL = wantBounces
@@ -231,11 +230,11 @@ async function readRows(
   const bindings = dataset
     ? dataset.bindings.map((b) => b.value)
     : visitSourceBindings(siteId, w);
-  const sql = `WITH ${dataset?.ctes ?? buildVisitSourceCte()}${bounceCte},
+  const sql = `WITH ${dataset?.ctes ?? buildVisitSourceCte()},
 qualified AS MATERIALIZED (
  SELECT q.*, ${validDuration} AS explore_duration${dimSql.length ? ", " + dimSql.map((d) => d.sql).join(", ") : ""}
  FROM ${dataset?.visitRelation ?? "visit_source"} q LIMIT ${MAX_VISITS + 1}
-)
+)${bounceCte}
 SELECT ${[
     ...dimSql.map((d) => d.alias),
     ...dimLimits,

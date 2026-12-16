@@ -1,4 +1,7 @@
-import { calculateArithmetic } from "@/lib/analytics/calculation";
+import {
+  calculateArithmetic,
+  sessionBounceRatio,
+} from "@/lib/analytics/calculation";
 
 import {
   COMPARISON_METRIC_KEYS,
@@ -60,7 +63,7 @@ export const comparisonMetricRegistry: Readonly<
     },
   ),
   bounceRate: derived("bounceRate", ["bounces", "sessions"], (metrics) =>
-    calculateArithmetic("div", metrics.bounces, metrics.sessions),
+    sessionBounceRatio(metrics.bounces, metrics.sessions),
   ),
   viewsPerSession: derived(
     "viewsPerSession",

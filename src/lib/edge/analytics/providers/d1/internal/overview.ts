@@ -34,10 +34,16 @@ import {
   queryOverviewClientDimensionsFromD1,
   queryOverviewGeoDimensionsFromD1,
 } from "./dimensions";
+import { reportSingleVisitSessionSql } from "./report-bounces";
 import {
   scopedDatasetFor,
   scopedDatasetForUnpreparedReader,
 } from "./scoped-dataset";
+function restrictReportBounces(filters: FilterDocument): boolean {
+  const time = scopedFilterMetadata(filters)?.time;
+  return Boolean(filters.root || time?.filterRange || time?.filterRangeEmpty);
+}
+
 export async function queryOverviewFromD1(
   env: Env,
   siteId: string,
@@ -105,19 +111,20 @@ filtered_visits AS MATERIALIZED (
 ),`;
   const reportSource = scopedDataset ? "report_observations" : metricSource;
   const visitOnly = scopedDataset ? "is_visit = 1 AND " : "";
+  const verifyBounce = restrictReportBounces(filters);
   const sql = `
 WITH
 ${sourceSql}
 session_rollup AS (
   SELECT vs.session_id, count(*) AS visit_count
   FROM ${directBounce ? scopedDataset!.visitRelation : reportSource} vs
-  WHERE ${directBounce ? "" : visitOnly}vs.session_id != ''
+  WHERE ${directBounce ? "" : visitOnly}trim(coalesce(vs.session_id, '')) != ''
   GROUP BY vs.session_id
 )
 SELECT
   ${scopedDataset ? "count(CASE WHEN is_visit = 1 THEN 1 END)" : "count(*)"} AS views,
 ${entityCounts}
-  COALESCE((SELECT count(*) FROM session_rollup WHERE visit_count = 1), 0) AS bounces,
+  COALESCE((SELECT count(*) FROM session_rollup sr WHERE visit_count = 1${verifyBounce ? " AND " + reportSingleVisitSessionSql("sr.session_id") : ""}), 0) AS bounces,
   COALESCE(sum(CASE WHEN ${visitOnly}duration_ms IS NOT NULL AND duration_ms >= 0 THEN duration_ms ELSE 0 END), 0) AS totalDuration,
   COALESCE(sum(CASE WHEN ${visitOnly}duration_ms IS NOT NULL AND duration_ms >= 0 THEN 1 ELSE 0 END), 0) AS durationViews
 FROM ${reportSource}
@@ -127,9 +134,12 @@ FROM ${reportSource}
       await queryD1All<Record<string, unknown>>(
         env,
         sql,
-        scopedDataset
-          ? scopedDataset.bindings.map((binding) => binding.value)
-          : [...visitSourceBindings(siteId, window), ...filter.bindings],
+        [
+          ...(scopedDataset
+            ? scopedDataset.bindings.map((binding) => binding.value)
+            : [...visitSourceBindings(siteId, window), ...filter.bindings]),
+          ...(verifyBounce ? visitSourceBindings(siteId, window) : []),
+        ],
         diagnostics,
         {
           id: "analytics.overview.raw.summary",
@@ -218,6 +228,7 @@ visit_bucket_rollup AS (
   FROM ${metricSource}
   GROUP BY bucket
 ),`;
+  const verifyBounce = restrictReportBounces(filters);
   const sessionRollup = scopedDataset
     ? `
 session_rollup AS (
@@ -263,8 +274,8 @@ session_bucket_rollup AS (
   SELECT
     ${sessionBucket.sql} AS bucket,
     count(*) AS sessions,
-    COALESCE(sum(CASE WHEN visit_count = 1 THEN 1 ELSE 0 END), 0) AS bounces
-  FROM session_rollup
+    COALESCE(sum(CASE WHEN visit_count = 1${verifyBounce ? " AND " + reportSingleVisitSessionSql("sr.session_id") : ""} THEN 1 ELSE 0 END), 0) AS bounces
+  FROM session_rollup sr
   GROUP BY bucket
 ),
 ${combined}
@@ -290,6 +301,7 @@ ORDER BY bucket ASC
           : [...visitSourceBindings(siteId, window), ...filter.bindings]),
         ...visitBucket.bindings,
         ...sessionBucket.bindings,
+        ...(verifyBounce ? visitSourceBindings(siteId, window) : []),
       ],
       diagnostics,
       {

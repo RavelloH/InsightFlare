@@ -540,6 +540,8 @@ function describeExplore(principal: ScopePrincipal) {
       "Visit includes visits without events; Event at visit grain counts linked visits only. Standalone events do not create visits or sessions.",
       "Scope chooses the filter's observation grain and is distinct from both source and result grain.",
       "Use only listed field shapes; aggregates are recomputed per group, so distinct counts and rates cannot be added across groups.",
+      "Visit bounces are qualifying sessions with exactly one Visit in the entire unfiltered report window. Grouping cannot turn a multi-visit session into a bounce; the rate divides by distinct Visit sessions in the group, and is null with no sessions. The legacy Pages entry metric instead divides entry bounces by entrances.",
+      "Visit Explore reads exact Visit facts; existing Visit hourly rollups do not prove those facts are current. Event budgets apply when the plan reads Event evidence, not to proven Visit-only plans.",
       "Execute supports comparison and paged results. Keep the complete query unchanged with the returned cursor. The request time is frozen; contents may change as facts arrive.",
       "OAuth event payload projection/filtering needs analytics_detail:read and event_schema:read. Saved filters require analysis:read.",
       "Exact money amounts are integer minor-unit text and cannot mix currencies. Queries exceeding bounded range, candidate or result limits fail instead of returning truncated totals.",

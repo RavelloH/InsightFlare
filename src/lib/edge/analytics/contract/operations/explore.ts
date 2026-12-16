@@ -69,7 +69,11 @@ const visitMeasure = z.discriminatedUnion("operation", [
     .object({
       id: columnId,
       operation: z.literal("metric"),
-      metric: z.enum(VISIT_EXPLORE_METRICS),
+      metric: z
+        .enum(VISIT_EXPLORE_METRICS)
+        .describe(
+          "Bounce eligibility uses exactly one Visit in the unfiltered half-open report window. The rate divides bounces by distinct Visit sessions in each group and is null if no session qualifies; this is not the Pages entry bounce rate.",
+        ),
     })
     .strict(),
   z

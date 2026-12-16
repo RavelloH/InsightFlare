@@ -47,6 +47,14 @@ export function calculateArithmetic(
   }
 }
 
+/** Nullable session ratio; public presentation adapters own rounding and empty display. */
+export function sessionBounceRatio(
+  bounces: number,
+  sessions: number,
+): number | null {
+  return sessions > 0 ? calculateArithmetic("div", bounces, sessions) : null;
+}
+
 export function negateNumber(value: unknown): number | null {
   const number = finiteNumber(value);
   return number === null ? null : -number;

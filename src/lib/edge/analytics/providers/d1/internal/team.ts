@@ -39,6 +39,7 @@ import {
   type D1ReadDiagnostics,
   recordD1RowsRead,
 } from "./diagnostics";
+import { reportSingleVisitSessionSql } from "./report-bounces";
 import { compileScopedDatasetSql } from "./scoped-dataset";
 // Visit sources use two bindings for their half-open time window.
 const MAX_SITE_IDS_PER_D1_QUERY = D1_MAX_BOUND_PARAMETERS - 2;
@@ -51,6 +52,7 @@ function scopedDatasetsForSites(
   siteIds: string[],
   window: QueryWindow,
   filters: FilterDocument,
+  reservedBindings = 0,
 ): Array<{
   readonly siteIds: string[];
   readonly dataset: ReturnType<typeof compileScopedDatasetSql>;
@@ -69,7 +71,7 @@ function scopedDatasetsForSites(
   });
   const fixedBindingCount = probe.bindings.length - 2;
   const maxSitesPerQuery = Math.floor(
-    (D1_MAX_BOUND_PARAMETERS - fixedBindingCount) / 2,
+    (D1_MAX_BOUND_PARAMETERS - fixedBindingCount - reservedBindings) / 2,
   );
   if (maxSitesPerQuery < 1) {
     throw new Error("team_dashboard_filter_binding_limit");
@@ -87,7 +89,7 @@ function scopedDatasetsForSites(
       siteIds: chunk,
       window,
     });
-    if (dataset.bindings.length > D1_MAX_BOUND_PARAMETERS) {
+    if (dataset.bindings.length + reservedBindings > D1_MAX_BOUND_PARAMETERS) {
       throw new Error("team_dashboard_filter_binding_limit");
     }
     datasets.push({ siteIds: chunk, dataset });
@@ -154,7 +156,14 @@ visit_source AS MATERIALIZED (
     AND started_at >= ? AND started_at < ?
 )`;
 }
-function teamOverviewCtes(metricSource: string): string {
+function teamOverviewCtes(metricSource: string, verifyBounce = false): string {
+  const isBounce = verifyBounce
+    ? "visit_count = 1 AND " +
+      reportSingleVisitSessionSql(
+        "sr.session_id",
+        "(SELECT site_pk FROM site_identities WHERE site_id = sr.siteId)",
+      )
+    : "visit_count = 1";
   return `session_rollup AS (
   SELECT site_id AS siteId, session_id, count(*) AS visit_count
   FROM ${metricSource}
@@ -178,10 +187,10 @@ combined AS (
     0 AS views,
     0 AS sessions,
     0 AS visitors,
-    COALESCE(sum(CASE WHEN visit_count = 1 THEN 1 ELSE 0 END), 0) AS bounces,
+    COALESCE(sum(CASE WHEN ${isBounce} THEN 1 ELSE 0 END), 0) AS bounces,
     0 AS totalDuration,
     0 AS durationViews
-  FROM session_rollup
+  FROM session_rollup sr
   GROUP BY siteId
 )`;
 }
@@ -205,7 +214,7 @@ export async function queryTeamOverviewFromD1(
   if (siteIds.length === 0) return new Map();
   const result = new Map<string, OverviewAggregateRow>();
   const datasets = hasEffectiveFilter(filters)
-    ? scopedDatasetsForSites(siteIds, window, filters)
+    ? scopedDatasetsForSites(siteIds, window, filters, 2)
     : siteIdChunks(siteIds).map((chunk) => ({
         siteIds: chunk,
         dataset: null,
@@ -218,14 +227,18 @@ export async function queryTeamOverviewFromD1(
     const sql = `
 WITH
 ${sourceCte}
-${teamOverviewCtes(metricSource)}
+${teamOverviewCtes(metricSource, dataset !== null)}
 ${TEAM_OVERVIEW_SELECT}
 `;
     const rows = await queryD1All<Record<string, unknown>>(
       env,
       sql,
       dataset
-        ? dataset.bindings.map((binding) => binding.value)
+        ? [
+            ...dataset.bindings.map((binding) => binding.value),
+            window.startMs,
+            window.endExclusiveMs,
+          ]
         : visitSourceBindingsForSites(chunk, window),
       diagnostics,
     );
@@ -379,6 +392,7 @@ export async function queryTeamScopedCurrentFromD1(
     siteIds,
     window,
     filters,
+    2,
   )) {
     const sql = `
 WITH
@@ -387,7 +401,7 @@ shared_team_visits AS MATERIALIZED (
   SELECT site_id, visitor_id, session_id, started_at, duration_ms
   FROM ${dataset.visitRelation}
 ),
-${teamOverviewCtes("shared_team_visits")},
+${teamOverviewCtes("shared_team_visits", true)},
 team_overview AS (${TEAM_OVERVIEW_SELECT}),
 team_trend AS (
   SELECT site_id AS siteId,
@@ -407,6 +421,8 @@ ORDER BY rowType, bucket, siteId
 `;
     const bindings = [
       ...dataset.bindings.map((binding) => binding.value),
+      window.startMs,
+      window.endExclusiveMs,
       ...bucket.bindings,
     ];
     // Combining two otherwise valid statements must not introduce a D1
