@@ -495,3 +495,32 @@ describe("typed formula selectors and non-representable functions", () => {
     });
   });
 });
+
+describe("syntax boundaries preserve useful editor error locations", () => {
+  it("distinguishes an unfinished group, an unexpected closing token, and an out-of-range literal", () => {
+    expect(compileCanvasFormula("(1 + 2", {})).toMatchObject({
+      ok: false,
+      issue: { code: "syntax", offset: 6 },
+    });
+    expect(compileCanvasFormula("1+)", {})).toMatchObject({
+      ok: false,
+      issue: { code: "syntax", offset: 2 },
+    });
+    expect(compileCanvasFormula("1000000000001", {})).toMatchObject({
+      ok: false,
+      issue: { code: "domain", offset: 0 },
+    });
+  });
+
+  it("does not let a short left-associative chain bypass the expression tree-depth budget", () => {
+    const chain = Array.from(
+      { length: CANVAS_FORMULA_LIMITS.depth + 1 },
+      () => "1",
+    ).join("+");
+    expect(chain.length).toBeLessThan(CANVAS_FORMULA_LIMITS.length);
+    expect(compileCanvasFormula(chain, {})).toMatchObject({
+      ok: false,
+      issue: { code: "formula_limit" },
+    });
+  });
+});

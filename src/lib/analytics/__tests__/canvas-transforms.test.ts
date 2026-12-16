@@ -1483,3 +1483,261 @@ describe("authored Canvas contract rejects operations whose semantics are ambigu
     },
   );
 });
+
+describe("remaining join and materialization guardrails", () => {
+  it("does not coerce differently typed category keys into a join", () => {
+    const right = table(
+      "right",
+      [dim("key", "integer"), measure("count")],
+      [row([v(1)], { key: v(1), count: v(4) })],
+    );
+    const join = step({
+      id: "j",
+      kind: "align",
+      inputs: ["q", "right"],
+      params: {
+        mode: "inner",
+        keys: [{ left: "k", right: "key" }],
+        matchAbsent: "never",
+        broadcast: "none",
+        rightFields: [{ fieldId: "count", as: "rightCount" }],
+      },
+    });
+    expect(executeCanvasTransforms([items, right], [join])).toMatchObject({
+      ok: false,
+      issue: {
+        code: "incompatible_keys",
+        message: "Key types or units differ",
+      },
+    });
+  });
+
+  it("rejects materializing a wide pivot even though the long-form input fits the row and column budgets", () => {
+    const input = table(
+      "q",
+      [dim("k"), dim("category"), measure("value")],
+      Array.from({ length: 33 }, (_, i) =>
+        row([v(i)], {
+          k: v("group"),
+          category: v("category" + i),
+          value: v(i + 1),
+        }),
+      ),
+    );
+    const pivot = step({
+      id: "p",
+      kind: "pivot",
+      inputs: ["q"],
+      params: {
+        rowFields: ["k"],
+        columnField: "category",
+        measures: ["value"],
+      },
+    });
+    expect(executeCanvasTransforms([input], [pivot])).toMatchObject({
+      ok: false,
+      issue: {
+        code: "budget",
+        message: "Materialized table exceeds row, column or cell limit",
+      },
+    });
+  });
+
+  it("rejects corrupted mixed-key storage types rather than sorting by string coercion", () => {
+    const input = table(
+      "q",
+      [dim("key")],
+      [
+        row([v("left")], { key: v("true") }),
+        row([v("right")], { key: v(true) }),
+      ],
+    );
+    const sort = step({
+      id: "s",
+      kind: "sort",
+      inputs: ["q"],
+      params: { order: ordering("key") },
+    });
+    expect(executeCanvasTransforms([input], [sort])).toMatchObject({
+      ok: false,
+      issue: { code: "incompatible_keys", message: "Mixed key types" },
+    });
+  });
+});
+
+describe("archived A–F input validation", () => {
+  const old = (expression: string, two = false) =>
+    step({
+      id: "f",
+      kind: "formula",
+      inputs: two ? ["q", "second"] : ["q"],
+      params: {
+        dialect: "legacy-af",
+        outputs: [
+          {
+            expression,
+            fieldId: "result",
+            variables: [
+              { name: "A", ref: { datasetId: "q", fieldId: "value" } },
+              ...(two
+                ? [
+                    {
+                      name: "B",
+                      ref: { datasetId: "second", fieldId: "value" },
+                    },
+                  ]
+                : []),
+            ],
+          },
+        ],
+      },
+    });
+
+  it("rejects invalid grammar and referenced but unbound operands before evaluation", () => {
+    expect(executeCanvasTransforms([calendar], [old("A + )")])).toMatchObject({
+      ok: false,
+      issue: { code: "invalid_formula", message: "Invalid legacy formula" },
+    });
+    expect(executeCanvasTransforms([calendar], [old("A + B")])).toMatchObject({
+      ok: false,
+      issue: { code: "unknown_dataset", message: "Missing legacy operand B" },
+    });
+  });
+
+  it("preserves the scalar-versus-timeline boundary and refuses duplicate or untyped epochs", () => {
+    const scalar = table(
+      "second",
+      [measure("value")],
+      [row([], { value: v(2) })],
+    );
+    expect(
+      executeCanvasTransforms([calendar, scalar], [old("A / B", true)]),
+    ).toMatchObject({
+      ok: false,
+      issue: {
+        code: "incompatible_keys",
+        message: "Legacy time series and scalar formulas cannot be mixed",
+      },
+    });
+    const malformed = {
+      ...calendar,
+      rows: [row([v("iso")], { time: v("2026-12-17T00:00:00Z"), value: v(1) })],
+    };
+    expect(executeCanvasTransforms([malformed], [old("A")])).toMatchObject({
+      ok: false,
+      issue: {
+        code: "incompatible_keys",
+        message: "Legacy timeline requires epoch milliseconds",
+      },
+    });
+    const duplicate = {
+      ...calendar,
+      rows: [
+        row([v("one")], { time: v(0), value: v(2) }),
+        row([v("two")], { time: v(0), value: v(5) }),
+      ],
+    };
+    expect(executeCanvasTransforms([duplicate], [old("A")])).toMatchObject({
+      ok: false,
+      issue: {
+        code: "non_unique_key",
+        message: "Duplicate legacy operand time bucket",
+      },
+    });
+  });
+});
+
+describe("conservative composition and window numerical boundaries", () => {
+  it("does not rank incomparable exact decimals and binary fractions from an independent ranking", () => {
+    const ranking = table(
+      "ranked",
+      [dim("category"), measure("value")],
+      [
+        row([v("x")], { category: v("x"), value: v("0.1") }),
+        row([v("y")], { category: v("y"), value: v(0.2) }),
+        row([v("z")], { category: v("z"), value: v("0.3") }),
+      ],
+    );
+    const split = step({
+      id: "p",
+      kind: "seriesSplit",
+      inputs: ["q", "ranked"],
+      params: {
+        seriesField: "category",
+        periodKeys: ["k"],
+        weightField: "value",
+        limit: 1,
+        other: "off",
+        ranking: { seriesField: "category", weightField: "value" },
+      },
+    });
+    expect(executeCanvasTransforms([items, ranking], [split])).toMatchObject({
+      ok: false,
+      issue: {
+        code: "precision",
+        message: "Cannot compare series without losing precision",
+      },
+    });
+  });
+
+  it("requires deterministic window order and additive denominators for compositional shares", () => {
+    const window = step({
+      id: "w",
+      kind: "window",
+      inputs: ["q"],
+      params: {
+        operation: "lag",
+        fieldId: "value",
+        as: "out",
+        partitionBy: [],
+        order: ordering("k"),
+      },
+    });
+    expect(executeCanvasTransforms([items], [window])).toMatchObject({
+      ok: false,
+      issue: {
+        code: "non_unique_key",
+        message:
+          "Window order must uniquely identify rows within each partition",
+      },
+    });
+    const normalize = (method: "minMax" | "percentOfTotal") =>
+      step({
+        id: "n",
+        kind: "normalize",
+        inputs: ["q"],
+        params: { method, fieldId: "value", as: "out", partitionBy: [] },
+      });
+    const distinct = {
+      ...items,
+      columns: [dim("k"), dim("category"), measure("value", false)],
+    };
+    expect(
+      executeCanvasTransforms([distinct], [normalize("percentOfTotal")]),
+    ).toMatchObject({
+      ok: false,
+      issue: {
+        code: "unsupported_shape",
+        message: "Percent of total requires an additive field",
+      },
+    });
+    const exact = table(
+      "q",
+      [{ ...measure("value"), type: "decimal" }],
+      [
+        row([v(0)], { value: v("0") }),
+        row([v(1)], { value: v("1") }),
+        row([v(2)], { value: v("3") }),
+      ],
+    );
+    expect(
+      executeCanvasTransforms([exact], [normalize("minMax")]),
+    ).toMatchObject({
+      ok: false,
+      issue: {
+        code: "precision",
+        message: "Numeric precision cannot be preserved",
+      },
+    });
+  });
+});

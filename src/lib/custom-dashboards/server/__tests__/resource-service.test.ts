@@ -636,3 +636,219 @@ describe("dashboard write and dependency guardrails", () => {
     }
   });
 });
+
+describe("Dashboard admission coverage margin", () => {
+  const session = {
+    userId: "owner",
+    username: "owner",
+    displayName: "Owner",
+    systemRole: "user",
+    exp: 9_999_999_999,
+  } as const;
+
+  async function createPrivate(
+    env: Env,
+    config: unknown,
+    who: Parameters<typeof handleDashboards>[2]["session"] = session,
+  ) {
+    return handleDashboards(
+      new Request("https://app.example.test/api/private/dashboards", {
+        method: "POST",
+        body: JSON.stringify({
+          teamId: team.id,
+          name: "Admission fixture",
+          visibility: "private",
+          config,
+        }),
+      }),
+      env,
+      { session: who },
+    );
+  }
+
+  function category() {
+    const config = legacyMetric();
+    const card = config.cards[0]!;
+    card.visualization = { type: "category-bar", options: {} };
+    const slot = card.slots.value!;
+    slot.type = {
+      definitionId: "traffic.views",
+      shape: "category-series",
+      semanticParams: { dimension: "unknown-dimension" },
+    };
+    card.slots = { series: slot };
+    config.layout.items[0]!.size = "fat";
+    config.layout.overrides[2]!.sizes.views = "fat";
+    return config;
+  }
+
+  function goal() {
+    const config = legacyMetric();
+    config.cards[0]!.slots.value!.type!.definitionId = "goal.converted";
+    return config;
+  }
+
+  function funnel() {
+    const config = legacyMetric();
+    const card = config.cards[0]!;
+    card.visualization = { type: "funnel", options: {} };
+    const slot = card.slots.value!;
+    slot.type = {
+      definitionId: "funnel.steps",
+      shape: "ordered-steps",
+      semanticParams: {},
+    };
+    card.slots = { steps: slot };
+    config.layout.items[0]!.size = "fat";
+    config.layout.overrides[2]!.sizes.views = "fat";
+    return config;
+  }
+
+  it("rejects oversized or malformed saved-card GET selection without changing its persisted configuration", async () => {
+    const { database, env } = fixture();
+    try {
+      const id = "00000000-0000-4000-8000-000000000666";
+      const config = nativeExplore("site-a");
+      insertRow(database, id, config, 2);
+      const before = snapshot(database, id);
+      for (const [key, value] of [
+        [
+          "timeRange",
+          " ".repeat(2049) + '{"kind":"preset","preset":"last_7_days"}',
+        ],
+        ["reference", " ".repeat(6 * 65_536 + 129) + '{"mode":"previous"}'],
+        ["reference", '{"mode":"previous"'],
+      ] as const) {
+        const params = new URLSearchParams({
+          configVersion: "2",
+          view: "data",
+          cardId: "explore",
+        });
+        params.set(key, value);
+        const response = await handleDashboards(
+          new Request(
+            "https://app.example.test/api/private/dashboards/" +
+              id +
+              "?" +
+              params,
+          ),
+          env,
+          { session, dashboardId: id },
+        );
+        expect(response.status).toBe(400);
+        expect(await response.json()).toMatchObject({
+          error: { code: "invalid_dashboard" },
+        });
+      }
+      expect(snapshot(database, id)).toEqual(before);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("rejects incompatible dimensions or missing resource identifiers before admitting V1 and native V2 writes", async () => {
+    const { database, env, access } = fixture();
+    try {
+      for (const legacy of [category(), goal(), funnel()]) {
+        const oldAttempt = await createPrivate(env, legacy);
+        expect(oldAttempt.status).toBe(400);
+        expect(await oldAttempt.json()).toMatchObject({
+          error: { code: "invalid_dashboard" },
+        });
+        const native = migrateDashboardConfigV1(legacy);
+        delete native.cards[0]!.legacy;
+        const newAttempt = await createPrivate(env, native);
+        expect(newAttempt.status).toBe(400);
+        expect(await newAttempt.json()).toMatchObject({
+          error: { code: "invalid_dashboard" },
+        });
+      }
+
+      const badGoal = goal();
+      badGoal.cards[0]!.slots.value!.bindings[0]!.sourceParams.goalId = " ";
+      const invalid = migrateDashboardConfigV1(badGoal);
+      delete invalid.cards[0]!.legacy;
+      await expect(
+        runDashboardResource(env, access, "save_resource", {
+          subject: team,
+          action: "create",
+          dryRun: true,
+          data: { name: "Invalid goal", config: invalid },
+        }),
+      ).rejects.toMatchObject({
+        issues: [{ path: ["data", "config"], reason: "invalid-canvas-config" }],
+      });
+      await expect(
+        runDashboardResource(env, access, "save_resource", {
+          subject: team,
+          id: "cannot-overwrite",
+          action: "create",
+          dryRun: true,
+          data: { name: "False create", config: nativeExplore("site-a") },
+        }),
+      ).rejects.toThrow("invalid_input");
+      expect(
+        database.prepare("SELECT count(*) AS n FROM dashboards").get(),
+      ).toEqual({ n: 0 });
+    } finally {
+      database.close();
+    }
+  });
+
+  it("validates every V1 formula operand even when it isn't referenced by the expression", async () => {
+    const { database, env } = fixture();
+    try {
+      const other = {
+        ...session,
+        userId: "other",
+        username: "other",
+        displayName: "Other",
+      };
+      const settings = legacyMetric();
+      const slot = settings.cards[0]!.slots.value!;
+      slot.type = {
+        definitionId: "calculated",
+        shape: "scalar",
+        semanticParams: {
+          formula: "A",
+          operands: {
+            A: { definitionId: "traffic.views" },
+            B: {
+              definitionId: "traffic.views",
+              source: { type: "site", siteId: "site-b" },
+            },
+          },
+        },
+      };
+      const denied = await createPrivate(env, settings, other);
+      expect(denied.status).toBe(400);
+      expect(await denied.json()).toMatchObject({
+        error: { code: "dashboard_source_out_of_scope" },
+      });
+      for (const operand of [
+        { definitionId: "goal.converted" },
+        { definitionId: "traffic.views", filterDsl: "not valid DSL" },
+      ]) {
+        slot.type.semanticParams = {
+          formula: "A",
+          operands: { A: { definitionId: "traffic.views" }, B: operand },
+        };
+        const invalid = await createPrivate(env, settings);
+        expect(invalid.status).toBe(400);
+        expect(await invalid.json()).toMatchObject({
+          error: { code: "invalid_dashboard" },
+        });
+      }
+      expect(
+        database.prepare("SELECT count(*) AS n FROM dashboards").get(),
+      ).toEqual({ n: 0 });
+      slot.type.semanticParams = {
+        formula: "A",
+        operands: { A: { definitionId: "traffic.views" } },
+      };
+      expect((await createPrivate(env, settings, other)).status).toBe(201);
+    } finally {
+      database.close();
+    }
+  });
+});
