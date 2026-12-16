@@ -155,8 +155,26 @@ export function registerTeamSiteManagementScenarios(context: E2eContext) {
     expect(teamA).toBeDefined();
     expect(siteA).toBeDefined();
 
-    // The reserved fixture domain has no public DNS. Serve only its synthetic
-    // favicon locally; keep all other console and network errors observable.
+    // Fixture hosts have no public DNS and the Worker intentionally refuses
+    // metadata discovery for .test. Mock that exact synthetic lookup, not errors
+    // from real requests, then serve the synthetic favicon locally.
+    await page.route("**/api/private/resources/site-meta?*", (route) => {
+      const requested = new URL(route.request().url()).searchParams;
+      const target = requested.get("url");
+      if (
+        target &&
+        requested.get("fields") === "icon" &&
+        /^(?:[a-z0-9-]+\.)+example\.test$/i.test(new URL(target).hostname)
+      ) {
+        return route.fulfill({
+          json: {
+            ok: true,
+            data: { icon: new URL("/favicon.ico", target).href },
+          },
+        });
+      }
+      return route.fallback();
+    });
     await page.route(
       /^https?:\/\/(?:[a-z0-9-]+\.)+example\.test\/favicon\.ico$/i,
       (route) =>
