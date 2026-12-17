@@ -10,7 +10,12 @@ import {
   readAgentSkill,
   skillDirectory,
   skillMatchesSearch,
+  textMatchesSearch,
 } from "@/lib/agent/skills/registry";
+import {
+  SCHEDULED_TASKS,
+  type ScheduledTaskKey,
+} from "@/lib/edge/scheduled-tasks/registry";
 
 import { MCP_BATCH_POLICY, mcpQueryExecution } from "./batch-policy";
 import {
@@ -63,6 +68,45 @@ const queryCommonHelp = {
   },
 };
 
+const ROOT_SEARCH_LIMIT = 5;
+
+const systemTaskImpact = {
+  background_upgrade: "Pending database upgrades stay unapplied.",
+  visit_hourly_rollup:
+    "Dashboard counters and trends for recent hours may lag behind raw visits.",
+  event_hourly_rollup:
+    "Event rollups and the event field catalog for recent hours may lag.",
+  notification_tick: "Notification rules are not evaluated or delivered.",
+  database_maintenance:
+    "Expired operational records accumulate and stale runs stay unmarked.",
+  performance_report:
+    "Only the optional anonymized diagnostics shared with InsightFlare are affected; site analytics are not.",
+} satisfies Record<ScheduledTaskKey, string>;
+
+function systemTaskHelp(detail: "brief" | "full" | "schema") {
+  return {
+    tasks: SCHEDULED_TASKS.map(({ key, name, description, schedule }) => ({
+      key,
+      name,
+      schedule,
+      ifFailing: systemTaskImpact[key],
+      ...(detail === "brief" ? {} : { description }),
+    })),
+    failureDetails:
+      "MCP exposes run status and duration only. An instance administrator can read a failed run's error name and message in the scheduled task run history of the InsightFlare admin console (app/manage/scheduled-tasks).",
+  };
+}
+
+function searchableText(value: unknown, out: string[] = []): string[] {
+  if (typeof value === "string") out.push(value);
+  else if (Array.isArray(value))
+    for (const entry of value) searchableText(entry, out);
+  else if (value && typeof value === "object")
+    for (const [key, entry] of Object.entries(value))
+      if (key !== "help") searchableText(entry, out);
+  return out;
+}
+
 export function mcpAuthorizationHints() {
   return {
     method:
@@ -95,6 +139,21 @@ export function mcpAuthorizationHints() {
   };
 }
 export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
+  const state = { search: undefined as string | undefined, searched: false };
+  const result = describeHelp(principal, args, state);
+  if (!state.search?.trim() || state.searched) return result;
+  return {
+    ...result,
+    searchIgnored:
+      "search only filters directories: the root directory, topic=skills, the query tool's query list, and dashboard definitions or visualizations. Drop item, or use get_help({ search }) to search everything.",
+  };
+}
+
+function describeHelp(
+  principal: ScopePrincipal,
+  args: unknown,
+  state: { search: string | undefined; searched: boolean },
+) {
   const allowedTypes = allowedQueryTypes(principal);
   const {
     topic: requested,
@@ -104,6 +163,7 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
     limit,
     cursor,
   } = schemas.get_help.parse(args);
+  state.search = search;
   const tools = Object.fromEntries(
     Object.entries(toolDescriptions).filter(([key]) =>
       visible(key as Tool, principal),
@@ -116,18 +176,14 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
   const topics = helpTopics.filter(
     (entry) => !entry.requires || visible(entry.requires, principal),
   );
+  const q = search?.trim();
   function page<T extends { id: string }>(
     entries: readonly T[],
-    matcher?: (id: string, search: string) => boolean,
+    matcher: (entry: T, search: string) => boolean = (entry, search) =>
+      textMatchesSearch(searchableText(entry), search),
   ) {
-    const q = search?.trim().toLowerCase();
-    const matches = entries.filter(
-      (entry) =>
-        !q ||
-        (matcher
-          ? matcher(entry.id, q)
-          : JSON.stringify(entry).toLowerCase().includes(q)),
-    );
+    if (q) state.searched = true;
+    const matches = entries.filter((entry) => !q || matcher(entry, q));
     const index = cursor
       ? matches.findIndex((entry) => entry.id === cursor)
       : -1;
@@ -140,11 +196,59 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
       cursor: hasMore ? selected.at(-1)?.id : null,
     };
   }
+  const mcpSkills = () =>
+    skillDirectory().filter((entry) => entry.interfaces.mcp);
+  const rootSearchMatches = (search: string) => {
+    const group = <T>(entries: T[], more: object) => ({
+      items: entries.slice(0, ROOT_SEARCH_LIMIT),
+      ...(entries.length > ROOT_SEARCH_LIMIT
+        ? { hasMore: true, help: more }
+        : {}),
+    });
+    const toolMatches = Object.entries(tools)
+      .filter(([id, description]) =>
+        textMatchesSearch([id, description], search),
+      )
+      .map(([id]) => ({ id, help: { topic: id } }));
+    const skillMatches = mcpSkills()
+      .filter((entry) => skillMatchesSearch(entry.id, search))
+      .map(({ id, intent }) => ({
+        id,
+        intent,
+        help: { topic: "skills", item: id },
+      }));
+    const queryMatches = (visible("query", principal) ? allowedTypes : [])
+      .filter((id) => textMatchesSearch([id, queryGuides[id].summary], search))
+      .map((id) => ({
+        id,
+        summary: queryGuides[id].summary,
+        help: { topic: "query", item: id },
+      }));
+    return {
+      ...(toolMatches.length ? { tools: toolMatches } : {}),
+      ...(skillMatches.length
+        ? { skills: group(skillMatches, { topic: "skills", search }) }
+        : {}),
+      ...(queryMatches.length
+        ? { queries: group(queryMatches, { topic: "query", search }) }
+        : {}),
+    };
+  };
   if (!topic) {
     if (item) throw Error("invalid_topic");
     return {
       tools: Object.keys(tools),
-      topics: page(topics.map(({ id }) => ({ id }))),
+      topics: page(
+        topics.map(({ id }) => ({ id })),
+        ({ id }, search) => {
+          const entry = topics.find((topic) => topic.id === id);
+          return textMatchesSearch(
+            entry ? [entry.id, entry.summary, ...(entry.items ?? [])] : [id],
+            search,
+          );
+        },
+      ),
+      ...(q ? { matches: rootSearchMatches(q) } : {}),
       usage:
         "Select a tool or topic by its ID; item selects a query or subtopic. Use detail=full for operational guidance and detail=schema for exact contracts. Use topic=skills for workflows.",
     };
@@ -153,7 +257,7 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
     if (!selectedItem)
       return {
         skills: page(
-          skillDirectory().map(({ tools: skillTools, ...entry }) => ({
+          mcpSkills().map(({ tools: skillTools, ...entry }) => ({
             ...entry,
             ...(detail === "full"
               ? {
@@ -165,7 +269,7 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
               : {}),
             help: { topic: "skills", item: entry.id },
           })),
-          skillMatchesSearch,
+          (entry, search) => skillMatchesSearch(entry.id, search),
         ),
       };
     const skill = readAgentSkill(selectedItem, "mcp");
@@ -327,6 +431,7 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
         };
       }
     }
+    if (topic === "system") return { ...guide, ...systemTaskHelp(detail) };
     return guide;
   }
   if (selectedItem) throw Error("invalid_topic");

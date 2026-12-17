@@ -127,7 +127,7 @@ export const queryGuides = {
     "Distinguish incomplete recent cohorts from observed zero retention; use returned cohort boundaries.",
   ),
   performance: guide(
-    "Inspect site web performance summary or trend.",
+    "Inspect site web performance (Web Vitals: TTFB, FCP, LCP, CLS, INP) summary or trend.",
     { mode: "summary" },
     "Use timeseries mode for changes over time. Compare the same metric, unit and statistic.",
   ),

@@ -34,6 +34,7 @@ import {
 } from "@/lib/custom-dashboards/server/card-data-capabilities";
 import { assertAnalyticsFilterAccess } from "@/lib/edge/analytics/contract/filter-access";
 import { normalizeExploreEventTarget } from "@/lib/edge/analytics/contract/operations/explore";
+import { SCHEDULED_TASKS } from "@/lib/edge/scheduled-tasks/registry";
 import { STORED_EVENT_SOURCES } from "@/lib/events/registry";
 import { FILTER_DSL_SYNTAX } from "@/lib/filter-contract/filter-dsl";
 import {
@@ -470,6 +471,82 @@ describe("agent help contracts", () => {
       ),
     ).toBe(true);
     expect(() => help({ cursor: "not-a-topic" })).toThrow("invalid_cursor");
+  });
+  it("searches tools, skills and queries from the root directory", () => {
+    const ids = (group?: { items: { id: string }[] }) =>
+      group?.items.map((entry) => entry.id) ?? [];
+    const performance = help({ search: "performance" });
+    expect(ids(performance.matches.skills)).toContain("performance_analysis");
+    expect(ids(performance.matches.queries)).toContain("performance");
+    expect(
+      performance.matches.tools.map((entry: { id: string }) => entry.id),
+    ).toContain("query_system");
+    for (const search of ["web vitals", "Core Web Vitals", "性能"])
+      expect(ids(help({ search }).matches.skills), search).toContain(
+        "performance_analysis",
+      );
+    expect(
+      ids(help({ search: "scheduled task failure" }).matches.skills),
+    ).toContain("system_diagnostics");
+    expect(help({ search: "no-such-help-entry" }).matches).toEqual({});
+    expect(help({}).matches).toBeUndefined();
+    expect(help({ search: "performance" }, basic).matches.tools ?? []).toEqual(
+      expect.not.arrayContaining([
+        expect.objectContaining({ id: "query_system" }),
+      ]),
+    );
+  });
+  it("searches every word of a multi-word query inside topic directories", () => {
+    const skills = (search: string) =>
+      help({ topic: "skills", search }).skills.items.map(
+        (entry: { id: string }) => entry.id,
+      );
+    expect(skills("web vitals")).toContain("performance_analysis");
+    expect(skills("LCP")).toContain("performance_analysis");
+    expect(skills("cron")).toContain("system_diagnostics");
+    expect(
+      help({ topic: "query", search: "web vitals" }).queries.items.map(
+        (entry: { id: string }) => entry.id,
+      ),
+    ).toContain("performance");
+  });
+  it("says when search does not apply to the requested help", () => {
+    expect(help({ topic: "system", search: "failure" }).searchIgnored).toEqual(
+      expect.any(String),
+    );
+    expect(help({ topic: "skills", search: "bounce" }).searchIgnored).toBe(
+      undefined,
+    );
+    expect(help({ topic: "system" }).searchIgnored).toBeUndefined();
+  });
+  it("lists only MCP-capable skills in the MCP skill directory", () => {
+    const listed = help({ topic: "skills", limit: 100 }).skills.items.map(
+      (entry: { id: string }) => entry.id,
+    );
+    expect(listed.sort()).toEqual(
+      skillDirectory()
+        .filter((entry) => entry.interfaces.mcp)
+        .map((entry) => entry.id)
+        .sort(),
+    );
+    expect(listed).not.toContain("revenue_analysis");
+  });
+  it("derives system help from the scheduled task registry", () => {
+    const brief = help({ topic: "system" });
+    expect(brief.tasks.map((task: { key: string }) => task.key)).toEqual(
+      SCHEDULED_TASKS.map((task) => task.key),
+    );
+    for (const task of brief.tasks) {
+      expect(task.ifFailing, task.key).toEqual(expect.any(String));
+      expect(task.description, task.key).toBeUndefined();
+    }
+    expect(brief.failureDetails).toContain("error name and message");
+    expect(
+      help({ topic: "system", detail: "full" }).tasks.map(
+        (task: { description: string }) => task.description,
+      ),
+    ).toEqual(SCHEDULED_TASKS.map((task) => task.description));
+    expect(() => help({ topic: "system" }, basic)).toThrow("invalid_topic");
   });
 });
 
