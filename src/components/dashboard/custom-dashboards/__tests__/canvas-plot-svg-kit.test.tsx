@@ -376,7 +376,7 @@ describe("SVG scenes in the V1 chart language", () => {
       bin: ["bin"],
       frequency: ["frequency"],
     });
-    expect(histogram).toContain(">frequency</text>");
+    expect(histogram).toContain(">frequency</p>");
     expect(histogram).not.toContain("\u0394");
 
     const start = Date.UTC(2026, 11, 10);

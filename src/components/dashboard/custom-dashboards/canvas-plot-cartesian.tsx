@@ -6,8 +6,12 @@ import {
   type DatasetValue,
 } from "@/lib/analytics/dataset";
 
-import { canvasCategoryPalette, resolveCanvasColor } from "./canvas-palette";
+import { resolveCanvasColor } from "./canvas-palette";
 import { CanvasBarsPlot } from "./canvas-plot-bars";
+import {
+  canvasDistributionGroups,
+  CanvasDistributionPlot,
+} from "./canvas-plot-distribution";
 import {
   dataCap,
   label,
@@ -42,12 +46,7 @@ import {
 } from "./canvas-plot-svg-kit";
 import { CanvasXyPlot } from "./canvas-plot-xy";
 import type { CanvasPlotProps } from "./canvas-render";
-import {
-  type CanvasBoundField,
-  canvasFieldValue,
-  canvasInterval,
-  sameCanvasDataset,
-} from "./canvas-view-model";
+import { type CanvasBoundField, sameCanvasDataset } from "./canvas-view-model";
 import { HoverHint } from "./hover-hint";
 
 const PRIMARY = resolveCanvasColor();
@@ -182,156 +181,49 @@ function heightFor(f: Frame, count: number) {
   return (f.B - f.T) / Math.max(1, count);
 }
 
-function distribution(props: CanvasPlotProps, f: Frame): Scene | null {
-  const mode = props.model.presetId;
-  const series = role(props, "series") ?? role(props, "group");
-  const example = role(props, "value");
-  const bin = role(props, "bin");
-  const y = role(
-    props,
-    mode === "histogram"
-      ? "frequency"
-      : mode === "cdf"
-        ? "cumulativeRatio"
-        : "density",
-  );
-  const dataset = sameCanvasDataset([series, example, bin, y]);
-  if (!dataset || !y || (!bin && !example)) return null;
-  const intervalSibling =
-    example &&
-    dataset.columns.find(
-      ({ id, type }) =>
-        type === "interval" &&
-        id === example.ref.fieldId.replace(/_value$/, "_bin"),
-    );
-  const inferredBin = intervalSibling
-    ? {
-        ref: { datasetId: dataset.id, fieldId: intervalSibling.id },
-        column: intervalSibling,
-        dataset,
-      }
-    : undefined;
-  const xInterval = bin ?? inferredBin;
-  const groups = new Map<
-    string,
-    {
-      color: string;
-      name: string;
-      rows: {
-        row: DatasetRow;
-        first: number;
-        last: number;
-        height: number;
-        count: number;
-      }[];
-    }
-  >();
-  const seriesColor = canvasCategoryPalette(
-    series?.column.dimensionIdentity ?? "distribution",
-    series ? dataset.rows.map((row) => [canvasFieldValue(series, row)]) : [],
-  );
-  for (const row of dataset.rows) {
-    const v = number(y, row),
-      point = number(example, row);
-    const ed = xInterval
-      ? canvasInterval(canvasFieldValue(xInterval, row))
-      : null;
-    if (
-      v == null ||
-      v < 0 ||
-      (mode === "cdf" && v > 1) ||
-      (!ed && point == null)
-    )
-      continue;
-    const first = ed?.lower ?? point!,
-      last = ed?.upper ?? point!;
-    if (mode === "histogram" && (!(last > first) || !ed)) return null;
-    const value = series ? canvasFieldValue(series, row) : null;
-    const key = value ? createDatasetKey([value]) : "series";
-    const group = groups.get(key) ?? {
-      // Violin groups sit on the axis with no legend, so they keep one colour.
-      color: value && mode !== "violin" ? seriesColor([value]).color : PRIMARY,
-      name: series ? label(props, series, row) : y.column.label,
-      rows: [],
-    };
-    const height = mode === "histogram" ? v / (last - first) : v;
-    if (!Number.isFinite(height)) return null;
-    group.rows.push({ row, first, last, height, count: v });
-    groups.set(key, group);
-    if (groups.size > 8) return null;
-  }
-  if (!groups.size) return null;
-  const full = [...groups.values()].flatMap((g) => g.rows);
-  // Equal-width bins read as plain counts; only uneven bins need density, so
-  // their area (not their height) stays proportional to the count.
-  const evenBins =
-    mode === "histogram" &&
-    full.every(
-      ({ first, last }) =>
-        Math.abs(last - first - (full[0]!.last - full[0]!.first)) <=
-        1e-9 * Math.abs(full[0]!.last - full[0]!.first),
-    );
-  if (evenBins) for (const cell of full) cell.height = cell.count;
+/** Violin outlines per group; histograms, CDFs and densities use Recharts. */
+function violin(props: CanvasPlotProps, f: Frame): Scene | null {
+  const data = canvasDistributionGroups(props);
+  if (!data) return null;
+  const { series, example, y, xInterval, groups } = data;
+  const full = groups.flatMap((g) => g.rows);
   const xd = nice(
       range(full.flatMap(({ first, last }) => [first, last])),
       f,
       true,
     ),
-    rawY = range(
+    yd = range(
       full.map(({ height }) => height),
       true,
-    ),
-    yd =
-      mode === "cdf"
-        ? ([0, 1] as const)
-        : mode === "violin"
-          ? rawY
-          : nice(rawY, f, false);
-  const x = scale(xd, [f.L, f.R]),
-    yScale = scale(yd, [f.B, f.T]);
+    );
+  const x = scale(xd, [f.L, f.R]);
   const items: Item[] = [];
-  const bandHeight = (f.B - f.T) / groups.size;
-  const groupTicks = [...groups.values()].map((group, i) => ({
+  const bandHeight = (f.B - f.T) / groups.length;
+  const groupTicks = groups.map((group, i) => ({
     point: f.T + bandHeight * (i + 0.5),
     text: group.name,
   }));
-  for (const [groupIndex, [groupId, group]] of [
-    ...groups.entries(),
-  ].entries()) {
-    group.rows.sort((a, b) => a.first - b.first || a.last - b.last);
-    if (
-      group.rows.some(
-        (cell, i) =>
-          i > 0 && cell.first < (group.rows[i - 1]?.last ?? -Infinity),
-      )
-    )
-      return null;
-    if (
-      mode === "cdf" &&
-      group.rows.some(
-        (cell, i) => i > 0 && cell.height < (group.rows[i - 1]?.height ?? 0),
-      )
-    )
-      return null;
-    if (mode === "violin" && xInterval) {
-      const axis = groupTicks[groupIndex]?.point ?? (f.B + f.T) / 2;
+  for (const [groupIndex, group] of groups.entries()) {
+    const axis = groupTicks[groupIndex]?.point ?? (f.B + f.T) / 2;
+    const halfOf = (height: number) =>
+      bandHeight * 0.43 * Math.min(1, height / (yd[1] || 1));
+    if (xInterval)
       items.push({
         type: "path",
-        key: JSON.stringify([groupId, "outline"]),
+        key: JSON.stringify([group.key, "outline"]),
         color: group.color,
         text: group.name,
         path: violinOutline(
           group.rows.map((cell) => ({
             from: x(cell.first),
             to: x(cell.last),
-            half: bandHeight * 0.43 * Math.min(1, cell.height / (yd[1] || 1)),
+            half: halfOf(cell.height),
           })),
           axis,
         ),
       });
-    }
     for (const [i, v] of group.rows.entries()) {
-      const key = JSON.stringify([groupId, i]);
+      const key = JSON.stringify([group.key, i]);
       const text = [
         label(props, series, v.row),
         label(props, xInterval ?? example, v.row),
@@ -348,134 +240,40 @@ function distribution(props: CanvasPlotProps, f: Frame): Scene | null {
         [series ? (xInterval ?? example) : undefined, y],
         group.color,
       );
-      if (mode === "histogram")
+      const half = halfOf(v.height);
+      const prev = group.rows[i - 1];
+      if (xInterval)
         items.push({
           type: "rect",
           key,
           color: group.color,
           text,
           tip,
+          hit: true,
           x: x(v.first),
-          y: yScale(v.height),
+          y: axis - Math.max(half, 4),
           width: x(v.last) - x(v.first),
-          height: f.B - yScale(v.height),
+          height: 2 * Math.max(half, 4),
         });
-      else if (mode === "cdf") {
-        const previous = group.rows[i - 1];
-        if (previous) {
-          items.push({
-            type: "line",
-            key: `${key}pre`,
-            color: group.color,
-            text,
-            tip,
-            x1: x(previous.last),
-            x2: x(v.last),
-            y1: yScale(previous.height),
-            y2: yScale(previous.height),
-          });
-          items.push({
-            type: "line",
-            key: `${key}jump`,
-            color: group.color,
-            text,
-            tip,
-            x1: x(v.last),
-            x2: x(v.last),
-            y1: yScale(previous.height),
-            y2: yScale(v.height),
-          });
-        }
+      else if (prev) {
+        const previousHalf = (bandHeight * 0.43 * prev.height) / (yd[1] || 1);
         items.push({
-          type: "point",
+          type: "path",
           key,
           color: group.color,
           text,
           tip,
-          x: x(v.last),
-          y: yScale(v.height),
-          r: 2,
+          path: `M${x(prev.last)},${axis - previousHalf}L${x(v.last)},${axis - half}L${x(v.last)},${axis + half}L${x(prev.last)},${axis + previousHalf}Z`,
         });
-      } else if (mode === "violin") {
-        const axis = groupTicks[groupIndex]?.point ?? (f.B + f.T) / 2;
-        const half = bandHeight * 0.43 * Math.min(1, v.height / (yd[1] || 1));
-        const prev = group.rows[i - 1];
-        if (xInterval)
-          items.push({
-            type: "rect",
-            key,
-            color: group.color,
-            text,
-            tip,
-            hit: true,
-            x: x(v.first),
-            y: axis - Math.max(half, 4),
-            width: x(v.last) - x(v.first),
-            height: 2 * Math.max(half, 4),
-          });
-        else if (prev) {
-          const previousHalf = (bandHeight * 0.43 * prev.height) / (yd[1] || 1);
-          items.push({
-            type: "path",
-            key,
-            color: group.color,
-            text,
-            tip,
-            path: `M${x(prev.last)},${axis - previousHalf}L${x(v.last)},${axis - half}L${x(v.last)},${axis + half}L${x(prev.last)},${axis + previousHalf}Z`,
-          });
-        }
-      } else if (xInterval)
-        items.push({
-          type: "rect",
-          key,
-          color: group.color,
-          text,
-          tip,
-          x: x(v.first),
-          y: yScale(v.height),
-          width: x(v.last) - x(v.first),
-          height: f.B - yScale(v.height),
-        });
-      else {
-        const prev = group.rows[i - 1];
-        if (prev)
-          items.push({
-            type: "line",
-            key,
-            color: group.color,
-            text,
-            tip,
-            x1: x(prev.last),
-            x2: x(v.last),
-            y1: yScale(prev.height),
-            y2: yScale(v.height),
-          });
       }
     }
   }
   return {
     x: ticks(props, f, true, xd, x, xInterval ?? example),
-    y:
-      mode === "violin"
-        ? groupTicks
-        : ticks(props, f, false, yd, yScale, y, mode === "cdf"),
-    grid: mode === "violin" ? "x" : "y",
+    y: groupTicks,
+    grid: "x",
     xName: unit(xInterval ?? example),
-    yName:
-      mode === "histogram"
-        ? evenBins || !xInterval
-          ? y.column.label
-          : // Uneven bins plot count per unit of width, so say so.
-            `${y.column.label} / ${xInterval.column.unit || xInterval.column.label}`
-        : unit(y),
-    legend:
-      mode !== "violin" && groups.size > 1
-        ? [...groups.entries()].map(([key, group]) => ({
-            key,
-            label: group.name,
-            color: group.color,
-          }))
-        : undefined,
+    yName: unit(y),
     items,
   };
 }
@@ -928,11 +726,8 @@ function NamedSvgPlot({
 function builder(props: CanvasPlotProps): Build | null {
   const mode = props.model.presetId;
   switch (mode) {
-    case "histogram":
     case "violin":
-    case "cdf":
-    case "density":
-      return (f) => distribution(props, f);
+      return (f) => violin(props, f);
     case "box-plot":
       return (f) => box(props, f);
     default:
@@ -973,6 +768,8 @@ export function CanvasCartesianPlot(props: CanvasPlotProps) {
     mode === "ratio-bar"
   )
     return <CanvasBarsPlot {...props} />;
+  if (mode === "histogram" || mode === "cdf" || mode === "density")
+    return <CanvasDistributionPlot {...props} />;
   const build = builder(props);
   const probe = build?.(frameOf(DESIGN.width, DESIGN.height, 40));
   return build && probe && probe.items.length ? (

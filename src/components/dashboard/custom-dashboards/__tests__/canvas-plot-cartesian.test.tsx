@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { canvasBarsScene } from "@/components/dashboard/custom-dashboards/canvas-plot-bars";
 import { CanvasCartesianPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-cartesian";
+import { canvasDistributionScene } from "@/components/dashboard/custom-dashboards/canvas-plot-distribution";
 import { canvasPairsScene } from "@/components/dashboard/custom-dashboards/canvas-plot-pairs";
 import { CanvasSpatialPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-spatial";
 import { canvasXyScene } from "@/components/dashboard/custom-dashboards/canvas-plot-xy";
@@ -264,18 +265,32 @@ describe("Canvas plot rendered coordinates", () => {
         },
       ],
     );
-    const result = renderPlot("histogram", data, {
-      bin: ["interval"],
-      frequency: ["frequency"],
+    const visual = presetVisualizationSchema.parse({
+      mode: "preset",
+      presetId: "histogram",
+      presetVersion: 1,
+      bindings: {
+        bin: [{ datasetId: data.id, fieldId: "interval" }],
+        frequency: [{ datasetId: data.id, fieldId: "frequency" }],
+      },
     });
-    const geometry = Array.from(
-      result.matchAll(/<rect[^>]+width="([0-9.]+)" height="([0-9.]+)"[^>]*>/g),
-      ([, width, height]) => [Number(width), Number(height)],
-    );
-    expect(geometry).toHaveLength(2);
-    expect(geometry[1]![0]).toBeCloseTo(geometry[0]![0]! * 2);
-    expect(geometry[0]![0]! * geometry[0]![1]!).toBeCloseTo(
-      geometry[1]![0]! * geometry[1]![1]! * 2,
+    const scene = canvasDistributionScene({
+      model: buildCanvasViewModel(visual, [data], [], "bigCube"),
+      size: "bigCube",
+      locale: "en",
+      messages,
+    });
+    const geometry = scene?.bins.map(({ first, last, height }) => [
+      last - first,
+      height,
+    ]);
+    expect(scene?.bins.map(({ first, last }) => [first, last])).toEqual([
+      [0, 1],
+      [1, 3],
+    ]);
+    expect(geometry![1]![0]).toBeCloseTo(geometry![0]![0]! * 2);
+    expect(geometry![0]![0]! * geometry![0]![1]!).toBeCloseTo(
+      geometry![1]![0]! * geometry![1]![1]! * 2,
     );
   });
 
