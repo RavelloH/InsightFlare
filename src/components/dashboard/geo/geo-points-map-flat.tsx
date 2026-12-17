@@ -14,19 +14,35 @@ import { animate, AnimatePresence, motion } from "motion/react";
 
 import { useTheme } from "@/components/theme-provider";
 import { useIsMobile } from "@/hooks/use-mobile";
+import {
+  continuousChartSlot,
+  QUANTITATIVE_CHART_TOKENS,
+  SIGNED_CHART_TOKENS,
+} from "@/lib/dashboard/chart-colors";
 import { numberFormat } from "@/lib/dashboard/format";
 import {
   applyVectorBasemapColorOverrides,
   getVectorBasemapStyleUrl,
 } from "@/lib/dashboard/map-basemap";
-import {
-  MAP_ACCENT_RGB,
-  MAP_BLOCKED_RGB,
-  resolveMapColor,
-} from "@/lib/dashboard/map-colors";
+import { MAP_ACCENT_RGB, resolveMapColor } from "@/lib/dashboard/map-colors";
 import { resolveCountryLabel } from "@/lib/i18n/code-labels";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+// Deck.gl only accepts numeric colors. Resolve project CSS tokens in the
+// current theme, including accessibility overrides, before supplying RGB.
+function canvasTokenRgb(token: string): [number, number, number] | null {
+  const color = getComputedStyle(document.documentElement)
+    .getPropertyValue(token)
+    .trim();
+  if (!color || !CSS.supports("color", color)) return null;
+  const context = document.createElement("canvas").getContext("2d");
+  if (!context) return null;
+  context.fillStyle = color;
+  context.fillRect(0, 0, 1, 1);
+  const rgb = context.getImageData(0, 0, 1, 1).data;
+  return [rgb[0] ?? 0, rgb[1] ?? 0, rgb[2] ?? 0];
+}
+
 export interface GeoPointsMapPoint {
   latitude: number;
   longitude: number;
@@ -376,16 +392,31 @@ export function FlatGeoPointsMap({
   selectedCountryCode,
   onCountrySelect,
 }: GeoPointsMapProps) {
-  const { resolvedTheme, colorVisionPreference } = useTheme();
+  const { resolvedTheme, colorVisionPreference, resolvedContrast } = useTheme();
   const pointColor = resolveMapColor(
     requestedPointColor,
     colorVisionPreference,
   );
   const mapAccent = resolveMapColor(MAP_ACCENT_RGB, colorVisionPreference);
-  const negativeAccent = resolveMapColor(
-    MAP_BLOCKED_RGB,
-    colorVisionPreference,
-  );
+  const [measurePalette, setMeasurePalette] = useState<{
+    sequential: Array<[number, number, number] | null>;
+    positive: [number, number, number] | null;
+    negative: [number, number, number] | null;
+  }>();
+  const quantitative = countryMeasures !== undefined;
+  useEffect(() => {
+    if (!quantitative) return;
+    // The theme provider writes document attributes in its own effect.
+    const frame = requestAnimationFrame(() => {
+      setMeasurePalette({
+        sequential: QUANTITATIVE_CHART_TOKENS.map(canvasTokenRgb),
+        positive: canvasTokenRgb(SIGNED_CHART_TOKENS.positive),
+        negative: canvasTokenRgb(SIGNED_CHART_TOKENS.negative),
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [quantitative, resolvedTheme, colorVisionPreference, resolvedContrast]);
+  const hasNegativeMeasure = countryMeasures?.some(({ value }) => value < 0);
   const isMobile = useIsMobile();
   const [mounted, setMounted] = useState(false);
   const [countryGeoJson, setCountryGeoJson] = useState<GeoJSON | null>(null);
@@ -635,10 +666,18 @@ export function FlatGeoPointsMap({
           if (measure) {
             const weight =
               maxMagnitude > 0 ? Math.abs(measure.value) / maxMagnitude : 0;
-            return withAlpha(
-              measure.value < 0 ? negativeAccent : mapAccent,
-              Math.round(25 + weight * 155),
-            );
+            const rgb =
+              hasNegativeMeasure && measure.value !== 0
+                ? measure.value < 0
+                  ? measurePalette?.negative
+                  : measurePalette?.positive
+                : measurePalette?.sequential[continuousChartSlot(weight)];
+            return rgb
+              ? withAlpha(
+                  rgb,
+                  hasNegativeMeasure ? Math.round(60 + weight * 160) : 190,
+                )
+              : [0, 0, 0, 0];
           }
           return countryHoverEnabled &&
             normalizedSelectedCountryCode &&
@@ -695,7 +734,8 @@ export function FlatGeoPointsMap({
             countryMeasureMap,
             maxMagnitude,
             mapAccent,
-            negativeAccent,
+            measurePalette,
+            hasNegativeMeasure,
           ],
           getLineColor: [hoveredCountryKey, normalizedSelectedCountryCode],
           getLineWidth: [hoveredCountryKey, normalizedSelectedCountryCode],
@@ -709,7 +749,8 @@ export function FlatGeoPointsMap({
     countryHoverEnabled,
     countryMeasureMap,
     maxMagnitude,
-    negativeAccent,
+    measurePalette,
+    hasNegativeMeasure,
     currentZoom,
     handleCountryClick,
     hoveredCountryKey,

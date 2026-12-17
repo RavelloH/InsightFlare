@@ -93,14 +93,17 @@ export function useCanvasCardData(input: {
       input.selection,
       readsFromDraft ? identity : null,
     ],
-    queryFn: ({ signal }) =>
-      scheduleCardRead(signal, () =>
+    queryFn: ({ signal }) => {
+      const read = () =>
         input.host.read(input.card.id, input.selection, {
           signal,
           draft: readsFromDraft ? input.draftConfig : undefined,
           transport: input.transport,
-        }),
-      ),
+        });
+      return !readsFromDraft && input.host.coalescesSavedReads
+        ? read()
+        : scheduleCardRead(signal, read);
+    },
     enabled: input.enabled && input.card.queries.length > 0,
     staleTime: 60_000,
     retry: false,

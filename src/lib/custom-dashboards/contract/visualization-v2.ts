@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { resolveCanvasUnit } from "@/lib/analytics/canvas-units";
 import { columnRefSchema } from "@/lib/analytics/dataset";
 
 import type { VisualizationType } from "./config";
@@ -955,6 +956,9 @@ type Ref = z.infer<typeof columnRefSchema>;
 export interface ResolvedVisualField {
   readonly type: string;
   readonly semanticType?: string | null;
+  readonly role?: string;
+  readonly dimensionIdentity?: string | null;
+  readonly timeZone?: string | null;
   readonly unit?: string | null;
   readonly grain?: string;
   readonly additivity?: string;
@@ -988,6 +992,7 @@ export type CompiledVisualization =
   | { readonly ok: false; readonly issues: readonly VisualIssue[] };
 
 function roleAccepts(kind: RoleKind, field: ResolvedVisualField): boolean {
+  if (field.type === "unknown") return true;
   switch (kind) {
     case "any":
       return true;
@@ -1008,37 +1013,538 @@ function roleAccepts(kind: RoleKind, field: ResolvedVisualField): boolean {
       return field.type !== "interval";
   }
 }
-const familyMarks: Readonly<
-  Record<RenderFamily, readonly (typeof VISUAL_MARKS)[number][]>
-> = {
-  metric: ["rule", "text", "symbol", "bar"],
-  cartesian: [
-    "line",
-    "area",
-    "bar",
-    "point",
-    "rect",
-    "rule",
-    "band",
-    "tick",
-    "text",
-    "symbol",
-  ],
-  radial: ["arc", "rule", "line", "point", "text", "symbol"],
-  matrix: ["rect", "point", "text", "symbol"],
-  calendar: ["rect", "text"],
-  hierarchy: ["rect", "arc", "text"],
-  geographic: ["point", "symbol", "text"],
-  funnel: [],
-  cohort: [],
-  table: [],
-  content: ["text"],
-};
+type CanvasSpec = Extract<VisualizationV2, { mode: "spec" }>;
+type SpecLayer = CanvasSpec["layers"][number];
+type Channel = keyof SpecLayer["channels"];
+type Scale = CanvasSpec["scales"][number];
+type ResolveVisualField = (ref: Ref) => ResolvedVisualField | undefined;
+type ReportVisualIssue = (
+  path: VisualIssue["path"],
+  code: VisualIssue["code"],
+  suggestion: string,
+) => void;
+
+const paints = ["color", "fill", "stroke"] as const;
+export const CANVAS_CARTESIAN_CHANNELS = {
+  line: ["x", "y"],
+  area: ["x", "y"],
+  bar: ["x", "y", ...paints, "opacity"],
+  point: ["x", "y", ...paints, "opacity", "size", "shape"],
+  rect: ["x", "y", "y2", ...paints, "opacity"],
+  rule: ["x", "y"],
+  band: ["x", "y", "y2"],
+  tick: ["x", "y"],
+  text: ["x", "y"],
+  symbol: ["x", "y", ...paints, "opacity", "size", "shape"],
+} as const satisfies Partial<Record<SpecLayer["mark"], readonly Channel[]>>;
+export function isCanvasCartesianMark(
+  mark: SpecLayer["mark"],
+): mark is keyof typeof CANVAS_CARTESIAN_CHANNELS {
+  return Object.hasOwn(CANVAS_CARTESIAN_CHANNELS, mark);
+}
+
+const categoricalScales: readonly Scale["type"][] = [
+  "band",
+  "point",
+  "ordinal",
+];
+const numericScales: readonly Scale["type"][] = [
+  "linear",
+  "log",
+  "symlog",
+  "sqrt",
+];
+const encodingScales: readonly Scale["type"][] = [
+  ...numericScales,
+  "threshold",
+  "quantize",
+  "quantile",
+];
+
+export interface CanvasNativeSpecProjection {
+  readonly presetId: PresetId;
+  readonly bindings: Readonly<Record<string, readonly Ref[]>>;
+  readonly text?: string;
+}
+
+function specRefs(...refs: readonly (Ref | undefined)[]): Ref[] {
+  return refs.flatMap((ref) => (ref ? [ref] : []));
+}
+
+/** One native projection map used both when saving and when rendering. */
+export function projectNativeCanvasSpec(
+  input: CanvasSpec,
+  resolve?: ResolveVisualField,
+): CanvasNativeSpecProjection | null {
+  if (input.composition.kind !== "single" || input.scales.length) return null;
+  const { layers } = input;
+  if (input.coordinate === "table") {
+    const refs = input.overrides.map(({ ref }) => ref);
+    if (
+      layers.length ||
+      !refs.length ||
+      refs.some((ref) => ref.datasetId !== refs[0]?.datasetId) ||
+      (resolve && refs.some((ref) => !resolve(ref)))
+    )
+      return null;
+    return {
+      presetId: "table",
+      bindings: {
+        dimensions: refs.filter((ref) => resolve?.(ref)?.role !== "measure"),
+        measures: refs.filter((ref) => resolve?.(ref)?.role === "measure"),
+      },
+    };
+  }
+  if (input.coordinate === "metric") {
+    if (!layers.length || layers.length > 6) return null;
+    const refs = layers.flatMap(
+      ({ mark, reference, channels, axis, color }) => {
+        const fields = specRefs(channels.y, channels.label);
+        return mark === "text" &&
+          !reference &&
+          axis === "left" &&
+          !color &&
+          fields.length === 1 &&
+          Object.keys(channels).length === 1
+          ? fields
+          : [];
+      },
+    );
+    if (refs.length !== layers.length) return null;
+    return refs.length === 1
+      ? { presetId: "metric", bindings: { value: refs } }
+      : { presetId: "metric-list", bindings: { values: refs } };
+  }
+  if (layers.length !== 1) return null;
+  const { channels: c, mark, reference, axis, color } = layers[0]!;
+  if (axis !== "left" || color) return null;
+  const only = (...keys: readonly Channel[]) =>
+    Object.keys(c).every((key) => keys.some((allowed) => allowed === key));
+  const paint = c.color ?? c.fill ?? c.stroke;
+  if (input.coordinate === "content")
+    return mark === "text" && reference?.label !== undefined && only()
+      ? { presetId: "text", bindings: {}, text: reference.label }
+      : null;
+  if (reference || specRefs(c.color, c.fill, c.stroke).length > 1) return null;
+  if (input.coordinate === "radial") {
+    if (mark === "arc" && paint && c.angle && only("angle", ...paints)) {
+      const angle = resolve?.(c.angle);
+      if (angle && angle.role !== undefined && angle.role !== "measure")
+        return null;
+      return {
+        presetId: "pie",
+        bindings: { category: [paint], weight: [c.angle] },
+      };
+    }
+    if (
+      mark === "line" &&
+      c.angle &&
+      c.radius &&
+      only("angle", "radius", "series")
+    )
+      return {
+        presetId: "radar",
+        bindings: {
+          dimension: [c.angle],
+          value: [c.radius],
+          series: specRefs(c.series),
+        },
+      };
+  }
+  if (input.coordinate === "matrix") {
+    const x = c.x ?? c.column,
+      y = c.y ?? c.row;
+    if (!x || !y || (c.x && c.column) || (c.y && c.row)) return null;
+    if (
+      mark === "point" &&
+      c.size &&
+      only("x", "y", "row", "column", "color", "fill", "size")
+    )
+      return {
+        presetId: "bubble-matrix",
+        bindings: {
+          x: [x],
+          y: [y],
+          size: [c.size],
+          color: specRefs(paint),
+        },
+      };
+    if (
+      mark === "rect" &&
+      paint &&
+      only("x", "y", "row", "column", "color", "fill")
+    )
+      return resolve?.(x)?.type === "interval" &&
+        resolve(y)?.type === "interval"
+        ? {
+            presetId: "histogram-2d",
+            bindings: { binX: [x], binY: [y], frequency: [paint] },
+          }
+        : { presetId: "heatmap", bindings: { x: [x], y: [y], value: [paint] } };
+  }
+  if (
+    input.coordinate === "calendar" &&
+    mark === "rect" &&
+    c.x &&
+    paint &&
+    only("x", "color", "fill")
+  )
+    return {
+      presetId: "calendar-heatmap",
+      bindings: { date: [c.x], value: [paint] },
+    };
+  if (input.coordinate === "hierarchy" && c.hierarchy && c.size) {
+    if (mark === "rect" && only("hierarchy", "size", "color", "fill"))
+      return {
+        presetId: "treemap",
+        bindings: {
+          hierarchy: [c.hierarchy],
+          weight: [c.size],
+          ...(paint ? { color: [paint] } : {}),
+        },
+      };
+    if (mark === "arc" && only("hierarchy", "size"))
+      return {
+        presetId: "sunburst",
+        bindings: {
+          hierarchy: [c.hierarchy],
+          weight: [c.size],
+        },
+      };
+  }
+  if (
+    input.coordinate === "geographic" &&
+    mark === "point" &&
+    c.location &&
+    c.size &&
+    only("location", "size")
+  )
+    return {
+      presetId: "geo-map",
+      bindings: { location: [c.location], value: [c.size] },
+    };
+  return null;
+}
+
+function checkCartesianSpec(
+  input: CanvasSpec,
+  resolve: ResolveVisualField | undefined,
+  issue: ReportVisualIssue,
+): void {
+  if (!input.layers.length)
+    issue(["layers"], "ROLE_REQUIRED", "Add a layer with both X and Y fields.");
+  const dataLayers = input.layers.filter((layer) => !layer.reference);
+  if (input.layers.length && !dataLayers.length)
+    issue(
+      ["layers"],
+      "ROLE_REQUIRED",
+      "Add a data layer to anchor these references.",
+    );
+  const facet =
+    input.composition.kind === "facet" ? input.composition.by : undefined;
+  if (facet && resolve) {
+    const field = resolve(facet);
+    if (!field)
+      issue(
+        ["composition", "by"],
+        "FIELD_UNKNOWN",
+        "Select an available field.",
+      );
+    else if (!roleAccepts("dimension", field))
+      issue(
+        ["composition", "by"],
+        "FIELD_TYPE",
+        "Choose a grouping dimension.",
+      );
+  }
+
+  const axes = new Map<string, string | null>();
+  let horizontal: string | undefined;
+  const xScale = input.scales.find((scale) => scale.axis === "x");
+  const numeric = (field: ResolvedVisualField) => roleAccepts("numeric", field);
+  for (const [index, layer] of input.layers.entries()) {
+    const path = ["layers", index] as const;
+    const c = layer.channels;
+    if (layer.reference) {
+      if (layer.mark !== "rule" && layer.mark !== "text")
+        issue(
+          [...path, "reference"],
+          "MARK_NOT_SUPPORTED",
+          "Only rule and text can use a scalar reference; bands require Y and Y2.",
+        );
+      else {
+        for (const channel of Object.keys(c))
+          issue(
+            [...path, "channels", channel],
+            "ROLE_FORBIDDEN",
+            "Use a scalar reference or map data fields, not both.",
+          );
+        if (!dataLayers.some(({ axis }) => axis === layer.axis))
+          issue(
+            [...path, "axis"],
+            "INVALID_LAYOUT",
+            "Anchor this reference to an active data axis.",
+          );
+      }
+      continue;
+    }
+
+    const allowed: readonly Channel[] | undefined = Object.hasOwn(
+      CANVAS_CARTESIAN_CHANNELS,
+      layer.mark,
+    )
+      ? CANVAS_CARTESIAN_CHANNELS[
+          layer.mark as keyof typeof CANVAS_CARTESIAN_CHANNELS
+        ]
+      : undefined;
+    if (!allowed) {
+      issue(
+        [...path, "mark"],
+        "MARK_NOT_SUPPORTED",
+        "Choose a supported Cartesian mark.",
+      );
+      continue;
+    }
+    for (const channel of [
+      "x",
+      "y",
+      ...(layer.mark === "band" || layer.mark === "rect"
+        ? (["y2"] as const)
+        : []),
+    ] as const)
+      if (!c[channel])
+        issue(
+          [...path, "channels", channel],
+          "ROLE_REQUIRED",
+          "Map a field for this mark.",
+        );
+    for (const channel of Object.keys(c))
+      if (
+        !(allowed as readonly string[]).includes(channel) &&
+        channel !== "label" &&
+        channel !== "tooltip"
+      )
+        issue(
+          [...path, "channels", channel],
+          "ROLE_FORBIDDEN",
+          "Remove this channel or select a mark that displays it.",
+        );
+    if (specRefs(c.color, c.fill, c.stroke).length > 1)
+      issue(
+        [...path, "channels"],
+        "ROLE_CARDINALITY",
+        "Use a single color, fill, or stroke channel.",
+      );
+
+    const dataSet = c.x?.datasetId ?? c.y?.datasetId;
+    if (dataSet && facet && facet.datasetId !== dataSet)
+      issue(
+        ["composition", "by"],
+        "INVALID_LAYOUT",
+        "Facet on a field from every layer’s dataset.",
+      );
+    for (const [channel, ref] of Object.entries(c)) {
+      const field = resolve?.(ref);
+      if (dataSet && ref.datasetId !== dataSet)
+        issue(
+          [...path, "channels", channel],
+          "INVALID_LAYOUT",
+          "Use fields from the same dataset within each layer.",
+        );
+      if (resolve && !field)
+        issue(
+          [...path, "channels", channel],
+          "FIELD_UNKNOWN",
+          "Select an available field.",
+        );
+      else if (
+        field &&
+        ["y", "y2", "size", "opacity"].includes(channel) &&
+        !numeric(field)
+      )
+        issue(
+          [...path, "channels", channel],
+          "FIELD_TYPE",
+          "Select a numeric field.",
+        );
+      else if (
+        field &&
+        channel === "shape" &&
+        field.type !== "string" &&
+        field.type !== "unknown"
+      )
+        issue(
+          [...path, "channels", channel],
+          "FIELD_TYPE",
+          "Select a textual symbol field.",
+        );
+      if (channel === "size" && (field?.extent?.[0] ?? 0) < 0)
+        issue(
+          [...path, "channels", "size"],
+          "FIELD_TYPE",
+          "Use non-negative sizes.",
+        );
+    }
+    const x = c.x && resolve?.(c.x);
+    const y = c.y && resolve?.(c.y);
+    const y2 = c.y2 && resolve?.(c.y2);
+    if (x && x.type !== "unknown" && c.x) {
+      if (xScale?.type === "time" && x.type !== "instant")
+        issue(
+          [...path, "channels", "x"],
+          "FIELD_TYPE",
+          "A time scale requires an instant field.",
+        );
+      else if (
+        x.type === "interval" ||
+        (xScale &&
+          !categoricalScales.includes(xScale.type) &&
+          xScale.type !== "time" &&
+          !numeric(x)) ||
+        (x.type === "instant" &&
+          xScale &&
+          categoricalScales.includes(xScale.type))
+      )
+        issue(
+          [...path, "channels", "x"],
+          "FIELD_TYPE",
+          "Choose a compatible X field and scale.",
+        );
+      const identity = JSON.stringify([
+        x.type,
+        x.dimensionIdentity ?? c.x.fieldId,
+        x.unit ?? null,
+        x.grain ?? null,
+        x.timeZone ?? null,
+      ]);
+      if (horizontal !== undefined && horizontal !== identity)
+        issue(
+          [...path, "channels", "x"],
+          "INVALID_LAYOUT",
+          "Align X fields to the same dimension, unit, grain and time zone.",
+        );
+      horizontal = identity;
+    }
+    if (
+      y2 &&
+      y &&
+      y2.unit !== undefined &&
+      y.unit !== undefined &&
+      y2.unit !== y.unit
+    )
+      issue(
+        [...path, "channels", "y2"],
+        "INCOMPATIBLE_UNIT",
+        "Use the same unit for both ends of an interval.",
+      );
+    if (y && y.unit !== undefined) {
+      if (axes.has(layer.axis) && axes.get(layer.axis) !== (y.unit ?? null))
+        issue(
+          [...path, "axis"],
+          "INCOMPATIBLE_UNIT",
+          "Use compatible units or a separate axis.",
+        );
+      axes.set(layer.axis, y.unit ?? null);
+    }
+  }
+
+  const scaleAxes = new Set<string>();
+  for (const [index, scale] of input.scales.entries()) {
+    const path = ["scales", index] as const;
+    if (scaleAxes.has(scale.axis))
+      issue(path, "INVALID_LAYOUT", "Use at most one scale per axis.");
+    scaleAxes.add(scale.axis);
+    const allowed =
+      scale.axis === "x"
+        ? [...numericScales, "time", ...categoricalScales]
+        : scale.axis === "color"
+          ? [...encodingScales, ...categoricalScales]
+          : scale.axis === "size"
+            ? encodingScales
+            : numericScales;
+    if (!(allowed as readonly string[]).includes(scale.type))
+      issue(
+        [...path, "type"],
+        "MARK_NOT_SUPPORTED",
+        "Use a supported scale on this axis.",
+      );
+    const refs = dataLayers.flatMap(({ channels: c, axis }) =>
+      scale.axis === "x"
+        ? specRefs(c.x)
+        : scale.axis === "color"
+          ? specRefs(c.color, c.fill, c.stroke)
+          : scale.axis === "size"
+            ? specRefs(c.size)
+            : scale.axis === axis
+              ? specRefs(c.y, c.y2)
+              : [],
+    );
+    if (!refs.length)
+      issue(
+        [...path, "axis"],
+        "INVALID_LAYOUT",
+        "Map at least one field to this axis.",
+      );
+    if (
+      (scale.domain &&
+        (categoricalScales.includes(scale.type) ||
+          scale.type === "quantile")) ||
+      (!scale.domain && scale.type === "threshold")
+    )
+      issue(
+        [...path, "domain"],
+        "SCALE_DOMAIN",
+        "Choose a domain compatible with this scale.",
+      );
+    const excludesZero =
+      !!scale.domain && (scale.domain.min > 0 || scale.domain.max < 0);
+    if (
+      dataLayers.some(
+        ({ mark, axis }) =>
+          mark === "bar" &&
+          (axis === scale.axis || (scale.axis === "x" && scale.type === "log")),
+      ) &&
+      (scale.type === "log" || excludesZero)
+    )
+      issue(
+        [...path, "domain"],
+        "SCALE_DOMAIN",
+        "Bar scales must allow their zero baseline.",
+      );
+    if (
+      scale.type === "log" &&
+      ((scale.domain && scale.domain.min <= 0) ||
+        refs.some((ref) => {
+          const extent = resolve?.(ref)?.extent;
+          return extent !== undefined && extent[0] <= 0;
+        }))
+    )
+      issue(
+        [...path, "domain"],
+        "SCALE_DOMAIN",
+        "Log scales require positive values when observed.",
+      );
+    if (
+      scale.axis === "color" &&
+      !categoricalScales.includes(scale.type) &&
+      refs.some((ref) => {
+        const field = resolve?.(ref);
+        return field !== undefined && !numeric(field);
+      })
+    )
+      issue(
+        [...path, "type"],
+        "FIELD_TYPE",
+        "Use a categorical scale for non-numeric fields.",
+      );
+  }
+}
 
 export function compileCanvasVisualization(
   input: VisualizationV2,
   size: CardSize,
-  resolve?: (ref: Ref) => ResolvedVisualField | undefined,
+  resolve?: ResolveVisualField,
+  resolveDatasetKind?: (datasetId: string) => string | undefined,
 ): CompiledVisualization {
   const issues: VisualIssue[] = [];
   const issue = (
@@ -1046,6 +1552,23 @@ export function compileCanvasVisualization(
     code: VisualIssue["code"],
     suggestion: string,
   ) => issues.push({ path, code, suggestion });
+  for (const [index, { ref, style }] of input.overrides.entries()) {
+    if (!style.displayUnit) continue;
+    const field = resolve?.(ref);
+    const to = resolveCanvasUnit(style.displayUnit);
+    if (
+      !to ||
+      (resolve &&
+        field?.type !== "unknown" &&
+        (!field ||
+          resolveCanvasUnit(field.unit ?? null)?.dimension !== to.dimension))
+    )
+      issue(
+        ["overrides", index, "style", "displayUnit"],
+        "INCOMPATIBLE_UNIT",
+        "Use a display unit of the same dimension.",
+      );
+  }
   if (input.mode === "preset") {
     const preset = presetsById.get(input.presetId)!;
     if (!preset.allowedSizes.includes(size))
@@ -1099,6 +1622,7 @@ export function compileCanvasVisualization(
         else if (
           (preset.requiresAdditivePartition || stacked) &&
           ["value", "weight"].includes(role) &&
+          field.completePartition !== undefined &&
           (field.additivity !== "additive" ||
             field.completePartition !== true ||
             (field.extent?.[0] ?? 0) < 0)
@@ -1174,6 +1698,15 @@ export function compileCanvasVisualization(
       "INVALID_LAYOUT",
       "Bind the matching dedicated result.",
     );
+  if (specialized && input.specialized) {
+    const kind = resolveDatasetKind?.(input.specialized.datasetId);
+    if (kind !== undefined && kind !== input.coordinate)
+      issue(
+        ["specialized", "datasetId"],
+        "FIELD_TYPE",
+        "Bind the matching dedicated result dataset.",
+      );
+  }
   if (!specialized && input.specialized)
     issue(
       ["specialized"],
@@ -1196,95 +1729,58 @@ export function compileCanvasVisualization(
       "Facet compatible Cartesian charts only.",
     );
 
-  const activeAxes = new Map<string, string | null>();
-  const layerIds = new Set<string>();
+  const ids = new Set<string>();
   for (const [index, layer] of input.layers.entries()) {
-    if (layerIds.has(layer.id))
+    if (ids.has(layer.id))
       issue(
         ["layers", index, "id"],
         "INVALID_LAYOUT",
         "Use a distinct layer identifier.",
       );
-    layerIds.add(layer.id);
-    if (!familyMarks[input.coordinate].includes(layer.mark))
-      issue(
-        ["layers", index, "mark"],
-        "MARK_NOT_SUPPORTED",
-        "Choose a mark compatible with this coordinate.",
-      );
-    if (layer.reference && !["rule", "band", "text"].includes(layer.mark))
-      issue(
-        ["layers", index, "reference"],
-        "MARK_NOT_SUPPORTED",
-        "Use a rule, band, or text mark for references.",
-      );
-    if (!resolve) continue;
-    for (const [channel, ref] of Object.entries(layer.channels)) {
-      const field = resolve(ref);
-      if (!field)
-        issue(
-          ["layers", index, "channels", channel],
-          "FIELD_UNKNOWN",
-          "Select an available field.",
-        );
-    }
-    if (layer.channels.y) {
-      const y = resolve(layer.channels.y);
-      if (y) {
-        const last = activeAxes.get(layer.axis);
-        if (last !== undefined && last !== (y.unit ?? null))
-          issue(
-            ["layers", index, "axis"],
-            "INCOMPATIBLE_UNIT",
-            "Use compatible units or a separate axis.",
-          );
-        activeAxes.set(layer.axis, y.unit ?? null);
-      }
-    }
+    ids.add(layer.id);
   }
-  const scaleAxes = new Set<string>();
-  for (const [index, scale] of input.scales.entries()) {
-    if (scaleAxes.has(scale.axis))
+  if (input.coordinate === "cartesian") {
+    checkCartesianSpec(input, resolve, issue);
+  } else if (specialized) {
+    if (input.scales.length)
       issue(
-        ["scales", index],
-        "INVALID_LAYOUT",
-        "Use at most one scale per axis.",
+        ["scales"],
+        "MARK_NOT_SUPPORTED",
+        "Use the dedicated business-chart scales.",
       );
-    scaleAxes.add(scale.axis);
-    if (scale.type === "log") {
-      const refs = input.layers.map((layer) =>
-        scale.axis === "x"
-          ? layer.channels.x
-          : layer.axis === scale.axis
-            ? layer.channels.y
-            : scale.axis === "color"
-              ? layer.channels.color
-              : scale.axis === "size"
-                ? layer.channels.size
-                : undefined,
+    if (
+      !presetsById
+        .get(input.coordinate === "cohort" ? "retention" : "funnel")!
+        .allowedSizes.includes(size)
+    )
+      issue(["size"], "SIZE_NOT_SUPPORTED", "Choose an allowed card size.");
+  } else {
+    const native = projectNativeCanvasSpec(input, resolve);
+    if (!native) {
+      issue(
+        ["layers"],
+        "MARK_NOT_SUPPORTED",
+        "Map channels for a supported built-in mark or use a preset.",
       );
-      if (
-        (scale.domain && scale.domain.min <= 0) ||
-        (resolve &&
-          refs.some((ref) => !!ref && (resolve(ref)?.extent?.[0] ?? 0) <= 0))
-      )
-        issue(
-          ["scales", index],
-          "SCALE_DOMAIN",
-          "Log scales require known positive values.",
-        );
-      if (
-        input.layers.some(
-          (layer) =>
-            layer.mark === "bar" &&
-            (scale.axis === layer.axis || scale.axis === "x"),
-        )
-      )
-        issue(
-          ["scales", index],
-          "SCALE_DOMAIN",
-          "Bar scales must allow their zero baseline.",
-        );
+    } else {
+      const rendered = compileCanvasVisualization(
+        {
+          mode: "preset",
+          presetVersion: 1,
+          presetId: native.presetId,
+          options: {},
+          overrides: [],
+          bindings: Object.fromEntries(
+            Object.entries(native.bindings).map(([id, refs]) => [
+              id,
+              [...refs],
+            ]),
+          ),
+        },
+        size,
+        resolve,
+      );
+      if (!rendered.ok) issues.push(...rendered.issues);
     }
   }
   return issues.length

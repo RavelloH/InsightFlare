@@ -323,9 +323,11 @@ export function createDeferredPrivateReadTransport(
         if (abort) signal?.removeEventListener("abort", abort);
       }
     }
-    return fetchPrivateJson<T>(path, params, {
+    const fallback = options?.deferredFallback ?? fetchPrivateJson;
+    return fallback<T>(path, params, {
       ...options,
       transport: undefined,
+      deferredFallback: undefined,
     });
   };
 }

@@ -4,6 +4,10 @@ import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
 
+import {
+  canvasSavedCardBatchRequest,
+  canvasSavedCardRequest,
+} from "@/lib/custom-dashboards/contract/canvas-http";
 import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
 import {
   dashboardConfigV2Schema,
@@ -11,6 +15,7 @@ import {
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { readPrivateCanvasCardData } from "@/lib/custom-dashboards/server/canvas-private";
 import { readCanvasCardData } from "@/lib/custom-dashboards/server/card-data";
+import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
 import {
   createSqliteD1Database,
   type SqliteD1Trace,
@@ -111,6 +116,188 @@ function config(siteId: string) {
 }
 
 describe("Canvas private real Dashboard data authority", () => {
+  it("pools real SQL facts across different card projections per dashboard request, never across selections or revoked access", async () => {
+    const { db, env, trace } = fixture();
+    try {
+      db.exec("UPDATE visits SET pathname='/other' WHERE visit_id='a2'");
+      const dashboardId = "00000000-0000-4000-8000-000000000004";
+      const base = config("a").cards[0]!;
+      const explore = base.queries[0]!;
+      const metric = (datasetId: string) => ({
+        mode: "preset",
+        presetId: "metric",
+        presetVersion: 1,
+        bindings: { value: [{ datasetId, fieldId: "views" }] },
+      });
+      const saved = dashboardConfigV2Schema.parse({
+        version: 2,
+        defaults: { comparison: { mode: "off" } },
+        layout: {
+          baseColumns: 6,
+          items: [
+            { cardId: "first", size: "cube" },
+            { cardId: "second", size: "cube" },
+            { cardId: "other", size: "cube" },
+          ],
+        },
+        cards: [
+          {
+            id: "first",
+            queries: [explore],
+            transforms: [],
+            visualization: metric(explore.id),
+          },
+          {
+            id: "second",
+            queries: [{ ...explore, id: "local-query" }],
+            transforms: [
+              {
+                id: "trimmed",
+                kind: "filter",
+                inputs: ["local-query"],
+                params: {
+                  mode: "all",
+                  predicates: [{ fieldId: "views", operator: "ge", value: 1 }],
+                },
+              },
+            ],
+            visualization: metric("trimmed"),
+          },
+          {
+            id: "other",
+            queries: [{ ...explore, source: { type: "site", siteId: "b" } }],
+            transforms: [],
+            visualization: metric(explore.id),
+          },
+        ],
+      });
+      db.prepare(
+        "INSERT INTO dashboards (id,owner_user_id,team_id,visibility,name,config_json,config_version) VALUES (?,'owner','t','team','Batch fixture',?,2)",
+      ).run(dashboardId, JSON.stringify(saved));
+      const run = (path: string, who = "limited", method = "GET") =>
+        handleDashboards(
+          new Request("https://app.test" + path, { method }),
+          env,
+          {
+            session: session(who),
+            dashboardId,
+          },
+        );
+      const absolute = {
+        timeRange: { ...timeRange, kind: "absolute" as const },
+      };
+      const single = canvasSavedCardRequest(dashboardId, "first", absolute);
+      const factReads = () =>
+        trace.preparedSql.filter((statement) =>
+          /\bFROM\s+"?visits\b/i.test(statement),
+        ).length;
+      const before = factReads();
+      const response = await run(
+        single.path + "?" + new URLSearchParams(single.params),
+      );
+      expect(response.status).toBe(200);
+      const one = factReads() - before;
+      expect(one).toBeGreaterThan(0);
+      const ids = ["first", "second", "other", "missing"] as const;
+      const batchPath = canvasSavedCardBatchRequest(dashboardId, ids, absolute);
+      const body = await (await run(batchPath)).json();
+      expect(body).toMatchObject({
+        cards: [
+          {
+            cardId: "first",
+            data: { status: "ok", datasets: [{ id: "explore" }] },
+          },
+          {
+            cardId: "second",
+            data: {
+              status: "ok",
+              datasets: [{ id: "local-query" }, { id: "trimmed" }],
+            },
+          },
+          {
+            cardId: "other",
+            data: { status: "unavailable", queriesExecuted: 0, datasets: [] },
+          },
+          {
+            cardId: "missing",
+            error: { status: 404, code: "dashboard_not_found" },
+          },
+        ],
+      });
+      const firstViews = (value: unknown) =>
+        expect.objectContaining({
+          cards: expect.arrayContaining([
+            expect.objectContaining({
+              cardId: "first",
+              data: expect.objectContaining({
+                datasets: expect.arrayContaining([
+                  expect.objectContaining({
+                    id: "explore",
+                    totals: { views: { kind: "value", value } },
+                  }),
+                ]),
+              }),
+            }),
+          ]),
+        });
+      expect(body).toEqual(firstViews(3));
+      expect(factReads() - before).toBe(one * 2); // one baseline and one batched fact execution
+      const refreshed = await (await run(batchPath)).json();
+      expect(refreshed).toEqual(firstViews(3));
+      expect(factReads() - before).toBe(one * 3);
+      const window = canvasSavedCardBatchRequest(dashboardId, ids, {
+        ...absolute,
+        timeRange: {
+          ...absolute.timeRange,
+          from: new Date(now - 1001).toISOString(),
+        },
+      });
+      const moved = await (await run(window)).json();
+      expect(moved).toEqual(firstViews(2));
+      const filtered = await (
+        await run(
+          canvasSavedCardBatchRequest(dashboardId, ids, {
+            ...absolute,
+            filterDsl: 'page.path eq "/a"',
+          }),
+        )
+      ).json();
+      expect(filtered).toEqual(firstViews(2));
+      expect(factReads() - before).toBe(one * 5);
+      const authorized = factReads();
+      expect((await run(batchPath, "outside")).status).toBe(404);
+      expect((await run(batchPath, "limited", "POST")).status).toBe(400);
+      expect((await run(batchPath + "&cardId=first")).status).toBe(400);
+      db.exec(
+        `UPDATE team_members SET site_ids_json='["b"]' WHERE team_id='t' AND user_id='limited'`,
+      );
+      const revoked = await (
+        await run(
+          canvasSavedCardBatchRequest(
+            dashboardId,
+            ["first", "second"],
+            absolute,
+          ),
+        )
+      ).json();
+      expect(revoked).toMatchObject({
+        cards: [
+          {
+            cardId: "first",
+            data: { status: "unavailable", queriesExecuted: 0, datasets: [] },
+          },
+          {
+            cardId: "second",
+            data: { status: "unavailable", queriesExecuted: 0, datasets: [] },
+          },
+        ],
+      });
+      expect(factReads()).toBe(authorized);
+    } finally {
+      db.close();
+    }
+  });
+
   it("uses SQLite D1 fixed and Explore providers for the authorized site, never another tenant", async () => {
     const { db, env, trace } = fixture();
     try {

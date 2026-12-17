@@ -130,7 +130,7 @@ export async function startCanvasDashboardReads(
     ...config,
     defaults: { ...config.defaults, filterDsl },
   };
-  const scheduler = createCanvasRequestScheduler();
+  const scheduler = createCanvasRequestScheduler({ retainSettled: true });
   const reads: DeferredPrivateReads = {};
   for (const card of cards) {
     const request = canvasSavedCardRequest(

@@ -149,7 +149,7 @@ export const BASE_CANVAS_CARDS: readonly DashboardCardV2[] = [
         },
         {
           ref: { datasetId: "q", fieldId: "averageDuration" },
-          style: { label: "Mean duration (ms)" },
+          style: { label: "Mean duration", format: "duration" },
         },
         {
           ref: { datasetId: "q", fieldId: "totalTokens" },
@@ -165,6 +165,12 @@ export const BASE_CANVAS_CARDS: readonly DashboardCardV2[] = [
     { value: ["averageDuration"] },
     {
       options: { range: { min: 0, max: 1500 }, target: 750 },
+      overrides: [
+        {
+          ref: { datasetId: "q", fieldId: "averageDuration" },
+          style: { format: "duration" },
+        },
+      ],
     },
   ),
   canvasCard(
@@ -174,6 +180,12 @@ export const BASE_CANVAS_CARDS: readonly DashboardCardV2[] = [
     { actual: ["averageDuration"] },
     {
       options: { range: { min: 0, max: 1500 }, target: 750 },
+      overrides: [
+        {
+          ref: { datasetId: "q", fieldId: "averageDuration" },
+          style: { format: "duration" },
+        },
+      ],
     },
   ),
   canvasCard(
@@ -362,8 +374,13 @@ export interface CanvasShowcase {
 
 const prefix = "00000000-0000-4000-8000-00000000c";
 export const CANVAS_STRESS_DASHBOARD_ID = prefix + "999";
+export const CANVAS_POOL_PROOF_DASHBOARD_ID = prefix + "998";
 export function isHiddenCanvasShowcase(id: string): boolean {
-  return id === CANVAS_STRESS_DASHBOARD_ID || isCanvasSizeProofDashboard(id);
+  return (
+    id === CANVAS_STRESS_DASHBOARD_ID ||
+    id === CANVAS_POOL_PROOF_DASHBOARD_ID ||
+    isCanvasSizeProofDashboard(id)
+  );
 }
 export function isCanvasSizeProofDashboard(id: string): boolean {
   return /^00000000-0000-4000-8000-00000000c10[1-8]$/.test(id);
@@ -442,6 +459,44 @@ export function demoCanvasShowcases(): CanvasShowcase[] {
   });
   if (serializeDashboardConfigV2(stress) === null)
     throw Error("Canvas stress fixture exceeds the production byte budget");
+  const pool = dashboardConfigV2Schema.parse({
+    version: 2,
+    defaults: { range: { preset: "7d" } },
+    layout: {
+      baseColumns: 6,
+      items: [
+        { cardId: "line", size: "fat" },
+        { cardId: "area", size: "fat" },
+      ],
+    },
+    cards: [
+      canvasCard("line", "Original canonical query", [fromRange], {
+        time: ["time"],
+        value: ["count"],
+      }),
+      canvasCard(
+        "area",
+        "Same facts, card-local output",
+        [{ ...fromRange, id: "only-this-card" }],
+        {
+          time: [["sorted-local", "time"]],
+          value: [["sorted-local", "count"]],
+        },
+        {
+          transforms: [
+            {
+              id: "sorted-local",
+              kind: "sort",
+              inputs: ["only-this-card"],
+              params: {
+                order: [{ fieldId: "time", direction: "asc", absent: "last" }],
+              },
+            },
+          ],
+        },
+      ),
+    ],
+  });
   return [
     ...dashboards,
     {
@@ -449,6 +504,13 @@ export function demoCanvasShowcases(): CanvasShowcase[] {
       name: "Canvas 48-card workload",
       description: "All 48 real Demo query presets in one dashboard.",
       config: stress,
+    },
+    {
+      id: CANVAS_POOL_PROOF_DASHBOARD_ID,
+      name: "Canvas shared fact-query proof",
+      description:
+        "Two cards share one source operation while preserving their own transforms.",
+      config: pool,
     },
   ];
 }

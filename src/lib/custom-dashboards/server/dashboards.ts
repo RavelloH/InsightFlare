@@ -1,5 +1,7 @@
+import type { ColumnRef } from "@/lib/analytics/dataset";
 import { readBoundedBody } from "@/lib/api-v1/application/request-budget";
 import { calculatedParamsSchema } from "@/lib/custom-dashboards/calc/formula";
+import { parseCanvasCardBatchIds } from "@/lib/custom-dashboards/contract/canvas-http";
 import {
   DASHBOARD_CONFIG_VERSION,
   DASHBOARD_LIMITS,
@@ -10,6 +12,7 @@ import {
 import {
   CANVAS_CONFIG_LIMITS,
   DASHBOARD_CONFIG_VERSION_V2,
+  type DashboardCardV2,
   type DashboardConfigV2,
   isDashboardConfigV2,
   migrateDashboardConfigV1,
@@ -34,11 +37,16 @@ import {
   previewCanvasCardSchema,
   updateCanvasDashboardInputSchema,
 } from "@/lib/custom-dashboards/contract/resource-v2";
-import { compileCanvasVisualization } from "@/lib/custom-dashboards/contract/visualization-v2";
+import {
+  compileCanvasVisualization,
+  type ResolvedVisualField,
+  type VisualIssue,
+} from "@/lib/custom-dashboards/contract/visualization-v2";
 import {
   incompleteCardIds,
   unsupportedSizeCardIds,
 } from "@/lib/custom-dashboards/contract/visualizations";
+import { canvasExploreColumns } from "@/lib/custom-dashboards/query/canvas-explore-dataset";
 import { parseCanvasFactBrushSelection } from "@/lib/custom-dashboards/query/canvas-fact-brush";
 import { dimensionsFor } from "@/lib/custom-dashboards/query/category";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
@@ -66,9 +74,15 @@ import {
   update,
 } from "@/lib/db";
 import { D1_MAX_BOUND_PARAMETERS } from "@/lib/db/d1-budget";
+import {
+  eventExploreColumns,
+  visitExploreColumns,
+} from "@/lib/edge/analytics/contract/event-explore-presentation";
+import { normalizeExploreEventTarget } from "@/lib/edge/analytics/contract/operations/explore";
 import { canAccessMemberSite } from "@/lib/edge/auth/member-site-access";
 import type { EdgeSessionClaims } from "@/lib/edge/auth/session-auth";
 import { readTeamAccessForIdentity } from "@/lib/edge/auth/site-access";
+import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { Env } from "@/lib/edge/types";
 import { jsonResponseFor, na } from "@/lib/response";
 
@@ -464,12 +478,51 @@ export function configProblem(
   return null;
 }
 
+/** Resolve fields known from Explore's authoritative column presenter without
+ * executing queries or guessing dynamic Fixed/transform column contracts. */
+function declaredExploreFields(card: DashboardCardV2) {
+  const maps = new Map<string, Map<string, ResolvedVisualField>>();
+  for (const query of card.queries) {
+    if (query.kind !== "explore") continue;
+    const definition = query.definition;
+    const columns =
+      definition.source === "visit"
+        ? visitExploreColumns(definition)
+        : eventExploreColumns({
+            ...definition,
+            eventTargets: definition.eventTargets?.flatMap((value) => {
+              const target = normalizeExploreEventTarget(value);
+              return target === null ? [] : [target];
+            }),
+          });
+    maps.set(
+      query.id,
+      new Map(
+        canvasExploreColumns(definition, columns).all.map((column) => [
+          column.id,
+          { ...column, grain: definition.interval ?? definition.grain },
+        ]),
+      ),
+    );
+  }
+  return ({
+    datasetId,
+    fieldId,
+  }: ColumnRef): ResolvedVisualField | undefined => {
+    const fields = maps.get(datasetId);
+    return fields ? fields.get(fieldId) : { type: "unknown" };
+  };
+}
+
 /** Match the old checks for unchanged migrated cards. The native Canvas
  * path validates every editable query and available visualization role. */
 export function canvasConfigProblem(
   config: DashboardConfigV2,
   previous?: DashboardConfigV2,
-  options: { readonly preview?: boolean } = {},
+  options: {
+    readonly preview?: boolean;
+    readonly visualIssues?: VisualIssue[];
+  } = {},
 ): DashboardErrorCode | null {
   if (!parseBindingFilter(config.defaults.filterDsl))
     return "invalid_dashboard";
@@ -485,7 +538,7 @@ export function canvasConfigProblem(
       })),
     ),
   ];
-  for (const card of config.cards) {
+  for (const [cardIndex, card] of config.cards.entries()) {
     // Only a proven lossless old configuration may exceed the authored
     // limits; a caller-authored migration hint is never a budget exemption.
     if (
@@ -495,7 +548,12 @@ export function canvasConfigProblem(
     )
       return "invalid_dashboard";
     const old = previousCards.get(card.id);
-    if (previous && old && JSON.stringify(old) === JSON.stringify(card)) {
+    if (
+      previous &&
+      old &&
+      card.visualization.mode !== "spec" &&
+      JSON.stringify(old) === JSON.stringify(card)
+    ) {
       const before = [
         ...previous.layout.items
           .filter((item) => item.cardId === card.id)
@@ -545,9 +603,36 @@ export function canvasConfigProblem(
         return "invalid_dashboard";
     }
     if (options.preview) continue;
+    let resolve: ReturnType<typeof declaredExploreFields> | undefined;
+    if (card.visualization.mode === "spec") {
+      try {
+        resolve = declaredExploreFields(card);
+      } catch {
+        return "invalid_dashboard";
+      }
+    }
     for (const { size } of layouts.filter((item) => item.cardId === card.id)) {
-      const compiled = compileCanvasVisualization(card.visualization, size);
-      if (!compiled.ok) return "dashboard_incomplete_card";
+      const compiled = compileCanvasVisualization(
+        card.visualization,
+        size,
+        resolve,
+        (id) => {
+          const query = card.queries.find((candidate) => candidate.id === id);
+          if (!query) return undefined;
+          if (query.kind !== "fixed") return "table";
+          if (query.shape === "ordered-steps") return "funnel";
+          return query.shape === "cohort-matrix" ? "cohort" : "table";
+        },
+      );
+      if (!compiled.ok) {
+        options.visualIssues?.push(
+          ...compiled.issues.map((issue) => ({
+            ...issue,
+            path: ["cards", cardIndex, "visualization", ...issue.path],
+          })),
+        );
+        return "dashboard_incomplete_card";
+      }
     }
   }
   return null;
@@ -670,10 +755,17 @@ async function create(
   }
   const inputConfig = input.config;
   const inputIsV2 = isDashboardConfigV2(inputConfig);
+  const visualIssues: VisualIssue[] = [];
   const problem = inputIsV2
-    ? canvasConfigProblem(inputConfig)
+    ? canvasConfigProblem(inputConfig, undefined, { visualIssues })
     : configProblem(inputConfig);
-  if (problem) return fail(request, 400, problem);
+  if (problem)
+    return fail(
+      request,
+      400,
+      problem,
+      visualIssues.length ? { issues: visualIssues } : {},
+    );
   if (
     !(await validateNewSources(
       request,
@@ -771,10 +863,17 @@ async function patch(
     const next = inputIsV2
       ? inputConfig
       : migrateDashboardConfigV1(inputConfig);
+    const visualIssues: VisualIssue[] = [];
     const problem = inputIsV2
-      ? canvasConfigProblem(next, previous.config)
+      ? canvasConfigProblem(next, previous.config, { visualIssues })
       : configProblem(inputConfig);
-    if (problem) return fail(request, 400, problem);
+    if (problem)
+      return fail(
+        request,
+        400,
+        problem,
+        visualIssues.length ? { issues: visualIssues } : {},
+      );
     if (
       !(await validateNewSources(
         request,
@@ -872,11 +971,15 @@ async function canvasCardData(
   row: DashboardRow,
   params: URLSearchParams,
 ): Promise<Response> {
+  const isBatch = params.get("view") === "data-batch";
+  const batchIds = isBatch ? parseCanvasCardBatchIds(params) : null;
   const cardId = params.get("cardId");
   if (
-    !cardId ||
-    !/^[A-Za-z0-9_-]{1,64}$/.test(cardId) ||
-    params.getAll("cardId").length !== 1
+    isBatch
+      ? request.method !== "GET" || !batchIds
+      : !cardId ||
+        !/^[A-Za-z0-9_-]{1,64}$/.test(cardId) ||
+        params.getAll("cardId").length !== 1
   )
     return fail(request, 400, "invalid_dashboard");
   const saved = normalizeDashboardConfig(row.configJson, row.configVersion);
@@ -911,6 +1014,33 @@ async function canvasCardData(
   const selectedFilter = parseCanvasFactBrushSelection(selection?.filterDsl);
   if (!selection || reference === null || !selectedFilter)
     return fail(request, 400, "invalid_dashboard");
+  const input = {
+    session,
+    dashboardTeamId: row.teamId,
+    config: applyCanvasCardSelection(config, {
+      ...selection,
+      filterDsl: selectedFilter.filterDsl,
+    }),
+    factBrush: selectedFilter.factBrush,
+    timeRange: selection.timeRange,
+    interval: selection.interval,
+    reference,
+    nowMs: appNow(),
+  };
+  if (batchIds) {
+    const [{ readPrivateCanvasCardData }, { readCanvasCardBatch }] =
+      await Promise.all([
+        import("@/lib/custom-dashboards/server/canvas-private"),
+        import("@/lib/custom-dashboards/server/canvas-card-batch"),
+      ]);
+    const cards = await readCanvasCardBatch(
+      config,
+      batchIds,
+      (card, scheduler) =>
+        readPrivateCanvasCardData(request, env, { ...input, card, scheduler }),
+    );
+    return jsonResponseFor(request, { cards });
+  }
   const card = config.cards.find((entry) => entry.id === cardId);
   if (!card) return fail(request, 404, "dashboard_not_found");
   const [{ readPrivateCanvasCardData }, { CanvasRequestWindowError }] =
@@ -920,17 +1050,8 @@ async function canvasCardData(
     ]);
   try {
     const data = await readPrivateCanvasCardData(request, env, {
-      session,
-      dashboardTeamId: row.teamId,
-      config: applyCanvasCardSelection(config, {
-        ...selection,
-        filterDsl: selectedFilter.filterDsl,
-      }),
-      factBrush: selectedFilter.factBrush,
+      ...input,
       card,
-      timeRange: selection.timeRange,
-      interval: selection.interval,
-      reference,
     });
     return jsonResponseFor(request, { data });
   } catch (error) {
@@ -963,8 +1084,9 @@ export async function handleDashboards(
     : null;
   if (!row || !authorized) return fail(request, 404, "dashboard_not_found");
   if (
-    url.searchParams.get("view") === "data" &&
-    (request.method === "GET" || request.method === "POST")
+    (url.searchParams.get("view") === "data" &&
+      (request.method === "GET" || request.method === "POST")) ||
+    url.searchParams.get("view") === "data-batch"
   )
     return canvasCardData(request, env, session, row, url.searchParams);
   if (request.method === "GET") {

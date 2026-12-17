@@ -2,6 +2,10 @@ import { buildDisplayCategoryPalette } from "@insightflare/product-ui/charts";
 
 import { createDatasetKey, type DatasetValue } from "@/lib/analytics/dataset";
 import type { ColorReference } from "@/lib/custom-dashboards/contract/visualization-v2";
+import {
+  continuousChartSlot,
+  SIGNED_CHART_TOKENS,
+} from "@/lib/dashboard/chart-colors";
 
 import {
   DISTRIBUTION_COLORS,
@@ -51,8 +55,8 @@ const semanticColors: Record<
   Extract<ColorReference, { kind: "semanticRole" }>["role"],
   string
 > = {
-  positive: "var(--color-metric-positive)",
-  negative: "var(--color-metric-negative)",
+  positive: `var(${SIGNED_CHART_TOKENS.positive})`,
+  negative: `var(${SIGNED_CHART_TOKENS.negative})`,
   neutral: OTHER_COLOR,
   comparison: "var(--data-comparison)",
   missing: "var(--border)",
@@ -84,10 +88,9 @@ export function resolveCanvasColor(
 }
 
 export function canvasContinuousColor(fraction: number): string {
-  const value = Number.isFinite(fraction)
-    ? Math.max(0, Math.min(1, fraction))
-    : 0;
-  return DISTRIBUTION_COLORS[Math.round(value * 4)] ?? SINGLE_SERIES_COLOR;
+  return (
+    DISTRIBUTION_COLORS[continuousChartSlot(fraction)] ?? SINGLE_SERIES_COLOR
+  );
 }
 
 export function canvasLegacySeriesColor(

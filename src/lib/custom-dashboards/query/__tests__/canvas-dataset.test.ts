@@ -132,6 +132,80 @@ describe("P3 Canvas execution adapters", () => {
     expect(started).toBe(5);
   });
 
+  it("retains a settled result for late sibling projections only in the same authorized request", async () => {
+    let facts = 0;
+    const trustedScope = ["viewer", "team", "site", "policy:1"];
+    const operation = [
+      "visit",
+      { bounds: [0, 1000], filter: "current", precision: "exact" },
+    ];
+    const provider = async () => ++facts;
+    const scheduler = createCanvasRequestScheduler({ retainSettled: true });
+    await expect(
+      scheduler.request(trustedScope, operation, provider),
+    ).resolves.toBe(1);
+    await expect(
+      scheduler.request(
+        trustedScope,
+        ["visit", { filter: "current", precision: "exact", bounds: [0, 1000] }],
+        provider,
+      ),
+    ).resolves.toBe(1);
+    await expect(
+      scheduler.request(
+        ["viewer", "team", "site", "policy:2"],
+        operation,
+        provider,
+      ),
+    ).resolves.toBe(2);
+    await expect(
+      scheduler.request(
+        trustedScope,
+        ["visit", { bounds: [0, 1000], filter: "other", precision: "exact" }],
+        provider,
+      ),
+    ).resolves.toBe(3);
+    await expect(
+      scheduler.request(
+        trustedScope,
+        ["visit", { bounds: [0, 500], filter: "current", precision: "exact" }],
+        provider,
+      ),
+    ).resolves.toBe(4);
+    await expect(
+      scheduler.request(
+        trustedScope,
+        [
+          "visit",
+          { bounds: [0, 1000], filter: "current", precision: "sample" },
+        ],
+        provider,
+      ),
+    ).resolves.toBe(5);
+    await expect(
+      scheduler.request(
+        trustedScope,
+        [
+          "visit",
+          {
+            bounds: [0, 1000],
+            filter: "current",
+            precision: "exact",
+            reference: [-1000, 0],
+          },
+        ],
+        provider,
+      ),
+    ).resolves.toBe(6);
+    await expect(
+      createCanvasRequestScheduler({ retainSettled: true }).request(
+        trustedScope,
+        operation,
+        provider,
+      ),
+    ).resolves.toBe(7);
+  });
+
   it("uses only existing host authorization, and distinguishes tagged event namespace and tenant", async () => {
     const input = SiteExploreQueryDtoSchema.parse({
       ...base,
@@ -169,6 +243,41 @@ describe("P3 Canvas execution adapters", () => {
         }),
       }),
     ).toBeNull();
+  });
+
+  it("shares a settled failure only with siblings in its batch and never retains an abandoned result", async () => {
+    const scheduler = createCanvasRequestScheduler({ retainSettled: true });
+    const scope = ["viewer"];
+    let runs = 0;
+    const outage = new Error("local provider unavailable");
+    const bad = async () => {
+      runs++;
+      throw outage;
+    };
+    await expect(scheduler.request(scope, ["same"], bad)).rejects.toBe(outage);
+    await expect(scheduler.request(scope, ["same"], bad)).rejects.toBe(outage);
+    expect(runs).toBe(1);
+
+    const original = new AbortController();
+    const gate = deferred();
+    const started = deferred();
+    const abandoned = scheduler.request(
+      scope,
+      ["abandon"],
+      async () => {
+        started.resolve();
+        await gate.promise;
+        return "old";
+      },
+      original.signal,
+    );
+    await started.promise;
+    original.abort();
+    await expect(abandoned).rejects.toHaveProperty("name", "AbortError");
+    gate.resolve();
+    await expect(
+      scheduler.request(scope, ["abandon"], async () => "new"),
+    ).resolves.toBe("new");
   });
 
   it("projects genuine paired Demo observations and keeps independent Event facts out of Visit counts", () => {

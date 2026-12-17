@@ -1,0 +1,152 @@
+import {
+  CANVAS_CARD_BATCH_LIMIT,
+  type CanvasCardBatchItem,
+  type CanvasCardSelection,
+} from "@/lib/custom-dashboards/contract/canvas-http";
+import { canonicalCanvasQueryKey } from "@/lib/custom-dashboards/query/canvas-query-scheduler";
+
+import { DashboardRequestError } from "./api";
+
+type Subscribe<T> = {
+  readonly cardId: string;
+  readonly resolve: (value: T) => void;
+  readonly reject: (reason: unknown) => void;
+};
+
+type ReadWave<T> = {
+  readonly selection: CanvasCardSelection;
+  readonly subscribers: Set<Subscribe<T>>;
+  readonly abort: AbortController;
+  sent: boolean;
+};
+
+type ReadBatch<T> = (
+  ids: readonly [string, ...string[]],
+  selection: CanvasCardSelection,
+  signal: AbortSignal,
+) => Promise<readonly CanvasCardBatchItem<T>[]>;
+
+function cancelled() {
+  return new DOMException("Canvas subscription cancelled", "AbortError");
+}
+
+/** Coalesces one dashboard host's visible saved-card subscriptions, not data.
+ * Authorization and canonical fact identities are both computed by the server.
+ * Drafts, dashboard revisions, selections and other hosts never share a wave. */
+export function createCanvasCardBatcher<T>(
+  execute: ReadBatch<T>,
+  collectMs = 16,
+) {
+  const pending = new Map<string, ReadWave<T>[]>();
+  let active = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  function queueFlush() {
+    if (!active && timer === undefined && pending.size > 0)
+      timer = setTimeout(() => {
+        timer = undefined;
+        void flush();
+      }, collectMs);
+  }
+
+  function discard(key: string, target: ReadWave<T>) {
+    const remaining = pending.get(key)?.filter((wave) => wave !== target);
+    if (remaining?.length) pending.set(key, remaining);
+    else pending.delete(key);
+  }
+
+  async function flush() {
+    const next = pending.entries().next();
+    if (active || next.done) return;
+    const [key, waves] = next.value;
+    const wave = waves[0]!;
+    discard(key, wave);
+    const [first, ...rest] = [
+      ...new Set([...wave.subscribers].map(({ cardId }) => cardId)),
+    ];
+    if (!first) {
+      queueFlush();
+      return;
+    }
+    wave.sent = true;
+    active = true;
+    try {
+      const cards = await execute(
+        [first, ...rest],
+        wave.selection,
+        wave.abort.signal,
+      );
+      const byId = new Map(cards.map((item) => [item.cardId, item]));
+      for (const subscriber of wave.subscribers) {
+        const item = byId.get(subscriber.cardId);
+        if (!item || "error" in item)
+          subscriber.reject(
+            new DashboardRequestError(
+              item?.error.status ?? 502,
+              item?.error.code ?? "request_failed",
+            ),
+          );
+        else subscriber.resolve(item.data);
+      }
+    } catch (error) {
+      for (const subscriber of wave.subscribers) subscriber.reject(error);
+    } finally {
+      active = false;
+      queueFlush();
+    }
+  }
+
+  return (
+    cardId: string,
+    selection: CanvasCardSelection,
+    signal: AbortSignal,
+  ) => {
+    if (signal.aborted) return Promise.reject<T>(cancelled());
+    const key = canonicalCanvasQueryKey(selection);
+    const waves = pending.get(key) ?? [];
+    let wave = waves.at(-1);
+    if (
+      !wave ||
+      (!Array.from(wave.subscribers).some((item) => item.cardId === cardId) &&
+        new Set(Array.from(wave.subscribers, (item) => item.cardId)).size >=
+          CANVAS_CARD_BATCH_LIMIT)
+    ) {
+      wave = {
+        selection,
+        abort: new AbortController(),
+        subscribers: new Set(),
+        sent: false,
+      };
+      waves.push(wave);
+      pending.set(key, waves);
+    }
+    const group = wave;
+    return new Promise<T>((resolve, reject) => {
+      const settle = () => {
+        group.subscribers.delete(subscriber);
+        signal.removeEventListener("abort", onAbort);
+      };
+      const onAbort = () => {
+        subscriber.reject(cancelled());
+        if (group.subscribers.size === 0) {
+          if (group.sent) group.abort.abort();
+          else discard(key, group);
+        }
+      };
+      const subscriber: Subscribe<T> = {
+        cardId,
+        resolve: (value) => {
+          settle();
+          resolve(value);
+        },
+        reject: (reason) => {
+          settle();
+          reject(reason);
+        },
+      };
+      group.subscribers.add(subscriber);
+      signal.addEventListener("abort", onAbort, { once: true });
+      queueFlush();
+    });
+  };
+}

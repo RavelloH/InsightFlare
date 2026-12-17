@@ -666,6 +666,160 @@ describe("Dashboard admission coverage margin", () => {
     );
   }
 
+  it("rejects unsupported R01 specs identically in Web and resource dry-run/save", async () => {
+    const { database, env, access } = fixture();
+    const r = (fieldId: string) => ({ datasetId: "visit-query", fieldId });
+    const x = r("time"),
+      y = r("count");
+    const layer = (mark: string, channels: object, extra = {}) => ({
+      id: mark,
+      mark,
+      channels,
+      ...extra,
+    });
+    const setup = (overrides: object) => {
+      const input = nativeExplore("site-a");
+      input.layout.items[0]!.size = "bigCube";
+      return dashboardConfigV2Schema.parse({
+        ...input,
+        cards: input.cards.map((card) => ({
+          ...card,
+          queries: card.queries.map((query) =>
+            query.kind === "explore"
+              ? {
+                  ...query,
+                  definition: {
+                    ...query.definition,
+                    interval: "day",
+                    dimensions: [
+                      {
+                        id: "time",
+                        field: { kind: "visit", field: "visitedAt" },
+                      },
+                      {
+                        id: "country",
+                        field: { kind: "visit", field: "country" },
+                      },
+                    ],
+                  },
+                }
+              : query,
+          ),
+          visualization: {
+            mode: "spec",
+            specVersion: 1,
+            coordinate: "cartesian",
+            ...overrides,
+          },
+        })),
+      });
+    };
+    const cases = [
+      [{ layers: [] }, ["layers"], "ROLE_REQUIRED"],
+      [
+        { layers: [layer("line", { x })] },
+        ["layers", 0, "channels", "y"],
+        "ROLE_REQUIRED",
+      ],
+      [
+        { layers: [layer("line", { x, y, series: x })] },
+        ["layers", 0, "channels", "series"],
+        "ROLE_FORBIDDEN",
+      ],
+      [
+        { layers: [layer("band", {}, { reference: { value: 1 } })] },
+        ["layers", 0, "reference"],
+        "MARK_NOT_SUPPORTED",
+      ],
+      [
+        {
+          layers: [layer("bar", { x, y })],
+          scales: [
+            { axis: "left", type: "linear", domain: { min: 1, max: 5 } },
+          ],
+        },
+        ["scales", 0, "domain"],
+        "SCALE_DOMAIN",
+      ],
+      [
+        { coordinate: "radial", layers: [layer("text", { y })] },
+        ["layers"],
+        "MARK_NOT_SUPPORTED",
+      ],
+      [
+        { layers: [layer("line", { x, y: r("missingDeclaredMeasure") })] },
+        ["layers", 0, "channels", "y"],
+        "FIELD_UNKNOWN",
+      ],
+      [
+        { layers: [layer("line", { x, y: r("country") })] },
+        ["layers", 0, "channels", "y"],
+        "FIELD_TYPE",
+      ],
+      [
+        {
+          coordinate: "funnel",
+          specialized: { kind: "funnel", datasetId: x.datasetId },
+        },
+        ["specialized", "datasetId"],
+        "FIELD_TYPE",
+      ],
+    ] as const;
+    try {
+      for (const [visual, path, code] of cases) {
+        const config = setup(visual);
+        const fullPath = ["cards", 0, "visualization", ...path];
+        const response = await createPrivate(env, config);
+        expect(response.status).toBe(400);
+        expect(await response.json()).toMatchObject({
+          error: {
+            code: "dashboard_incomplete_card",
+            issues: expect.arrayContaining([
+              { path: fullPath, code, suggestion: expect.any(String) },
+            ]),
+          },
+        });
+        for (const dryRun of [true, false])
+          await expect(
+            runDashboardResource(env, access, "save_resource", {
+              subject: team,
+              action: "create",
+              dryRun,
+              data: { name: "R01", config },
+            }),
+          ).rejects.toMatchObject({
+            issues: expect.arrayContaining([
+              {
+                path: ["data", "config", ...fullPath],
+                reason: code,
+                suggestion: expect.any(String),
+              },
+            ]),
+          });
+      }
+      expect(
+        database.prepare("SELECT count(*) AS n FROM dashboards").get(),
+      ).toEqual({ n: 0 });
+
+      const config = setup({
+        layers: [layer("line", { x, y }), layer("area", { x, y })],
+        composition: { kind: "facet", by: r("country"), visible: 2 },
+      });
+      const response = await createPrivate(env, config);
+      expect(response.status).toBe(201);
+      await expect(
+        runDashboardResource(env, access, "save_resource", {
+          subject: team,
+          action: "create",
+          dryRun: true,
+          data: { name: "Both layers", config },
+        }),
+      ).resolves.toMatchObject({ valid: true, executed: false });
+    } finally {
+      database.close();
+    }
+  });
+
   function category() {
     const config = legacyMetric();
     const card = config.cards[0]!;

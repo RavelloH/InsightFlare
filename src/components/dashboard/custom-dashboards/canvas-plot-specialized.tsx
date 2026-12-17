@@ -22,6 +22,10 @@ import type {
 } from "@/lib/analytics/dataset";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import { categoryMeasure } from "@/lib/custom-dashboards/query/category";
+import {
+  QUANTITATIVE_CHART_TOKENS,
+  SIGNED_CHART_TOKENS,
+} from "@/lib/dashboard/chart-colors";
 import { numberFormat } from "@/lib/dashboard/format";
 import { type TimeWindow } from "@/lib/dashboard/query-state";
 import { FILTER_DOCUMENT_VERSION } from "@/lib/filter-contract";
@@ -74,9 +78,15 @@ function funnelSteps(dataset: FunnelDataset): FunnelVisualizationReadyStep[] {
 }
 
 function CanvasFunnel({ model, locale, messages }: CanvasSpecializedProps) {
+  const selectedId =
+    model.visual.mode === "spec"
+      ? model.visual.specialized?.datasetId
+      : undefined;
   const data =
-    model.roles.step?.[0]?.dataset ??
-    model.datasets.find((item) => item.kind === "funnel");
+    model.visual.mode === "spec"
+      ? model.datasets.find((item) => item.id === selectedId)
+      : (model.roles.step?.[0]?.dataset ??
+        model.datasets.find((item) => item.kind === "funnel"));
   if (data?.kind !== "funnel" || data.business.steps.length === 0) return null;
   const reference = model.reference.find(
     (candidate) => candidate.id === data.id && candidate.kind === "funnel",
@@ -118,9 +128,15 @@ function cohortPayload(data: CohortDataset) {
 }
 
 function CanvasCohort({ model, locale, messages }: CanvasSpecializedProps) {
+  const selectedId =
+    model.visual.mode === "spec"
+      ? model.visual.specialized?.datasetId
+      : undefined;
   const data =
-    model.roles.cohort?.[0]?.dataset ??
-    model.datasets.find((item) => item.kind === "cohort");
+    model.visual.mode === "spec"
+      ? model.datasets.find((item) => item.id === selectedId)
+      : (model.roles.cohort?.[0]?.dataset ??
+        model.datasets.find((item) => item.kind === "cohort"));
   if (data?.kind !== "cohort" || data.business.cohorts.length === 0)
     return null;
   const window = datasetWindow(data.metadata);
@@ -293,13 +309,20 @@ function CanvasGeo({
     });
   }
   const cap = focus ? 1000 : 20;
+  const quantities = [...measures.values()].map((measure) => measure.value);
+  const max = Math.max(0, ...quantities.map(Math.abs));
+  const signed = quantities.some((quantity) => quantity < 0);
+  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+  const axis = value.column.unit
+    ? `${value.column.label} (${value.column.unit})`
+    : value.column.label;
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1">
         <GeoPointsMapIsland
           points={[]}
           countryMeasures={[...measures.values()]}
-          countryMeasureLabel={value.column.label}
+          countryMeasureLabel={axis}
           locale={locale}
           messages={messages}
           projectionMode="mercator"
@@ -308,6 +331,30 @@ function CanvasGeo({
           bordered={false}
           deferUntilVisible
         />
+      </div>
+      <div
+        aria-label={axis}
+        data-canvas-geo-measure-legend
+        className="flex flex-wrap items-center gap-x-2 px-2 text-xs"
+      >
+        <span>{axis}</span>
+        <span>{number.format(signed ? -max : 0)}</span>
+        {(signed
+          ? [
+              SIGNED_CHART_TOKENS.negative,
+              SIGNED_CHART_TOKENS.zero,
+              SIGNED_CHART_TOKENS.positive,
+            ]
+          : QUANTITATIVE_CHART_TOKENS
+        ).map((token) => (
+          <span
+            key={token}
+            aria-hidden="true"
+            className="inline-block size-2"
+            style={{ background: `var(${token})` }}
+          />
+        ))}
+        <span>{number.format(max)}</span>
       </div>
       <details className="max-h-48 overflow-auto px-2 text-xs">
         <summary className="cursor-pointer">

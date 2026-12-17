@@ -30,7 +30,7 @@ export class CanvasDatasetError extends Error {
 
 function adaptColumn(
   column: ExploreColumn,
-  input: SiteExploreQueryDto,
+  input: Pick<SiteExploreQueryDto, "measures">,
 ): DatasetColumn {
   const declared = input.measures.find((measure) => measure.id === column.id);
   const metric = declared?.operation === "metric" ? declared.metric : null;
@@ -229,7 +229,9 @@ function distributionRows(
 
 /** Canvas has one row grain per query; use separate queries instead of
  * replicating each grouped scalar or ratio across all distribution bins. */
-export function assertCanvasExploreGrain(input: SiteExploreQueryDto) {
+export function assertCanvasExploreGrain(
+  input: Pick<SiteExploreQueryDto, "measures" | "statistics">,
+) {
   const statistics = input.statistics ?? [];
   const distribution = statistics.find((stat) => structured(stat.operation));
   if (distribution && (statistics.length !== 1 || input.measures.length !== 0))
@@ -274,6 +276,28 @@ function provenAdditiveTotals(
   }
   return totals;
 }
+/** Semantic fields from the declared Explore query, independent of returned rows. */
+export function canvasExploreColumns(
+  input: Pick<SiteExploreQueryDto, "measures" | "statistics">,
+  declared: readonly ExploreColumn[],
+): { readonly base: DatasetColumn[]; readonly all: DatasetColumn[] } {
+  const distribution = assertCanvasExploreGrain(input);
+  const base = declared.map((column) => adaptColumn(column, input));
+  const all =
+    distribution && structured(distribution.operation)
+      ? [
+          ...base,
+          ...distributionColumns(distribution.id, distribution.operation),
+        ]
+      : base;
+  if (new Set(all.map(({ id }) => id)).size !== all.length)
+    throw new CanvasDatasetError(
+      "ambiguous-statistic-field",
+      "definition.dimensions",
+    );
+  return { base, all };
+}
+
 export function adaptExploreDatasets(
   id: string,
   input: SiteExploreQueryDto,
@@ -283,21 +307,10 @@ export function adaptExploreDatasets(
   if (input.source !== result.source)
     throw new CanvasDatasetError("invalid-explore-result", "result.source");
   const distribution = assertCanvasExploreGrain(input);
-  const baseColumns = result.columns.map((column) =>
-    adaptColumn(column, input),
+  const { base: baseColumns, all: columns } = canvasExploreColumns(
+    input,
+    result.columns,
   );
-  const columns =
-    distribution && structured(distribution.operation)
-      ? [
-          ...baseColumns,
-          ...distributionColumns(distribution.id, distribution.operation),
-        ]
-      : baseColumns;
-  if (new Set(columns.map(({ id }) => id)).size !== columns.length)
-    throw new CanvasDatasetError(
-      "ambiguous-statistic-field",
-      "definition.dimensions",
-    );
   function table(
     rows: readonly ExploreRow[],
     time: QueryTime,

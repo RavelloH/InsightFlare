@@ -1,3 +1,4 @@
+import { parseCanvasCardBatchIds } from "@/lib/custom-dashboards/contract/canvas-http";
 import type { DashboardConfig } from "@/lib/custom-dashboards/contract/config";
 import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
 import {
@@ -339,11 +340,15 @@ export async function handleDemoCanvasCardData(input: {
   seed();
   const entry = input.dashboardId ? store.get(input.dashboardId) : undefined;
   if (!entry) return error(404, "dashboard_not_found");
+  const isBatch = input.params.get("view") === "data-batch";
+  const batchIds = isBatch ? parseCanvasCardBatchIds(input.params) : null;
   const cardId = input.params.get("cardId");
   if (
-    !cardId ||
-    !/^[A-Za-z0-9_-]{1,64}$/.test(cardId) ||
-    input.params.getAll("cardId").length !== 1
+    isBatch
+      ? input.method !== "GET" || !batchIds
+      : !cardId ||
+        !/^[A-Za-z0-9_-]{1,64}$/.test(cardId) ||
+        input.params.getAll("cardId").length !== 1
   )
     return error(400, "invalid_dashboard");
   let config = isDashboardConfigV2(entry.detail.config)
@@ -364,6 +369,40 @@ export async function handleDemoCanvasCardData(input: {
   const selectedFilter = parseCanvasFactBrushSelection(selection?.filterDsl);
   if (!selection || reference === null || !selectedFilter)
     return error(400, "invalid_dashboard");
+  const readOptions = {
+    config: applyCanvasCardSelection(config, {
+      ...selection,
+      filterDsl: selectedFilter.filterDsl,
+    }),
+    factBrush: selectedFilter.factBrush,
+    timeRange: selection.timeRange,
+    interval: selection.interval,
+    reference,
+    signal: input.signal,
+    nowMs: Date.now(),
+  };
+  if (batchIds) {
+    const [{ readDemoCanvasCardData }, { readCanvasCardBatch }] =
+      await Promise.all([
+        import("@/lib/demo/runtime/canvas-card-data"),
+        import("@/lib/custom-dashboards/server/canvas-card-batch"),
+      ]);
+    let providerExecutions = 0;
+    const cards = await readCanvasCardBatch(
+      config,
+      batchIds,
+      (card, scheduler) =>
+        readDemoCanvasCardData({ ...readOptions, card, scheduler }),
+      () => {
+        providerExecutions++;
+      },
+    );
+    // Fixture-only execution counter, observed by the real browser Worker proof.
+    return {
+      status: 200,
+      body: { cards, diagnostics: { providerExecutions } },
+    };
+  }
   const card = config.cards.find((candidate) => candidate.id === cardId);
   if (!card) return error(404, "dashboard_not_found");
   const [{ readDemoCanvasCardData }, { CanvasRequestWindowError }] =
@@ -373,16 +412,8 @@ export async function handleDemoCanvasCardData(input: {
     ]);
   try {
     const data = await readDemoCanvasCardData({
-      config: applyCanvasCardSelection(config, {
-        ...selection,
-        filterDsl: selectedFilter.filterDsl,
-      }),
-      factBrush: selectedFilter.factBrush,
+      ...readOptions,
       card,
-      timeRange: selection.timeRange,
-      interval: selection.interval,
-      reference,
-      signal: input.signal,
     });
     return { status: 200, body: { data } };
   } catch (caught) {

@@ -74,6 +74,8 @@ import { projectCanvasPresentation } from "./canvas-legacy-history";
 import { CanvasPresetGlyph } from "./canvas-preset-glyph";
 import type { CanvasReadHost } from "./canvas-read-host";
 import { CanvasRender } from "./canvas-render";
+import { CanvasTransformControls } from "./canvas-transform-controls";
+import { boundCanvasField } from "./canvas-view-model";
 import {
   CanvasPresetControls,
   CanvasSpecControls,
@@ -1232,53 +1234,65 @@ export function CanvasEditorDialog({
                         <h3 className="text-sm font-semibold">
                           {copy("transforms")}
                         </h3>
-                        {card.transforms.map((transform) => (
-                          <div
-                            key={transform.id}
-                            className="grid gap-2 border border-border p-2"
-                          >
-                            <JsonEditor
-                              key={JSON.stringify(transform)}
-                              value={transform}
-                              locale={locale}
-                              label={`${copy("transformJson")} · ${transform.id}`}
-                              apply={(input) => {
-                                const parsed =
-                                  canvasTransformSchema.safeParse(input);
-                                if (
-                                  !parsed.success ||
-                                  parsed.data.id !== transform.id
-                                )
-                                  return copy("invalid");
-                                setCard({
-                                  ...card,
-                                  transforms: card.transforms.map((item) =>
-                                    item.id === transform.id
-                                      ? parsed.data
-                                      : item,
-                                  ),
-                                });
-                                return null;
-                              }}
-                            />
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              onClick={() =>
-                                setCard({
-                                  ...card,
-                                  transforms: card.transforms.filter(
-                                    (item) => item.id !== transform.id,
-                                  ),
-                                })
-                              }
-                            >
-                              {copy("remove")}
-                            </Button>
-                          </div>
-                        ))}
-                        {card.transforms.length < 16 ? (
+                        {mode === "standard" ? (
+                          <CanvasTransformControls
+                            card={card}
+                            fields={fields}
+                            locale={locale}
+                            onChange={(transforms) =>
+                              setCard({ ...card, transforms })
+                            }
+                          />
+                        ) : null}
+                        {mode === "advanced"
+                          ? card.transforms.map((transform) => (
+                              <div
+                                key={transform.id}
+                                className="grid gap-2 border border-border p-2"
+                              >
+                                <JsonEditor
+                                  key={JSON.stringify(transform)}
+                                  value={transform}
+                                  locale={locale}
+                                  label={`${copy("transformJson")} · ${transform.id}`}
+                                  apply={(input) => {
+                                    const parsed =
+                                      canvasTransformSchema.safeParse(input);
+                                    if (
+                                      !parsed.success ||
+                                      parsed.data.id !== transform.id
+                                    )
+                                      return copy("invalid");
+                                    setCard({
+                                      ...card,
+                                      transforms: card.transforms.map((item) =>
+                                        item.id === transform.id
+                                          ? parsed.data
+                                          : item,
+                                      ),
+                                    });
+                                    return null;
+                                  }}
+                                />
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() =>
+                                    setCard({
+                                      ...card,
+                                      transforms: card.transforms.filter(
+                                        (item) => item.id !== transform.id,
+                                      ),
+                                    })
+                                  }
+                                >
+                                  {copy("remove")}
+                                </Button>
+                              </div>
+                            ))
+                          : null}
+                        {mode === "advanced" && card.transforms.length < 16 ? (
                           <JsonEditor
                             value={{
                               id: "derived",
@@ -1510,13 +1524,27 @@ export function CanvasEditorDialog({
               const compiled = compileCanvasVisualization(
                 result.data.visualization,
                 size,
+                !changedPreview &&
+                  datasets?.length &&
+                  result.data.visualization.mode === "spec"
+                  ? (ref) => {
+                      const field = boundCanvasField(datasets, ref);
+                      return (
+                        field && {
+                          ...field.column,
+                          grain: field.dataset.metadata.grain,
+                          timeZone: field.dataset.metadata.window?.timeZone,
+                        }
+                      );
+                    }
+                  : undefined,
               );
               if (!compiled.ok)
                 return setIssue(
                   compiled.issues
                     .map(
                       (problem) =>
-                        `${problem.path.join(".")}: ${problem.suggestion}`,
+                        `${problem.path.join(".")} (${problem.code}): ${problem.suggestion}`,
                     )
                     .join("; "),
                 );

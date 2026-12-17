@@ -23,7 +23,6 @@ import {
   specVisualizationSchema,
   type VisualizationV2,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
-import { durationFormat } from "@/lib/dashboard/format";
 
 const category: DatasetColumn = {
   id: "category",
@@ -233,7 +232,7 @@ describe("Canvas display projection", () => {
     );
     expect(
       formatCanvasFieldCell(cell("9007199254740993"), "en", field, percent),
-    ).toBe("9007199254740993");
+    ).toBe("900,719,925,474,099,300%");
     expect(field.column.unit).toBe("count");
   });
 });
@@ -563,8 +562,102 @@ describe("Canvas authored coordinate projection and display invariants", () => {
         style({ displayUnit: "s" }),
       ),
     ).toBe("2.5 s");
+    expect(
+      formatCanvasFieldCell(cell("779.0816876122083"), "en", value, style({})),
+    ).toBe("779.08 ms");
+    expect(
+      formatCanvasFieldCell(
+        cell("-779.0816876122083"),
+        "en",
+        value,
+        style({ displayUnit: "s", decimals: 3 }),
+      ),
+    ).toBe("-0.779 s");
+    const count = {
+      ...value,
+      column: { ...value.column, unit: "count", type: "integer" as const },
+    };
+    expect(
+      formatCanvasFieldCell(
+        cell("9007199254740993"),
+        "en",
+        count,
+        style({ format: "integer" }),
+      ),
+    ).toBe("9,007,199,254,740,993");
+    expect(formatCanvasFieldCell(cell("1018134"), "en", count, style({}))).toBe(
+      "1,018,134",
+    );
+    expect(
+      formatCanvasFieldCell(
+        cell("9007199254740993"),
+        "en",
+        count,
+        style({}),
+        "compact",
+      ),
+    ).not.toContain("9,007,199");
+    const ratio = { ...value, column: { ...value.column, unit: "ratio" } };
+    expect(formatCanvasFieldCell(cell("0.125"), "en", ratio, style({}))).toBe(
+      "12.5%",
+    );
+    expect(
+      formatCanvasFieldCell(
+        cell("0.125"),
+        "en",
+        ratio,
+        style({ displayUnit: "%", format: "percent", decimals: 2 }),
+      ),
+    ).toBe("12.5%");
+    expect(
+      formatCanvasFieldCell(
+        cell("0.000000000000000001"),
+        "en",
+        count,
+        style({ format: "full" }),
+      ),
+    ).toBe("0.000000000000000001");
+    expect(
+      formatCanvasFieldCell(
+        cell("1270.34"),
+        "en",
+        count,
+        style({ format: "compact", decimals: 1 }),
+      ),
+    ).toBe("1.3K");
+    const minor = {
+      ...value,
+      column: {
+        ...value.column,
+        unit: "currency-minor:USD",
+        type: "decimal" as const,
+      },
+    };
+    expect(
+      formatCanvasFieldCell(
+        cell("-900719925474099337"),
+        "en",
+        minor,
+        style({}),
+      ),
+    ).toMatch(/^-USD\s9,007,199,254,740,993\.37$/);
+    const usd = {
+      ...value,
+      column: {
+        ...value.column,
+        unit: "currency:USD",
+        type: "decimal" as const,
+      },
+    };
+    expect(
+      formatCanvasFieldCell(cell("9007199254740993.37"), "en", usd, style({})),
+    ).toMatch(/^USD\s9,007,199,254,740,993\.37$/);
+    const jpy = { ...usd, column: { ...usd.column, unit: "currency:JPY" } };
+    expect(formatCanvasFieldCell(cell("123.46"), "en", jpy, style({}))).toMatch(
+      /^JPY\s123$/,
+    );
     expect(formatCanvasFieldCell(cell(2500), "en", value, style({}))).toBe(
-      durationFormat("en", 2500),
+      "2.5 sec",
     );
     expect(
       formatCanvasFieldCell(

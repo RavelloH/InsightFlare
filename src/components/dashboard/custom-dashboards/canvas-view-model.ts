@@ -17,18 +17,15 @@ import {
 } from "@/lib/analytics/dataset";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import {
+  type CanvasNativeSpecProjection,
   compileCanvasVisualization,
   type PresetId,
+  projectNativeCanvasSpec,
   type RenderFamily,
   type VisualIssue,
   type VisualizationV2,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
-import {
-  durationFormat,
-  intlLocale,
-  numberFormat,
-  percentFormatWithOneDecimal,
-} from "@/lib/dashboard/format";
+import { intlLocale } from "@/lib/dashboard/format";
 import type { Locale } from "@/lib/i18n/config";
 
 export interface CanvasBoundField {
@@ -66,12 +63,6 @@ export function boundCanvasField(
 }
 
 type CanvasRoleBindings = Readonly<Record<string, readonly ColumnRef[]>>;
-type NativeSpecProjection = {
-  readonly presetId: PresetId;
-  readonly bindings: CanvasRoleBindings;
-  readonly text?: string;
-};
-
 function resolveRoles(
   bindings: CanvasRoleBindings,
   datasets: readonly TypedDataset[],
@@ -87,181 +78,15 @@ function resolveRoles(
   );
 }
 
-function spanRef(...fields: readonly (ColumnRef | undefined)[]): ColumnRef[] {
-  return fields.flatMap((field) => (field ? [field] : []));
-}
-
-/**
- * Non-Cartesian marks are intentionally bounded. Project concrete built-in
- * forms into the very same presets; presetHint cannot change these semantics.
- */
+/** Native families use the same checked binding projection as save/dry-run. */
 export function canvasNativeSpecProjection(
   visual: Extract<VisualizationV2, { mode: "spec" }>,
   datasets: readonly TypedDataset[],
-): NativeSpecProjection | null {
-  if (visual.composition.kind !== "single" || visual.scales.length) return null;
-  const layers = visual.layers;
-  if (visual.coordinate === "table") {
-    const columns = visual.overrides.map(({ ref }) =>
-      boundCanvasField(datasets, ref),
-    );
-    if (
-      layers.length ||
-      !columns.length ||
-      columns.some((f) => !f) ||
-      !sameCanvasDataset(columns)
-    )
-      return null;
-    return {
-      presetId: "table",
-      bindings: {
-        dimensions: columns.flatMap((field) =>
-          field?.column.role === "dimension" ? [field.ref] : [],
-        ),
-        measures: columns.flatMap((field) =>
-          field?.column.role === "measure" ? [field.ref] : [],
-        ),
-      },
-    };
-  }
-  if (visual.coordinate === "metric") {
-    if (
-      layers.length < 1 ||
-      layers.length > 6 ||
-      layers.some(({ mark, reference }) => mark !== "text" || !!reference)
-    )
-      return null;
-    if (
-      layers.some(({ channels }) =>
-        Object.keys(channels).some((key) => key !== "y" && key !== "label"),
-      )
-    )
-      return null;
-    const refs = layers.map(({ channels }) => channels.y ?? channels.label);
-    if (refs.some((ref) => !ref)) return null;
-    const fields = spanRef(...refs);
-    return {
-      presetId: fields.length === 1 ? "metric" : "metric-list",
-      bindings: fields.length === 1 ? { value: fields } : { values: fields },
-    };
-  }
-  if (layers.length !== 1) return null;
-  const layer = layers[0]!;
-  const { channels, mark, reference } = layer;
-  const present = (keys: readonly string[]) =>
-    Object.entries(channels).every(
-      ([id, value]) => !value || keys.includes(id),
-    );
-  const paint = channels.color ?? channels.fill ?? channels.stroke;
-  if (visual.coordinate === "content")
-    return mark === "text" && reference?.label !== undefined && present([])
-      ? { presetId: "text", bindings: {}, text: reference.label }
-      : null;
-  if (
-    reference ||
-    [channels.color, channels.fill, channels.stroke].filter(Boolean).length > 1
-  )
-    return null;
-  if (visual.coordinate === "radial") {
-    if (
-      mark === "arc" &&
-      paint &&
-      channels.angle &&
-      present(["angle", "color", "fill", "stroke"])
-    ) {
-      const angle = boundCanvasField(datasets, channels.angle);
-      if (angle?.column.role !== "measure") return null;
-      return {
-        presetId: "pie",
-        bindings: { category: [paint], weight: [channels.angle] },
-      };
-    }
-    if (
-      mark === "line" &&
-      channels.angle &&
-      channels.radius &&
-      present(["angle", "radius", "series"])
-    ) {
-      return {
-        presetId: "radar",
-        bindings: {
-          dimension: [channels.angle],
-          value: [channels.radius],
-          series: spanRef(channels.series),
-        },
-      };
-    }
-  }
-  if (visual.coordinate === "matrix") {
-    const x = channels.x ?? channels.column,
-      y = channels.y ?? channels.row;
-    if (
-      !x ||
-      !y ||
-      !present(["x", "y", "row", "column", "color", "fill", "size"])
-    )
-      return null;
-    if (mark === "point" && channels.size)
-      return {
-        presetId: "bubble-matrix",
-        bindings: {
-          x: [x],
-          y: [y],
-          size: [channels.size],
-          color: spanRef(paint),
-        },
-      };
-    if (mark === "rect" && paint) {
-      const fields = [
-        boundCanvasField(datasets, x),
-        boundCanvasField(datasets, y),
-      ];
-      return fields.every((field) => field?.column.type === "interval")
-        ? {
-            presetId: "histogram-2d",
-            bindings: { binX: [x], binY: [y], frequency: [paint] },
-          }
-        : { presetId: "heatmap", bindings: { x: [x], y: [y], value: [paint] } };
-    }
-  }
-  if (
-    visual.coordinate === "calendar" &&
-    mark === "rect" &&
-    channels.x &&
-    paint &&
-    present(["x", "color", "fill"])
-  )
-    return {
-      presetId: "calendar-heatmap",
-      bindings: { date: [channels.x], value: [paint] },
-    };
-  if (
-    visual.coordinate === "hierarchy" &&
-    (mark === "rect" || (mark === "arc" && !paint)) &&
-    channels.hierarchy &&
-    channels.size &&
-    present(["hierarchy", "size", "color", "fill"])
-  )
-    return {
-      presetId: mark === "arc" ? "sunburst" : "treemap",
-      bindings: {
-        hierarchy: [channels.hierarchy],
-        weight: [channels.size],
-        ...(mark === "rect" && paint ? { color: [paint] } : {}),
-      },
-    };
-  if (
-    visual.coordinate === "geographic" &&
-    mark === "point" &&
-    channels.location &&
-    channels.size &&
-    present(["location", "size"])
-  )
-    return {
-      presetId: "geo-map",
-      bindings: { location: [channels.location], value: [channels.size] },
-    };
-  return null;
+): CanvasNativeSpecProjection | null {
+  return projectNativeCanvasSpec(
+    visual,
+    (ref) => boundCanvasField(datasets, ref)?.column,
+  );
 }
 
 type NumberCell = {
@@ -466,6 +291,7 @@ export function buildCanvasViewModel(
       field && {
         ...field.column,
         grain: field.dataset.metadata.grain,
+        timeZone: field.dataset.metadata.window?.timeZone,
         extent: canvasFieldExtent(field),
         ...(legacy &&
         visual.mode === "preset" &&
@@ -479,52 +305,18 @@ export function buildCanvasViewModel(
       }
     );
   };
-  const check = compileCanvasVisualization(visual, size, resolve);
+  const check = compileCanvasVisualization(
+    visual,
+    size,
+    resolve,
+    (id) => datasets.find((dataset) => dataset.id === id)?.kind,
+  );
   if (!check.ok) issues.push(...check.issues);
-  for (const [i, { ref, style }] of visual.overrides.entries()) {
-    if (!style.displayUnit) continue;
-    const field = boundCanvasField(datasets, ref);
-    const from = field ? resolveCanvasUnit(field.column.unit) : null;
-    const to = resolveCanvasUnit(style.displayUnit);
-    if (!from || !to || from.dimension !== to.dimension)
-      issues.push({
-        path: ["overrides", i, "style", "displayUnit"],
-        code: "INCOMPATIBLE_UNIT",
-        suggestion: "Use a display unit of the same dimension.",
-      });
-  }
   const project =
     visual.mode === "spec" &&
     !["cartesian", "funnel", "cohort"].includes(visual.coordinate)
       ? canvasNativeSpecProjection(visual, datasets)
       : null;
-  if (
-    visual.mode === "spec" &&
-    !["cartesian", "funnel", "cohort"].includes(visual.coordinate) &&
-    !project
-  )
-    issues.push({
-      path: ["layers"],
-      code: "MARK_NOT_SUPPORTED",
-      suggestion: "Map channels for a supported built-in mark or use a preset.",
-    });
-  if (project) {
-    const normalized = compileCanvasVisualization(
-      {
-        mode: "preset",
-        presetId: project.presetId,
-        presetVersion: 1,
-        bindings: Object.fromEntries(
-          Object.entries(project.bindings).map(([id, refs]) => [id, [...refs]]),
-        ),
-        options: {},
-        overrides: visual.overrides,
-      },
-      size,
-      resolve,
-    );
-    if (!normalized.ok) issues.push(...normalized.issues);
-  }
   const bindings =
     visual.mode === "preset" ? visual.bindings : (project?.bindings ?? {});
   const roles = resolveRoles(bindings, datasets);
@@ -596,45 +388,33 @@ export function canvasFieldOverride(
   )?.style;
 }
 
+/** Pass the decimal string itself: ECMA-402 uses its exact mathematical value. */
+function formatCanvasNumericText(
+  locale: Locale,
+  value: string | number,
+  options: Intl.NumberFormatOptions,
+): string {
+  const format = new Intl.NumberFormat(intlLocale(locale), options).format as (
+    value: string | number,
+  ) => string;
+  return format(value);
+}
+
 /** Formatter changes display, never field units or the underlying numeric values. */
 export function formatCanvasFieldCell(
   cell: DatasetValue,
   locale: Locale,
   field: CanvasBoundField,
   visual: VisualizationV2,
+  density: "normal" | "compact" = "normal",
 ): string {
-  const style = canvasFieldOverride(field, visual);
-  let display = cell;
-  let displayUnit = field.column.unit;
+  if (cell.kind !== "value")
+    return formatCanvasCell(cell, locale, field.column);
+  const { column } = field;
   if (
-    cell.kind === "value" &&
-    style?.displayUnit &&
-    (typeof cell.value === "number" || typeof cell.value === "string")
-  ) {
-    const from = resolveCanvasUnit(field.column.unit),
-      to = resolveCanvasUnit(style.displayUnit);
-    if (from && to) {
-      const numeric = parseCanvasNumeric(cell.value);
-      const result = numeric.ok
-        ? convertCanvasNumeric(numeric.value, from, to)
-        : numeric;
-      if (result.ok) {
-        display = { kind: "value", value: canvasNumericValue(result.value) };
-        displayUnit = style.displayUnit;
-      }
-    }
-  }
-  if (display.kind !== "value" || typeof display.value !== "number")
-    return (
-      formatCanvasCell(display, locale, field.column) +
-      (display.kind === "value" && displayUnit !== field.column.unit
-        ? " " + displayUnit
-        : "")
-    );
-  const value = display.value;
-  if (
-    field.column.type === "instant" &&
-    !Number.isNaN(new Date(value).getTime())
+    column.type === "instant" &&
+    typeof cell.value === "number" &&
+    !Number.isNaN(new Date(cell.value).getTime())
   )
     return new Intl.DateTimeFormat(intlLocale(locale), {
       month: "short",
@@ -642,24 +422,153 @@ export function formatCanvasFieldCell(
       hour: "numeric",
       minute: "2-digit",
       timeZone: field.dataset.metadata.window?.timeZone ?? "UTC",
-    }).format(value);
+    }).format(cell.value);
+  if (
+    (typeof cell.value !== "number" && typeof cell.value !== "string") ||
+    (column.type !== "integer" &&
+      column.type !== "number" &&
+      column.type !== "decimal")
+  )
+    return formatCanvasCell(cell, locale, column);
+  const style = canvasFieldOverride(field, visual);
+  let value = cell.value;
+  let displayUnit = column.unit;
+  const numeric = parseCanvasNumeric(value);
+  if (!numeric.ok && typeof value === "string")
+    return formatCanvasCell(cell, locale, column);
+  const from = resolveCanvasUnit(column.unit);
+  const targetUnit =
+    style?.displayUnit ??
+    (column.unit?.startsWith("currency-minor:") && from
+      ? from.dimension
+      : undefined);
+  const target = resolveCanvasUnit(targetUnit ?? null);
+  if (
+    numeric.ok &&
+    from &&
+    target &&
+    targetUnit &&
+    targetUnit !== column.unit
+  ) {
+    const converted = convertCanvasNumeric(numeric.value, from, target);
+    if (converted.ok) {
+      value = canvasNumericValue(converted.value);
+      displayUnit = targetUnit;
+    }
+  }
   const mode = style?.format;
-  if (mode === "duration" || (mode === undefined && displayUnit === "ms"))
-    return durationFormat(locale, value);
-  if (mode === "percent" || (mode === undefined && displayUnit === "ratio"))
-    return percentFormatWithOneDecimal(locale, value);
-  if (mode === "integer") return numberFormat(locale, Math.round(value));
-  if (mode === "compact")
-    return new Intl.NumberFormat(intlLocale(locale), {
-      notation: "compact",
-      maximumFractionDigits: style?.decimals ?? 2,
-    }).format(value);
-  if (mode === "decimal" || mode === "full" || style?.decimals !== undefined)
-    return new Intl.NumberFormat(intlLocale(locale), {
-      maximumFractionDigits: style?.decimals ?? (mode === "decimal" ? 2 : 12),
-    }).format(value);
+  const decimals = style?.decimals;
+  const currency = /^(?:currency:)?([A-Z]{3})$/.exec(displayUnit ?? "")?.[1];
+  const isCurrency =
+    !!currency &&
+    resolveCanvasUnit(displayUnit)?.dimension === "currency:" + currency;
+  if (
+    mode === "percent" ||
+    (mode === undefined &&
+      (resolveCanvasUnit(displayUnit)?.id === "ratio" ||
+        resolveCanvasUnit(displayUnit)?.id === "percent"))
+  ) {
+    const resolvedDisplay = resolveCanvasUnit(displayUnit);
+    const ratioUnit = resolveCanvasUnit("ratio");
+    const parsed = parseCanvasNumeric(value);
+    const ratio =
+      parsed.ok && resolvedDisplay?.id === "percent" && ratioUnit
+        ? convertCanvasNumeric(parsed.value, resolvedDisplay, ratioUnit)
+        : null;
+    return formatCanvasNumericText(
+      locale,
+      ratio?.ok ? canvasNumericValue(ratio.value) : value,
+      {
+        style: "percent",
+        maximumFractionDigits: decimals ?? 1,
+      },
+    );
+  }
+  if (
+    mode === "duration" ||
+    (mode === undefined &&
+      resolveCanvasUnit(displayUnit)?.dimension === "duration")
+  ) {
+    const unit = resolveCanvasUnit(displayUnit);
+    if (unit?.dimension === "duration" && displayUnit !== "ms") {
+      return (
+        formatCanvasNumericText(locale, value, {
+          maximumFractionDigits: decimals ?? 2,
+        }) +
+        " " +
+        displayUnit
+      );
+    }
+    const magnitude = /^-?(\d+)/.exec(String(value))?.[1]?.replace(/^0+/, "");
+    if (magnitude && magnitude.length >= 4) {
+      const source = parseCanvasNumeric(value);
+      const seconds = source.ok
+        ? convertCanvasNumeric(
+            source.value,
+            resolveCanvasUnit("ms")!,
+            resolveCanvasUnit("s")!,
+          )
+        : source;
+      if (seconds.ok)
+        return formatCanvasNumericText(
+          locale,
+          canvasNumericValue(seconds.value),
+          {
+            style: "unit",
+            unit: "second",
+            maximumFractionDigits: decimals ?? 2,
+            ...(density === "compact" ? { notation: "compact" } : {}),
+          },
+        );
+    }
+    return formatCanvasNumericText(locale, value, {
+      style: "unit",
+      unit: "millisecond",
+      maximumFractionDigits: decimals ?? 2,
+    });
+  }
+  const unitSuffix =
+    !isCurrency &&
+    displayUnit &&
+    (displayUnit !== column.unit || /^currency-minor:/.test(displayUnit))
+      ? " " + displayUnit
+      : "";
+  const options: Intl.NumberFormatOptions = isCurrency
+    ? { style: "currency", currency, currencyDisplay: "code" }
+    : {};
+  if (mode === "integer") options.maximumFractionDigits = 0;
+  else if (mode === "decimal") options.maximumFractionDigits = decimals ?? 2;
+  else if (decimals !== undefined) options.maximumFractionDigits = decimals;
+  else if (!isCurrency || mode === "full")
+    options.maximumFractionDigits = mode === "full" ? 18 : 12;
+  if (mode === "compact") {
+    options.notation = "compact";
+    options.maximumFractionDigits = decimals ?? 2;
+  }
+  const full = formatCanvasNumericText(locale, value, options) + unitSuffix;
+  if (density !== "compact" || mode !== undefined || full.length <= 11)
+    return full;
   return (
-    formatCanvasCell(display, locale, field.column) +
-    (displayUnit !== field.column.unit ? " " + displayUnit : "")
+    formatCanvasNumericText(locale, value, {
+      ...options,
+      notation: "compact",
+      minimumFractionDigits: 0,
+      maximumFractionDigits: decimals ?? 2,
+    }) + unitSuffix
+  );
+}
+
+export function canvasRawNumericLabel(
+  cell: DatasetValue,
+  field: CanvasBoundField,
+): string | undefined {
+  if (
+    cell.kind !== "value" ||
+    !["number", "integer", "decimal"].includes(field.column.type) ||
+    (typeof cell.value !== "number" && typeof cell.value !== "string")
+  )
+    return undefined;
+  return (
+    String(cell.value) + (field.column.unit ? " " + field.column.unit : "")
   );
 }

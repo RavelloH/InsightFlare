@@ -2,7 +2,36 @@ import type { AnalyticsTimeRangeInputDto } from "@/lib/api-v1/contract/dto/analy
 import type { DashboardInterval } from "@/lib/dashboard/query-state";
 
 import type { DashboardCardV2 } from "./config-v2";
+import type { DashboardErrorCode } from "./resource";
 import type { CanvasReferenceSelection } from "./resource-v2";
+
+export const CANVAS_CARD_BATCH_LIMIT = 12;
+
+export type CanvasCardBatchItem<T> =
+  | { readonly cardId: string; readonly data: T }
+  | {
+      readonly cardId: string;
+      readonly error: {
+        readonly status: number;
+        readonly code: DashboardErrorCode;
+      };
+    };
+
+export function parseCanvasCardBatchIds(
+  params: URLSearchParams,
+): string[] | null {
+  const ids = params.getAll("cardId");
+  return params.get("configVersion") === "2" &&
+    params.getAll("configVersion").length === 1 &&
+    params.get("view") === "data-batch" &&
+    params.getAll("view").length === 1 &&
+    ids.length > 0 &&
+    ids.length <= CANVAS_CARD_BATCH_LIMIT &&
+    new Set(ids).size === ids.length &&
+    ids.every((id) => /^[A-Za-z0-9_-]{1,64}$/.test(id))
+    ? ids
+    : null;
+}
 
 export interface CanvasCardSelection {
   readonly timeRange?: AnalyticsTimeRangeInputDto;
@@ -55,4 +84,20 @@ export function canvasSavedCardRequest(
     path: `/api/private/dashboards/${encodeURIComponent(dashboardId)}`,
     params,
   };
+}
+
+export function canvasSavedCardBatchRequest(
+  dashboardId: string,
+  cardIds: readonly [string, ...string[]],
+  selection: CanvasCardSelection,
+) {
+  const { path, params } = canvasSavedCardRequest(
+    dashboardId,
+    cardIds[0],
+    selection,
+  );
+  const search = new URLSearchParams(params);
+  search.set("view", "data-batch");
+  for (const id of cardIds.slice(1)) search.append("cardId", id);
+  return `${path}?${search}`;
 }

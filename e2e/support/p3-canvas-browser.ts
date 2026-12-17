@@ -83,6 +83,12 @@ interface DemoProofReply {
 interface DemoProofWindow {
   readonly dashboard: Record<string, DemoProofReply>;
   readonly cardData: Record<string, DemoProofReply>;
+  readonly batches: Array<{
+    readonly dashboardId: string;
+    readonly requested: readonly string[];
+    readonly returned: readonly string[];
+    readonly status: number;
+  }>;
 }
 
 /** Test-only observation of the real built Demo Worker. Never replaces a reply. */
@@ -90,6 +96,7 @@ export function installP3DemoWorkerObservation(allowedIds: readonly string[]) {
   const captures: DemoProofWindow = {
     dashboard: Object.create(null) as DemoProofWindow["dashboard"],
     cardData: Object.create(null) as DemoProofWindow["cardData"],
+    batches: [],
   };
   const allowed = new Set(allowedIds);
   (window as unknown as { __p3DemoProof?: DemoProofWindow }).__p3DemoProof =
@@ -97,7 +104,10 @@ export function installP3DemoWorkerObservation(allowedIds: readonly string[]) {
   const nativePost = Worker.prototype.postMessage;
   const workerRequests = new WeakMap<
     Worker,
-    Map<number, { dashboardId: string; cardId?: string }>
+    Map<
+      number,
+      { dashboardId: string; cardId?: string; batch?: readonly string[] }
+    >
   >();
   Worker.prototype.postMessage = function (
     this: Worker,
@@ -127,8 +137,11 @@ export function installP3DemoWorkerObservation(allowedIds: readonly string[]) {
         allowed.has(id) &&
         url.searchParams.get("configVersion") === "2"
       ) {
+        const view = url.searchParams.get("view");
+        const batch =
+          view === "data-batch" ? url.searchParams.getAll("cardId") : undefined;
         const cardId =
-          url.searchParams.get("view") === "data"
+          view === "data"
             ? (url.searchParams.get("cardId") ?? undefined)
             : undefined;
         let pending = workerRequests.get(this);
@@ -154,17 +167,49 @@ export function installP3DemoWorkerObservation(allowedIds: readonly string[]) {
                 status: reply.result.status,
                 payload: reply.result.payload,
               };
-              if (requestRef.cardId)
+              if (requestRef.batch) {
+                const envelope = data.payload as {
+                  cards?: Array<{
+                    cardId?: unknown;
+                    data?: CanvasCardRead;
+                    error?: { status?: number };
+                  }>;
+                } | null;
+                const returned: string[] = [];
+                for (const entry of envelope?.cards ?? []) {
+                  if (
+                    typeof entry.cardId !== "string" ||
+                    !requestRef.batch.includes(entry.cardId)
+                  )
+                    continue;
+                  returned.push(entry.cardId);
+                  captures.cardData[
+                    requestRef.dashboardId + "/" + entry.cardId
+                  ] = {
+                    status: entry.error?.status ?? data.status,
+                    payload: { data: entry.data },
+                  };
+                }
+                captures.batches.push({
+                  dashboardId: requestRef.dashboardId,
+                  requested: requestRef.batch,
+                  returned,
+                  status: data.status,
+                });
+              } else if (requestRef.cardId) {
                 captures.cardData[
                   requestRef.dashboardId + "/" + requestRef.cardId
                 ] = data;
-              else captures.dashboard[requestRef.dashboardId] = data;
+              } else {
+                captures.dashboard[requestRef.dashboardId] = data;
+              }
             },
           );
         }
         pending.set(request.id, {
           dashboardId: id,
           ...(cardId ? { cardId } : {}),
+          ...(batch ? { batch } : {}),
         });
       }
     }
@@ -174,7 +219,7 @@ export function installP3DemoWorkerObservation(allowedIds: readonly string[]) {
 
 async function readDemoP3Observation(
   page: Page,
-  group: keyof DemoProofWindow,
+  group: "dashboard" | "cardData",
   key: string,
 ): Promise<DemoProofReply> {
   await expect
@@ -557,6 +602,33 @@ export async function inspectP3Visual(
         },
       )
       .toBe(true);
+    if (["bubble-matrix", "heatmap", "histogram-2d"].includes(row.preset)) {
+      const axes = root.locator(
+        `[data-canvas-spatial-axes="${row.preset}"] text`,
+      );
+      await expect(axes.first(), "Visible field/axis annotation").toBeVisible();
+      expect(await axes.count()).toBeGreaterThanOrEqual(4);
+      const legend = root.locator(
+        `[data-canvas-spatial-legend="${row.preset}"]`,
+      );
+      await expect(legend, "Visible magnitude/field legend").toBeVisible();
+      await expect(legend).not.toHaveText("");
+    }
+    if (row.preset === "sunburst") {
+      const legend = root.locator("[data-canvas-hierarchy-legend] li");
+      await expect(
+        legend.first(),
+        "Visible hierarchy group label",
+      ).toBeVisible();
+      await expect(legend.first()).not.toHaveText("");
+    }
+    if (row.preset === "geo-map") {
+      const legend = root.locator("[data-canvas-geo-measure-legend]");
+      await expect(legend, "Visible quantitative theme legend").toBeVisible();
+      expect(await legend.locator("span[aria-hidden]").count()).toBeGreaterThan(
+        2,
+      );
+    }
     const measured = await measureP3Geometry(root);
     expect(measured.width).toBeGreaterThan(20);
     expect(measured.height).toBeGreaterThan(20);

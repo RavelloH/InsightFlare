@@ -421,6 +421,12 @@ test("P3 Dashboard stress: c999 real viewport, progressive 48-card load and loca
       heapBytes: number | null;
     },
     distinctActualWorkerCardReplies: [] as string[],
+    actualWorkerBatchReplies: [] as Array<{
+      dashboardId: string;
+      requested: string[];
+      returned: string[];
+      status: number;
+    }>,
     rendered: [] as P3VisualEvidence[],
     failed: [] as { preset: string; reason: string }[],
     browserErrors: [] as string[],
@@ -516,6 +522,17 @@ test("P3 Dashboard stress: c999 real viewport, progressive 48-card load and loca
       if (index % 8 === 7) await checkpoint();
     }
     samples.afterScroll = await sample();
+    samples.actualWorkerBatchReplies = await page.evaluate((id) => {
+      const batches =
+        (
+          window as unknown as {
+            __p3DemoProof?: {
+              batches: typeof samples.actualWorkerBatchReplies;
+            };
+          }
+        ).__p3DemoProof?.batches ?? [];
+      return batches.filter(({ dashboardId }) => dashboardId === id);
+    }, dashboardId);
     samples.distinctActualWorkerCardReplies = await page.evaluate((id) => {
       const observed =
         (
@@ -568,6 +585,13 @@ test("P3 Dashboard stress: c999 real viewport, progressive 48-card load and loca
     "See per-preset actual geometry misses in the stress record",
   ).toHaveLength(0);
   expect(samples.rendered).toHaveLength(48);
+  for (const batch of samples.actualWorkerBatchReplies) {
+    expect(batch.status, "Saved Canvas batch transport succeeds").toBe(200);
+    expect(
+      [...batch.returned].sort(),
+      "Each requested saved card gets exactly one response",
+    ).toEqual([...batch.requested].sort());
+  }
   expect(
     samples.distinctActualWorkerCardReplies,
     "Every querying card supplied a successful actual Card Data response; Text does not query",

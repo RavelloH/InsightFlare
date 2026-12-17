@@ -13,6 +13,7 @@ import { canvasChartLabel } from "./canvas-editor-copy";
 import {
   canvasCategoryAppearance,
   canvasContinuousColor,
+  resolveCanvasColor,
 } from "./canvas-palette";
 import {
   type CanvasBoundField,
@@ -114,11 +115,13 @@ function ChartFrame({
   cells,
   focus,
   children,
+  legend,
 }: {
   readonly name: string;
   readonly cells: readonly LabeledCell[];
   readonly focus: boolean;
   readonly children: ReactNode;
+  readonly legend?: ReactNode;
 }) {
   const titleId = useId();
   return (
@@ -132,9 +135,65 @@ function ChartFrame({
         <title id={titleId}>{name}</title>
         {children}
       </svg>
+      {legend}
       <AccessibleTable title={name} rows={cells} limit={focus ? 1000 : 20} />
     </div>
   );
+}
+
+function mappedColor(field: CanvasBoundField | undefined, locale: Locale) {
+  if (!field) return undefined;
+  const quantitative = ["integer", "number", "decimal"].includes(
+    field.column.type,
+  );
+  const numbers = quantitative
+    ? field.dataset.rows.flatMap((row) => {
+        const n = rowValue(field, row);
+        return n == null ? [] : [n];
+      })
+    : [];
+  const magnitude = Math.max(0, ...numbers.map(Math.abs));
+  const signed = numbers.some((n) => n < 0);
+  return (row: DatasetRow) => {
+    const cell = canvasFieldValue(field, row);
+    const numeric = quantitative ? rowValue(field, row) : null;
+    const missing = cell.kind !== "value" || (quantitative && numeric == null);
+    const appearance = canvasCategoryAppearance(
+      field.column.dimensionIdentity ?? field.column.id,
+      [cell],
+    );
+    const color = missing
+      ? resolveCanvasColor({ kind: "semanticRole", role: "missing" })
+      : numeric == null
+        ? appearance.color
+        : signed
+          ? resolveCanvasColor({
+              kind: "semanticRole",
+              role:
+                numeric < 0 ? "negative" : numeric > 0 ? "positive" : "neutral",
+            })
+          : canvasContinuousColor(coordinate(numbers, numeric));
+    return {
+      color,
+      opacity:
+        signed && numeric != null && numeric !== 0 && magnitude > 0
+          ? 0.3 + (0.7 * Math.abs(numeric)) / magnitude
+          : 1,
+      missing,
+      pattern: !quantitative && !missing ? appearance.linePattern : undefined,
+      text: `${field.column.label}: ${label(field, row, locale)}`,
+    };
+  };
+}
+
+function strokeDash(pattern: string | undefined) {
+  return pattern === "dash"
+    ? "5 2"
+    : pattern === "dot"
+      ? "1 2"
+      : pattern === "dash-dot"
+        ? "5 2 1 2"
+        : undefined;
 }
 
 function LayoutRect({
@@ -145,6 +204,7 @@ function LayoutRect({
   color,
   text,
   hatch,
+  appearance,
 }: {
   readonly x: number;
   readonly y: number;
@@ -153,6 +213,7 @@ function LayoutRect({
   readonly color: string;
   readonly text: string;
   readonly hatch?: boolean;
+  readonly appearance?: ReturnType<NonNullable<ReturnType<typeof mappedColor>>>;
 }) {
   const pattern = useId();
   if (!(width > 0 && height > 0)) return null;
@@ -176,6 +237,8 @@ function LayoutRect({
         width={width}
         height={height}
         fill={hatch ? `url(#${pattern})` : color}
+        fillOpacity={appearance?.opacity}
+        strokeDasharray={strokeDash(appearance?.pattern)}
         stroke="var(--border)"
         strokeWidth="0.6"
       >
@@ -199,7 +262,15 @@ function matrixPlot(
           ? "frequency"
           : "value"
     ]?.[0];
-  if (!x || !y || !v || !sameCanvasDataset([x, y, v])) return null;
+  const colorField = model.roles.color?.[0];
+  if (
+    !x ||
+    !y ||
+    !v ||
+    !sameCanvasDataset(colorField ? [x, y, v, colorField] : [x, y, v])
+  )
+    return null;
+  const mapping = mappedColor(colorField, locale);
 
   const all = v.dataset.rows.map((row) => ({
     row,
@@ -212,6 +283,8 @@ function matrixPlot(
   if (new Set(all.map(({ key }) => key)).size !== all.length) return null;
 
   const cap = focus ? 1000 : size === "fat" ? 180 : 360;
+  const matrixLeft = 64;
+  const matrixWidth = WIDTH - matrixLeft - PAD;
   const visible = all.slice(0, cap);
   const xKeys = [...new Set(visible.map(({ row }) => fieldKey(x, row)))];
   const yKeys = [...new Set(visible.map(({ row }) => fieldKey(y, row)))];
@@ -227,14 +300,157 @@ function matrixPlot(
   });
   const values = all.flatMap(({ value }) => (value == null ? [] : [value]));
   const maxSize = Math.max(0, ...values);
+  const maps = visible
+    .map(({ row }) => mapping?.(row))
+    .filter((appearance) => appearance !== undefined);
+  const uniqueColors = [
+    ...new Map(
+      maps.map((appearance) => [appearance.text, appearance]),
+    ).values(),
+  ];
+  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const compactTick = new Intl.NumberFormat(locale, {
+    notation: "compact",
+    maximumFractionDigits: 2,
+  });
+  function ticks(field: CanvasBoundField, bins: number[], keys: string[]) {
+    if (bins.length) {
+      const low = Math.min(...bins),
+        high = Math.max(...bins);
+      const count = focus ? 5 : 2;
+      return Array.from({ length: count }, (_, i) => {
+        const fraction = i / (count - 1);
+        const position = low + fraction * (high - low);
+        return [
+          fraction,
+          number.format(position),
+          compactTick.format(position),
+        ] as const;
+      });
+    }
+    const stride = Math.max(1, Math.ceil(keys.length / (focus ? 7 : 3)));
+    return keys.flatMap((key, i) => {
+      const sample = visible.find(({ row }) => fieldKey(field, row) === key);
+      if (i % stride !== 0 || !sample) return [];
+      const title = label(field, sample.row, locale);
+      const limit = focus ? 8 : 6;
+      return [
+        [
+          (i + 0.5) / keys.length,
+          title,
+          title.length > limit ? title.slice(0, limit - 1) + "\u2026" : title,
+        ] as const,
+      ];
+    });
+  }
+  const axisLabel = (field: CanvasBoundField) =>
+    field.column.unit
+      ? `${field.column.label} (${field.column.unit})`
+      : field.column.label;
+  const matrixLegend = (
+    <div
+      data-canvas-spatial-legend={model.presetId}
+      aria-label={axisLabel(colorField ?? v)}
+      className="flex min-w-0 flex-wrap items-center gap-x-2 px-2 text-xs"
+    >
+      <span>{axisLabel(colorField ?? v)}</span>
+      {mapping
+        ? uniqueColors.slice(0, focus ? 12 : 4).map((appearance) => (
+            <span
+              key={appearance.text}
+              className="inline-flex items-center gap-1"
+            >
+              <span
+                aria-hidden="true"
+                className="inline-block size-2 border"
+                style={{
+                  background: appearance.color,
+                  opacity: appearance.opacity,
+                }}
+              />
+              {appearance.text}
+            </span>
+          ))
+        : Number.isFinite(min) &&
+          Number.isFinite(max) && (
+            <>
+              <span>{number.format(min)}</span>
+              {Array.from({ length: 5 }, (_, i) => (
+                <span
+                  key={i}
+                  aria-hidden="true"
+                  className="inline-block size-2"
+                  style={{ background: canvasContinuousColor(i / 4) }}
+                />
+              ))}
+              <span>{number.format(max)}</span>
+            </>
+          )}
+      {all.length > cap && (
+        <span>
+          {visible.length}/{all.length}
+        </span>
+      )}
+      {values.length < all.length && (
+        <span>
+          {all.length - values.length} ×{" "}
+          {formatCanvasCell({ kind: "missing" }, locale, v.column)}
+        </span>
+      )}
+    </div>
+  );
   return (
-    <ChartFrame name={name} cells={all} focus={focus ?? false}>
+    <ChartFrame
+      name={name}
+      cells={all}
+      focus={focus ?? false}
+      legend={matrixLegend}
+    >
+      <g
+        data-canvas-spatial-axes={model.presetId}
+        fill="currentColor"
+        fontSize={focus ? 10 : 12}
+      >
+        <text x={WIDTH / 2} y={HEIGHT - 1} textAnchor="middle">
+          {axisLabel(x)}
+        </text>
+        <text
+          transform={`translate(10 ${HEIGHT / 2}) rotate(-90)`}
+          textAnchor="middle"
+        >
+          {axisLabel(y)}
+        </text>
+        {ticks(x, xs, xKeys).map(([f, t, tick]) => (
+          <text
+            key={f}
+            x={matrixLeft + f * matrixWidth}
+            y={HEIGHT - 13}
+            textAnchor="middle"
+          >
+            <title>{t}</title>
+            {tick}
+          </text>
+        ))}
+        {ticks(y, ys, yKeys).map(([f, t, tick]) => (
+          <text
+            key={f}
+            x={matrixLeft - 3}
+            y={PAD + (ys.length ? 1 - f : f) * INSIDE_HEIGHT}
+            textAnchor="end"
+          >
+            <title>{t}</title>
+            {tick}
+          </text>
+        ))}
+      </g>
       {visible.map(({ row, key, label: title, exact, value }) => {
         const xb = canvasInterval(canvasFieldValue(x, row));
         const yb = canvasInterval(canvasFieldValue(y, row));
         const posX =
-          PAD +
-          INSIDE_WIDTH *
+          matrixLeft +
+          matrixWidth *
             (xb
               ? coordinate(xs, xb.lower)
               : (axisX.get(fieldKey(x, row)) ?? 0) / xKeys.length);
@@ -245,7 +461,7 @@ function matrixPlot(
               ? 1 - coordinate(ys, yb.upper)
               : (axisY.get(fieldKey(y, row)) ?? 0) / yKeys.length);
         const width =
-          INSIDE_WIDTH *
+          matrixWidth *
           (xb
             ? coordinate(xs, xb.upper) - coordinate(xs, xb.lower)
             : 1 / xKeys.length);
@@ -254,7 +470,8 @@ function matrixPlot(
           (yb
             ? coordinate(ys, yb.upper) - coordinate(ys, yb.lower)
             : 1 / yKeys.length);
-        const text = `${title}: ${exact}`;
+        const appearance = mapping?.(row);
+        const text = `${title}: ${exact}${appearance ? `; ${appearance.text}` : ""}`;
         if (model.presetId === "bubble-matrix" && value != null && value >= 0) {
           const radius =
             maxSize > 0
@@ -274,7 +491,16 @@ function matrixPlot(
                 cx={posX + width / 2}
                 cy={posY + height / 2}
                 r={radius}
-                fill="var(--color-chart-3)"
+                fill={appearance?.color ?? "var(--color-chart-3)"}
+                fillOpacity={appearance?.opacity}
+                stroke={
+                  appearance?.pattern || appearance?.missing
+                    ? "var(--foreground)"
+                    : undefined
+                }
+                strokeDasharray={
+                  appearance?.missing ? "1 2" : strokeDash(appearance?.pattern)
+                }
               >
                 <title>{text}</title>
               </circle>
@@ -401,6 +627,7 @@ interface WeightedLeaf extends LabeledCell {
   readonly keyParts: readonly DatasetValue[];
   readonly labels: readonly string[];
   readonly weight: number;
+  readonly source: DatasetRow;
 }
 
 function weightedRows(
@@ -423,6 +650,7 @@ function weightedRows(
       label: labels.join(" / "),
       exact: label(weight, row, locale),
       weight: number,
+      source: row,
     });
   }
   return new Set(rows.map(({ key }) => key)).size === rows.length ? rows : null;
@@ -548,6 +776,13 @@ function hierarchyPlot(
   );
   const rows = weightedRows(dimensions, weight, locale);
   if (!rows) return null;
+  const colorField = model.roles.color?.[0];
+  if (colorField && !sameCanvasDataset([...dimensions, weight, colorField]))
+    return null;
+  const mapping = mappedColor(colorField, locale);
+  const colorByKey = new Map(
+    rows.map((row) => [row.key, mapping?.(row.source)]),
+  );
   const tree = treeOf(rows);
   if (!(tree.sum > 0) || !Number.isFinite(tree.sum)) return null;
   const marks: ReactNode[] = [];
@@ -571,7 +806,8 @@ function hierarchyPlot(
       if (!(item.sum > 0)) continue;
       const share = item.sum / parent.sum;
       const color = layerColor(scope, item.path.slice(0, 1));
-      const text = `${item.label}: ${item.exact ?? number.format(item.sum)}`;
+      const appearance = colorByKey.get(item.key);
+      const text = `${item.label}: ${item.exact ?? number.format(item.sum)}${appearance ? `; ${appearance.text}` : ""}`;
       const a = angleStart + (angleEnd - angleStart) * portion;
       const b = angleStart + (angleEnd - angleStart) * (portion + share);
       if (kind === "sunburst") {
@@ -624,10 +860,17 @@ function hierarchyPlot(
               y={next[1]}
               width={next[2]}
               height={next[3]}
-              color={layerColor(
-                scope,
-                kind === "mosaic" ? item.path.slice(-1) : item.path.slice(0, 1),
-              )}
+              color={
+                appearance?.color ??
+                layerColor(
+                  scope,
+                  kind === "mosaic"
+                    ? item.path.slice(-1)
+                    : item.path.slice(0, 1),
+                )
+              }
+              appearance={appearance}
+              hatch={appearance?.missing}
               text={text}
             />,
           );
@@ -649,7 +892,34 @@ function hierarchyPlot(
     Math.PI * 1.5,
   );
   return (
-    <ChartFrame name={name} cells={rows} focus={focus ?? false}>
+    <ChartFrame
+      name={name}
+      cells={rows}
+      focus={focus ?? false}
+      legend={
+        kind === "sunburst" && (
+          <ul
+            data-canvas-hierarchy-legend={kind}
+            className="flex flex-wrap gap-x-2 px-2 text-xs"
+          >
+            {[...tree.children.values()]
+              .slice(0, focus ? 20 : 5)
+              .map((item) => (
+                <li key={item.key} className="inline-flex items-center gap-1">
+                  <span
+                    aria-hidden="true"
+                    className="inline-block size-2"
+                    style={{
+                      background: layerColor(scope, item.path.slice(0, 1)),
+                    }}
+                  />
+                  {item.label}
+                </li>
+              ))}
+          </ul>
+        )
+      }
+    >
       {marks}
     </ChartFrame>
   );

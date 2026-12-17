@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { CanvasCartesianPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-cartesian";
+import { CanvasSpatialPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-spatial";
 import { CanvasRender } from "@/components/dashboard/custom-dashboards/canvas-render";
 import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import {
@@ -88,6 +89,125 @@ function renderPlot(
 }
 
 describe("Canvas plot rendered coordinates", () => {
+  it("separates violin groups onto different shared-scale lanes with real group labels", () => {
+    const data = source(
+      "density",
+      [
+        col("model", "string"),
+        col("latency", "number", "measure"),
+        col("density", "number", "measure"),
+      ],
+      [
+        { model: "Astra", latency: 20, density: 0.1 },
+        { model: "Astra", latency: 40, density: 0.3 },
+        { model: "Luna", latency: 20, density: 0.1 },
+        { model: "Luna", latency: 40, density: 0.3 },
+      ],
+    );
+    const html = renderPlot("violin", data, {
+      group: ["model"],
+      value: ["latency"],
+      density: ["density"],
+    });
+    expect(html).toContain(">Astra</text>");
+    expect(html).toContain(">Luna</text>");
+    const paths = [
+      ...html.matchAll(/d="(M[0-9\-,.]+L[0-9\-,.]+L[0-9\-,.]+L[0-9\-,.]+Z)"/g),
+    ].map((match) => match[1]);
+    expect(paths).toHaveLength(2);
+    expect(paths[0]).not.toBe(paths[1]);
+  });
+
+  it("colors treemap leaves from the mapped category rather than their hierarchy path", () => {
+    const visual = presetVisualizationSchema.parse({
+      mode: "preset",
+      presetId: "treemap",
+      presetVersion: 1,
+      bindings: Object.fromEntries(
+        Object.entries({
+          hierarchy: "name",
+          weight: "weight",
+          color: "status",
+        }).map(([key, fieldId]) => [key, [{ datasetId: "tree", fieldId }]]),
+      ),
+    });
+    const columns = [
+      col("name", "string"),
+      col("weight", "number", "measure"),
+      col("status", "string"),
+    ];
+    const draw = (a: string, b: string) => {
+      const dataset = source("tree", columns, [
+        { name: "Group A", weight: 10, status: a },
+        { name: "Group B", weight: 10, status: b },
+      ]);
+      const partition: DatasetTable = {
+        ...dataset,
+        metadata: { ...dataset.metadata, totalBasis: "independent-query" },
+        totals: { weight: cell(20) },
+      };
+      const model = buildCanvasViewModel(visual, [partition], [], "bigCube");
+      expect(model.issues).toEqual([]);
+      return renderToStaticMarkup(
+        <CanvasSpatialPlot
+          model={model}
+          messages={messages}
+          locale="en"
+          size="bigCube"
+          focus
+        />,
+      );
+    };
+    const first = draw("red", "blue");
+    const reorderedColor = draw("blue", "red");
+    const fills = (html: string) =>
+      [...html.matchAll(/<rect[^>]* fill="([^"]+)"/g)].map((match) => match[1]);
+    expect(fills(first)).toHaveLength(2);
+    expect(fills(first)[0]).not.toBe(fills(first)[1]);
+    expect(fills(first)).toEqual(fills(reorderedColor).reverse());
+    expect(first).toContain("status: red");
+  });
+
+  it("renders matrix color from the mapped field, including signed and missing marks", () => {
+    const d = source(
+      "matrix",
+      [
+        col("x", "string"),
+        col("y", "string"),
+        col("volume", "number", "measure"),
+        col("heat", "number", "measure"),
+      ],
+      [
+        { x: "A", y: "N", volume: 10, heat: -2 },
+        { x: "B", y: "N", volume: 10, heat: 3 },
+        { x: "C", y: "N", volume: 10 },
+      ],
+    );
+    const visual = presetVisualizationSchema.parse({
+      mode: "preset",
+      presetId: "bubble-matrix",
+      presetVersion: 1,
+      bindings: Object.fromEntries(
+        Object.entries({ x: "x", y: "y", size: "volume", color: "heat" }).map(
+          ([k, fieldId]) => [k, [{ datasetId: d.id, fieldId }]],
+        ),
+      ),
+    });
+    const model = buildCanvasViewModel(visual, [d], [], "bigCube");
+    const html = renderToStaticMarkup(
+      <CanvasSpatialPlot
+        model={model}
+        messages={messages}
+        locale="en"
+        size="bigCube"
+        focus
+      />,
+    );
+    expect(html).toContain('fill="var(--color-metric-negative)"');
+    expect(html).toContain('fill="var(--color-metric-positive)"');
+    expect(html).toContain('fill="var(--border)"');
+    expect(html).toContain("heat: -2");
+  });
   it("reserves a definite-height chart slot before lazy responsive render", () => {
     const data = source(
       "trend",

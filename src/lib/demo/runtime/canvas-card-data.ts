@@ -323,6 +323,7 @@ export function readDemoCanvasCardData(input: {
   readonly factBrush?: CanvasCardReadOptions["factBrush"];
   readonly signal?: AbortSignal;
   readonly nowMs?: number;
+  readonly scheduler?: CanvasCardReadOptions["scheduler"];
 }) {
   const nowMs = input.nowMs ?? Date.now();
   return readCanvasCardData(input.config, input.card, {
@@ -333,6 +334,7 @@ export function readDemoCanvasCardData(input: {
     reference: input.reference,
     factBrush: input.factBrush,
     signal: input.signal,
+    scheduler: input.scheduler,
     authorize: async (intent) => {
       const id =
         intent.kind === "explore" ? intent.siteId : intent.input.subject.id;

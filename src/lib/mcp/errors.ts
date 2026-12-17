@@ -88,6 +88,9 @@ export function describeMcpError(error: unknown, tool: string) {
       ? error.issues.slice(0, 20).map((issue) => ({
           path: safePath(issue.path),
           reason: issue.reason,
+          ...(issue.suggestion
+            ? { suggestion: issue.suggestion.slice(0, 200) }
+            : {}),
         }))
       : error instanceof z.ZodError
         ? error.issues.slice(0, 20).map((issue) => ({

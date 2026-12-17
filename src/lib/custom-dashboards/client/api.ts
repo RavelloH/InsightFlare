@@ -2,7 +2,9 @@ import { queryOptions } from "@tanstack/react-query";
 import type { z } from "zod";
 
 import {
+  type CanvasCardBatchItem,
   type CanvasCardSelection,
+  canvasSavedCardBatchRequest,
   canvasSavedCardRequest,
 } from "@/lib/custom-dashboards/contract/canvas-http";
 import type { DashboardConfigV2 } from "@/lib/custom-dashboards/contract/config-v2";
@@ -273,6 +275,7 @@ export async function readCanvasCard(
   signal?: AbortSignal,
   config?: DashboardConfigV2,
   transport?: PrivateReadTransport,
+  deferredFallback?: PrivateReadTransport,
 ): Promise<CanvasCardRead> {
   const { path, params } = canvasSavedCardRequest(
     dashboardId,
@@ -283,6 +286,7 @@ export async function readCanvasCard(
     const result = await transport<{ data: CanvasCardRead }>(path, params, {
       signal,
       cache: "no-store",
+      deferredFallback,
     });
     return result.data;
   }
@@ -297,4 +301,16 @@ export async function readCanvasCard(
       : { signal },
   );
   return data;
+}
+
+export async function readCanvasCardBatch(
+  dashboardId: string,
+  cardIds: readonly [string, ...string[]],
+  selection: CanvasCardSelection,
+  signal: AbortSignal,
+): Promise<readonly CanvasCardBatchItem<CanvasCardRead>[]> {
+  const { cards } = await request<{
+    cards: CanvasCardBatchItem<CanvasCardRead>[];
+  }>(canvasSavedCardBatchRequest(dashboardId, cardIds, selection), { signal });
+  return cards;
 }

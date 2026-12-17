@@ -1,5 +1,7 @@
 import { buildDisplayCategoryPalette } from "@insightflare/product-ui/charts";
 
+import { QUANTITATIVE_CHART_TOKENS } from "@/lib/dashboard/chart-colors";
+
 /**
  * Palettes shared with the analysis pages:
  * - shares of one whole (donut, ratio bar) use the theme's green scale with a
@@ -10,13 +12,9 @@ import { buildDisplayCategoryPalette } from "@insightflare/product-ui/charts";
  *   gradient;
  * - amber (chart-secondary) stays reserved for the comparison period.
  */
-export const DISTRIBUTION_COLORS = [
-  "var(--color-chart-1)",
-  "var(--color-chart-2)",
-  "var(--color-chart-3)",
-  "var(--color-chart-4)",
-  "var(--color-chart-5)",
-] as const;
+export const DISTRIBUTION_COLORS = QUANTITATIVE_CHART_TOKENS.map(
+  (token) => `var(${token})`,
+);
 
 export const OTHER_COLOR = "var(--muted-foreground)";
 

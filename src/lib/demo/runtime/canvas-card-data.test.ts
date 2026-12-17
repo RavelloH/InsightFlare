@@ -1,10 +1,13 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
+import { canvasSavedCardBatchRequest } from "@/lib/custom-dashboards/contract/canvas-http";
 import { migrateDashboardConfigV1 } from "@/lib/custom-dashboards/contract/config-v2";
+import { CANVAS_POOL_PROOF_DASHBOARD_ID } from "@/lib/custom-dashboards/demo/canvas-showcases";
 import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
 import { readCanvasCardData } from "@/lib/custom-dashboards/server/card-data";
 
+import { executeDemoBrowserQuery } from "./browser-query";
 import { readDemoCanvasCardData } from "./canvas-card-data";
 
 const nowMs = Date.parse("2026-12-16T16:00:00Z");
@@ -16,6 +19,41 @@ const timeRange = {
 };
 
 describe("Demo Canvas #258 fixed-query compatibility", () => {
+  it("uses a single real fixture query for the saved line and independently transformed area", async () => {
+    const result = await executeDemoBrowserQuery(
+      canvasSavedCardBatchRequest(
+        CANVAS_POOL_PROOF_DASHBOARD_ID,
+        ["line", "area", "missing"],
+        { interval: "day", timeRange: { ...timeRange, kind: "absolute" } },
+      ),
+    );
+    expect(result.status).toBe(200);
+    expect(result.payload).toMatchObject({
+      cards: [
+        {
+          cardId: "line",
+          data: {
+            status: "ok",
+            datasets: [
+              { id: "q", rows: expect.arrayContaining([expect.any(Object)]) },
+            ],
+          },
+        },
+        {
+          cardId: "area",
+          data: {
+            status: "ok",
+            datasets: [{ id: "only-this-card" }, { id: "sorted-local" }],
+          },
+        },
+        {
+          cardId: "missing",
+          error: { status: 404, code: "dashboard_not_found" },
+        },
+      ],
+      diagnostics: { providerExecutions: 1 },
+    });
+  });
   it("runs migrated Website Overview cards from actual fixtures with separate prior window data", async () => {
     const showcase = demoShowcaseDashboards().find(
       ({ name }) => name === "Website overview",

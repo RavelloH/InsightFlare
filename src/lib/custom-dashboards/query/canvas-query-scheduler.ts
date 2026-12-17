@@ -54,10 +54,19 @@ export interface CanvasRequestScheduler {
   ): Promise<T>;
 }
 
-export function createCanvasRequestScheduler(): CanvasRequestScheduler {
+export function createCanvasRequestScheduler(
+  options: {
+    readonly retainSettled?: boolean;
+    readonly onExecute?: () => void;
+  } = {},
+): CanvasRequestScheduler {
   let active = 0;
   const queued: Task[] = [];
   const tasks = new Map<string, Task>();
+  type Outcome = { ok: true; value: unknown } | { ok: false; error: unknown };
+  // A bounded batch owns this table. Retaining settled operations prevents a
+  // later query on one card re-executing a fact already used by another card.
+  const settled = new Map<string, Outcome>();
 
   function pump() {
     while (active < CANVAS_EXECUTION_CONCURRENCY && queued.length) {
@@ -68,15 +77,24 @@ export function createCanvasRequestScheduler(): CanvasRequestScheduler {
       void Promise.resolve()
         .then(() => {
           task.abort.signal.throwIfAborted();
+          options.onExecute?.();
           return task.run(task.abort.signal);
         })
         .then(
           (value) => {
-            if (tasks.get(task.key) === task) tasks.delete(task.key);
+            if (tasks.get(task.key) === task) {
+              if (options.retainSettled)
+                settled.set(task.key, { ok: true, value });
+              tasks.delete(task.key);
+            }
             for (const listener of task.listeners) listener.resolve(value);
           },
           (error: unknown) => {
-            if (tasks.get(task.key) === task) tasks.delete(task.key);
+            if (tasks.get(task.key) === task) {
+              if (options.retainSettled)
+                settled.set(task.key, { ok: false, error });
+              tasks.delete(task.key);
+            }
             for (const listener of task.listeners) listener.reject(error);
           },
         )
@@ -103,6 +121,11 @@ export function createCanvasRequestScheduler(): CanvasRequestScheduler {
         trustedPartition,
         canonicalOperation,
       ]);
+      const outcome = settled.get(key);
+      if (outcome)
+        return outcome.ok
+          ? Promise.resolve(outcome.value as T)
+          : Promise.reject(outcome.error);
       let pending = tasks.get(key);
       if (!pending) {
         pending = {

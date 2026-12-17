@@ -2104,9 +2104,9 @@ async function legacyMetricTrends(
 }
 
 /**
- * Read-time budget and cache are scoped to this card/read. Only in-flight
- * calls are shared with sibling cards through an explicitly request-owned
- * scheduler. Every subscriber passes trusted authority independently.
+ * Read-time budgets are scoped to this card. An explicitly request-owned
+ * scheduler can reuse provider results with sibling cards without sharing
+ * transformed results. Each subscriber passes trusted authority independently.
  */
 export async function readCanvasCardData(
   config: DashboardConfigV2,

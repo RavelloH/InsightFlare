@@ -20,6 +20,7 @@ import {
   type DatasetValue,
   datasetValue,
 } from "@/lib/analytics/dataset";
+import { isCanvasCartesianMark } from "@/lib/custom-dashboards/contract/visualization-v2";
 
 import {
   canvasCategoryAppearance,
@@ -30,7 +31,6 @@ import {
 import {
   canvasEncodingScale,
   type CanvasScaleKind,
-  isCanvasSpatialScale,
   projectCanvasCoordinate,
   unprojectCanvasCoordinate,
 } from "./canvas-plot-scales";
@@ -470,7 +470,7 @@ export function specPlane(
   facet?: DatasetValue,
 ): Plane | null {
   const { visual, datasets } = props.model;
-  if (visual.mode !== "spec") return null;
+  if (visual.mode !== "spec" || props.model.issues.length) return null;
   const rows = new Map<Scalar, ChartRow>();
   const labels = new Map<Scalar, string>();
   const exact = new Map<string, string>();
@@ -487,36 +487,12 @@ export function specPlane(
   > = {};
   for (const scale of visual.scales) {
     if (scale.axis === "size" || scale.axis === "color") continue;
-    if (!isCanvasSpatialScale(scale.type)) return null;
     axisOptions[scale.axis] = {
       type: scale.type,
       domain: scale.domain,
     };
   }
-  if (
-    visual.scales.some(({ axis }) => axis === "color") &&
-    !visual.layers.some(
-      ({ channels }) => channels.color || channels.fill || channels.stroke,
-    )
-  )
-    return null;
-  if (
-    visual.scales.some(({ axis }) => axis === "size") &&
-    !visual.layers.some(({ channels }) => channels.size)
-  )
-    return null;
-  if (
-    visual.layers.some((layer) => {
-      const declared = axisOptions[layer.axis]?.domain;
-      return (
-        layer.mark === "bar" &&
-        !!declared &&
-        (declared.min > 0 || declared.max < 0)
-      );
-    })
-  )
-    return null;
-  let identity: string | undefined, xField: CanvasBoundField | undefined;
+  let xField: CanvasBoundField | undefined;
   let temporal = false,
     continuous = false;
   for (const layer of visual.layers) {
@@ -530,30 +506,12 @@ export function specPlane(
       });
       continue;
     }
-    if (layer.mark === "arc" || layer.mark === "path") return null;
+    if (!isCanvasCartesianMark(layer.mark)) return null;
     const x = layer.channels.x && boundCanvasField(datasets, layer.channels.x);
     const y = layer.channels.y && boundCanvasField(datasets, layer.channels.y);
     const second =
       layer.channels.y2 && boundCanvasField(datasets, layer.channels.y2);
-    if (!x || !y || !sameCanvasDataset([x, y, second])) return null;
-    if (second && second.column.unit !== y.column.unit) return null;
-    if (axisOptions.x?.type === "time" && x.column.type !== "instant")
-      return null;
-    if (
-      ["band", "point", "ordinal", "time"].includes(
-        axisOptions[layer.axis]?.type ?? "",
-      )
-    )
-      return null;
-    const semantic = JSON.stringify([
-      x.column.type,
-      x.column.dimensionIdentity ?? x.column.id,
-      x.column.unit,
-      x.dataset.metadata.grain ?? null,
-      x.dataset.metadata.window?.timeZone ?? null,
-    ]);
-    if (identity !== undefined && identity !== semantic) return null;
-    identity = semantic;
+    if (!x || !y) return null;
     xField = x;
     temporal = x.column.type === "instant";
     continuous =
@@ -564,7 +522,6 @@ export function specPlane(
       visual.composition.kind === "facet"
         ? boundCanvasField(datasets, visual.composition.by)
         : undefined;
-    if (split && split.dataset !== x.dataset) return null;
 
     const fieldLabel =
       layer.channels.label && boundCanvasField(datasets, layer.channels.label);
@@ -576,7 +533,6 @@ export function specPlane(
       layer.channels.fill,
       layer.channels.stroke,
     ].filter((ref) => Boolean(ref));
-    if (paintRefs.length > 1) return null;
     const paint = paintRefs[0]
       ? boundCanvasField(datasets, paintRefs[0])
       : undefined;
@@ -587,40 +543,6 @@ export function specPlane(
       boundCanvasField(datasets, layer.channels.opacity);
     const shape =
       layer.channels.shape && boundCanvasField(datasets, layer.channels.shape);
-    if (
-      !sameCanvasDataset([
-        x,
-        y,
-        second,
-        paint,
-        size,
-        opacity,
-        shape,
-        fieldLabel,
-        fieldTooltip,
-      ])
-    )
-      return null;
-    const pointMark = layer.mark === "point" || layer.mark === "symbol";
-    const cellMark = layer.mark === "bar" || layer.mark === "rect" || pointMark;
-    if (((paint || opacity) && !cellMark) || ((size || shape) && !pointMark))
-      return null;
-    if (
-      layer.channels.x2 ||
-      layer.channels.angle ||
-      layer.channels.radius ||
-      layer.channels.strokeWidth ||
-      layer.channels.series ||
-      layer.channels.detail ||
-      layer.channels.order ||
-      layer.channels.hierarchy ||
-      layer.channels.row ||
-      layer.channels.column ||
-      layer.channels.location ||
-      layer.channels.lat ||
-      layer.channels.lon
-    )
-      return null;
     const complete =
       x.dataset.metadata.completeness === "complete" &&
       x.dataset.metadata.precision === "exact" &&

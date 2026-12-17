@@ -803,6 +803,7 @@ function distribution(props: CanvasPlotProps): Scene | null {
     string,
     {
       color: string;
+      name: string;
       rows: { row: DatasetRow; first: number; last: number; height: number }[];
     }
   >();
@@ -831,6 +832,7 @@ function distribution(props: CanvasPlotProps): Scene | null {
             [value],
           ).color
         : PRIMARY,
+      name: series ? label(props, series, row) : y.column.label,
       rows: [],
     };
     const height = mode === "histogram" ? v / (last - first) : v;
@@ -852,7 +854,14 @@ function distribution(props: CanvasPlotProps): Scene | null {
   const x = scale(xd, [L, R]),
     yScale = scale(yd, [B, T]);
   const items: Item[] = [];
-  for (const [groupId, group] of groups.entries()) {
+  const bandHeight = (B - T) / groups.size;
+  const groupTicks = [...groups.values()].map((group, i) => ({
+    point: T + bandHeight * (i + 0.5),
+    text: group.name,
+  }));
+  for (const [groupIndex, [groupId, group]] of [
+    ...groups.entries(),
+  ].entries()) {
     group.rows.sort((a, b) => a.first - b.first || a.last - b.last);
     if (
       group.rows.some(
@@ -922,8 +931,8 @@ function distribution(props: CanvasPlotProps): Scene | null {
           r: 2,
         });
       } else if (mode === "violin") {
-        const axis = (B + T) / 2;
-        const half = (B - T) * 0.43 * Math.min(1, v.height / (yd[1] || 1));
+        const axis = groupTicks[groupIndex]?.point ?? (B + T) / 2;
+        const half = bandHeight * 0.43 * Math.min(1, v.height / (yd[1] || 1));
         const prev = group.rows[i - 1];
         if (xInterval)
           items.push({
@@ -937,7 +946,7 @@ function distribution(props: CanvasPlotProps): Scene | null {
             height: 2 * half,
           });
         else if (prev) {
-          const previousHalf = ((B - T) * 0.43 * prev.height) / (yd[1] || 1);
+          const previousHalf = (bandHeight * 0.43 * prev.height) / (yd[1] || 1);
           items.push({
             type: "path",
             key,
@@ -975,7 +984,7 @@ function distribution(props: CanvasPlotProps): Scene | null {
   }
   return {
     x: ticks(xd, x, props.locale),
-    y: mode === "violin" ? [] : ticks(yd, yScale, props.locale),
+    y: mode === "violin" ? groupTicks : ticks(yd, yScale, props.locale),
     xName: unit(xInterval ?? example),
     yName:
       mode === "histogram"

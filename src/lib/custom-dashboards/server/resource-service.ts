@@ -26,6 +26,7 @@ import {
   updateCanvasDashboardInputSchema,
 } from "@/lib/custom-dashboards/contract/resource-v2";
 import { LAYOUT_COLUMN_COUNTS } from "@/lib/custom-dashboards/contract/sizes";
+import type { VisualIssue } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { visualizationV2Schema } from "@/lib/custom-dashboards/contract/visualization-v2";
 import {
   cardIssues,
@@ -493,9 +494,16 @@ export async function runDashboardResource(
     previous?: DashboardConfigV2,
   ) {
     const isV2 = isDashboardConfigV2(config);
-    if (isV2 && canvasConfigProblem(config, previous))
+    const visualIssues: VisualIssue[] = [];
+    if (isV2 && canvasConfigProblem(config, previous, { visualIssues }))
       throw new AgentValidationError(
-        [{ path: ["data", "config"], reason: "invalid-canvas-config" }],
+        visualIssues.length
+          ? visualIssues.map((issue) => ({
+              path: ["data", "config", ...issue.path],
+              reason: issue.code,
+              suggestion: issue.suggestion,
+            }))
+          : [{ path: ["data", "config"], reason: "invalid-canvas-config" }],
         { topic: "dashboard", item: "bindings" },
       );
     if (!isV2 && configProblem(config)) {

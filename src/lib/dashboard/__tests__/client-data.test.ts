@@ -736,6 +736,31 @@ describe("Dashboard Client Data Processing Utilities", () => {
       expect(network).toHaveBeenCalledTimes(1);
     });
 
+    it("keeps the streamed read and routes only a miss through the caller's batch fallback", async () => {
+      const path = "/api/private/dashboards/local";
+      const params = { cardId: "a" };
+      const handoff = createDeferredPrivateReadTransport({
+        [privateReadIdentity(path, params)]: Promise.resolve({
+          value: { data: ["streamed"] },
+        }),
+      });
+      const routed = vi.fn(() => ({ data: ["batched"] }));
+      const deferredFallback: PrivateReadTransport = async <T>() =>
+        routed() as T;
+      const signal = new AbortController().signal;
+      const options = { transport: handoff, deferredFallback, signal };
+      await expect(fetchPrivateJson(path, params, options)).resolves.toEqual({
+        data: ["streamed"],
+      });
+      expect(routed).not.toHaveBeenCalled();
+      await expect(
+        fetchPrivateJson(path, { cardId: "b" }, options),
+      ).resolves.toEqual({
+        data: ["batched"],
+      });
+      expect(routed).toHaveBeenCalledTimes(1);
+    });
+
     it("decodes an opaque JSON handoff without changing map values, and falls back on malformed bodies", async () => {
       const path = "/api/private/overview-geo-points";
       const params = { siteId: "site-stream", from: 100, to: 200 };

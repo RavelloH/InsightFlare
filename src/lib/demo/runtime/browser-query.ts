@@ -140,7 +140,7 @@ export async function executeDemoBrowserQuery(
     } catch {
       return resultFrom(bad("Invalid dashboard ID"));
     }
-    if (url.searchParams.get("view") === "data") {
+    if (["data", "data-batch"].includes(url.searchParams.get("view") ?? "")) {
       const { handleDemoCanvasCardData } =
         await import("@/lib/custom-dashboards/demo/store");
       const result = await handleDemoCanvasCardData({

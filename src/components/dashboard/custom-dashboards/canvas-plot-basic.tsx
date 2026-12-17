@@ -33,6 +33,7 @@ import {
   canvasFieldOverride,
   canvasFieldValue,
   canvasNumber,
+  canvasRawNumericLabel,
   canvasScalar,
   formatCanvasCell,
   formatCanvasFieldCell,
@@ -95,11 +96,13 @@ function MetricPlot(props: CanvasPlotProps) {
       targetValue == null
         ? null
         : (targetValue - domain.min) / (domain.max - domain.min);
+    const exactActual = canvasRawNumericLabel(canvasScalar(lead), lead);
     const actualText = formatCanvasFieldCell(
       canvasScalar(lead),
       locale,
       lead,
       model.visual,
+      compact ? "compact" : "normal",
     );
     const targetText = target
       ? formatCanvasFieldCell(
@@ -111,7 +114,7 @@ function MetricPlot(props: CanvasPlotProps) {
       : targetValue;
     const valueLabel = [
       lead.column.label,
-      actualText,
+      exactActual ?? actualText,
       lead.column.unit,
       targetText,
     ]
@@ -154,8 +157,21 @@ function MetricPlot(props: CanvasPlotProps) {
               />
             ) : null}
           </svg>
-          <strong className="font-mono text-xl tabular-nums">
-            {actualText}
+          <strong
+            data-canvas-scalar
+            className="min-w-0 break-all font-mono text-xl tabular-nums"
+            title={exactActual}
+            aria-label={exactActual}
+          >
+            <span
+              data-canvas-scalar-display
+              aria-hidden={exactActual ? true : undefined}
+            >
+              {actualText}
+            </span>
+            {exactActual ? (
+              <span className="sr-only">{exactActual}</span>
+            ) : null}
           </strong>
           <span className="text-xs text-muted-foreground">
             {domain.min} – {domain.max}
@@ -166,10 +182,17 @@ function MetricPlot(props: CanvasPlotProps) {
     return (
       <div className="flex min-h-0 flex-1 flex-col justify-center gap-2 px-4 pb-3">
         <strong
-          className="truncate font-mono text-xl tabular-nums"
+          data-canvas-scalar
+          className="min-w-0 break-all font-mono text-xl tabular-nums"
           title={valueLabel}
         >
-          {actualText}
+          <span
+            data-canvas-scalar-display
+            aria-hidden={exactActual ? true : undefined}
+          >
+            {actualText}
+          </span>
+          {exactActual ? <span className="sr-only">{exactActual}</span> : null}
           {targetText != null ? (
             <span className="text-sm text-muted-foreground">
               {" "}
@@ -272,7 +295,14 @@ function MetricPlot(props: CanvasPlotProps) {
             ? props.legacySourceLabels?.[field.ref.datasetId]
             : undefined) ??
           field.column.label;
-        const text = formatCanvasFieldCell(value, locale, field, model.visual);
+        const text = formatCanvasFieldCell(
+          value,
+          locale,
+          field,
+          model.visual,
+          compact ? "compact" : "normal",
+        );
+        const exact = canvasRawNumericLabel(value, field);
         const change =
           curNum !== undefined &&
           prevNum !== undefined &&
@@ -311,10 +341,17 @@ function MetricPlot(props: CanvasPlotProps) {
               {label}
             </span>
             <strong
-              title={text}
-              className={`font-mono tabular-nums ${fields.length > 1 || compact ? "text-lg" : "text-3xl"}`}
+              data-canvas-scalar
+              title={exact ?? text}
+              className={`min-w-0 break-all font-mono tabular-nums ${fields.length > 1 || compact ? "text-lg" : "text-3xl"}`}
             >
-              {text}
+              <span
+                data-canvas-scalar-display
+                aria-hidden={exact ? true : undefined}
+              >
+                {text}
+              </span>
+              {exact ? <span className="sr-only">{exact}</span> : null}
             </strong>
             {base && base !== "—" && base !== "∅" ? (
               <span
@@ -805,12 +842,10 @@ export function CanvasDataTable({
                       key={f.ref.fieldId}
                       data-value-state={cell.kind}
                       className="max-w-60 truncate px-2 py-1"
-                      title={formatCanvasFieldCell(
-                        cell,
-                        locale,
-                        f,
-                        model.visual,
-                      )}
+                      title={
+                        canvasRawNumericLabel(cell, f) ??
+                        formatCanvasFieldCell(cell, locale, f, model.visual)
+                      }
                     >
                       {formatCanvasFieldCell(cell, locale, f, model.visual)}
                     </td>

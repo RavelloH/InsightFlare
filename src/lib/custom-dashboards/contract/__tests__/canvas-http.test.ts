@@ -1,10 +1,51 @@
 import { describe, expect, it } from "vitest";
 
-import { canvasSavedCardRequest } from "@/lib/custom-dashboards/contract/canvas-http";
+import {
+  CANVAS_CARD_BATCH_LIMIT,
+  canvasSavedCardBatchRequest,
+  canvasSavedCardRequest,
+  parseCanvasCardBatchIds,
+} from "@/lib/custom-dashboards/contract/canvas-http";
 import { parseCanvasCardSelection } from "@/lib/custom-dashboards/contract/resource-v2";
 import { previousComparisonWindow } from "@/lib/dashboard/comparison-query";
 
 describe("authorized Canvas comparison wire", () => {
+  it("accepts only bounded distinct saved-card IDs, with one canonical read selection", () => {
+    const selection = {
+      comparison: "off",
+      filterDsl: 'page.path eq "/ref?kind=a&source=dashboard"',
+      interval: "day",
+    } as const;
+    const path = canvasSavedCardBatchRequest(
+      "a/b",
+      ["left", "right"],
+      selection,
+    );
+    const parsed = new URL(path, "https://app.test");
+    expect(parsed.pathname).toBe("/api/private/dashboards/a%2Fb");
+    expect(parseCanvasCardBatchIds(parsed.searchParams)).toEqual([
+      "left",
+      "right",
+    ]);
+    expect(parseCanvasCardSelection(parsed.searchParams)).toEqual(selection);
+    for (const search of [
+      "configVersion=2&view=data-batch",
+      "configVersion=2&view=data-batch&cardId=./a",
+      "configVersion=2&view=data-batch&cardId=a&cardId=a",
+      "configVersion=2&view=data",
+      "configVersion=1&view=data-batch&cardId=a",
+      parsed.search + "&configVersion=2",
+      parsed.search + "&view=data-batch",
+      parsed.search +
+        Array.from(
+          { length: CANVAS_CARD_BATCH_LIMIT },
+          (_, i) => "&cardId=next-" + i,
+        ).join(""),
+    ]) {
+      expect(parseCanvasCardBatchIds(new URLSearchParams(search))).toBeNull();
+    }
+  });
+
   it("keeps an unset header reference out of the prefetch identity", () => {
     expect(
       canvasSavedCardRequest("a/b", "card", {

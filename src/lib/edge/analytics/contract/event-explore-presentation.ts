@@ -34,7 +34,10 @@ function statisticColumn<F>(
 }
 
 export function eventExploreColumns(
-  input: EventExploreQuery,
+  input: Pick<
+    EventExploreQuery,
+    "dimensions" | "measures" | "statistics" | "eventTargets"
+  >,
 ): EventExploreColumn[] {
   return [
     ...(input.dimensions ?? []).map((d): EventExploreColumn => ({
