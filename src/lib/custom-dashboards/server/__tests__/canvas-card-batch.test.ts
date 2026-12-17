@@ -63,6 +63,40 @@ describe("saved Canvas card batch progression", () => {
     expect(onExecute).toHaveBeenCalledOnce();
   });
 
+  it("settles cards one at a time in request order when sequential", async () => {
+    const events: string[] = [];
+    const fact = vi.fn(async () => "fact");
+    const seen: string[] = [];
+    const cards = await readCanvasCardBatch(
+      config,
+      ["slow", "fast", "shared"],
+      async (card, scheduler) => {
+        events.push(`start:${card.id}`);
+        await scheduler.request(["site", "a"], ["views"], fact);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        events.push(`end:${card.id}`);
+        return read(card.id);
+      },
+      { sequential: true, onItem: (item) => seen.push(item.cardId) },
+    );
+    // Depth-first: a card finishes (and is reported) before the next starts.
+    expect(events).toEqual([
+      "start:slow",
+      "end:slow",
+      "start:fast",
+      "end:fast",
+      "start:shared",
+      "end:shared",
+    ]);
+    expect(seen).toEqual(["slow", "fast", "shared"]);
+    expect(cards.map(({ cardId }) => cardId)).toEqual([
+      "slow",
+      "fast",
+      "shared",
+    ]);
+    expect(fact).toHaveBeenCalledOnce();
+  });
+
   it("keeps the plain call shape and still fails the batch on unexpected errors", async () => {
     await expect(
       readCanvasCardBatch(config, ["fast"], async (card) => read(card.id)),
