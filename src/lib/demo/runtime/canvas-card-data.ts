@@ -24,10 +24,19 @@ import {
   generateDemoEventTypes,
 } from "@/lib/demo/realtime/events";
 import { buildDemoFactDataset } from "@/lib/demo/realtime/fact-builder";
+import { parseDemoInterval } from "@/lib/demo/realtime/filters";
 import { generateDemoFunnels } from "@/lib/demo/realtime/funnels";
 import { generateDemoGoals } from "@/lib/demo/realtime/goals";
+import { buildDemoTimeBuckets } from "@/lib/demo/realtime/shared";
+import { computeMetrics } from "@/lib/demo/realtime/site-curves";
+import { generateDemoTeamDashboard } from "@/lib/demo/realtime/team-dashboard";
 import { generateDemoGeoPoints } from "@/lib/demo/realtime/utm-overview";
 import { demoRequest } from "@/lib/demo/runtime";
+import {
+  analyticsFilterRegistry,
+  parseFilterDsl,
+  serializeFilterParams,
+} from "@/lib/filter-contract";
 
 import { executeDemoExplore } from "./explore";
 
@@ -58,6 +67,114 @@ const emptyCounts = (): Counts => ({
   totalDurationMs: 0,
 });
 
+const teamCurves = z.object({
+  data: z.object({
+    sites: z.array(
+      z.object({ id: z.string(), name: z.string(), overview: counts }),
+    ),
+    trend: z.array(
+      z.object({
+        timestampMs: z.number(),
+        sites: z.array(z.object({ views: z.number(), visitors: z.number() })),
+      }),
+    ),
+  }),
+});
+
+/**
+ * Unfiltered team reads come from the same site-curve fixture as the classic
+ * Team dashboard (and the V1 Demo dashboards), not from every site's fact
+ * dataset: identical numbers, and milliseconds instead of seconds per read.
+ */
+function demoTeamCurveRead(
+  query: DashboardQueryInput,
+  params: Record<string, string | number>,
+  meta: Record<string, unknown>,
+): unknown {
+  const from = Number(params.from);
+  const to = Number(params.to);
+  const interval = parseDemoInterval(params.interval);
+  const timeZone = query.timeRange.timeZone;
+  const team = teamCurves.parse(
+    generateDemoTeamDashboard(query.subject.id, {
+      from,
+      to,
+      interval,
+      timeZone,
+    }),
+  );
+  const { sites } = team.data;
+  if (query.type === "overview")
+    return {
+      data: {
+        current: sites
+          .map((site) => site.overview)
+          .reduce(sumCounts, emptyCounts()),
+      },
+      meta,
+    };
+  if (query.type === "team_sites") {
+    const limit = z.number().int().min(1).max(20).parse(params.limit);
+    return {
+      data: {
+        items: sites.slice(0, limit).map((site) => ({
+          siteId: site.id,
+          name: site.name,
+          metrics: site.overview,
+        })),
+        pagination: { hasMore: sites.length > limit },
+      },
+      meta,
+    };
+  }
+  if (query.type !== "timeseries")
+    throw new Error("unsupported_demo_team_query");
+  // Same buckets as the fixture's trend; it carries views and visitors only.
+  const buckets = buildDemoTimeBuckets(from, to, interval, timeZone);
+  return {
+    data: {
+      points: team.data.trend.map((point, index) => {
+        const bucket = buckets[index];
+        const rest = bucket
+          ? sites
+              .map((site) =>
+                counts.parse(
+                  computeMetrics(
+                    site.id,
+                    Math.max(from, bucket.fromMs),
+                    Math.min(bucket.toMs, to),
+                  ),
+                ),
+              )
+              .reduce(sumCounts, emptyCounts())
+          : emptyCounts();
+        return {
+          ...rest,
+          timestampMs: point.timestampMs,
+          views: point.sites.reduce((total, site) => total + site.views, 0),
+          visitors: point.sites.reduce(
+            (total, site) => total + site.visitors,
+            0,
+          ),
+        };
+      }),
+    },
+    meta,
+  };
+}
+
+/** The classic client's URL filter parameters. Some fixtures (goals,
+ * funnels) seed their synthetic figures from them, so the same filter must
+ * reach them in the same form as on the V1 dashboards. */
+function legacyFilterParams(expression: string): Record<string, string> {
+  return Object.fromEntries(
+    serializeFilterParams(
+      parseFilterDsl(expression, analyticsFilterRegistry),
+      analyticsFilterRegistry,
+    ),
+  );
+}
+
 function demoFixedCardRead(query: DashboardQueryInput, nowMs: number): unknown {
   const from = Date.parse(query.timeRange.from);
   const to = Date.parse(query.timeRange.to);
@@ -73,7 +190,11 @@ function demoFixedCardRead(query: DashboardQueryInput, nowMs: number): unknown {
       ),
     ),
     ...(query.filter
-      ? { __filterDsl: query.filter.expression, scope: query.scope ?? "auto" }
+      ? {
+          ...legacyFilterParams(query.filter.expression),
+          __filterDsl: query.filter.expression,
+          scope: query.scope ?? "auto",
+        }
       : {}),
   };
   const meta = {
@@ -88,6 +209,7 @@ function demoFixedCardRead(query: DashboardQueryInput, nowMs: number): unknown {
       (site) => site.teamId === query.subject.id,
     );
     if (!sites.length) throw new Error("team_not_found");
+    if (!query.filter) return demoTeamCurveRead(query, params, meta);
     if (query.type === "overview") {
       const current = sites
         .map(({ id }) => counts.parse(overview(id).data))

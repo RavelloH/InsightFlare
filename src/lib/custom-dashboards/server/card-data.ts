@@ -2019,7 +2019,7 @@ async function legacyMetricTrends(
   card: DashboardCardV2,
   options: CanvasCardReadOptions,
   run: CanvasExecute,
-  hasBudget: () => boolean,
+  hasBudget: (reads: number) => boolean,
   eligibleIds: ReadonlySet<string>,
 ): Promise<
   Pick<CanvasCardRead, "legacyTrendDatasets" | "legacyReferenceTrendDatasets">
@@ -2042,11 +2042,16 @@ async function legacyMetricTrends(
   const reference: TypedDataset[] = [];
   let remainingRows = 1000;
   for (const query of card.queries) {
-    if (!hasBudget() || options.signal?.aborted) break;
+    if (options.signal?.aborted) break;
     if (
       query.kind !== "fixed" ||
       query.shape !== "scalar" ||
       !eligibleIds.has(query.id) ||
+      // A site set reads every site; never start a history the hard
+      // per-card budget cannot finish (it would only be discarded).
+      !hasBudget(
+        query.source.type === "sites" ? query.source.siteIds.length : 1,
+      ) ||
       !supportsCanvasFixedCardData(
         query.definitionId,
         "time-series",
@@ -2305,7 +2310,7 @@ export async function readCanvasCardData(
     card,
     options,
     run,
-    () => cache.size < DASHBOARD_CARD_QUERY_LIMIT,
+    (reads) => cache.size + reads <= DASHBOARD_CARD_QUERY_LIMIT,
     new Set(inputs.map((dataset) => dataset.id)),
   );
   const text =
