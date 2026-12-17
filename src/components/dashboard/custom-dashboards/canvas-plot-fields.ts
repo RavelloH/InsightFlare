@@ -1,4 +1,5 @@
 import { type DatasetRow, datasetValue } from "@/lib/analytics/dataset";
+import { intlLocale } from "@/lib/dashboard/format";
 
 import type { CanvasPlotProps } from "./canvas-render";
 import {
@@ -94,4 +95,44 @@ export function dataCap(props: CanvasPlotProps, base: number) {
   return props.focus
     ? Math.min(1000, choice ?? 1000)
     : Math.min(base, choice ?? base);
+}
+/** Category ticks drop a midnight clock so day buckets read "Dec 10". */
+export function tickLabel(
+  props: CanvasPlotProps,
+  f: CanvasBoundField | undefined,
+  row: DatasetRow,
+) {
+  const cell = f ? canvasFieldValue(f, row) : null;
+  if (
+    !f ||
+    f.column.type !== "instant" ||
+    cell?.kind !== "value" ||
+    typeof cell.value !== "number" ||
+    Number.isNaN(new Date(cell.value).getTime())
+  )
+    return label(props, f, row);
+  const timeZone = f.dataset.metadata.window?.timeZone ?? "UTC";
+  const clock = new Intl.DateTimeFormat("en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone,
+  }).format(cell.value);
+  return clock === "00:00"
+    ? new Intl.DateTimeFormat(intlLocale(props.locale), {
+        month: "short",
+        day: "numeric",
+        timeZone,
+      }).format(cell.value)
+    : label(props, f, row);
+}
+export function selectCategory(
+  field: CanvasBoundField | undefined,
+  row: DatasetRow,
+) {
+  if (!field?.column.dimensionIdentity) return undefined;
+  const value = canvasFieldValue(field, row);
+  return value.kind === "value" && typeof value.value !== "object"
+    ? { field, value }
+    : undefined;
 }

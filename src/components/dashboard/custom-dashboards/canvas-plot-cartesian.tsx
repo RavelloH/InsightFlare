@@ -5,7 +5,6 @@ import {
   type DatasetRow,
   type DatasetValue,
 } from "@/lib/analytics/dataset";
-import { intlLocale } from "@/lib/dashboard/format";
 
 import {
   canvasCategoryAppearance,
@@ -20,10 +19,13 @@ import {
   options,
   range,
   role,
+  selectCategory,
+  tickLabel,
   tickText,
   unit,
 } from "./canvas-plot-fields";
 import { CanvasLayerPlot } from "./canvas-plot-layer";
+import { CanvasPairsPlot } from "./canvas-plot-pairs";
 import {
   SVG_AXIS_FILL,
   SVG_AXIS_FONT,
@@ -57,10 +59,6 @@ import { HoverHint } from "./hover-hint";
 const PRIMARY = resolveCanvasColor();
 const POSITIVE = resolveCanvasColor({ kind: "semanticRole", role: "positive" });
 const NEGATIVE = resolveCanvasColor({ kind: "semanticRole", role: "negative" });
-// Gold stays reserved for the header's period comparison. A card's own
-// before/after starts grey, and helper marks (box median) are not
-// comparisons at all.
-const NEUTRAL = resolveCanvasColor({ kind: "semanticRole", role: "neutral" });
 /** Pareto's cumulative share: a second green chart colour beside the bars. */
 const SHARE = resolveCanvasColor({ kind: "seriesSlot", slot: 1 });
 const EMPHASIS = "var(--foreground)";
@@ -132,43 +130,6 @@ function frameOf(
   return { W: width, H: height, L: left, T, R: width - right, B };
 }
 
-/** Category ticks drop a midnight clock so day buckets read "Dec 10". */
-function tickLabel(
-  props: CanvasPlotProps,
-  f: CanvasBoundField | undefined,
-  row: DatasetRow,
-) {
-  const cell = f ? canvasFieldValue(f, row) : null;
-  if (
-    !f ||
-    f.column.type !== "instant" ||
-    cell?.kind !== "value" ||
-    typeof cell.value !== "number" ||
-    Number.isNaN(new Date(cell.value).getTime())
-  )
-    return label(props, f, row);
-  const timeZone = f.dataset.metadata.window?.timeZone ?? "UTC";
-  const clock = new Intl.DateTimeFormat("en-US", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone,
-  }).format(cell.value);
-  return clock === "00:00"
-    ? new Intl.DateTimeFormat(intlLocale(props.locale), {
-        month: "short",
-        day: "numeric",
-        timeZone,
-      }).format(cell.value)
-    : label(props, f, row);
-}
-function selectCategory(field: CanvasBoundField | undefined, row: DatasetRow) {
-  if (!field?.column.dimensionIdentity) return undefined;
-  const value = canvasFieldValue(field, row);
-  return value.kind === "value" && typeof value.value !== "object"
-    ? { field, value }
-    : undefined;
-}
 function scale(
   domain: readonly [number, number],
   display: readonly [number, number],
@@ -233,187 +194,6 @@ function widthFor(f: Frame, count: number) {
 }
 function heightFor(f: Frame, count: number) {
   return (f.B - f.T) / Math.max(1, count);
-}
-
-function pairs(props: CanvasPlotProps, f: Frame): Scene | null {
-  const cat = role(props, "category");
-  const before =
-    role(props, "before") ?? role(props, "lower") ?? role(props, "value");
-  const after = role(props, "after") ?? role(props, "upper");
-  const dat = sameCanvasDataset([cat, before, after]);
-  if (
-    !before ||
-    !cat ||
-    !dat ||
-    (after && before.column.unit !== after.column.unit)
-  )
-    return null;
-  const all = dat.rows.flatMap((row) => {
-    const a = number(before, row),
-      b = after ? number(after, row) : 0;
-    return a == null || b == null ? [] : [{ row, a, b }];
-  });
-  const shown = all.slice(0, dataCap(props, 16));
-  const mode = props.model.presetId;
-  if (mode === "range-bar" && all.some(({ a, b }) => a > b)) return null;
-  const domain = nice(
-    range(
-      all.flatMap(({ a, b }) => [a, b]),
-      mode === "lollipop",
-    ),
-    f,
-    mode !== "slope",
-  );
-  const units = unit(before);
-  if (mode === "slope") {
-    const y = scale(domain, [f.B, f.T]);
-    return {
-      x: [
-        { point: f.L + 16, text: before.column.label },
-        { point: f.R - 16, text: after?.column.label ?? "" },
-      ],
-      y: ticks(props, f, false, domain, y, before),
-      yName: units,
-      grid: "y",
-      shown: [shown.length, all.length],
-      items: shown.flatMap<Item>(({ row, a, b }, i) => {
-        const key = createDatasetKey(row.key),
-          cell = canvasFieldValue(cat, row);
-        const color = canvasCategoryAppearance(
-          cat.column.dimensionIdentity ?? cat.column.id,
-          [cell],
-          { index: i, count: shown.length },
-        ).color;
-        const text = `${label(props, cat, row)} · ${label(props, before, row)} → ${label(props, after, row)}`;
-        const sel = selectCategory(cat, row);
-        const tip = tipOf(
-          props,
-          label(props, cat, row),
-          row,
-          [before, after],
-          color,
-        );
-        return [
-          {
-            type: "line",
-            key: `${key}line`,
-            color,
-            text,
-            tip,
-            x1: f.L + 16,
-            y1: y(a),
-            x2: f.R - 16,
-            y2: y(b),
-            select: sel,
-          },
-          {
-            type: "point",
-            key: `${key}a`,
-            color,
-            text,
-            tip,
-            x: f.L + 16,
-            y: y(a),
-            r: 3,
-            select: sel,
-          },
-          {
-            type: "point",
-            key: `${key}b`,
-            color,
-            text,
-            tip,
-            x: f.R - 16,
-            y: y(b),
-            r: 3,
-            select: sel,
-          },
-        ];
-      }),
-    };
-  }
-  const x = scale(domain, [f.L, f.R]);
-  const height = heightFor(f, shown.length);
-  return {
-    x: ticks(props, f, true, domain, x, before),
-    grid: "x",
-    y: shown.map(({ row }, i) => ({
-      point: f.T + (i + 0.5) * height,
-      text: tickLabel(props, cat, row),
-    })),
-    xName: units,
-    shown: [shown.length, all.length],
-    items: shown.flatMap<Item>(({ row, a, b }, i) => {
-      const key = createDatasetKey(row.key);
-      // Categories already sit on the axis, so one measure keeps one colour.
-      const color = PRIMARY;
-      const text = [
-        label(props, cat, row),
-        label(props, before, row),
-        label(props, after, row),
-      ]
-        .filter(Boolean)
-        .join(" · ");
-      const sel = selectCategory(cat, row),
-        yy = f.T + (i + 0.5) * height,
-        tip = tipOf(props, label(props, cat, row), row, [before, after], color);
-      if (mode === "range-bar")
-        return [
-          {
-            type: "rect",
-            key,
-            color,
-            text,
-            tip,
-            x: x(a),
-            y: yy - Math.min(height * 0.5, MAX_BAR) / 2,
-            width: x(b) - x(a),
-            height: Math.min(height * 0.5, MAX_BAR),
-            select: sel,
-          },
-        ];
-      return [
-        {
-          type: "line",
-          key: `${key}line`,
-          color: after ? NEUTRAL : color,
-          text,
-          tip,
-          x1: x(a),
-          y1: yy,
-          x2: x(b),
-          y2: yy,
-          select: sel,
-        },
-        {
-          type: "point",
-          key: `${key}a`,
-          color: after ? NEUTRAL : color,
-          text,
-          tip,
-          x: x(a),
-          y: yy,
-          r: 3,
-          select: sel,
-        },
-        ...(after
-          ? [
-              {
-                type: "point" as const,
-                key: `${key}b`,
-                color,
-                text,
-                tip,
-                x: x(b),
-                y: yy,
-                r: 3,
-                select: sel,
-              },
-            ]
-          : []),
-      ];
-    }),
-  };
 }
 
 function horizontalCategory(props: CanvasPlotProps, f: Frame): Scene | null {
@@ -1637,11 +1417,6 @@ function NamedSvgPlot({
 function builder(props: CanvasPlotProps): Build | null {
   const mode = props.model.presetId;
   switch (mode) {
-    case "slope":
-    case "dumbbell":
-    case "lollipop":
-    case "range-bar":
-      return (f) => pairs(props, f);
     case "category-bar":
       return (f) => horizontalCategory(props, f);
     case "diverging-bar":
@@ -1679,6 +1454,13 @@ export function CanvasCartesianPlot(props: CanvasPlotProps) {
   if (layered) return <CanvasLayerPlot {...props} />;
   if (mode === "scatter" || mode === "bubble")
     return <CanvasXyPlot {...props} />;
+  if (
+    mode === "slope" ||
+    mode === "dumbbell" ||
+    mode === "lollipop" ||
+    mode === "range-bar"
+  )
+    return <CanvasPairsPlot {...props} />;
   const build = builder(props);
   const probe = build?.(frameOf(DESIGN.width, DESIGN.height, 40));
   return build && probe && probe.items.length ? (

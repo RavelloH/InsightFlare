@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { CanvasCartesianPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-cartesian";
+import { canvasPairsScene } from "@/components/dashboard/custom-dashboards/canvas-plot-pairs";
 import { CanvasSpatialPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-spatial";
 import { canvasXyScene } from "@/components/dashboard/custom-dashboards/canvas-plot-xy";
 import { CanvasRender } from "@/components/dashboard/custom-dashboards/canvas-render";
@@ -317,6 +318,54 @@ describe("Canvas plot rendered coordinates", () => {
     expect(areas).toHaveLength(2);
     expect(areas?.[0]).toBeCloseTo(Math.PI * 25);
     expect(areas?.[1]).toBeCloseTo(Math.PI * 100);
+  });
+
+  it("keeps dumbbell ends in order and refuses a range bar whose ends cross", () => {
+    const data = source(
+      "pairs",
+      [
+        col("page", "string"),
+        col("lo", "number", "measure"),
+        col("hi", "number", "measure"),
+      ],
+      [
+        { page: "/a", lo: 2, hi: 8 },
+        { page: "/b", lo: 9, hi: 4 },
+      ],
+    );
+    const sceneOf = (presetId: string, keys: Record<string, string>) => {
+      const visual = presetVisualizationSchema.parse({
+        mode: "preset",
+        presetId,
+        presetVersion: 1,
+        bindings: Object.fromEntries(
+          Object.entries(keys).map(([key, field]) => [
+            key,
+            [{ datasetId: data.id, fieldId: field }],
+          ]),
+        ),
+      });
+      const model = buildCanvasViewModel(visual, [data], [], "bigCube");
+      expect(model.issues).toEqual([]);
+      return canvasPairsScene({
+        model,
+        size: "bigCube",
+        locale: "en",
+        messages,
+      });
+    };
+    const dumbbell = sceneOf("dumbbell", {
+      category: "page",
+      before: "lo",
+      after: "hi",
+    });
+    expect(dumbbell?.rows.map(({ a, b, range }) => [a, b, range])).toEqual([
+      [2, 8, [2, 8]],
+      [9, 4, [4, 9]],
+    ]);
+    expect(
+      sceneOf("range-bar", { category: "page", lower: "lo", upper: "hi" }),
+    ).toBeNull();
   });
 
   it("preserves all typed horizontal chart groups instead of picking the first measure", () => {
