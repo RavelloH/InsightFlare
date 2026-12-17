@@ -106,8 +106,17 @@ describe("authorized initial V2 Canvas reads", () => {
       "card-6",
       "card-7",
     ]);
+    // A saved comparison default no longer turns comparison on: only the
+    // header Compare button does, so SSR warm-up still runs.
     config.defaults.comparison = { mode: "previous" };
-    expect(canvasInitialCards(config)).toEqual([]);
+    expect(canvasInitialCards(config).map(({ id }) => id)).toEqual([
+      "card-0",
+      "card-3",
+      "card-4",
+      "card-5",
+      "card-6",
+      "card-7",
+    ]);
   });
 
   it("warms migrated scalar-only cards but not supplemental history or realtime", () => {

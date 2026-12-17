@@ -46,12 +46,13 @@ import {
 } from "./canvas-view-model";
 
 const PRIMARY = resolveCanvasColor();
-const COMPARISON = resolveCanvasColor({
-  kind: "semanticRole",
-  role: "comparison",
-});
 const POSITIVE = resolveCanvasColor({ kind: "semanticRole", role: "positive" });
 const NEGATIVE = resolveCanvasColor({ kind: "semanticRole", role: "negative" });
+// Gold stays reserved for the header's period comparison. A card's own
+// before/after starts grey, and helper marks (Pareto share, box median) are
+// not comparisons at all.
+const NEUTRAL = resolveCanvasColor({ kind: "semanticRole", role: "neutral" });
+const EMPHASIS = "var(--foreground)";
 const LABEL = SVG_AXIS_FILL;
 type Glyph =
   | {
@@ -528,7 +529,7 @@ function pairs(props: CanvasPlotProps, f: Frame): Scene | null {
         {
           type: "line",
           key: `${key}line`,
-          color,
+          color: after ? NEUTRAL : color,
           text,
           tip,
           x1: x(a),
@@ -540,7 +541,7 @@ function pairs(props: CanvasPlotProps, f: Frame): Scene | null {
         {
           type: "point",
           key: `${key}a`,
-          color,
+          color: after ? NEUTRAL : color,
           text,
           tip,
           x: x(a),
@@ -553,7 +554,7 @@ function pairs(props: CanvasPlotProps, f: Frame): Scene | null {
               {
                 type: "point" as const,
                 key: `${key}b`,
-                color: COMPARISON,
+                color,
                 text,
                 tip,
                 x: x(b),
@@ -956,7 +957,7 @@ function category(props: CanvasPlotProps, f: Frame): Scene | null {
                   style: "percent",
                   maximumFractionDigits: 1,
                 }).format(sum / total),
-                color: COMPARISON,
+                color: NEUTRAL,
               },
             ],
           }
@@ -990,7 +991,7 @@ function category(props: CanvasPlotProps, f: Frame): Scene | null {
       items.push({
         type: "point",
         key: `${key}share`,
-        color: COMPARISON,
+        color: NEUTRAL,
         text,
         tip,
         x: xx + width * 0.5,
@@ -1001,7 +1002,7 @@ function category(props: CanvasPlotProps, f: Frame): Scene | null {
         items.push({
           type: "line",
           key: `${key}shareline`,
-          color: COMPARISON,
+          color: NEUTRAL,
           text,
           x1: xx - width * 0.5,
           y1: percentage(prior.cumulative / total),
@@ -1025,7 +1026,7 @@ function category(props: CanvasPlotProps, f: Frame): Scene | null {
             {
               key: "share",
               label: "Σ %",
-              color: COMPARISON,
+              color: NEUTRAL,
             },
           ]
         : undefined,
@@ -1398,7 +1399,7 @@ function box(props: CanvasPlotProps, f: Frame): Scene | null {
     items.push({
       type: "line",
       key: `${key}median`,
-      color: COMPARISON,
+      color: EMPHASIS,
       text: labelText,
       tip,
       x1: x(median),

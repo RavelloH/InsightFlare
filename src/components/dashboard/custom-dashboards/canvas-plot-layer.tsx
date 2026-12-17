@@ -256,6 +256,43 @@ export function uniqueCategoryCells(
   return [...cells.values()];
 }
 
+/** Maps a previous-period bucket onto the current period's bucket axis.
+ * The window ends at "now", so its length is rarely a whole number of
+ * buckets: shifting by the exact window offset would land between buckets
+ * and drop every point. Shift by the nearest whole number of buckets, then
+ * snap to the closest current bucket within half a bucket (calendar months
+ * differ in length). */
+function previousBucketAligner(
+  keys: readonly Scalar[],
+  offsetMs: number,
+  referenceRows: number,
+): (time: number) => number | null {
+  const times = keys
+    .filter((key): key is number => typeof key === "number")
+    .sort((a, b) => a - b);
+  let step = Infinity;
+  for (let i = 1; i < times.length; i++)
+    step = Math.min(step, times[i]! - times[i - 1]!);
+  if (!Number.isFinite(step) || step <= 0)
+    return () => (times.length === 1 && referenceRows === 1 ? times[0]! : null);
+  const shift = Math.round(offsetMs / step) * step;
+  const known = new Set(times);
+  return (time) => {
+    const target = time + shift;
+    if (known.has(target)) return target;
+    let best: number | null = null;
+    let distance = step / 2;
+    for (const candidate of times) {
+      const gap = Math.abs(candidate - target);
+      if (gap < distance) {
+        best = candidate;
+        distance = gap;
+      }
+    }
+    return best;
+  };
+}
+
 function xKey(cell: DatasetValue, isTime: boolean) {
   if (cell.kind !== "value") return null;
   return isTime
@@ -463,15 +500,21 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
         if (oldX && (sameDuration || model.legacy)) {
           const key = `ref${idx}`;
           let populated = false;
+          const toCurrentBucket =
+            sameDuration && current && prev
+              ? previousBucketAligner(
+                  [...allRows.keys()],
+                  current.fromMs - prev.fromMs,
+                  ref.dataset.rows.length,
+                )
+              : null;
           for (const [i, row] of ref.dataset.rows.entries()) {
             const time = canvasFieldValue(oldX, row);
             const next =
-              sameDuration &&
-              current &&
-              prev &&
+              toCurrentBucket &&
               time.kind === "value" &&
               typeof time.value === "number"
-                ? time.value - prev.fromMs + current.fromMs
+                ? toCurrentBucket(time.value)
                 : model.legacy
                   ? xKey(canvasFieldValue(domain, v.dataset.rows[i]), true)
                   : null;

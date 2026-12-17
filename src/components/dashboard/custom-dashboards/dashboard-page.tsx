@@ -584,10 +584,8 @@ function DashboardBody({
     () => new Map(config.cards.map((card) => [card.id, card])),
     [config.cards],
   );
-  const showComparison = config.defaults.comparison.mode !== "off";
-  const canvasSelection = useCanvasCardSelection(
-    config.defaults.comparison.mode,
-  );
+  const canvasSelection = useCanvasCardSelection();
+  const showComparison = canvasSelection.reference !== undefined;
   const canvasHost = useMemo(
     () => dashboardCanvasReadHost(userId, dashboard.id, dashboard.revision),
     [userId, dashboard.id, dashboard.revision],

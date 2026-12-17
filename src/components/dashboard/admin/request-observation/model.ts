@@ -469,7 +469,8 @@ export const INCLUDED_POINT_COLOR = MAP_ACCENT_RGB;
 
 export const NORMAL_TRAFFIC_SHARE_COLOR = "var(--color-chart-4)";
 
-export const SUSPECTED_BOT_TRAFFIC_COLOR = "var(--color-chart-secondary-3)";
+// Gold is reserved for comparison data, so this share uses a lighter green.
+export const SUSPECTED_BOT_TRAFFIC_COLOR = "var(--color-chart-2)";
 
 export const BOT_TRAFFIC_COLOR = "var(--color-destructive)";
 

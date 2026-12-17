@@ -35,9 +35,10 @@ const CanvasRender = lazy(() =>
     default: CanvasRender,
   })),
 );
-export function useCanvasCardSelection(
-  comparison: "off" | "previous",
-): CanvasCardSelection {
+/** The header Compare button is the only switch for period comparison: a
+ * saved dashboard default never turns it on, and a card that authors its own
+ * comparison keeps it through `query.context.comparison`. */
+export function useCanvasCardSelection(): CanvasCardSelection {
   const { window, filters, scopePreference } = useDashboardQuery();
   const explicitComparison = useDashboardComparisonQuery(window, filters);
   const filterDsl = formatFilterDsl(filters);
@@ -59,7 +60,7 @@ export function useCanvasCardSelection(
     interval: window.interval,
     filterDsl,
     scopePreference,
-    comparison,
+    comparison: "off",
     ...(reference ? { reference } : {}),
   };
 }

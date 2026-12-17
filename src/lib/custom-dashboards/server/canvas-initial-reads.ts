@@ -38,7 +38,6 @@ const MAX_STREAMED_CARD_BYTES = 32 * 1024;
 export function canvasInitialCards(
   config: DashboardConfigV2,
 ): DashboardCardV2[] {
-  if (config.defaults.comparison.mode !== "off") return [];
   const cards = new Map(config.cards.map((card) => [card.id, card]));
   const layout = solveLayout(
     effectiveLayoutItems(config.layout, BASE_LAYOUT_COLUMNS),
@@ -128,7 +127,9 @@ export async function startCanvasDashboardReads(
   };
   const effectiveConfig: DashboardConfigV2 = {
     ...config,
-    defaults: { ...config.defaults, filterDsl },
+    // The header Compare button, off on first paint, is the only global
+    // comparison switch; a saved default does not turn it on.
+    defaults: { ...config.defaults, filterDsl, comparison: { mode: "off" } },
   };
   const scheduler = createCanvasRequestScheduler({ retainSettled: true });
   const reads: DeferredPrivateReads = {};

@@ -183,10 +183,9 @@ function MetricPlot(props: CanvasPlotProps) {
                 cx={60 - 48 * Math.cos(targetRatio * Math.PI)}
                 cy={58 - 48 * Math.sin(targetRatio * Math.PI)}
                 r={3}
-                fill={resolveCanvasColor({
-                  kind: "semanticRole",
-                  role: "comparison",
-                })}
+                // A target is the card's own goal, drawn like the bullet and
+                // progress target lines; gold means period comparison only.
+                fill="var(--foreground)"
               />
             ) : null}
           </svg>
