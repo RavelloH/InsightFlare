@@ -291,9 +291,9 @@ describe("demo dashboard store", () => {
 });
 
 describe("demo showcase", () => {
-  it("seeds complete dashboards: six personal and three for the team", () => {
+  it("seeds complete dashboards: eight personal and three for the team", () => {
     const dashboards = demoShowcaseDashboards();
-    expect(dashboards.filter((d) => d.teamId === null)).toHaveLength(6);
+    expect(dashboards.filter((d) => d.teamId === null)).toHaveLength(8);
     expect(dashboards.filter((d) => d.teamId === DEMO_TEAM_ID)).toHaveLength(3);
     for (const dashboard of dashboards) {
       expect(dashboardConfigSchema.safeParse(dashboard.config).success).toBe(

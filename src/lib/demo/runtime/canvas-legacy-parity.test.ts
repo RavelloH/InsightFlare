@@ -11,6 +11,7 @@ import {
   type CanvasCardRead,
   readCanvasCardData,
 } from "@/lib/custom-dashboards/server/card-data";
+import { instantiateTemplate } from "@/lib/custom-dashboards/templates";
 import { generateDemoTeamDashboard } from "@/lib/demo/realtime/team-dashboard";
 
 import { readDemoCanvasCardData } from "./canvas-card-data";
@@ -183,7 +184,7 @@ describe("migrated V1 Demo dashboards read the same fixture figures as V1", () =
     expect(read.datasets[0]?.rows.length).toBeGreaterThan(0);
   });
 
-  it.each(["d001", "d009"])(
+  it.each(["d007"])(
     "returns a populated 7x24 heatmap for %s",
     async (suffix) => {
       const config = showcase(suffix);
@@ -206,7 +207,35 @@ describe("migrated V1 Demo dashboards read the same fixture figures as V1", () =
   );
 
   it("does not start site-set history the per-card read budget cannot finish", async () => {
-    const config = showcase("d004");
+    const sitesConfig = instantiateTemplate(
+      {
+        id: "sites",
+        version: 1,
+        sourceSlots: ["primary"],
+        cards: [
+          {
+            visualization: "metric",
+            size: "fat",
+            options: { trend: "area" },
+            slots: {
+              value: {
+                definitionId: "traffic.visitors",
+                shape: "scalar",
+                sources: ["primary"],
+              },
+            },
+          },
+        ],
+      },
+      {
+        primary: {
+          type: "sites",
+          siteIds: ["demo-site-001", "demo-site-002", "demo-site-003"],
+        },
+      },
+    );
+    expect(sitesConfig).toBeDefined();
+    const config = migrateDashboardConfigV1(sitesConfig!);
     const card = findCard(
       config,
       (query) => query.source.type === "sites" && query.shape === "scalar",

@@ -2,7 +2,6 @@ import type {
   DashboardConfig,
   DataSource,
 } from "@/lib/custom-dashboards/contract/config";
-import { addCard } from "@/lib/custom-dashboards/editor/draft";
 import {
   type DashboardTemplate,
   findTemplate,
@@ -11,10 +10,11 @@ import {
 } from "@/lib/custom-dashboards/templates";
 
 /**
- * The public demo seeds one dashboard per built-in template, plus a
- * conversion dashboard for the features templates cannot preset (goals,
- * funnels, fixed binding filters, text). Content stays in English like the
- * rest of the demo data.
+ * The public demo seeds one dashboard per built-in template, used as is,
+ * plus a conversion dashboard for the features templates cannot preset
+ * (goals, funnels, fixed binding filters, text). Each fills four full rows
+ * of the six-column grid, like the templates. Content stays in English like
+ * the rest of the demo data.
  */
 export const DEMO_TEAM_ID = "demo-team-001";
 const CORPORATE = "demo-site-001";
@@ -29,7 +29,7 @@ const TITLES: Readonly<Record<string, string>> = {
   eventParticipation: "Event participation",
   signupToPurchase: "Signup to purchase",
   mobileSignups: "Mobile signups",
-  allSites: "All three sites",
+  mobileLcp: "Mobile LCP (p75)",
   note: "How to read this",
 };
 
@@ -188,38 +188,6 @@ function fromTemplate(
   return config;
 }
 
-/** Site comparison plus a row summing every site through one "sites" source. */
-function comparisonConfig(): DashboardConfig {
-  let config = fromTemplate("site-comparison", {
-    primary: site(STORE),
-    secondary: site(CORPORATE),
-  });
-  const all: DataSource = { type: "sites", siteIds: [CORPORATE, STORE, NEWS] };
-  const extra = fromTemplate(
-    "demo-sites",
-    { primary: all },
-    {
-      id: "demo-sites",
-      version: 1,
-      sourceSlots: ["primary"],
-      cards: (
-        ["traffic.visitors", "traffic.views", "traffic.sessions"] as const
-      ).map((definitionId, index) => ({
-        visualization: "metric",
-        size: "fat",
-        titleKey: index === 0 ? "allSites" : undefined,
-        options: { trend: "area" },
-        slots: {
-          value: { definitionId, shape: "scalar", sources: ["primary"] },
-        },
-      })),
-    },
-  );
-  for (const [index, card] of extra.cards.entries())
-    config = addCard(config, card, extra.layout.items[index]?.size);
-  return config;
-}
-
 export interface DemoShowcaseDashboard {
   readonly id: string;
   readonly teamId: string | null;
@@ -265,8 +233,11 @@ export function demoShowcaseDashboards(): DemoShowcaseDashboard[] {
     personal(
       "00000000-0000-4000-8000-00000000d004",
       "Store vs. corporate site",
-      "Two sites side by side, plus all sites combined",
-      comparisonConfig(),
+      "Two sites side by side",
+      fromTemplate("site-comparison", {
+        primary: site(STORE),
+        secondary: site(CORPORATE),
+      }),
     ),
     personal(
       "00000000-0000-4000-8000-00000000d005",
@@ -285,6 +256,18 @@ export function demoShowcaseDashboards(): DemoShowcaseDashboard[] {
       "Newsroom content",
       "What News Portal readers open and leave from",
       fromTemplate("content", { primary: site(NEWS) }),
+    ),
+    personal(
+      "00000000-0000-4000-8000-00000000d010",
+      "Newsroom readers by place",
+      "Where News Portal readers live and which languages they read in",
+      fromTemplate("geography", { primary: site(NEWS) }),
+    ),
+    personal(
+      "00000000-0000-4000-8000-00000000d011",
+      "Store today",
+      "E-Commerce Store visitors right now and what brought them today",
+      fromTemplate("today", { primary: site(STORE) }),
     ),
     {
       id: "00000000-0000-4000-8000-00000000d002",

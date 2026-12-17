@@ -111,12 +111,12 @@ async function legacyCategory(
     );
 }
 
-it("preserves all nine migrated legacy Demo dashboards through the browser Worker card route", async () => {
+it("preserves all eleven migrated legacy Demo dashboards through the browser Worker card route", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(nowMs);
   try {
     const fixtures = demoShowcaseDashboards();
-    expect(fixtures).toHaveLength(9);
+    expect(fixtures).toHaveLength(11);
     const categoryChecks = new Set<string>();
     const represented = new Set<string>();
     let checkedCards = 0;
@@ -305,7 +305,7 @@ it("preserves all nine migrated legacy Demo dashboards through the browser Worke
         }
       }
     }
-    expect(checkedCards).toBe(103);
+    expect(checkedCards).toBe(130);
     expect(represented.size).toBe(16);
     expect(categoryChecks.has("event.name")).toBe(true);
     expect(categoryChecks.size).toBeGreaterThan(10);

@@ -375,13 +375,78 @@ export interface CanvasShowcase {
 const prefix = "00000000-0000-4000-8000-00000000c";
 export const CANVAS_STRESS_DASHBOARD_ID = prefix + "999";
 export const CANVAS_POOL_PROOF_DASHBOARD_ID = prefix + "998";
+export const CANVAS_GALLERY_DASHBOARD_ID = prefix + "000";
+/**
+ * The personal dashboard list shows one gallery with every card type. The
+ * per-category pages, size proofs, stress and pool fixtures stay reachable
+ * by id for tests and QA gates but are left out of the list.
+ */
 export function isHiddenCanvasShowcase(id: string): boolean {
   return (
     id === CANVAS_STRESS_DASHBOARD_ID ||
     id === CANVAS_POOL_PROOF_DASHBOARD_ID ||
-    isCanvasSizeProofDashboard(id)
+    isCanvasSizeProofDashboard(id) ||
+    isCanvasCategoryDashboard(id)
   );
 }
+export function isCanvasCategoryDashboard(id: string): boolean {
+  return /^00000000-0000-4000-8000-00000000c00[1-8]$/.test(id);
+}
+
+/**
+ * The gallery's reading order and sizes: grouped by kind and chosen so the
+ * six-column grid fills 23 full rows with no empty cell.
+ */
+const GALLERY_LAYOUT = [
+  ["metric", "cube"],
+  ["gauge", "cube"],
+  ["progress", "cube"],
+  ["bullet", "cube"],
+  ["metric-list", "fat"],
+  ["line", "fat"],
+  ["area", "fat"],
+  ["time-bar", "fat"],
+  ["step", "fat"],
+  ["combo", "fat"],
+  ["range-band", "fat"],
+  ["bump", "bigCube"],
+  ["streamgraph", "bigCube"],
+  ["slope", "bigCube"],
+  ["category-bar", "tall"],
+  ["ranking", "tall"],
+  ["dumbbell", "tall"],
+  ["lollipop", "tall"],
+  ["diverging-bar", "tall"],
+  ["range-bar", "tall"],
+  ["waterfall", "bigCube"],
+  ["pareto", "bigCube"],
+  ["radar", "bigCube"],
+  ["treemap", "bigCube"],
+  ["sunburst", "bigCube"],
+  ["pie", "cube"],
+  ["donut", "cube"],
+  ["waffle", "cube"],
+  ["ratio-bar", "cube"],
+  ["icicle", "bigCube"],
+  ["mosaic", "bigCube"],
+  ["histogram", "bigCube"],
+  ["box-plot", "bigCube"],
+  ["violin", "bigCube"],
+  ["histogram-2d", "bigCube"],
+  ["scatter", "bigCube"],
+  ["bubble", "bigCube"],
+  ["cdf", "fat"],
+  ["density", "fat"],
+  ["heatmap", "bigCube"],
+  ["bubble-matrix", "bigCube"],
+  ["calendar-heatmap", "bigCube"],
+  ["geo-map", "bigCube"],
+  ["funnel", "bigCube"],
+  ["retention", "bigCube"],
+  ["table", "bigCube"],
+  ["pivot-table", "bigCube"],
+  ["text", "bigCube"],
+] as const;
 export function isCanvasSizeProofDashboard(id: string): boolean {
   return /^00000000-0000-4000-8000-00000000c10[1-8]$/.test(id);
 }
@@ -459,6 +524,24 @@ export function demoCanvasShowcases(): CanvasShowcase[] {
   });
   if (serializeDashboardConfigV2(stress) === null)
     throw Error("Canvas stress fixture exceeds the production byte budget");
+  if (
+    GALLERY_LAYOUT.length !== cards.length ||
+    GALLERY_LAYOUT.some(
+      ([id, size]) =>
+        !cards.some((card) => card.id === id) ||
+        !getCanvasPreset(id)?.allowedSizes.includes(size),
+    )
+  )
+    throw Error("Canvas gallery must show every preset in an allowed size");
+  const gallery = dashboardConfigV2Schema.parse({
+    version: 2,
+    defaults: { range: { preset: "7d" } },
+    cards,
+    layout: {
+      baseColumns: 6,
+      items: GALLERY_LAYOUT.map(([cardId, size]) => ({ cardId, size })),
+    },
+  });
   const pool = dashboardConfigV2Schema.parse({
     version: 2,
     defaults: { range: { preset: "7d" } },
@@ -498,6 +581,13 @@ export function demoCanvasShowcases(): CanvasShowcase[] {
     ],
   });
   return [
+    {
+      id: CANVAS_GALLERY_DASHBOARD_ID,
+      name: "All card types",
+      description:
+        "Every card type on one page, grouped by kind, with demo observations.",
+      config: gallery,
+    },
     ...dashboards,
     {
       id: CANVAS_STRESS_DASHBOARD_ID,
