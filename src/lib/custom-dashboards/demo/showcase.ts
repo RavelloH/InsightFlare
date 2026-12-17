@@ -30,6 +30,8 @@ const TITLES: Readonly<Record<string, string>> = {
   signupToPurchase: "Signup to purchase",
   mobileSignups: "Mobile signups",
   mobileLcp: "Mobile LCP (p75)",
+  mobileInp: "Mobile INP (p75)",
+  mobileCls: "Mobile CLS (p75)",
   note: "How to read this",
 };
 
@@ -56,6 +58,7 @@ const goal = (
 
 const funnel = (funnelId: string): TemplateCard => ({
   visualization: "funnel",
+  // Four steps need the large size to stay readable.
   size: "bigCube",
   slots: {
     steps: {
@@ -63,6 +66,26 @@ const funnel = (funnelId: string): TemplateCard => ({
       shape: "ordered-steps",
       sources: ["primary"],
       sourceParams: { funnelId },
+    },
+  },
+});
+
+const goalSeries = (
+  definitionId: string,
+  goalId: string,
+  style: "area" | "line" | "bar",
+  size: "fat" | "bigCube",
+): TemplateCard => ({
+  visualization: "time-series",
+  size,
+  options: { style },
+  slots: {
+    series: {
+      definitionId,
+      shape: "time-series",
+      semanticParams: { basis: "sessions" },
+      sources: ["primary"],
+      sourceParams: { goalId },
     },
   },
 });
@@ -124,19 +147,20 @@ const CONVERSIONS: DashboardTemplate = {
         },
       },
     }),
-    funnel("demo-funnel-signup"),
+    // The checkout funnel leads; the goal trends sit beside it.
     funnel("demo-funnel-checkout"),
+    goalSeries("goal.conversion-rate", "demo-goal-signup", "area", "fat"),
+    goalSeries("goal.conversion-rate", "demo-goal-purchase", "line", "fat"),
+    goalSeries("goal.converted", "demo-goal-purchase", "bar", "fat"),
     {
       visualization: "time-series",
-      size: "bigCube",
-      options: { style: "area" },
+      size: "fat",
+      options: { style: "bar" },
       slots: {
         series: {
-          definitionId: "goal.conversion-rate",
+          definitionId: "event.count",
           shape: "time-series",
-          semanticParams: { basis: "sessions" },
           sources: ["primary"],
-          sourceParams: { goalId: "demo-goal-signup" },
         },
       },
     },
@@ -153,13 +177,13 @@ const CONVERSIONS: DashboardTemplate = {
       },
     },
     {
-      visualization: "time-series",
+      visualization: "donut",
       size: "fat",
-      options: { style: "bar" },
       slots: {
-        series: {
-          definitionId: "event.count",
-          shape: "time-series",
+        distribution: {
+          definitionId: "traffic.sessions",
+          shape: "category-series",
+          semanticParams: { dimension: "source.channel" },
           sources: ["primary"],
         },
       },

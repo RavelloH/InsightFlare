@@ -16,8 +16,52 @@ import {
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
 import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
+import { instantiateTemplate } from "@/lib/custom-dashboards/templates";
 
-const fixtures = demoShowcaseDashboards();
+// The presets no longer use metric-list or radar, so those two old shapes
+// come from a test-only template built the way the presets were.
+const legacyOnly = instantiateTemplate(
+  {
+    id: "legacy-only",
+    version: 1,
+    sourceSlots: ["primary"],
+    cards: [
+      {
+        visualization: "metric-list",
+        size: "fat",
+        slots: {
+          duration: {
+            definitionId: "traffic.avg-duration",
+            shape: "scalar",
+            sources: ["primary"],
+          },
+          depth: {
+            definitionId: "traffic.views-per-session",
+            shape: "scalar",
+            sources: ["primary"],
+          },
+        },
+      },
+      {
+        visualization: "radar",
+        size: "bigCube",
+        slots: {
+          axes: {
+            definitionId: "traffic.visitors",
+            shape: "category-series",
+            semanticParams: { dimension: "client.browser" },
+            sources: ["primary"],
+          },
+        },
+      },
+    ],
+  },
+  { primary: { type: "site", siteId: "demo-site-001" } },
+);
+const fixtures = [
+  ...demoShowcaseDashboards(),
+  ...(legacyOnly ? [{ name: "Legacy-only shapes", config: legacyOnly }] : []),
+];
 const pairs = Object.values(VISUALIZATIONS).flatMap((type) =>
   type.sizes.map((size) => ({ type: type.type, size })),
 );

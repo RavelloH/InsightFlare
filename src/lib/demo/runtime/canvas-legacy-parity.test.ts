@@ -159,7 +159,31 @@ describe("migrated V1 Demo dashboards read the same fixture figures as V1", () =
   });
 
   it("binds a migrated radar's axis to the fixed category field", async () => {
-    const config = showcase("d009");
+    // No preset uses a radar any more, so build one the way presets did.
+    const radarConfig = instantiateTemplate(
+      {
+        id: "radar",
+        version: 1,
+        sourceSlots: ["primary"],
+        cards: [
+          {
+            visualization: "radar",
+            size: "bigCube",
+            slots: {
+              axes: {
+                definitionId: "traffic.visitors",
+                shape: "category-series",
+                semanticParams: { dimension: "client.browser" },
+                sources: ["primary"],
+              },
+            },
+          },
+        ],
+      },
+      { primary: { type: "site", siteId: "demo-site-001" } },
+    );
+    expect(radarConfig).toBeDefined();
+    const config = migrateDashboardConfigV1(radarConfig!);
     const card = config.cards.find(
       (candidate) =>
         candidate.visualization.mode === "preset" &&

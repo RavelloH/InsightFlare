@@ -173,6 +173,38 @@ const vital = (
 const vitalSeries = (id: string, size: CardSize = "bigCube") =>
   series(id, "line", { size, semanticParams: { statistic: "p75" } });
 
+/** A ratio of two filtered reads over time, e.g. the mobile share. */
+const calculatedSeries = (
+  titleKey: string,
+  operands: Record<string, Record<string, unknown>>,
+  formula: string,
+  format: "number" | "percent" | "decimal",
+  polarity: "higher-better" | "lower-better" | "neutral",
+): TemplateCard => ({
+  ...series("calculated", "line", {
+    size: "fat",
+    semanticParams: {
+      operands,
+      formula,
+      format: { kind: format, decimals: 1 },
+      polarity,
+    },
+  }),
+  titleKey,
+});
+
+const MOBILE = 'client.deviceType eq "mobile"';
+
+/** A p75 trend read on mobile only, whatever the dashboard filter says. */
+const mobileVitalSeries = (id: string, titleKey: string): TemplateCard => ({
+  ...series(id, "line", {
+    size: "fat",
+    semanticParams: { statistic: "p75" },
+    context: { filterMode: "independent", filterDsl: MOBILE },
+  }),
+  titleKey,
+});
+
 const geoMap = (definitionId = "traffic.visitors"): TemplateCard => ({
   visualization: "geo-map",
   size: "bigCube",
@@ -186,17 +218,18 @@ const heatmap = (definitionId: string, size: CardSize): TemplateCard => ({
 });
 
 /**
- * Every built-in template fills exactly four rows of the six-column grid
- * (24 cells): a row of key figures, a two-row band for the main trend and
- * breakdowns, and a closing row of supporting cards. The templates test
- * checks that first-fit placement leaves no holes.
+ * Every built-in template fills whole rows of the six-column grid with a
+ * clear hierarchy: a row of small key figures, a two-row band led by at most
+ * one large (2x2) card with medium lists and trends beside it, and a closing
+ * row of supporting cards. Large cards are never placed side by side. The
+ * templates test checks that first-fit placement leaves no holes.
  */
 export const DASHBOARD_TEMPLATES: readonly DashboardTemplate[] = [
   { id: "blank", version: 1, sourceSlots: [], cards: [] },
   {
     // Is the site healthy this week, and where is the traffic coming from?
     id: "traffic-overview",
-    version: 3,
+    version: 4,
     sourceSlots: ["primary"],
     defaultRange: "7d",
     cards: [
@@ -209,43 +242,50 @@ export const DASHBOARD_TEMPLATES: readonly DashboardTemplate[] = [
       series("traffic.visitors", "bar"),
       category("ranking", "traffic.views", "page.path", "tall"),
       category("ranking", "traffic.visitors", "source.domain", "tall"),
-      geoMap(),
+      category("ranking", "traffic.visitors", "geo.country", "tall"),
+      category("ratio-bar", "traffic.visitors", "client.deviceType", "tall"),
       category("donut", "traffic.visitors", "source.channel", "fat"),
-      category("ratio-bar", "traffic.visitors", "client.deviceType", "fat"),
-      category("ranking", "traffic.visitors", "geo.country", "fat"),
+      category("ranking", "traffic.sessions", "page.entry", "fat"),
+      category("ranking", "traffic.visitors", "client.browser", "fat"),
     ],
   },
   {
     // Which pages are read, how people enter and leave, and when they read.
     id: "content",
-    version: 3,
+    version: 4,
     sourceSlots: ["primary"],
     defaultRange: "30d",
     cards: [
       metric("traffic.views", "area"),
+      metric("traffic.visitors"),
+      metric("traffic.sessions"),
       metric("traffic.views-per-session"),
-      metric("traffic.avg-duration"),
+      // The time-on-page trend has its own card below.
+      metric("traffic.avg-duration", "off"),
       metric("traffic.bounce-rate"),
-      series("traffic.views", "bar", { size: "fat" }),
       category("table", "traffic.views", "page.path", "bigCube"),
+      category("ranking", "traffic.views", "page.title", "tall"),
       category("ranking", "traffic.sessions", "page.entry", "tall"),
       category("ranking", "traffic.sessions", "page.exit", "tall"),
-      heatmap("traffic.views", "bigCube"),
-      series("traffic.bounce-rate", "line", { size: "fat" }),
+      category("ratio-bar", "traffic.views", "client.deviceType", "tall"),
+      series("traffic.views", "bar", { size: "fat" }),
+      heatmap("traffic.views", "fat"),
       series("traffic.avg-duration", "line", { size: "fat" }),
-      category("ranking", "traffic.visitors", "source.domain", "fat"),
     ],
   },
   {
     // Which channels and referrers bring visitors, and where they land.
     id: "acquisition",
-    version: 3,
+    version: 4,
     sourceSlots: ["primary"],
     defaultRange: "30d",
     cards: [
       metric("traffic.visitors", "area"),
       metric("traffic.sessions"),
-      metric("traffic.bounce-rate"),
+      metric("traffic.views"),
+      // The bounce-rate trend has its own card below.
+      metric("traffic.bounce-rate", "off"),
+      metric("traffic.avg-duration"),
       calculated(
         "viewsPerVisitor",
         {
@@ -256,53 +296,53 @@ export const DASHBOARD_TEMPLATES: readonly DashboardTemplate[] = [
         "decimal",
         "higher-better",
       ),
-      category("donut", "traffic.visitors", "source.channel", "fat"),
-      series("traffic.visitors", "bar"),
-      category("ranking", "traffic.visitors", "source.domain", "tall"),
+      category("table", "traffic.visitors", "source.domain", "bigCube"),
       category("ranking", "traffic.visitors", "source.link", "tall"),
-      category("table", "traffic.sessions", "page.entry", "bigCube"),
+      category("ranking", "traffic.sessions", "page.entry", "tall"),
+      category("donut", "traffic.visitors", "source.channel", "fat"),
+      series("traffic.visitors", "bar", { size: "fat" }),
       category("ranking", "traffic.visitors", "geo.country", "fat"),
       category("ratio-bar", "traffic.visitors", "client.deviceType", "fat"),
       series("traffic.bounce-rate", "line", { size: "fat" }),
     ],
   },
   {
-    // Who the visitors are: devices, software, languages and places.
+    // Who the visitors are and what they browse with; places live in the
+    // geography template.
     id: "audience",
-    version: 2,
+    version: 3,
     sourceSlots: ["primary"],
     defaultRange: "30d",
     cards: [
       metric("traffic.visitors", "area"),
+      metric("traffic.views"),
       metric("traffic.sessions"),
-      calculated(
+      metric("traffic.avg-duration"),
+      metric("traffic.bounce-rate"),
+      metric("traffic.views-per-session"),
+      category("table", "traffic.visitors", "client.browser", "bigCube"),
+      category("ranking", "traffic.visitors", "client.osVersion", "tall"),
+      category("ranking", "traffic.visitors", "client.screenSize", "tall"),
+      category("ranking", "traffic.visitors", "client.language", "tall"),
+      category("ratio-bar", "traffic.visitors", "client.deviceType", "tall"),
+      series("traffic.visitors", "bar", { size: "fat" }),
+      calculatedSeries(
         "mobileShare",
         {
-          A: {
-            definitionId: "traffic.visitors",
-            filterDsl: 'client.deviceType eq "mobile"',
-          },
+          A: { definitionId: "traffic.visitors", filterDsl: MOBILE },
           B: { definitionId: "traffic.visitors" },
         },
         "A / B",
         "percent",
         "neutral",
       ),
-      metric("traffic.avg-duration"),
-      category("ratio-bar", "traffic.visitors", "client.deviceType", "fat"),
-      geoMap(),
-      category("ranking", "traffic.visitors", "client.language", "tall"),
-      category("ranking", "traffic.visitors", "client.osVersion", "tall"),
-      category("radar", "traffic.visitors", "client.browser", "bigCube"),
-      category("ranking", "traffic.visitors", "client.screenSize", "fat"),
-      category("ranking", "traffic.visitors", "geo.city", "fat"),
-      category("ranking", "traffic.visitors", "geo.organization", "fat"),
+      category("ranking", "traffic.visitors", "geo.country", "fat"),
     ],
   },
   {
     // What visitors do on the site, and whether they come back.
     id: "engagement",
-    version: 2,
+    version: 3,
     sourceSlots: ["primary"],
     defaultRange: "30d",
     cards: [
@@ -319,10 +359,9 @@ export const DASHBOARD_TEMPLATES: readonly DashboardTemplate[] = [
         "higher-better",
       ),
       metric("event.sessions"),
-      metric("event.avg-per-session", "off"),
-      metric("event.types", "off"),
-      series("event.count", "bar"),
-      category("ranking", "event.count", "event.name", "bigCube"),
+      // These two trends have their own cards below.
+      metric("traffic.avg-duration", "off"),
+      metric("traffic.views-per-session", "off"),
       {
         visualization: "retention",
         size: "bigCube",
@@ -332,68 +371,84 @@ export const DASHBOARD_TEMPLATES: readonly DashboardTemplate[] = [
           }),
         },
       },
+      category("ranking", "event.count", "event.name", "tall"),
+      category("ranking", "traffic.sessions", "page.exit", "tall"),
+      series("event.count", "bar", { size: "fat" }),
       series("traffic.avg-duration", "line", { size: "fat" }),
       series("traffic.views-per-session", "line", { size: "fat" }),
       series("traffic.bounce-rate", "line", { size: "fat" }),
+      category("ranking", "traffic.views", "page.path", "fat"),
     ],
   },
   {
     // Do pages feel fast? p75 against the Core Web Vitals thresholds.
     id: "web-vitals",
-    version: 2,
+    version: 3,
     sourceSlots: ["primary"],
     defaultRange: "30d",
     cards: [
-      vital("performance.lcp"),
-      vital("performance.inp"),
-      vital("performance.cls"),
-      vital("performance.fcp"),
-      vital("performance.ttfb"),
+      // Each trend has its own card below, so the figures stay plain.
+      vital("performance.lcp", "off"),
+      vital("performance.inp", "off"),
+      vital("performance.cls", "off"),
+      vital("performance.fcp", "off"),
+      vital("performance.ttfb", "off"),
       {
         ...vital("performance.lcp", "sparkline", {
-          context: {
-            filterMode: "independent",
-            filterDsl: 'client.deviceType eq "mobile"',
-          },
+          context: { filterMode: "independent", filterDsl: MOBILE },
         }),
         titleKey: "mobileLcp",
       },
       vitalSeries("performance.lcp"),
-      vitalSeries("performance.inp"),
-      vitalSeries("performance.cls"),
+      vitalSeries("performance.inp", "fat"),
+      vitalSeries("performance.cls", "fat"),
       vitalSeries("performance.fcp", "fat"),
       vitalSeries("performance.ttfb", "fat"),
-      // The pages whose experience matters most.
-      category("ranking", "traffic.views", "page.path", "fat"),
+      mobileVitalSeries("performance.inp", "mobileInp"),
+      mobileVitalSeries("performance.cls", "mobileCls"),
+      // How much of the traffic the mobile figures speak for.
+      category("ratio-bar", "traffic.visitors", "client.deviceType", "fat"),
     ],
   },
   {
     // Two sites side by side on the same scale.
     id: "site-comparison",
-    version: 3,
+    version: 4,
     sourceSlots: ["primary", "secondary"],
     defaultRange: "30d",
     cards: [
       series("traffic.visitors", "line", { sources: ["primary", "secondary"] }),
-      series("traffic.views", "line", { sources: ["primary", "secondary"] }),
-      compareBars("client.deviceType", "tall", "traffic.visitors"),
-      compareBars("source.channel", "tall", "traffic.visitors"),
-      compareBars("geo.country", "bigCube", "traffic.visitors"),
-      compareBars("client.browser", "bigCube", "traffic.visitors"),
-      series("traffic.bounce-rate", "line", {
-        size: "fat",
-        sources: ["primary", "secondary"],
-      }),
-      series("traffic.avg-duration", "line", {
-        size: "fat",
-        sources: ["primary", "secondary"],
-      }),
+      ...(
+        [
+          "traffic.views",
+          "traffic.bounce-rate",
+          "traffic.avg-duration",
+          "traffic.views-per-session",
+        ] as const
+      ).map((definitionId) =>
+        series(definitionId, "line", {
+          size: "fat",
+          sources: ["primary", "secondary"],
+        }),
+      ),
+      ...(
+        [
+          "client.deviceType",
+          "source.channel",
+          "geo.country",
+          "client.browser",
+          "client.osVersion",
+          "client.language",
+        ] as const
+      ).map((dimension) => compareBars(dimension, "tall", "traffic.visitors")),
     ],
   },
   {
     // The whole team at once, and which member sites carry it.
+    // Three rows: team sources offer few breakdowns, and a fourth row would
+    // only repeat the site table.
     id: "team-overview",
-    version: 4,
+    version: 5,
     sourceSlots: ["team"],
     defaultRange: "30d",
     cards: [
@@ -402,26 +457,13 @@ export const DASHBOARD_TEMPLATES: readonly DashboardTemplate[] = [
       // Team totals have no series beyond visitors and views.
       metric("traffic.sessions", "off", { source: "team" }),
       metric("traffic.bounce-rate", "off", { source: "team" }),
-      {
-        visualization: "metric-list",
-        size: "fat",
-        slots: Object.fromEntries(
-          [
-            "traffic.avg-duration",
-            "traffic.views-per-session",
-            "traffic.bounces",
-          ].map((definitionId, index) => [
-            `metric-${index + 1}`,
-            slot(definitionId, "scalar", "team"),
-          ]),
-        ),
-      },
-      series("traffic.visitors", "bar", { sources: ["team"] }),
-      series("traffic.views", "bar", { sources: ["team"] }),
+      metric("traffic.avg-duration", "off", { source: "team" }),
+      metric("traffic.views-per-session", "off", { source: "team" }),
       category("table", "traffic.visitors", "site", "bigCube", "team"),
+      series("traffic.visitors", "bar", { size: "fat", sources: ["team"] }),
+      series("traffic.views", "bar", { size: "fat", sources: ["team"] }),
       category("donut", "traffic.visitors", "site", "fat", "team"),
       category("ratio-bar", "traffic.views", "site", "fat", "team"),
-      category("ranking", "traffic.sessions", "site", "fat", "team"),
     ],
   },
   {
@@ -449,7 +491,7 @@ export const DASHBOARD_TEMPLATES: readonly DashboardTemplate[] = [
   {
     // A launch or campaign day: who is here now and what brought them.
     id: "today",
-    version: 1,
+    version: 2,
     sourceSlots: ["primary"],
     defaultRange: "today",
     cards: [
@@ -462,8 +504,9 @@ export const DASHBOARD_TEMPLATES: readonly DashboardTemplate[] = [
       series("traffic.visitors", "bar"),
       category("ranking", "traffic.views", "page.path", "tall"),
       category("ranking", "traffic.visitors", "source.domain", "tall"),
-      category("ranking", "traffic.visitors", "source.link", "bigCube"),
-      category("ranking", "event.count", "event.name", "fat"),
+      category("ranking", "traffic.visitors", "source.link", "tall"),
+      category("ranking", "event.count", "event.name", "tall"),
+      category("donut", "traffic.visitors", "source.channel", "fat"),
       category("ratio-bar", "traffic.visitors", "client.deviceType", "fat"),
       category("ranking", "traffic.visitors", "geo.country", "fat"),
     ],

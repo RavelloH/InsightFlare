@@ -15,6 +15,7 @@ import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
 import {
   incompleteCardIds,
   unsupportedSizeCardIds,
+  VISUALIZATIONS,
 } from "@/lib/custom-dashboards/contract/visualizations";
 import {
   DEMO_TEAM_ID,
@@ -307,8 +308,13 @@ describe("demo showcase", () => {
         d.config.cards.map((card) => card.visualization.type),
       ),
     );
-    // Every visualization appears somewhere in the demo.
-    expect(types.size).toBe(14);
+    // Every visualization but metric-list and radar appears in these
+    // dashboards; those two are shown by the "All card types" showcase.
+    expect([...types].sort()).toEqual(
+      Object.keys(VISUALIZATIONS)
+        .filter((type) => type !== "metric-list" && type !== "radar")
+        .sort(),
+    );
   });
 
   it("lets the demo user view and delete, but not edit, a shared dashboard", () => {
