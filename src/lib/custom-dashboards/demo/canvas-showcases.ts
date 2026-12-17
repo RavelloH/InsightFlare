@@ -10,6 +10,7 @@ import {
   type PresetCategory,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
 
+import { canvasDevFixtures } from "./canvas-dev-fixtures";
 import {
   canvasCard,
   canvasCount,
@@ -951,6 +952,8 @@ export function demoCanvasShowcases(): CanvasShowcase[] {
       config: gallery,
     },
     ...pages,
+    // TEMPORARY development pages; remove with canvas-dev-fixtures.ts.
+    ...canvasDevFixtures(cards),
     ...dashboards,
     {
       id: CANVAS_STRESS_DASHBOARD_ID,
