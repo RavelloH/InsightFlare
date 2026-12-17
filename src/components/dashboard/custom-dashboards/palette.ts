@@ -73,8 +73,11 @@ export function fewCategoryColor(slot: number): string {
   return SOURCE_COLORS[slot % FEW_CATEGORY_LIMIT] ?? SINGLE_SERIES_COLOR;
 }
 
-/** A lone comparison series keeps the established amber. */
-export const COMPARISON_SERIES_COLOR = "var(--color-chart-secondary)";
+/**
+ * A lone comparison series takes gold step 3, the same step a lone green
+ * series takes ({@link SINGLE_SERIES_COLOR}).
+ */
+export const COMPARISON_SERIES_COLOR = "var(--color-chart-secondary-3)";
 
 /** Deep and light golds alternate, mirroring the green source order. */
 const COMPARISON_COLORS = [

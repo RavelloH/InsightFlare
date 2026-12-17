@@ -4,8 +4,10 @@ import { useLiveSearchParams } from "@/lib/dashboard/client/history";
 import { parseDashboardComparisonSearchParams } from "@/lib/dashboard/filter-state";
 import type { AppMessages } from "@/lib/i18n/messages";
 
-/** Amber is reserved for the comparison side, as on the analysis pages. */
-export const COMPARISON_COLOR = "var(--color-chart-secondary)";
+import { COMPARISON_SERIES_COLOR } from "./palette";
+
+/** Gold is reserved for the comparison side, at the same step as single green series. */
+export const COMPARISON_COLOR = COMPARISON_SERIES_COLOR;
 
 /**
  * Whether the header's Compare control is on, and how to name its series.

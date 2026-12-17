@@ -23,6 +23,7 @@ import {
   formatCanvasFieldCell,
 } from "./canvas-view-model";
 import { formatDefinitionValue } from "./format";
+import { COMPARISON_SERIES_COLOR } from "./palette";
 
 /** Signed percentage like the V1 tiles ("+3.2%", "-1.4%", flat "0.0%");
  * a local copy so this chunk does not pull in the V1 data hooks. */
@@ -33,7 +34,7 @@ export function formatCanvasSignedChange(change: number): string {
 }
 
 /** The comparison amber the V1 tiles use for reference trends and bars. */
-export const CANVAS_LEGACY_COMPARISON_COLOR = "var(--color-chart-secondary)";
+export const CANVAS_LEGACY_COMPARISON_COLOR = COMPARISON_SERIES_COLOR;
 
 /**
  * V1-style readable display text for a metric value. Only presentation: the
