@@ -404,9 +404,6 @@ export async function handleDemoCanvasCardData(input: {
           providerExecutions++;
         },
         onItem: input.onItem,
-        // One Worker thread: settle cards in screen order so each card shows
-        // as soon as it is ready instead of all at the end of the batch.
-        sequential: true,
       },
     );
     // Fixture-only execution counter, observed by the real browser Worker proof.
