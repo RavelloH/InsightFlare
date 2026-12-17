@@ -219,9 +219,10 @@ const heatmap = (definitionId: string, size: CardSize): TemplateCard => ({
 
 /**
  * Every built-in template fills whole rows of the six-column grid with a
- * clear hierarchy: a row of small key figures, a two-row band led by at most
- * one large (2x2) card with medium lists and trends beside it, and a closing
- * row of supporting cards. Large cards are never placed side by side. The
+ * clear hierarchy: a row of small key figures, then bands of lists, trends
+ * and breakdowns. A card's size follows how much it has to show: long
+ * values such as paths, titles and links get a large (2x2) card so a row
+ * shows them whole, while short breakdowns stay medium or wide. The
  * templates test checks that first-fit placement leaves no holes.
  */
 export const DASHBOARD_TEMPLATES: readonly DashboardTemplate[] = [
@@ -229,7 +230,7 @@ export const DASHBOARD_TEMPLATES: readonly DashboardTemplate[] = [
   {
     // Is the site healthy this week, and where is the traffic coming from?
     id: "traffic-overview",
-    version: 4,
+    version: 5,
     sourceSlots: ["primary"],
     defaultRange: "7d",
     cards: [
@@ -241,51 +242,55 @@ export const DASHBOARD_TEMPLATES: readonly DashboardTemplate[] = [
       metric("traffic.views-per-session"),
       series("traffic.visitors", "bar"),
       category("ranking", "traffic.views", "page.path", "tall"),
+      category("ranking", "traffic.sessions", "page.entry", "tall"),
       category("ranking", "traffic.visitors", "source.domain", "tall"),
       category("ranking", "traffic.visitors", "geo.country", "tall"),
-      category("ratio-bar", "traffic.visitors", "client.deviceType", "tall"),
+      category("ratio-bar", "traffic.visitors", "client.deviceType", "fat"),
       category("donut", "traffic.visitors", "source.channel", "fat"),
-      category("ranking", "traffic.sessions", "page.entry", "fat"),
       category("ranking", "traffic.visitors", "client.browser", "fat"),
     ],
   },
   {
     // Which pages are read, how people enter and leave, and when they read.
     id: "content",
-    version: 4,
+    version: 5,
     sourceSlots: ["primary"],
     defaultRange: "30d",
+    // Five rows: page titles run long, and the reading trend and the
+    // weekly heatmap each need room for their detail.
     cards: [
       metric("traffic.views", "area"),
       metric("traffic.visitors"),
       metric("traffic.sessions"),
       metric("traffic.views-per-session"),
+      metric("traffic.bounce-rate"),
       // The time-on-page trend has its own card below.
       metric("traffic.avg-duration", "off"),
-      metric("traffic.bounce-rate"),
       category("table", "traffic.views", "page.path", "bigCube"),
-      category("ranking", "traffic.views", "page.title", "tall"),
+      category("ranking", "traffic.views", "page.title", "bigCube"),
       category("ranking", "traffic.sessions", "page.entry", "tall"),
       category("ranking", "traffic.sessions", "page.exit", "tall"),
-      category("ratio-bar", "traffic.views", "client.deviceType", "tall"),
-      series("traffic.views", "bar", { size: "fat" }),
-      heatmap("traffic.views", "fat"),
+      series("traffic.views", "bar"),
+      heatmap("traffic.views", "bigCube"),
       series("traffic.avg-duration", "line", { size: "fat" }),
+      category("ratio-bar", "traffic.views", "client.deviceType", "fat"),
     ],
   },
   {
     // Which channels and referrers bring visitors, and where they land.
     id: "acquisition",
-    version: 4,
+    version: 5,
     sourceSlots: ["primary"],
     defaultRange: "30d",
+    // Five rows: referrer links and landing paths run long, so they get
+    // large cards beside the referring domains.
     cards: [
       metric("traffic.visitors", "area"),
       metric("traffic.sessions"),
       metric("traffic.views"),
+      metric("traffic.avg-duration"),
       // The bounce-rate trend has its own card below.
       metric("traffic.bounce-rate", "off"),
-      metric("traffic.avg-duration"),
       calculated(
         "viewsPerVisitor",
         {
@@ -297,10 +302,10 @@ export const DASHBOARD_TEMPLATES: readonly DashboardTemplate[] = [
         "higher-better",
       ),
       category("table", "traffic.visitors", "source.domain", "bigCube"),
-      category("ranking", "traffic.visitors", "source.link", "tall"),
-      category("ranking", "traffic.sessions", "page.entry", "tall"),
+      category("ranking", "traffic.visitors", "source.link", "bigCube"),
+      category("ranking", "traffic.sessions", "page.entry", "bigCube"),
+      series("traffic.visitors", "bar"),
       category("donut", "traffic.visitors", "source.channel", "fat"),
-      series("traffic.visitors", "bar", { size: "fat" }),
       category("ranking", "traffic.visitors", "geo.country", "fat"),
       category("ratio-bar", "traffic.visitors", "client.deviceType", "fat"),
       series("traffic.bounce-rate", "line", { size: "fat" }),
@@ -491,9 +496,11 @@ export const DASHBOARD_TEMPLATES: readonly DashboardTemplate[] = [
   {
     // A launch or campaign day: who is here now and what brought them.
     id: "today",
-    version: 2,
+    version: 3,
     sourceSlots: ["primary"],
     defaultRange: "today",
+    // Five rows: the visited paths and referrer links run long and get large
+    // cards; landing pages close the gap the two large cards leave.
     cards: [
       metric("realtime.active-visitors", "off"),
       metric("traffic.visitors", "area"),
@@ -502,13 +509,14 @@ export const DASHBOARD_TEMPLATES: readonly DashboardTemplate[] = [
       metric("traffic.bounce-rate"),
       metric("traffic.avg-duration"),
       series("traffic.visitors", "bar"),
-      category("ranking", "traffic.views", "page.path", "tall"),
+      category("ranking", "traffic.views", "page.path", "bigCube"),
+      category("ranking", "traffic.visitors", "source.link", "bigCube"),
       category("ranking", "traffic.visitors", "source.domain", "tall"),
-      category("ranking", "traffic.visitors", "source.link", "tall"),
       category("ranking", "event.count", "event.name", "tall"),
       category("donut", "traffic.visitors", "source.channel", "fat"),
       category("ratio-bar", "traffic.visitors", "client.deviceType", "fat"),
       category("ranking", "traffic.visitors", "geo.country", "fat"),
+      category("ranking", "traffic.sessions", "page.entry", "fat"),
     ],
   },
 ];

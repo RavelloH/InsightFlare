@@ -2,12 +2,18 @@ import { type ReactNode, useCallback } from "react";
 import { FlagIcon } from "@insightflare/product-ui/flag-icon";
 
 import { TrafficChannelIcon } from "@/components/dashboard/common/traffic-channel-icon";
+import { GeoPlaceLabel } from "@/components/dashboard/custom-dashboards/geo-place-label";
 import { resolveDeviceTypeMeta } from "@/components/dashboard/journeys/journey-display";
+import {
+  resolveGeoCityBreadcrumbData,
+  resolveGeoRegionBreadcrumbData,
+} from "@/components/dashboard/site-pages/overview/overview-filter-model";
 import {
   DomainOrUrlIcon,
   resolveBrowserLogoIconName,
   resolveOsLogoIconName,
   resolveTechnologyIconSource,
+  resolveTimezoneDisplayLabel,
 } from "@/components/dashboard/site-pages/overview/overview-labels";
 import { sanitizeHostname } from "@/components/dashboard/site-pages/overview/overview-url";
 import {
@@ -30,6 +36,13 @@ export interface CategoryPresentation {
   readonly icon: ReactNode;
   /** Paths, hosts and event names read better in the mono face. */
   readonly mono: boolean;
+  /**
+   * A richer label for list rows, drawn in place of `label` and `icon`:
+   * regions and cities show a flag and the place's own name, translated
+   * once the row scrolls into view. `label`
+   * stays the plain text for charts, legends and exports.
+   */
+  readonly node?: ReactNode;
 }
 
 const DIRECT_VALUES = new Set(["", "__direct__"]);
@@ -188,6 +201,67 @@ export function useCategoryPresentation(
             icon: null,
             mono: false,
           };
+        // Region and city values arrive as "CC::STATE::Name[::City]", the
+        // same keys the overview reads, so they share its labels.
+        case "geo.region": {
+          const region = resolveGeoRegionBreadcrumbData(value, locale, unknown);
+          const crumb = region.breadcrumb;
+          return {
+            label: region.displayLabel,
+            icon: null,
+            mono: false,
+            node: (
+              <GeoPlaceLabel
+                locale={locale}
+                countryLabel={crumb.countryLabel}
+                countryIconName={crumb.countryIconName}
+                regionLabel={crumb.regionLabel}
+                countryCode={crumb.countryCode}
+                stateCode={crumb.stateCode}
+                hideRegion={crumb.hideRegion}
+              />
+            ),
+          };
+        }
+        case "geo.city": {
+          const city = resolveGeoCityBreadcrumbData(value, locale, unknown);
+          const crumb = city.breadcrumb;
+          return {
+            label: city.displayLabel,
+            icon: null,
+            mono: false,
+            ...(crumb
+              ? {
+                  node: (
+                    <GeoPlaceLabel
+                      locale={locale}
+                      countryLabel={crumb.countryLabel}
+                      countryIconName={crumb.countryIconName}
+                      regionLabel={crumb.regionLabel}
+                      cityLabel={crumb.cityLabel}
+                      countryCode={crumb.countryCode}
+                      stateCode={crumb.stateCode}
+                      cityNameDefault={crumb.cityNameDefault}
+                      hideRegion={crumb.hideRegion}
+                      hideCity={crumb.hideCity}
+                    />
+                  ),
+                }
+              : {}),
+          };
+        }
+        case "geo.timezone":
+          return {
+            label: resolveTimezoneDisplayLabel({
+              value,
+              locale,
+              unknownLabel: unknown,
+              timestampMs: Date.now(),
+              timezoneDeltaVsLocal: messages.geo.timezoneDeltaVsLocal,
+            }),
+            icon: null,
+            mono: false,
+          };
         default:
           return { label: value || unknown, icon: null, mono: false };
       }
@@ -204,6 +278,16 @@ export function CategoryLabel({
   readonly presentation: CategoryPresentation;
   readonly className?: string;
 }) {
+  if (presentation.node) {
+    return (
+      <span
+        className={cn("block min-w-0 overflow-hidden", className)}
+        title={presentation.label}
+      >
+        {presentation.node}
+      </span>
+    );
+  }
   return (
     <span className={cn("flex min-w-0 items-center gap-2", className)}>
       {presentation.icon ? (

@@ -305,7 +305,7 @@ it("preserves all eleven migrated legacy Demo dashboards through the browser Wor
         }
       }
     }
-    expect(checkedCards).toBe(147);
+    expect(checkedCards).toBe(148);
     // Every preset but metric-list and radar, which the presets no longer
     // use; the "All card types" showcase still exercises both.
     expect(represented.size).toBe(14);
