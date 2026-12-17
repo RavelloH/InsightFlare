@@ -5,7 +5,10 @@ import { canvasBarsScene } from "@/components/dashboard/custom-dashboards/canvas
 import { CanvasCartesianPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-cartesian";
 import { canvasDistributionScene } from "@/components/dashboard/custom-dashboards/canvas-plot-distribution";
 import { canvasPairsScene } from "@/components/dashboard/custom-dashboards/canvas-plot-pairs";
-import { CanvasSpatialPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-spatial";
+import {
+  canvasHierarchyScene,
+  CanvasSpatialPlot,
+} from "@/components/dashboard/custom-dashboards/canvas-plot-spatial";
 import { canvasXyScene } from "@/components/dashboard/custom-dashboards/canvas-plot-xy";
 import { CanvasRender } from "@/components/dashboard/custom-dashboards/canvas-render";
 import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
@@ -152,20 +155,20 @@ describe("Canvas plot rendered coordinates", () => {
       };
       const model = buildCanvasViewModel(visual, [partition], [], "bigCube");
       expect(model.issues).toEqual([]);
-      return renderToStaticMarkup(
-        <CanvasSpatialPlot
-          model={model}
-          messages={messages}
-          locale="en"
-          size="bigCube"
-          focus
-        />,
-      );
+      const scene = canvasHierarchyScene({
+        model,
+        messages,
+        locale: "en",
+        size: "bigCube",
+        focus: true,
+      });
+      expect(scene).not.toBeNull();
+      return scene?.nodes ?? [];
     };
     const first = draw("red", "blue");
     const reorderedColor = draw("blue", "red");
-    const fills = (html: string) =>
-      [...html.matchAll(/<rect[^>]* fill="([^"]+)"/g)].map((match) => match[1]);
+    const fills = (nodes: ReturnType<typeof draw>) =>
+      nodes.map((node) => node.color);
     expect(fills(first)).toHaveLength(2);
     expect(fills(first)[0]).not.toBe(fills(first)[1]);
     // Colors follow the mapped category, assigned by order within the card.
@@ -174,7 +177,7 @@ describe("Canvas plot rendered coordinates", () => {
       "var(--color-chart-4)",
       "var(--color-chart-1)",
     ]);
-    expect(first).toContain("status: red");
+    expect(first[0]?.tip.rows.map((row) => row.value)).toContain("status: red");
   });
 
   it("renders matrix color from the mapped field, including signed and missing marks", () => {

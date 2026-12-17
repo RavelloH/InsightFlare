@@ -1,4 +1,4 @@
-import { type ReactNode, useId } from "react";
+import { type ReactNode, useId, useMemo } from "react";
 
 import {
   createDatasetKey,
@@ -16,10 +16,14 @@ import {
   resolveCanvasColor,
 } from "./canvas-palette";
 import {
+  CanvasHierarchyPlot,
+  type HierarchyNode,
+  type HierarchyScene,
+} from "./canvas-plot-hierarchy";
+import {
   SVG_AXIS_FILL,
   SVG_AXIS_FONT,
   SVG_LEGEND_CLASS,
-  SVG_MARK_GAP,
   SvgFadeIn,
   svgFit,
   svgHeatColor,
@@ -1037,20 +1041,6 @@ function treeOf(rows: readonly WeightedLeaf[]): TreeNode {
   return root;
 }
 
-function arcPath(
-  box: Box,
-  start: number,
-  finish: number,
-  inner: number,
-  outer: number,
-): string {
-  const stop = Math.min(start + 2 * Math.PI - 1e-6, finish);
-  const point = (angle: number, radius: number) =>
-    `${box.width / 2 + Math.cos(angle) * radius} ${box.height / 2 + Math.sin(angle) * radius}`;
-  const wide = stop - start > Math.PI ? 1 : 0;
-  return `M ${point(start, outer)} A ${outer} ${outer} 0 ${wide} 1 ${point(stop, outer)} L ${point(stop, inner)} A ${inner} ${inner} 0 ${wide} 0 ${point(start, inner)} Z`;
-}
-
 /** Name and value printed inside a block when it has room, like a V1 card list. */
 function BlockLabel({
   x,
@@ -1126,7 +1116,6 @@ function hierarchyPlot(
   const tips = new Tips();
   const insideWidth = box.width - PAD * 2;
   const insideHeight = box.height - PAD * 2;
-  const radius = Math.max(16, Math.min(insideWidth, insideHeight) / 2);
   const topColor = canvasCategoryPalette(
     scope,
     [...tree.children.values()].map((item) => item.path.slice(0, 1)),
@@ -1173,31 +1162,7 @@ function hierarchyPlot(
       });
       const a = angleStart + (angleEnd - angleStart) * portion;
       const b = angleStart + (angleEnd - angleStart) * (portion + fraction);
-      if (kind === "sunburst") {
-        const hole = Math.max(8, radius * 0.28);
-        const ring = (radius - hole) / depthLimit;
-        marks.push(
-          <path
-            key={item.key}
-            role="img"
-            aria-label={text}
-            data-canvas-tip={tip}
-            d={arcPath(
-              box,
-              a,
-              b,
-              hole + depth * ring,
-              hole + (depth + 1) * ring,
-            )}
-            fill={color}
-            fillOpacity={1 - depth * 0.18}
-            stroke={SVG_MARK_GAP}
-            strokeWidth={1.5}
-            className="transition-[opacity] hover:opacity-80"
-          />,
-        );
-        draw(item, depth + 1, x, y, width, height, a, b);
-      } else if (kind === "icicle") {
+      if (kind === "icicle") {
         const rowHeight = insideHeight / depthLimit;
         const at = [
           x + width * portion,
@@ -1311,14 +1276,119 @@ function hierarchyPlot(
       </>
     ),
     legend:
-      kind === "sunburst" ||
-      (kind !== "mosaic" &&
-        [...tree.children.values()].some((item) => item.children.size > 0)) ? (
+      kind !== "mosaic" &&
+      [...tree.children.values()].some((item) => item.children.size > 0) ? (
         <SvgLegend
           items={legendItems}
           attributes={{ "data-canvas-hierarchy-legend": kind }}
         />
       ) : undefined,
+  };
+}
+
+/**
+ * Treemap and sunburst as a tree for the Recharts plot: each node with its
+ * colour, exact value and tooltip, the same way the SVG layouts read them.
+ */
+export function canvasHierarchyScene({
+  model,
+  locale,
+  focus,
+}: CanvasSpatialProps): (HierarchyScene & { cells: LabeledCell[] }) | null {
+  const kind = model.presetId;
+  if (kind !== "treemap" && kind !== "sunburst") return null;
+  const dimensions = model.roles.hierarchy ?? [];
+  const weight = model.roles.weight?.[0];
+  if (!weight || dimensions.length === 0) return null;
+  const rows = weightedRows(dimensions, weight, locale);
+  if (!rows) return null;
+  const colorField = model.roles.color?.[0];
+  if (colorField && !sameCanvasDataset([...dimensions, weight, colorField]))
+    return null;
+  const mapping = mappedColor(colorField, locale);
+  const colorByKey = new Map(
+    rows.map((row) => [row.key, mapping?.(row.source)]),
+  );
+  const tree = treeOf(rows);
+  if (!(tree.sum > 0) || !Number.isFinite(tree.sum)) return null;
+  const scope = dimensions[0]?.column.dimensionIdentity ?? "hierarchy";
+  const number = new Intl.NumberFormat(locale);
+  const share = new Intl.NumberFormat(locale, {
+    style: "percent",
+    maximumFractionDigits: 1,
+  });
+  const topColor = canvasCategoryPalette(
+    scope,
+    [...tree.children.values()].map((item) => item.path.slice(0, 1)),
+  );
+  const build = (
+    item: TreeNode,
+    depth: number,
+    parents: readonly string[],
+  ): HierarchyNode => {
+    const color = topColor(item.path.slice(0, 1)).color;
+    const appearance = colorByKey.get(item.key);
+    const shown = item.exact ?? number.format(item.sum);
+    const leaf = item.children.size === 0;
+    const fill =
+      kind === "treemap" && leaf ? (appearance?.color ?? color) : color;
+    return {
+      key: item.key,
+      name: item.label,
+      size: item.sum,
+      shown,
+      color: fill,
+      // Rings fade outwards; treemap leaves keep any mapped opacity.
+      opacity:
+        kind === "sunburst"
+          ? 1 - depth * 0.18
+          : leaf
+            ? (appearance?.opacity ?? 1)
+            : 1,
+      hatch: kind === "treemap" && leaf && !!appearance?.missing,
+      dash:
+        kind === "treemap" && leaf
+          ? strokeDash(appearance?.pattern)
+          : undefined,
+      tip: {
+        // The whole path, so a leaf like "6.3" still names its group.
+        title: [...parents, item.label].join(" / "),
+        rows: [
+          {
+            label: weight.column.label,
+            value: shown,
+            color: appearance?.color ?? color,
+          },
+          {
+            label: "%",
+            value: share.format(item.sum / tree.sum),
+            color: "transparent",
+          },
+          ...(appearance
+            ? [{ label: "", value: appearance.text, color: "transparent" }]
+            : []),
+        ],
+      },
+      children: [...item.children.values()].map((child) =>
+        build(child, depth + 1, [...parents, item.label]),
+      ),
+    };
+  };
+  const tops = [...tree.children.values()];
+  const nested = tops.some((item) => item.children.size > 0);
+  return {
+    kind,
+    nodes: tops.map((item) => build(item, 0, [])),
+    depth: Math.max(1, dimensions.length),
+    legend:
+      kind === "sunburst" || nested
+        ? tops.slice(0, focus ? 20 : 5).map((item) => ({
+            key: item.key,
+            label: item.label,
+            color: topColor(item.path.slice(0, 1)).color,
+          }))
+        : [],
+    cells: rows,
   };
 }
 
@@ -1375,5 +1445,27 @@ export function CanvasSpatialPlot(props: CanvasSpatialProps) {
   const name = props.model.presetId
     ? canvasChartLabel(props.model.presetId, props.locale)
     : props.model.family;
+  if (props.model.presetId === "treemap" || props.model.presetId === "sunburst")
+    return <HierarchyHost {...props} name={name} />;
   return <SpatialHost {...props} name={name} />;
+}
+
+function HierarchyHost(props: CanvasSpatialProps & { readonly name: string }) {
+  const scene = useMemo(() => canvasHierarchyScene(props), [props]);
+  if (!scene)
+    return (
+      <p className="p-3 text-sm text-muted-foreground" role="status">
+        —
+      </p>
+    );
+  return (
+    <div className="flex h-full min-h-0 min-w-0 flex-col">
+      <CanvasHierarchyPlot scene={scene} />
+      <AccessibleTable
+        title={props.name}
+        rows={scene.cells}
+        limit={props.focus ? 1000 : 20}
+      />
+    </div>
+  );
 }
