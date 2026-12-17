@@ -158,6 +158,8 @@ export function installP3DemoWorkerObservation(allowedIds: readonly string[]) {
             ) => {
               const reply = event.data;
               if (typeof reply?.id !== "number") return;
+              // Progressive batch items precede the final reply for this id.
+              if ("partial" in reply) return;
               const requestRef = workerRequests.get(this)?.get(reply.id);
               if (!requestRef) return;
               workerRequests.get(this)?.delete(reply.id);

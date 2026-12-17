@@ -24,10 +24,26 @@ type ReadBatch<T> = (
   ids: readonly [string, ...string[]],
   selection: CanvasCardSelection,
   signal: AbortSignal,
+  /** Called as each item arrives, before the whole wave resolves. */
+  onItem: (item: CanvasCardBatchItem<T>) => void,
 ) => Promise<readonly CanvasCardBatchItem<T>[]>;
 
 function cancelled() {
   return new DOMException("Canvas subscription cancelled", "AbortError");
+}
+
+function deliver<T>(
+  subscriber: Subscribe<T>,
+  item: CanvasCardBatchItem<T> | undefined,
+) {
+  if (!item || "error" in item)
+    subscriber.reject(
+      new DashboardRequestError(
+        item?.error.status ?? 502,
+        item?.error.code ?? "request_failed",
+      ),
+    );
+  else subscriber.resolve(item.data);
 }
 
 /** Coalesces one dashboard host's visible saved-card subscriptions, not data.
@@ -71,25 +87,22 @@ export function createCanvasCardBatcher<T>(
     wave.sent = true;
     active = true;
     try {
+      // Settled subscribers leave the wave, so each one settles exactly once:
+      // early from its own item, or from the full list once the wave ends.
       const cards = await execute(
         [first, ...rest],
         wave.selection,
         wave.abort.signal,
+        (item) => {
+          for (const subscriber of [...wave.subscribers])
+            if (subscriber.cardId === item.cardId) deliver(subscriber, item);
+        },
       );
       const byId = new Map(cards.map((item) => [item.cardId, item]));
-      for (const subscriber of wave.subscribers) {
-        const item = byId.get(subscriber.cardId);
-        if (!item || "error" in item)
-          subscriber.reject(
-            new DashboardRequestError(
-              item?.error.status ?? 502,
-              item?.error.code ?? "request_failed",
-            ),
-          );
-        else subscriber.resolve(item.data);
-      }
+      for (const subscriber of [...wave.subscribers])
+        deliver(subscriber, byId.get(subscriber.cardId));
     } catch (error) {
-      for (const subscriber of wave.subscribers) subscriber.reject(error);
+      for (const subscriber of [...wave.subscribers]) subscriber.reject(error);
     } finally {
       active = false;
       queueFlush();

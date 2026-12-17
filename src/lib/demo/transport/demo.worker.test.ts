@@ -123,6 +123,59 @@ describe("shared Demo worker message boundary", () => {
     });
   });
 
+  it("posts progressive items inside the request's queue slot only when asked", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mocks.query.mockImplementationOnce(
+      async (
+        _url: string,
+        _method: unknown,
+        _body: unknown,
+        onPartial: (partial: unknown) => void,
+      ) => {
+        onPartial({ cardId: "fast" });
+        await gate;
+        onPartial({ cardId: "slow" });
+        return { status: 200, payload: { cards: ["fast", "slow"] } };
+      },
+    );
+    const batch =
+      "/api/private/dashboards/example?configVersion=2&view=data-batch&cardId=fast&cardId=slow";
+    dispatch({ id: 1, url: batch, partial: true });
+    dispatch({ id: 2, url: "/plain" });
+    await vi.waitFor(() =>
+      expect(post).toHaveBeenCalledWith({ id: 1, partial: { cardId: "fast" } }),
+    );
+    // The serial queue holds later work until the batch's final reply.
+    expect(mocks.query).toHaveBeenCalledOnce();
+    release();
+    await fence();
+    expect(mocks.query).toHaveBeenNthCalledWith(
+      1,
+      batch,
+      undefined,
+      undefined,
+      expect.any(Function),
+    );
+    expect(mocks.query).toHaveBeenNthCalledWith(
+      2,
+      "/plain",
+      undefined,
+      undefined,
+    );
+    expect(post.mock.calls.map(([message]) => message).slice(0, 4)).toEqual([
+      { id: 1, partial: { cardId: "fast" } },
+      { id: 1, partial: { cardId: "slow" } },
+      {
+        id: 1,
+        result: { status: 200, payload: { cards: ["fast", "slow"] } },
+      },
+      { id: 2, result: { status: 200, payload: { ok: true } } },
+    ]);
+  });
+
   it("reports query failures without poisoning later work", async () => {
     mocks.query
       .mockRejectedValueOnce(new Error("query failed"))

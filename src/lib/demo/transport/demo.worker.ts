@@ -85,11 +85,16 @@ workerScope.onmessage = ({ data }) => {
       return;
     }
     try {
-      const result = await executeDemoBrowserQuery(
-        data.url,
-        data.method,
-        data.body,
-      );
+      const { id } = data;
+      // Progressive items stay inside this queue slot, ahead of the result.
+      const result = data.partial
+        ? await executeDemoBrowserQuery(
+            data.url,
+            data.method,
+            data.body,
+            (partial) => workerScope.postMessage({ id, partial }),
+          )
+        : await executeDemoBrowserQuery(data.url, data.method, data.body);
       workerScope.postMessage({
         id: data.id,
         result,

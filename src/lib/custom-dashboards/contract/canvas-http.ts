@@ -17,6 +17,76 @@ export type CanvasCardBatchItem<T> =
       };
     };
 
+/** Opt-in, progressive representation of the same saved-card batch read:
+ * one JSON line per item in completion order, then exactly one terminal line.
+ * Plain JSON (`{ cards }`) stays the default for callers that don't ask. */
+export const CANVAS_CARD_BATCH_STREAM_TYPE = "application/x-ndjson";
+
+export type CanvasCardBatchStreamEnd = {
+  readonly done: true;
+  /** Present when the batch failed after the stream had started. */
+  readonly error?: {
+    readonly status: number;
+    readonly code: DashboardErrorCode | "request_failed";
+  };
+};
+
+export type CanvasCardBatchStreamLine<T> =
+  CanvasCardBatchItem<T> | CanvasCardBatchStreamEnd;
+
+export function acceptsCanvasCardBatchStream(accept: string | null): boolean {
+  return (
+    accept
+      ?.split(",")
+      .some(
+        (part) =>
+          part.split(";")[0]!.trim().toLowerCase() ===
+          CANVAS_CARD_BATCH_STREAM_TYPE,
+      ) ?? false
+  );
+}
+
+export function encodeCanvasCardBatchStreamLine<T>(
+  line: CanvasCardBatchStreamLine<T>,
+): string {
+  return JSON.stringify(line) + "\n";
+}
+
+function parseCanvasCardBatchStreamLine<T>(
+  text: string,
+): CanvasCardBatchStreamLine<T> {
+  const line = JSON.parse(text) as Record<string, unknown> | null;
+  if (
+    typeof line !== "object" ||
+    line === null ||
+    Array.isArray(line) ||
+    (line.done !== true && typeof line.cardId !== "string")
+  )
+    throw new SyntaxError("Invalid Canvas card batch stream line");
+  return line as unknown as CanvasCardBatchStreamLine<T>;
+}
+
+/** Splits decoded text into complete lines; a chunk may end mid-line. */
+export function createCanvasCardBatchStreamDecoder<T>() {
+  let buffer = "";
+  const parse = (lines: readonly string[]) =>
+    lines
+      .filter((line) => line.trim() !== "")
+      .map((line) => parseCanvasCardBatchStreamLine<T>(line));
+  return {
+    push(chunk: string): CanvasCardBatchStreamLine<T>[] {
+      const lines = (buffer + chunk).split("\n");
+      buffer = lines.pop()!;
+      return parse(lines);
+    },
+    end(): CanvasCardBatchStreamLine<T>[] {
+      const rest = buffer;
+      buffer = "";
+      return parse([rest]);
+    },
+  };
+}
+
 export function parseCanvasCardBatchIds(
   params: URLSearchParams,
 ): string[] | null {

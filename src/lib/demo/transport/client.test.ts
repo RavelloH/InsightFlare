@@ -169,6 +169,66 @@ describe("Demo browser Worker transport", () => {
     await expect(second).resolves.toBe("two");
   });
 
+  it("delivers a request's progressive items in order before its final reply", async () => {
+    const { fetchDemoBrowserJson } = await import("../transport/client");
+    const seen: unknown[] = [];
+    const batch = fetchDemoBrowserJson("/batch", undefined, undefined, (item) =>
+      seen.push(item),
+    );
+    const plain = fetchDemoBrowserJson("/plain");
+    const instance = FakeWorker.instances[0]!;
+    expect(instance.messages).toEqual([
+      { id: instance.messages[0]!.id, url: "/batch", partial: true },
+    ]);
+    const id = instance.messages[0]!.id;
+    instance.reply({ id, partial: "first" });
+    // A stray item for a request that isn't running is ignored.
+    instance.reply({ id: id + 1, partial: "stray" });
+    instance.reply({ id, partial: "second" });
+    expect(seen).toEqual(["first", "second"]);
+    // Items keep the Worker slot: the next request waits for the result.
+    expect(instance.messages).toHaveLength(1);
+    instance.reply({ id, result: { status: 200, payload: "all" } });
+    await expect(batch).resolves.toBe("all");
+    expect(instance.messages[1]).toEqual({ id: id + 1, url: "/plain" });
+    // An item for a request that never asked for them is harmless.
+    instance.reply({ id: id + 1, partial: "unrequested" });
+    instance.reply({ id: id + 1, result: { status: 200, payload: "plain" } });
+    await expect(plain).resolves.toBe("plain");
+    expect(seen).toEqual(["first", "second"]);
+  });
+
+  it("stops delivering progressive items once the running request is cancelled", async () => {
+    const { fetchDemoBrowserJson } = await import("../transport/client");
+    const seen: unknown[] = [];
+    const controller = new AbortController();
+    const batch = fetchDemoBrowserJson(
+      "/batch",
+      controller.signal,
+      undefined,
+      (item) => seen.push(item),
+    );
+    const instance = FakeWorker.instances[0]!;
+    const id = instance.messages[0]!.id;
+    instance.reply({ id, partial: "kept" });
+    const rejection = expect(batch).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    controller.abort();
+    await rejection;
+    instance.reply({ id, partial: "dropped" });
+    expect(seen).toEqual(["kept"]);
+    const next = fetchDemoBrowserJson("/next");
+    expect(instance.messages).toHaveLength(1);
+    instance.reply({ id, result: { status: 200, payload: "stale" } });
+    instance.reply({
+      id: instance.messages[1]!.id,
+      result: { status: 200, payload: "next" },
+    });
+    await expect(next).resolves.toBe("next");
+    expect(seen).toEqual(["kept"]);
+  });
+
   it("drops an aborted request without terminating the shared Worker", async () => {
     const { fetchDemoBrowserJson } = await import("../transport/client");
     const controller = new AbortController();

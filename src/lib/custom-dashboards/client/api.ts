@@ -2,10 +2,13 @@ import { queryOptions } from "@tanstack/react-query";
 import type { z } from "zod";
 
 import {
+  acceptsCanvasCardBatchStream,
+  CANVAS_CARD_BATCH_STREAM_TYPE,
   type CanvasCardBatchItem,
   type CanvasCardSelection,
   canvasSavedCardBatchRequest,
   canvasSavedCardRequest,
+  createCanvasCardBatchStreamDecoder,
 } from "@/lib/custom-dashboards/contract/canvas-http";
 import type { DashboardConfigV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import {
@@ -43,9 +46,35 @@ export class DashboardRequestError extends Error {
   }
 }
 
+async function responseError(
+  response: Response,
+): Promise<DashboardRequestError> {
+  let code: DashboardRequestError["code"] = "request_failed";
+  let currentRevision: number | undefined;
+  try {
+    const body = (await response.json()) as {
+      error?: { code?: string; currentRevision?: number };
+    };
+    if (typeof body.error?.code === "string")
+      code = body.error.code as DashboardErrorCode;
+    if (typeof body.error?.currentRevision === "number")
+      currentRevision = body.error.currentRevision;
+  } catch {
+    // Non-JSON failures keep the generic code.
+  }
+  return new DashboardRequestError(response.status, code, currentRevision);
+}
+
 async function request<T>(
   path: string,
-  init: RequestInit & { signal?: AbortSignal } = {},
+  {
+    onPartial,
+    ...init
+  }: RequestInit & {
+    signal?: AbortSignal;
+    /** Demo Worker GETs only: progressive items before the final body. */
+    onPartial?: (partial: unknown) => void;
+  } = {},
 ): Promise<T> {
   if (import.meta.env.VITE_DEMO_MODE === "1" && typeof window !== "undefined") {
     const { fetchDemoBrowserJson, DemoQueryError } =
@@ -53,7 +82,9 @@ async function request<T>(
     const method = init.method ?? "GET";
     try {
       if (method === "GET")
-        return await fetchDemoBrowserJson<T>(path, init.signal);
+        return await (onPartial
+          ? fetchDemoBrowserJson<T>(path, init.signal, undefined, onPartial)
+          : fetchDemoBrowserJson<T>(path, init.signal));
       if (method === "POST" || method === "PATCH" || method === "DELETE")
         return await fetchDemoBrowserJson<T>(path, init.signal, {
           method,
@@ -85,22 +116,7 @@ async function request<T>(
       ? { "content-type": "application/json", ...init.headers }
       : init.headers,
   });
-  if (!response.ok) {
-    let code: DashboardRequestError["code"] = "request_failed";
-    let currentRevision: number | undefined;
-    try {
-      const body = (await response.json()) as {
-        error?: { code?: string; currentRevision?: number };
-      };
-      if (typeof body.error?.code === "string")
-        code = body.error.code as DashboardErrorCode;
-      if (typeof body.error?.currentRevision === "number")
-        currentRevision = body.error.currentRevision;
-    } catch {
-      // Non-JSON failures keep the generic code.
-    }
-    throw new DashboardRequestError(response.status, code, currentRevision);
-  }
+  if (!response.ok) throw await responseError(response);
   return (await response.json()) as T;
 }
 
@@ -303,14 +319,90 @@ export async function readCanvasCard(
   return data;
 }
 
+type CanvasBatchItem = CanvasCardBatchItem<CanvasCardRead>;
+
+/** Reads the NDJSON batch representation, reporting each item as it arrives.
+ * A response without a terminal line, or with a malformed line, is a failed
+ * request; a terminal error line keeps its status and code. */
+async function readCanvasCardBatchStream(
+  body: ReadableStream<Uint8Array>,
+  onItem: (item: CanvasBatchItem) => void,
+): Promise<CanvasBatchItem[]> {
+  const reader = body.getReader();
+  const text = new TextDecoder();
+  const lines = createCanvasCardBatchStreamDecoder<CanvasCardRead>();
+  const cards: CanvasBatchItem[] = [];
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      const decoded = chunk.done
+        ? [...lines.push(text.decode()), ...lines.end()]
+        : lines.push(text.decode(chunk.value, { stream: true }));
+      for (const line of decoded) {
+        if ("done" in line) {
+          if (line.error)
+            throw new DashboardRequestError(line.error.status, line.error.code);
+          return cards;
+        }
+        cards.push(line);
+        onItem(line);
+      }
+      if (chunk.done) throw new DashboardRequestError(502, "request_failed");
+    }
+  } catch (error) {
+    if (error instanceof SyntaxError)
+      throw new DashboardRequestError(502, "request_failed");
+    throw error;
+  } finally {
+    // Releases the connection once the terminal line (or a failure) is seen.
+    void reader.cancel().catch(() => undefined);
+  }
+}
+
+/** Without `onItem` this is the plain JSON batch. With it, each card is
+ * reported as soon as it settles, so the caller can render it early; the
+ * promise still resolves with the whole wave. */
 export async function readCanvasCardBatch(
   dashboardId: string,
   cardIds: readonly [string, ...string[]],
   selection: CanvasCardSelection,
   signal: AbortSignal,
-): Promise<readonly CanvasCardBatchItem<CanvasCardRead>[]> {
-  const { cards } = await request<{
-    cards: CanvasCardBatchItem<CanvasCardRead>[];
-  }>(canvasSavedCardBatchRequest(dashboardId, cardIds, selection), { signal });
+  onItem?: (item: CanvasBatchItem) => void,
+): Promise<readonly CanvasBatchItem[]> {
+  const path = canvasSavedCardBatchRequest(dashboardId, cardIds, selection);
+  if (
+    !onItem ||
+    (import.meta.env.VITE_DEMO_MODE === "1" && typeof window !== "undefined")
+  ) {
+    const { cards } = await request<{ cards: CanvasBatchItem[] }>(
+      path,
+      onItem
+        ? {
+            signal,
+            onPartial: (partial) => onItem(partial as CanvasBatchItem),
+          }
+        : { signal },
+    );
+    return cards;
+  }
+  const response = await fetch(path, {
+    credentials: "include",
+    cache: "no-store",
+    signal,
+    headers: {
+      accept: `${CANVAS_CARD_BATCH_STREAM_TYPE}, application/json;q=0.9`,
+    },
+  });
+  if (!response.ok) throw await responseError(response);
+  // The media-type test is shared with the server's Accept negotiation.
+  if (acceptsCanvasCardBatchStream(response.headers.get("content-type")))
+    return readCanvasCardBatchStream(
+      response.body ??
+        new ReadableStream({ start: (controller) => controller.close() }),
+      onItem,
+    );
+  // A server without the streaming representation answers with plain JSON.
+  const { cards } = (await response.json()) as { cards: CanvasBatchItem[] };
+  for (const item of cards) onItem(item);
   return cards;
 }

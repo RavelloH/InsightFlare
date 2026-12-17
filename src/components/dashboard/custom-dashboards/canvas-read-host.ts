@@ -37,10 +37,12 @@ export function dashboardCanvasReadHost(
   dashboardId: string,
   revision: number,
 ): CanvasReadHost {
-  const readSaved = createCanvasCardBatcher((ids, selection, signal) =>
-    scheduleCardRead(signal, () =>
-      readCanvasCardBatch(dashboardId, ids, selection, signal),
-    ),
+  // One wave at a time per host; each card still settles as its item arrives.
+  const readSaved = createCanvasCardBatcher<CanvasCardRead>(
+    (ids, selection, signal, onItem) =>
+      scheduleCardRead(signal, () =>
+        readCanvasCardBatch(dashboardId, ids, selection, signal, onItem),
+      ),
   );
   return {
     coalescesSavedReads: true,

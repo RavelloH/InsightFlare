@@ -298,6 +298,103 @@ describe("Canvas private real Dashboard data authority", () => {
     }
   });
 
+  it("streams the same authorized batch as NDJSON on request, sharing facts exactly like the JSON batch", async () => {
+    const { db, env, trace } = fixture();
+    try {
+      const dashboardId = "00000000-0000-4000-8000-000000000005";
+      const explore = config("a").cards[0]!.queries[0]!;
+      const metric = {
+        mode: "preset",
+        presetId: "metric",
+        presetVersion: 1,
+        bindings: { value: [{ datasetId: explore.id, fieldId: "views" }] },
+      };
+      const saved = dashboardConfigV2Schema.parse({
+        version: 2,
+        defaults: { comparison: { mode: "off" } },
+        layout: {
+          baseColumns: 6,
+          items: [
+            { cardId: "first", size: "cube" },
+            { cardId: "second", size: "cube" },
+          ],
+        },
+        cards: ["first", "second"].map((id) => ({
+          id,
+          queries: [explore],
+          transforms: [],
+          visualization: metric,
+        })),
+      });
+      db.prepare(
+        "INSERT INTO dashboards (id,owner_user_id,team_id,visibility,name,config_json,config_version) VALUES (?,'owner','t','team','Stream fixture',?,2)",
+      ).run(dashboardId, JSON.stringify(saved));
+      const path = canvasSavedCardBatchRequest(
+        dashboardId,
+        ["first", "second", "missing"],
+        { timeRange: { ...timeRange, kind: "absolute" } },
+      );
+      const run = (accept: string) =>
+        handleDashboards(
+          new Request("https://app.test" + path, { headers: { accept } }),
+          env,
+          { session: session("limited"), dashboardId },
+        );
+      const factReads = () =>
+        trace.preparedSql.filter((statement) =>
+          /\bFROM\s+"?visits\b/i.test(statement),
+        ).length;
+      let before = factReads();
+      const plain = await run("application/json");
+      expect(plain.headers.get("content-type")).toContain("application/json");
+      const expected = [
+        { cardId: "first", data: { status: "ok" } },
+        { cardId: "second", data: { status: "ok" } },
+        {
+          cardId: "missing",
+          error: { status: 404, code: "dashboard_not_found" },
+        },
+      ];
+      expect(await plain.json()).toMatchObject({ cards: expected });
+      const jsonReads = factReads() - before;
+      expect(jsonReads).toBeGreaterThan(0);
+
+      before = factReads();
+      const streamed = await run("application/x-ndjson, application/json");
+      expect(streamed.status).toBe(200);
+      expect(streamed.headers.get("content-type")).toBe(
+        "application/x-ndjson; charset=utf-8",
+      );
+      expect(streamed.headers.get("cache-control")).toBe("no-store");
+      const lines = (await streamed.text())
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(lines.at(-1)).toEqual({ done: true });
+      const byId = (
+        items: readonly Record<string, unknown>[],
+      ): Record<string, unknown>[] =>
+        [...items].sort((a, b) =>
+          String(a.cardId).localeCompare(String(b.cardId)),
+        );
+      expect(byId(lines.slice(0, -1))).toMatchObject(byId(expected));
+      // One request-scoped scheduler: the shared fact executes once per wave.
+      expect(factReads() - before).toBe(jsonReads);
+      // Authorization is unchanged: the stream never starts for an outsider.
+      const outside = await handleDashboards(
+        new Request("https://app.test" + path, {
+          headers: { accept: "application/x-ndjson" },
+        }),
+        env,
+        { session: session("outside"), dashboardId },
+      );
+      expect(outside.status).toBe(404);
+      expect(outside.headers.get("content-type")).toContain("application/json");
+    } finally {
+      db.close();
+    }
+  });
+
   it("uses SQLite D1 fixed and Explore providers for the authorized site, never another tenant", async () => {
     const { db, env, trace } = fixture();
     try {

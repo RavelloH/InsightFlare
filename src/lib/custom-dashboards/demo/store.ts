@@ -1,4 +1,7 @@
-import { parseCanvasCardBatchIds } from "@/lib/custom-dashboards/contract/canvas-http";
+import {
+  type CanvasCardBatchItem,
+  parseCanvasCardBatchIds,
+} from "@/lib/custom-dashboards/contract/canvas-http";
 import type { DashboardConfig } from "@/lib/custom-dashboards/contract/config";
 import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
 import {
@@ -31,6 +34,7 @@ import {
 } from "@/lib/custom-dashboards/demo/canvas-showcases";
 import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
 import { parseCanvasFactBrushSelection } from "@/lib/custom-dashboards/query/canvas-fact-brush";
+import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
 import { getDemoTeams } from "@/lib/demo/admin/users";
 import {
   MAX_DEMO_SESSION_DASHBOARDS,
@@ -336,6 +340,8 @@ export async function handleDemoCanvasCardData(input: {
   readonly params: URLSearchParams;
   readonly body: unknown;
   readonly signal?: AbortSignal;
+  /** Batch only: observes each card as it settles, before the final body. */
+  readonly onItem?: (item: CanvasCardBatchItem<CanvasCardRead>) => void;
 }): Promise<DemoResult> {
   seed();
   const entry = input.dashboardId ? store.get(input.dashboardId) : undefined;
@@ -393,8 +399,11 @@ export async function handleDemoCanvasCardData(input: {
       batchIds,
       (card, scheduler) =>
         readDemoCanvasCardData({ ...readOptions, card, scheduler }),
-      () => {
-        providerExecutions++;
+      {
+        onExecute: () => {
+          providerExecutions++;
+        },
+        onItem: input.onItem,
       },
     );
     // Fixture-only execution counter, observed by the real browser Worker proof.

@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  acceptsCanvasCardBatchStream,
   CANVAS_CARD_BATCH_LIMIT,
+  CANVAS_CARD_BATCH_STREAM_TYPE,
+  type CanvasCardBatchStreamLine,
   canvasSavedCardBatchRequest,
   canvasSavedCardRequest,
+  createCanvasCardBatchStreamDecoder,
+  encodeCanvasCardBatchStreamLine,
   parseCanvasCardBatchIds,
 } from "@/lib/custom-dashboards/contract/canvas-http";
 import { parseCanvasCardSelection } from "@/lib/custom-dashboards/contract/resource-v2";
@@ -123,4 +128,57 @@ describe("authorized Canvas comparison wire", () => {
       timeZone: "UTC",
     });
   });
+});
+
+describe("progressive Canvas card batch wire", () => {
+  it("negotiates the NDJSON media type only when explicitly listed", () => {
+    expect(CANVAS_CARD_BATCH_STREAM_TYPE).toBe("application/x-ndjson");
+    expect(acceptsCanvasCardBatchStream(null)).toBe(false);
+    expect(acceptsCanvasCardBatchStream("*/*")).toBe(false);
+    expect(acceptsCanvasCardBatchStream("application/json")).toBe(false);
+    expect(
+      acceptsCanvasCardBatchStream(
+        "application/json;q=0.9, Application/X-NDJSON ; q=1",
+      ),
+    ).toBe(true);
+    expect(
+      acceptsCanvasCardBatchStream("application/x-ndjson; charset=utf-8"),
+    ).toBe(true);
+  });
+
+  it("round-trips items and terminal lines across arbitrary chunk boundaries", () => {
+    const lines: CanvasCardBatchStreamLine<{ value: string }>[] = [
+      { cardId: "fast", data: { value: "\u5feb \n multi-line" } },
+      { cardId: "gone", error: { status: 404, code: "dashboard_not_found" } },
+      { done: true },
+    ];
+    const wire = lines.map(encodeCanvasCardBatchStreamLine).join("");
+    expect(wire.split("\n")).toHaveLength(4);
+    for (let size = 1; size <= wire.length; size += 7) {
+      const decoder = createCanvasCardBatchStreamDecoder<{ value: string }>();
+      const decoded: unknown[] = [];
+      for (let at = 0; at < wire.length; at += size)
+        decoded.push(...decoder.push(wire.slice(at, at + size)));
+      decoded.push(...decoder.end());
+      expect(decoded).toEqual(lines);
+    }
+    const failed = createCanvasCardBatchStreamDecoder();
+    expect(failed.push('\n  \n{"done":true,"error"')).toEqual([]);
+    expect(failed.push(':{"status":500,"code":"request_failed"}}\r\n')).toEqual(
+      [{ done: true, error: { status: 500, code: "request_failed" } }],
+    );
+    // A final line without a newline is still delivered at the end.
+    expect(failed.push('{"done":true}')).toEqual([]);
+    expect(failed.end()).toEqual([{ done: true }]);
+    expect(failed.end()).toEqual([]);
+  });
+
+  it.each(['{"cardId":', "5", "null", "[]", '{"done":false}', '{"cardId":1}'])(
+    "rejects a malformed stream line (%s)",
+    (line) => {
+      expect(() =>
+        createCanvasCardBatchStreamDecoder().push(line + "\n"),
+      ).toThrow(SyntaxError);
+    },
+  );
 });

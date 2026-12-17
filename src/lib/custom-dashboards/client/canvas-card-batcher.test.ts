@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { CANVAS_CARD_BATCH_LIMIT } from "@/lib/custom-dashboards/contract/canvas-http";
+import {
+  CANVAS_CARD_BATCH_LIMIT,
+  type CanvasCardBatchItem,
+} from "@/lib/custom-dashboards/contract/canvas-http";
 
 import { createCanvasCardBatcher } from "./canvas-card-batcher";
 
@@ -49,8 +52,18 @@ describe("saved card subscriber batches", () => {
     );
     await Promise.all(ids.map((id) => read(id, {}, signal)));
     expect(execute.mock.calls).toEqual([
-      [ids.slice(0, CANVAS_CARD_BATCH_LIMIT), {}, expect.any(AbortSignal)],
-      [ids.slice(CANVAS_CARD_BATCH_LIMIT), {}, expect.any(AbortSignal)],
+      [
+        ids.slice(0, CANVAS_CARD_BATCH_LIMIT),
+        {},
+        expect.any(AbortSignal),
+        expect.any(Function),
+      ],
+      [
+        ids.slice(CANVAS_CARD_BATCH_LIMIT),
+        {},
+        expect.any(AbortSignal),
+        expect.any(Function),
+      ],
     ]);
   });
 
@@ -98,6 +111,110 @@ describe("saved card subscriber batches", () => {
     last.abort();
     await c;
     expect(lastSignal.aborted).toBe(true);
+  });
+
+  it("settles a fast card from its own item before a slow sibling, keeping one active wave", async () => {
+    type Item = CanvasCardBatchItem<string>;
+    const calls: {
+      ids: readonly string[];
+      signal: AbortSignal;
+      onItem: (item: Item) => void;
+      finish: (items: Item[]) => void;
+    }[] = [];
+    const read = createCanvasCardBatcher<string>(
+      (ids, _selection, signal, onItem) =>
+        new Promise((resolve) => {
+          calls.push({ ids, signal, onItem, finish: resolve });
+        }),
+      0,
+    );
+    const signal = new AbortController().signal;
+    const settled: string[] = [];
+    const track = (promise: Promise<string>, label: string) =>
+      promise.then(
+        (value) => {
+          settled.push(`${label}:${value}`);
+          return value;
+        },
+        (error: { code?: string }) => {
+          settled.push(`${label}:${error.code}`);
+          throw error;
+        },
+      );
+    const fast = track(read("fast", {}, signal), "fast");
+    const slow = track(read("slow", {}, signal), "slow");
+    const denied = track(read("denied", {}, signal), "denied").catch(
+      (error: unknown) => error,
+    );
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    // A later wave (another selection) queues behind the active one.
+    const later = read("later", { interval: "week" }, signal);
+    const wave = calls[0]!;
+    expect(wave.ids).toEqual(["fast", "slow", "denied"]);
+    wave.onItem({ cardId: "fast", data: "quick" });
+    wave.onItem({ cardId: "unknown", data: "ignored" });
+    wave.onItem({
+      cardId: "denied",
+      error: { status: 403, code: "dashboard_forbidden" },
+    });
+    await expect(fast).resolves.toBe("quick");
+    await expect(denied).resolves.toMatchObject({
+      status: 403,
+      code: "dashboard_forbidden",
+    });
+    expect(settled).toEqual(["fast:quick", "denied:dashboard_forbidden"]);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(calls).toHaveLength(1);
+    // The full list never settles an already-settled card twice.
+    wave.finish([
+      { cardId: "fast", data: "replayed" },
+      { cardId: "slow", data: "late" },
+      { cardId: "denied", data: "replayed" },
+    ]);
+    await expect(slow).resolves.toBe("late");
+    expect(settled).toEqual([
+      "fast:quick",
+      "denied:dashboard_forbidden",
+      "slow:late",
+    ]);
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[1]!.ids).toEqual(["later"]);
+    expect(wave.signal.aborted).toBe(false);
+    calls[1]!.finish([{ cardId: "later", data: "next" }]);
+    await expect(later).resolves.toBe("next");
+  });
+
+  it("keeps a progressing wave alive while any subscriber remains and rejects the rest on failure", async () => {
+    let onItem!: (item: CanvasCardBatchItem<string>) => void;
+    let fail!: (error: unknown) => void;
+    let waveSignal!: AbortSignal;
+    const read = createCanvasCardBatcher<string>(
+      (_ids, _selection, signal, deliver) =>
+        new Promise((_resolve, reject) => {
+          onItem = deliver;
+          fail = reject;
+          waveSignal = signal;
+        }),
+      0,
+    );
+    const done = new AbortController();
+    const leaving = new AbortController();
+    const signal = new AbortController().signal;
+    const a = read("a", {}, done.signal);
+    const b = read("b", {}, leaving.signal);
+    const c = read("c", {}, signal);
+    await vi.waitFor(() => expect(onItem).toBeDefined());
+    onItem({ cardId: "a", data: "early" });
+    await expect(a).resolves.toBe("early");
+    // Aborting after settling is a no-op for that card.
+    done.abort();
+    const left = expect(b).rejects.toHaveProperty("name", "AbortError");
+    leaving.abort();
+    await left;
+    expect(waveSignal.aborted).toBe(false);
+    const failure = new Error("stream broke");
+    fail(failure);
+    await expect(c).rejects.toBe(failure);
   });
 
   it("returns card-specific failures without hiding successes", async () => {

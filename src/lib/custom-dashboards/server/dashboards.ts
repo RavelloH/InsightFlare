@@ -1,7 +1,14 @@
 import type { ColumnRef } from "@/lib/analytics/dataset";
 import { readBoundedBody } from "@/lib/api-v1/application/request-budget";
 import { calculatedParamsSchema } from "@/lib/custom-dashboards/calc/formula";
-import { parseCanvasCardBatchIds } from "@/lib/custom-dashboards/contract/canvas-http";
+import {
+  acceptsCanvasCardBatchStream,
+  CANVAS_CARD_BATCH_STREAM_TYPE,
+  type CanvasCardBatchItem,
+  type CanvasCardBatchStreamLine,
+  encodeCanvasCardBatchStreamLine,
+  parseCanvasCardBatchIds,
+} from "@/lib/custom-dashboards/contract/canvas-http";
 import {
   DASHBOARD_CONFIG_VERSION,
   DASHBOARD_LIMITS,
@@ -50,6 +57,7 @@ import { canvasExploreColumns } from "@/lib/custom-dashboards/query/canvas-explo
 import { parseCanvasFactBrushSelection } from "@/lib/custom-dashboards/query/canvas-fact-brush";
 import { dimensionsFor } from "@/lib/custom-dashboards/query/category";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
+import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
 import {
   add,
   and,
@@ -82,6 +90,10 @@ import { normalizeExploreEventTarget } from "@/lib/edge/analytics/contract/opera
 import { canAccessMemberSite } from "@/lib/edge/auth/member-site-access";
 import type { EdgeSessionClaims } from "@/lib/edge/auth/session-auth";
 import { readTeamAccessForIdentity } from "@/lib/edge/auth/site-access";
+import {
+  currentInvocationLogger,
+  errorLogData,
+} from "@/lib/edge/observability/logger";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { Env } from "@/lib/edge/types";
 import { jsonResponseFor, na } from "@/lib/response";
@@ -964,6 +976,50 @@ async function remove(
   return jsonResponseFor(request, { deletedId: row.id });
 }
 
+/** Same batch, same scheduler, written per item as each card settles. A
+ * failure after the 200 status was sent becomes a terminal error line. */
+function canvasCardBatchStream(
+  readBatch: (
+    onItem: (item: CanvasCardBatchItem<CanvasCardRead>) => void,
+  ) => Promise<unknown>,
+): Response {
+  const encoder = new TextEncoder();
+  const logger = currentInvocationLogger();
+  let open = true;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const write = (line: CanvasCardBatchStreamLine<CanvasCardRead>) => {
+        if (open)
+          controller.enqueue(
+            encoder.encode(encodeCanvasCardBatchStreamLine(line)),
+          );
+      };
+      const work = readBatch(write).then(
+        () => write({ done: true }),
+        (error: unknown) => {
+          logger?.error("dashboards.batch_stream_failed", errorLogData(error));
+          write({ done: true, error: { status: 500, code: "request_failed" } });
+        },
+      );
+      void (logger ? logger.track(work) : work).finally(() => {
+        if (!open) return;
+        open = false;
+        controller.close();
+      });
+    },
+    cancel() {
+      open = false;
+    },
+  });
+  return new Response(body, {
+    status: 200,
+    headers: {
+      "content-type": `${CANVAS_CARD_BATCH_STREAM_TYPE}; charset=utf-8`,
+      "cache-control": "no-store",
+    },
+  });
+}
+
 async function canvasCardData(
   request: Request,
   env: Env,
@@ -1033,12 +1089,23 @@ async function canvasCardData(
         import("@/lib/custom-dashboards/server/canvas-private"),
         import("@/lib/custom-dashboards/server/canvas-card-batch"),
       ]);
-    const cards = await readCanvasCardBatch(
-      config,
-      batchIds,
-      (card, scheduler) =>
-        readPrivateCanvasCardData(request, env, { ...input, card, scheduler }),
-    );
+    const readBatch = (
+      onItem?: (item: CanvasCardBatchItem<CanvasCardRead>) => void,
+    ) =>
+      readCanvasCardBatch(
+        config,
+        batchIds,
+        (card, scheduler) =>
+          readPrivateCanvasCardData(request, env, {
+            ...input,
+            card,
+            scheduler,
+          }),
+        { onItem },
+      );
+    if (acceptsCanvasCardBatchStream(request.headers.get("accept")))
+      return canvasCardBatchStream(readBatch);
+    const cards = await readBatch();
     return jsonResponseFor(request, { cards });
   }
   const card = config.cards.find((entry) => entry.id === cardId);

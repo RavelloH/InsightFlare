@@ -68,6 +68,8 @@ test("P3 R04 visibly reads independent projections with one fact execution per l
                 }>,
               ) => {
                 const { id: reply, result } = event.data;
+                // Progressive batch items precede the final reply for this id.
+                if ("partial" in event.data) return;
                 const sent =
                   reply === undefined
                     ? undefined
