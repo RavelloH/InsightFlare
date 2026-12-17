@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { canvasBarsScene } from "@/components/dashboard/custom-dashboards/canvas-plot-bars";
 import { CanvasCartesianPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-cartesian";
 import { canvasPairsScene } from "@/components/dashboard/custom-dashboards/canvas-plot-pairs";
 import { CanvasSpatialPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-spatial";
@@ -388,8 +389,31 @@ describe("Canvas plot rendered coordinates", () => {
       { category: ["cat"], value: ["value"], series: ["series"] },
       { orientation: "horizontal" },
     );
-    expect(result.match(/data-canvas-mark="rect"/g)).toHaveLength(3);
-    expect(result).toContain("mobile");
+    const visual = presetVisualizationSchema.parse({
+      mode: "preset",
+      presetId: "category-bar",
+      presetVersion: 1,
+      bindings: {
+        category: [{ datasetId: "groups", fieldId: "cat" }],
+        value: [{ datasetId: "groups", fieldId: "value" }],
+        series: [{ datasetId: "groups", fieldId: "series" }],
+      },
+      options: { orientation: "horizontal" },
+    });
+    const scene = canvasBarsScene({
+      model: buildCanvasViewModel(visual, [data], [], "bigCube"),
+      size: "bigCube",
+      locale: "en",
+      messages,
+    });
+    if (scene?.kind !== "rows") throw new Error("expected category rows");
+    expect(scene.parts.map((part) => part.name)).toEqual(["web", "mobile"]);
+    expect(scene.rows.map((row) => Object.values(row.values))).toEqual([
+      [5, 1],
+      [4],
+    ]);
+    // Each series is named in the legend under the bars.
+    expect(result).toContain(">mobile</span>");
   });
 
   it("draws the V1 legend under multi-series trend and vertical bar charts", () => {

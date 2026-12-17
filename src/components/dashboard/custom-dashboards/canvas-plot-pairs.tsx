@@ -39,6 +39,8 @@ import {
   plotCategoryTick,
   PlotEmpty,
   PlotFrame,
+  plotPick as pick,
+  type PlotSelection as Selection,
   type PlotTip,
   PlotTipBox,
   plotValueAxis,
@@ -55,8 +57,6 @@ const PRIMARY = resolveCanvasColor();
 // "before" end starts grey.
 const NEUTRAL = resolveCanvasColor({ kind: "semanticRole", role: "neutral" });
 const DOT = 3;
-
-type Selection = ReturnType<typeof selectCategory>;
 
 export interface CanvasPairsRow {
   readonly key: string;
@@ -236,20 +236,6 @@ function pairShape(mode: CanvasPairsScene["mode"], paired: boolean) {
       </g>
     );
   };
-}
-
-function pick(
-  props: CanvasPlotProps,
-  select: Selection,
-): (() => void) | undefined {
-  return select && props.onSelect
-    ? () =>
-        props.onSelect?.({
-          kind: "category",
-          field: select.field.ref,
-          values: [select.value],
-        })
-    : undefined;
 }
 
 function SlopeChart({

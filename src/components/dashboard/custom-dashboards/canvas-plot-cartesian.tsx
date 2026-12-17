@@ -6,12 +6,8 @@ import {
   type DatasetValue,
 } from "@/lib/analytics/dataset";
 
-import {
-  canvasCategoryAppearance,
-  canvasCategoryPalette,
-  canvasLegacySeriesColor,
-  resolveCanvasColor,
-} from "./canvas-palette";
+import { canvasCategoryPalette, resolveCanvasColor } from "./canvas-palette";
+import { CanvasBarsPlot } from "./canvas-plot-bars";
 import {
   dataCap,
   label,
@@ -19,7 +15,6 @@ import {
   options,
   range,
   role,
-  selectCategory,
   tickLabel,
   tickText,
   unit,
@@ -51,16 +46,11 @@ import {
   type CanvasBoundField,
   canvasFieldValue,
   canvasInterval,
-  hasCanvasCompletePartition,
   sameCanvasDataset,
 } from "./canvas-view-model";
 import { HoverHint } from "./hover-hint";
 
 const PRIMARY = resolveCanvasColor();
-const POSITIVE = resolveCanvasColor({ kind: "semanticRole", role: "positive" });
-const NEGATIVE = resolveCanvasColor({ kind: "semanticRole", role: "negative" });
-/** Pareto's cumulative share: a second green chart colour beside the bars. */
-const SHARE = resolveCanvasColor({ kind: "seriesSlot", slot: 1 });
 const EMPHASIS = "var(--foreground)";
 const LABEL = SVG_AXIS_FILL;
 type Glyph =
@@ -116,7 +106,6 @@ interface Frame {
 type Build = (frame: Frame) => Scene | null;
 
 const DESIGN = { width: 500, height: 230 };
-const MAX_BAR = 48;
 
 function frameOf(
   width: number,
@@ -189,486 +178,8 @@ function tipOf(
     ),
   };
 }
-function widthFor(f: Frame, count: number) {
-  return (f.R - f.L) / Math.max(1, count);
-}
 function heightFor(f: Frame, count: number) {
   return (f.B - f.T) / Math.max(1, count);
-}
-
-function horizontalCategory(props: CanvasPlotProps, f: Frame): Scene | null {
-  const cat = role(props, "category"),
-    series = role(props, "series");
-  const fields = props.model.roles.value ?? [];
-  const dataset = sameCanvasDataset([cat, series, ...fields]);
-  if (
-    !dataset ||
-    !cat ||
-    !fields.length ||
-    fields.some((f) => f.column.unit !== fields[0]?.column.unit)
-  )
-    return null;
-  const option = options(props).stack;
-  const stacked = option === "stacked" || option === "percent";
-  if (
-    stacked &&
-    (!series ||
-      fields.length !== 1 ||
-      !fields[0] ||
-      !hasCanvasCompletePartition(fields[0]))
-  )
-    return null;
-  const grouped = new Map<
-    string,
-    {
-      row: DatasetRow;
-      parts: Map<
-        number,
-        { value: number; color: string; text: string; tip: SvgTip }
-      >;
-    }
-  >();
-  const partColor = canvasCategoryPalette(
-    series?.column.dimensionIdentity ??
-      cat.column.dimensionIdentity ??
-      cat.column.id,
-    dataset.rows.flatMap((row) => {
-      if (canvasFieldValue(cat, row).kind !== "value") return [];
-      const seriesCell = series ? canvasFieldValue(series, row) : null;
-      return fields.flatMap((field) =>
-        number(field, row) === null
-          ? []
-          : [
-              seriesCell
-                ? [seriesCell]
-                : [{ kind: "value" as const, value: field.ref.fieldId }],
-            ],
-      );
-    }),
-  );
-  const keys = new Map<string, number>();
-  for (const row of dataset.rows) {
-    const catCell = canvasFieldValue(cat, row);
-    if (catCell.kind !== "value") continue;
-    const groupKey = createDatasetKey([catCell]);
-    const group = grouped.get(groupKey) ?? { row, parts: new Map() };
-    const seriesCell = series ? canvasFieldValue(series, row) : null;
-    for (const field of fields) {
-      const value = number(field, row);
-      if (value === null) continue;
-      if (stacked && value < 0) return null;
-      const key = JSON.stringify([
-        field.ref.fieldId,
-        seriesCell ? createDatasetKey([seriesCell]) : null,
-      ]);
-      const index = keys.get(key) ?? keys.size;
-      if (!keys.has(key)) {
-        if (index >= 8) return null;
-        keys.set(key, index);
-      }
-      if (group.parts.has(index)) return null;
-      const typedKey = seriesCell
-        ? [seriesCell]
-        : [{ kind: "value" as const, value: field.ref.fieldId }];
-      const color =
-        fields.length === 1 && !series ? PRIMARY : partColor(typedKey).color;
-      group.parts.set(index, {
-        value,
-        color,
-        text: [
-          label(props, cat, row),
-          series ? label(props, series, row) : null,
-          field.column.label,
-          label(props, field, row),
-        ]
-          .filter(Boolean)
-          .join(" / "),
-        tip: tipOf(
-          props,
-          series
-            ? `${label(props, cat, row)} / ${label(props, series, row)}`
-            : label(props, cat, row),
-          row,
-          [field],
-          color,
-        ),
-      });
-    }
-    grouped.set(groupKey, group);
-  }
-  const groups = [...grouped.entries()];
-  const visible = groups.slice(0, dataCap(props, 16));
-  let min = 0,
-    max = 0;
-  for (const [, group] of groups) {
-    if (stacked) {
-      max = Math.max(
-        max,
-        [...group.parts.values()].reduce(
-          (total, part) => total + part.value,
-          0,
-        ),
-      );
-    } else
-      for (const part of group.parts.values()) {
-        min = Math.min(min, part.value);
-        max = Math.max(max, part.value);
-      }
-  }
-  if (!Number.isFinite(min) || !Number.isFinite(max)) return null;
-  const domain: readonly [number, number] =
-    option === "percent" ? [0, 1] : nice(range([min, max], true), f, true);
-  const x = scale(domain, [f.L, f.R]),
-    band = heightFor(f, visible.length),
-    items: Item[] = [];
-  for (const [i, [key, group]] of visible.entries()) {
-    let offset = 0;
-    const total = [...group.parts.values()].reduce(
-      (sum, part) => sum + part.value,
-      0,
-    );
-    for (const [index, part] of [...group.parts.entries()].sort(
-      ([a], [b]) => a - b,
-    )) {
-      const frac =
-        option === "percent"
-          ? total > 0
-            ? part.value / total
-            : 0
-          : part.value;
-      const from = stacked ? offset : 0,
-        to = from + frac;
-      if (stacked) offset = to;
-      const bucket = stacked ? band : band / Math.max(1, keys.size),
-        y = f.T + i * band + (stacked ? 0 : index * bucket);
-      items.push({
-        type: "rect",
-        key: key + "-" + index,
-        color: part.color,
-        text: part.text,
-        tip: part.tip,
-        x: Math.min(x(from), x(to)),
-        y: y + (bucket - Math.min(bucket * 0.7, MAX_BAR)) / 2,
-        width: Math.abs(x(to) - x(from)),
-        height: Math.min(bucket * 0.7, MAX_BAR),
-        select: selectCategory(cat, group.row),
-      });
-    }
-  }
-  return {
-    x: ticks(props, f, true, domain, x, fields[0], option === "percent"),
-    grid: "x",
-    y: visible.map(([, group], i) => ({
-      point: f.T + (i + 0.5) * band,
-      text: tickLabel(props, cat, group.row),
-    })),
-    xName: option === "percent" ? "%" : unit(fields[0]),
-    shown: [visible.length, groups.length],
-    items,
-  };
-}
-
-function category(props: CanvasPlotProps, f: Frame): Scene | null {
-  const mode = props.model.presetId;
-  const cat = role(props, mode === "waterfall" ? "order" : "category");
-  const value = role(
-    props,
-    mode === "waterfall"
-      ? "delta"
-      : mode === "pareto" || mode === "ratio-bar"
-        ? "weight"
-        : mode === "diverging-bar"
-          ? "signedValue"
-          : "value",
-  );
-  const baseField = role(props, "base"),
-    totalField = role(props, "total");
-  const dat = sameCanvasDataset([cat, value, baseField, totalField]);
-  if (
-    !cat ||
-    !value ||
-    !dat ||
-    (baseField && baseField.column.unit !== value.column.unit) ||
-    (totalField && totalField.column.unit !== value.column.unit)
-  )
-    return null;
-  const projected = dat.rows.flatMap((row) => {
-    const count = number(value, row),
-      key = canvasFieldValue(cat, row);
-    const start = number(baseField, row),
-      end = number(totalField, row);
-    return count != null ? [{ row, key, count, start, end }] : [];
-  });
-  if (mode === "pareto" || mode === "ratio-bar") {
-    if (!props.model.legacy && !hasCanvasCompletePartition(value)) return null;
-    if (
-      projected.length !== dat.rows.length ||
-      projected.some((item) => item.count < 0)
-    )
-      return null;
-  }
-  if (mode === "pareto")
-    projected.sort(
-      (a, b) =>
-        b.count - a.count ||
-        createDatasetKey([a.key]).localeCompare(createDatasetKey([b.key])),
-    );
-  if (mode === "waterfall")
-    projected.sort((a, b) => {
-      const ca = a.key,
-        cb = b.key;
-      if (
-        ca.kind === "value" &&
-        cb.kind === "value" &&
-        typeof ca.value === "number" &&
-        typeof cb.value === "number"
-      )
-        return ca.value - cb.value;
-      return createDatasetKey([ca]).localeCompare(createDatasetKey([cb]));
-    });
-  const items: Item[] = [];
-  const total =
-    mode === "pareto" || mode === "ratio-bar"
-      ? projected.reduce((sum, v) => sum + v.count, 0)
-      : 0;
-  const visible =
-    mode === "ratio-bar" ? projected : projected.slice(0, dataCap(props, 18));
-  if (mode === "ratio-bar") {
-    if (!(total > 0 && Number.isFinite(total))) return null;
-    let at = f.L;
-    for (const [index, item] of visible.entries()) {
-      const width = (item.count / total) * (f.R - f.L);
-      const color = props.model.legacy
-        ? canvasLegacySeriesColor(index, visible.length, true, false)
-        : canvasCategoryAppearance(
-            cat.column.dimensionIdentity ?? cat.column.id,
-            [item.key],
-            { index, count: visible.length },
-          ).color;
-      items.push({
-        type: "rect",
-        key: createDatasetKey(item.row.key),
-        color,
-        text: `${label(props, cat, item.row)} · ${label(props, value, item.row)}`,
-        x: at,
-        y: f.T + (f.B - f.T) * 0.25,
-        width,
-        height: (f.B - f.T) * 0.5,
-        select: selectCategory(cat, item.row),
-      });
-      at += width;
-    }
-    return {
-      x: [
-        { point: f.L, text: "0%" },
-        {
-          point: f.R,
-          text:
-            props.model.legacy && dat.metadata.completeness !== "complete"
-              ? "100%*"
-              : "100%",
-        },
-      ],
-      y: [],
-      items,
-      shown: [visible.length, projected.length],
-    };
-  }
-  if (
-    mode === "diverging-bar" ||
-    (mode === "category-bar" && options(props).orientation === "horizontal")
-  ) {
-    const domain = nice(
-      range(
-        projected.map(({ count }) => count),
-        true,
-      ),
-      f,
-      true,
-    );
-    const x = scale(domain, [f.L, f.R]),
-      h = heightFor(f, visible.length);
-    return {
-      x: ticks(props, f, true, domain, x, value),
-      grid: "x",
-      y: visible.map(({ row }, i) => ({
-        point: f.T + (i + 0.5) * h,
-        text: tickLabel(props, cat, row),
-      })),
-      xName: unit(value),
-      shown: [visible.length, projected.length],
-      items: visible.map(({ row, count }, i) => ({
-        type: "rect",
-        key: createDatasetKey(row.key),
-        color:
-          mode === "diverging-bar"
-            ? count >= 0
-              ? POSITIVE
-              : NEGATIVE
-            : PRIMARY,
-        text: `${label(props, cat, row)} · ${label(props, value, row)}`,
-        tip: tipOf(
-          props,
-          label(props, cat, row),
-          row,
-          [value],
-          mode === "diverging-bar"
-            ? count >= 0
-              ? POSITIVE
-              : NEGATIVE
-            : PRIMARY,
-        ),
-        x: Math.min(x(0), x(count)),
-        y: f.T + i * h + (h - Math.min(h * 0.6, MAX_BAR)) / 2,
-        width: Math.abs(x(count) - x(0)),
-        height: Math.min(h * 0.6, MAX_BAR),
-        select: selectCategory(cat, row),
-      })),
-    };
-  }
-  const width = widthFor(f, visible.length);
-  let running = 0;
-  let cumulative = 0;
-  const withBoundaries = projected.map((entry) => {
-    const from = mode === "waterfall" ? (entry.start ?? running) : 0;
-    const to =
-      mode === "waterfall" ? (entry.end ?? from + entry.count) : entry.count;
-    running = to;
-    cumulative += entry.count;
-    return { ...entry, from, to, cumulative };
-  });
-  if (
-    withBoundaries.some(
-      ({ from, to }) => !Number.isFinite(from) || !Number.isFinite(to),
-    )
-  )
-    return null;
-  const domain = nice(
-    range(
-      withBoundaries.flatMap(({ from, to }) => [from, to]),
-      true,
-    ),
-    f,
-    false,
-  );
-  const y = scale(domain, [f.B, f.T]);
-  const percentage = scale([0, 1], [f.B, f.T]);
-  for (const [i, { row, count, from, to, cumulative: sum }] of withBoundaries
-    .slice(0, visible.length)
-    .entries()) {
-    const key = createDatasetKey(row.key);
-    const text = [
-      label(props, cat, row),
-      label(props, value, row),
-      mode === "pareto" && total > 0
-        ? new Intl.NumberFormat(props.locale, { style: "percent" }).format(
-            sum / total,
-          )
-        : null,
-    ]
-      .filter(Boolean)
-      .join(" · ");
-    const xx = f.L + i * width;
-    const barColor =
-      mode === "waterfall" ? (count < 0 ? NEGATIVE : POSITIVE) : PRIMARY;
-    const base = tipOf(props, label(props, cat, row), row, [value], barColor);
-    const tip: SvgTip =
-      mode === "pareto" && total > 0
-        ? {
-            ...base,
-            rows: [
-              ...base.rows,
-              {
-                label: "Σ %",
-                value: new Intl.NumberFormat(props.locale, {
-                  style: "percent",
-                  maximumFractionDigits: 1,
-                }).format(sum / total),
-                color: SHARE,
-              },
-            ],
-          }
-        : base;
-    items.push({
-      type: "rect",
-      key,
-      color: barColor,
-      text,
-      tip,
-      x: xx + (width - Math.min(width * 0.68, MAX_BAR)) / 2,
-      y: Math.min(y(from), y(to)),
-      width: Math.min(width * 0.68, MAX_BAR),
-      height: Math.abs(y(to) - y(from)),
-      select: selectCategory(cat, row),
-    });
-    const prior = withBoundaries[i - 1];
-    if (mode === "waterfall" && prior)
-      items.push({
-        type: "line",
-        key: `${key}connector`,
-        color: LABEL,
-        text,
-        x1: xx - (width - Math.min(width * 0.68, MAX_BAR)) / 2,
-        y1: y(prior.to),
-        x2: xx + (width - Math.min(width * 0.68, MAX_BAR)) / 2,
-        y2: y(from),
-        dashed: true,
-      });
-    if (mode === "pareto" && total > 0) {
-      items.push({
-        type: "point",
-        key: `${key}share`,
-        color: SHARE,
-        text,
-        tip,
-        x: xx + width * 0.5,
-        y: percentage(sum / total),
-        r: 3,
-      });
-      if (prior)
-        items.push({
-          type: "line",
-          key: `${key}shareline`,
-          color: SHARE,
-          text,
-          x1: xx - width * 0.5,
-          y1: percentage(prior.cumulative / total),
-          x2: xx + width * 0.5,
-          y2: percentage(sum / total),
-        });
-    }
-  }
-  return {
-    x: visible.map(({ row }, i) => ({
-      point: f.L + (i + 0.5) * width,
-      text: tickLabel(props, cat, row),
-    })),
-    y: ticks(props, f, false, domain, y, value),
-    yRight:
-      mode === "pareto" && total > 0
-        ? [0, 0.25, 0.5, 0.75, 1].map((share) => ({
-            point: percentage(share),
-            text: new Intl.NumberFormat(props.locale, {
-              style: "percent",
-            }).format(share),
-          }))
-        : undefined,
-    yName: unit(value),
-    grid: "y",
-    legend:
-      mode === "pareto" && total > 0
-        ? [
-            { key: "value", label: value.column.label, color: PRIMARY },
-            {
-              key: "share",
-              label: "Σ %",
-              color: SHARE,
-            },
-          ]
-        : undefined,
-    items,
-    shown: [visible.length, projected.length],
-  };
 }
 
 function distribution(props: CanvasPlotProps, f: Frame): Scene | null {
@@ -1417,13 +928,6 @@ function NamedSvgPlot({
 function builder(props: CanvasPlotProps): Build | null {
   const mode = props.model.presetId;
   switch (mode) {
-    case "category-bar":
-      return (f) => horizontalCategory(props, f);
-    case "diverging-bar":
-    case "waterfall":
-    case "pareto":
-    case "ratio-bar":
-      return (f) => category(props, f);
     case "histogram":
     case "violin":
     case "cdf":
@@ -1461,6 +965,14 @@ export function CanvasCartesianPlot(props: CanvasPlotProps) {
     mode === "range-bar"
   )
     return <CanvasPairsPlot {...props} />;
+  if (
+    mode === "category-bar" ||
+    mode === "diverging-bar" ||
+    mode === "waterfall" ||
+    mode === "pareto" ||
+    mode === "ratio-bar"
+  )
+    return <CanvasBarsPlot {...props} />;
   const build = builder(props);
   const probe = build?.(frameOf(DESIGN.width, DESIGN.height, 40));
   return build && probe && probe.items.length ? (

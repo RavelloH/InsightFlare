@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { canvasBarsScene } from "@/components/dashboard/custom-dashboards/canvas-plot-bars";
 import { CanvasCartesianPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-cartesian";
 import { CanvasSpatialPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-spatial";
 import {
@@ -117,6 +118,14 @@ const cartesian = (...args: Parameters<typeof model>) =>
       messages={messages}
     />,
   );
+
+const bars = (...args: Parameters<typeof model>) =>
+  canvasBarsScene({
+    model: model(...args),
+    size: "bigCube",
+    locale: "en",
+    messages,
+  });
 
 describe("SVG chart kit", () => {
   it("rounds value axes to 1/2/5 steps and leaves flat domains alone", () => {
@@ -379,12 +388,20 @@ describe("SVG scenes in the V1 chart language", () => {
         { day: start + 86_400_000, delta: -2 },
       ],
     );
-    const waterfall = cartesian("waterfall", steps, {
+    const waterfall = bars("waterfall", steps, {
       order: ["day"],
       delta: ["delta"],
     });
-    expect(waterfall).toContain("Dec 10");
-    expect(waterfall).toContain("Dec 11");
+    if (waterfall?.kind !== "columns") throw new Error("expected columns");
+    expect(waterfall.columns.map((column) => column.label)).toEqual([
+      "Dec 10",
+      "Dec 11",
+    ]);
+    // The second step floats from the first one's end.
+    expect(waterfall.columns.map(({ from, to }) => [from, to])).toEqual([
+      [0, 5],
+      [5, 3],
+    ]);
   });
 
   it("labels the pareto cumulative share in the legend", () => {
@@ -402,6 +419,11 @@ describe("SVG scenes in the V1 chart language", () => {
       weight: ["runs"],
     });
     expect(html).toContain("\u03a3 %");
-    expect(html).toContain('stroke-dasharray="3 3"');
+    const scene = bars("pareto", data, {
+      category: ["model"],
+      weight: ["runs"],
+    });
+    if (scene?.kind !== "columns") throw new Error("expected columns");
+    expect(scene.columns.map((column) => column.share)).toEqual([5 / 8, 1]);
   });
 });

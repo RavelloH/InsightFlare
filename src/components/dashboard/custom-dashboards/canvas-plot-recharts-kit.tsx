@@ -6,7 +6,7 @@ import {
   type ChartLegendItem,
   ChartTooltipBox,
 } from "./canvas-chart-chrome";
-import { padded } from "./canvas-plot-fields";
+import { padded, type selectCategory } from "./canvas-plot-fields";
 import { svgFit, svgNiceTicks, svgTextWidth } from "./canvas-plot-svg-kit";
 import type { CanvasPlotProps } from "./canvas-render";
 import { HoverHint } from "./hover-hint";
@@ -94,6 +94,23 @@ export function PlotFrame({
       ) : null}
     </div>
   );
+}
+
+export type PlotSelection = ReturnType<typeof selectCategory>;
+
+/** Click handler that filters the dashboard by a mark's category. */
+export function plotPick(
+  props: CanvasPlotProps,
+  select: PlotSelection,
+): (() => void) | undefined {
+  return select && props.onSelect
+    ? () =>
+        props.onSelect?.({
+          kind: "category",
+          field: select.field.ref,
+          values: [select.value],
+        })
+    : undefined;
 }
 
 /** Tooltip box for a datum that carries its own tip. */
