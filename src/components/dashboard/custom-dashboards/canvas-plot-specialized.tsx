@@ -1,8 +1,5 @@
 import { useCallback, useState } from "react";
-import {
-  FunnelVisualization,
-  type FunnelVisualizationReadyStep,
-} from "@insightflare/product-ui/funnel";
+import { FunnelVisualization } from "@insightflare/product-ui/funnel";
 import { RetentionMatrix } from "@insightflare/product-ui/retention";
 
 import {
@@ -17,7 +14,6 @@ import {
 import type {
   CohortDataset,
   DatasetMetadata,
-  FunnelDataset,
   LegacyGeoPoints,
 } from "@/lib/analytics/dataset";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
@@ -34,6 +30,7 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { buildFunnelVisualizationLabels } from "@/lib/product-ui-labels/funnel";
 import { buildRetentionLabels } from "@/lib/product-ui-labels/retention";
 
+import { canvasFunnelSteps } from "./canvas-funnel-steps";
 import {
   canvasFieldValue,
   canvasNumber,
@@ -66,17 +63,6 @@ function datasetWindow(metadata: DatasetMetadata): TimeWindow | null {
     : null;
 }
 
-function funnelSteps(dataset: FunnelDataset): FunnelVisualizationReadyStep[] {
-  return dataset.business.steps.map((step) => ({
-    id: step.stepId,
-    label: step.label ?? `${step.index + 1}`,
-    metrics: {
-      conversionRate: step.progression.conversionRate,
-      dropOffRate: step.progression.dropOffRate,
-    },
-  }));
-}
-
 function CanvasFunnel({ model, locale, messages }: CanvasSpecializedProps) {
   const selectedId =
     model.visual.mode === "spec"
@@ -100,12 +86,12 @@ function CanvasFunnel({ model, locale, messages }: CanvasSpecializedProps) {
         locale={locale}
         labels={buildFunnelVisualizationLabels(messages.funnels)[scope]}
         summary={data.business.summary}
-        steps={funnelSteps(data)}
+        steps={canvasFunnelSteps(data, messages)}
         comparison={
           reference?.kind === "funnel"
             ? {
                 state: "ready",
-                steps: funnelSteps(reference),
+                steps: canvasFunnelSteps(reference, messages),
                 summary: reference.business.summary,
               }
             : undefined

@@ -174,5 +174,12 @@ describe("Demo Canvas #258 fixed-query compatibility", () => {
         }),
       ],
     });
+    // The demo funnels leave their steps unnamed, like most real funnels, so
+    // every step must carry its matching rule for the card to name it.
+    const dataset = result.status === "ok" ? result.datasets[0] : undefined;
+    const steps =
+      dataset?.kind === "funnel" ? dataset.business.steps : undefined;
+    expect(steps?.length).toBeGreaterThan(1);
+    for (const step of steps ?? []) expect(step.filterDsl).toMatch(/\S/);
   });
 });

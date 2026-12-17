@@ -156,6 +156,44 @@ function labelResource(kind: "goal" | "funnel", resource: unknown) {
   });
   return candidate.success ? { fixedResourceLabel: candidate.data } : {};
 }
+const MAX_STEP_FILTER_DSL_LENGTH = 4096;
+const funnelDefinitionSteps = z.object({
+  steps: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string().optional(),
+        filterDsl: z.string().optional(),
+      }),
+    )
+    .max(10),
+});
+/**
+ * Canvas funnel steps carry what the card needs to name each step: the
+ * owner's step name when there is one, and the step's matching rule so an
+ * unnamed step can be described in the viewer's language, as on the funnel
+ * page. Without either, the card can only show the step's position.
+ */
+function canvasFunnelSteps<Step extends { readonly stepId: string }>(
+  steps: readonly Step[],
+  funnel: unknown,
+) {
+  const definition = funnelDefinitionSteps.safeParse(funnel);
+  return steps.map((step) => {
+    const configured = definition.success
+      ? definition.data.steps.find(({ id }) => id === step.stepId)
+      : undefined;
+    const label = configured?.name?.trim();
+    const filterDsl = configured?.filterDsl?.trim();
+    return {
+      ...step,
+      ...(label ? { label } : {}),
+      ...(filterDsl && filterDsl.length <= MAX_STEP_FILTER_DSL_LENGTH
+        ? { filterDsl }
+        : {}),
+    };
+  });
+}
 const goalSummary = z.object({
   data: z.object({ summary: goalMetrics, goal: z.unknown().optional() }),
   meta: z.unknown().optional(),
@@ -1331,25 +1369,10 @@ export async function readDashboardCardData(
             status: "ok",
             range: args.timeRange,
             steps: canvasV2
-              ? response.data.analysis.steps.map((step) => {
-                  const named = z
-                    .object({
-                      steps: z
-                        .array(
-                          z.object({
-                            id: z.string(),
-                            name: z.string().optional(),
-                          }),
-                        )
-                        .max(10),
-                    })
-                    .safeParse(response.data.funnel);
-                  const label = named.success
-                    ? named.data.steps.find(({ id }) => id === step.stepId)
-                        ?.name
-                    : undefined;
-                  return label ? { ...step, label } : step;
-                })
+              ? canvasFunnelSteps(
+                  response.data.analysis.steps,
+                  response.data.funnel,
+                )
               : response.data.analysis.steps,
             progressionScope: response.data.analysis.progressionScope,
             summary: response.data.analysis.summary,

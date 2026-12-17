@@ -35,6 +35,7 @@ const trend = z.array(
 const step = z.object({
   stepId: z.string(),
   label: z.string().optional(),
+  filterDsl: z.string().optional(),
   index: z.number().int(),
   progression: z.object({
     count: z.number().finite(),

@@ -129,7 +129,13 @@ export interface DatasetTable extends DatasetBase {
 
 export interface FunnelDatasetStep {
   readonly stepId: string;
+  /** The step name the funnel owner gave it, when there is one. */
   readonly label?: string;
+  /**
+   * The step's matching rule. Unnamed steps are labelled from it in the
+   * viewer's language, the same way the funnel page labels them.
+   */
+  readonly filterDsl?: string;
   readonly index: number;
   readonly progression: {
     readonly count: number;
