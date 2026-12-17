@@ -1417,6 +1417,56 @@ describe("V2 user-owned token exchange", () => {
       });
     }
     expect((await call("query", query("c1"))).body.result?.isError).toBe(true);
+    const metricCatalog = await call("discover", {
+      type: "metric",
+      queryType: "comparison_breakdown",
+      subject: { type: "site", id: "a1" },
+    });
+    expect(metricCatalog.body.result?.structuredContent).toMatchObject({
+      items: [{ id: "views" }, { id: "sessions" }, { id: "visitors" }],
+    });
+    const teamMetrics = await call("discover", {
+      type: "metric",
+      queryType: "performance",
+      subject: { type: "team", id: "a" },
+    });
+    expect(teamMetrics.body.result?.structuredContent).toMatchObject({
+      items: [],
+    });
+    expect(
+      (
+        await call("discover", {
+          type: "metric",
+          queryType: "explore",
+          source: "visit",
+          subject: { type: "site", id: "c1" },
+        })
+      ).body.result?.isError,
+    ).toBe(true);
+    const breakdown = {
+      type: "comparison_breakdown",
+      subject: { type: "site", id: "a1" },
+      mode: "validate",
+      params: {
+        reference: { kind: "preset", preset: "last_7_days" },
+        dimension: "geo.country",
+        metrics: ["views", "sessions", "visitors"],
+      },
+    };
+    expect(
+      (await call("query", breakdown)).body.result?.structuredContent,
+    ).toMatchObject({ executed: false });
+    const unsupportedMetric = await call("query", {
+      ...breakdown,
+      params: { ...breakdown.params, metrics: ["bounceRate"] },
+    });
+    expect(unsupportedMetric.body.result?.isError).toBe(true);
+    const missingDimension = await call("query", {
+      type: "breakdown",
+      subject: { type: "site", id: "a1" },
+      mode: "validate",
+    });
+    expect(missingDimension.body.result?.isError).toBe(true);
     const writes = await call("save_resource", {
       subject: { type: "site", id: "b1" },
       type: "goal",
@@ -1451,7 +1501,12 @@ describe("V2 user-owned token exchange", () => {
       partial: true,
       results: [
         { id: "valid", ok: true },
-        { id: "bad", ok: false, error: "invalid_params" },
+        {
+          id: "bad",
+          ok: false,
+          error: "invalid_params",
+          help: { topic: "query", item: "overview", detail: "schema" },
+        },
         { id: "denied", ok: false, error: "unavailable" },
       ],
     });
@@ -1511,7 +1566,12 @@ describe("V2 user-owned token exchange", () => {
         { ok: true },
         { ok: true },
         { ok: true },
-        { ok: false, error: "budget_exceeded" },
+        {
+          ok: false,
+          error: "budget_exceeded",
+          recovery: expect.any(String),
+          help: { topic: "query_batch", detail: "full" },
+        },
       ],
     });
     db.exec("DELETE FROM team_members WHERE team_id='b' AND user_id='u'");

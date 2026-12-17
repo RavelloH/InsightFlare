@@ -245,7 +245,7 @@ export async function mcp(
                 content: [
                   {
                     type: "text" as const,
-                    text: JSON.stringify(describeMcpError(error, name)),
+                    text: JSON.stringify(describeMcpError(error, name, args)),
                   },
                 ],
               };

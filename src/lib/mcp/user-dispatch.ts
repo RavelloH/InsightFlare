@@ -20,6 +20,7 @@ import {
   type DashboardAccess,
   runDashboardResource,
 } from "./dashboard-resource";
+import { validateDiscoveryContext } from "./discovery";
 import {
   type Extra,
   extra,
@@ -176,6 +177,7 @@ export function toolsForUser(
     if (name === "get_help") return describeMcpTool(ceiling, args);
     if (name === "discover") {
       const input = schemas.discover.parse(args);
+      validateDiscoveryContext(input.type, input);
       if (input.teamId && input.type !== "site" && input.type !== "project")
         throw Error("invalid_input");
       if (input.type === "project") {

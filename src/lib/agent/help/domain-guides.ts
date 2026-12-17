@@ -259,10 +259,13 @@ const sharedNotes: Record<string, string[]> = {
   metrics: [
     "Views count page views. Distinct visitors and sessions must not be added across time buckets or dimension cells.",
     "Team totals sum site-level counts; do not claim cross-site deduplication. Report units, filters, precision and actual range.",
+    "Ratios use combined numerators and denominators, not unweighted averages. A zero denominator is undefined. Compare the same query semantics: Visit Explore bounce eligibility differs from Pages entry bounce rate. avgDurationMs in comparison is totalDurationMs divided by sessions.",
+    "Inspect source and approximateVisitors metadata. Rollup and raw results may have different coverage; never infer data quality from one discrepancy without checking range and scope.",
   ],
   errors: [
     "invalid_input/invalid_params: consult the relevant schema and correct the invalid fields. conflict: fetch the latest version and reassess.",
     "unavailable: inspect accessible resources and permissions without probing hidden IDs. response_too_large: reduce page or batch size. invalid_topic: return to the Help directory.",
+    "budget_exceeded: check query_batch budget and per-query execution weights; split the batch and retry failed items only. deadline_exceeded or query_too_expensive: reduce range, dimensions or complexity. Never treat failures as zero values.",
   ],
 };
 const trackingNotes: Record<string, string[]> = {

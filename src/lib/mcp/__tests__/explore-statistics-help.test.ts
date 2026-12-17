@@ -60,7 +60,7 @@ describe("P3 statistics via #258 Help and capability discovery", () => {
     expect(
       describeMcpDiscovery("capability", principal, {
         subject: { type: "site", id: "s" },
-        search: "explore",
+        queryType: "explore",
         limit: 100,
       }),
     ).toMatchObject({

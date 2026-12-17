@@ -41,7 +41,6 @@ import {
   assertAnalyticsFilterAccess,
 } from "@/lib/edge/analytics/contract/filter-access";
 import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
-import { ExploreParamsSchema } from "@/lib/edge/analytics/contract/operations/explore";
 import {
   type AnalyticsPrincipal,
   includesSite,
@@ -50,10 +49,12 @@ import {
 import type { Env } from "@/lib/edge/types";
 import { formatFilterDsl } from "@/lib/filter-contract/filter-dsl";
 
+import { MCP_BATCH_POLICY, mcpBatchWeight } from "./batch-policy";
 import {
   allowedQueryTypes,
   fields,
   options,
+  parseQueryParams,
   type Principal,
   query,
   registry,
@@ -65,8 +66,12 @@ import {
   type DashboardAccess,
   runDashboardResource,
 } from "./dashboard-resource";
-import { describeMcpDiscovery, staticDiscoveryTypes } from "./discovery";
-import { mcpErrorCode, throwMcpAnalyticsError } from "./errors";
+import {
+  describeMcpDiscovery,
+  staticDiscoveryTypes,
+  validateDiscoveryContext,
+} from "./discovery";
+import { describeMcpError, throwMcpAnalyticsError } from "./errors";
 import { describeMcpTool, mcpAuthorizationHints } from "./help";
 import {
   type Extra,
@@ -75,7 +80,7 @@ import {
   resourceOperationScope,
   runExtra,
 } from "./operations";
-import { projectQueryResult } from "./query-result";
+import { projectComparisonBreakdown, projectQueryResult } from "./query-result";
 
 export {
   type Principal,
@@ -132,36 +137,36 @@ export async function executeMcpQueryBatch<T>(
     executeBoundedBatch(
       queries.map((q) => ({
         id: q.id,
-        weight:
-          q.type === "overview"
-            ? 1
-            : [
-                  "retention",
-                  "cross_breakdown",
-                  "funnel",
-                  "comparison",
-                  "comparison_breakdown",
-                  "team_sites",
-                ].includes(q.type)
-              ? 4
-              : 2,
+        weight: mcpBatchWeight(q.type),
         run: async (abort: AbortSignal) => {
           try {
             return { ok: true as const, value: await run(q, abort) };
           } catch (error) {
-            return { ok: false as const, error: mcpErrorCode(error) };
+            const { code, ...diagnostics } = describeMcpError(
+              error,
+              "query",
+              q,
+            );
+            return { ok: false as const, error: code, ...diagnostics };
           }
         },
       })),
       {
-        maxConcurrency: 2,
-        maxWeight: 12,
+        maxConcurrency: MCP_BATCH_POLICY.maxConcurrency,
+        maxWeight: MCP_BATCH_POLICY.maxWeight,
         signal,
-        deadlineMs: now + 15000,
+        deadlineMs: now + MCP_BATCH_POLICY.deadlineMs,
       },
     ),
   );
-  const normalized = results.map((r) => (r.ok ? { id: r.id, ...r.value } : r));
+  const normalized = results.map((r) => {
+    if (r.ok) return { id: r.id, ...r.value };
+    const { code: _code, ...diagnostics } = describeMcpError(
+      Error(r.error),
+      "query_batch",
+    );
+    return { ...r, ...diagnostics };
+  });
   // Account for both the structured object and the JSON escaped in SDK text.
   // Reserve space for every error first, then admit smaller results first.
   const size = (r: unknown) =>
@@ -171,7 +176,8 @@ export async function executeMcpQueryBatch<T>(
     ok: false as const,
     error: {
       code: "response_too_large",
-      retry: "Reduce page size or query separately.",
+      retry:
+        "Reduce page size, select fewer resultFields, or query separately.",
     },
   }));
   let remaining = 60000 - bounded.reduce((total, r) => total + size(r), 0);
@@ -295,7 +301,7 @@ export function toolsFor(
       if (abort.aborted) throwMcpAnalyticsError({ kind: "request-cancelled" });
       if (exploreDeadline !== undefined && Date.now() >= exploreDeadline)
         throwMcpAnalyticsError({ kind: "deadline-exceeded" });
-      const params = ExploreParamsSchema.parse(input.params ?? {});
+      const params = parseQueryParams("explore", input.params ?? {});
       const payload = SiteExploreQueryDtoSchema.parse({
         ...params,
         timeRange: input.timeRange,
@@ -413,7 +419,7 @@ export function toolsFor(
         },
       };
     }
-    const validated = options[input.type].parse(input.params ?? {});
+    const validated = parseQueryParams(input.type, input.params ?? {});
     const {
       cursor: suppliedCursor,
       limit: _pageLimit,
@@ -605,9 +611,9 @@ export function toolsFor(
               : {}),
           };
           if (op === "comparison-breakdown") {
-            const { dimension, limit, cursor } =
+            const { dimension, limit, cursor, metrics } =
               options.comparison_breakdown.parse(params);
-            return runtime.execute(
+            const result = await runtime.execute(
               op,
               {
                 ...baseComparison,
@@ -618,6 +624,12 @@ export function toolsFor(
               },
               execution,
             );
+            return result.ok
+              ? {
+                  ...result,
+                  data: projectComparisonBreakdown(result.data, metrics),
+                }
+              : result;
           }
           return runtime.execute(op, baseComparison, execution);
         }
@@ -1022,7 +1034,10 @@ export function toolsFor(
           subject: target,
           resourceType,
           teamId: requestedTeamId,
+          queryType,
+          source,
         } = schemas.discover.parse(args);
+        validateDiscoveryContext(type, { queryType, source });
         if (requestedTeamId && type !== "site" && type !== "project")
           throw Error("invalid_input");
         if (type === "project") {
@@ -1074,6 +1089,8 @@ export function toolsFor(
             limit,
             search,
             subject: target,
+            queryType,
+            source,
           });
         }
         if (type === "resource") {

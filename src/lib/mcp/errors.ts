@@ -5,6 +5,8 @@ import { fromAnalyticsDomainError } from "@/lib/api-v1/contract/errors";
 import type { AnalyticsDomainError } from "@/lib/edge/analytics/contract";
 import { InvalidCursorError } from "@/lib/pagination";
 
+import { queryTypes } from "./query-registry";
+
 // Preserve public validation errors without revealing resource existence,
 // access-control decisions, provider errors or arbitrary exception text.
 const publicCodes = new Set([
@@ -30,6 +32,7 @@ const publicCodes = new Set([
   "query_too_expensive",
   "request_cancelled",
   "deadline_exceeded",
+  "budget_exceeded",
 ]);
 
 export function mcpErrorCode(error: unknown): string {
@@ -66,6 +69,11 @@ const recovery: Record<string, string> = {
   invalid_filter:
     "Use process_filter to validate the expression and inspect the supported fields.",
   query_too_expensive: "Reduce the time range, dimensions or query count.",
+  budget_exceeded:
+    "Split the batch and retry only the failed items; consult query_batch full help and capability execution weights.",
+  deadline_exceeded:
+    "Reduce the time range or query complexity and retry failed reads.",
+  request_cancelled: "Retry only if the requested analysis is still needed.",
 };
 function safePath(path: readonly PropertyKey[]) {
   return path
@@ -79,8 +87,28 @@ function safePath(path: readonly PropertyKey[]) {
           : "<field>",
     );
 }
-export function describeMcpError(error: unknown, tool: string) {
+function missingQueryParam(args: unknown, path: readonly PropertyKey[]) {
+  if (path[0] !== "params") return false;
+  let current = args;
+  for (const key of path) {
+    if (
+      current === null ||
+      typeof current !== "object" ||
+      !Object.hasOwn(current, key)
+    )
+      return true;
+    current = (current as Record<PropertyKey, unknown>)[key];
+  }
+  return false;
+}
+
+export function describeMcpError(error: unknown, tool: string, args?: unknown) {
   const code = mcpErrorCode(error);
+  const queryType = queryTypes.safeParse(
+    tool === "query" && args && typeof args === "object" && "type" in args
+      ? args.type
+      : undefined,
+  );
   // Zod messages, received values, custom refinements and union internals may contain private data.
   // Only emit bounded field paths and stable issue codes.
   const issues =
@@ -95,19 +123,44 @@ export function describeMcpError(error: unknown, tool: string) {
       : error instanceof z.ZodError
         ? error.issues.slice(0, 20).map((issue) => ({
             path: safePath(issue.path),
-            reason: issue.code,
+            reason:
+              queryType.success &&
+              (issue.code === "invalid_type" ||
+                issue.code === "invalid_value") &&
+              missingQueryParam(args, issue.path)
+                ? "required"
+                : issue.code,
           }))
         : undefined;
   return {
     code,
     ...(issues ? { issues } : {}),
-    ...(recovery[code] ? { recovery: recovery[code] } : {}),
+    ...(code === "invalid_filter" &&
+    queryType.success &&
+    queryType.data === "explore"
+      ? {
+          recovery:
+            "Use query(type=explore, mode=validate) with the intended source, grain and filter; process_filter validates overview, not Explore.",
+        }
+      : recovery[code]
+        ? { recovery: recovery[code] }
+        : {}),
     help:
       error instanceof AgentValidationError && error.help
         ? { ...error.help, detail: "full" }
         : {
             topic: code === "invalid_topic" ? "get_help" : tool,
-            detail: "schema",
+            ...(queryType.success && code !== "invalid_topic"
+              ? { item: queryType.data }
+              : {}),
+            detail: [
+              "budget_exceeded",
+              "deadline_exceeded",
+              "query_too_expensive",
+              "response_too_large",
+            ].includes(code)
+              ? "full"
+              : "schema",
           },
   };
 }

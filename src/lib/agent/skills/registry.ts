@@ -15,24 +15,108 @@ interface SharedSkill {
 }
 const additional: SharedSkill[] = [
   {
+    id: "exploratory_analysis",
+    intent:
+      "Investigate an open-ended analytics question with Explore, segment comparisons and evidence checks.",
+    scope: "site",
+    result:
+      "Report a baseline, tested hypotheses, observations, uncertainty and actionable next steps.",
+    mcp: {
+      tools: ["discover", "get_help", "query", "query_batch", "process_filter"],
+      queries: [
+        "overview",
+        "comparison",
+        "breakdown",
+        "comparison_breakdown",
+        "explore",
+        "event_types",
+        "event_fields",
+      ],
+      steps: [
+        "Resolve the target, question, comparable range, reporting zone and metric denominator. Establish an aggregate baseline before drilling down.",
+        "Discover query capabilities and applicable metrics/dimensions with queryType and source. Use standard queries for known aggregates; use Explore for explicit Visit or Event dimensions/measures.",
+        "Select the likely contributors or surprising segments; inspect their intersection using a validated filter or Explore. Discover event identities and payload types instead of guessing.",
+        "Read query/explore full and schema for source/grain constraints. Validate the intended query, execute directly, inspect result metadata and pagination; never use Explore in a batch.",
+        "Check counterexamples, sample sizes, units, overlapping distinct counts and coverage. Use data_quality_diagnostics or conversion_analysis when relevant.",
+        "Stop when the material question is answered or further queries cannot resolve uncertainty. Explain remaining limitations and do not claim causality.",
+      ],
+    },
+  },
+  {
+    id: "filter_construction",
+    intent:
+      "Construct and validate complex DSL filters, selectors, aggregation and sequence conditions.",
+    scope: "site",
+    result:
+      "Return a validated expression, effective scope and applicable query contract.",
+    mcp: {
+      tools: ["discover", "get_help", "query", "process_filter"],
+      queries: [
+        "filter_values",
+        "event_types",
+        "event_fields",
+        "event_field_values",
+        "explore",
+      ],
+      steps: [
+        "Discover filter_field and actual candidate values; inspect observed event identities and typed fields when required.",
+        "Read filter/syntax, operators, scope and examples. Build expressions with typed values; use explicit selectors for entity-level conditions.",
+        "Use process_filter validate or explain for standard query filters and keep the effective scope. For Explore-specific fields or event identity use query(type=explore,mode=validate) with the actual source, grain and measures.",
+        "Execute only when needed; report the selected observations, scope, unavailable fields and any permission limitations.",
+      ],
+    },
+  },
+  {
+    id: "data_quality_diagnostics",
+    intent:
+      "Diagnose inconsistent analytics values, missing data, bounce rate, precision or aggregation differences.",
+    scope: "site or team",
+    result:
+      "Report reproducible discrepancies, checked contracts, data coverage and unresolved uncertainty.",
+    mcp: {
+      tools: ["discover", "get_help", "query", "query_batch", "get_resource"],
+      queries: [
+        "overview",
+        "timeseries",
+        "comparison",
+        "breakdown",
+        "explore",
+        "goal_summary",
+        "funnel",
+      ],
+      steps: [
+        "Compare the exact target, half-open time range, reporting zone, filter, effective scope and resource definition. Check data source, precision and pagination metadata.",
+        "Distinguish missing data, unsupported results, failed reads, undefined denominators and true zeros. Do not sum distinct counts across overlapping groups or average ratios without denominators.",
+        "Compare like-for-like metrics on a bounded cohort; use Explore only if its source, grain and statistical semantics are equivalent. Do not treat rollup and raw data as automatically interchangeable.",
+        "For event discrepancies distinguish standalone events from linked Visits. For goal/funnel discrepancies inspect definitions, progression scope and conversion windows.",
+        "Report the evidence, possible explanations as hypotheses, and any limits of verification. Do not mutate tracking configuration or claim collection is broken without evidence.",
+      ],
+    },
+  },
+  {
     id: "traffic_investigation",
     intent: "Investigate a material traffic change without claiming causality.",
     scope: "site",
     result:
       "Report the change, baseline, likely contributing segments and limitations.",
     mcp: {
-      tools: ["discover", "query", "query_batch"],
+      tools: ["discover", "get_help", "query", "query_batch", "process_filter"],
       queries: [
         "overview",
         "timeseries",
         "comparison",
         "comparison_breakdown",
         "breakdown",
+        "channels",
+        "pages",
+        "referrers",
+        "explore",
       ],
       steps: [
         "Establish site, period and comparable reference period. Query overview and timeseries to locate the change.",
         "Use comparison and a supported comparison_breakdown. Inspect sources, pages or devices only when they explain a material segment.",
-        "Check coverage and units; distinguish observed association from cause.",
+        "Verify intersections with observed filter values or Explore; compare matched cohorts, not independently ranked segments. Read conversion_analysis if engagement or conversion is relevant.",
+        "Check coverage and units; distinguish observed association from cause. Stop once material contributions and uncertainty are explained.",
       ],
     },
   },
@@ -47,7 +131,8 @@ const additional: SharedSkill[] = [
       steps: [
         "Discover actual events and existing goals/funnels. Do not invent an event name.",
         "Read definitions, goal basis and funnel window. Compare matching scopes and time ranges.",
-        "Query summary, trend and funnel; report denominators and observed drop-off.",
+        "Query summary, trend and funnel; report denominators and observed drop-off. Distinguish site-wide goal conversion from ordered funnel conversion; report absolute loss and largest relative drop-off separately.",
+        "Use the same eligible cohort and conversion window when comparing periods. Do not infer that a traffic segment caused a conversion change without a matched analysis.",
       ],
     },
   },
@@ -174,6 +259,64 @@ export const agentSkills: readonly SharedSkill[] = [
   })),
   ...additional,
 ];
+const skillAliases: Readonly<Record<string, readonly string[]>> = {
+  exploratory_analysis: [
+    "explore",
+    "ad hoc",
+    "hypothesis",
+    "drill down",
+    "custom metric",
+  ],
+  filter_construction: ["dsl", "filter", "selector", "sequence", "scope"],
+  data_quality_diagnostics: [
+    "bounce",
+    "rollup",
+    "raw",
+    "precision",
+    "discrepancy",
+    "missing data",
+  ],
+  traffic_investigation: ["bounce", "anomaly", "traffic change", "acquisition"],
+  conversion_analysis: ["conversion", "drop-off"],
+  event_analysis: ["explore", "payload", "custom event"],
+};
+const relatedSkills: Readonly<Record<string, readonly string[]>> = {
+  exploratory_analysis: [
+    "filter_construction",
+    "data_quality_diagnostics",
+    "traffic_investigation",
+    "conversion_analysis",
+  ],
+  filter_construction: ["exploratory_analysis", "event_schema_exploration"],
+  data_quality_diagnostics: ["exploratory_analysis", "tracking_diagnostics"],
+  traffic_investigation: [
+    "exploratory_analysis",
+    "conversion_analysis",
+    "data_quality_diagnostics",
+  ],
+  conversion_analysis: ["data_quality_diagnostics", "filter_construction"],
+  event_analysis: [
+    "exploratory_analysis",
+    "event_schema_exploration",
+    "filter_construction",
+  ],
+};
+
+export function skillMatchesSearch(id: string, search: string) {
+  const skill = agentSkills.find((entry) => entry.id === id);
+  if (!skill) return false;
+  const normalize = (value: string) =>
+    value.toLowerCase().replace(/[_-]+/g, " ");
+  const needle = normalize(search);
+  return [
+    skill.id,
+    skill.intent,
+    ...(skillAliases[id] ?? []),
+    ...(skill.mcp?.tools ?? []),
+    ...(skill.mcp?.queries ?? []),
+  ].some((value) => normalize(value).includes(needle));
+}
+
 export function skillDirectory() {
   return agentSkills.map(({ id, intent, scope, api, mcp }) => ({
     id,
@@ -216,6 +359,10 @@ export function readAgentSkill(id: string, transport: "api" | "mcp") {
           related: [
             ...mcp.tools.map((topic) => ({ topic })),
             ...(mcp.queries ?? []).map((item) => ({ topic: "query", item })),
+            ...(relatedSkills[id] ?? []).map((item) => ({
+              topic: "skills",
+              item,
+            })),
           ],
         }
       : {

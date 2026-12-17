@@ -3211,9 +3211,109 @@ for (const method of ["none", "client_secret_post"]) {
         expect(await tool("query", { type: "timeseries", subject })).toContain(
           "resolvedRange",
         );
+        // Both Help pagination policies must coexist on the SDK transport.
+        const helpWithinBudget = async (args: object) => {
+          const wire = await tool("get_help", args);
+          expect(Buffer.byteLength(wire, "utf8")).toBeLessThan(64 * 1024);
+          const { result } = JSON.parse(wire);
+          expect(result.isError, JSON.stringify(result)).not.toBe(true);
+          expect(JSON.parse(result.content[0].text)).toEqual(
+            result.structuredContent,
+          );
+          return result.structuredContent;
+        };
+        const skillArgs = { topic: "skills", search: "bounce", limit: 1 };
+        const firstSkill = (await helpWithinBudget(skillArgs)).skills;
+        expect(firstSkill.items).toHaveLength(1);
+        expect(firstSkill.hasMore).toBe(true);
+        const remainingSkills = (
+          await helpWithinBudget({
+            ...skillArgs,
+            limit: 100,
+            cursor: firstSkill.cursor,
+          })
+        ).skills;
+        const skills = [...firstSkill.items, ...remainingSkills.items].map(
+          ({ id }: { id: string }) => id,
+        );
+        expect(new Set(skills).size).toBe(skills.length);
+        expect(skills).toEqual(
+          expect.arrayContaining([
+            "data_quality_diagnostics",
+            "traffic_investigation",
+          ]),
+        );
         expect(
-          await tool("get_help", { topic: "query", detail: "schema" }),
-        ).toContain("schema");
+          await tool("get_help", {
+            ...skillArgs,
+            search: "dashboard_creation",
+            cursor: firstSkill.cursor,
+          }),
+        ).toContain("invalid_cursor");
+
+        if (elevated) {
+          const canvasArgs = {
+            topic: "dashboard",
+            item: "canvas_v2",
+            detail: "full",
+            limit: 100,
+          };
+          const presetIds: string[] = [];
+          let presetCursor: string | undefined;
+          for (const expectedLength of [20, 20, 8]) {
+            const page = (
+              await helpWithinBudget({ ...canvasArgs, cursor: presetCursor })
+            ).presets;
+            expect(page.items).toHaveLength(expectedLength);
+            expect(page.hasMore).toBe(expectedLength === 20);
+            presetIds.push(...page.items.map(({ id }: { id: string }) => id));
+            presetCursor = page.cursor ?? undefined;
+          }
+          expect(new Set(presetIds).size).toBe(48);
+          expect(presetCursor).toBeUndefined();
+          expect(
+            (await helpWithinBudget({ ...canvasArgs, search: "histogram-2d" }))
+              .presets,
+          ).toMatchObject({
+            items: [expect.objectContaining({ id: "histogram-2d" })],
+            hasMore: false,
+            cursor: null,
+          });
+        } else {
+          expect(
+            await tool("get_help", { topic: "dashboard", item: "canvas_v2" }),
+          ).toContain("invalid_topic");
+        }
+
+        const rootQuerySchema = await helpWithinBudget({
+          topic: "query",
+          detail: "schema",
+        });
+        expect(rootQuerySchema.schema.properties).toHaveProperty("params");
+        expect(rootQuerySchema).not.toHaveProperty("params");
+        const querySchema = await helpWithinBudget({
+          topic: "query",
+          detail: "schema",
+          limit: 3,
+        });
+        expect(querySchema.schema).toEqual(rootQuerySchema.schema);
+        expect(querySchema.queries.items).toHaveLength(3);
+        expect(querySchema.queries.hasMore).toBe(true);
+        const nextQuerySchema = await helpWithinBudget({
+          topic: "query",
+          detail: "schema",
+          limit: 3,
+          cursor: querySchema.queries.cursor,
+        });
+        expect(nextQuerySchema.queries.items[0].id).not.toBe(
+          querySchema.queries.items[0].id,
+        );
+        const exploreSchema = await helpWithinBudget({
+          topic: "query",
+          item: "explore",
+          detail: "schema",
+        });
+        expect(exploreSchema.params).toBeTruthy();
         expect(
           await tool("query_batch", {
             queries: [

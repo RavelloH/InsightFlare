@@ -74,7 +74,8 @@ export const queryDetails = {
       reference: "Required reference range.",
       referenceFilter:
         "Omit to reuse current filter, null for unfiltered reference, or supply separate filter.",
-      metrics: "Select 1–6 supported comparison metrics.",
+      metrics:
+        "Only views, sessions and visitors are supported; rows contain the selected counts. Use comparison with a segment filter or Explore for other metrics.",
       dimension: "Supported dimension; discover and use the actual field ID.",
       limit: "Page size, default 20.",
       cursor: "Continue unchanged query.",
@@ -82,7 +83,8 @@ export const queryDetails = {
     resultFields: {
       "data.items[]":
         "Stable key, label, current/reference metric projections and per-metric change.",
-      "data.complete": "Whether the underlying comparison result is complete.",
+      "data.complete":
+        "Whether the underlying computation is complete; pagination.hasMore may still be true.",
       "data.pagination": "Continuation where supplied.",
     },
     interpretation: [
@@ -324,6 +326,7 @@ export const queryDetails = {
     },
     interpretation: [
       "Use progression.count and progressionScope for ordered conversion, not unrelated page views. Distinguish stepConversionRate from conversionRate. Null analysis is unavailable, not a completed zero funnel.",
+      "largestDropOffStepIndex identifies the largest absolute dropOffCount. The largest proportional loss can be another step; compare dropOffRate separately.",
     ],
   },
   channels: {

@@ -10,6 +10,10 @@ import { analyticsFilterFieldsForPrincipal } from "@/lib/edge/analytics/contract
 import { ExploreParamsSchema } from "@/lib/edge/analytics/contract/operations/explore";
 import { aggregateFields } from "@/lib/edge/auth/principal";
 
+import { MCP_BATCH_POLICY } from "./batch-policy";
+import { queryTypes, registry } from "./query-registry";
+
+export { queryTypes, registry } from "./query-registry";
 import {
   canUse,
   type Extra,
@@ -32,115 +36,21 @@ export const fields = dimension.options;
 export function filterFields(principal: ScopePrincipal) {
   return [...analyticsFilterFieldsForPrincipal(principal)];
 }
-export const registry = {
-  team_sites: {
-    operation: "team-sites",
-    subject: "team",
-    scope: "analytics:read",
-  },
-  comparison: {
-    operation: "comparison",
-    subject: "both",
-    scope: "analytics:read",
-  },
-  comparison_breakdown: {
-    operation: "comparison-breakdown",
-    subject: "site",
-    scope: "analytics:read",
-  },
-  performance_breakdown: {
-    operation: "performance",
-    subject: "site",
-    scope: "analytics:read",
-  },
-  overview: { operation: "overview", subject: "both", scope: "analytics:read" },
-  timeseries: { operation: "trend", subject: "both", scope: "analytics:read" },
-  pages: { operation: "pages", subject: "site", scope: "analytics:read" },
-  referrers: {
-    operation: "referrers",
-    subject: "site",
-    scope: "analytics:read",
-  },
-  filter_values: {
-    operation: "filter-values",
-    subject: "site",
-    scope: "analytics:read",
-  },
-  explore: { operation: "explore", subject: "site", scope: "analytics:read" },
-  event_trend: {
-    operation: "event-trend",
-    subject: "site",
-    scope: "analytics:read",
-  },
-  event_detail: {
-    operation: "event-type-detail",
-    subject: "site",
-    scope: "analytics:read",
-  },
-  event_types: {
-    operation: "event-types",
-    subject: "site",
-    scope: "analytics:read",
-  },
-  event_fields: {
-    operation: "event-fields",
-    subject: "site",
-    scope: "event_schema:read",
-  },
-  event_field_values: {
-    operation: "event-field-values",
-    subject: "site",
-    scope: "event_schema:read",
-  },
-  realtime: { operation: "realtime", subject: "site", scope: "analytics:read" },
-  goal_summary: {
-    operation: "goal-summary",
-    subject: "site",
-    scope: "analysis:read",
-  },
-  goal_timeseries: {
-    operation: "goal-timeseries",
-    subject: "site",
-    scope: "analysis:read",
-  },
-  funnel: {
-    operation: "funnel-analysis",
-    subject: "site",
-    scope: "analysis:read",
-  },
-  channels: { operation: "channels", subject: "site", scope: "analytics:read" },
-  retention: {
-    operation: "retention",
-    subject: "site",
-    scope: "analytics:read",
-  },
-  performance: {
-    operation: "performance",
-    subject: "site",
-    scope: "analytics:read",
-  },
-  events: {
-    operation: "event-summary",
-    subject: "site",
-    scope: "analytics:read",
-  },
-  breakdown: {
-    operation: "dimension",
-    subject: "both",
-    scope: "analytics:read",
-  },
-  cross_breakdown: {
-    operation: "cross-dimension",
-    subject: "site",
-    scope: "analytics:read",
-  },
-} as const;
-export const queryTypes = z.enum(
-  Object.keys(registry) as [
-    keyof typeof registry,
-    ...(keyof typeof registry)[],
-  ],
-);
+export function parseQueryParams<T extends QueryType>(
+  type: T,
+  params: unknown,
+): z.output<(typeof options)[T]> {
+  const parsed = options[type].safeParse(params);
+  if (!parsed.success) {
+    throw new z.ZodError(
+      parsed.error.issues.map((issue) => ({
+        ...issue,
+        path: ["params", ...issue.path],
+      })),
+    );
+  }
+  return parsed.data as z.output<(typeof options)[T]>;
+}
 export function validateQueryHelpParams(type: QueryType, params: unknown) {
   return options[type].safeParse(params).success;
 }
@@ -191,6 +101,12 @@ export const comparisonParams = z.strictObject({
     .max(6)
     .default(["views", "sessions", "visitors"]),
 });
+// The breakdown provider computes only these three counts, not overview ratios.
+export const comparisonBreakdownMetric = z.enum([
+  "views",
+  "sessions",
+  "visitors",
+]);
 export const performanceMetric = z.enum(["ttfb", "fcp", "lcp", "cls", "inp"]);
 export const options = {
   team_sites: z.strictObject({
@@ -204,6 +120,11 @@ export const options = {
     interval: interval.removeDefault().optional(),
   }),
   comparison_breakdown: comparisonParams.extend({
+    metrics: z
+      .array(comparisonBreakdownMetric)
+      .min(1)
+      .max(3)
+      .default(["views", "sessions", "visitors"]),
     dimension,
     ...list,
   }),
@@ -310,6 +231,15 @@ export const schemas = {
         "Filter site discovery to this team; required for OAuth project discovery.",
       ),
     subject: resourceSubject.optional(),
+    queryType: queryTypes
+      .optional()
+      .describe(
+        "Scope metric, dimension or capability discovery to one query.",
+      ),
+    source: z
+      .enum(["visit", "event"])
+      .optional()
+      .describe("Explore metric/dimension discovery only."),
     resourceType: z
       .enum(["goal", "funnel", "saved_filter", "annotation", "dashboard"])
       .optional(),
@@ -326,7 +256,7 @@ export const schemas = {
         }),
       )
       .min(1)
-      .max(8),
+      .max(MCP_BATCH_POLICY.maxQueries),
   }),
   process_filter: z.strictObject({
     action: z.enum(["validate", "normalize", "convert", "combine", "explain"]),
