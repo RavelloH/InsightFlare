@@ -223,11 +223,11 @@ describe("Canvas Focus details and pivot totals", () => {
         />,
       );
     const complete = draw("complete");
-    expect(complete).toContain("9007199254740993");
-    expect(complete).toContain("9007199254740995");
+    expect(complete).toContain("9,007,199,254,740,993");
+    expect(complete).toContain("9,007,199,254,740,995");
     const partial = draw("partial");
-    expect(partial).toContain("9007199254740992");
-    expect(partial).not.toContain("9007199254740993");
-    expect(partial).not.toContain("9007199254740995");
+    expect(partial).toContain("9,007,199,254,740,992");
+    expect(partial).not.toContain("9,007,199,254,740,993");
+    expect(partial).not.toContain("9,007,199,254,740,995");
   });
 });

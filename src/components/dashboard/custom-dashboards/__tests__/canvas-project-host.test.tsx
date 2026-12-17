@@ -185,7 +185,9 @@ it("passes the project host's exact draft to the shared real editor and renders 
           await vi.dynamicImportSettled();
         });
         expect(
-          rootNode.querySelector("[data-canvas-density] strong")?.textContent,
+          rootNode.querySelector(
+            '[data-canvas-density] [data-canvas-scalar-display][aria-hidden="true"]',
+          )?.textContent,
           JSON.stringify({
             reads: a.read.mock.calls.length,
             display: rootNode.textContent?.slice(-600),
@@ -197,6 +199,12 @@ it("passes the project host's exact draft to the shared real editor and renders 
       },
       { timeout: 12_000 },
     );
+    expect(
+      rootNode.querySelector("[data-canvas-scalar] .sr-only")?.textContent,
+    ).toBe("241 count");
+    expect(
+      rootNode.querySelector("[data-canvas-scalar]")?.getAttribute("title"),
+    ).toBe("241 count");
     expect(a.read).toHaveBeenCalledOnce();
     expect(a.read).toHaveBeenCalledWith(
       "card",
@@ -240,18 +248,25 @@ it("passes the project host's exact draft to the shared real editor and renders 
           await vi.dynamicImportSettled();
         });
         expect(
-          rootNode.querySelector("[data-canvas-density] strong")?.textContent,
+          rootNode.querySelector(
+            '[data-canvas-density] [data-canvas-scalar-display][aria-hidden="true"]',
+          )?.textContent,
         ).toBe("732");
       },
       { timeout: 12_000 },
     );
+    expect(
+      rootNode.querySelector("[data-canvas-scalar] .sr-only")?.textContent,
+    ).toBe("732 count");
     expect(b.read).toHaveBeenCalledWith(
       "card",
       selection,
       expect.objectContaining({ draft: undefined }),
     );
     expect(
-      rootNode.querySelector("[data-canvas-density] strong")?.textContent,
+      rootNode.querySelector(
+        '[data-canvas-density] [data-canvas-scalar-display][aria-hidden="true"]',
+      )?.textContent,
     ).not.toBe("241");
     await act(async () =>
       root.render(
@@ -276,7 +291,9 @@ it("passes the project host's exact draft to the shared real editor and renders 
           await vi.dynamicImportSettled();
         });
         expect(
-          rootNode.querySelector("[data-canvas-density] strong")?.textContent,
+          rootNode.querySelector(
+            '[data-canvas-density] [data-canvas-scalar-display][aria-hidden="true"]',
+          )?.textContent,
           JSON.stringify({
             reads: a.read.mock.calls.length,
             display: rootNode.textContent?.slice(-600),
