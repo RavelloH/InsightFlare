@@ -48,20 +48,21 @@ function deliver<T>(
 
 /** Coalesces one dashboard host's visible saved-card subscriptions, not data.
  * Authorization and canonical fact identities are both computed by the server.
- * Drafts, dashboard revisions, selections and other hosts never share a wave. */
+ * Drafts, dashboard revisions, selections and other hosts never share a wave.
+ * Every collected wave is sent at once; the caller's `execute` bounds how many
+ * run together (the browser-wide card read scheduler). */
 export function createCanvasCardBatcher<T>(
   execute: ReadBatch<T>,
   collectMs = 16,
 ) {
   const pending = new Map<string, ReadWave<T>[]>();
-  let active = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function queueFlush() {
-    if (!active && timer === undefined && pending.size > 0)
+    if (timer === undefined && pending.size > 0)
       timer = setTimeout(() => {
         timer = undefined;
-        void flush();
+        flush();
       }, collectMs);
   }
 
@@ -71,21 +72,19 @@ export function createCanvasCardBatcher<T>(
     else pending.delete(key);
   }
 
-  async function flush() {
-    const next = pending.entries().next();
-    if (active || next.done) return;
-    const [key, waves] = next.value;
-    const wave = waves[0]!;
-    discard(key, wave);
+  function flush() {
+    // Insertion order keeps waves in the order their cards asked (screen order).
+    const waves = [...pending.values()].flat();
+    pending.clear();
+    for (const wave of waves) void send(wave);
+  }
+
+  async function send(wave: ReadWave<T>) {
     const [first, ...rest] = [
       ...new Set([...wave.subscribers].map(({ cardId }) => cardId)),
     ];
-    if (!first) {
-      queueFlush();
-      return;
-    }
+    if (!first) return;
     wave.sent = true;
-    active = true;
     try {
       // Settled subscribers leave the wave, so each one settles exactly once:
       // early from its own item, or from the full list once the wave ends.
@@ -103,9 +102,6 @@ export function createCanvasCardBatcher<T>(
         deliver(subscriber, byId.get(subscriber.cardId));
     } catch (error) {
       for (const subscriber of [...wave.subscribers]) subscriber.reject(error);
-    } finally {
-      active = false;
-      queueFlush();
     }
   }
 

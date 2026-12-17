@@ -37,7 +37,9 @@ export function dashboardCanvasReadHost(
   dashboardId: string,
   revision: number,
 ): CanvasReadHost {
-  // One wave at a time per host; each card still settles as its item arrives.
+  // Waves go out as soon as they are collected; the shared card read scheduler
+  // keeps at most CARD_READ_CONCURRENCY of them in flight across the page.
+  // Each card still settles as its own item arrives.
   const readSaved = createCanvasCardBatcher<CanvasCardRead>(
     (ids, selection, signal, onItem) =>
       scheduleCardRead(signal, () =>

@@ -113,7 +113,7 @@ describe("saved card subscriber batches", () => {
     expect(lastSignal.aborted).toBe(true);
   });
 
-  it("settles a fast card from its own item before a slow sibling, keeping one active wave", async () => {
+  it("settles a fast card from its own item before a slow sibling, without holding back a later wave", async () => {
     type Item = CanvasCardBatchItem<string>;
     const calls: {
       ids: readonly string[];
@@ -147,8 +147,10 @@ describe("saved card subscriber batches", () => {
       (error: unknown) => error,
     );
     await vi.waitFor(() => expect(calls).toHaveLength(1));
-    // A later wave (another selection) queues behind the active one.
+    // A later wave (another selection) goes out while the first still runs.
     const later = read("later", { interval: "week" }, signal);
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[1]!.ids).toEqual(["later"]);
     const wave = calls[0]!;
     expect(wave.ids).toEqual(["fast", "slow", "denied"]);
     wave.onItem({ cardId: "fast", data: "quick" });
@@ -163,8 +165,6 @@ describe("saved card subscriber batches", () => {
       code: "dashboard_forbidden",
     });
     expect(settled).toEqual(["fast:quick", "denied:dashboard_forbidden"]);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(calls).toHaveLength(1);
     // The full list never settles an already-settled card twice.
     wave.finish([
       { cardId: "fast", data: "replayed" },
@@ -177,8 +177,6 @@ describe("saved card subscriber batches", () => {
       "denied:dashboard_forbidden",
       "slow:late",
     ]);
-    await vi.waitFor(() => expect(calls).toHaveLength(2));
-    expect(calls[1]!.ids).toEqual(["later"]);
     expect(wave.signal.aborted).toBe(false);
     calls[1]!.finish([{ cardId: "later", data: "next" }]);
     await expect(later).resolves.toBe("next");
@@ -215,6 +213,63 @@ describe("saved card subscriber batches", () => {
     const failure = new Error("stream broke");
     fail(failure);
     await expect(c).rejects.toBe(failure);
+  });
+
+  it("sends every collected wave at once and keeps their aborts and failures apart", async () => {
+    const calls: {
+      ids: readonly string[];
+      signal: AbortSignal;
+      finish: (items: CanvasCardBatchItem<string>[]) => void;
+      fail: (error: unknown) => void;
+    }[] = [];
+    const read = createCanvasCardBatcher<string>(
+      (ids, _selection, signal) =>
+        new Promise((resolve, reject) => {
+          calls.push({ ids, signal, finish: resolve, fail: reject });
+          signal.addEventListener("abort", () => reject(signal.reason), {
+            once: true,
+          });
+        }),
+      0,
+    );
+    const signal = new AbortController().signal;
+    const ids = Array.from(
+      { length: CANVAS_CARD_BATCH_LIMIT * 2 },
+      (_, i) => "slot-" + i,
+    );
+    const reads = ids.map((id) => read(id, {}, signal));
+    const leaving = new AbortController();
+    const weekly = read("weekly", { interval: "week" }, leaving.signal).catch(
+      (error: unknown) => error,
+    );
+    // Three waves are in flight together; none waits for another to finish.
+    await vi.waitFor(() => expect(calls).toHaveLength(3));
+    expect(calls.map((call) => call.ids)).toEqual([
+      ids.slice(0, CANVAS_CARD_BATCH_LIMIT),
+      ids.slice(CANVAS_CARD_BATCH_LIMIT),
+      ["weekly"],
+    ]);
+    leaving.abort();
+    await expect(weekly).resolves.toHaveProperty("name", "AbortError");
+    expect(calls[2]!.signal.aborted).toBe(true);
+    expect(calls[0]!.signal.aborted).toBe(false);
+    const failure = new Error("first wave broke");
+    calls[0]!.fail(failure);
+    calls[1]!.finish(
+      ids
+        .slice(CANVAS_CARD_BATCH_LIMIT)
+        .map((cardId) => ({ cardId, data: `output-${cardId}` })),
+    );
+    const results = await Promise.allSettled(reads);
+    expect(
+      results.slice(0, CANVAS_CARD_BATCH_LIMIT).map((result) => result.status),
+    ).toEqual(Array(CANVAS_CARD_BATCH_LIMIT).fill("rejected"));
+    expect(
+      results
+        .slice(CANVAS_CARD_BATCH_LIMIT)
+        .map((result) => result.status === "fulfilled" && result.value),
+    ).toEqual(ids.slice(CANVAS_CARD_BATCH_LIMIT).map((id) => `output-${id}`));
+    expect(calls[1]!.signal.aborted).toBe(false);
   });
 
   it("returns card-specific failures without hiding successes", async () => {
