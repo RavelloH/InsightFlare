@@ -4,7 +4,6 @@ import {
   createDatasetKey,
   type DatasetRow,
   type DatasetValue,
-  datasetValue,
 } from "@/lib/analytics/dataset";
 import { intlLocale } from "@/lib/dashboard/format";
 
@@ -14,6 +13,16 @@ import {
   canvasLegacySeriesColor,
   resolveCanvasColor,
 } from "./canvas-palette";
+import {
+  dataCap,
+  label,
+  number,
+  options,
+  range,
+  role,
+  tickText,
+  unit,
+} from "./canvas-plot-fields";
 import { CanvasLayerPlot } from "./canvas-plot-layer";
 import {
   SVG_AXIS_FILL,
@@ -34,13 +43,12 @@ import {
   useSvgBox,
   useSvgMotion,
 } from "./canvas-plot-svg-kit";
+import { CanvasXyPlot } from "./canvas-plot-xy";
 import type { CanvasPlotProps } from "./canvas-render";
 import {
   type CanvasBoundField,
   canvasFieldValue,
   canvasInterval,
-  canvasNumber,
-  formatCanvasFieldCell,
   hasCanvasCompletePartition,
   sameCanvasDataset,
 } from "./canvas-view-model";
@@ -124,25 +132,6 @@ function frameOf(
   return { W: width, H: height, L: left, T, R: width - right, B };
 }
 
-function number(field: CanvasBoundField | undefined, row: DatasetRow) {
-  return field
-    ? (canvasNumber(canvasFieldValue(field, row), field.column)?.value ?? null)
-    : null;
-}
-function label(
-  props: CanvasPlotProps,
-  f: CanvasBoundField | undefined,
-  row: DatasetRow,
-) {
-  return !f
-    ? ""
-    : formatCanvasFieldCell(
-        canvasFieldValue(f, row),
-        props.locale,
-        f,
-        props.model.visual,
-      );
-}
 /** Category ticks drop a midnight clock so day buckets read "Dec 10". */
 function tickLabel(
   props: CanvasPlotProps,
@@ -173,35 +162,12 @@ function tickLabel(
       }).format(cell.value)
     : label(props, f, row);
 }
-function role(props: CanvasPlotProps, key: string) {
-  return props.model.roles[key]?.[0];
-}
-function options(props: CanvasPlotProps) {
-  return props.model.visual.mode === "preset" ? props.model.visual.options : {};
-}
 function selectCategory(field: CanvasBoundField | undefined, row: DatasetRow) {
   if (!field?.column.dimensionIdentity) return undefined;
   const value = canvasFieldValue(field, row);
   return value.kind === "value" && typeof value.value !== "object"
     ? { field, value }
     : undefined;
-}
-function range(values: readonly number[], zero = false): [number, number] {
-  let lo = zero ? 0 : Infinity,
-    hi = zero ? 0 : -Infinity;
-  for (const value of values) {
-    if (Number.isFinite(value)) {
-      lo = Math.min(lo, value);
-      hi = Math.max(hi, value);
-    }
-  }
-  if (lo === Infinity) return [0, 1];
-  if (hi === lo) {
-    const delta = Math.max(Math.abs(lo) * 0.1, 1);
-    if (zero && lo === 0) return [0, 1];
-    return [lo - delta, hi + delta];
-  }
-  return [lo, hi];
 }
 function scale(
   domain: readonly [number, number],
@@ -225,30 +191,6 @@ function nice(
   const out = svgNiceTicks(domain, tickCount(f, horizontal)).domain;
   return [out[0], out[1]];
 }
-function tickText(
-  props: CanvasPlotProps,
-  field: CanvasBoundField | undefined,
-  value: number,
-  percent = false,
-) {
-  if (percent)
-    return new Intl.NumberFormat(props.locale, {
-      style: "percent",
-      maximumFractionDigits: 1,
-    }).format(value);
-  if (field && ["integer", "number", "decimal"].includes(field.column.type))
-    return formatCanvasFieldCell(
-      datasetValue(value),
-      props.locale,
-      field,
-      props.model.visual,
-      "compact",
-    );
-  return new Intl.NumberFormat(props.locale, {
-    maximumFractionDigits: 2,
-    notation: Math.abs(value) >= 1e4 ? "compact" : "standard",
-  }).format(value);
-}
 function ticks(
   props: CanvasPlotProps,
   f: Frame,
@@ -262,10 +204,6 @@ function ticks(
   return svgNiceTicks(domain, tickCount(f, horizontal))
     .values.filter((v) => v >= domain[0] - span && v <= domain[1] + span)
     .map((v) => ({ point: map(v), text: tickText(props, field, v, percent) }));
-}
-function padded(domain: readonly [number, number]): [number, number] {
-  const pad = (domain[1] - domain[0]) * 0.04;
-  return [domain[0] - pad, domain[1] + pad];
 }
 /** V1 tooltip rows: the mark's category as the title, then each field. */
 function tipOf(
@@ -290,112 +228,11 @@ function tipOf(
     ),
   };
 }
-function unit(field: CanvasBoundField | undefined) {
-  return field?.column.unit ?? field?.column.label;
-}
 function widthFor(f: Frame, count: number) {
   return (f.R - f.L) / Math.max(1, count);
 }
 function heightFor(f: Frame, count: number) {
   return (f.B - f.T) / Math.max(1, count);
-}
-function dataCap(props: CanvasPlotProps, base: number) {
-  const choice = options(props).displayLimit;
-  return props.focus
-    ? Math.min(1000, choice ?? 1000)
-    : Math.min(base, choice ?? base);
-}
-
-function xy(props: CanvasPlotProps, f: Frame): Scene | null {
-  const xf = role(props, "x"),
-    yf = role(props, "y"),
-    sf = role(props, "size"),
-    cf = role(props, "color"),
-    lf = role(props, "label");
-  const dataset = sameCanvasDataset([xf, yf, sf, cf, lf]);
-  if (!dataset || !xf || !yf) return null;
-  const all = dataset.rows.flatMap((row) => {
-    const x = number(xf, row),
-      y = number(yf, row),
-      size = number(sf, row);
-    return x == null || y == null || (sf && (size == null || size < 0))
-      ? []
-      : [{ row, x, y, size }];
-  });
-  const visible = all.slice(0, dataCap(props, 1000));
-  const xd = nice(padded(range(all.map(({ x }) => x))), f, true),
-    yd = nice(padded(range(all.map(({ y }) => y))), f, false);
-  const x = scale(xd, [f.L, f.R]),
-    y = scale(yd, [f.B, f.T]);
-  let max = 0;
-  for (const each of all) max = Math.max(max, each.size ?? 0);
-  const colorOf = cf
-    ? canvasCategoryPalette(
-        cf.column.dimensionIdentity ?? cf.column.id,
-        visible.map(({ row }) => [canvasFieldValue(cf, row)]),
-      )
-    : null;
-  const legend = cf
-    ? [
-        ...new Map(
-          visible.map(({ row }) => [
-            label(props, cf, row),
-            colorOf?.([canvasFieldValue(cf, row)]).color ?? PRIMARY,
-          ]),
-        ).entries(),
-      ]
-        .slice(0, 8)
-        .map(([text, color]) => ({ key: text, label: text, color }))
-    : [];
-  return {
-    legend: legend.length > 1 ? legend : undefined,
-    x: ticks(props, f, true, xd, x, xf),
-    y: ticks(props, f, false, yd, y, yf),
-    xName: unit(xf),
-    yName: unit(yf),
-    grid: "y",
-    shown: [visible.length, all.length],
-    items: visible.flatMap(({ row, x: xx, y: yy, size }) => {
-      const appearance = cf
-        ? (colorOf?.([canvasFieldValue(cf, row)]) ?? null)
-        : null;
-      const rr = sf
-        ? max && size != null
-          ? Math.sqrt(size / max) * 10
-          : 0
-        : 3;
-      // A zero-size bubble is a true zero, not an invented minimum disk.
-      if (rr === 0) return [];
-      const text = [
-        label(props, lf, row),
-        label(props, xf, row),
-        label(props, yf, row),
-        label(props, sf, row),
-        label(props, cf, row),
-      ]
-        .filter(Boolean)
-        .join(" · ");
-      return [
-        {
-          type: "point",
-          key: createDatasetKey(row.key),
-          color: appearance?.color ?? PRIMARY,
-          text,
-          tip: tipOf(
-            props,
-            label(props, lf, row) || label(props, cf, row),
-            row,
-            [xf, yf, sf, lf ? cf : undefined],
-            appearance?.color ?? PRIMARY,
-          ),
-          x: x(xx),
-          y: y(yy),
-          r: rr,
-          shape: appearance?.pointShape,
-        },
-      ];
-    }),
-  };
 }
 
 function pairs(props: CanvasPlotProps, f: Frame): Scene | null {
@@ -1800,9 +1637,6 @@ function NamedSvgPlot({
 function builder(props: CanvasPlotProps): Build | null {
   const mode = props.model.presetId;
   switch (mode) {
-    case "scatter":
-    case "bubble":
-      return (f) => xy(props, f);
     case "slope":
     case "dumbbell":
     case "lollipop":
@@ -1843,6 +1677,8 @@ export function CanvasCartesianPlot(props: CanvasPlotProps) {
     ].includes(mode) ||
     (mode === "category-bar" && options(props).orientation !== "horizontal");
   if (layered) return <CanvasLayerPlot {...props} />;
+  if (mode === "scatter" || mode === "bubble")
+    return <CanvasXyPlot {...props} />;
   const build = builder(props);
   const probe = build?.(frameOf(DESIGN.width, DESIGN.height, 40));
   return build && probe && probe.items.length ? (

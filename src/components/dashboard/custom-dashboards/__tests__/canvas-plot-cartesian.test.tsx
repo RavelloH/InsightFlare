@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { CanvasCartesianPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-cartesian";
 import { CanvasSpatialPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-spatial";
+import { canvasXyScene } from "@/components/dashboard/custom-dashboards/canvas-plot-xy";
 import { CanvasRender } from "@/components/dashboard/custom-dashboards/canvas-render";
 import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import {
@@ -290,14 +291,32 @@ describe("Canvas plot rendered coordinates", () => {
         { x: 3, y: 3, size: 4 },
       ],
     );
-    const result = renderPlot("bubble", data, {
-      x: ["x"],
-      y: ["y"],
-      size: ["size"],
+    const visual = presetVisualizationSchema.parse({
+      mode: "preset",
+      presetId: "bubble",
+      presetVersion: 1,
+      bindings: Object.fromEntries(
+        ["x", "y", "size"].map((key) => [
+          key,
+          [{ datasetId: data.id, fieldId: key }],
+        ]),
+      ),
     });
-    expect(result.match(/data-canvas-mark="point"/g)).toHaveLength(2);
-    expect(result).toContain('r="5"');
-    expect(result).toContain('r="10"');
+    const model = buildCanvasViewModel(visual, [data], [], "bigCube");
+    expect(model.issues).toEqual([]);
+    const scene = canvasXyScene({
+      model,
+      size: "bigCube",
+      locale: "en",
+      messages,
+    });
+    const areas = scene?.groups.flatMap(({ points }) =>
+      points.map(({ area }) => area),
+    );
+    // Radius 5 and 10 px: area grows with the size measure.
+    expect(areas).toHaveLength(2);
+    expect(areas?.[0]).toBeCloseTo(Math.PI * 25);
+    expect(areas?.[1]).toBeCloseTo(Math.PI * 100);
   });
 
   it("preserves all typed horizontal chart groups instead of picking the first measure", () => {
