@@ -21,7 +21,31 @@ import {
   datasetValue,
 } from "@/lib/analytics/dataset";
 import { isCanvasCartesianMark } from "@/lib/custom-dashboards/contract/visualization-v2";
+import { shortDate, shortDateTime } from "@/lib/dashboard/format";
 
+import {
+  CHART_COMPARISON_DASH,
+  CHART_GRID,
+  CHART_MARGIN,
+  CHART_MAX_BAR_SIZE,
+  CHART_MIN_TICK_GAP,
+  CHART_STROKE_WIDTH,
+  CHART_TICK,
+  CHART_Y_AXIS_WIDTH,
+  chartActiveDot,
+  chartDurationScale,
+  chartFitDomain,
+  chartGradientDefs,
+  chartGradientId,
+  ChartLegend,
+  chartShowsAxes,
+  ChartTooltipBox,
+  type ChartValueUnit,
+  chartValueUnit,
+  formatChartTick,
+  useChartAnimation,
+} from "./canvas-chart-chrome";
+import { canvasCopy } from "./canvas-editor-copy";
 import {
   canvasCategoryAppearance,
   canvasContinuousColor,
@@ -67,6 +91,8 @@ interface Layer {
   readonly color: string;
   readonly axis: "left" | "right";
   readonly unit: string | null;
+  /** How the layer's axis formats ticks (V1 unit-aware ticks). */
+  readonly valueUnit?: ChartValueUnit;
   readonly mark: Mark;
   readonly dash?: string;
   readonly step?: boolean;
@@ -113,14 +139,13 @@ interface Plane {
   >;
 }
 
-const AXIS_TICK = { fill: "var(--muted-foreground)", fontSize: 10 };
 const COMPARISON = resolveCanvasColor({
   kind: "semanticRole",
   role: "comparison",
 });
 const DASHES = {
   solid: undefined,
-  dash: "4 3",
+  dash: CHART_COMPARISON_DASH,
   dot: "1 3",
   "dash-dot": "4 2 1 2",
 };
@@ -189,10 +214,17 @@ function makeLayers(
             });
     layers.push({
       key: `series${i}`,
-      label: override?.label ?? f.column.label,
+      // Migrated V1 cards name each series by its source, as V1 did.
+      label:
+        override?.label ??
+        (props.model.legacy
+          ? props.legacySourceLabels?.[f.ref.datasetId]
+          : undefined) ??
+        f.column.label,
       color,
       axis,
       unit,
+      valueUnit: chartValueUnit(f.column),
       mark,
       dash: override?.lineStyle ? DASHES[override.lineStyle] : undefined,
     });
@@ -273,6 +305,7 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
         color: resolveCanvasColor(),
         axis: "left",
         unit: center.column.unit,
+        valueUnit: chartValueUnit(center.column),
         mark: "line",
       });
     for (const row of x.dataset.rows) {
@@ -365,7 +398,7 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
               key: `${base.key}-${named.size}`,
               label: formatCanvasCell(group, props.locale, series.column),
               color: appearance.color,
-              dash: DASHES[appearance.linePattern],
+              // V1 draws every series solid: a dash means comparison only.
               step: preset === "step",
             };
             named.set(key, layer);
@@ -431,7 +464,7 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
               key,
               mark: "line",
               overlay: true,
-              dash: "4 3",
+              dash: CHART_COMPARISON_DASH,
               color:
                 values.length > 1 && model.legacy ? base.color : COMPARISON,
               label: `${base.label} · −`,
@@ -600,6 +633,7 @@ export function specPlane(
       color: resolveCanvasColor(layer.color),
       axis: layer.axis,
       unit: y.column.unit,
+      valueUnit: chartValueUnit(y.column),
       mark: layer.mark,
       dynamic: paint || size || shape || opacity ? dynamic : undefined,
     });
@@ -731,6 +765,7 @@ function AxisChart({
   readonly props: CanvasPlotProps;
 }) {
   const id = useId();
+  const animation = useChartAnimation();
   const xScale = plane.axisOptions?.x?.type;
   const hasProjection = (type: CanvasScaleKind | undefined) =>
     type === "log" || type === "symlog" || type === "sqrt";
@@ -774,14 +809,28 @@ function AxisChart({
     if (result === null) invalid = true;
     return result ?? 0;
   };
-  const formatTick = (v: unknown, scale: CanvasScaleKind | undefined) => {
+  // Ticks read in the unit of the axis' first layer (all layers on one axis
+  // share a unit), like the V1 cards: "1分33秒", "47.2%", "1.20 s".
+  const axisUnit = (axis: "left" | "right" | "x"): ChartValueUnit => {
+    if (axis === "x") return "number";
+    if (plane.stack === "expand") return "ratio";
+    // Ranks may tie at half positions: show them as they are.
+    if (plane.reverse) return "number";
+    return layers.find((layer) => layer.axis === axis)?.valueUnit ?? "number";
+  };
+  const formatTick = (v: unknown, axis: "left" | "right" | "x") => {
+    const scale = axis === "x" ? xScale : axes[axis];
     const raw =
       typeof v === "number" ? unprojectCanvasCoordinate(scale, v) : null;
-    return raw === null
-      ? String(v)
-      : new Intl.NumberFormat(props.locale, {
-          maximumFractionDigits: 4,
-        }).format(raw);
+    if (raw === null) return String(v);
+    const unit = axisUnit(axis);
+    const durationScale =
+      axis !== "x" && (unit === "duration" || unit === "latency")
+        ? chartDurationScale(
+            layers.find((layer) => layer.axis === axis)?.unit ?? null,
+          )
+        : 1;
+    return formatChartTick(props.locale, unit, raw * durationScale);
   };
 
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
@@ -800,27 +849,24 @@ function AxisChart({
     plane.xField.column.dimensionIdentity &&
     plane.rows.length > 1,
   );
-  const rangeLabel = {
-    zh: "应用范围",
-    "zh-tw": "套用範圍",
-    ja: "範囲を適用",
-    en: "Apply range",
-  }[props.locale];
+  const rangeLabel = canvasCopy(props.locale, "applyRange");
   const isContinuous = Boolean(plane.temporal || plane.xTicks);
   const timeZone = plane.xField?.dataset.metadata.window?.timeZone ?? "UTC";
+  const grain = plane.xField?.dataset.metadata.grain;
+  // V1 dates: "12月14日", with the time for hourly and minute buckets.
   const tickFormat = (v: Scalar) =>
     plane.temporal && typeof v === "number"
-      ? new Intl.DateTimeFormat(props.locale, {
-          month: "short",
-          day: "numeric",
+      ? (grain === "hour" || grain === "minute" ? shortDateTime : shortDate)(
+          props.locale,
+          v,
           timeZone,
-        }).format(v)
+        ) || String(v)
       : (plane.labels.get(v) ?? String(v));
   const projectedXTick = (v: Scalar) => {
     const known = rawX.get(v);
     if (known !== undefined) return tickFormat(known);
     return typeof v === "number" && hasProjection(xScale)
-      ? formatTick(v, xScale)
+      ? formatTick(v, "x")
       : tickFormat(v);
   };
   const config = Object.fromEntries(
@@ -857,6 +903,30 @@ function AxisChart({
       return [project(axes[axis], shared[0]), project(axes[axis], shared[1])];
     if (visible.some((l) => l.axis === axis && l.mark === "bar"))
       return [hasSignedBars ? "dataMin" : 0, "auto"];
+    if (plane.stack === "none") return [0, "auto"];
+    // Ranks: whole positions from the best to the last observed.
+    if (plane.reverse) return ["dataMin", "dataMax"];
+    // V1 domains for preset trends: counts from zero, other units fitted.
+    if (
+      props.model.visual.mode === "preset" &&
+      !plane.stack &&
+      !plane.reverse &&
+      !hasProjection(axes[axis])
+    ) {
+      const values = plane.rows.flatMap((row) =>
+        visible
+          .filter((layer) => layer.axis === axis)
+          .flatMap((layer) => {
+            const value = row[layer.key];
+            return typeof value === "number"
+              ? [value]
+              : Array.isArray(value)
+                ? value
+                : [];
+          }),
+      );
+      if (values.length) return chartFitDomain(values, axisUnit(axis));
+    }
     return ["auto", "auto"];
   };
   const leftDomain = domainFor("left"),
@@ -875,6 +945,17 @@ function AxisChart({
   const showTooltip =
     props.model.visual.mode === "preset" ||
     props.model.visual.interaction.hover;
+  // V1 rule: axes and grid only on big cards; authored specs keep theirs.
+  const showAxes =
+    props.model.visual.mode === "spec" ||
+    chartShowsAxes(props.size, props.focus);
+  const colorOf = new Map(
+    plane.layers.map((layer) => [layer.key, layer.color]),
+  );
+  const gradientScope = chartGradientId(id, "fill");
+  const filled = visible.filter(
+    ({ mark }) => mark === "area" || mark === "band",
+  );
   const density = props.density ?? "standard";
   const focus = props.focus ?? false;
   if (invalid)
@@ -884,17 +965,28 @@ function AxisChart({
       </p>
     );
   return (
-    <div className="flex min-h-0 flex-1 flex-col px-2 pb-2">
+    <div className="flex min-h-0 flex-1 flex-col px-2 pb-3">
       <ChartContainer
         config={config}
         className="aspect-auto min-h-0 w-full min-w-0 flex-1"
       >
         <ComposedChart
           data={chartRows}
-          margin={{ top: 4, right: 10, left: 4, bottom: 0 }}
+          margin={{ ...CHART_MARGIN, left: showAxes ? 0 : 12 }}
           stackOffset={plane.stack}
         >
-          <CartesianGrid stroke="var(--border)" vertical={false} />
+          {filled.length
+            ? chartGradientDefs(
+                filled.map((layer) => ({
+                  id: chartGradientId(gradientScope, layer.key),
+                  color: layer.color,
+                })),
+                filled.filter((layer) => !layer.overlay).length,
+                Boolean(plane.stack),
+              )
+            : null}
+          {/* Recharts finds axes by element type: no fragments here. */}
+          {showAxes ? <CartesianGrid {...CHART_GRID} /> : null}
           <XAxis
             dataKey="x"
             type={isContinuous ? "number" : "category"}
@@ -904,23 +996,31 @@ function AxisChart({
             domain={
               shownX ?? (isContinuous ? ["dataMin", "dataMax"] : undefined)
             }
+            hide={!showAxes}
+            // Keep the first and last bar of a time axis inside the plot.
+            padding={
+              isContinuous && !shownX && visible.some((l) => l.mark === "bar")
+                ? "gap"
+                : undefined
+            }
             tickFormatter={projectedXTick}
-            tick={AXIS_TICK}
+            tick={CHART_TICK}
             tickLine={false}
             axisLine={false}
-            minTickGap={density === "compact" ? 38 : 22}
+            minTickGap={density === "compact" ? 38 : CHART_MIN_TICK_GAP}
           />
           {left ? (
             <YAxis
               yAxisId="left"
+              hide={!showAxes}
               domain={leftDomain}
-              tickFormatter={(v: unknown) => formatTick(v, axes.left)}
+              tickFormatter={(v: unknown) => formatTick(v, "left")}
+              allowDecimals={axisUnit("left") !== "count"}
               reversed={plane.reverse}
-              stroke="var(--border)"
-              tick={AXIS_TICK}
+              tick={CHART_TICK}
               tickLine={false}
               axisLine={false}
-              width={density === "compact" ? 28 : 40}
+              width={CHART_Y_AXIS_WIDTH}
               scale="linear"
             />
           ) : null}
@@ -928,13 +1028,14 @@ function AxisChart({
             <YAxis
               yAxisId="right"
               orientation="right"
+              hide={!showAxes}
               domain={rightDomain}
-              tickFormatter={(v: unknown) => formatTick(v, axes.right)}
-              stroke="var(--border)"
-              tick={AXIS_TICK}
+              tickFormatter={(v: unknown) => formatTick(v, "right")}
+              allowDecimals={axisUnit("right") !== "count"}
+              tick={CHART_TICK}
               tickLine={false}
               axisLine={false}
-              width={density === "compact" ? 28 : 40}
+              width={CHART_Y_AXIS_WIDTH}
               scale="linear"
             />
           ) : null}
@@ -944,36 +1045,36 @@ function AxisChart({
               yAxisId={r.axis}
               y={r.projected}
               stroke={r.color}
-              strokeDasharray="4 3"
+              strokeDasharray={CHART_COMPARISON_DASH}
               label={r.label}
             />
           ))}
           {showTooltip ? (
             <ChartTooltip
+              cursor={false}
               content={({ active, payload, label }) =>
                 active && payload?.length ? (
-                  <div className="border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow">
-                    <div className="font-medium">
-                      {projectedXTick(label as Scalar)}
-                    </div>
-                    {payload.map((item, i) => {
+                  <ChartTooltipBox
+                    title={projectedXTick(label as Scalar)}
+                    rows={payload.flatMap((item) => {
                       const key = String(item.dataKey);
-                      if (item.value == null || hidden.has(key)) return null;
-                      return (
-                        <div key={i} className="flex gap-2">
-                          <span>{config[key]?.label ?? key}</span>
-                          <strong>
-                            {plane.exact.get(
+                      if (item.value == null || hidden.has(key)) return [];
+                      return [
+                        {
+                          key,
+                          label: config[key]?.label ?? key,
+                          color: colorOf.get(key) ?? String(item.color),
+                          value:
+                            plane.exact.get(
                               JSON.stringify([
                                 rawX.get(label as Scalar) ?? label,
                                 key,
                               ]),
-                            ) ?? String(item.value)}
-                          </strong>
-                        </div>
-                      );
+                            ) ?? String(item.value),
+                        },
+                      ];
                     })}
-                  </div>
+                  />
                 ) : null
               }
             />
@@ -1018,7 +1119,8 @@ function AxisChart({
                   fill={l.color}
                   opacity={alpha}
                   stackId={stack}
-                  isAnimationActive={false}
+                  maxBarSize={CHART_MAX_BAR_SIZE}
+                  {...animation}
                 >
                   {l.dynamic
                     ? plane.rows.map((row, i) => {
@@ -1042,13 +1144,20 @@ function AxisChart({
                   yAxisId={l.axis}
                   dataKey={key}
                   stroke={l.color}
-                  fill={l.color}
+                  strokeWidth={CHART_STROKE_WIDTH}
+                  // A band's edges are context; its centre line carries it.
+                  strokeOpacity={l.mark === "band" ? 0.4 : undefined}
+                  fill={`url(#${chartGradientId(gradientScope, key)})`}
                   opacity={alpha}
-                  fillOpacity={stack ? 0.62 : 0.22}
                   stackId={stack}
                   strokeDasharray={l.dash}
+                  type={l.step ? "stepAfter" : "linear"}
+                  dot={false}
+                  activeDot={
+                    l.mark === "band" ? false : chartActiveDot(l.color)
+                  }
                   connectNulls={false}
-                  isAnimationActive={false}
+                  {...animation}
                 />
               );
             if (l.mark === "point" || l.mark === "symbol")
@@ -1175,7 +1284,11 @@ function AxisChart({
                   dot={false}
                   isAnimationActive={false}
                 >
-                  <LabelList dataKey={key} fill={l.color} fontSize={10} />
+                  <LabelList
+                    dataKey={key}
+                    fill={l.color}
+                    fontSize={CHART_TICK.fontSize}
+                  />
                 </Line>
               );
             if (l.mark === "tick")
@@ -1200,9 +1313,10 @@ function AxisChart({
                 strokeDasharray={l.dash}
                 type={l.step ? "stepAfter" : "linear"}
                 dot={false}
-                strokeWidth={1.6}
+                activeDot={chartActiveDot(l.color)}
+                strokeWidth={CHART_STROKE_WIDTH}
                 connectNulls={false}
-                isAnimationActive={false}
+                {...animation}
               />
             );
           })}
@@ -1233,41 +1347,30 @@ function AxisChart({
         </button>
       ) : null}
       {shouldLegend && plane.layers.length > 1 ? (
-        <ul className="flex shrink-0 flex-wrap justify-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-          {plane.layers
+        <ChartLegend
+          items={plane.layers
             .slice(0, density === "compact" && !focus ? 4 : 16)
-            .map((layer) => (
-              <li key={layer.key}>
-                <button
-                  className="flex items-center gap-1 px-1"
-                  type="button"
-                  aria-pressed={!hidden.has(layer.key)}
-                  onClick={() =>
-                    setHidden((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(layer.key)) next.delete(layer.key);
-                      else next.add(layer.key);
-                      return next;
-                    })
-                  }
-                >
-                  <span
-                    aria-hidden="true"
-                    className="inline-block w-3"
-                    style={{
-                      borderTop: `2px ${layer.dash ? "dashed" : "solid"} ${layer.color}`,
-                    }}
-                  />
-                  <span className="max-w-48 truncate" title={layer.label}>
-                    {layer.label}
-                  </span>
-                </button>
-              </li>
-            ))}
-          {!focus && density === "compact" && plane.layers.length > 4 ? (
-            <li>+{plane.layers.length - 4}</li>
-          ) : null}
-        </ul>
+            .map((layer) => ({
+              key: layer.key,
+              label: layer.label,
+              color: layer.color,
+              dashed: Boolean(layer.dash),
+              pressed: !hidden.has(layer.key),
+            }))}
+          more={
+            !focus && density === "compact" && plane.layers.length > 4
+              ? plane.layers.length - 4
+              : 0
+          }
+          onToggle={(key) =>
+            setHidden((prev) => {
+              const next = new Set(prev);
+              if (next.has(key)) next.delete(key);
+              else next.add(key);
+              return next;
+            })
+          }
+        />
       ) : null}
       {choice &&
       (props.model.visual.mode !== "spec" ||

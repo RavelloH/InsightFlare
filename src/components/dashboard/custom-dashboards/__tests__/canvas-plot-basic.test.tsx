@@ -231,3 +231,178 @@ describe("Canvas Focus details and pivot totals", () => {
     expect(partial).not.toContain("9,007,199,254,740,995");
   });
 });
+
+describe("Canvas presets in the V1 anatomy", () => {
+  const ref = (fieldId: string) => ({ datasetId: "share", fieldId });
+  const share: DatasetTable = {
+    kind: "table",
+    id: "share",
+    columns: [dimension("c"), dimension("s"), { ...measure, id: "v" }],
+    rows: [
+      ["A", "x", 3],
+      ["B", "x", 1],
+      ["C", "x", 4],
+      ["A", "y", 2],
+      ["B", "y", 2],
+      ["C", "y", 1],
+    ].map(([c, s, v]) => ({
+      key: [value(c), value(s)],
+      values: { c: value(c), s: value(s), v: value(v) },
+    })),
+    totals: { v: value(13) },
+    metadata: {
+      factSource: "event",
+      precision: "exact",
+      provenance: "raw",
+      completeness: "complete",
+      totalBasis: "computed",
+      additivePartitionFields: ["v"],
+    },
+  };
+  // One series: a complete partition of 8 over the category alone.
+  const three = share.rows.slice(0, 3).map((row) => ({
+    ...row,
+    key: row.key.slice(0, 1),
+  }));
+  const draw = (
+    presetId: string,
+    bindings: Record<string, readonly { datasetId: string; fieldId: string }[]>,
+    size: "cube" | "fat" | "tall" | "bigCube",
+    rows = share.rows,
+    plotSize = size,
+  ) => {
+    const model = buildCanvasViewModel(
+      presetVisualizationSchema.parse({
+        mode: "preset",
+        presetId,
+        presetVersion: 1,
+        bindings,
+      }),
+      [
+        {
+          ...share,
+          rows,
+          totals: { v: value(rows === share.rows ? 13 : 8) },
+        },
+      ],
+      [],
+      size,
+    );
+    expect(model.issues).toEqual([]);
+    return renderToStaticMarkup(
+      <CanvasBasicPlot
+        model={model}
+        size={plotSize}
+        locale="en"
+        messages={messages}
+      />,
+    );
+  };
+
+  it("draws pie and donut as a ring with a share legend, bare on a small tile", () => {
+    const rows = three;
+    const bindings = { category: [ref("c")], weight: [ref("v")] };
+    const fat = draw("donut", bindings, "fat", rows);
+    expect(fat).toContain("37.5%");
+    expect(fat).toContain("50.0%");
+    expect(fat.match(/<li/g)).toHaveLength(3);
+    // A narrow tall frame stacks the legend under the ring.
+    expect(draw("pie", bindings, "bigCube", rows, "tall")).toContain(
+      "pb-4 flex-col",
+    );
+    const cube = draw("donut", bindings, "cube", rows);
+    expect(cube).not.toContain("<li");
+    expect(cube).toContain("37.5%");
+    expect(draw("pie", bindings, "cube", rows)).not.toContain("37.5%");
+  });
+
+  it("highlights a share slice while its legend row is hovered", () => {
+    const model = buildCanvasViewModel(
+      presetVisualizationSchema.parse({
+        mode: "preset",
+        presetId: "donut",
+        presetVersion: 1,
+        bindings: { category: [ref("c")], weight: [ref("v")] },
+      }),
+      [{ ...share, rows: three, totals: { v: value(8) } }],
+      [],
+      "fat",
+    );
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    try {
+      act(() =>
+        root.render(
+          <CanvasBasicPlot
+            model={model}
+            size="fat"
+            locale="en"
+            messages={messages}
+          />,
+        ),
+      );
+      const items = el.querySelectorAll("li");
+      act(() => {
+        items[0]?.dispatchEvent(
+          new MouseEvent("mouseover", {
+            bubbles: true,
+            relatedTarget: document.body,
+          }),
+        );
+      });
+      expect(items[1]?.className).toContain("opacity-50");
+      expect(items[0]?.className).not.toContain("opacity-50");
+      act(() => {
+        items[0]?.dispatchEvent(
+          new MouseEvent("mouseout", {
+            bubbles: true,
+            relatedTarget: document.body,
+          }),
+        );
+      });
+      expect(items[1]?.className).not.toContain("opacity-50");
+    } finally {
+      act(() => root.unmount());
+      el.remove();
+    }
+  });
+
+  it("names each radar series in a legend only when there are several", () => {
+    const several = draw(
+      "radar",
+      { dimension: [ref("c")], value: [ref("v")], series: [ref("s")] },
+      "bigCube",
+    );
+    expect(several).toContain(">x</span>");
+    expect(several).toContain(">y</span>");
+    const single = draw(
+      "radar",
+      { dimension: [ref("c")], value: [ref("v")] },
+      "bigCube",
+      three,
+    );
+    expect(single).not.toContain(">x</span>");
+  });
+
+  it("shades ranking rows by their first measure and aligns measures right", () => {
+    const rows = three;
+    const ranking = draw(
+      "ranking",
+      { category: [ref("c")], value: [ref("v")] },
+      "tall",
+      rows,
+    );
+    expect(ranking).toContain("background-size:100.00% 100%");
+    expect(ranking).toContain("background-size:25.00% 100%");
+    expect(ranking).toContain("text-right font-mono");
+    const table = draw(
+      "table",
+      { dimensions: [ref("c")], measures: [ref("v")] },
+      "tall",
+      rows,
+    );
+    expect(table).not.toContain("background-size");
+    expect(table).toContain("text-right font-mono");
+  });
+});

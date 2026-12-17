@@ -16,6 +16,14 @@ import type {
 } from "@/lib/edge/analytics/contract/operations/explore";
 import type { ExploreStatisticValue } from "@/lib/edge/analytics/contract/operations/explore-statistics";
 
+import {
+  CANVAS_STATISTIC_BIN_OUTPUTS,
+  CANVAS_STATISTIC_DEFAULT_LABELS,
+  CANVAS_STATISTIC_VALUE_OUTPUTS,
+  type CanvasStatisticBinSuffix,
+  type CanvasStatisticValueSuffix,
+} from "./canvas-statistic-labels";
+
 export class CanvasDatasetError extends Error {
   constructor(
     readonly code:
@@ -106,9 +114,11 @@ function distributionColumns(
   id: string,
   operation: Distribution["operation"],
 ): DatasetColumn[] {
-  const bin = (suffix: string): DatasetColumn => ({
+  // Human, locale-neutral labels; the display layer localizes them.
+  const bin = (suffix: CanvasStatisticBinSuffix): DatasetColumn => ({
     id: id + suffix,
-    label: id + suffix,
+    label:
+      CANVAS_STATISTIC_DEFAULT_LABELS[CANVAS_STATISTIC_BIN_OUTPUTS[suffix]],
     role: "dimension",
     type: "interval",
     unit: null,
@@ -119,12 +129,13 @@ function distributionColumns(
     dimensionIdentity: JSON.stringify(["statistic", id, suffix]),
   });
   const value = (
-    suffix: string,
+    suffix: CanvasStatisticValueSuffix,
     type: DatasetColumn["type"],
     unit: string | null = null,
   ): DatasetColumn => ({
     id: id + suffix,
-    label: id + suffix,
+    label:
+      CANVAS_STATISTIC_DEFAULT_LABELS[CANVAS_STATISTIC_VALUE_OUTPUTS[suffix]],
     role: "measure",
     type,
     unit,
@@ -136,8 +147,8 @@ function distributionColumns(
   const frequency = value("_frequency", "integer", "count");
   switch (operation) {
     case "box_summary":
-      return ["_lower", "_q1", "_median", "_q3", "_upper"].map((suffix) =>
-        value(suffix, "decimal"),
+      return (["_lower", "_q1", "_median", "_q3", "_upper"] as const).map(
+        (suffix) => value(suffix, "decimal"),
       );
     case "histogram_2d":
       return [

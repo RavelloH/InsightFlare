@@ -18,59 +18,12 @@ import type { DatasetColumn } from "@/lib/analytics/dataset";
 import type { DashboardCardV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import { newEditorId } from "@/lib/custom-dashboards/editor/draft";
 import type { Locale } from "@/lib/i18n/config";
+import type { AppMessages } from "@/lib/i18n/messages";
+import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
-const labels = {
-  fieldHints: [
-    "Preview data to see suggested input fields.",
-    "预览数据后可查看推荐的输入字段。",
-    "預覽資料後可查看推薦的輸入欄位。",
-    "データをプレビューすると入力フィールドの候補が表示されます。",
-  ],
-  add: ["Add transform", "添加转换", "新增轉換", "変換を追加"],
-  edit: ["Edit transform", "编辑转换", "編輯轉換", "変換を編集"],
-  type: ["Transform type", "转换类型", "轉換類型", "変換の種類"],
-  input: ["Input dataset", "输入数据集", "輸入資料集", "入力データセット"],
-  id: [
-    "Output dataset ID",
-    "输出数据集 ID",
-    "輸出資料集 ID",
-    "出力データセット ID",
-  ],
-  field: ["Field", "字段", "欄位", "フィールド"],
-  key: ["Key", "键", "鍵", "キー"],
-  output: [
-    "Output field ID",
-    "输出字段 ID",
-    "輸出欄位 ID",
-    "出力フィールド ID",
-  ],
-  order: ["Order", "顺序", "順序", "並べ替え"],
-  direction: ["Direction", "方向", "方向", "方向"],
-  absent: ["Missing values", "缺失值", "缺失值", "欠損値"],
-  operation: ["Operation", "操作", "操作", "処理"],
-  operand: ["Operand", "操作数", "運算元", "オペランド"],
-  value: ["Value", "值", "值", "値"],
-  valueType: ["Value type", "值类型", "值類型", "値の型"],
-  expression: ["Expression", "表达式", "運算式", "数式"],
-  limit: ["Limit", "上限", "上限", "上限"],
-  apply: ["Apply transform", "应用转换", "套用轉換", "変換を適用"],
-  remove: ["Remove", "移除", "移除", "削除"],
-  cancel: ["Cancel", "取消", "取消", "キャンセル"],
-  advanced: [
-    "Edit this transform in Advanced.",
-    "请在高级模式编辑此转换。",
-    "請在進階模式編輯此轉換。",
-    "この変換は詳細モードで編集します。",
-  ],
-  formula: ["Formula", "公式", "公式", "数式"],
-  sort: ["Sort", "排序", "排序", "並べ替え"],
-  filter: ["Filter", "筛选", "篩選", "フィルター"],
-  group: ["Group", "分组", "分組", "グループ化"],
-  window: ["Window", "窗口计算", "視窗計算", "ウィンドウ集計"],
-  pivot: ["Pivot", "透视", "樞紐分析", "ピボット"],
-  seriesSplit: ["Split series", "拆分系列", "拆分系列", "系列分割"],
-} as const;
-type Copy = (key: keyof typeof labels) => string;
+type TransformCopyKey =
+  keyof AppMessages["customDashboards"]["canvas"]["transforms"];
+type Copy = (key: TransformCopyKey) => string;
 const kinds = [
   "formula",
   "sort",
@@ -293,7 +246,7 @@ function Parameters({ draft, set, fields, copy }: DraftProps) {
   const sourceFields = fields.filter((f) => f.datasetId === source);
   const ids = sourceFields.map((f) => f.column.id);
   const field = (
-    label: keyof typeof labels,
+    label: TransformCopyKey,
     value: string,
     change: (v: string) => void,
   ) => <Text label={copy(label)} value={value} change={change} options={ids} />;
@@ -346,7 +299,7 @@ function Parameters({ draft, set, fields, copy }: DraftProps) {
     />
   );
   const num = (
-    label: keyof typeof labels,
+    label: TransformCopyKey,
     value: number,
     change: (v: number) => void,
   ) => (
@@ -716,9 +669,8 @@ export function CanvasTransformControls({
   locale: Locale;
   onChange: (transforms: CanvasTransform[]) => void;
 }) {
-  const lang =
-    locale === "zh" ? 1 : locale === "zh-tw" ? 2 : locale === "ja" ? 3 : 0;
-  const copy: Copy = (key) => labels[key][lang];
+  const messages: AppMessages = getRuntimeMessages(locale);
+  const copy: Copy = (key) => messages.customDashboards.canvas.transforms[key];
   const [draft, set] = useState<StandardTransform>();
   const [editing, setEditing] = useState<number>();
   const [error, setError] = useState("");

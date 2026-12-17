@@ -70,7 +70,7 @@ describe("P3 legacy dashboard migration", () => {
     },
   );
 
-  it("preserves actual old personal/team/multi-site fixtures, references and A鈥揊", () => {
+  it("preserves actual old personal/team/multi-site fixtures, references and A–F", () => {
     for (const { config } of fixtures) {
       const normalized = dashboardConfigSchema.parse(config);
       const v2 = migrateDashboardConfigV1(normalized);

@@ -335,10 +335,12 @@ function CanvasGeo({
       <div
         aria-label={axis}
         data-canvas-geo-measure-legend
-        className="flex flex-wrap items-center gap-x-2 px-2 text-xs"
+        className="flex shrink-0 flex-wrap items-center justify-center gap-x-1.5 gap-y-1 px-2 pt-1 pb-2 text-xs text-muted-foreground"
       >
-        <span>{axis}</span>
-        <span>{number.format(signed ? -max : 0)}</span>
+        <span className="mr-1">{axis}</span>
+        <span className="font-mono tabular-nums">
+          {number.format(signed ? -max : 0)}
+        </span>
         {(signed
           ? [
               SIGNED_CHART_TOKENS.negative,
@@ -350,29 +352,25 @@ function CanvasGeo({
           <span
             key={token}
             aria-hidden="true"
-            className="inline-block size-2"
+            className="inline-block size-2 shrink-0"
             style={{ background: `var(${token})` }}
           />
         ))}
-        <span>{number.format(max)}</span>
+        <span className="font-mono tabular-nums">{number.format(max)}</span>
       </div>
-      <details className="max-h-48 overflow-auto px-2 text-xs">
-        <summary className="cursor-pointer">
+      <table className="sr-only">
+        <caption>
           {value.column.label} ({Math.min(cap, rows.length)}/{rows.length})
-        </summary>
-        <table className="w-full">
-          <tbody>
-            {rows.slice(0, cap).map((row) => (
-              <tr key={row.key}>
-                <th scope="row" className="text-left font-normal">
-                  {row.label}
-                </th>
-                <td className="text-right tabular-nums">{row.exact}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </details>
+        </caption>
+        <tbody>
+          {rows.slice(0, cap).map((row) => (
+            <tr key={row.key}>
+              <th scope="row">{row.label}</th>
+              <td>{row.exact}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

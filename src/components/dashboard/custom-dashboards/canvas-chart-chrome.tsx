@@ -1,0 +1,326 @@
+import { useReducedMotion } from "motion/react";
+
+import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
+import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
+import {
+  durationFormat,
+  intlLocale,
+  numberFormat,
+  percentFormatWithOneDecimal,
+} from "@/lib/dashboard/format";
+import type { Locale } from "@/lib/i18n/config";
+
+/**
+ * Shared V1 chart chrome for Canvas Recharts plots: the look of the original
+ * time-series cards (`time-series-card.tsx`), extracted so every cartesian
+ * preset renders as a member of the same family.
+ */
+
+/** Axis tick text: 11px muted, as on the V1 dashboards. */
+export const CHART_TICK = {
+  fill: "var(--color-muted-foreground)",
+  fontSize: 11,
+} as const;
+/** Horizontal-only dashed grid. */
+export const CHART_GRID = {
+  vertical: false,
+  strokeDasharray: "3 3",
+  stroke: "var(--color-border)",
+} as const;
+export const CHART_Y_AXIS_WIDTH = 56;
+export const CHART_STROKE_WIDTH = 1.5;
+export const CHART_ANIMATION_MS = 280;
+export const CHART_COMPARISON_DASH = "4 3";
+export const CHART_MAX_BAR_SIZE = 48;
+export const CHART_MIN_TICK_GAP = 32;
+export const CHART_MARGIN = { top: 4, right: 12, bottom: 0 } as const;
+
+/** V1 shows axes and grid only on the large footprint (or when expanded). */
+export function chartShowsAxes(size: CardSize, focus = false): boolean {
+  return focus || size === "bigCube";
+}
+
+/** The small V1 hover dot in the series colour. */
+export function chartActiveDot(color: string) {
+  return { r: 2, stroke: color, fill: color } as const;
+}
+
+export function chartAnimation(reducedMotion: boolean) {
+  return {
+    isAnimationActive: !reducedMotion,
+    animationDuration: CHART_ANIMATION_MS,
+  } as const;
+}
+
+/** 280 ms series animation, off for prefers-reduced-motion. */
+export function useChartAnimation() {
+  return chartAnimation(useReducedMotion() ?? false);
+}
+
+/** Top/bottom stop opacities of an area's vertical gradient. */
+export function chartGradientOpacity(
+  seriesCount: number,
+  stacked = false,
+): readonly [number, number] {
+  if (stacked) return [0.72, 0.42];
+  return [seriesCount > 1 ? 0.2 : 0.36, 0.02];
+}
+
+/** SVG-safe gradient id for one series (React ids contain colons). */
+export function chartGradientId(scope: string, key: string): string {
+  return `${scope}-${key}`.replace(/[^A-Za-z0-9_-]/g, "");
+}
+
+export interface ChartGradient {
+  readonly id: string;
+  readonly color: string;
+}
+
+/**
+ * Vertical linear gradients for area fills. Call it as a function inside the
+ * chart: Recharts keeps plain SVG children such as `<defs>` but drops
+ * unknown components.
+ */
+export function chartGradientDefs(
+  gradients: readonly ChartGradient[],
+  seriesCount: number,
+  stacked = false,
+) {
+  const [top, bottom] = chartGradientOpacity(seriesCount, stacked);
+  return (
+    <defs>
+      {gradients.map(({ id, color }) => (
+        <linearGradient key={id} id={id} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={color} stopOpacity={top} />
+          <stop offset="100%" stopColor={color} stopOpacity={bottom} />
+        </linearGradient>
+      ))}
+    </defs>
+  );
+}
+
+export interface ChartTooltipRow {
+  readonly key: string;
+  readonly label: string;
+  readonly color: string;
+  readonly value: string;
+}
+
+/** The V1 tooltip box: title, then a swatch, label and mono value per row. */
+export function ChartTooltipBox({
+  title,
+  rows,
+}: {
+  readonly title: string;
+  readonly rows: readonly ChartTooltipRow[];
+}) {
+  return (
+    <div className="grid min-w-36 gap-1 border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-xl">
+      <div className="font-medium">{title}</div>
+      {rows.map((row) => (
+        <div key={row.key} className="flex items-center justify-between gap-3">
+          <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
+            <span
+              aria-hidden="true"
+              className="size-2 shrink-0"
+              style={{ background: row.color }}
+            />
+            <span className="truncate">{row.label}</span>
+          </span>
+          <span className="font-mono tabular-nums">{row.value}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export interface ChartLegendItem {
+  readonly key: string;
+  readonly label: string;
+  readonly color: string;
+  /** Comparison or user-dashed series: a short dashed line, not a square. */
+  readonly dashed?: boolean;
+  /** With onToggle the item is a toggle button reporting this state. */
+  readonly pressed?: boolean;
+}
+
+/** The legend swatch alone: 8x8 square, or a 10px dashed line. */
+export function ChartLegendSwatch({
+  color,
+  dashed = false,
+}: {
+  readonly color: string;
+  readonly dashed?: boolean;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-block shrink-0"
+      style={
+        dashed
+          ? { width: 10, borderTop: `2px dashed ${color}` }
+          : { width: 8, height: 8, background: color }
+      }
+    />
+  );
+}
+
+/** The V1 legend under the chart: centred, muted text-xs. */
+export function ChartLegend({
+  items,
+  more = 0,
+  onToggle,
+}: {
+  readonly items: readonly ChartLegendItem[];
+  /** Count of items left out, shown as "+N". */
+  readonly more?: number;
+  readonly onToggle?: (key: string) => void;
+}) {
+  if (!items.length) return null;
+  return (
+    <ul className="flex shrink-0 flex-wrap justify-center gap-x-4 gap-y-1 px-2 pt-2 text-xs text-muted-foreground">
+      {items.map((item) => {
+        const content = (
+          <>
+            <ChartLegendSwatch color={item.color} dashed={item.dashed} />
+            <span className="max-w-48 truncate" title={item.label}>
+              {item.label}
+            </span>
+          </>
+        );
+        return (
+          <li key={item.key} className="min-w-0">
+            {onToggle ? (
+              <button
+                type="button"
+                className={
+                  "inline-flex min-w-0 items-center gap-1.5" +
+                  (item.pressed === false ? " opacity-50" : "")
+                }
+                aria-pressed={item.pressed ?? true}
+                onClick={() => onToggle(item.key)}
+              >
+                {content}
+              </button>
+            ) : (
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                {content}
+              </span>
+            )}
+          </li>
+        );
+      })}
+      {more > 0 ? <li>+{more}</li> : null}
+    </ul>
+  );
+}
+
+/** How an axis formats its values; derived from a column's unit. */
+export type ChartValueUnit =
+  "count" | "ratio" | "percent" | "duration" | "latency" | "decimal" | "number";
+
+const DURATION_MS: Readonly<Record<string, number>> = {
+  ns: 1e-6,
+  us: 1e-3,
+  ms: 1,
+  s: 1000,
+  min: 60_000,
+  h: 3_600_000,
+};
+
+/**
+ * The tick unit of a measure column. `aggregation` holds the legacy data
+ * definition, which tells a visit duration ("1分33秒") from a latency
+ * ("120 ms", "1.20 s").
+ */
+export function chartValueUnit(column: {
+  readonly unit: string | null;
+  readonly aggregation?: string | null;
+}): ChartValueUnit {
+  const { unit } = column;
+  if (unit === "count") return "count";
+  if (unit === "ratio" || unit === "fraction") return "ratio";
+  if (unit === "percent" || unit === "%") return "percent";
+  if (unit === "decimal") return "decimal";
+  if (unit !== null && Object.hasOwn(DURATION_MS, unit))
+    return column.aggregation &&
+      dataDefinition(column.aggregation)?.unit === "duration-ms"
+      ? "duration"
+      : "latency";
+  return "number";
+}
+
+/** Milliseconds per unit for duration columns, 1 for anything else. */
+export function chartDurationScale(unit: string | null): number {
+  return unit !== null ? (DURATION_MS[unit] ?? 1) : 1;
+}
+
+function compact(locale: Locale, value: number, digits: number) {
+  return new Intl.NumberFormat(intlLocale(locale), {
+    // V1 grouped digits ("120,000"); only very large values get compact.
+    notation: Math.abs(value) >= 10_000_000 ? "compact" : "standard",
+    maximumFractionDigits: digits,
+  }).format(value);
+}
+
+/**
+ * Format one axis value in its unit, as the V1 cards did. Durations take the
+ * value in milliseconds; spaces become no-break spaces because Recharts wraps
+ * tick text at spaces ("2.80 s").
+ */
+export function formatChartTick(
+  locale: Locale,
+  unit: ChartValueUnit,
+  value: number,
+): string {
+  if (!Number.isFinite(value)) return String(value);
+  let text: string;
+  switch (unit) {
+    case "ratio":
+      text = percentFormatWithOneDecimal(locale, value);
+      break;
+    case "percent":
+      text = percentFormatWithOneDecimal(locale, value / 100);
+      break;
+    case "duration":
+      text = durationFormat(locale, value);
+      break;
+    case "latency":
+      text =
+        Math.abs(value) < 1000
+          ? `${numberFormat(locale, Math.round(value))} ms`
+          : `${new Intl.NumberFormat(intlLocale(locale), {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            }).format(value / 1000)} s`;
+      break;
+    case "count":
+      text = compact(locale, Math.round(value), 1);
+      break;
+    case "decimal":
+    case "number":
+      text = compact(locale, value, 2);
+      break;
+  }
+  return text.replace(/ /g, "\u00a0");
+}
+
+/**
+ * The V1 y-domain: counts read from zero; rates, durations and latencies fit
+ * their range so movement stays visible, with at least a quarter of the peak
+ * as range. Negative data keeps its real minimum.
+ */
+export function chartFitDomain(
+  values: readonly number[],
+  unit: ChartValueUnit,
+): [number | "dataMin", number | "auto"] {
+  const finite = values.filter((value) => Number.isFinite(value));
+  if (!finite.length) return [0, "auto"];
+  const min = Math.min(...finite);
+  const max = Math.max(...finite);
+  if (unit === "count") return [min < 0 ? "dataMin" : 0, "auto"];
+  const span = Math.max(max - min, Math.abs(max) * 0.25) || 1;
+  const slack = (span - (max - min)) / 2;
+  const low = min - slack - span * 0.2;
+  return [min >= 0 ? Math.max(0, low) : low, max + slack + span * 0.1];
+}

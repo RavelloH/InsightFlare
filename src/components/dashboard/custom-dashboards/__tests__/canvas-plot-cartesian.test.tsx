@@ -318,4 +318,53 @@ describe("Canvas plot rendered coordinates", () => {
     expect(result.match(/data-canvas-mark="rect"/g)).toHaveLength(3);
     expect(result).toContain("mobile");
   });
+
+  it("draws the V1 legend under multi-series trend and vertical bar charts", () => {
+    const trend = source(
+      "trend",
+      [
+        col("at", "instant"),
+        col("views", "integer", "measure"),
+        col("visits", "integer", "measure"),
+      ],
+      [
+        { at: 1000, views: 12, visits: 4 },
+        { at: 2000, views: 17, visits: 6 },
+      ],
+    );
+    const line = renderPlot("line", trend, {
+      time: ["at"],
+      value: ["views", "visits"],
+    });
+    const legend = line.slice(line.indexOf("<ul"));
+    expect(legend).toContain(
+      "flex shrink-0 flex-wrap justify-center gap-x-4 gap-y-1 px-2 pt-2 text-xs text-muted-foreground",
+    );
+    expect(legend.match(/<button[^>]*aria-pressed="true"/g)).toHaveLength(2);
+    expect(legend.match(/width:8px;height:8px/g)).toHaveLength(2);
+    // V1 dashes only comparison series, never a second measure.
+    expect(legend).not.toContain("dashed");
+
+    const groups = source(
+      "groups",
+      [
+        col("cat", "string"),
+        col("series", "string"),
+        col("value", "integer", "measure"),
+      ],
+      [
+        { cat: "first", series: "web", value: 5 },
+        { cat: "first", series: "mobile", value: 1 },
+        { cat: "second", series: "web", value: 4 },
+      ],
+    );
+    const bars = renderPlot("category-bar", groups, {
+      category: ["cat"],
+      value: ["value"],
+      series: ["series"],
+    });
+    const barLegend = bars.slice(bars.indexOf("<ul"));
+    expect(barLegend).toContain('title="web"');
+    expect(barLegend).toContain('title="mobile"');
+  });
 });

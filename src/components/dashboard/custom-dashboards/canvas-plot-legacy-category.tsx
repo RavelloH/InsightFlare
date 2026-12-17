@@ -116,10 +116,10 @@ export function legacyCanvasCategorySlices(
   );
 }
 
-function fieldLabel(props: CanvasPlotProps, fieldId: string) {
+function definitionText(props: CanvasPlotProps, definition: string) {
   const copy = props.messages.customDashboards;
   const definitions = copy.definitions as Readonly<Record<string, string>>;
-  return definitions["traffic." + fieldId] ?? fieldId;
+  return definitions[definition] ?? definition;
 }
 
 /** V1 tables have one real category read. Keep its typed dimension and all
@@ -157,16 +157,71 @@ export function legacyCanvasTableRows(model: CanvasPlotProps["model"]) {
     seen.add(key);
     rows.push({ key, label: labelForRow(row, key), values });
   }
-  return { category, dimension, rows };
+  return {
+    category,
+    dimension,
+    rows,
+    columns: TABLE_MEASURES.map((key) => ({
+      key,
+      definition: "traffic." + key,
+    })),
+  };
+}
+
+/** V1 ranking cards (and single-measure V1 tables): one ranked category read
+ * with its one count, shown in the V1 category table with its own heading. */
+export function legacyCanvasRankingRows(model: CanvasPlotProps["model"]) {
+  const ranking = model.presetId === "ranking";
+  const categories = ranking ? model.roles.category : model.roles.dimensions;
+  const values = ranking ? model.roles.value : model.roles.measures;
+  const category = categories?.[0];
+  const value = values?.[0];
+  const dataset = sameCanvasDataset([category, value]);
+  const dimension = category?.column.dimensionIdentity;
+  if (
+    !model.legacy ||
+    (!ranking && model.presetId !== "table") ||
+    !category ||
+    !value ||
+    !dataset ||
+    categories?.length !== 1 ||
+    values?.length !== 1 ||
+    category.ref.fieldId !== "category" ||
+    value.ref.fieldId !== "value" ||
+    (!isCategoryDimension(dimension) && !isTeamSiteDimension(dimension)) ||
+    dataset.metadata.factSource !== "fixed"
+  )
+    return null;
+  const seen = new Set<string>();
+  const rows: { key: string; label: string; values: Record<string, number> }[] =
+    [];
+  for (const row of dataset.rows) {
+    const key = rawCategory(category, row);
+    const count = safeCount(value, row);
+    if (key === null || count === null || seen.has(key)) return null;
+    seen.add(key);
+    rows.push({ key, label: labelForRow(row, key), values: { value: count } });
+  }
+  return {
+    category,
+    dimension,
+    rows,
+    columns: [
+      { key: "value", definition: value.column.aggregation ?? value.column.id },
+    ],
+  };
 }
 
 export function CanvasLegacyCategoryTable(
   props: CanvasPlotProps & {
-    readonly projection: NonNullable<ReturnType<typeof legacyCanvasTableRows>>;
+    readonly projection: NonNullable<
+      | ReturnType<typeof legacyCanvasTableRows>
+      | ReturnType<typeof legacyCanvasRankingRows>
+    >;
   },
 ) {
   const {
-    projection: { category, dimension, rows },
+    projection: { category, dimension, rows, columns },
     locale,
     messages,
     onSelect,
@@ -177,9 +232,9 @@ export function CanvasLegacyCategoryTable(
   return (
     <CategoryTable
       rows={rows}
-      columns={TABLE_MEASURES.map((key) => ({
+      columns={columns.map(({ key, definition }) => ({
         key,
-        label: fieldLabel(props, key),
+        label: definitionText(props, definition),
       }))}
       dimension={dimension}
       dimensionLabel={dimensions[dimension] ?? dimension}
@@ -296,7 +351,13 @@ export function CanvasLegacyCategoryShare(props: CanvasPlotProps) {
                 {numberFormat(locale, slice.value)}
               </span>
             ) : null}
-            <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
+            <span
+              className={
+                ratio
+                  ? "w-12 shrink-0 text-right font-mono font-medium tabular-nums"
+                  : "shrink-0 font-mono tabular-nums text-muted-foreground"
+              }
+            >
               {percentFormatWithOneDecimal(locale, slice.share)}
             </span>
           </>

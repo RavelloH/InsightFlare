@@ -7,9 +7,11 @@ import type {
 } from "@/lib/analytics/dataset";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import type { VisualizationV2 } from "@/lib/custom-dashboards/contract/visualization-v2";
+import { localizeCanvasStatisticLabels } from "@/lib/custom-dashboards/query/canvas-statistic-labels";
 import dynamic from "@/lib/dynamic";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
 import {
   buildCanvasViewModel,
@@ -49,41 +51,6 @@ interface CanvasRenderProps {
   readonly onSelect?: CanvasPlotProps["onSelect"];
   readonly legacySourceLabels?: CanvasPlotProps["legacySourceLabels"];
 }
-
-const labels = {
-  en: {
-    partial: "Partial data",
-    approximate: "Approximate",
-    precision: "Precision not reported",
-    mock: "Demo data",
-    data: "View data",
-    close: "Hide data",
-  },
-  zh: {
-    partial: "数据不完整",
-    approximate: "近似值",
-    precision: "未报告精度",
-    mock: "演示数据",
-    data: "查看数据",
-    close: "隐藏数据",
-  },
-  "zh-tw": {
-    partial: "資料不完整",
-    approximate: "近似值",
-    precision: "未回報精度",
-    mock: "示範資料",
-    data: "檢視資料",
-    close: "隱藏資料",
-  },
-  ja: {
-    partial: "一部のデータ",
-    approximate: "近似値",
-    precision: "精度は未報告",
-    mock: "デモデータ",
-    data: "データを表示",
-    close: "データを非表示",
-  },
-} satisfies Record<Locale, Record<string, string>>;
 
 const EMPTY_DATASETS: readonly TypedDataset[] = [];
 
@@ -162,9 +129,18 @@ export function CanvasRender({
   onSelect,
   legacySourceLabels,
 }: CanvasRenderProps) {
+  const runtimeMessages: AppMessages = getRuntimeMessages(locale);
+  const canvasMessages = runtimeMessages.customDashboards.canvas;
   const model = useMemo(
-    () => buildCanvasViewModel(visual, datasets, reference, size, legacy),
-    [visual, datasets, reference, size, legacy],
+    () =>
+      buildCanvasViewModel(
+        visual,
+        localizeCanvasStatisticLabels(datasets, canvasMessages.statistics),
+        localizeCanvasStatisticLabels(reference, canvasMessages.statistics),
+        size,
+        legacy,
+      ),
+    [visual, datasets, reference, size, legacy, canvasMessages],
   );
   const [dataOpen, setDataOpen] = useState(false);
   const [width, setWidth] = useState(0);
@@ -180,7 +156,7 @@ export function CanvasRender({
     return () => observer.disconnect();
   }, [status, model.issues.length]);
 
-  const copy = labels[locale];
+  const copy = canvasMessages.render;
   const density =
     width > 0 && width < 300
       ? "compact"

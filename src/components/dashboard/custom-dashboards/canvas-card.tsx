@@ -22,6 +22,7 @@ import {
   legacyCanvasDefaultTitle,
   legacyCanvasSourceLabels,
 } from "./canvas-card-heading";
+import { canvasCopy } from "./canvas-editor-copy";
 import { projectCanvasPresentation } from "./canvas-legacy-history";
 import type { CanvasReadHost } from "./canvas-read-host";
 import type { CanvasSelection } from "./canvas-render";
@@ -109,13 +110,6 @@ export function useCanvasCardData(input: {
     retry: false,
   });
 }
-
-const referenceBudgetNote = {
-  en: "The query limit left comparison data incomplete. Current-period data is shown.",
-  zh: "已达到查询上限，对照数据不完整；仍显示当前时段的数据。",
-  "zh-tw": "已達查詢上限，對照資料不完整；仍顯示目前時段的資料。",
-  ja: "クエリ上限により比較データの一部を取得できませんでした。現在の期間のデータを表示しています。",
-} satisfies Record<Locale, string>;
 
 export function CanvasCard({
   card,
@@ -230,7 +224,7 @@ export function CanvasCard({
             note={
               [
                 referenceBudgetExceeded
-                  ? referenceBudgetNote[locale]
+                  ? canvasCopy(locale, "referenceBudgetNote")
                   : undefined,
                 transformIssue
                   ? `${transformIssue.side}: ${transformIssue.issue.code}`

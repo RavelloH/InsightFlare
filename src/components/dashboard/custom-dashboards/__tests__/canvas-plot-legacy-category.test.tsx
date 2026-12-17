@@ -6,6 +6,7 @@ import {
   legacyCanvasBarRows,
   legacyCanvasCategorySlices,
   legacyCanvasRadarRows,
+  legacyCanvasRankingRows,
   legacyCanvasTableRows,
 } from "@/components/dashboard/custom-dashboards/canvas-plot-legacy-category";
 import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
@@ -175,6 +176,83 @@ describe("migrated Canvas category views", () => {
     expect(
       legacyCanvasTableRows(
         buildCanvasViewModel(visual, [bad], [], "fat", true),
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("migrated V1 ranking tables", () => {
+  it("renders one-measure rankings and tables as the V1 table with its definition header", () => {
+    const data = breakdown(true);
+    const ranking = presetVisualizationSchema.parse({
+      mode: "preset",
+      presetId: "ranking",
+      presetVersion: 1,
+      bindings: { category: [ref("category")], value: [ref("value")] },
+    });
+    const model = buildCanvasViewModel(ranking, [data], [], "tall", true);
+    expect(model.issues).toEqual([]);
+    const rows = legacyCanvasRankingRows(model);
+    expect(rows?.rows).toEqual([
+      { key: "__other", label: "/first", values: { value: 30 } },
+      { key: "/second", label: "/second", values: { value: 20 } },
+    ]);
+    expect(rows?.columns).toEqual([
+      { key: "value", definition: "traffic.views" },
+    ]);
+    const html = renderToStaticMarkup(
+      <CanvasBasicPlot
+        model={model}
+        size="tall"
+        locale="en"
+        messages={messages}
+      />,
+    );
+    expect(html).toContain(
+      messages.customDashboards.definitions["traffic.views"],
+    );
+    expect(html).toContain("/second");
+    const table = presetVisualizationSchema.parse({
+      mode: "preset",
+      presetId: "table",
+      presetVersion: 1,
+      bindings: { dimensions: [ref("category")], measures: [ref("value")] },
+    });
+    expect(
+      legacyCanvasRankingRows(
+        buildCanvasViewModel(table, [data], [], "tall", true),
+      )?.rows,
+    ).toHaveLength(2);
+    // Native canvas data, a missing count or extra fields keep the canvas table.
+    expect(
+      legacyCanvasRankingRows(
+        buildCanvasViewModel(ranking, [data], [], "tall"),
+      ),
+    ).toBeNull();
+    const missing = {
+      ...data,
+      rows: data.rows.map((row) => ({
+        ...row,
+        values: { ...row.values, value: datasetValue(undefined) },
+      })),
+    };
+    expect(
+      legacyCanvasRankingRows(
+        buildCanvasViewModel(ranking, [missing], [], "tall", true),
+      ),
+    ).toBeNull();
+    const wide = presetVisualizationSchema.parse({
+      mode: "preset",
+      presetId: "table",
+      presetVersion: 1,
+      bindings: {
+        dimensions: [ref("category")],
+        measures: [ref("value"), ref("value")],
+      },
+    });
+    expect(
+      legacyCanvasRankingRows(
+        buildCanvasViewModel(wide, [data], [], "tall", true),
       ),
     ).toBeNull();
   });

@@ -10,11 +10,24 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
 import { canvasChartLabel } from "./canvas-editor-copy";
+import { canvasCategoryAppearance, resolveCanvasColor } from "./canvas-palette";
 import {
-  canvasCategoryAppearance,
-  canvasContinuousColor,
-  resolveCanvasColor,
-} from "./canvas-palette";
+  SVG_AXIS_FILL,
+  SVG_AXIS_FONT,
+  SVG_LEGEND_CLASS,
+  SVG_MARK_GAP,
+  SvgFadeIn,
+  svgFit,
+  svgHeatColor,
+  SvgLegend,
+  svgNiceTicks,
+  svgTextWidth,
+  type SvgTip,
+  svgTipFromText,
+  SvgTooltipLayer,
+  useSvgBox,
+  useSvgMotion,
+} from "./canvas-plot-svg-kit";
 import {
   type CanvasBoundField,
   canvasFieldValue,
@@ -33,12 +46,16 @@ interface CanvasSpatialProps {
   readonly focus?: boolean;
 }
 
-const WIDTH = 480;
-const HEIGHT = 252;
-const PAD = 28;
-const INSIDE_WIDTH = WIDTH - PAD * 2;
-const INSIDE_HEIGHT = HEIGHT - PAD * 2;
+/** Real pixel size of the plot box (the design size before layout and in SSR). */
+interface Box {
+  readonly width: number;
+  readonly height: number;
+}
+
+const DESIGN: Box = { width: 480, height: 252 };
+const PAD = 8;
 const DAY = 86_400_000;
+const TEXT_ON_MARK = "white";
 
 type LabeledCell = {
   readonly key: string;
@@ -49,6 +66,27 @@ type ValueRow = LabeledCell & {
   readonly row: DatasetRow;
   readonly value: number | null;
 };
+
+/** What a spatial plot draws; the host adds the measured frame, tooltip and data table. */
+interface SpatialScene {
+  readonly name: string;
+  readonly cells: readonly LabeledCell[];
+  readonly marks: ReactNode;
+  readonly tips: readonly SvgTip[];
+  readonly legend?: ReactNode;
+}
+
+/** Collects V1 tooltip content for marks; each mark carries its index. */
+class Tips {
+  readonly list: SvgTip[] = [];
+  add(tip: SvgTip): number {
+    this.list.push(tip);
+    return this.list.length - 1;
+  }
+  text(text: string, color?: string): number {
+    return this.add(svgTipFromText(text, color));
+  }
+}
 
 function rowValue(field: CanvasBoundField, row: DatasetRow): number | null {
   return (
@@ -79,6 +117,7 @@ function layerColor(scope: string, key: readonly DatasetValue[]): string {
   return canvasCategoryAppearance(scope, key).color;
 }
 
+/** The same rows as a screen-reader table; the visible "View data" lives in Focus. */
 function AccessibleTable({
   title,
   rows,
@@ -89,55 +128,19 @@ function AccessibleTable({
   readonly limit: number;
 }) {
   return (
-    <details className="max-h-48 overflow-auto px-2 text-xs">
-      <summary className="cursor-pointer">
+    <table className="sr-only">
+      <caption>
         {title} ({Math.min(limit, rows.length)}/{rows.length})
-      </summary>
-      <table className="w-full text-left">
-        <caption className="sr-only">{title}</caption>
-        <tbody>
-          {rows.slice(0, limit).map((row) => (
-            <tr key={row.key}>
-              <th scope="row" className="font-normal">
-                {row.label}
-              </th>
-              <td className="text-right tabular-nums">{row.exact}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </details>
-  );
-}
-
-function ChartFrame({
-  name,
-  cells,
-  focus,
-  children,
-  legend,
-}: {
-  readonly name: string;
-  readonly cells: readonly LabeledCell[];
-  readonly focus: boolean;
-  readonly children: ReactNode;
-  readonly legend?: ReactNode;
-}) {
-  const titleId = useId();
-  return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col">
-      <svg
-        role="img"
-        aria-labelledby={titleId}
-        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-        className="h-full min-h-0 w-full"
-      >
-        <title id={titleId}>{name}</title>
-        {children}
-      </svg>
-      {legend}
-      <AccessibleTable title={name} rows={cells} limit={focus ? 1000 : 20} />
-    </div>
+      </caption>
+      <tbody>
+        {rows.slice(0, limit).map((row) => (
+          <tr key={row.key}>
+            <th scope="row">{row.label}</th>
+            <td>{row.exact}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -172,7 +175,7 @@ function mappedColor(field: CanvasBoundField | undefined, locale: Locale) {
               role:
                 numeric < 0 ? "negative" : numeric > 0 ? "positive" : "neutral",
             })
-          : canvasContinuousColor(coordinate(numbers, numeric));
+          : svgHeatColor(coordinate(numbers, numeric));
     return {
       color,
       opacity:
@@ -203,8 +206,10 @@ function LayoutRect({
   height,
   color,
   text,
+  tip,
   hatch,
   appearance,
+  gap = 1,
 }: {
   readonly x: number;
   readonly y: number;
@@ -212,13 +217,17 @@ function LayoutRect({
   readonly height: number;
   readonly color: string;
   readonly text: string;
+  readonly tip?: number;
   readonly hatch?: boolean;
   readonly appearance?: ReturnType<NonNullable<ReturnType<typeof mappedColor>>>;
+  /** Visual gutter between neighbouring cells (V1 heatmap: 2px). */
+  readonly gap?: number;
 }) {
   const pattern = useId();
+  const inset = Math.min(gap / 2, width / 4, height / 4);
   if (!(width > 0 && height > 0)) return null;
   return (
-    <g>
+    <g data-canvas-tip={tip}>
       {hatch && (
         <defs>
           <pattern
@@ -227,31 +236,54 @@ function LayoutRect({
             height="5"
             patternUnits="userSpaceOnUse"
           >
-            <path d="M0 5L5 0" stroke="var(--border)" />
+            <path d="M0 5L5 0" stroke="var(--color-border)" />
           </pattern>
         </defs>
       )}
       <rect
-        x={x}
-        y={y}
-        width={width}
-        height={height}
+        role="img"
+        aria-label={text}
+        x={x + inset}
+        y={y + inset}
+        width={Math.max(0.5, width - inset * 2)}
+        height={Math.max(0.5, height - inset * 2)}
         fill={hatch ? `url(#${pattern})` : color}
         fillOpacity={appearance?.opacity}
         strokeDasharray={strokeDash(appearance?.pattern)}
-        stroke="var(--border)"
-        strokeWidth="0.6"
-      >
-        <title>{text}</title>
-      </rect>
+        stroke={
+          appearance?.pattern || hatch ? "var(--color-border)" : undefined
+        }
+        strokeWidth={appearance?.pattern || hatch ? 0.8 : undefined}
+        className="transition-[opacity] hover:opacity-80"
+      />
     </g>
   );
 }
 
+function ramp(min: string, max: string) {
+  return (
+    <>
+      <span className="font-mono tabular-nums">{min}</span>
+      {Array.from({ length: 5 }, (_, i) => (
+        <span
+          key={i}
+          aria-hidden="true"
+          className="inline-block size-2"
+          style={{ background: svgHeatColor(i / 4) }}
+        />
+      ))}
+      <span className="font-mono tabular-nums">{max}</span>
+    </>
+  );
+}
+
+const WEEK_ORIGIN = Date.UTC(2024, 0, 1); // A Monday, like the V1 active-hours card.
+
 function matrixPlot(
   { model, size, focus, locale }: CanvasSpatialProps,
   name: string,
-): ReactNode {
+  box: Box,
+): SpatialScene | null {
   const x = model.roles[model.presetId === "histogram-2d" ? "binX" : "x"]?.[0];
   const y = model.roles[model.presetId === "histogram-2d" ? "binY" : "y"]?.[0];
   const v =
@@ -271,6 +303,14 @@ function matrixPlot(
   )
     return null;
   const mapping = mappedColor(colorField, locale);
+  // A migrated V1 "active hours" card: draw it the V1 way, hours across and
+  // weekdays down, without changing which value sits in which cell.
+  const activeHours =
+    model.presetId === "heatmap" &&
+    x.column.semanticType === "day-of-week" &&
+    y.column.semanticType === "hour-of-day";
+  const across = activeHours ? y : x;
+  const down = activeHours ? x : y;
 
   const all = v.dataset.rows.map((row) => ({
     row,
@@ -283,19 +323,45 @@ function matrixPlot(
   if (new Set(all.map(({ key }) => key)).size !== all.length) return null;
 
   const cap = focus ? 1000 : size === "fat" ? 180 : 360;
-  const matrixLeft = 64;
-  const matrixWidth = WIDTH - matrixLeft - PAD;
   const visible = all.slice(0, cap);
-  const xKeys = [...new Set(visible.map(({ row }) => fieldKey(x, row)))];
-  const yKeys = [...new Set(visible.map(({ row }) => fieldKey(y, row)))];
+  const weekday = new Intl.DateTimeFormat(locale, {
+    weekday: "short",
+    timeZone: "UTC",
+  });
+  const weekdayLong = new Intl.DateTimeFormat(locale, {
+    weekday: "long",
+    timeZone: "UTC",
+  });
+  const tickLabel = (field: CanvasBoundField, row: DatasetRow) => {
+    if (activeHours && field === x) {
+      const day = rowValue(x, row);
+      return day == null
+        ? label(x, row, locale)
+        : weekday.format(WEEK_ORIGIN + day * DAY);
+    }
+    return label(field, row, locale);
+  };
+  const sortKeys = (field: CanvasBoundField) => {
+    const keys = [...new Set(visible.map(({ row }) => fieldKey(field, row)))];
+    if (!activeHours) return keys;
+    const order = new Map(
+      visible.map(({ row }) => [
+        fieldKey(field, row),
+        rowValue(field, row) ?? 0,
+      ]),
+    );
+    return keys.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+  };
+  const xKeys = sortKeys(across);
+  const yKeys = sortKeys(down);
   const axisX = new Map(xKeys.map((key, index) => [key, index]));
   const axisY = new Map(yKeys.map((key, index) => [key, index]));
   const xs = visible.flatMap(({ row }) => {
-    const bin = canvasInterval(canvasFieldValue(x, row));
+    const bin = canvasInterval(canvasFieldValue(across, row));
     return bin ? [bin.lower, bin.upper] : [];
   });
   const ys = visible.flatMap(({ row }) => {
-    const bin = canvasInterval(canvasFieldValue(y, row));
+    const bin = canvasInterval(canvasFieldValue(down, row));
     return bin ? [bin.lower, bin.upper] : [];
   });
   const values = all.flatMap(({ value }) => (value == null ? [] : [value]));
@@ -315,79 +381,128 @@ function matrixPlot(
     notation: "compact",
     maximumFractionDigits: 2,
   });
-  function ticks(field: CanvasBoundField, bins: number[], keys: string[]) {
-    if (bins.length) {
-      const low = Math.min(...bins),
-        high = Math.max(...bins);
-      const count = focus ? 5 : 2;
-      return Array.from({ length: count }, (_, i) => {
-        const fraction = i / (count - 1);
-        const position = low + fraction * (high - low);
-        return [
-          fraction,
-          number.format(position),
-          compactTick.format(position),
-        ] as const;
-      });
-    }
-    const stride = Math.max(1, Math.ceil(keys.length / (focus ? 7 : 3)));
-    return keys.flatMap((key, i) => {
-      const sample = visible.find(({ row }) => fieldKey(field, row) === key);
-      if (i % stride !== 0 || !sample) return [];
-      const title = label(field, sample.row, locale);
-      const limit = focus ? 8 : 6;
-      return [
-        [
-          (i + 0.5) / keys.length,
-          title,
-          title.length > limit ? title.slice(0, limit - 1) + "\u2026" : title,
-        ] as const,
-      ];
-    });
-  }
   const axisLabel = (field: CanvasBoundField) =>
     field.column.unit
       ? `${field.column.label} (${field.column.unit})`
       : field.column.label;
+
+  // Category labels for the down axis decide the left gutter (V1: auto width).
+  const sampleOf = (field: CanvasBoundField, key: string) =>
+    visible.find(({ row }) => fieldKey(field, row) === key);
+  const downLabels = ys.length
+    ? []
+    : yKeys.map((key) => {
+        const sample = sampleOf(down, key);
+        return sample ? tickLabel(down, sample.row) : "";
+      });
+  const titled = !activeHours;
+  const tickFont = activeHours ? 10 : SVG_AXIS_FONT;
+  const left = Math.round(
+    Math.min(
+      box.width * 0.3,
+      Math.max(
+        24,
+        ...downLabels.map((text) => svgTextWidth(text, tickFont) + 8),
+        ys.length ? svgTextWidth(compactTick.format(Math.max(...ys))) + 8 : 0,
+      ),
+    ) + (titled ? 14 : 0),
+  );
+  const top = 4;
+  const bottom = box.height - (titled ? 32 : 16);
+  const matrixWidth = Math.max(10, box.width - left - 4);
+  const matrixHeight = Math.max(10, bottom - top);
+
+  function ticks(
+    field: CanvasBoundField,
+    bins: number[],
+    keys: string[],
+    horizontal: boolean,
+  ) {
+    if (bins.length) {
+      const low = Math.min(...bins),
+        high = Math.max(...bins);
+      const span = horizontal ? matrixWidth : matrixHeight;
+      const count = Math.max(
+        2,
+        Math.min(6, Math.floor(span / (horizontal ? 64 : 32))),
+      );
+      return svgNiceTicks([low, high], count)
+        .values.filter((value) => value >= low && value <= high)
+        .map(
+          (position) =>
+            [
+              high > low ? (position - low) / (high - low) : 0.5,
+              number.format(position),
+              compactTick.format(position),
+            ] as const,
+        );
+    }
+    const span = horizontal ? matrixWidth : matrixHeight;
+    const slot = horizontal
+      ? Math.max(
+          ...keys.map((key) => {
+            const sample = sampleOf(field, key);
+            return sample
+              ? svgTextWidth(tickLabel(field, sample.row), tickFont) + 8
+              : 0;
+          }),
+          16,
+        )
+      : tickFont + 4;
+    const stride =
+      activeHours && horizontal
+        ? 6
+        : Math.max(
+            1,
+            Math.ceil(keys.length / Math.max(1, Math.floor(span / slot))),
+          );
+    const budget = horizontal
+      ? Math.max(18, (span / keys.length) * stride - 4)
+      : left - (titled ? 20 : 6);
+    return keys.flatMap((key, i) => {
+      const sample = sampleOf(field, key);
+      if (i % stride !== 0 || !sample) return [];
+      const title = tickLabel(field, sample.row);
+      return [[(i + 0.5) / keys.length, title, svgFit(title, budget)] as const];
+    });
+  }
+  const tips = new Tips();
+  const ramped = (value: number) =>
+    svgHeatColor(max > min ? (value - min) / (max - min) : value > 0 ? 1 : 0);
+  const gap = xs.length || ys.length ? 1 : 2;
+  const legendLabel = axisLabel(colorField ?? v);
   const matrixLegend = (
     <div
       data-canvas-spatial-legend={model.presetId}
-      aria-label={axisLabel(colorField ?? v)}
-      className="flex min-w-0 flex-wrap items-center gap-x-2 px-2 text-xs"
+      aria-label={legendLabel}
+      className={SVG_LEGEND_CLASS + (activeHours ? " sr-only" : "")}
     >
-      <span>{axisLabel(colorField ?? v)}</span>
+      <span className="inline-flex min-w-0 items-center gap-1.5">
+        <span className="truncate">{legendLabel}</span>
+        {mapping
+          ? null
+          : Number.isFinite(min) &&
+            Number.isFinite(max) &&
+            ramp(number.format(min), number.format(max))}
+      </span>
       {mapping
         ? uniqueColors.slice(0, focus ? 12 : 4).map((appearance) => (
             <span
               key={appearance.text}
-              className="inline-flex items-center gap-1"
+              className="inline-flex min-w-0 items-center gap-1.5"
             >
               <span
                 aria-hidden="true"
-                className="inline-block size-2 border"
+                className="inline-block size-2 shrink-0"
                 style={{
                   background: appearance.color,
                   opacity: appearance.opacity,
                 }}
               />
-              {appearance.text}
+              <span className="truncate">{appearance.text}</span>
             </span>
           ))
-        : Number.isFinite(min) &&
-          Number.isFinite(max) && (
-            <>
-              <span>{number.format(min)}</span>
-              {Array.from({ length: 5 }, (_, i) => (
-                <span
-                  key={i}
-                  aria-hidden="true"
-                  className="inline-block size-2"
-                  style={{ background: canvasContinuousColor(i / 4) }}
-                />
-              ))}
-              <span>{number.format(max)}</span>
-            </>
-          )}
+        : null}
       {all.length > cap && (
         <span>
           {visible.length}/{all.length}
@@ -401,96 +516,137 @@ function matrixPlot(
       )}
     </div>
   );
-  return (
-    <ChartFrame
-      name={name}
-      cells={all}
-      focus={focus ?? false}
-      legend={matrixLegend}
-    >
+  const marks = (
+    <>
       <g
         data-canvas-spatial-axes={model.presetId}
-        fill="currentColor"
-        fontSize={focus ? 10 : 12}
+        fill={SVG_AXIS_FILL}
+        fontSize={tickFont}
       >
-        <text x={WIDTH / 2} y={HEIGHT - 1} textAnchor="middle">
-          {axisLabel(x)}
-        </text>
-        <text
-          transform={`translate(10 ${HEIGHT / 2}) rotate(-90)`}
-          textAnchor="middle"
-        >
-          {axisLabel(y)}
-        </text>
-        {ticks(x, xs, xKeys).map(([f, t, tick]) => (
+        {titled ? (
+          <>
+            <text
+              x={left + matrixWidth / 2}
+              y={box.height - 3}
+              textAnchor="middle"
+            >
+              {svgFit(axisLabel(across), matrixWidth)}
+            </text>
+            <text
+              transform={`translate(10 ${top + matrixHeight / 2}) rotate(-90)`}
+              textAnchor="middle"
+            >
+              {svgFit(axisLabel(down), matrixHeight)}
+            </text>
+          </>
+        ) : null}
+        {ticks(across, xs, xKeys, true).map(([f, t, tick]) => (
           <text
             key={f}
-            x={matrixLeft + f * matrixWidth}
-            y={HEIGHT - 13}
+            x={left + f * matrixWidth}
+            y={bottom + tickFont + 3}
             textAnchor="middle"
+            className={activeHours ? "font-mono" : undefined}
           >
-            <title>{t}</title>
+            {t !== tick ? <title>{t}</title> : null}
             {tick}
           </text>
         ))}
-        {ticks(y, ys, yKeys).map(([f, t, tick]) => (
+        {ticks(down, ys, yKeys, false).map(([f, t, tick]) => (
           <text
             key={f}
-            x={matrixLeft - 3}
-            y={PAD + (ys.length ? 1 - f : f) * INSIDE_HEIGHT}
+            x={left - 6}
+            y={top + (ys.length ? 1 - f : f) * matrixHeight + tickFont / 2 - 1}
             textAnchor="end"
           >
-            <title>{t}</title>
+            {t !== tick ? <title>{t}</title> : null}
             {tick}
           </text>
         ))}
       </g>
       {visible.map(({ row, key, label: title, exact, value }) => {
-        const xb = canvasInterval(canvasFieldValue(x, row));
-        const yb = canvasInterval(canvasFieldValue(y, row));
+        const xb = canvasInterval(canvasFieldValue(across, row));
+        const yb = canvasInterval(canvasFieldValue(down, row));
         const posX =
-          matrixLeft +
+          left +
           matrixWidth *
             (xb
               ? coordinate(xs, xb.lower)
-              : (axisX.get(fieldKey(x, row)) ?? 0) / xKeys.length);
+              : (axisX.get(fieldKey(across, row)) ?? 0) / xKeys.length);
         const posY =
-          PAD +
-          INSIDE_HEIGHT *
+          top +
+          matrixHeight *
             (yb
               ? 1 - coordinate(ys, yb.upper)
-              : (axisY.get(fieldKey(y, row)) ?? 0) / yKeys.length);
+              : (axisY.get(fieldKey(down, row)) ?? 0) / yKeys.length);
         const width =
           matrixWidth *
           (xb
             ? coordinate(xs, xb.upper) - coordinate(xs, xb.lower)
             : 1 / xKeys.length);
         const height =
-          INSIDE_HEIGHT *
+          matrixHeight *
           (yb
             ? coordinate(ys, yb.upper) - coordinate(ys, yb.lower)
             : 1 / yKeys.length);
         const appearance = mapping?.(row);
         const text = `${title}: ${exact}${appearance ? `; ${appearance.text}` : ""}`;
+        const day = activeHours ? rowValue(x, row) : null;
+        const hour = activeHours ? rowValue(y, row) : null;
+        const hh = (n: number) => `${String(n).padStart(2, "0")}:00`;
+        const tip = tips.add(
+          day != null && hour != null
+            ? {
+                title: `${weekdayLong.format(WEEK_ORIGIN + day * DAY)} ${hh(hour)}–${hh(hour + 1)}`,
+                rows: [{ label: v.column.label, value: exact }],
+              }
+            : {
+                title,
+                rows: [
+                  {
+                    label: v.column.label,
+                    value: exact,
+                    color: appearance?.color,
+                  },
+                  ...(appearance && colorField
+                    ? [
+                        {
+                          label: colorField.column.label,
+                          value: label(colorField, row, locale),
+                        },
+                      ]
+                    : []),
+                ],
+              },
+        );
         if (model.presetId === "bubble-matrix" && value != null && value >= 0) {
           const radius =
             maxSize > 0
-              ? (Math.min(width, height) / 2) * Math.sqrt(value / maxSize)
+              ? Math.max(0, Math.min(width, height) / 2 - 4) *
+                Math.sqrt(value / maxSize)
               : 0;
           return (
-            <g key={key}>
+            <g key={key} data-canvas-tip={tip}>
               <LayoutRect
                 x={posX}
                 y={posY}
                 width={width}
                 height={height}
-                color="var(--muted)"
+                color="var(--color-muted)"
+                appearance={{
+                  color: "var(--color-muted)",
+                  opacity: 0.5,
+                  missing: false,
+                  pattern: undefined,
+                  text: "",
+                }}
+                gap={2}
                 text={text}
               />
               <circle
                 cx={posX + width / 2}
                 cy={posY + height / 2}
-                r={radius}
+                r={Math.max(0, radius)}
                 fill={appearance?.color ?? "var(--color-chart-3)"}
                 fillOpacity={appearance?.opacity}
                 stroke={
@@ -514,18 +670,23 @@ function matrixPlot(
             y={posY}
             width={width}
             height={height}
-            color={
-              value == null
-                ? "var(--muted)"
-                : canvasContinuousColor(coordinate(values, value))
-            }
+            color={value == null ? "var(--color-muted)" : ramped(value)}
             hatch={value == null}
+            gap={gap}
+            tip={tip}
             text={text}
           />
         );
       })}
-    </ChartFrame>
+    </>
   );
+  return {
+    name,
+    cells: all,
+    marks,
+    tips: tips.list,
+    legend: matrixLegend,
+  };
 }
 
 function calendarIndex(epoch: number, zone: string): number | null {
@@ -552,7 +713,8 @@ function calendarIndex(epoch: number, zone: string): number | null {
 function calendarPlot(
   { model, focus, locale }: CanvasSpatialProps,
   name: string,
-): ReactNode {
+  box: Box,
+): SpatialScene | null {
   const time = model.roles.date?.[0];
   const value = model.roles.value?.[0];
   if (!time || !value || !sameCanvasDataset([time, value])) return null;
@@ -582,7 +744,6 @@ function calendarPlot(
   );
   const dayOffset = (new Date(first * DAY).getUTCDay() + 6) % 7;
   const numberOfWeeks = Math.max(1, Math.ceil((days.length + dayOffset) / 7));
-  const cellSize = Math.min(INSIDE_HEIGHT / 7, INSIDE_WIDTH / numberOfWeeks);
   const stats = [...rows.values()].flatMap((row) =>
     row.value == null ? [] : [row.value],
   );
@@ -592,35 +753,113 @@ function calendarPlot(
     year: "numeric",
     timeZone: "UTC",
   });
+  const monthName = new Intl.DateTimeFormat(locale, {
+    month: "short",
+    timeZone: "UTC",
+  });
+  const weekday = new Intl.DateTimeFormat(locale, {
+    weekday: "short",
+    timeZone: "UTC",
+  });
+  // GitHub-style calendar in the V1 heatmap language: square cells with a
+  // 2px gutter, weekday labels at the left, months along the top.
+  const left =
+    Math.max(
+      ...[0, 2, 4].map((day) =>
+        svgTextWidth(weekday.format(WEEK_ORIGIN + day * DAY)),
+      ),
+    ) + 8;
+  const top = SVG_AXIS_FONT + 6;
+  const cellSize = Math.max(
+    4,
+    Math.min(
+      28,
+      (box.height - top - PAD) / 7,
+      (box.width - left - PAD) / numberOfWeeks,
+    ),
+  );
+  const gridWidth = numberOfWeeks * cellSize;
+  const originX = left + Math.max(0, (box.width - left - PAD - gridWidth) / 2);
+  const gridHeight = 7 * cellSize;
+  const originY = top + Math.max(0, (box.height - top - PAD - gridHeight) / 2);
   const shownLabel = `${name} · ${nameDate.format(first * DAY)}–${nameDate.format(end * DAY)}`;
-  return (
-    <ChartFrame
-      name={shownLabel}
-      cells={[...rows.values()]}
-      focus={focus ?? false}
-    >
+  const low = Math.min(...stats);
+  const high = Math.max(...stats);
+  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+  const tips = new Tips();
+  const months = days.flatMap((day, index) => {
+    const date = new Date(day * DAY);
+    if (date.getUTCDate() !== 1 && index !== 0) return [];
+    const column = Math.floor((index + dayOffset) / 7);
+    return [{ day, column, text: monthName.format(date) }];
+  });
+  const marks = (
+    <>
+      <g fill={SVG_AXIS_FILL} fontSize={SVG_AXIS_FONT}>
+        {[0, 2, 4].map((day) => (
+          <text
+            key={day}
+            x={originX - 6}
+            y={originY + (day + 0.5) * cellSize + 4}
+            textAnchor="end"
+          >
+            {weekday.format(WEEK_ORIGIN + day * DAY)}
+          </text>
+        ))}
+        {months
+          .filter(
+            ({ column }, i, list) =>
+              i === 0 || column - (list[i - 1]?.column ?? 0) >= 3,
+          )
+          .map(({ day, column, text }) => (
+            <text key={day} x={originX + column * cellSize} y={originY - 5}>
+              {text}
+            </text>
+          ))}
+      </g>
       {days.map((day, index) => {
         const found = rows.get(day);
         const position = index + dayOffset;
+        const text = `${nameDate.format(day * DAY)}: ${found?.exact ?? "—"}`;
         return (
           <LayoutRect
             key={day}
-            x={PAD + Math.floor(position / 7) * cellSize}
-            y={PAD + (position % 7) * cellSize}
-            width={Math.max(1, cellSize - 2)}
-            height={Math.max(1, cellSize - 2)}
+            x={originX + Math.floor(position / 7) * cellSize}
+            y={originY + (position % 7) * cellSize}
+            width={cellSize}
+            height={cellSize}
+            gap={2}
             color={
               found?.value == null
-                ? "var(--muted)"
-                : canvasContinuousColor(coordinate(stats, found.value))
+                ? "var(--color-muted)"
+                : svgHeatColor(coordinate(stats, found.value))
             }
             hatch={found?.value == null}
-            text={`${nameDate.format(day * DAY)}: ${found?.exact ?? "—"}`}
+            tip={tips.add({
+              title: nameDate.format(day * DAY),
+              rows: [{ label: value.column.label, value: found?.exact ?? "—" }],
+            })}
+            text={text}
           />
         );
       })}
-    </ChartFrame>
+    </>
   );
+  return {
+    name: shownLabel,
+    cells: [...rows.values()],
+    marks,
+    tips: tips.list,
+    legend:
+      stats.length > 0 ? (
+        <div className={SVG_LEGEND_CLASS} aria-label={value.column.label}>
+          <span className="inline-flex items-center gap-1.5">
+            <span>{value.column.label}</span>
+            {ramp(number.format(low), number.format(high))}
+          </span>
+        </div>
+      ) : undefined,
+  };
 }
 
 interface WeightedLeaf extends LabeledCell {
@@ -656,7 +895,11 @@ function weightedRows(
   return new Set(rows.map(({ key }) => key)).size === rows.length ? rows : null;
 }
 
-function wafflePlot(props: CanvasSpatialProps, name: string): ReactNode {
+function wafflePlot(
+  props: CanvasSpatialProps,
+  name: string,
+  box: Box,
+): SpatialScene | null {
   const { model, locale, focus } = props;
   const weight = model.roles.weight?.[0];
   const category = model.roles.category?.[0];
@@ -684,26 +927,62 @@ function wafflePlot(props: CanvasSpatialProps, name: string): ReactNode {
     Array<WeightedLeaf>(n).fill(row),
   );
   const cols = Math.ceil(Math.sqrt(count));
-  const length = Math.min(INSIDE_HEIGHT / cols, INSIDE_WIDTH / cols);
-  const margin = (WIDTH - cols * length) / 2;
-  return (
-    <ChartFrame name={name} cells={rows} focus={focus ?? false}>
-      {fill.map((item, index) => (
-        <LayoutRect
-          key={index}
-          x={margin + (index % cols) * length}
-          y={PAD + Math.floor(index / cols) * length}
-          width={length - 1}
-          height={length - 1}
-          color={layerColor(
-            category.column.dimensionIdentity ?? category.column.id,
-            item.keyParts,
-          )}
-          text={`${item.label}: ${item.exact}`}
-        />
-      ))}
-    </ChartFrame>
+  const lines = Math.ceil(count / cols);
+  const length = Math.max(
+    2,
+    Math.min((box.height - PAD) / lines, (box.width - PAD * 2) / cols),
   );
+  const marginX = (box.width - cols * length) / 2;
+  const marginY = Math.max(0, (box.height - lines * length) / 2);
+  const scope = category.column.dimensionIdentity ?? category.column.id;
+  const share = new Intl.NumberFormat(locale, {
+    style: "percent",
+    maximumFractionDigits: 1,
+  });
+  const tips = new Tips();
+  const tipFor = new Map(
+    rows.map((row) => [
+      row.key,
+      tips.add({
+        title: row.label,
+        rows: [
+          {
+            label: weight.column.label,
+            value: row.exact,
+            color: layerColor(scope, row.keyParts),
+          },
+          { label: "%", value: share.format(row.weight / total) },
+        ],
+      }),
+    ]),
+  );
+  return {
+    name,
+    cells: rows,
+    tips: tips.list,
+    marks: fill.map((item, index) => (
+      <LayoutRect
+        key={index}
+        x={marginX + (index % cols) * length}
+        y={marginY + Math.floor(index / cols) * length}
+        width={length}
+        height={length}
+        gap={Math.min(2, length / 5)}
+        color={layerColor(scope, item.keyParts)}
+        tip={tipFor.get(item.key)}
+        text={`${item.label}: ${item.exact}`}
+      />
+    )),
+    legend: (
+      <SvgLegend
+        items={rows.slice(0, focus ? 20 : 6).map((row) => ({
+          key: row.key,
+          label: row.label,
+          color: layerColor(scope, row.keyParts),
+        }))}
+      />
+    ),
+  };
 }
 
 interface TreeNode {
@@ -749,6 +1028,7 @@ function treeOf(rows: readonly WeightedLeaf[]): TreeNode {
 }
 
 function arcPath(
+  box: Box,
   start: number,
   finish: number,
   inner: number,
@@ -756,15 +1036,53 @@ function arcPath(
 ): string {
   const stop = Math.min(start + 2 * Math.PI - 1e-6, finish);
   const point = (angle: number, radius: number) =>
-    `${WIDTH / 2 + Math.cos(angle) * radius} ${HEIGHT / 2 + Math.sin(angle) * radius}`;
+    `${box.width / 2 + Math.cos(angle) * radius} ${box.height / 2 + Math.sin(angle) * radius}`;
   const wide = stop - start > Math.PI ? 1 : 0;
   return `M ${point(start, outer)} A ${outer} ${outer} 0 ${wide} 1 ${point(stop, outer)} L ${point(stop, inner)} A ${inner} ${inner} 0 ${wide} 0 ${point(start, inner)} Z`;
+}
+
+/** Name and value printed inside a block when it has room, like a V1 card list. */
+function BlockLabel({
+  x,
+  y,
+  width,
+  height,
+  name,
+  value,
+}: {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly name: string;
+  readonly value: string;
+}) {
+  if (width < 36 || height < 18) return null;
+  const budget = width - 10;
+  return (
+    <text
+      aria-hidden="true"
+      x={x + 5}
+      y={y + 14}
+      fill={TEXT_ON_MARK}
+      fontSize={SVG_AXIS_FONT}
+      pointerEvents="none"
+    >
+      <tspan fontWeight={500}>{svgFit(name, budget)}</tspan>
+      {height >= 34 ? (
+        <tspan x={x + 5} dy={14} fillOpacity={0.85} className="font-mono">
+          {svgFit(value, budget)}
+        </tspan>
+      ) : null}
+    </text>
+  );
 }
 
 function hierarchyPlot(
   { model, locale, focus }: CanvasSpatialProps,
   name: string,
-): ReactNode {
+  box: Box,
+): SpatialScene | null {
   const fields =
     model.presetId === "mosaic"
       ? [model.roles.categoryX?.[0], model.roles.categoryY?.[0]]
@@ -786,10 +1104,19 @@ function hierarchyPlot(
   const tree = treeOf(rows);
   if (!(tree.sum > 0) || !Number.isFinite(tree.sum)) return null;
   const marks: ReactNode[] = [];
+  const labels: ReactNode[] = [];
   const kind = model.presetId ?? "treemap";
   const depthLimit = Math.max(1, dimensions.length);
   const scope = dimensions[0]?.column.dimensionIdentity ?? "hierarchy";
   const number = new Intl.NumberFormat(locale);
+  const share = new Intl.NumberFormat(locale, {
+    style: "percent",
+    maximumFractionDigits: 1,
+  });
+  const tips = new Tips();
+  const insideWidth = box.width - PAD * 2;
+  const insideHeight = box.height - PAD * 2;
+  const radius = Math.max(16, Math.min(insideWidth, insideHeight) / 2);
 
   function draw(
     parent: TreeNode,
@@ -804,37 +1131,79 @@ function hierarchyPlot(
     let portion = 0;
     for (const item of parent.children.values()) {
       if (!(item.sum > 0)) continue;
-      const share = item.sum / parent.sum;
+      const fraction = item.sum / parent.sum;
       const color = layerColor(scope, item.path.slice(0, 1));
       const appearance = colorByKey.get(item.key);
-      const text = `${item.label}: ${item.exact ?? number.format(item.sum)}${appearance ? `; ${appearance.text}` : ""}`;
+      const shown = item.exact ?? number.format(item.sum);
+      const text = `${item.label}: ${shown}${appearance ? `; ${appearance.text}` : ""}`;
+      const tip = tips.add({
+        title: item.label,
+        rows: [
+          {
+            label: weight.column.label,
+            value: shown,
+            color: appearance?.color ?? color,
+          },
+          { label: "%", value: share.format(item.sum / tree.sum) },
+          ...(appearance ? [{ label: "", value: appearance.text }] : []),
+        ],
+      });
       const a = angleStart + (angleEnd - angleStart) * portion;
-      const b = angleStart + (angleEnd - angleStart) * (portion + share);
+      const b = angleStart + (angleEnd - angleStart) * (portion + fraction);
       if (kind === "sunburst") {
-        const ring = (INSIDE_HEIGHT / 2 - 8) / depthLimit;
+        const hole = Math.max(8, radius * 0.28);
+        const ring = (radius - hole) / depthLimit;
         marks.push(
           <path
             key={item.key}
-            d={arcPath(a, b, 8 + depth * ring, 8 + (depth + 1) * ring)}
+            role="img"
+            aria-label={text}
+            data-canvas-tip={tip}
+            d={arcPath(
+              box,
+              a,
+              b,
+              hole + depth * ring,
+              hole + (depth + 1) * ring,
+            )}
             fill={color}
-            fillOpacity={1 - depth * 0.14}
-            stroke="var(--border)"
-          >
-            <title>{text}</title>
-          </path>,
+            fillOpacity={1 - depth * 0.18}
+            stroke={SVG_MARK_GAP}
+            strokeWidth={1.5}
+            className="transition-[opacity] hover:opacity-80"
+          />,
         );
         draw(item, depth + 1, x, y, width, height, a, b);
       } else if (kind === "icicle") {
-        const rowHeight = INSIDE_HEIGHT / depthLimit;
+        const rowHeight = insideHeight / depthLimit;
+        const at = [
+          x + width * portion,
+          PAD + rowHeight * depth,
+          width * fraction,
+          rowHeight,
+        ] as const;
         marks.push(
           <LayoutRect
             key={item.key}
-            x={x + width * portion}
-            y={PAD + rowHeight * depth}
-            width={width * share}
-            height={rowHeight}
+            x={at[0]}
+            y={at[1]}
+            width={at[2]}
+            height={at[3]}
             color={color}
+            gap={2}
+            tip={tip}
             text={text}
+          />,
+        );
+        labels.push(
+          <BlockLabel
+            key={item.key}
+            x={at[0]}
+            y={at[1]}
+            width={at[2]}
+            height={at[3]}
+            name={item.label}
+            value={shown}
           />,
         );
         draw(
@@ -842,7 +1211,7 @@ function hierarchyPlot(
           depth + 1,
           x + width * portion,
           y,
-          width * share,
+          width * fraction,
           height,
           a,
           b,
@@ -850,8 +1219,8 @@ function hierarchyPlot(
       } else {
         const horizontal = depth % 2 === 0;
         const next = horizontal
-          ? ([x + width * portion, y, width * share, height] as const)
-          : ([x, y + height * portion, width, height * share] as const);
+          ? ([x + width * portion, y, width * fraction, height] as const)
+          : ([x, y + height * portion, width, height * fraction] as const);
         if (item.children.size === 0) {
           marks.push(
             <LayoutRect
@@ -871,13 +1240,26 @@ function hierarchyPlot(
               }
               appearance={appearance}
               hatch={appearance?.missing}
+              gap={2}
+              tip={tip}
               text={text}
+            />,
+          );
+          labels.push(
+            <BlockLabel
+              key={item.key}
+              x={next[0]}
+              y={next[1]}
+              width={next[2]}
+              height={next[3]}
+              name={item.label}
+              value={shown}
             />,
           );
         }
         draw(item, depth + 1, ...next, a, b);
       }
-      portion += share;
+      portion += fraction;
     }
   }
 
@@ -886,42 +1268,86 @@ function hierarchyPlot(
     0,
     PAD,
     PAD,
-    INSIDE_WIDTH,
-    INSIDE_HEIGHT,
+    insideWidth,
+    insideHeight,
     -Math.PI / 2,
     Math.PI * 1.5,
   );
+  const legendItems = [...tree.children.values()]
+    .slice(0, focus ? 20 : 5)
+    .map((item) => ({
+      key: item.key,
+      label: item.label,
+      color: layerColor(scope, item.path.slice(0, 1)),
+    }));
+  return {
+    name,
+    cells: rows,
+    tips: tips.list,
+    marks: (
+      <>
+        {marks}
+        {labels}
+      </>
+    ),
+    legend:
+      kind === "sunburst" ||
+      (kind !== "mosaic" &&
+        [...tree.children.values()].some((item) => item.children.size > 0)) ? (
+        <SvgLegend
+          items={legendItems}
+          attributes={{ "data-canvas-hierarchy-legend": kind }}
+        />
+      ) : undefined,
+  };
+}
+
+function SpatialHost(props: CanvasSpatialProps & { readonly name: string }) {
+  const { ref, box } = useSvgBox(DESIGN);
+  const motion = useSvgMotion();
+  const titleId = useId();
+  const { model, name, focus } = props;
+  const scene =
+    model.presetId === "waffle"
+      ? wafflePlot(props, name, box)
+      : model.family === "calendar"
+        ? calendarPlot(props, name, box)
+        : model.family === "hierarchy"
+          ? hierarchyPlot(props, name, box)
+          : matrixPlot(props, name, box);
+  if (!scene)
+    return (
+      <p className="p-3 text-sm text-muted-foreground" role="status">
+        —
+      </p>
+    );
   return (
-    <ChartFrame
-      name={name}
-      cells={rows}
-      focus={focus ?? false}
-      legend={
-        kind === "sunburst" && (
-          <ul
-            data-canvas-hierarchy-legend={kind}
-            className="flex flex-wrap gap-x-2 px-2 text-xs"
+    <div className="flex h-full min-h-0 min-w-0 flex-col px-2 pb-2">
+      <SvgTooltipLayer tips={scene.tips} className="min-h-0 flex-1">
+        <div ref={ref} className="absolute inset-0">
+          <svg
+            role="img"
+            aria-labelledby={titleId}
+            viewBox={`0 0 ${box.width} ${box.height}`}
+            width="100%"
+            height="100%"
+            className="block"
           >
-            {[...tree.children.values()]
-              .slice(0, focus ? 20 : 5)
-              .map((item) => (
-                <li key={item.key} className="inline-flex items-center gap-1">
-                  <span
-                    aria-hidden="true"
-                    className="inline-block size-2"
-                    style={{
-                      background: layerColor(scope, item.path.slice(0, 1)),
-                    }}
-                  />
-                  {item.label}
-                </li>
-              ))}
-          </ul>
-        )
-      }
-    >
-      {marks}
-    </ChartFrame>
+            <title id={titleId}>{scene.name}</title>
+            <g>
+              <SvgFadeIn active={motion} />
+              {scene.marks}
+            </g>
+          </svg>
+        </div>
+      </SvgTooltipLayer>
+      {scene.legend}
+      <AccessibleTable
+        title={scene.name}
+        rows={scene.cells}
+        limit={focus ? 1000 : 20}
+      />
+    </div>
   );
 }
 
@@ -929,19 +1355,5 @@ export function CanvasSpatialPlot(props: CanvasSpatialProps) {
   const name = props.model.presetId
     ? canvasChartLabel(props.model.presetId, props.locale)
     : props.model.family;
-  const plot =
-    props.model.presetId === "waffle"
-      ? wafflePlot(props, name)
-      : props.model.family === "calendar"
-        ? calendarPlot(props, name)
-        : props.model.family === "hierarchy"
-          ? hierarchyPlot(props, name)
-          : matrixPlot(props, name);
-  return (
-    plot ?? (
-      <p className="p-3 text-sm text-muted-foreground" role="status">
-        —
-      </p>
-    )
-  );
+  return <SpatialHost {...props} name={name} />;
 }

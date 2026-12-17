@@ -464,7 +464,8 @@ function addRoles(
       add("retention", "retention");
       break;
     case "radar":
-      add("dimension", "dimension");
+      // Fixed category reads name their axis field "category".
+      add("dimension", shape === "category-series" ? "category" : "dimension");
       add("value", "value");
       break;
   }
@@ -560,7 +561,7 @@ function formulaInputs(
   return { queries, transform };
 }
 
-/** Deterministic V1鈫扸2 conversion; never mutates or persists the input. */
+/** Deterministic V1→V2 conversion; never mutates or persists the input. */
 export function migrateDashboardCardV1(card: DashboardCard): DashboardCardV2 {
   const type = card.visualization.type;
   const presetId = mapLegacyPreset(type, card.visualization.options);
