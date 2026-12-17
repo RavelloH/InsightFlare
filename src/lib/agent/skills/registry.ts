@@ -279,6 +279,25 @@ const skillAliases: Readonly<Record<string, readonly string[]>> = {
   traffic_investigation: ["bounce", "anomaly", "traffic change", "acquisition"],
   conversion_analysis: ["conversion", "drop-off"],
   event_analysis: ["explore", "payload", "custom event"],
+  performance_analysis: [
+    "web vitals",
+    "core web vitals",
+    "lcp",
+    "fcp",
+    "cls",
+    "inp",
+    "ttfb",
+    "page speed",
+    "性能",
+    "网页性能",
+  ],
+  system_diagnostics: [
+    "scheduled task",
+    "cron",
+    "task run",
+    "failure",
+    "定时任务",
+  ],
 };
 const relatedSkills: Readonly<Record<string, readonly string[]>> = {
   exploratory_analysis: [
@@ -302,19 +321,42 @@ const relatedSkills: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
+const normalizeSearchText = (value: string) =>
+  value.toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+
+/**
+ * Matches a search against text values. The whole search may appear in one
+ * value; otherwise every whitespace-separated term must appear in some value,
+ * so multi-word searches such as "web vitals lcp" do not require one phrase.
+ */
+export function textMatchesSearch(
+  values: readonly string[],
+  search: string,
+): boolean {
+  const needle = normalizeSearchText(search);
+  if (!needle) return true;
+  const haystack = values.map(normalizeSearchText);
+  if (haystack.some((value) => value.includes(needle))) return true;
+  const terms = needle.split(" ");
+  return (
+    terms.length > 1 &&
+    terms.every((term) => haystack.some((value) => value.includes(term)))
+  );
+}
+
 export function skillMatchesSearch(id: string, search: string) {
   const skill = agentSkills.find((entry) => entry.id === id);
   if (!skill) return false;
-  const normalize = (value: string) =>
-    value.toLowerCase().replace(/[_-]+/g, " ");
-  const needle = normalize(search);
-  return [
-    skill.id,
-    skill.intent,
-    ...(skillAliases[id] ?? []),
-    ...(skill.mcp?.tools ?? []),
-    ...(skill.mcp?.queries ?? []),
-  ].some((value) => normalize(value).includes(needle));
+  return textMatchesSearch(
+    [
+      skill.id,
+      skill.intent,
+      ...(skillAliases[id] ?? []),
+      ...(skill.mcp?.tools ?? []),
+      ...(skill.mcp?.queries ?? []),
+    ],
+    search,
+  );
 }
 
 export function skillDirectory() {

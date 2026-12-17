@@ -2849,6 +2849,30 @@ for (const method of ["none", "client_secret_post"]) {
             detail: "full",
           });
           expect(systemHelp.example).toMatchObject({ type: "task_runs" });
+          const taskHelpWire = await tool("get_help", {
+            topic: "system",
+            detail: "full",
+          });
+          expect(Buffer.byteLength(taskHelpWire, "utf8")).toBeLessThan(
+            64 * 1024,
+          );
+          const { result: taskHelpResult } = JSON.parse(taskHelpWire);
+          expect(taskHelpResult.isError).not.toBe(true);
+          const taskHelp = taskHelpResult.structuredContent;
+          expect(taskHelp.tasks).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                key: "event_hourly_rollup",
+                ifFailing: expect.any(String),
+              }),
+              expect.objectContaining({
+                key: "performance_report",
+                ifFailing: expect.stringContaining("site analytics are not"),
+              }),
+            ]),
+          );
+          expect(taskHelp.failureDetails).toContain("status and duration");
+
           const writeHelp = await callResult("get_help", {
             topic: "save_resource",
             detail: "schema",
@@ -3251,6 +3275,21 @@ for (const method of ["none", "client_secret_post"]) {
           }),
         ).toContain("invalid_cursor");
 
+        const canvasDirectory = await helpWithinBudget({ search: "canvas v2" });
+        expect(
+          canvasDirectory.topics.items.some(
+            ({ id }: { id: string }) => id === "dashboard",
+          ),
+        ).toBe(elevated);
+        const systemDirectory = await helpWithinBudget({
+          search: "scheduled task failure",
+        });
+        expect(systemDirectory.matches.skills.items).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ id: "system_diagnostics" }),
+          ]),
+        );
+
         if (elevated) {
           const canvasArgs = {
             topic: "dashboard",
@@ -3271,10 +3310,12 @@ for (const method of ["none", "client_secret_post"]) {
           }
           expect(new Set(presetIds).size).toBe(48);
           expect(presetCursor).toBeUndefined();
-          expect(
-            (await helpWithinBudget({ ...canvasArgs, search: "histogram-2d" }))
-              .presets,
-          ).toMatchObject({
+          const filteredCanvas = await helpWithinBudget({
+            ...canvasArgs,
+            search: "histogram 2d",
+          });
+          expect(filteredCanvas.searchIgnored).toBeUndefined();
+          expect(filteredCanvas.presets).toMatchObject({
             items: [expect.objectContaining({ id: "histogram-2d" })],
             hasMore: false,
             cursor: null,
@@ -3284,6 +3325,9 @@ for (const method of ["none", "client_secret_post"]) {
             await tool("get_help", { topic: "dashboard", item: "canvas_v2" }),
           ).toContain("invalid_topic");
         }
+        expect(await tool("get_help", { topic: "system" })).toContain(
+          "invalid_topic",
+        );
 
         const rootQuerySchema = await helpWithinBudget({
           topic: "query",

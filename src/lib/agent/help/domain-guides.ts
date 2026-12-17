@@ -147,7 +147,7 @@ export const helpTopics: Topic[] = [
   },
   {
     id: "system",
-    summary: "Task run diagnostics.",
+    summary: "Scheduled task runs: status, duration and failure impact.",
     tools: ["query_system", "get_system_detail"],
     requires: "query_system",
   },
@@ -237,8 +237,8 @@ const sharedNotes: Record<string, string[]> = {
     "These identifiers are pseudonymous. Records exclude sensitive identity fields; do not attempt to identify individuals.",
   ],
   system: [
-    "query_system(type=tasks) summarizes performance; task_runs discovers individual IDs. get_system_detail reads a run.",
-    "System access requires administrator permissions. Status and duration are not proof of the cause of a failure; private logs are excluded.",
+    "query_system(type=tasks) summarizes scheduled task status and run duration; task_runs lists individual run IDs; get_system_detail reads one run. Task performance here means run duration, not website speed: use query(type=performance) for Web Vitals.",
+    "System access requires administrator permissions. MCP returns status and duration only, never error names, messages or logs, so status alone does not prove the cause of a failure.",
   ],
   authorization: [
     "OAuth connection permissions can be edited without reconnecting; explicitly downscoped credentials may remain restricted. Actual access depends on the resource and current role.",
