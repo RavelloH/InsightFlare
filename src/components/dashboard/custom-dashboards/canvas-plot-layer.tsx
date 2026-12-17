@@ -48,7 +48,8 @@ import {
 } from "./canvas-chart-chrome";
 import { canvasCopy } from "./canvas-editor-copy";
 import {
-  canvasCategoryAppearance,
+  canvasCategoryPalette,
+  canvasComparisonColor,
   canvasContinuousColor,
   canvasLegacySeriesColor,
   resolveCanvasColor,
@@ -218,6 +219,7 @@ function makeLayers(
           : resolveCanvasColor(undefined, {
               scope: f.column.dimensionIdentity ?? f.dataset.id,
               key: [typed],
+              order: { index: i, count: values.length },
             });
     layers.push({
       key: `series${i}`,
@@ -386,6 +388,14 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
         values.some((field) => field.column.unit !== values[0]?.column.unit))
     )
       return null;
+    const seriesAppearance = canvasCategoryPalette(
+      series?.column.dimensionIdentity ?? series?.column.id ?? "canvas-series",
+      series
+        ? values.flatMap((v) =>
+            v.dataset.rows.map((row) => [canvasFieldValue(series, row)]),
+          )
+        : [],
+    );
     for (const [idx, v] of values.entries()) {
       const base = seed[idx];
       const domain = xFieldFor(x, v, model.legacy ?? false);
@@ -412,10 +422,7 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
           if (previous) layer = previous;
           else {
             if (layers.length >= 8) return null;
-            const appearance = canvasCategoryAppearance(
-              series.column.dimensionIdentity ?? series.column.id,
-              [group],
-            );
+            const appearance = seriesAppearance([group]);
             layer = {
               ...base,
               key: `${base.key}-${named.size}`,
@@ -490,7 +497,9 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
               overlay: true,
               dash: CHART_COMPARISON_DASH,
               color:
-                values.length > 1 && model.legacy ? base.color : COMPARISON,
+                values.length > 1
+                  ? canvasComparisonColor(idx, values.length)
+                  : COMPARISON,
               label: `${base.label} · −`,
             });
         }
@@ -650,6 +659,12 @@ export function specPlane(
       Scalar,
       { color: string; size: number; opacity: number; shape?: string }
     >();
+    const paintAppearance = canvasCategoryPalette(
+      paint?.column.dimensionIdentity ?? "canvas-color",
+      paint && paintIsCategorical
+        ? x.dataset.rows.map((row) => [canvasFieldValue(paint, row)])
+        : [],
+    );
 
     layers.push({
       key: layer.id,
@@ -688,12 +703,7 @@ export function specPlane(
       if (paint || size || shape || opacity) {
         const value = paint ? canvasFieldValue(paint, row) : null;
         const appearance =
-          value && paintIsCategorical
-            ? canvasCategoryAppearance(
-                paint?.column.dimensionIdentity ?? "canvas-color",
-                [value],
-              )
-            : null;
+          value && paintIsCategorical ? paintAppearance([value]) : null;
         const numeric = paint ? plotValue(paint, row) : null;
         const fraction =
           numeric !== null && colorScale ? colorScale(numeric) : null;

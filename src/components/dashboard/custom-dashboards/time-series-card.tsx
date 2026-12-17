@@ -21,9 +21,9 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { useCalculatedSeries } from "./calc-data";
 import { useBindingContext, useGoalName, withGoalName } from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
-import { COMPARISON_COLOR, useHeaderComparison } from "./header-comparison";
+import { useHeaderComparison } from "./header-comparison";
 import { useValuePresentation } from "./metric-card";
-import { sourceColors } from "./palette";
+import { comparisonColorAt, sourceColors } from "./palette";
 import { performanceBands, performanceStatusColor } from "./performance-status";
 import { useScalarSeries } from "./scalar-data";
 
@@ -112,10 +112,10 @@ export function TimeSeriesCard({
   const style = (card.visualization.options.style as string) ?? "line";
   const colors = sourceColors(bindings.length);
   const showAxes = size === "bigCube";
-  // A single series compares in amber, like the analysis pages; several
-  // sources keep their own colour, dashed.
+  // Comparison data always uses the gold chart palette: one series keeps the
+  // analysis pages' amber, several sources take distinct gold steps, dashed.
   const comparisonColor = (index: number) =>
-    bindings.length > 1 ? colors[index % colors.length] : COMPARISON_COLOR;
+    comparisonColorAt(index, bindings.length);
   const config = Object.fromEntries(
     bindings.flatMap((binding, index) => {
       const name = binding.label || sourceName(binding);
@@ -180,7 +180,7 @@ export function TimeSeriesCard({
         ? [
             {
               key: "comparison",
-              color: "var(--color-muted-foreground)",
+              color: comparisonColor(0),
               label: headerComparison.label,
               dashed: true,
             },
@@ -194,7 +194,7 @@ export function TimeSeriesCard({
             },
             {
               key: "comparison",
-              color: COMPARISON_COLOR,
+              color: comparisonColor(0),
               label: headerComparison.label,
               dashed: true,
             },

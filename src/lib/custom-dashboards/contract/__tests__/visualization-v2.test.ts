@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   canvasCategoryAppearance,
+  canvasCategoryPalette,
+  canvasComparisonColor,
   canvasContinuousColor,
   canvasLegacySeriesColor,
   resolveCanvasColor,
@@ -181,18 +183,39 @@ describe("Canvas native palette", () => {
       appearances[0],
     );
     expect(
-      new Set([
-        canvasCategoryAppearance("browser", [{ kind: "value", value: "1" }])
-          .slot,
-        canvasCategoryAppearance("browser", [{ kind: "value", value: 1 }]).slot,
-        canvasCategoryAppearance("browser", [{ kind: "null" }]).slot,
-        canvasCategoryAppearance("browser", [{ kind: "missing" }]).slot,
-      ]).size,
-    ).toBeGreaterThan(1);
-    expect(
       appearances.every((value) =>
-        value.color.startsWith("var(--data-category-"),
+        value.color.startsWith("var(--color-chart-"),
       ),
+    ).toBe(true);
+  });
+
+  it("assigns few categories the green palette by order and many the gradient", () => {
+    const few = ["a", "b", "c", "d", "e"].map((value) => [
+      { kind: "value", value } as const,
+    ]);
+    const fewColor = canvasCategoryPalette("browser", few);
+    const fewColors = few.map((key) => fewColor(key).color);
+    expect(new Set(fewColors).size).toBe(5);
+    expect(fewColors.every((c) => c.startsWith("var(--color-chart-"))).toBe(
+      true,
+    );
+    const many = Array.from({ length: 7 }, (_, i) => [
+      { kind: "value", value: `v${i}` } as const,
+    ]);
+    const manyColor = canvasCategoryPalette("browser", many);
+    const manyColors = many.map((key) => manyColor(key).color);
+    expect(new Set(manyColors).size).toBe(7);
+    expect(manyColors.every((c) => c.startsWith("var(--data-category-"))).toBe(
+      true,
+    );
+  });
+
+  it("colors several comparison series from the gold palette", () => {
+    expect(canvasComparisonColor(0, 1)).toBe("var(--data-comparison)");
+    const gold = [0, 1, 2].map((i) => canvasComparisonColor(i, 3));
+    expect(new Set(gold).size).toBe(3);
+    expect(
+      gold.every((c) => c.startsWith("var(--color-chart-secondary-")),
     ).toBe(true);
   });
 

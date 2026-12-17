@@ -10,7 +10,12 @@ import { QUANTITATIVE_CHART_TOKENS } from "@/lib/dashboard/chart-colors";
  *   deep and light steps like the overview's visitors/views pair, so
  *   neighbours remain distinct; only large sets fall back to the event
  *   gradient;
- * - amber (chart-secondary) stays reserved for the comparison period.
+ * - amber (chart-secondary) stays reserved for comparison data.
+ *
+ * Category colours follow three existing palettes and nothing else:
+ * up to {@link FEW_CATEGORY_LIMIT} values take the green chart palette,
+ * larger sets take the inverse-colour gradient, and comparison series take
+ * the gold chart palette.
  */
 export const DISTRIBUTION_COLORS = QUANTITATIVE_CHART_TOKENS.map(
   (token) => `var(${token})`,
@@ -38,8 +43,53 @@ const SOURCE_COLORS = [
   "var(--color-chart-3)",
 ] as const;
 
+/** "A few" categories: as many as the green chart palette holds. */
+export const FEW_CATEGORY_LIMIT = SOURCE_COLORS.length;
+
+const gradientCache = new Map<number, readonly string[]>();
+function gradient(count: number): readonly string[] {
+  let palette = gradientCache.get(count);
+  if (!palette) {
+    palette = buildDisplayCategoryPalette(count);
+    gradientCache.set(count, palette);
+  }
+  return palette;
+}
+
 export function sourceColors(count: number): readonly string[] {
   if (count <= 1) return [SINGLE_SERIES_COLOR];
-  if (count <= SOURCE_COLORS.length) return SOURCE_COLORS.slice(0, count);
-  return buildDisplayCategoryPalette(count);
+  if (count <= FEW_CATEGORY_LIMIT) return SOURCE_COLORS.slice(0, count);
+  return gradient(count);
+}
+
+/** The colour of the value at `index` among `count` distinct values in one card. */
+export function categoryColorAt(index: number, count: number): string {
+  const palette = sourceColors(count);
+  return palette[index % palette.length] ?? SINGLE_SERIES_COLOR;
+}
+
+/** Green palette slot used when a value's position in the card is unknown. */
+export function fewCategoryColor(slot: number): string {
+  return SOURCE_COLORS[slot % FEW_CATEGORY_LIMIT] ?? SINGLE_SERIES_COLOR;
+}
+
+/** A lone comparison series keeps the established amber. */
+export const COMPARISON_SERIES_COLOR = "var(--color-chart-secondary)";
+
+/** Deep and light golds alternate, mirroring the green source order. */
+const COMPARISON_COLORS = [
+  "var(--color-chart-secondary-4)",
+  "var(--color-chart-secondary-1)",
+  "var(--color-chart-secondary-5)",
+  "var(--color-chart-secondary-2)",
+  "var(--color-chart-secondary-3)",
+] as const;
+
+/** The comparison colour for series `index` of `count` compared series. */
+export function comparisonColorAt(index: number, count: number): string {
+  if (count <= 1) return COMPARISON_SERIES_COLOR;
+  return (
+    COMPARISON_COLORS[index % COMPARISON_COLORS.length] ??
+    COMPARISON_SERIES_COLOR
+  );
 }

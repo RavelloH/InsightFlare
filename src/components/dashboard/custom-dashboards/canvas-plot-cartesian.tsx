@@ -10,6 +10,7 @@ import { intlLocale } from "@/lib/dashboard/format";
 
 import {
   canvasCategoryAppearance,
+  canvasCategoryPalette,
   canvasLegacySeriesColor,
   resolveCanvasColor,
 } from "./canvas-palette";
@@ -313,15 +314,18 @@ function xy(props: CanvasPlotProps, f: Frame): Scene | null {
     y = scale(yd, [f.B, f.T]);
   let max = 0;
   for (const each of all) max = Math.max(max, each.size ?? 0);
+  const colorOf = cf
+    ? canvasCategoryPalette(
+        cf.column.dimensionIdentity ?? cf.column.id,
+        visible.map(({ row }) => [canvasFieldValue(cf, row)]),
+      )
+    : null;
   const legend = cf
     ? [
         ...new Map(
           visible.map(({ row }) => [
             label(props, cf, row),
-            canvasCategoryAppearance(
-              cf.column.dimensionIdentity ?? cf.column.id,
-              [canvasFieldValue(cf, row)],
-            ).color,
+            colorOf?.([canvasFieldValue(cf, row)]).color ?? PRIMARY,
           ]),
         ).entries(),
       ]
@@ -338,10 +342,7 @@ function xy(props: CanvasPlotProps, f: Frame): Scene | null {
     shown: [visible.length, all.length],
     items: visible.flatMap(({ row, x: xx, y: yy, size }) => {
       const appearance = cf
-        ? canvasCategoryAppearance(
-            cf.column.dimensionIdentity ?? cf.column.id,
-            [canvasFieldValue(cf, row)],
-          )
+        ? (colorOf?.([canvasFieldValue(cf, row)]) ?? null)
         : null;
       const rr = sf
         ? max && size != null
@@ -423,12 +424,13 @@ function pairs(props: CanvasPlotProps, f: Frame): Scene | null {
       yName: units,
       grid: "y",
       shown: [shown.length, all.length],
-      items: shown.flatMap<Item>(({ row, a, b }) => {
+      items: shown.flatMap<Item>(({ row, a, b }, i) => {
         const key = createDatasetKey(row.key),
           cell = canvasFieldValue(cat, row);
         const color = canvasCategoryAppearance(
           cat.column.dimensionIdentity ?? cat.column.id,
           [cell],
+          { index: i, count: shown.length },
         ).color;
         const text = `${label(props, cat, row)} · ${label(props, before, row)} → ${label(props, after, row)}`;
         const sel = selectCategory(cat, row);
@@ -495,6 +497,7 @@ function pairs(props: CanvasPlotProps, f: Frame): Scene | null {
       const color = canvasCategoryAppearance(
         cat.column.dimensionIdentity ?? cat.column.id,
         [cell],
+        { index: i, count: shown.length },
       ).color;
       const text = [
         label(props, cat, row),
@@ -597,6 +600,24 @@ function horizontalCategory(props: CanvasPlotProps, f: Frame): Scene | null {
       >;
     }
   >();
+  const partColor = canvasCategoryPalette(
+    series?.column.dimensionIdentity ??
+      cat.column.dimensionIdentity ??
+      cat.column.id,
+    dataset.rows.flatMap((row) => {
+      if (canvasFieldValue(cat, row).kind !== "value") return [];
+      const seriesCell = series ? canvasFieldValue(series, row) : null;
+      return fields.flatMap((field) =>
+        number(field, row) === null
+          ? []
+          : [
+              seriesCell
+                ? [seriesCell]
+                : [{ kind: "value" as const, value: field.ref.fieldId }],
+            ],
+      );
+    }),
+  );
   const keys = new Map<string, number>();
   for (const row of dataset.rows) {
     const catCell = canvasFieldValue(cat, row);
@@ -622,14 +643,7 @@ function horizontalCategory(props: CanvasPlotProps, f: Frame): Scene | null {
         ? [seriesCell]
         : [{ kind: "value" as const, value: field.ref.fieldId }];
       const color =
-        fields.length === 1 && !series
-          ? PRIMARY
-          : canvasCategoryAppearance(
-              series?.column.dimensionIdentity ??
-                cat.column.dimensionIdentity ??
-                cat.column.id,
-              typedKey,
-            ).color;
+        fields.length === 1 && !series ? PRIMARY : partColor(typedKey).color;
       group.parts.set(index, {
         value,
         color,
@@ -801,6 +815,7 @@ function category(props: CanvasPlotProps, f: Frame): Scene | null {
         : canvasCategoryAppearance(
             cat.column.dimensionIdentity ?? cat.column.id,
             [item.key],
+            { index, count: visible.length },
           ).color;
       items.push({
         type: "rect",
@@ -1057,6 +1072,10 @@ function distribution(props: CanvasPlotProps, f: Frame): Scene | null {
       rows: { row: DatasetRow; first: number; last: number; height: number }[];
     }
   >();
+  const seriesColor = canvasCategoryPalette(
+    series?.column.dimensionIdentity ?? "distribution",
+    series ? dataset.rows.map((row) => [canvasFieldValue(series, row)]) : [],
+  );
   for (const row of dataset.rows) {
     const v = number(y, row),
       point = number(example, row);
@@ -1076,12 +1095,7 @@ function distribution(props: CanvasPlotProps, f: Frame): Scene | null {
     const value = series ? canvasFieldValue(series, row) : null;
     const key = value ? createDatasetKey([value]) : "series";
     const group = groups.get(key) ?? {
-      color: value
-        ? canvasCategoryAppearance(
-            series?.column.dimensionIdentity ?? "distribution",
-            [value],
-          ).color
-        : PRIMARY,
+      color: value ? seriesColor([value]).color : PRIMARY,
       name: series ? label(props, series, row) : y.column.label,
       rows: [],
     };

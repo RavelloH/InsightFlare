@@ -8,8 +8,12 @@ import {
 } from "@/lib/dashboard/chart-colors";
 
 import {
+  categoryColorAt,
+  comparisonColorAt,
   DISTRIBUTION_COLORS,
   distributionColor,
+  FEW_CATEGORY_LIMIT,
+  fewCategoryColor,
   OTHER_COLOR,
   SINGLE_SERIES_COLOR,
   sourceColors,
@@ -36,18 +40,58 @@ function hashText(text: string): number {
   return state >>> 0;
 }
 
-/** Stable across sorting, visibility, Top N, theme, and range; collisions are possible. */
+/** A value's position among the distinct values one card draws. */
+export interface CategoryOrder {
+  readonly index: number;
+  readonly count: number;
+}
+
+/**
+ * With `order`, colours come from the value's position in the card: the green
+ * chart palette for up to {@link FEW_CATEGORY_LIMIT} values, the inverse
+ * gradient beyond, so values in one card never share a colour. Without it the
+ * value hashes onto the green palette (stable, but collisions are possible).
+ * Line pattern and point shape always come from the hash.
+ */
 export function canvasCategoryAppearance(
   scope: string,
   key: readonly DatasetValue[],
+  order?: CategoryOrder,
 ): CategoryAppearance {
   const hash = hashText(JSON.stringify([scope, createDatasetKey(key)]));
-  const slot = hash % CANVAS_CATEGORY_SLOTS;
+  const slot = order ? order.index : hash % FEW_CATEGORY_LIMIT;
   return {
     slot,
-    color: categoryColors[slot] ?? SINGLE_SERIES_COLOR,
+    color: order
+      ? categoryColorAt(order.index, order.count)
+      : fewCategoryColor(slot),
     linePattern: linePatterns[(hash >>> 11) % linePatterns.length] ?? "solid",
     pointShape: pointShapes[(hash >>> 20) % pointShapes.length] ?? "circle",
+  };
+}
+
+/**
+ * Orders the distinct keys of one card by first appearance and returns their
+ * appearances, so a card with a few values gets distinct greens and a card
+ * with many gets distinct gradient steps.
+ */
+export function canvasCategoryPalette(
+  scope: string,
+  keys: Iterable<readonly DatasetValue[]>,
+): (key: readonly DatasetValue[]) => CategoryAppearance {
+  const positions = new Map<string, number>();
+  for (const key of keys) {
+    const id = createDatasetKey(key);
+    if (!positions.has(id)) positions.set(id, positions.size);
+  }
+  const count = positions.size;
+  return (key) => {
+    const index = positions.get(createDatasetKey(key));
+    return canvasCategoryAppearance(
+      scope,
+      key,
+      index === undefined ? undefined : { index, count },
+    );
   };
 }
 
@@ -68,15 +112,22 @@ const semanticColors: Record<
 
 export function resolveCanvasColor(
   reference: ColorReference = { kind: "auto" },
-  context?: { readonly scope: string; readonly key: readonly DatasetValue[] },
+  context?: {
+    readonly scope: string;
+    readonly key: readonly DatasetValue[];
+    readonly order?: CategoryOrder;
+  },
 ): string {
   switch (reference.kind) {
     case "auto":
       return context
-        ? canvasCategoryAppearance(context.scope, context.key).color
+        ? canvasCategoryAppearance(context.scope, context.key, context.order)
+            .color
         : SINGLE_SERIES_COLOR;
     case "seriesSlot":
-      return categoryColors[reference.slot] ?? SINGLE_SERIES_COLOR;
+      return reference.slot < FEW_CATEGORY_LIMIT
+        ? fewCategoryColor(reference.slot)
+        : (categoryColors[reference.slot] ?? SINGLE_SERIES_COLOR);
     case "semanticRole":
       return semanticColors[reference.role];
     case "approvedThemeToken":
@@ -85,6 +136,13 @@ export function resolveCanvasColor(
         ? `var(--${reference.token})`
         : `var(--color-${reference.token})`;
   }
+}
+
+/** Comparison marks use the gold palette: one series keeps the comparison role colour. */
+export function canvasComparisonColor(index: number, count: number): string {
+  return count <= 1
+    ? semanticColors.comparison
+    : comparisonColorAt(index, count);
 }
 
 export function canvasContinuousColor(fraction: number): string {

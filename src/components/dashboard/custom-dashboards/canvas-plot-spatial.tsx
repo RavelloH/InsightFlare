@@ -10,7 +10,11 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
 import { canvasChartLabel } from "./canvas-editor-copy";
-import { canvasCategoryAppearance, resolveCanvasColor } from "./canvas-palette";
+import {
+  canvasCategoryAppearance,
+  canvasCategoryPalette,
+  resolveCanvasColor,
+} from "./canvas-palette";
 import {
   SVG_AXIS_FILL,
   SVG_AXIS_FONT,
@@ -113,10 +117,6 @@ function coordinate(values: readonly number[], value: number): number {
   return max > min ? (value - min) / (max - min) : 0.5;
 }
 
-function layerColor(scope: string, key: readonly DatasetValue[]): string {
-  return canvasCategoryAppearance(scope, key).color;
-}
-
 /** The same rows as a screen-reader table; the visible "View data" lives in Focus. */
 function AccessibleTable({
   title,
@@ -157,14 +157,18 @@ function mappedColor(field: CanvasBoundField | undefined, locale: Locale) {
     : [];
   const magnitude = Math.max(0, ...numbers.map(Math.abs));
   const signed = numbers.some((n) => n < 0);
+  const scope = field.column.dimensionIdentity ?? field.column.id;
+  const categoryOf = quantitative
+    ? (key: readonly DatasetValue[]) => canvasCategoryAppearance(scope, key)
+    : canvasCategoryPalette(
+        scope,
+        field.dataset.rows.map((row) => [canvasFieldValue(field, row)]),
+      );
   return (row: DatasetRow) => {
     const cell = canvasFieldValue(field, row);
     const numeric = quantitative ? rowValue(field, row) : null;
     const missing = cell.kind !== "value" || (quantitative && numeric == null);
-    const appearance = canvasCategoryAppearance(
-      field.column.dimensionIdentity ?? field.column.id,
-      [cell],
-    );
+    const appearance = categoryOf([cell]);
     const color = missing
       ? resolveCanvasColor({ kind: "semanticRole", role: "missing" })
       : numeric == null
@@ -935,6 +939,11 @@ function wafflePlot(
   const marginX = (box.width - cols * length) / 2;
   const marginY = Math.max(0, (box.height - lines * length) / 2);
   const scope = category.column.dimensionIdentity ?? category.column.id;
+  const colorOf = canvasCategoryPalette(
+    scope,
+    rows.map((row) => row.keyParts),
+  );
+  const layerColor = (key: readonly DatasetValue[]) => colorOf(key).color;
   const share = new Intl.NumberFormat(locale, {
     style: "percent",
     maximumFractionDigits: 1,
@@ -949,7 +958,7 @@ function wafflePlot(
           {
             label: weight.column.label,
             value: row.exact,
-            color: layerColor(scope, row.keyParts),
+            color: layerColor(row.keyParts),
           },
           { label: "%", value: share.format(row.weight / total) },
         ],
@@ -968,7 +977,7 @@ function wafflePlot(
         width={length}
         height={length}
         gap={Math.min(2, length / 5)}
-        color={layerColor(scope, item.keyParts)}
+        color={layerColor(item.keyParts)}
         tip={tipFor.get(item.key)}
         text={`${item.label}: ${item.exact}`}
       />
@@ -978,7 +987,7 @@ function wafflePlot(
         items={rows.slice(0, focus ? 20 : 6).map((row) => ({
           key: row.key,
           label: row.label,
-          color: layerColor(scope, row.keyParts),
+          color: layerColor(row.keyParts),
         }))}
       />
     ),
@@ -1117,6 +1126,19 @@ function hierarchyPlot(
   const insideWidth = box.width - PAD * 2;
   const insideHeight = box.height - PAD * 2;
   const radius = Math.max(16, Math.min(insideWidth, insideHeight) / 2);
+  const topColor = canvasCategoryPalette(
+    scope,
+    [...tree.children.values()].map((item) => item.path.slice(0, 1)),
+  );
+  const leafKeys: (readonly DatasetValue[])[] = [];
+  const collectLeaves = (node: TreeNode): void => {
+    for (const child of node.children.values()) {
+      if (child.children.size === 0) leafKeys.push(child.path.slice(-1));
+      else collectLeaves(child);
+    }
+  };
+  if (kind === "mosaic") collectLeaves(tree);
+  const leafColor = canvasCategoryPalette(scope, leafKeys);
 
   function draw(
     parent: TreeNode,
@@ -1132,7 +1154,7 @@ function hierarchyPlot(
     for (const item of parent.children.values()) {
       if (!(item.sum > 0)) continue;
       const fraction = item.sum / parent.sum;
-      const color = layerColor(scope, item.path.slice(0, 1));
+      const color = topColor(item.path.slice(0, 1)).color;
       const appearance = colorByKey.get(item.key);
       const shown = item.exact ?? number.format(item.sum);
       const text = `${item.label}: ${shown}${appearance ? `; ${appearance.text}` : ""}`;
@@ -1231,12 +1253,9 @@ function hierarchyPlot(
               height={next[3]}
               color={
                 appearance?.color ??
-                layerColor(
-                  scope,
-                  kind === "mosaic"
-                    ? item.path.slice(-1)
-                    : item.path.slice(0, 1),
-                )
+                (kind === "mosaic"
+                  ? leafColor(item.path.slice(-1)).color
+                  : topColor(item.path.slice(0, 1)).color)
               }
               appearance={appearance}
               hatch={appearance?.missing}
@@ -1278,7 +1297,7 @@ function hierarchyPlot(
     .map((item) => ({
       key: item.key,
       label: item.label,
-      color: layerColor(scope, item.path.slice(0, 1)),
+      color: topColor(item.path.slice(0, 1)).color,
     }));
   return {
     name,

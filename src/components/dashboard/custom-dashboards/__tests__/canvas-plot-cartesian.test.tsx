@@ -164,7 +164,12 @@ describe("Canvas plot rendered coordinates", () => {
       [...html.matchAll(/<rect[^>]* fill="([^"]+)"/g)].map((match) => match[1]);
     expect(fills(first)).toHaveLength(2);
     expect(fills(first)[0]).not.toBe(fills(first)[1]);
-    expect(fills(first)).toEqual(fills(reorderedColor).reverse());
+    // Colors follow the mapped category, assigned by order within the card.
+    expect(fills(first)).toEqual(fills(reorderedColor));
+    expect(fills(first)).toEqual([
+      "var(--color-chart-4)",
+      "var(--color-chart-1)",
+    ]);
     expect(first).toContain("status: red");
   });
 

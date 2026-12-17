@@ -692,6 +692,7 @@ function radialData(props: CanvasPlotProps, reference = false) {
       : resolveCanvasColor(undefined, {
           scope: cat.column.dimensionIdentity ?? cat.column.id,
           key: [typed],
+          order: { index: i, count: rows.length },
         }),
   }));
 }
