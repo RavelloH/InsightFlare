@@ -597,6 +597,30 @@ describe("Canvas authored coordinate projection and display invariants", () => {
         "compact",
       ),
     ).not.toContain("9,007,199");
+    const mean = {
+      ...value,
+      column: {
+        ...value.column,
+        unit: null,
+        aggregation: "avg",
+        semanticType: null,
+      },
+    };
+    expect(
+      formatCanvasFieldCell(cell("922.987460815047"), "en", mean, style({})),
+    ).toBe("922.99");
+    expect(
+      formatCanvasFieldCell(
+        cell("922.987460815047"),
+        "en",
+        mean,
+        style({ decimals: 4 }),
+      ),
+    ).toBe("922.9875");
+    const sum = { ...mean, column: { ...mean.column, aggregation: "sum" } };
+    expect(formatCanvasFieldCell(cell("0.125"), "en", sum, style({}))).toBe(
+      "0.125",
+    );
     const ratio = { ...value, column: { ...value.column, unit: "ratio" } };
     expect(formatCanvasFieldCell(cell("0.125"), "en", ratio, style({}))).toBe(
       "12.5%",

@@ -160,6 +160,24 @@ function MetricPlot(props: CanvasPlotProps) {
               strokeWidth={8}
               strokeDasharray={`${clamped * 100} 100`}
             />
+            {(plotOptions.threshold ?? []).flatMap(({ value, color }, i) => {
+              const t = (value - domain.min) / (domain.max - domain.min);
+              if (!(t >= 0 && t <= 1)) return [];
+              const cos = Math.cos(t * Math.PI);
+              const sin = Math.sin(t * Math.PI);
+              return [
+                <line
+                  key={i}
+                  data-canvas-threshold
+                  x1={60 - 41 * cos}
+                  y1={58 - 41 * sin}
+                  x2={60 - 55 * cos}
+                  y2={58 - 55 * sin}
+                  stroke={resolveCanvasColor(color)}
+                  strokeWidth={1.5}
+                />,
+              ];
+            })}
             {targetRatio != null && targetRatio >= 0 && targetRatio <= 1 ? (
               <circle
                 cx={60 - 48 * Math.cos(targetRatio * Math.PI)}
@@ -224,23 +242,6 @@ function MetricPlot(props: CanvasPlotProps) {
         >
           <title>{valueLabel}</title>
           <rect width={100} height={12} fill="var(--muted)" />
-          {(plotOptions.threshold ?? []).flatMap(({ value, color }, i) => {
-            const x = (value - domain.min) / (domain.max - domain.min);
-            return x < 0 || x > 1
-              ? []
-              : [
-                  <line
-                    key={i}
-                    x1={x * 100}
-                    x2={x * 100}
-                    y1={0}
-                    y2={12}
-                    stroke={resolveCanvasColor(color)}
-                    strokeWidth={1}
-                    vectorEffect="non-scaling-stroke"
-                  />,
-                ];
-          })}
           <rect
             y={model.presetId === "bullet" ? 3 : 0}
             width={clamped * 100}
@@ -248,6 +249,25 @@ function MetricPlot(props: CanvasPlotProps) {
             fill={resolveCanvasColor()}
             className="transition-[width] duration-300 ease-out motion-reduce:transition-none"
           />
+          {/* Thresholds sit above the fill so they stay visible once passed. */}
+          {(plotOptions.threshold ?? []).flatMap(({ value, color }, i) => {
+            const x = (value - domain.min) / (domain.max - domain.min);
+            return x < 0 || x > 1
+              ? []
+              : [
+                  <line
+                    key={i}
+                    data-canvas-threshold
+                    x1={x * 100}
+                    x2={x * 100}
+                    y1={0}
+                    y2={12}
+                    stroke={resolveCanvasColor(color)}
+                    strokeWidth={2}
+                    vectorEffect="non-scaling-stroke"
+                  />,
+                ];
+          })}
           {targetRatio != null && targetRatio >= 0 && targetRatio <= 1 ? (
             <line
               x1={targetRatio * 100}

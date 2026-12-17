@@ -535,6 +535,9 @@ function optionVariants(cards: readonly DashboardCardV2[]): DashboardCardV2[] {
   return [
     trended("area", "Recorded model runs / area trend"),
     trended("sparkline", "Recorded model runs / sparkline"),
+    vary("gauge", "threshold", "Mean latency / 500 and 1000 ms marks", {
+      threshold: [band(500, "threshold-good"), band(1000, "threshold-warn")],
+    }),
     vary("bullet", "threshold", "Mean latency / 500 and 1000 ms bands", {
       threshold: [band(500, "threshold-good"), band(1000, "threshold-warn")],
     }),
@@ -544,6 +547,15 @@ function optionVariants(cards: readonly DashboardCardV2[]): DashboardCardV2[] {
     byModel("line", "series", "Daily runs for each model"),
     byModel("line", "legend-hidden", "Daily runs for each model / no legend", {
       legend: "hide",
+    }),
+    vary("line", "monotone", "Daily runs / smoothed line", {
+      interpolation: "monotone",
+    }),
+    vary("line", "zero-baseline", "Daily runs / axis from zero", {
+      zeroBaseline: true,
+    }),
+    vary("time-bar", "labels", "Daily runs / value labels", {
+      labels: "always",
     }),
     byModel("area", "stacked", "Daily runs by model / stacked", {
       stack: "stacked",
@@ -599,15 +611,16 @@ const OPTION_PAGES = [
       ["gauge--fat", "fat"],
       ["gauge--tall", "tall"],
       ["gauge--bigCube", "bigCube"],
+      ["gauge_threshold", "fat"],
       ["bullet--tall", "tall"],
-      ["bullet_threshold", "fat"],
+      ["bullet_threshold", "bigCube"],
       ["bullet--cube", "cube"],
       ["bullet--fat", "fat"],
       ["bullet--bigCube", "bigCube"],
       ["progress--tall", "tall"],
       ["progress--bigCube", "bigCube"],
       ["progress--cube", "cube"],
-      ["progress_threshold", "fat"],
+      ["progress_threshold", "bigCube"],
       ["progress--fat", "fat"],
     ],
   ],
@@ -637,6 +650,9 @@ const OPTION_PAGES = [
       ["bump--fat", "fat"],
       ["streamgraph--bigCube", "bigCube"],
       ["streamgraph--fat", "fat"],
+      ["line_monotone", "fat"],
+      ["line_zero-baseline", "fat"],
+      ["time-bar_labels", "fat"],
     ],
   ],
   [

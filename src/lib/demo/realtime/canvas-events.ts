@@ -17,11 +17,32 @@ export interface DemoCanvasEvent {
   readonly visit?: DemoVisitFact;
 }
 
+// Uneven shares, so rankings, top-N limits and "other" buckets have a real
+// long tail to cut instead of three near-equal models.
+export const DEMO_CANVAS_MODELS = [
+  { model: "astra", version: "6.3", weight: 30 },
+  { model: "sol", version: "6.2", weight: 22 },
+  { model: "luna", version: "6", weight: 17 },
+  { model: "nova", version: "5.1", weight: 12 },
+  { model: "vega", version: "4.2", weight: 8 },
+  { model: "orion", version: "4", weight: 6 },
+  { model: "lyra", version: "3.5", weight: 5 },
+] as const;
+const MODEL_WEIGHT = DEMO_CANVAS_MODELS.reduce((n, m) => n + m.weight, 0);
+
+function pickModel(id: string) {
+  let ticket = fnv1a(id + ":model") % MODEL_WEIGHT;
+  for (const entry of DEMO_CANVAS_MODELS) {
+    if (ticket < entry.weight) return entry;
+    ticket -= entry.weight;
+  }
+  return DEMO_CANVAS_MODELS[0];
+}
+
 function makePayload(id: string) {
   const seed = fnv1a(id);
   const random = mulberry32(seed);
-  const model = ["astra", "sol", "luna"][seed % 3]!;
-  const version = model === "astra" ? "6.3" : model === "sol" ? "6.2" : "6";
+  const { model, version } = pickModel(id);
   // Duration and usage are paired on the actual same seeded observation.
   const workload = Math.floor(1 + random() * 10);
   const tokens = Math.floor(10 + workload * workload * (10 + random() * 30));

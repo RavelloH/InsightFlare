@@ -400,6 +400,12 @@ function formatCanvasNumericText(
   return format(value);
 }
 
+/** Means of raw measurements (durations, token counts) are never exact, so
+ * twelve fraction digits only add noise. Exact sums and counts keep theirs. */
+export function isAveragedColumn(column: DatasetColumn): boolean {
+  return /^(?:result:)?(?:avg|mean|median)$/.test(column.aggregation ?? "");
+}
+
 /** Formatter changes display, never field units or the underlying numeric values. */
 export function formatCanvasFieldCell(
   cell: DatasetValue,
@@ -540,7 +546,8 @@ export function formatCanvasFieldCell(
   else if (mode === "decimal") options.maximumFractionDigits = decimals ?? 2;
   else if (decimals !== undefined) options.maximumFractionDigits = decimals;
   else if (!isCurrency || mode === "full")
-    options.maximumFractionDigits = mode === "full" ? 18 : 12;
+    options.maximumFractionDigits =
+      mode === "full" ? 18 : isAveragedColumn(column) ? 2 : 12;
   if (mode === "compact") {
     options.notation = "compact";
     options.maximumFractionDigits = decimals ?? 2;

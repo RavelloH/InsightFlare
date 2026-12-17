@@ -116,6 +116,11 @@ export function CanvasPresetControls({
     "category-bar",
     "streamgraph",
   ].includes(visual.presetId);
+  // Value labels render on the chart-library plots only.
+  const labelled =
+    ["line", "area", "time-bar", "step", "combo"].includes(visual.presetId) ||
+    (visual.presetId === "category-bar" &&
+      options.orientation !== "horizontal");
   const mentionsTarget = ["gauge", "bullet", "progress"].includes(
     visual.presetId,
   );
@@ -130,15 +135,17 @@ export function CanvasPresetControls({
             set({ legend });
         }}
       />
-      <Picker
-        label={canvasCopy(locale, "labels")}
-        value={options.labels ?? "auto"}
-        choices={["auto", "always", "never"]}
-        onChange={(labels) => {
-          if (labels === "auto" || labels === "always" || labels === "never")
-            set({ labels });
-        }}
-      />
+      {labelled ? (
+        <Picker
+          label={canvasCopy(locale, "labels")}
+          value={options.labels ?? "auto"}
+          choices={["auto", "always", "never"]}
+          onChange={(labels) => {
+            if (labels === "auto" || labels === "always" || labels === "never")
+              set({ labels });
+          }}
+        />
+      ) : null}
       {cartesian ? (
         <Picker
           label={canvasCopy(locale, "orientation")}

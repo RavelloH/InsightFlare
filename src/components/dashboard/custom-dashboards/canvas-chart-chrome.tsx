@@ -324,3 +324,13 @@ export function chartFitDomain(
   const low = min - slack - span * 0.2;
   return [min >= 0 ? Math.max(0, low) : low, max + slack + span * 0.1];
 }
+/** Widens a fitted domain so zero is always on the axis. */
+export function chartZeroBaseline(
+  domain: readonly [number | "dataMin", number | "auto"],
+): [number | "dataMin", number | "auto"] {
+  const [low, high] = domain;
+  return [
+    typeof low === "number" ? Math.min(0, low) : low,
+    typeof high === "number" ? Math.max(0, high) : high,
+  ];
+}

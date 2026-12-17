@@ -316,6 +316,57 @@ describe("Canvas presets in the V1 anatomy", () => {
     expect(draw("pie", bindings, "cube", rows)).not.toContain("37.5%");
   });
 
+  it("marks thresholds on gauges and keeps bar thresholds above the fill", () => {
+    const scalar: DatasetTable = {
+      ...share,
+      columns: [measure],
+      rows: [{ key: [], values: { v: value(600) } }],
+      totals: { v: value(600) },
+    };
+    const band = (at: number) => ({
+      value: at,
+      color: { kind: "semanticRole", role: "threshold-warn" },
+    });
+    const markup = (presetId: string) => {
+      const model = buildCanvasViewModel(
+        presetVisualizationSchema.parse({
+          mode: "preset",
+          presetId,
+          presetVersion: 1,
+          bindings:
+            presetId === "gauge"
+              ? { value: [ref("v")] }
+              : { actual: [ref("v")], target: [ref("v")] },
+          options: {
+            range: { min: 0, max: 1500 },
+            threshold: [band(500), band(1000), band(2000)],
+          },
+        }),
+        [scalar],
+        [],
+        "fat",
+      );
+      expect(model.issues).toEqual([]);
+      return renderToStaticMarkup(
+        <CanvasBasicPlot
+          model={model}
+          size="fat"
+          locale="en"
+          messages={messages}
+        />,
+      );
+    };
+    // The mark past the range is left out rather than pinned to the edge.
+    expect(markup("gauge").match(/data-canvas-threshold/g)).toHaveLength(2);
+    for (const presetId of ["bullet", "progress"]) {
+      const bar = markup(presetId);
+      expect(bar.match(/data-canvas-threshold/g)).toHaveLength(2);
+      const fill = bar.search(/<rect[^>]*width="40/);
+      expect(fill).toBeGreaterThan(0);
+      expect(bar.indexOf("data-canvas-threshold")).toBeGreaterThan(fill);
+    }
+  });
+
   it("highlights a share slice while its legend row is hovered", () => {
     const model = buildCanvasViewModel(
       presetVisualizationSchema.parse({

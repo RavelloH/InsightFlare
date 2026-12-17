@@ -19,6 +19,7 @@ import {
   chartShowsAxes,
   ChartTooltipBox,
   chartValueUnit,
+  chartZeroBaseline,
   formatChartTick,
   useChartAnimation,
 } from "@/components/dashboard/custom-dashboards/canvas-chart-chrome";
@@ -221,5 +222,12 @@ describe("Canvas chart unit-aware ticks", () => {
     const [flatLow, flatHigh] = chartFitDomain([0, 0], "latency");
     expect(flatLow).toBe(0);
     expect(flatHigh).toBeCloseTo(0.6);
+  });
+
+  it("widens a fitted domain to include zero when the axis must start there", () => {
+    expect(chartZeroBaseline([0.3625, 0.525])).toEqual([0, 0.525]);
+    expect(chartZeroBaseline([-11, -4.5])).toEqual([-11, 0]);
+    expect(chartZeroBaseline([-5, 8])).toEqual([-5, 8]);
+    expect(chartZeroBaseline(["dataMin", "auto"])).toEqual(["dataMin", "auto"]);
   });
 });

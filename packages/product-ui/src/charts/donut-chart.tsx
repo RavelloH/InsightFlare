@@ -65,6 +65,49 @@ function DonutTooltipPeriodRow({
   );
 }
 
+/**
+ * Radii for the current ring inside the comparison ring. Percentage radii
+ * stay percentages so the rings scale with the tile; a pie (inner 0) keeps
+ * a solid centre.
+ */
+export function donutRingGeometry(
+  innerRadius: number | string,
+  outerRadius: number | string,
+) {
+  const percent = typeof outerRadius === "string" && outerRadius.endsWith("%");
+  const read = (radius: number | string, fallback: number) => {
+    if (typeof radius === "number") return radius;
+    const value = Number.parseFloat(radius);
+    return percent && radius.endsWith("%") && Number.isFinite(value)
+      ? value
+      : fallback;
+  };
+  const requestedOuterRadius = read(outerRadius, 90);
+  const requestedInnerRadius = read(innerRadius, percent ? 0 : 54);
+  const originalThickness = Math.max(
+    8,
+    requestedOuterRadius - requestedInnerRadius,
+  );
+  const ringThickness = Math.max(
+    8,
+    Math.min(12, Math.round(originalThickness * 0.45)),
+  );
+  const ringGap = Math.max(3, Math.min(5, Math.round(ringThickness * 0.4)));
+  const comparisonInnerRadius = requestedOuterRadius - ringThickness;
+  const currentOuterRadius = comparisonInnerRadius - ringGap;
+  const currentInnerRadius =
+    requestedInnerRadius === 0
+      ? 0
+      : Math.max(0, currentOuterRadius - ringThickness);
+  const out = (radius: number) => (percent ? `${radius}%` : radius);
+  return {
+    comparisonInnerRadius: out(comparisonInnerRadius),
+    comparisonOuterRadius: out(requestedOuterRadius),
+    currentInnerRadius: out(currentInnerRadius),
+    currentOuterRadius: out(currentOuterRadius),
+  };
+}
+
 export const DonutChart = memo(function DonutChart({
   data,
   comparisonData,
@@ -80,7 +123,10 @@ export const DonutChart = memo(function DonutChart({
 }: DonutChartProps) {
   const chartData = useMemo(() => Array.from(data), [data]);
   const comparisonChartData = useMemo(
-    () => (comparisonData == null ? undefined : Array.from(comparisonData)),
+    () =>
+      comparisonData == null || comparisonData.length === 0
+        ? undefined
+        : Array.from(comparisonData),
     [comparisonData],
   );
   const [internalHighlightedKey, setInternalHighlightedKey] = useState<
@@ -116,31 +162,7 @@ export const DonutChart = memo(function DonutChart({
   );
   const ringGeometry = useMemo(() => {
     if (!comparisonChartData) return null;
-
-    const requestedOuterRadius =
-      typeof outerRadius === "number" ? outerRadius : 90;
-    const requestedInnerRadius =
-      typeof innerRadius === "number" ? innerRadius : 54;
-    const originalThickness = Math.max(
-      8,
-      requestedOuterRadius - requestedInnerRadius,
-    );
-    const ringThickness = Math.max(
-      8,
-      Math.min(12, Math.round(originalThickness * 0.45)),
-    );
-    const ringGap = Math.max(3, Math.min(5, Math.round(ringThickness * 0.4)));
-    const comparisonOuterRadius = requestedOuterRadius;
-    const comparisonInnerRadius = comparisonOuterRadius - ringThickness;
-    const currentOuterRadius = comparisonInnerRadius - ringGap;
-    const currentInnerRadius = Math.max(0, currentOuterRadius - ringThickness);
-
-    return {
-      comparisonInnerRadius,
-      comparisonOuterRadius,
-      currentInnerRadius,
-      currentOuterRadius,
-    };
+    return donutRingGeometry(innerRadius, outerRadius);
   }, [comparisonChartData, innerRadius, outerRadius]);
   const segmentOpacity = useCallback(
     (key: string) =>

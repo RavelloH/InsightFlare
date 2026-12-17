@@ -42,6 +42,7 @@ import {
   ChartTooltipBox,
   type ChartValueUnit,
   chartValueUnit,
+  chartZeroBaseline,
   formatChartTick,
   useChartAnimation,
 } from "./canvas-chart-chrome";
@@ -96,6 +97,8 @@ interface Layer {
   readonly mark: Mark;
   readonly dash?: string;
   readonly step?: boolean;
+  /** Monotone curve through the points (interpolation "monotone"). */
+  readonly smooth?: boolean;
   readonly overlay?: boolean;
   readonly dynamic?: ReadonlyMap<
     Scalar,
@@ -202,9 +205,13 @@ function makeLayers(
     if (units.has(axis) && units.get(axis) !== unit) return null;
     units.set(axis, unit);
     const typed = datasetValue(f.ref.fieldId);
+    const legacyPalette =
+      props.model.legacy ||
+      (props.model.visual.mode === "preset" &&
+        props.model.visual.options.legacyPalette === true);
     const color = override?.color
       ? resolveCanvasColor(override.color)
-      : props.model.legacy
+      : legacyPalette
         ? canvasLegacySeriesColor(i, values.length, false, false)
         : values.length === 1
           ? resolveCanvasColor()
@@ -230,6 +237,21 @@ function makeLayers(
     });
   }
   return layers;
+}
+
+/** One cell per distinct category, in first-seen order, for quick filters. */
+export function uniqueCategoryCells(
+  field: CanvasBoundField,
+  limit = 8,
+): DatasetValue[] {
+  const cells = new Map<string, DatasetValue>();
+  for (const row of field.dataset.rows) {
+    if (cells.size >= limit) break;
+    const cell = canvasFieldValue(field, row);
+    const key = createDatasetKey([cell]);
+    if (!cells.has(key)) cells.set(key, cell);
+  }
+  return [...cells.values()];
 }
 
 function xKey(cell: DatasetValue, isTime: boolean) {
@@ -375,6 +397,7 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
           ...base,
           mark: preset === "combo" && idx === 0 ? "bar" : base.mark,
           step: preset === "step" || options.interpolation === "step",
+          smooth: options.interpolation === "monotone",
         });
       for (const row of v.dataset.rows) {
         const time = canvasFieldValue(domain, row),
@@ -399,7 +422,8 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
               label: formatCanvasCell(group, props.locale, series.column),
               color: appearance.color,
               // V1 draws every series solid: a dash means comparison only.
-              step: preset === "step",
+              step: preset === "step" || options.interpolation === "step",
+              smooth: options.interpolation === "monotone",
             };
             named.set(key, layer);
             layers.push(layer);
@@ -925,7 +949,12 @@ function AxisChart({
                 : [];
           }),
       );
-      if (values.length) return chartFitDomain(values, axisUnit(axis));
+      if (values.length) {
+        const fitted = chartFitDomain(values, axisUnit(axis));
+        return props.model.visual.options.zeroBaseline
+          ? chartZeroBaseline(fitted)
+          : fitted;
+      }
     }
     return ["auto", "auto"];
   };
@@ -945,6 +974,24 @@ function AxisChart({
   const showTooltip =
     props.model.visual.mode === "preset" ||
     props.model.visual.interaction.hover;
+  // Value labels are opt-in; "auto" keeps the clean V1 look.
+  const valueLabels =
+    props.model.visual.mode === "preset" &&
+    props.model.visual.options.labels === "always";
+  const curve = (l: Layer) =>
+    l.step ? "stepAfter" : l.smooth ? "monotone" : "linear";
+  const labelsFor = (l: Layer, inside: boolean) =>
+    valueLabels && !l.overlay && l.mark !== "band" ? (
+      <LabelList
+        dataKey={l.key}
+        position={inside ? "center" : "top"}
+        fill={inside ? "var(--background)" : CHART_TICK.fill}
+        fontSize={CHART_TICK.fontSize}
+        formatter={(v: unknown) =>
+          typeof v === "number" ? formatTick(v, l.axis) : ""
+        }
+      />
+    ) : null;
   // V1 rule: axes and grid only on big cards; authored specs keep theirs.
   const showAxes =
     props.model.visual.mode === "spec" ||
@@ -1122,6 +1169,7 @@ function AxisChart({
                   maxBarSize={CHART_MAX_BAR_SIZE}
                   {...animation}
                 >
+                  {labelsFor(l, Boolean(stack))}
                   {l.dynamic
                     ? plane.rows.map((row, i) => {
                         const style = l.dynamic?.get(row.x as Scalar);
@@ -1151,14 +1199,16 @@ function AxisChart({
                   opacity={alpha}
                   stackId={stack}
                   strokeDasharray={l.dash}
-                  type={l.step ? "stepAfter" : "linear"}
+                  type={curve(l)}
                   dot={false}
                   activeDot={
                     l.mark === "band" ? false : chartActiveDot(l.color)
                   }
                   connectNulls={false}
                   {...animation}
-                />
+                >
+                  {labelsFor(l, false)}
+                </Area>
               );
             if (l.mark === "point" || l.mark === "symbol")
               return (
@@ -1311,13 +1361,15 @@ function AxisChart({
                 dataKey={key}
                 stroke={l.color}
                 strokeDasharray={l.dash}
-                type={l.step ? "stepAfter" : "linear"}
+                type={curve(l)}
                 dot={false}
                 activeDot={chartActiveDot(l.color)}
                 strokeWidth={CHART_STROKE_WIDTH}
                 connectNulls={false}
                 {...animation}
-              />
+              >
+                {labelsFor(l, false)}
+              </Line>
             );
           })}
         </ComposedChart>
@@ -1379,10 +1431,9 @@ function AxisChart({
       !isContinuous &&
       plane.xField.column.dimensionIdentity ? (
         <div className="flex max-h-8 shrink-0 gap-1 overflow-auto px-1 text-xs">
-          {plane.xField.dataset.rows.slice(0, 8).map((row) => {
+          {uniqueCategoryCells(plane.xField).map((cell) => {
             const x = plane.xField!;
-            const cell = canvasFieldValue(x, row);
-            const key = createDatasetKey(row.key);
+            const key = createDatasetKey([cell]);
             return cell.kind === "value" && typeof cell.value !== "object" ? (
               <button
                 key={key}
