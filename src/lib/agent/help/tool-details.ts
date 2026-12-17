@@ -54,7 +54,7 @@ export const toolDetails = {
       topic: "Omit for the compact directory, or select a tool/topic ID.",
       item: "Select a listed query, resource, skill or domain subtopic.",
       detail:
-        "brief is concise; full contains operational guidance; schema contains exact machine contracts where applicable.",
+        "brief is concise; full contains operational guidance; schema contains exact machine contracts where applicable. Query root schema is the shared envelope and query directory; select item for the exact type-specific params schema.",
       search: "Filter directory entries.",
       cursor: "Continue the same directory search.",
       limit: "Bound directory page length.",

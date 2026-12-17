@@ -380,17 +380,28 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
           savedFilters: principal.scopes.includes("analysis:read"),
         }
       : {}),
-    ...(tool === "query" && detail !== "schema"
+    ...(tool === "query"
       ? {
-          guides: Object.keys(queryCommonHelp).map((item) => ({
-            item,
-            help: { topic: "query", item },
-          })),
+          ...(detail !== "schema"
+            ? {
+                guides: Object.keys(queryCommonHelp).map((item) => ({
+                  item,
+                  help: { topic: "query", item },
+                })),
+              }
+            : {
+                paramsUsage:
+                  "This schema describes the shared query envelope. Follow a query's help link to obtain its exact params schema; continue the directory with the same detail and cursor.",
+              }),
           queries: page(
             allowedTypes.map((id) => ({
               id,
               summary: queryGuides[id].summary,
-              help: { topic: "query", item: id },
+              help: {
+                topic: "query",
+                item: id,
+                ...(detail === "schema" ? { detail: "schema" } : {}),
+              },
             })),
           ),
         }
@@ -400,18 +411,6 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
           schema: z.toJSONSchema(schemas[tool], { io: "input" }),
           ...(tool === "save_resource"
             ? { dataSchemas: goalWriteSchemas() }
-            : {}),
-          ...(tool === "query"
-            ? {
-                params: Object.fromEntries(
-                  Object.entries(options)
-                    .filter(([key]) => allowedTypes.some((t) => t === key))
-                    .map(([key, value]) => [
-                      key,
-                      z.toJSONSchema(value, { io: "input" }),
-                    ]),
-                ),
-              }
             : {}),
         }
       : {}),

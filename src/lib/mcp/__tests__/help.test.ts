@@ -66,7 +66,10 @@ const principal = {
   ],
 };
 const basic = { kind: "oauth" as const, scopes: ["analytics:read"] };
-function help(args: object, p = principal) {
+function help(
+  args: object,
+  p: Parameters<typeof describeMcpTool>[0] = principal,
+) {
   return describeMcpTool(p, args) as Record<string, any>;
 }
 function schemaKeys(schema: {
@@ -178,6 +181,56 @@ describe("agent help contracts", () => {
         );
         expect(bytes, topic.id + "/" + (item ?? "")).toBeLessThan(60000);
       }
+    }
+  });
+  it("keeps query schema discovery paginated and within the actual MCP transport budget", () => {
+    for (const p of [
+      basic,
+      principal,
+      { ...principal, kind: "apiKey" as const },
+    ]) {
+      const args = { topic: "query", detail: "schema", limit: 3 };
+      const seen: string[] = [];
+      function checkBudget(response: unknown, label: string) {
+        const bytes = Buffer.byteLength(
+          JSON.stringify({
+            structuredContent: response,
+            content: [{ type: "text", text: JSON.stringify(response) }],
+          }),
+          "utf8",
+        );
+        expect(bytes, label).toBeLessThan(60000);
+      }
+      const root = help({ topic: "query", detail: "schema", limit: 100 }, p);
+      checkBudget(root, "all directory entries");
+      expect(root.schema.properties).toHaveProperty("params");
+      expect(root).not.toHaveProperty("params");
+      let cursor: string | undefined;
+      do {
+        const response = help({ ...args, ...(cursor ? { cursor } : {}) }, p);
+        checkBudget(response, "schema page");
+        expect(response.queries.items.length).toBeLessThanOrEqual(3);
+        for (const entry of response.queries.items) {
+          expect(entry.help).toEqual({
+            topic: "query",
+            item: entry.id,
+            detail: "schema",
+          });
+          expect(seen).not.toContain(entry.id);
+          seen.push(entry.id);
+          const item = help(entry.help, p);
+          expect(item.params).toBeTruthy();
+          checkBudget(item, entry.id);
+        }
+        cursor = response.queries.cursor ?? undefined;
+      } while (cursor);
+      expect(seen).toEqual(
+        root.queries.items.map((entry: { id: string }) => entry.id),
+      );
+      expect(seen).toContain("explore");
+      expect(seen.includes("event_field_values")).toBe(
+        p.kind === "oauth" && p.scopes.includes("analytics_detail:read"),
+      );
     }
   });
   it("covers every query with required parameter examples", () => {
