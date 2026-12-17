@@ -9,6 +9,7 @@ import type {
 import type { DashboardQueryV2 } from "../../src/lib/custom-dashboards/contract/config-v2";
 import {
   demoCanvasShowcases,
+  isCanvasOptionsDashboard,
   isCanvasSizeProofDashboard,
 } from "../../src/lib/custom-dashboards/demo/canvas-showcases";
 import {
@@ -375,7 +376,11 @@ const rows: {
 const cache = new Map<string, DemoCanvasEvent[]>();
 const seenPresets = new Set<string>();
 for (const board of demoCanvasShowcases()) {
-  if (isCanvasSizeProofDashboard(board.id)) continue;
+  if (
+    isCanvasSizeProofDashboard(board.id) ||
+    isCanvasOptionsDashboard(board.id)
+  )
+    continue;
   for (const card of board.config.cards) {
     if (seenPresets.has(card.id)) continue;
     seenPresets.add(card.id);

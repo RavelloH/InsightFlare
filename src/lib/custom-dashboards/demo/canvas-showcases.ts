@@ -451,6 +451,316 @@ export function isCanvasSizeProofDashboard(id: string): boolean {
   return /^00000000-0000-4000-8000-00000000c10[1-8]$/.test(id);
 }
 
+/**
+ * Visible pages that show every card type in every allowed size, plus each
+ * option a renderer draws differently. The 48-card limit keeps them to one
+ * page per kind of card. "type--size" is the default card at that size and
+ * "type_variant" is the same card type with one option changed. Each order
+ * fills the six-column grid with no empty cell.
+ */
+export function isCanvasOptionsDashboard(id: string): boolean {
+  return /^00000000-0000-4000-8000-00000000c20[1-7]$/.test(id);
+}
+
+type Options = Extract<
+  DashboardCardV2["visualization"],
+  { mode: "preset" }
+>["options"];
+
+function optionVariants(cards: readonly DashboardCardV2[]): DashboardCardV2[] {
+  const named = (card: DashboardCardV2, variant: string): DashboardCardV2 => {
+    const visual = card.visualization;
+    if (visual.mode !== "preset") throw Error("Canvas variant needs a preset");
+    return { ...card, id: visual.presetId + "_" + variant };
+  };
+  const vary = (
+    presetId: string,
+    variant: string,
+    title: string,
+    options: Options,
+  ): DashboardCardV2 => {
+    const card = cards.find(({ id }) => id === presetId);
+    if (card?.visualization.mode !== "preset")
+      throw Error("Unknown Canvas showcase preset " + presetId);
+    return named(
+      {
+        ...card,
+        title,
+        visualization: {
+          ...card.visualization,
+          options: { ...card.visualization.options, ...options },
+        },
+      },
+      variant,
+    );
+  };
+  const history = canvasEventQuery(
+    { dimensions: [canvasTime()], interval: "day", measures: [count] },
+    { id: "history" },
+  );
+  const trended = (variant: "area" | "sparkline", title: string) =>
+    named(
+      canvasCard(
+        "metric",
+        title,
+        [samples, history],
+        { value: ["count"], trend: [["history", "count"]] },
+        { options: { trend: variant } },
+      ),
+      variant,
+    );
+  const byModel = (
+    presetId: "line" | "area" | "time-bar",
+    variant: string,
+    title: string,
+    options: Options = {},
+  ) =>
+    named(
+      canvasCard(
+        presetId,
+        title,
+        [timeModel],
+        { time: ["time"], value: ["count"], series: ["model"] },
+        { options },
+      ),
+      variant,
+    );
+  const band = (
+    value: number,
+    role: "threshold-good" | "threshold-warn",
+  ): NonNullable<Options["threshold"]>[number] => ({
+    value,
+    color: { kind: "semanticRole", role },
+  });
+  return [
+    trended("area", "Recorded model runs / area trend"),
+    trended("sparkline", "Recorded model runs / sparkline"),
+    vary("bullet", "threshold", "Mean latency / 500 and 1000 ms bands", {
+      threshold: [band(500, "threshold-good"), band(1000, "threshold-warn")],
+    }),
+    vary("progress", "threshold", "Runs toward 500 / 250 checkpoint", {
+      threshold: [band(250, "threshold-warn")],
+    }),
+    byModel("line", "series", "Daily runs for each model"),
+    byModel("line", "legend-hidden", "Daily runs for each model / no legend", {
+      legend: "hide",
+    }),
+    byModel("area", "stacked", "Daily runs by model / stacked", {
+      stack: "stacked",
+    }),
+    byModel("area", "percent", "Daily model share / 100% stacked", {
+      stack: "percent",
+    }),
+    byModel("time-bar", "grouped", "Daily runs by model / grouped bars", {
+      stack: "grouped",
+    }),
+    byModel("time-bar", "stacked", "Daily runs by model / stacked bars", {
+      stack: "stacked",
+    }),
+    byModel("time-bar", "percent", "Daily model share / 100% bars", {
+      stack: "percent",
+    }),
+    vary("category-bar", "vertical", "Runs by model and source / vertical", {
+      orientation: "vertical",
+      stack: "grouped",
+    }),
+    vary("category-bar", "stacked", "Runs by model and source / stacked", {
+      orientation: "vertical",
+      stack: "stacked",
+    }),
+    vary("category-bar", "percent", "Source share for each model / 100%", {
+      orientation: "vertical",
+      stack: "percent",
+    }),
+    vary("ranking", "top3", "Top 3 models by recorded runs", {
+      displayLimit: 3,
+    }),
+    vary("waffle", "50", "Model mix in 50 squares", { waffleCells: 50 }),
+    vary("table", "top5", "Model usage / first 5 rows", { displayLimit: 5 }),
+    vary("text", "note", "Short note", {
+      text: "Text cards hold notes like this one. Every other card on this page reads demo observations.",
+    }),
+  ];
+}
+
+const OPTION_PAGES = [
+  [
+    "Metrics and targets",
+    [
+      ["metric--cube", "cube"],
+      ["metric--bigCube", "bigCube"],
+      ["metric--fat", "fat"],
+      ["metric_sparkline", "cube"],
+      ["metric_area", "cube"],
+      ["metric-list--bigCube", "bigCube"],
+      ["metric-list--tall", "tall"],
+      ["metric-list--fat", "fat"],
+      ["gauge--cube", "cube"],
+      ["gauge--fat", "fat"],
+      ["gauge--tall", "tall"],
+      ["gauge--bigCube", "bigCube"],
+      ["bullet--tall", "tall"],
+      ["bullet_threshold", "fat"],
+      ["bullet--cube", "cube"],
+      ["bullet--fat", "fat"],
+      ["bullet--bigCube", "bigCube"],
+      ["progress--tall", "tall"],
+      ["progress--bigCube", "bigCube"],
+      ["progress--cube", "cube"],
+      ["progress_threshold", "fat"],
+      ["progress--fat", "fat"],
+    ],
+  ],
+  [
+    "Trends",
+    [
+      ["line--fat", "fat"],
+      ["line--bigCube", "bigCube"],
+      ["line_series", "fat"],
+      ["line_legend-hidden", "fat"],
+      ["area--fat", "fat"],
+      ["area_stacked", "bigCube"],
+      ["area--bigCube", "bigCube"],
+      ["area_percent", "fat"],
+      ["time-bar--fat", "fat"],
+      ["time-bar_grouped", "fat"],
+      ["time-bar_stacked", "bigCube"],
+      ["time-bar--bigCube", "bigCube"],
+      ["time-bar_percent", "fat"],
+      ["step--fat", "fat"],
+      ["step--bigCube", "bigCube"],
+      ["combo--fat", "fat"],
+      ["combo--bigCube", "bigCube"],
+      ["range-band--bigCube", "bigCube"],
+      ["range-band--fat", "fat"],
+      ["bump--bigCube", "bigCube"],
+      ["bump--fat", "fat"],
+      ["streamgraph--bigCube", "bigCube"],
+      ["streamgraph--fat", "fat"],
+    ],
+  ],
+  [
+    "Comparisons and rankings",
+    [
+      ["lollipop--fat", "fat"],
+      ["lollipop--bigCube", "bigCube"],
+      ["lollipop--tall", "tall"],
+      ["lollipop--cube", "cube"],
+      ["dumbbell--bigCube", "bigCube"],
+      ["dumbbell--tall", "tall"],
+      ["dumbbell--fat", "fat"],
+      ["pareto--fat", "fat"],
+      ["pareto--bigCube", "bigCube"],
+      ["radar--bigCube", "bigCube"],
+      ["radar--cube", "cube"],
+      ["waterfall--fat", "fat"],
+      ["waterfall--bigCube", "bigCube"],
+      ["ranking--tall", "tall"],
+      ["ranking_top3", "cube"],
+      ["ranking--bigCube", "bigCube"],
+      ["ranking--cube", "cube"],
+      ["ranking--fat", "fat"],
+      ["slope--fat", "fat"],
+      ["slope--bigCube", "bigCube"],
+      ["slope--tall", "tall"],
+      ["range-bar--tall", "tall"],
+      ["range-bar--bigCube", "bigCube"],
+      ["range-bar--fat", "fat"],
+      ["diverging-bar--bigCube", "bigCube"],
+      ["diverging-bar--tall", "tall"],
+      ["diverging-bar--fat", "fat"],
+      ["category-bar--tall", "tall"],
+      ["category-bar_stacked", "fat"],
+      ["category-bar--bigCube", "bigCube"],
+      ["category-bar_percent", "fat"],
+      ["category-bar_vertical", "bigCube"],
+      ["category-bar--fat", "fat"],
+    ],
+  ],
+  [
+    "Composition",
+    [
+      ["pie--bigCube", "bigCube"],
+      ["pie--cube", "cube"],
+      ["pie--fat", "fat"],
+      ["donut--cube", "cube"],
+      ["donut--fat", "fat"],
+      ["donut--bigCube", "bigCube"],
+      ["donut--tall", "tall"],
+      ["ratio-bar--tall", "tall"],
+      ["ratio-bar--bigCube", "bigCube"],
+      ["ratio-bar--fat", "fat"],
+      ["ratio-bar--cube", "cube"],
+      ["waffle--cube", "cube"],
+      ["waffle--bigCube", "bigCube"],
+      ["waffle_50", "bigCube"],
+      ["treemap--fat", "fat"],
+      ["treemap--tall", "tall"],
+      ["treemap--cube", "cube"],
+      ["treemap--bigCube", "bigCube"],
+      ["sunburst--bigCube", "bigCube"],
+      ["sunburst--cube", "cube"],
+      ["icicle--bigCube", "bigCube"],
+      ["icicle--fat", "fat"],
+      ["mosaic--bigCube", "bigCube"],
+      ["mosaic--fat", "fat"],
+    ],
+  ],
+  [
+    "Distribution",
+    [
+      ["histogram--fat", "fat"],
+      ["histogram--bigCube", "bigCube"],
+      ["box-plot--fat", "fat"],
+      ["box-plot--bigCube", "bigCube"],
+      ["violin--fat", "fat"],
+      ["violin--bigCube", "bigCube"],
+      ["cdf--bigCube", "bigCube"],
+      ["cdf--fat", "fat"],
+      ["density--fat", "fat"],
+      ["density--bigCube", "bigCube"],
+      ["histogram-2d--bigCube", "bigCube"],
+      ["histogram-2d--fat", "fat"],
+    ],
+  ],
+  [
+    "Multidimensional views",
+    [
+      ["scatter--fat", "fat"],
+      ["scatter--bigCube", "bigCube"],
+      ["bubble--fat", "fat"],
+      ["bubble--bigCube", "bigCube"],
+      ["heatmap--fat", "fat"],
+      ["heatmap--bigCube", "bigCube"],
+      ["bubble-matrix--bigCube", "bigCube"],
+      ["bubble-matrix--fat", "fat"],
+      ["calendar-heatmap--fat", "fat"],
+      ["calendar-heatmap--bigCube", "bigCube"],
+      ["geo-map--bigCube", "bigCube"],
+      ["geo-map--fat", "fat"],
+    ],
+  ],
+  [
+    "Funnels, tables and text",
+    [
+      ["pivot-table--bigCube", "bigCube"],
+      ["text--tall", "tall"],
+      ["text--cube", "cube"],
+      ["text--fat", "fat"],
+      ["text_note", "cube"],
+      ["text--bigCube", "bigCube"],
+      ["retention--bigCube", "bigCube"],
+      ["table--bigCube", "bigCube"],
+      ["table--fat", "fat"],
+      ["table--tall", "tall"],
+      ["table_top5", "fat"],
+      ["funnel--bigCube", "bigCube"],
+      ["funnel--tall", "tall"],
+      ["funnel--fat", "fat"],
+    ],
+  ],
+] as const;
+
 export function demoCanvasShowcases(): CanvasShowcase[] {
   const cards = [...BASE_CANVAS_CARDS, ...SPECIAL_CANVAS_CARDS].map((card) =>
     card.visualization.mode === "preset"
@@ -542,6 +852,42 @@ export function demoCanvasShowcases(): CanvasShowcase[] {
       items: GALLERY_LAYOUT.map(([cardId, size]) => ({ cardId, size })),
     },
   });
+  const variants = optionVariants(cards);
+  const pages = OPTION_PAGES.map(([name, layout], index) => {
+    const pageCards = layout.map(([cardId]) => {
+      const [presetId, size] = cardId.split("--");
+      const card = size
+        ? cards.find(({ id }) => id === presetId)
+        : variants.find(({ id }) => id === cardId);
+      if (!card) throw Error("Unknown Canvas showcase card " + cardId);
+      return { ...card, id: cardId };
+    });
+    return {
+      id: prefix + String(index + 201),
+      name: "All card types · " + name,
+      description:
+        "Each card type in every allowed size and with each option it draws differently, using demo observations.",
+      config: dashboardConfigV2Schema.parse({
+        version: 2,
+        defaults: { range: { preset: "7d" } },
+        cards: pageCards,
+        layout: {
+          baseColumns: 6,
+          items: layout.map(([cardId, size]) => ({ cardId, size })),
+        },
+      }),
+    };
+  });
+  const shown = new Set(
+    pages.flatMap(({ config }) => config.cards.map(({ id }) => id)),
+  );
+  if (
+    P3_PRESETS.some(({ id, allowedSizes }) =>
+      allowedSizes.some((size) => !shown.has(id + "--" + size)),
+    ) ||
+    variants.some(({ id }) => !shown.has(id))
+  )
+    throw Error("Canvas option pages must show every size and every variant");
   const pool = dashboardConfigV2Schema.parse({
     version: 2,
     defaults: { range: { preset: "7d" } },
@@ -585,9 +931,10 @@ export function demoCanvasShowcases(): CanvasShowcase[] {
       id: CANVAS_GALLERY_DASHBOARD_ID,
       name: "All card types",
       description:
-        "Every card type on one page, grouped by kind, with demo observations.",
+        "Every card type on one page, grouped by kind, with demo observations. The pages named after it show every size and option.",
       config: gallery,
     },
+    ...pages,
     ...dashboards,
     {
       id: CANVAS_STRESS_DASHBOARD_ID,

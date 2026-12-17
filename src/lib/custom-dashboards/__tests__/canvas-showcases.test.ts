@@ -8,16 +8,54 @@ import {
 import {
   CANVAS_STRESS_DASHBOARD_ID,
   demoCanvasShowcases,
+  isCanvasOptionsDashboard,
   isCanvasSizeProofDashboard,
   isHiddenCanvasShowcase,
 } from "@/lib/custom-dashboards/demo/canvas-showcases";
 import { handleDemoDashboards } from "@/lib/custom-dashboards/demo/store";
 import { readDemoCanvasCardData } from "@/lib/demo/runtime/canvas-card-data";
 
+const SPAN = {
+  cube: [1, 1],
+  fat: [2, 1],
+  tall: [1, 2],
+  bigCube: [2, 2],
+} as const;
+
+/** Empty cells left by first-fit placement on the six-column grid. */
+function emptyCells(
+  items: readonly { readonly size: keyof typeof SPAN }[],
+): number {
+  const grid: boolean[][] = [];
+  const free = (row: number, col: number, w: number, h: number) =>
+    col + w <= 6 &&
+    Array.from({ length: h }).every((_, y) =>
+      Array.from({ length: w }).every((_, x) => !grid[row + y]?.[col + x]),
+    );
+  for (const { size } of items) {
+    const [w, h] = SPAN[size];
+    let placed = false;
+    for (let row = 0; !placed; row++)
+      for (let col = 0; col < 6 && !placed; col++)
+        if (free(row, col, w, h)) {
+          for (let y = 0; y < h; y++)
+            for (let x = 0; x < w; x++) (grid[row + y] ??= [])[col + x] = true;
+          placed = true;
+        }
+  }
+  return grid.reduce(
+    (sum, row) =>
+      sum + Array.from({ length: 6 }).filter((_, x) => !row[x]).length,
+    0,
+  );
+}
+
 describe("registry-backed Canvas showcase", () => {
   it("registers 48 real Demo presets and every legal size in isolated QA resources", () => {
     const showcase = demoCanvasShowcases();
-    const normal = showcase.filter(({ id }) => !isHiddenCanvasShowcase(id));
+    const visible = showcase.filter(({ id }) => !isHiddenCanvasShowcase(id));
+    const normal = visible.filter(({ id }) => !isCanvasOptionsDashboard(id));
+    const options = visible.filter(({ id }) => isCanvasOptionsDashboard(id));
     const matrix = showcase.filter(({ id }) => isCanvasSizeProofDashboard(id));
     const stress = showcase.find(
       ({ id }) => id === CANVAS_STRESS_DASHBOARD_ID,
@@ -36,6 +74,21 @@ describe("registry-backed Canvas showcase", () => {
         allowedSizes.map((size) => id + "--" + size),
       ).sort(),
     );
+    const optionIds = options.flatMap(({ config }) =>
+      config.cards.map(({ id }) => id),
+    );
+    expect(new Set(optionIds).size).toBe(optionIds.length);
+    expect(optionIds.filter((id) => id.includes("--")).sort()).toEqual(
+      P3_PRESETS.flatMap(({ id, allowedSizes }) =>
+        allowedSizes.map((size) => id + "--" + size),
+      ).sort(),
+    );
+    for (const id of optionIds.filter((id) => !id.includes("--")))
+      expect(getCanvasPreset(id.split("_")[0]!)).toBeDefined();
+    for (const { config } of visible) {
+      expect(config.cards.length).toBeLessThanOrEqual(48);
+      expect(emptyCells(config.layout.items)).toBe(0);
+    }
     for (const { config } of showcase)
       for (const { cardId, size } of config.layout.items) {
         const card = config.cards.find(({ id }) => id === cardId)!;
@@ -51,7 +104,7 @@ describe("registry-backed Canvas showcase", () => {
     expect(list.status).toBe(200);
     expect(list.body).toMatchObject({
       items: expect.arrayContaining(
-        normal.map(({ id }) => expect.objectContaining({ id })),
+        visible.map(({ id }) => expect.objectContaining({ id })),
       ),
     });
     const qa = matrix[0]!;
@@ -73,7 +126,11 @@ describe("registry-backed Canvas showcase", () => {
       if (!isHiddenCanvasShowcase(id))
         for (const card of config.cards) {
           const result = await readDemoCanvasCardData({ config, card, nowMs });
-          if (card.id === "text") {
+          const presetId =
+            card.visualization.mode === "preset"
+              ? card.visualization.presetId
+              : card.id;
+          if (presetId === "text") {
             expect(result.status).toBe("not_applicable");
             continue;
           }
@@ -96,7 +153,7 @@ describe("registry-backed Canvas showcase", () => {
             )
           )
             problems.push(card.id + ": no observed rows");
-          const preset = getCanvasPreset(card.id)!;
+          const preset = getCanvasPreset(presetId)!;
           if (card.visualization.mode === "preset") {
             for (const refs of Object.values(card.visualization.bindings))
               for (const ref of refs) {
