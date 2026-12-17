@@ -30,7 +30,6 @@ type Pending = {
   cleanup: () => void;
   message: DemoQueryMessage;
   aborted: boolean;
-  onPartial?: (partial: unknown) => void;
 };
 const pending = new Map<number, Pending>();
 const sockets = new Map<number, (event: DemoSocketReply) => void>();
@@ -123,13 +122,6 @@ function getWorker(): Worker {
       return;
     }
     if (data.id !== activeId) return;
-    if ("partial" in data) {
-      // Progress only: the slot and watchdog stay until the final reply.
-      // The active request stays pending (even if aborted) until that reply.
-      const request = pending.get(data.id)!;
-      if (!request.aborted) request.onPartial?.(data.partial);
-      return;
-    }
     if ("state" in data && data.state) confirmedState = data.state;
     clearActive();
     const request = finish(data.id);
@@ -163,14 +155,11 @@ function getWorker(): Worker {
 
 /** Reuses one dedicated Worker per tab. Cancellation discards the result;
  * queued reads are dropped before dispatch; a running synchronous calculation
- * cannot be interrupted without losing the shared realtime runtime.
- * `onPartial` receives this request's progressive Worker items, if any, in
- * order and before the promise settles; never after cancellation. */
+ * cannot be interrupted without losing the shared realtime runtime. */
 export async function fetchDemoBrowserJson<T>(
   url: string,
   signal?: AbortSignal,
   mutation?: { method: DemoMutationMethod; body?: unknown },
-  onPartial?: (partial: unknown) => void,
 ): Promise<T> {
   if (signal?.aborted) throw abortError();
   if (mutation && signal && !isDemoDashboardPreviewPost(url, mutation.method))
@@ -194,14 +183,8 @@ export async function fetchDemoBrowserJson<T>(
     pending.set(id, {
       resolve: (payload) => resolve(payload as T),
       reject,
-      message: {
-        id,
-        url,
-        ...mutation,
-        ...(onPartial && { partial: true as const }),
-      },
+      message: { id, url, ...mutation },
       aborted: false,
-      onPartial,
       cleanup: () => signal?.removeEventListener("abort", onAbort),
     });
     signal?.addEventListener("abort", onAbort, { once: true });

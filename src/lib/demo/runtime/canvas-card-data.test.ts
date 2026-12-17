@@ -20,21 +20,13 @@ const timeRange = {
 
 describe("Demo Canvas #258 fixed-query compatibility", () => {
   it("uses a single real fixture query for the saved line and independently transformed area", async () => {
-    const partials: unknown[] = [];
     const result = await executeDemoBrowserQuery(
       canvasSavedCardBatchRequest(
         CANVAS_POOL_PROOF_DASHBOARD_ID,
         ["line", "area", "missing"],
         { interval: "day", timeRange: { ...timeRange, kind: "absolute" } },
       ),
-      "GET",
-      undefined,
-      (partial) => partials.push(partial),
     );
-    // Each card was also reported as it settled, before the final body.
-    const { cards } = result.payload as { cards: { cardId: string }[] };
-    expect(partials).toHaveLength(3);
-    expect(partials).toEqual(expect.arrayContaining(cards));
     expect(result.status).toBe(200);
     expect(result.payload).toMatchObject({
       cards: [

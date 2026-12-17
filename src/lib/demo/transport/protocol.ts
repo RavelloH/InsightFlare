@@ -10,8 +10,6 @@ export type DemoQueryMessage = {
   readonly url: string;
   readonly method?: DemoMutationMethod;
   readonly body?: unknown;
-  /** Ask the Worker for progressive `partial` replies before the result. */
-  readonly partial?: true;
 };
 export type DemoQueryReply =
   | {
@@ -19,9 +17,7 @@ export type DemoQueryReply =
       readonly state?: DemoMutableState;
       readonly result: { status: number; payload: unknown };
     }
-  | { readonly id: number; readonly error: string }
-  /** Zero or more per request, always before that request's final reply. */
-  | { readonly id: number; readonly partial: unknown };
+  | { readonly id: number; readonly error: string };
 
 export type DemoMutationMethod = "POST" | "PUT" | "PATCH" | "DELETE";
 export type DemoWorkerRequest =

@@ -108,13 +108,11 @@ async function executeTeamQuery(url: URL): Promise<DemoBrowserQueryResult> {
   );
 }
 
-/** Fixture-only URL, never a network request or an authorization boundary.
- * `onPartial` receives each saved-card batch item as it settles. */
+/** Fixture-only URL, never a network request or an authorization boundary. */
 export async function executeDemoBrowserQuery(
   path: string,
   method: DemoMutationMethod | "GET" = "GET",
   body?: unknown,
-  onPartial?: (partial: unknown) => void,
 ): Promise<DemoBrowserQueryResult> {
   let url = new URL(path, "https://demo.invalid");
   if (url.origin !== "https://demo.invalid") return resultFrom(nf());
@@ -150,7 +148,6 @@ export async function executeDemoBrowserQuery(
         dashboardId,
         params: url.searchParams,
         body,
-        onItem: onPartial,
       });
       return { status: result.status, payload: result.body };
     }

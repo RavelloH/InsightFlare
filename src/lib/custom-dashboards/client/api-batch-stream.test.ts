@@ -230,28 +230,20 @@ describe("saved-card batch client streaming", () => {
     ).rejects.toMatchObject({ status: 404, code: "dashboard_not_found" });
   });
 
-  it("forwards Demo Worker items to the observer", async () => {
+  it("reads a Demo wave from the Demo Worker in one reply", async () => {
     vi.stubEnv("VITE_DEMO_MODE", "1");
     const fetchMock = stubResponse(new Response("{}", { status: 500 }));
     const transport = await import("@/lib/demo/transport/client");
     const local = vi
       .spyOn(transport, "fetchDemoBrowserJson")
-      .mockImplementation(async (_url, _signal, _mutation, onPartial) => {
-        onPartial?.(fast);
-        return { cards: [fast, slow] };
-      });
+      .mockResolvedValue({ cards: [fast, slow] });
     const seen: unknown[] = [];
     const signal = new AbortController().signal;
     await expect(
       readCanvasCardBatch("board", ids, {}, signal, (item) => seen.push(item)),
     ).resolves.toEqual([fast, slow]);
-    expect(seen).toEqual([fast]);
-    expect(local).toHaveBeenCalledExactlyOnceWith(
-      path,
-      signal,
-      undefined,
-      expect.any(Function),
-    );
+    expect(seen).toEqual([]);
+    expect(local).toHaveBeenCalledExactlyOnceWith(path, signal);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

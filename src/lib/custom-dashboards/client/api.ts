@@ -67,14 +67,7 @@ async function responseError(
 
 async function request<T>(
   path: string,
-  {
-    onPartial,
-    ...init
-  }: RequestInit & {
-    signal?: AbortSignal;
-    /** Demo Worker GETs only: progressive items before the final body. */
-    onPartial?: (partial: unknown) => void;
-  } = {},
+  init: RequestInit & { signal?: AbortSignal } = {},
 ): Promise<T> {
   if (import.meta.env.VITE_DEMO_MODE === "1" && typeof window !== "undefined") {
     const { fetchDemoBrowserJson, DemoQueryError } =
@@ -82,9 +75,7 @@ async function request<T>(
     const method = init.method ?? "GET";
     try {
       if (method === "GET")
-        return await (onPartial
-          ? fetchDemoBrowserJson<T>(path, init.signal, undefined, onPartial)
-          : fetchDemoBrowserJson<T>(path, init.signal));
+        return await fetchDemoBrowserJson<T>(path, init.signal);
       if (method === "POST" || method === "PATCH" || method === "DELETE")
         return await fetchDemoBrowserJson<T>(path, init.signal, {
           method,
@@ -359,9 +350,10 @@ async function readCanvasCardBatchStream(
   }
 }
 
-/** Without `onItem` this is the plain JSON batch. With it, each card is
- * reported as soon as it settles, so the caller can render it early; the
- * promise still resolves with the whole wave. */
+/** Without `onItem` this is the plain JSON batch. With it, the real server
+ * reports each card as soon as it settles, so the caller can render it early;
+ * the promise still resolves with the whole wave. The Demo Worker always
+ * answers the wave in one reply. */
 export async function readCanvasCardBatch(
   dashboardId: string,
   cardIds: readonly [string, ...string[]],
@@ -374,15 +366,9 @@ export async function readCanvasCardBatch(
     !onItem ||
     (import.meta.env.VITE_DEMO_MODE === "1" && typeof window !== "undefined")
   ) {
-    const { cards } = await request<{ cards: CanvasBatchItem[] }>(
-      path,
-      onItem
-        ? {
-            signal,
-            onPartial: (partial) => onItem(partial as CanvasBatchItem),
-          }
-        : { signal },
-    );
+    const { cards } = await request<{ cards: CanvasBatchItem[] }>(path, {
+      signal,
+    });
     return cards;
   }
   const response = await fetch(path, {
