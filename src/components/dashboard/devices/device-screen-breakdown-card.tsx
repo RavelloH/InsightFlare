@@ -301,7 +301,7 @@ function ScreenCategoryPieCard({
               {percentFormat(locale, item.share)}
             </span>
             {comparisonItem ? (
-              <span className="font-mono tabular-nums text-chart-secondary">
+              <span className="font-mono tabular-nums text-chart-secondary-3">
                 {percentFormat(locale, comparisonItem.share)}
               </span>
             ) : null}

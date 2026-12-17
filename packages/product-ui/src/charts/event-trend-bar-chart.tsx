@@ -529,7 +529,7 @@ export const EventTrendLegend = memo(function EventTrendLegend({
         {hasComparison ? (
           <span className="flex items-center gap-3 font-medium text-[11px] text-muted-foreground">
             <span>{totalLabel}</span>
-            <span className="text-chart-secondary">
+            <span className="text-chart-secondary-3">
               {comparisonLabel ?? "Comparison"}
             </span>
           </span>
