@@ -27,7 +27,7 @@ export const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
   query: {
     example: queryHelpExample,
     notes: [
-      "Get query-specific parameters with get_help(topic=query,item=...).",
+      "Use get_help(topic=query,detail=schema) for the shared envelope and paged query directory; follow get_help(topic=query,item=<type>,detail=schema) for exact type-specific params.",
       "Absolute end is exclusive; presets use calendar days in the specified IANA time zone.",
       "Reuse the same time range, subject and filters when continuing a cursor. A frozen time window is not a database snapshot.",
       "UV and sessions are distinct counts and are not additive across breakdown cells.",

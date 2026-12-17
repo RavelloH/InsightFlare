@@ -3,12 +3,12 @@ import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations"
 import { describeCardDefinition } from "@/lib/custom-dashboards/server/card-data-capabilities";
 import { analyticsFilterRegistry } from "@/lib/filter-contract/filter-registry";
 
+import { analyticCatalog } from "./analytic-catalog";
+import { mcpQueryExecution } from "./batch-policy";
 import {
   allowedQueryTypes,
-  comparisonParams,
-  fields,
   filterFields,
-  performanceMetric,
+  type QueryType,
   registry,
   schemas,
   type ScopePrincipal,
@@ -31,6 +31,8 @@ type DiscoveryPaging = {
   limit?: number;
   cursor?: string;
   subject?: { type: string; id?: string };
+  queryType?: QueryType;
+  source?: "visit" | "event";
 };
 function discoveryPage<T extends { id: string }>(
   entries: readonly T[],
@@ -48,47 +50,68 @@ function discoveryPage<T extends { id: string }>(
   const hasMore = index + 1 + items.length < matches.length;
   return { items, hasMore, cursor: hasMore ? items.at(-1)?.id : null };
 }
+export function validateDiscoveryContext(type: string, input: DiscoveryPaging) {
+  if (input.queryType && !["metric", "dimension", "capability"].includes(type))
+    throw Error("invalid_input");
+  if (
+    input.source &&
+    (input.queryType !== "explore" || !["metric", "dimension"].includes(type))
+  )
+    throw Error("invalid_input");
+}
+
 export function describeMcpDiscovery(
   type: string,
   principal: ScopePrincipal,
   input: DiscoveryPaging = {},
 ) {
-  if (type === "dimension")
+  validateDiscoveryContext(type, input);
+  const subject = input.subject?.type;
+  const eligible = allowedQueryTypes(principal).filter(
+    (id) =>
+      (!input.queryType || input.queryType === id) &&
+      (!subject ||
+        registry[id].subject === "both" ||
+        registry[id].subject === subject),
+  );
+  const scopeMeaning = subject
+    ? "Target-resolved permissions; operation-specific parameter and resource checks still apply."
+    : "Connection-level scope ceiling; discover a site or team for target-specific permissions.";
+  if (type === "metric" || type === "dimension") {
+    const explore =
+      input.queryType === "explore" &&
+      input.source &&
+      eligible.includes("explore")
+        ? describeExplore(principal).sources
+        : undefined;
     return {
+      scopeMeaning,
       ...discoveryPage(
-        fields.map((id) => ({
-          id,
-          help: { topic: "query", item: "breakdown" },
-        })),
+        analyticCatalog(type, principal, eligible, input.source),
         input,
       ),
-    };
-  if (type === "metric") {
-    const comparison = comparisonParams.shape.metrics.unwrap().element.options;
-    const performance = performanceMetric.options;
-    return {
-      ...discoveryPage(
-        [
-          ...comparison.map((id) => ({
-            id,
-            category: "traffic",
-            unit:
-              id === "avgDurationMs"
-                ? "ms"
-                : id === "bounceRate"
-                  ? "ratio"
-                  : "count",
-            help: { topic: "query", item: "comparison" },
-          })),
-          ...performance.map((id) => ({
-            id,
-            category: "performance",
-            unit: id === "cls" ? "decimal" : "ms",
-            help: { topic: "query", item: "performance" },
-          })),
-        ],
-        input,
-      ),
+      ...(explore && input.source === "event" && type === "metric"
+        ? {
+            measureOperations: explore.event.aggregates,
+            countEntities: explore.event.countEntities,
+            payloadScalarTypes: explore.event.dimensions.payloadScalarTypes,
+            help: { topic: "query", item: "explore" },
+          }
+        : {}),
+      ...(explore && input.source === "visit" && type === "metric"
+        ? {
+            measureOperations: [
+              "metric",
+              "count_distinct",
+              "sum",
+              "avg",
+              "min",
+              "max",
+            ],
+            numericFields: explore.visit.numericFields,
+            help: { topic: "query", item: "explore" },
+          }
+        : {}),
     };
   }
   if (type === "filter_field") {
@@ -141,18 +164,8 @@ export function describeMcpDiscovery(
     );
   }
   if (type === "capability") {
-    const allowedTypes = allowedQueryTypes(principal);
-    const subject = input.subject?.type;
-    const eligible = allowedTypes.filter(
-      (t) =>
-        !subject ||
-        registry[t].subject === "both" ||
-        registry[t].subject === subject,
-    );
     return {
-      scopeMeaning: subject
-        ? "Target-resolved permissions; operation-specific parameter and resource checks still apply."
-        : "Connection-level scope ceiling; discover a site or team for target-specific permissions.",
+      scopeMeaning,
       ...(subject ? { subject, effectiveScopes: principal.scopes } : {}),
       ...discoveryPage(
         [
@@ -168,12 +181,14 @@ export function describeMcpDiscovery(
                   : []),
               ]),
             ],
-            ...(id === "explore"
+            execution: mcpQueryExecution(id),
+            ...(id === "explore" && input.queryType === "explore"
               ? { capabilities: describeExplore(principal) }
               : {}),
             help: { topic: "query", item: id },
           })),
           ...Object.keys(schemas)
+            .filter(() => !input.queryType)
             .filter((name) => visible(name as Tool, principal))
             .map((id) => ({
               id: "tool:" + id,
