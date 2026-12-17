@@ -44,14 +44,17 @@ import {
   hasCanvasCompletePartition,
   sameCanvasDataset,
 } from "./canvas-view-model";
+import { HoverHint } from "./hover-hint";
 
 const PRIMARY = resolveCanvasColor();
 const POSITIVE = resolveCanvasColor({ kind: "semanticRole", role: "positive" });
 const NEGATIVE = resolveCanvasColor({ kind: "semanticRole", role: "negative" });
 // Gold stays reserved for the header's period comparison. A card's own
-// before/after starts grey, and helper marks (Pareto share, box median) are
-// not comparisons at all.
+// before/after starts grey, and helper marks (box median) are not
+// comparisons at all.
 const NEUTRAL = resolveCanvasColor({ kind: "semanticRole", role: "neutral" });
+/** Pareto's cumulative share: a second green chart colour beside the bars. */
+const SHARE = resolveCanvasColor({ kind: "seriesSlot", slot: 1 });
 const EMPHASIS = "var(--foreground)";
 const LABEL = SVG_AXIS_FILL;
 type Glyph =
@@ -63,7 +66,15 @@ type Glyph =
       y2: number;
       dashed?: boolean;
     }
-  | { type: "rect"; x: number; y: number; width: number; height: number }
+  | {
+      type: "rect";
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      /** Invisible hover target laid over a shape drawn by another item. */
+      hit?: boolean;
+    }
   | { type: "point"; x: number; y: number; r: number; shape?: string }
   | { type: "path"; path: string; strokeOnly?: boolean };
 type Item = Glyph & {
@@ -77,6 +88,8 @@ interface Scene {
   readonly items: readonly Item[];
   readonly x: readonly { point: number; text: string }[];
   readonly y: readonly { point: number; text: string }[];
+  /** Secondary value axis on the right, such as Pareto's cumulative share. */
+  readonly yRight?: readonly { point: number; text: string }[];
   readonly xName?: string;
   readonly yName?: string;
   readonly shown?: readonly [number, number];
@@ -104,10 +117,11 @@ function frameOf(
   height: number,
   left: number,
   named: { readonly x?: boolean; readonly y?: boolean } = {},
+  right = 12,
 ): Frame {
   const T = named.y ? 22 : 8;
   const B = height - (named.x ? 34 : 20);
-  return { W: width, H: height, L: left, T, R: width - 12, B };
+  return { W: width, H: height, L: left, T, R: width - right, B };
 }
 
 function number(field: CanvasBoundField | undefined, row: DatasetRow) {
@@ -493,13 +507,9 @@ function pairs(props: CanvasPlotProps, f: Frame): Scene | null {
     xName: units,
     shown: [shown.length, all.length],
     items: shown.flatMap<Item>(({ row, a, b }, i) => {
-      const key = createDatasetKey(row.key),
-        cell = canvasFieldValue(cat, row);
-      const color = canvasCategoryAppearance(
-        cat.column.dimensionIdentity ?? cat.column.id,
-        [cell],
-        { index: i, count: shown.length },
-      ).color;
+      const key = createDatasetKey(row.key);
+      // Categories already sit on the axis, so one measure keeps one colour.
+      const color = PRIMARY;
       const text = [
         label(props, cat, row),
         label(props, before, row),
@@ -957,7 +967,7 @@ function category(props: CanvasPlotProps, f: Frame): Scene | null {
                   style: "percent",
                   maximumFractionDigits: 1,
                 }).format(sum / total),
-                color: NEUTRAL,
+                color: SHARE,
               },
             ],
           }
@@ -991,7 +1001,7 @@ function category(props: CanvasPlotProps, f: Frame): Scene | null {
       items.push({
         type: "point",
         key: `${key}share`,
-        color: NEUTRAL,
+        color: SHARE,
         text,
         tip,
         x: xx + width * 0.5,
@@ -1002,7 +1012,7 @@ function category(props: CanvasPlotProps, f: Frame): Scene | null {
         items.push({
           type: "line",
           key: `${key}shareline`,
-          color: NEUTRAL,
+          color: SHARE,
           text,
           x1: xx - width * 0.5,
           y1: percentage(prior.cumulative / total),
@@ -1017,6 +1027,15 @@ function category(props: CanvasPlotProps, f: Frame): Scene | null {
       text: tickLabel(props, cat, row),
     })),
     y: ticks(props, f, false, domain, y, value),
+    yRight:
+      mode === "pareto" && total > 0
+        ? [0, 0.25, 0.5, 0.75, 1].map((share) => ({
+            point: percentage(share),
+            text: new Intl.NumberFormat(props.locale, {
+              style: "percent",
+            }).format(share),
+          }))
+        : undefined,
     yName: unit(value),
     grid: "y",
     legend:
@@ -1026,7 +1045,7 @@ function category(props: CanvasPlotProps, f: Frame): Scene | null {
             {
               key: "share",
               label: "Σ %",
-              color: NEUTRAL,
+              color: SHARE,
             },
           ]
         : undefined,
@@ -1070,7 +1089,13 @@ function distribution(props: CanvasPlotProps, f: Frame): Scene | null {
     {
       color: string;
       name: string;
-      rows: { row: DatasetRow; first: number; last: number; height: number }[];
+      rows: {
+        row: DatasetRow;
+        first: number;
+        last: number;
+        height: number;
+        count: number;
+      }[];
     }
   >();
   const seriesColor = canvasCategoryPalette(
@@ -1096,18 +1121,29 @@ function distribution(props: CanvasPlotProps, f: Frame): Scene | null {
     const value = series ? canvasFieldValue(series, row) : null;
     const key = value ? createDatasetKey([value]) : "series";
     const group = groups.get(key) ?? {
-      color: value ? seriesColor([value]).color : PRIMARY,
+      // Violin groups sit on the axis with no legend, so they keep one colour.
+      color: value && mode !== "violin" ? seriesColor([value]).color : PRIMARY,
       name: series ? label(props, series, row) : y.column.label,
       rows: [],
     };
     const height = mode === "histogram" ? v / (last - first) : v;
     if (!Number.isFinite(height)) return null;
-    group.rows.push({ row, first, last, height });
+    group.rows.push({ row, first, last, height, count: v });
     groups.set(key, group);
     if (groups.size > 8) return null;
   }
   if (!groups.size) return null;
   const full = [...groups.values()].flatMap((g) => g.rows);
+  // Equal-width bins read as plain counts; only uneven bins need density, so
+  // their area (not their height) stays proportional to the count.
+  const evenBins =
+    mode === "histogram" &&
+    full.every(
+      ({ first, last }) =>
+        Math.abs(last - first - (full[0]!.last - full[0]!.first)) <=
+        1e-9 * Math.abs(full[0]!.last - full[0]!.first),
+    );
+  if (evenBins) for (const cell of full) cell.height = cell.count;
   const xd = nice(
       range(full.flatMap(({ first, last }) => [first, last])),
       f,
@@ -1149,6 +1185,23 @@ function distribution(props: CanvasPlotProps, f: Frame): Scene | null {
       )
     )
       return null;
+    if (mode === "violin" && xInterval) {
+      const axis = groupTicks[groupIndex]?.point ?? (f.B + f.T) / 2;
+      items.push({
+        type: "path",
+        key: JSON.stringify([groupId, "outline"]),
+        color: group.color,
+        text: group.name,
+        path: violinOutline(
+          group.rows.map((cell) => ({
+            from: x(cell.first),
+            to: x(cell.last),
+            half: bandHeight * 0.43 * Math.min(1, cell.height / (yd[1] || 1)),
+          })),
+          axis,
+        ),
+      });
+    }
     for (const [i, v] of group.rows.entries()) {
       const key = JSON.stringify([groupId, i]);
       const text = [
@@ -1226,10 +1279,11 @@ function distribution(props: CanvasPlotProps, f: Frame): Scene | null {
             color: group.color,
             text,
             tip,
+            hit: true,
             x: x(v.first),
-            y: axis - half,
+            y: axis - Math.max(half, 4),
             width: x(v.last) - x(v.first),
-            height: 2 * half,
+            height: 2 * Math.max(half, 4),
           });
         else if (prev) {
           const previousHalf = (bandHeight * 0.43 * prev.height) / (yd[1] || 1);
@@ -1281,9 +1335,10 @@ function distribution(props: CanvasPlotProps, f: Frame): Scene | null {
     xName: unit(xInterval ?? example),
     yName:
       mode === "histogram"
-        ? xInterval?.column.unit
-          ? `${y.column.label} / ${xInterval.column.unit}`
-          : y.column.label
+        ? evenBins || !xInterval
+          ? y.column.label
+          : // Uneven bins plot count per unit of width, so say so.
+            `${y.column.label} / ${xInterval.column.unit || xInterval.column.label}`
         : unit(y),
     legend:
       mode !== "violin" && groups.size > 1
@@ -1295,6 +1350,35 @@ function distribution(props: CanvasPlotProps, f: Frame): Scene | null {
         : undefined,
     items,
   };
+}
+
+/**
+ * One smooth, mirrored violin outline through the bin midpoints. Quadratic
+ * segments between midpoints stay inside the points' hull, so the edge never
+ * crosses the axis.
+ */
+function violinOutline(
+  bins: readonly { from: number; to: number; half: number }[],
+  axis: number,
+): string {
+  const first = bins[0],
+    last = bins[bins.length - 1];
+  if (!first || !last) return "";
+  const top: [number, number][] = [
+    [first.from, 0],
+    ...bins.map((bin): [number, number] => [(bin.from + bin.to) / 2, bin.half]),
+    [last.to, 0],
+  ];
+  const edge = (points: [number, number][], sign: 1 | -1) =>
+    points
+      .slice(1, -1)
+      .map(([px, ph], i) => {
+        const [nx, nh] = points[i + 2]!;
+        return `Q${px},${axis + sign * ph} ${(px + nx) / 2},${axis + sign * ((ph + nh) / 2)}`;
+      })
+      .join("");
+  const bottom = [...top].reverse();
+  return `M${first.from},${axis}${edge(top, -1)}L${last.to},${axis}${edge(bottom, 1)}Z`;
 }
 
 function box(props: CanvasPlotProps, f: Frame): Scene | null {
@@ -1437,6 +1521,16 @@ function GlyphShape({ glyph }: { readonly glyph: Item }) {
         />
       );
     case "rect":
+      if (glyph.hit)
+        return (
+          <rect
+            x={glyph.x}
+            y={glyph.y}
+            width={glyph.width}
+            height={glyph.height}
+            fill="transparent"
+          />
+        );
       return (
         <rect
           x={glyph.x}
@@ -1506,7 +1600,16 @@ function layout(build: Build, width: number, height: number) {
   const left = Math.round(
     Math.min(Math.max(24, widest + 10), Math.max(36, width * 0.34)),
   );
-  const f = frameOf(width, height, left, named);
+  const right = probe.yRight
+    ? Math.round(
+        Math.max(
+          12,
+          Math.max(0, ...probe.yRight.map(({ text }) => svgTextWidth(text))) +
+            10,
+        ),
+      )
+    : 12;
+  const f = frameOf(width, height, left, named, right);
   const scene = build(f);
   return scene ? { scene, f } : null;
 }
@@ -1528,8 +1631,11 @@ function NamedSvgPlot({
   const { scene, f } = laid;
   const left = f.L;
   const heading = props.model.presetId ?? "";
-  const ticksX = svgThin(scene.x, box.width - left - 12, true);
+  const ticksX = svgThin(scene.x, f.R - left, true);
   const ticksY = svgThin(scene.y, f.B - f.T, false);
+  const ticksRight = scene.yRight
+    ? svgThin(scene.yRight, f.B - f.T, false)
+    : [];
   const labelBudget = Math.max(16, left - 8);
   const name = `${heading}${scene.xName ? " · " + scene.xName : ""}${scene.yName ? " · " + scene.yName : ""}`;
   const tips = scene.items.map(
@@ -1550,7 +1656,6 @@ function NamedSvgPlot({
             aria-label={name}
             className="block overflow-visible"
           >
-            <title>{name}</title>
             {ticksY.map(({ point, text }, i) => {
               const shown = svgFit(text, labelBudget);
               return (
@@ -1565,19 +1670,32 @@ function NamedSvgPlot({
                       strokeDasharray={SVG_GRID_DASH}
                     />
                   ) : null}
-                  <text
-                    x={left - 6}
-                    y={point + 4}
-                    textAnchor="end"
-                    fill={LABEL}
-                    fontSize={SVG_AXIS_FONT}
-                  >
-                    {shown !== text ? <title>{text}</title> : null}
-                    {shown}
-                  </text>
+                  <HoverHint content={shown !== text ? text : null}>
+                    <text
+                      x={left - 6}
+                      y={point + 4}
+                      textAnchor="end"
+                      fill={LABEL}
+                      fontSize={SVG_AXIS_FONT}
+                      aria-label={shown !== text ? text : undefined}
+                    >
+                      {shown}
+                    </text>
+                  </HoverHint>
                 </g>
               );
             })}
+            {ticksRight.map(({ point, text }, i) => (
+              <text
+                key={`right${i}`}
+                x={f.R + 6}
+                y={point + 4}
+                fill={LABEL}
+                fontSize={SVG_AXIS_FONT}
+              >
+                {svgFit(text, Math.max(16, box.width - f.R - 8))}
+              </text>
+            ))}
             {ticksX.map(({ point, text }, i) => {
               const shown = svgFit(text, Math.max(24, xSlot - 6));
               return (
@@ -1592,16 +1710,18 @@ function NamedSvgPlot({
                       strokeDasharray={SVG_GRID_DASH}
                     />
                   ) : null}
-                  <text
-                    x={point}
-                    y={f.B + 15}
-                    textAnchor="middle"
-                    fill={LABEL}
-                    fontSize={SVG_AXIS_FONT}
-                  >
-                    {shown !== text ? <title>{text}</title> : null}
-                    {shown}
-                  </text>
+                  <HoverHint content={shown !== text ? text : null}>
+                    <text
+                      x={point}
+                      y={f.B + 15}
+                      textAnchor="middle"
+                      fill={LABEL}
+                      fontSize={SVG_AXIS_FONT}
+                      aria-label={shown !== text ? text : undefined}
+                    >
+                      {shown}
+                    </text>
+                  </HoverHint>
                 </g>
               );
             })}

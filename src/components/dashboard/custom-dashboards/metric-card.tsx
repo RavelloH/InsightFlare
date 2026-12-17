@@ -30,6 +30,7 @@ import { useBindingContext, useGoalName, withGoalName } from "./card-data";
 import { CardShell } from "./card-shell";
 import { definitionLabel, formatDefinitionValue } from "./format";
 import { COMPARISON_COLOR, useHeaderComparison } from "./header-comparison";
+import { HoverHint } from "./hover-hint";
 import {
   performanceStatusColor,
   PerformanceStatusIcon,
@@ -63,18 +64,19 @@ function ChangeBadge({
       ? RiArrowUpLine
       : RiArrowDownLine;
   return (
-    <span
-      title={label}
-      className={cn(
-        "inline-flex items-center gap-0.5 font-mono text-xs leading-none tabular-nums",
-        tone === "positive" && "text-metric-positive",
-        tone === "negative" && "text-metric-negative",
-        tone === "neutral" && "text-muted-foreground",
-      )}
-    >
-      {Icon ? <Icon className="size-3.5" aria-hidden /> : null}
-      {formatSignedChange(change)}
-    </span>
+    <HoverHint content={label}>
+      <span
+        className={cn(
+          "inline-flex items-center gap-0.5 font-mono text-xs leading-none tabular-nums",
+          tone === "positive" && "text-metric-positive",
+          tone === "negative" && "text-metric-negative",
+          tone === "neutral" && "text-muted-foreground",
+        )}
+      >
+        {Icon ? <Icon className="size-3.5" aria-hidden /> : null}
+        {formatSignedChange(change)}
+      </span>
+    </HoverHint>
   );
 }
 

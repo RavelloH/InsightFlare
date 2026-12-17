@@ -33,6 +33,7 @@ import {
 import { CategoryLabel, useCategoryPresentation } from "./category-labels";
 import { CategoryTable, categoryTableState } from "./category-table";
 import { useCategoryFilterAction } from "./filter-action";
+import { HoverHint } from "./hover-hint";
 import { distributionColor, MAX_NAMED_SLICES, sourceColors } from "./palette";
 import type { SourceCatalog } from "./source-catalog";
 import { useFitCount } from "./use-fit-count";
@@ -294,15 +295,18 @@ export function RatioBarCard({ card, size, locale, messages }: CardProps) {
               with hairline gaps, segments growing in on change. */}
           <div className="flex h-5 w-full shrink-0 gap-px overflow-hidden">
             {slices.map((slice) => (
-              <div
+              <HoverHint
                 key={slice.key}
-                title={`${slice.presentation.label}: ${percentFormatWithOneDecimal(locale, slice.share)}`}
-                className="h-full transition-[width] duration-300 ease-out motion-reduce:transition-none"
-                style={{
-                  width: `${slice.share * 100}%`,
-                  background: slice.color,
-                }}
-              />
+                content={`${slice.presentation.label}: ${percentFormatWithOneDecimal(locale, slice.share)}`}
+              >
+                <div
+                  className="h-full transition-[width] duration-300 ease-out motion-reduce:transition-none"
+                  style={{
+                    width: `${slice.share * 100}%`,
+                    background: slice.color,
+                  }}
+                />
+              </HoverHint>
             ))}
           </div>
           <ul

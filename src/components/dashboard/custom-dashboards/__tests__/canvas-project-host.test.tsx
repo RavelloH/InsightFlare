@@ -202,9 +202,10 @@ it("passes the project host's exact draft to the shared real editor and renders 
     expect(
       rootNode.querySelector("[data-canvas-scalar] .sr-only")?.textContent,
     ).toBe("241 count");
+    // The exact value shows in the app tooltip on hover, not a native title.
     expect(
       rootNode.querySelector("[data-canvas-scalar]")?.getAttribute("title"),
-    ).toBe("241 count");
+    ).toBeNull();
     expect(a.read).toHaveBeenCalledOnce();
     expect(a.read).toHaveBeenCalledWith(
       "card",

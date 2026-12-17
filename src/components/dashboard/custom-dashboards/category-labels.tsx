@@ -31,6 +31,8 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { cn } from "@/lib/utils";
 
+import { HoverHint } from "./hover-hint";
+
 export interface CategoryPresentation {
   readonly label: string;
   readonly icon: ReactNode;
@@ -280,12 +282,11 @@ export function CategoryLabel({
 }) {
   if (presentation.node) {
     return (
-      <span
-        className={cn("block min-w-0 overflow-hidden", className)}
-        title={presentation.label}
-      >
-        {presentation.node}
-      </span>
+      <HoverHint content={presentation.label} whenTruncated>
+        <span className={cn("block min-w-0 overflow-hidden", className)}>
+          {presentation.node}
+        </span>
+      </HoverHint>
     );
   }
   return (

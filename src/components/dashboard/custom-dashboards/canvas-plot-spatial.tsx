@@ -41,6 +41,7 @@ import {
   formatCanvasCell,
   sameCanvasDataset,
 } from "./canvas-view-model";
+import { HoverHint } from "./hover-hint";
 
 interface CanvasSpatialProps {
   readonly model: CanvasViewModel;
@@ -545,27 +546,31 @@ function matrixPlot(
           </>
         ) : null}
         {ticks(across, xs, xKeys, true).map(([f, t, tick]) => (
-          <text
-            key={f}
-            x={left + f * matrixWidth}
-            y={bottom + tickFont + 3}
-            textAnchor="middle"
-            className={activeHours ? "font-mono" : undefined}
-          >
-            {t !== tick ? <title>{t}</title> : null}
-            {tick}
-          </text>
+          <HoverHint key={f} content={t !== tick ? t : null}>
+            <text
+              x={left + f * matrixWidth}
+              y={bottom + tickFont + 3}
+              textAnchor="middle"
+              aria-label={t !== tick ? t : undefined}
+              className={activeHours ? "font-mono" : undefined}
+            >
+              {tick}
+            </text>
+          </HoverHint>
         ))}
         {ticks(down, ys, yKeys, false).map(([f, t, tick]) => (
-          <text
-            key={f}
-            x={left - 6}
-            y={top + (ys.length ? 1 - f : f) * matrixHeight + tickFont / 2 - 1}
-            textAnchor="end"
-          >
-            {t !== tick ? <title>{t}</title> : null}
-            {tick}
-          </text>
+          <HoverHint key={f} content={t !== tick ? t : null}>
+            <text
+              x={left - 6}
+              y={
+                top + (ys.length ? 1 - f : f) * matrixHeight + tickFont / 2 - 1
+              }
+              textAnchor="end"
+              aria-label={t !== tick ? t : undefined}
+            >
+              {tick}
+            </text>
+          </HoverHint>
         ))}
       </g>
       {visible.map(({ row, key, label: title, exact, value }) => {
@@ -653,17 +658,13 @@ function matrixPlot(
                 r={Math.max(0, radius)}
                 fill={appearance?.color ?? "var(--color-chart-3)"}
                 fillOpacity={appearance?.opacity}
+                // A dash pattern on a small filled circle reads as a jagged
+                // edge; a missing colour value gets one thin solid ring.
                 stroke={
-                  appearance?.pattern || appearance?.missing
-                    ? "var(--foreground)"
-                    : undefined
+                  appearance?.missing ? "var(--muted-foreground)" : undefined
                 }
-                strokeDasharray={
-                  appearance?.missing ? "1 2" : strokeDash(appearance?.pattern)
-                }
-              >
-                <title>{text}</title>
-              </circle>
+                strokeWidth={appearance?.missing ? 1 : undefined}
+              />
             </g>
           );
         }

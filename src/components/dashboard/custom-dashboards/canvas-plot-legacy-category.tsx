@@ -28,6 +28,7 @@ import {
 } from "./canvas-view-model";
 import { CategoryLabel, useCategoryPresentation } from "./category-labels";
 import { CategoryTable } from "./category-table";
+import { HoverHint } from "./hover-hint";
 import { distributionColor, MAX_NAMED_SLICES, sourceColors } from "./palette";
 import { useFitCount } from "./use-fit-count";
 
@@ -401,20 +402,23 @@ export function CanvasLegacyCategoryShare(props: CanvasPlotProps) {
       <div className="flex h-full min-h-0 flex-col gap-3 px-4 pb-3">
         <div className="flex h-5 w-full shrink-0 gap-px overflow-hidden">
           {slices.map((slice) => (
-            <div
+            <HoverHint
               key={slice.key}
-              data-canvas-mark="legacy-ratio-segment"
-              title={
+              content={
                 slice.presentation.label +
                 ": " +
                 percentFormatWithOneDecimal(locale, slice.share)
               }
-              className="h-full transition-[width] duration-300 ease-out motion-reduce:transition-none"
-              style={{
-                width: slice.share * 100 + "%",
-                background: slice.color,
-              }}
-            />
+            >
+              <div
+                data-canvas-mark="legacy-ratio-segment"
+                className="h-full transition-[width] duration-300 ease-out motion-reduce:transition-none"
+                style={{
+                  width: slice.share * 100 + "%",
+                  background: slice.color,
+                }}
+              />
+            </HoverHint>
           ))}
         </div>
         {legend}

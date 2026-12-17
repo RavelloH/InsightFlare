@@ -23,6 +23,7 @@ import {
   formatCanvasFieldCell,
 } from "./canvas-view-model";
 import { formatDefinitionValue } from "./format";
+import { HoverHint } from "./hover-hint";
 import { COMPARISON_SERIES_COLOR } from "./palette";
 
 /** Signed percentage like the V1 tiles ("+3.2%", "-1.4%", flat "0.0%");
@@ -143,25 +144,26 @@ export function CanvasChangeBadge({
       ? RiArrowUpLine
       : RiArrowDownLine;
   return (
-    <span
-      title={label}
-      data-canvas-change={tone}
-      className={cn(
-        // The V1 strings as written: leading-none after text-xs survives the
-        // class merge, the list badge keeps its natural line height.
-        small
-          ? "inline-flex items-center font-mono text-[11px] tabular-nums"
-          : "inline-flex items-center gap-0.5 font-mono text-xs leading-none tabular-nums",
-        tone === "positive" && "text-metric-positive",
-        tone === "negative" && "text-metric-negative",
-        tone === "neutral" && "text-muted-foreground",
-      )}
-    >
-      {Icon ? (
-        <Icon className={small ? "size-3" : "size-3.5"} aria-hidden />
-      ) : null}
-      {formatCanvasSignedChange(change)}
-    </span>
+    <HoverHint content={label}>
+      <span
+        data-canvas-change={tone}
+        className={cn(
+          // The V1 strings as written: leading-none after text-xs survives the
+          // class merge, the list badge keeps its natural line height.
+          small
+            ? "inline-flex items-center font-mono text-[11px] tabular-nums"
+            : "inline-flex items-center gap-0.5 font-mono text-xs leading-none tabular-nums",
+          tone === "positive" && "text-metric-positive",
+          tone === "negative" && "text-metric-negative",
+          tone === "neutral" && "text-muted-foreground",
+        )}
+      >
+        {Icon ? (
+          <Icon className={small ? "size-3" : "size-3.5"} aria-hidden />
+        ) : null}
+        {formatCanvasSignedChange(change)}
+      </span>
+    </HoverHint>
   );
 }
 

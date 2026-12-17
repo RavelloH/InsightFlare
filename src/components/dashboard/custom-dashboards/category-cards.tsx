@@ -32,6 +32,7 @@ import { CategoryLabel, useCategoryPresentation } from "./category-labels";
 import { CategoryTable, categoryTableState } from "./category-table";
 import { useCategoryFilterAction } from "./filter-action";
 import { definitionLabel } from "./format";
+import { HoverHint } from "./hover-hint";
 import { distributionColor, MAX_NAMED_SLICES } from "./palette";
 
 /**
@@ -51,22 +52,23 @@ export function CategoryButton({
 }) {
   if (!onSelect)
     return (
-      <div className={className} title={label}>
-        {children}
-      </div>
+      <HoverHint content={label} whenTruncated>
+        <div className={className}>{children}</div>
+      </HoverHint>
     );
   return (
-    <button
-      type="button"
-      className={cn(
-        className,
-        "cursor-pointer text-left hover:bg-muted/50 focus-visible:outline-1 focus-visible:outline-ring",
-      )}
-      title={label}
-      onClick={onSelect}
-    >
-      {children}
-    </button>
+    <HoverHint content={label} whenTruncated>
+      <button
+        type="button"
+        className={cn(
+          className,
+          "cursor-pointer text-left hover:bg-muted/50 focus-visible:outline-1 focus-visible:outline-ring",
+        )}
+        onClick={onSelect}
+      >
+        {children}
+      </button>
+    </HoverHint>
   );
 }
 

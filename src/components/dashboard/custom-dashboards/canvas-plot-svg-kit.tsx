@@ -7,7 +7,11 @@ import {
   useState,
 } from "react";
 
-import { CHART_GRID, CHART_TICK } from "./canvas-chart-chrome";
+import {
+  CHART_GRID,
+  CHART_TICK,
+  CHART_TOOLTIP_BOX_CLASS,
+} from "./canvas-chart-chrome";
 
 /**
  * V1 chart language for the hand-drawn SVG scenes (scatter, matrix, hierarchy
@@ -21,8 +25,7 @@ export const SVG_AXIS_FILL = CHART_TICK.fill;
 export const SVG_GRID_STROKE = CHART_GRID.stroke;
 export const SVG_GRID_DASH = CHART_GRID.strokeDasharray;
 export const SVG_MARK_GAP = "var(--color-background)";
-export const SVG_TOOLTIP_CLASS =
-  "pointer-events-none absolute z-10 grid min-w-36 gap-1 border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-xl";
+export const SVG_TOOLTIP_CLASS = `pointer-events-none absolute z-10 ${CHART_TOOLTIP_BOX_CLASS}`;
 export const SVG_LEGEND_CLASS =
   "flex shrink-0 flex-wrap justify-center gap-x-4 gap-y-1 px-2 pt-1 text-xs text-muted-foreground";
 
@@ -172,23 +175,30 @@ export function svgTipFromText(text: string, color?: string): SvgTip {
 export function SvgTooltipBox({ tip }: { readonly tip: SvgTip }) {
   return (
     <>
-      <div className="font-medium">{tip.title}</div>
-      {tip.rows.map((row, index) => (
-        <div key={index} className="flex items-center justify-between gap-3">
-          {row.label || row.color ? (
-            <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
+      {tip.title ? <div className="font-medium">{tip.title}</div> : null}
+      {tip.rows.length ? (
+        <div className="grid gap-1.5">
+          {tip.rows.map((row, index) => (
+            <div key={index} className="flex w-full items-center gap-2">
               {row.color ? (
                 <span
-                  className="size-2 shrink-0"
+                  aria-hidden="true"
+                  className="inline-block size-[0.833em] shrink-0 rounded-none"
                   style={{ background: row.color }}
                 />
               ) : null}
-              {row.label}
-            </span>
-          ) : null}
-          <span className="font-mono tabular-nums">{row.value}</span>
+              <div className="flex min-w-0 flex-1 items-center justify-between gap-3 leading-none">
+                <span className="truncate text-muted-foreground">
+                  {row.label}
+                </span>
+                <span className="font-mono font-medium text-foreground tabular-nums">
+                  {row.value}
+                </span>
+              </div>
+            </div>
+          ))}
         </div>
-      ))}
+      ) : null}
     </>
   );
 }

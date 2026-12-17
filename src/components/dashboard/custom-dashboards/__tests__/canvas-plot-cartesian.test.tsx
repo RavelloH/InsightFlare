@@ -369,7 +369,9 @@ describe("Canvas plot rendered coordinates", () => {
       series: ["series"],
     });
     const barLegend = bars.slice(bars.indexOf("<ul"));
-    expect(barLegend).toContain('title="web"');
-    expect(barLegend).toContain('title="mobile"');
+    expect(barLegend).toContain(">web</span>");
+    expect(barLegend).toContain(">mobile</span>");
+    // Hover hints use the app tooltip, never the browser's native title.
+    expect(barLegend).not.toContain("title=");
   });
 });

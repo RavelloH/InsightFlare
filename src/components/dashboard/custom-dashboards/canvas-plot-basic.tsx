@@ -50,6 +50,7 @@ import {
   hasCanvasCompletePartition,
   sameCanvasDataset,
 } from "./canvas-view-model";
+import { HoverHint } from "./hover-hint";
 import {
   performanceStatusColor,
   PerformanceStatusIcon,
@@ -138,62 +139,87 @@ function MetricPlot(props: CanvasPlotProps) {
     if (model.presetId === "gauge")
       return (
         <div className="flex min-h-0 flex-1 flex-col justify-center px-4 pb-3 text-center">
-          <svg
-            viewBox="0 0 120 65"
-            role="img"
-            aria-label={valueLabel}
-            className="min-h-0 w-full flex-1"
-          >
-            <title>{valueLabel}</title>
-            <path
-              d="M 12 58 A 48 48 0 0 1 108 58"
-              pathLength={100}
-              fill="none"
-              stroke="var(--border)"
-              strokeWidth={8}
-            />
-            <path
-              d="M 12 58 A 48 48 0 0 1 108 58"
-              pathLength={100}
-              fill="none"
-              stroke={resolveCanvasColor()}
-              strokeWidth={8}
-              strokeDasharray={`${clamped * 100} 100`}
-            />
-            {(plotOptions.threshold ?? []).flatMap(({ value, color }, i) => {
-              const t = (value - domain.min) / (domain.max - domain.min);
-              if (!(t >= 0 && t <= 1)) return [];
-              const cos = Math.cos(t * Math.PI);
-              const sin = Math.sin(t * Math.PI);
-              return [
-                <line
-                  key={i}
-                  data-canvas-threshold
-                  x1={60 - 41 * cos}
-                  y1={58 - 41 * sin}
-                  x2={60 - 55 * cos}
-                  y2={58 - 55 * sin}
-                  stroke={resolveCanvasColor(color)}
-                  strokeWidth={1.5}
-                />,
-              ];
-            })}
-            {targetRatio != null && targetRatio >= 0 && targetRatio <= 1 ? (
-              <circle
-                cx={60 - 48 * Math.cos(targetRatio * Math.PI)}
-                cy={58 - 48 * Math.sin(targetRatio * Math.PI)}
-                r={3}
-                // A target is the card's own goal, drawn like the bullet and
-                // progress target lines; gold means period comparison only.
-                fill="var(--foreground)"
+          <HoverHint content={valueLabel}>
+            <svg
+              viewBox="0 0 120 65"
+              role="img"
+              aria-label={valueLabel}
+              className="min-h-0 w-full flex-1"
+            >
+              <path
+                d="M 12 58 A 48 48 0 0 1 108 58"
+                pathLength={100}
+                fill="none"
+                stroke="var(--border)"
+                strokeWidth={8}
               />
-            ) : null}
-          </svg>
+              <path
+                d="M 12 58 A 48 48 0 0 1 108 58"
+                pathLength={100}
+                fill="none"
+                stroke={resolveCanvasColor()}
+                strokeWidth={8}
+                strokeDasharray={`${clamped * 100} 100`}
+              />
+              {(plotOptions.threshold ?? []).flatMap(({ value, color }, i) => {
+                const t = (value - domain.min) / (domain.max - domain.min);
+                if (!(t >= 0 && t <= 1)) return [];
+                const cos = Math.cos(t * Math.PI);
+                const sin = Math.sin(t * Math.PI);
+                return [
+                  <line
+                    key={i}
+                    data-canvas-threshold
+                    x1={60 - 41 * cos}
+                    y1={58 - 41 * sin}
+                    x2={60 - 55 * cos}
+                    y2={58 - 55 * sin}
+                    stroke={resolveCanvasColor(color)}
+                    strokeWidth={1.5}
+                  />,
+                ];
+              })}
+              {targetRatio != null && targetRatio >= 0 && targetRatio <= 1 ? (
+                <circle
+                  cx={60 - 48 * Math.cos(targetRatio * Math.PI)}
+                  cy={58 - 48 * Math.sin(targetRatio * Math.PI)}
+                  r={3}
+                  // A target is the card's own goal, drawn like the bullet and
+                  // progress target lines; gold means period comparison only.
+                  fill="var(--foreground)"
+                />
+              ) : null}
+            </svg>
+          </HoverHint>
+          <HoverHint content={exactActual}>
+            <strong
+              data-canvas-scalar
+              className="min-w-0 break-all font-mono text-2xl font-semibold leading-none tracking-tight tabular-nums"
+              aria-label={exactActual}
+            >
+              <span
+                data-canvas-scalar-display
+                aria-hidden={exactActual ? true : undefined}
+              >
+                {actualText}
+              </span>
+              {exactActual ? (
+                <span className="sr-only">{exactActual}</span>
+              ) : null}
+            </strong>
+          </HoverHint>
+          <span className="mt-1.5 text-xs text-muted-foreground">
+            {domain.min} – {domain.max}
+            {targetText != null ? ` · ${targetText}` : ""}
+          </span>
+        </div>
+      );
+    return (
+      <div className="flex min-h-0 flex-1 flex-col justify-center gap-2 px-4 pb-3">
+        <HoverHint content={exactActual}>
           <strong
             data-canvas-scalar
             className="min-w-0 break-all font-mono text-2xl font-semibold leading-none tracking-tight tabular-nums"
-            title={exactActual}
-            aria-label={exactActual}
           >
             <span
               data-canvas-scalar-display
@@ -204,81 +230,64 @@ function MetricPlot(props: CanvasPlotProps) {
             {exactActual ? (
               <span className="sr-only">{exactActual}</span>
             ) : null}
+            {targetText != null ? (
+              <span className="text-sm font-normal tracking-normal text-muted-foreground">
+                {" "}
+                / {targetText}
+              </span>
+            ) : null}
           </strong>
-          <span className="mt-1.5 text-xs text-muted-foreground">
-            {domain.min} – {domain.max}
-            {targetText != null ? ` · ${targetText}` : ""}
-          </span>
-        </div>
-      );
-    return (
-      <div className="flex min-h-0 flex-1 flex-col justify-center gap-2 px-4 pb-3">
-        <strong
-          data-canvas-scalar
-          className="min-w-0 break-all font-mono text-2xl font-semibold leading-none tracking-tight tabular-nums"
-          title={valueLabel}
-        >
-          <span
-            data-canvas-scalar-display
-            aria-hidden={exactActual ? true : undefined}
+        </HoverHint>
+        <HoverHint content={valueLabel}>
+          <svg
+            role="img"
+            aria-label={valueLabel}
+            viewBox="0 0 100 12"
+            preserveAspectRatio="none"
+            className={
+              model.presetId === "bullet" ? "h-3 w-full" : "h-2 w-full"
+            }
           >
-            {actualText}
-          </span>
-          {exactActual ? <span className="sr-only">{exactActual}</span> : null}
-          {targetText != null ? (
-            <span className="text-sm font-normal tracking-normal text-muted-foreground">
-              {" "}
-              / {targetText}
-            </span>
-          ) : null}
-        </strong>
-        <svg
-          role="img"
-          aria-label={valueLabel}
-          viewBox="0 0 100 12"
-          preserveAspectRatio="none"
-          className={model.presetId === "bullet" ? "h-3 w-full" : "h-2 w-full"}
-        >
-          <title>{valueLabel}</title>
-          <rect width={100} height={12} fill="var(--muted)" />
-          <rect
-            y={model.presetId === "bullet" ? 3 : 0}
-            width={clamped * 100}
-            height={model.presetId === "bullet" ? 6 : 12}
-            fill={resolveCanvasColor()}
-            className="transition-[width] duration-300 ease-out motion-reduce:transition-none"
-          />
-          {/* Thresholds sit above the fill so they stay visible once passed. */}
-          {(plotOptions.threshold ?? []).flatMap(({ value, color }, i) => {
-            const x = (value - domain.min) / (domain.max - domain.min);
-            return x < 0 || x > 1
-              ? []
-              : [
-                  <line
-                    key={i}
-                    data-canvas-threshold
-                    x1={x * 100}
-                    x2={x * 100}
-                    y1={0}
-                    y2={12}
-                    stroke={resolveCanvasColor(color)}
-                    strokeWidth={2}
-                    vectorEffect="non-scaling-stroke"
-                  />,
-                ];
-          })}
-          {targetRatio != null && targetRatio >= 0 && targetRatio <= 1 ? (
-            <line
-              x1={targetRatio * 100}
-              x2={targetRatio * 100}
-              y1={0}
-              y2={12}
-              stroke="var(--foreground)"
-              strokeWidth={2}
-              vectorEffect="non-scaling-stroke"
+            <rect width={100} height={12} fill="var(--muted)" />
+            <rect
+              y={model.presetId === "bullet" ? 3 : 0}
+              width={clamped * 100}
+              height={model.presetId === "bullet" ? 6 : 12}
+              fill={resolveCanvasColor()}
+              className="transition-[width] duration-300 ease-out motion-reduce:transition-none"
             />
-          ) : null}
-        </svg>
+            {/* Thresholds sit above the fill so they stay visible once passed. */}
+            {(plotOptions.threshold ?? []).flatMap(({ value, color }, i) => {
+              const x = (value - domain.min) / (domain.max - domain.min);
+              return x < 0 || x > 1
+                ? []
+                : [
+                    <line
+                      key={i}
+                      data-canvas-threshold
+                      x1={x * 100}
+                      x2={x * 100}
+                      y1={0}
+                      y2={12}
+                      stroke={resolveCanvasColor(color)}
+                      strokeWidth={2}
+                      vectorEffect="non-scaling-stroke"
+                    />,
+                  ];
+            })}
+            {targetRatio != null && targetRatio >= 0 && targetRatio <= 1 ? (
+              <line
+                x1={targetRatio * 100}
+                x2={targetRatio * 100}
+                y1={0}
+                y2={12}
+                stroke="var(--foreground)"
+                strokeWidth={2}
+                vectorEffect="non-scaling-stroke"
+              />
+            ) : null}
+          </svg>
+        </HoverHint>
         {(ratio < 0 || ratio > 1) && (
           <span className="text-xs text-muted-foreground">
             {domain.min} – {domain.max}
@@ -372,22 +381,23 @@ function MetricPlot(props: CanvasPlotProps) {
     };
   });
   const scalar = (row: (typeof rows)[number], className: string) => (
-    <strong
-      data-canvas-scalar
-      title={row.exact ?? row.text}
-      className={cn(
-        "min-w-0 break-all font-mono font-semibold leading-none tracking-tight tabular-nums",
-        className,
-      )}
-    >
-      <span
-        data-canvas-scalar-display
-        aria-hidden={row.exact ? true : undefined}
+    <HoverHint content={row.exact}>
+      <strong
+        data-canvas-scalar
+        className={cn(
+          "min-w-0 break-all font-mono font-semibold leading-none tracking-tight tabular-nums",
+          className,
+        )}
       >
-        {row.text}
-      </span>
-      {row.exact ? <span className="sr-only">{row.exact}</span> : null}
-    </strong>
+        <span
+          data-canvas-scalar-display
+          aria-hidden={row.exact ? true : undefined}
+        >
+          {row.text}
+        </span>
+        {row.exact ? <span className="sr-only">{row.exact}</span> : null}
+      </strong>
+    </HoverHint>
   );
   const delta = (row: (typeof rows)[number], small: boolean) =>
     row.change !== null && row.base !== null ? (
@@ -398,9 +408,7 @@ function MetricPlot(props: CanvasPlotProps) {
         small={small}
       />
     ) : row.base !== null ? (
-      <span className="shrink-0 text-xs text-muted-foreground" title={row.base}>
-        {row.base}
-      </span>
+      <span className="shrink-0 text-xs text-muted-foreground">{row.base}</span>
     ) : null;
   // Migrated Web Vitals tiles read like V1: rated icon, rated trend colour.
   const rating =
@@ -465,12 +473,11 @@ function MetricPlot(props: CanvasPlotProps) {
                   : "items-center justify-between gap-2",
               )}
             >
-              <span
-                title={row.label}
-                className="min-w-0 truncate text-xs text-muted-foreground"
-              >
-                {row.label}
-              </span>
+              <HoverHint content={row.label} whenTruncated>
+                <span className="min-w-0 truncate text-xs text-muted-foreground">
+                  {row.label}
+                </span>
+              </HoverHint>
               <span className="flex shrink-0 items-baseline gap-1.5">
                 {scalar(row, stacked && !compact ? "text-lg" : "text-base")}
                 {delta(row, true)}
@@ -494,16 +501,17 @@ function MetricPlot(props: CanvasPlotProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="px-4">
-        <span
-          title={row.label}
-          className={
-            model.legacy
-              ? "sr-only"
-              : "mb-1.5 block min-w-0 truncate text-xs text-muted-foreground"
-          }
-        >
-          {row.label}
-        </span>
+        <HoverHint content={model.legacy ? null : row.label} whenTruncated>
+          <span
+            className={
+              model.legacy
+                ? "sr-only"
+                : "mb-1.5 block min-w-0 truncate text-xs text-muted-foreground"
+            }
+          >
+            {row.label}
+          </span>
+        </HoverHint>
         <p className="flex flex-wrap items-end gap-x-1.5 gap-y-1">
           {scalar(
             row,
@@ -785,9 +793,9 @@ function ShareRing({
               className="size-2 shrink-0"
               style={{ background: slice.color }}
             />
-            <span className="min-w-0 flex-1 truncate" title={slice.label}>
-              {slice.label}
-            </span>
+            <HoverHint content={slice.label} whenTruncated>
+              <span className="min-w-0 flex-1 truncate">{slice.label}</span>
+            </HoverHint>
             <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
               {percentFormatWithOneDecimal(locale, slice.share)}
             </span>
@@ -1136,24 +1144,32 @@ export function CanvasDataTable({
               >
                 {fields.map((f, index) => {
                   const cell = canvasFieldValue(f, row);
+                  const text = formatCanvasFieldCell(
+                    cell,
+                    locale,
+                    f,
+                    model.visual,
+                  );
+                  const exact = canvasRawNumericLabel(cell, f);
                   return (
-                    <td
+                    <HoverHint
                       key={f.ref.fieldId}
-                      data-value-state={cell.kind}
-                      className={cn(
-                        "max-w-60 truncate py-2 leading-5",
-                        edge(index),
-                        f.column.role === "measure" &&
-                          index > 0 &&
-                          "text-right font-mono",
-                      )}
-                      title={
-                        canvasRawNumericLabel(cell, f) ??
-                        formatCanvasFieldCell(cell, locale, f, model.visual)
-                      }
+                      content={exact ?? text}
+                      whenTruncated={exact == null || exact === text}
                     >
-                      {formatCanvasFieldCell(cell, locale, f, model.visual)}
-                    </td>
+                      <td
+                        data-value-state={cell.kind}
+                        className={cn(
+                          "max-w-60 truncate py-2 leading-5",
+                          edge(index),
+                          f.column.role === "measure" &&
+                            index > 0 &&
+                            "text-right font-mono",
+                        )}
+                      >
+                        {text}
+                      </td>
+                    </HoverHint>
                   );
                 })}
               </tr>

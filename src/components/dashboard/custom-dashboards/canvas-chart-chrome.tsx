@@ -10,6 +10,8 @@ import {
 } from "@/lib/dashboard/format";
 import type { Locale } from "@/lib/i18n/config";
 
+import { HoverHint } from "./hover-hint";
+
 /**
  * Shared V1 chart chrome for Canvas Recharts plots: the look of the original
  * time-series cards (`time-series-card.tsx`), extracted so every cartesian
@@ -106,7 +108,11 @@ export interface ChartTooltipRow {
   readonly value: string;
 }
 
-/** The V1 tooltip box: title, then a swatch, label and mono value per row. */
+/**
+ * The chart tooltip box: title, then a swatch, label and mono value per row.
+ * Same frame, spacing, swatch and value type as the design system's
+ * ChartTooltipContent, so canvas plots and Recharts plots hover alike.
+ */
 export function ChartTooltipBox({
   title,
   rows,
@@ -115,21 +121,38 @@ export function ChartTooltipBox({
   readonly rows: readonly ChartTooltipRow[];
 }) {
   return (
-    <div className="grid min-w-36 gap-1 border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-xl">
-      <div className="font-medium">{title}</div>
-      {rows.map((row) => (
-        <div key={row.key} className="flex items-center justify-between gap-3">
-          <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
-            <span
-              aria-hidden="true"
-              className="size-2 shrink-0"
-              style={{ background: row.color }}
-            />
-            <span className="truncate">{row.label}</span>
-          </span>
-          <span className="font-mono tabular-nums">{row.value}</span>
+    <div className={CHART_TOOLTIP_BOX_CLASS}>
+      {title ? <div className="font-medium">{title}</div> : null}
+      {rows.length ? (
+        <div className="grid gap-1.5">
+          {rows.map((row) => (
+            <ChartTooltipBoxRow key={row.key} row={row} />
+          ))}
         </div>
-      ))}
+      ) : null}
+    </div>
+  );
+}
+
+/** The frame every chart tooltip shares (design-system ChartTooltipContent). */
+export const CHART_TOOLTIP_BOX_CLASS =
+  "grid min-w-32 items-start gap-1.5 rounded-none border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-xl";
+
+/** One tooltip row: square swatch, muted label, mono value. */
+export function ChartTooltipBoxRow({ row }: { readonly row: ChartTooltipRow }) {
+  return (
+    <div className="flex w-full items-center gap-2">
+      <span
+        aria-hidden="true"
+        className="inline-block size-[0.833em] shrink-0 rounded-none"
+        style={{ background: row.color }}
+      />
+      <div className="flex min-w-0 flex-1 items-center justify-between gap-3 leading-none">
+        <span className="truncate text-muted-foreground">{row.label}</span>
+        <span className="font-mono font-medium text-foreground tabular-nums">
+          {row.value}
+        </span>
+      </div>
     </div>
   );
 }
@@ -183,9 +206,9 @@ export function ChartLegend({
         const content = (
           <>
             <ChartLegendSwatch color={item.color} dashed={item.dashed} />
-            <span className="max-w-48 truncate" title={item.label}>
-              {item.label}
-            </span>
+            <HoverHint content={item.label} whenTruncated>
+              <span className="max-w-48 truncate">{item.label}</span>
+            </HoverHint>
           </>
         );
         return (

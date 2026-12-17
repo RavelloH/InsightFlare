@@ -107,18 +107,24 @@ describe("Canvas chart gradients", () => {
 });
 
 describe("Canvas chart tooltip and legend", () => {
-  it("renders the V1 tooltip box with swatches and mono values", () => {
+  it("renders the design-system tooltip box with swatches and mono values", () => {
     const html = renderToStaticMarkup(
       <ChartTooltipBox
         title="Dec 14"
         rows={[{ key: "a", label: "Visitors", color: "blue", value: "1,234" }]}
       />,
     );
+    // Same frame as the UI kit's ChartTooltipContent, so Recharts and SVG
+    // cards show one tooltip.
     expect(html).toContain(
-      "grid min-w-36 gap-1 border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-xl",
+      "grid min-w-32 items-start gap-1.5 rounded-none border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-xl",
     );
-    expect(html).toContain('class="size-2 shrink-0" style="background:blue"');
-    expect(html).toContain('<span class="font-mono tabular-nums">1,234</span>');
+    expect(html).toContain(
+      'class="inline-block size-[0.833em] shrink-0 rounded-none" style="background:blue"',
+    );
+    expect(html).toContain(
+      '<span class="font-mono font-medium text-foreground tabular-nums">1,234</span>',
+    );
     expect(html).toContain(">Dec 14<");
   });
 

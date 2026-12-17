@@ -22,6 +22,7 @@ import { useGoalName, withGoalName } from "./card-data";
 import { CardShell } from "./card-shell";
 import { definitionLabel } from "./format";
 import { useHeaderComparison } from "./header-comparison";
+import { HoverHint } from "./hover-hint";
 import { formatSignedChange } from "./metric-card";
 import { useValuePresentation } from "./metric-card";
 import { useScalarSeries } from "./scalar-data";
@@ -111,12 +112,9 @@ function MetricRow({
         className="flex shrink-0 items-baseline gap-1.5"
       >
         {status === "realtime-limited" ? (
-          <span
-            className="text-xs text-muted-foreground"
-            title={messages.realtime.presenceUnavailable}
-          >
-            —
-          </span>
+          <HoverHint content={messages.realtime.presenceUnavailable}>
+            <span className="text-xs text-muted-foreground">—</span>
+          </HoverHint>
         ) : status === "error" || status === "unsupported" ? (
           <span className="text-xs text-muted-foreground">—</span>
         ) : status === "loading" ? (
@@ -208,13 +206,14 @@ export function MetricListCard({
                     slot.type?.definitionId ?? "",
                   )}
               </span>
-              <span
-                className="shrink-0 text-xs text-muted-foreground"
-                title={messages.customDashboards.card.unavailable}
-                aria-label={messages.customDashboards.card.unavailable}
-              >
-                {"\u2014"}
-              </span>
+              <HoverHint content={messages.customDashboards.card.unavailable}>
+                <span
+                  className="shrink-0 text-xs text-muted-foreground"
+                  aria-label={messages.customDashboards.card.unavailable}
+                >
+                  {"\u2014"}
+                </span>
+              </HoverHint>
             </li>
           ) : (
             <MetricRow

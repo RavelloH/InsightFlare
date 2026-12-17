@@ -19,6 +19,7 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
 import { useCalculatedSeries } from "./calc-data";
+import { ChartTooltipBox } from "./canvas-chart-chrome";
 import { useBindingContext, useGoalName, withGoalName } from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
 import { useHeaderComparison } from "./header-comparison";
@@ -305,28 +306,17 @@ export function TimeSeriesCard({
                 cursor={false}
                 content={({ active, payload, label: timestamp }) =>
                   active && payload?.length ? (
-                    <div className="grid min-w-36 gap-1 border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-xl">
-                      <div className="font-medium">
-                        {formatTick(Number(timestamp))}
-                      </div>
-                      {payload.map((entry) => (
-                        <div
-                          key={String(entry.dataKey)}
-                          className="flex items-center justify-between gap-3"
-                        >
-                          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                            <span
-                              className="size-2"
-                              style={{ background: entry.color }}
-                            />
-                            {config[String(entry.dataKey)]?.label}
-                          </span>
-                          <span className="font-mono tabular-nums">
-                            {formatValue(Number(entry.value))}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
+                    <ChartTooltipBox
+                      title={formatTick(Number(timestamp))}
+                      rows={payload.map((entry) => ({
+                        key: String(entry.dataKey),
+                        label: String(
+                          config[String(entry.dataKey)]?.label ?? entry.dataKey,
+                        ),
+                        color: String(entry.color),
+                        value: formatValue(Number(entry.value)),
+                      }))}
+                    />
                   ) : null
                 }
               />
