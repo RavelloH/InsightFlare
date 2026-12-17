@@ -30,14 +30,20 @@ export const toolDetails = {
         "Only with type=site or project; required for OAuth project discovery.",
       resourceType:
         "Required for type=resource. goal/funnel/saved_filter/annotation use site subject; dashboard uses personal/team subject.",
+      queryType:
+        "For metric, dimension or capability, restrict to a supported query. An explicit explore capability includes target-resolved detailed limits.",
+      source:
+        "For Explore metric/dimension only: visit or event. Discover returns predefined Visit metrics and numeric field identifiers, or Event aggregate operations, count entities and permitted payload types. Dimension uses specify supported grains.",
       search: "Search returned catalog entries or names.",
-      cursor: "Continuation from the same discovery type, search and subject.",
+      cursor:
+        "Continuation from the same discovery type, queryType, source, search and subject.",
       limit: "Bound the page; use items or sites/teams as documented.",
     },
     result:
       "Project discovery returns items and pagination.nextCursor; search name/domain/private slug. Site/team discovery returns sites/teams with cursor. Concrete resources include identifiers and a continuation. Static catalogs return paged items, hasMore and cursor. Capability items include their query subject and requiredScopes; effectiveScopes describes target-resolved access when a subject is supplied.",
     limitations: [
       "Static definitions and visible tools are not proof that every operation or binding is authorized.",
+      "Metric/dimension entries distinguish selectable input identifiers from result-only fields in uses. Use queryType to avoid mixing namespaces. Consult each use meaning, field path and grain; generic metric IDs may have different semantics in different queries. Additive only over disjoint observations; never sum unique counts across overlapping groups.",
     ],
   },
   get_help: {
@@ -90,7 +96,7 @@ export const toolDetails = {
         "1–8 query requests with unique id; each uses the query contract except Explore, which must use query directly.",
     },
     result:
-      "asOf (epoch ms), partial and results array in input order with caller id and ok per item. Successful items contain value (the normal query result); failed items contain error. Match by id, inspect ok, and retry only failed reads. Oversized results may be replaced with response_too_large.",
+      "asOf (epoch ms), partial and results array in input order with caller id and ok per item. Successful items contain value (the normal query result); failed items contain error. Match by id, inspect ok, and retry only failed reads. Oversized results may be replaced with response_too_large. Inspect recovery/help on failed items when present.",
     limitations: [
       "Shared clock is not a database snapshot. Concurrency, weighted query cost, deadline and response size are bounded; 8 expensive queries may exceed the weight budget. Do not batch dependent operations.",
     ],

@@ -28,7 +28,10 @@ import {
   throwMcpAnalyticsError,
 } from "@/lib/mcp/errors";
 import { runExtra } from "@/lib/mcp/operations";
-import { projectQueryResult } from "@/lib/mcp/query-result";
+import {
+  projectComparisonBreakdown,
+  projectQueryResult,
+} from "@/lib/mcp/query-result";
 import { runSavedFilter } from "@/lib/mcp/saved-filter-resource";
 import {
   encodePageCursor,
@@ -58,6 +61,42 @@ function fixture() {
   return { db, env: { DB: createSqliteD1Database(db), ...secrets } as Env };
 }
 describe("MCP boundary errors", () => {
+  it("projects the selected comparison breakdown metrics without changing row order or the provider page", () => {
+    const row = {
+      key: "US",
+      label: "United States",
+      current: { views: 10, sessions: 6, visitors: 5 },
+      reference: { views: 8, sessions: 3, visitors: 2 },
+      change: {
+        views: { absolute: 2, relative: 0.25 },
+        sessions: { absolute: 3, relative: 1 },
+        visitors: { absolute: 3, relative: 1.5 },
+      },
+    };
+    const data = {
+      items: [row, { ...row, key: "CN", label: "China" }],
+      complete: true,
+      pagination: {
+        limit: 2,
+        returned: 2,
+        hasMore: true,
+        nextCursor: "opaque",
+      },
+    };
+    const projected = projectComparisonBreakdown(data, ["sessions"]);
+    expect(projected.items).toEqual(
+      data.items.map(({ key, label }) => ({
+        key,
+        label,
+        current: { sessions: 6 },
+        reference: { sessions: 3 },
+        change: { sessions: { absolute: 3, relative: 1 } },
+      })),
+    );
+    expect(projected.pagination).toEqual(data.pagination);
+    expect(projected.complete).toBe(true);
+    expect(row.current.views).toBe(10);
+  });
   it("preserves public errors and hides arbitrary private messages", () => {
     const parsed = z.string().safeParse(42);
     expect(parsed.success).toBe(false);
@@ -88,6 +127,42 @@ describe("MCP boundary errors", () => {
         { path: ["name"], reason: "custom" },
         { path: ["count"], reason: "invalid_type" },
       ],
+    });
+    expect(
+      describeMcpError(parsed.error, "query", { type: "breakdown" }).help,
+    ).toEqual({
+      topic: "query",
+      item: "breakdown",
+      detail: "schema",
+    });
+    expect(
+      describeMcpError(parsed.error, "query", { type: "secret-value" }).help,
+    ).not.toHaveProperty("item");
+    expect(
+      describeMcpError(Error("budget_exceeded"), "query_batch"),
+    ).toMatchObject({
+      code: "budget_exceeded",
+      recovery: expect.any(String),
+      help: { topic: "query_batch", detail: "full" },
+    });
+    expect(
+      describeMcpError(Error("invalid_filter"), "query", { type: "explore" }),
+    ).toMatchObject({
+      recovery: expect.stringContaining("mode=validate"),
+      help: { topic: "query", item: "explore" },
+    });
+    const missing = z
+      .object({ params: z.object({ dimension: z.enum(["country"]) }) })
+      .safeParse({ params: {} });
+    if (missing.success) throw Error("expected invalid input");
+    expect(
+      describeMcpError(missing.error, "query", {
+        type: "breakdown",
+        params: {},
+      }),
+    ).toMatchObject({
+      issues: [{ path: ["params", "dimension"], reason: "required" }],
+      help: { topic: "query", item: "breakdown", detail: "schema" },
     });
     expect(JSON.stringify(result)).not.toContain("secret");
     expect(JSON.stringify(result)).not.toContain("PRIVATE_SQL");

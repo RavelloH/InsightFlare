@@ -6,8 +6,13 @@ import { queryGuides } from "@/lib/agent/help/query-guides";
 import { toolDescriptions } from "@/lib/agent/help/tool-descriptions";
 import { toolDetails } from "@/lib/agent/help/tool-details";
 import { toolGuides } from "@/lib/agent/help/tool-guides";
-import { readAgentSkill, skillDirectory } from "@/lib/agent/skills/registry";
+import {
+  readAgentSkill,
+  skillDirectory,
+  skillMatchesSearch,
+} from "@/lib/agent/skills/registry";
 
+import { MCP_BATCH_POLICY, mcpQueryExecution } from "./batch-policy";
 import {
   allowedQueryTypes,
   filterFields,
@@ -27,6 +32,36 @@ import {
   goalWriteSchemas,
   requiredScopes,
 } from "./operations";
+
+const queryCommonHelp = {
+  result_envelope: {
+    summary: "Interpret and select query response data.",
+    notes: [
+      "Execute returns data and meta, including queryType, operation, subject, plannedScope, resolvedRange (except realtime), and provider metadata.",
+      "Optional resultFields selects exact top-level data keys after execution and authorization. Pagination and meta are preserved. Empty [] keeps metadata and pagination. Unknown keys fail at execution. Selection does not reduce provider work.",
+      "Validate/explain do not read observed data or verify projected keys. For numerical results use execute.",
+    ],
+  },
+  execution: {
+    summary: "Validation, explanation and execution.",
+    notes: [
+      "Validate checks input, target, range and filter plan. Explain adds logical scope and source requirements; neither guarantees cost, resource data, precision or physical source.",
+      "Execute returns observed data. Check meta and report the effective range, scope, data source, precision and pagination.",
+    ],
+  },
+  batching: {
+    summary: "Plan independent reads within the actual MCP budget.",
+    budget: MCP_BATCH_POLICY,
+    notes: [
+      "Check per-query execution weights in discover(capability). Explore must use query directly.",
+      "Sum weights before submitting independent queries. The shared clock is not a database snapshot. Retry only failed items and reduce result size or range if necessary.",
+    ],
+    related: [
+      { topic: "query_batch", detail: "full" },
+      { topic: "errors", detail: "full" },
+    ],
+  },
+};
 
 export function mcpAuthorizationHints() {
   return {
@@ -81,10 +116,17 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
   const topics = helpTopics.filter(
     (entry) => !entry.requires || visible(entry.requires, principal),
   );
-  function page<T extends { id: string }>(entries: readonly T[]) {
+  function page<T extends { id: string }>(
+    entries: readonly T[],
+    matcher?: (id: string, search: string) => boolean,
+  ) {
     const q = search?.trim().toLowerCase();
     const matches = entries.filter(
-      (entry) => !q || JSON.stringify(entry).toLowerCase().includes(q),
+      (entry) =>
+        !q ||
+        (matcher
+          ? matcher(entry.id, q)
+          : JSON.stringify(entry).toLowerCase().includes(q)),
     );
     const index = cursor
       ? matches.findIndex((entry) => entry.id === cursor)
@@ -111,12 +153,19 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
     if (!selectedItem)
       return {
         skills: page(
-          skillDirectory().map((entry) => ({
+          skillDirectory().map(({ tools: skillTools, ...entry }) => ({
             ...entry,
-            availableTools:
-              entry.tools?.filter((name) => visible(name, principal)) ?? [],
+            ...(detail === "full"
+              ? {
+                  tools: skillTools,
+                  availableTools:
+                    skillTools?.filter((name) => visible(name, principal)) ??
+                    [],
+                }
+              : {}),
             help: { topic: "skills", item: entry.id },
           })),
+          skillMatchesSearch,
         ),
       };
     const skill = readAgentSkill(selectedItem, "mcp");
@@ -135,13 +184,24 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
       ...(detail === "brief"
         ? {
             mcp: skill.mcp
-              ? { tools: skill.mcp.tools, queries: skill.mcp.queries }
+              ? {
+                  tools: skill.mcp.tools,
+                  queries: skill.mcp.queries,
+                  limitations: skill.mcp.limitations,
+                }
               : undefined,
           }
         : {}),
     };
   }
   if (tool && !visible(tool, principal)) throw Error("denied");
+  if (
+    topic === "query" &&
+    selectedItem &&
+    Object.hasOwn(queryCommonHelp, selectedItem)
+  ) {
+    return queryCommonHelp[selectedItem as keyof typeof queryCommonHelp];
+  }
   if (topic === "query" && selectedItem) {
     const parsed = queryTypes.safeParse(selectedItem);
     if (!parsed.success) throw Error("invalid_topic");
@@ -163,6 +223,7 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
         : {}),
       scope: registry[key].scope,
       summary: guide.summary,
+      execution: mcpQueryExecution(key),
       ...(key === "explore" && detail === "full"
         ? { capabilities: describeExplore(principal) }
         : {}),
@@ -189,8 +250,10 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
               mode: "execute",
             },
             resultEnvelope:
-              "Execute returns data and meta (queryType, operation, subject, plannedScope, resolvedRange except realtime, provider metadata). Optional resultFields selects exact top-level data keys after execution; pagination and meta are preserved. For example select current/reference/change without trend in comparison. Empty [] keeps metadata and pagination. Validate/explain do not return observed data or verify projected keys. For numerical results use mode=execute.",
+              "Execute returns data and meta. Use resultFields to select top-level keys; pagination and meta are retained. Validate/explain do not execute.",
             related: [
+              { topic: "query", item: "result_envelope" },
+              { topic: "query", item: "execution" },
               { topic: "time_ranges" },
               { topic: "metrics" },
               { topic: "filter" },
@@ -273,6 +336,7 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
       ? {
           ...toolGuides[tool],
           ...toolDetails[tool],
+          ...(tool === "query_batch" ? { budget: MCP_BATCH_POLICY } : {}),
           prerequisites:
             Object.hasOwn(extra, tool) && tool !== "get_resource"
               ? requiredScopes(extra[tool as Extra].scope)
@@ -318,6 +382,10 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
       : {}),
     ...(tool === "query" && detail !== "schema"
       ? {
+          guides: Object.keys(queryCommonHelp).map((item) => ({
+            item,
+            help: { topic: "query", item },
+          })),
           queries: page(
             allowedTypes.map((id) => ({
               id,

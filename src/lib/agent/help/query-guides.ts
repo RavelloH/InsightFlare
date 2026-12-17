@@ -35,7 +35,7 @@ export const queryGuides = {
   comparison_breakdown: guide(
     "Inspect how a dimension contributes to a change between cohorts or periods.",
     { reference, dimension: "geo.country", metrics: ["views"] },
-    "Dimension cells do not establish causes. Follow pagination and do not add distinct counts.",
+    "Only views, sessions and visitors are supported; rows contain the selected counts. For ratios or other metrics use comparison with a segment filter or Explore. Follow pagination and do not add distinct counts.",
   ),
   performance_breakdown: guide(
     "Break down web performance by country.",
