@@ -1,3 +1,4 @@
+import type { DataShape } from "@/lib/custom-dashboards/contract/config";
 import type {
   PresetCategory,
   PresetId,
@@ -22,4 +23,21 @@ export function canvasChartLabel(preset: PresetId, locale: Locale) {
 export function canvasCopy(locale: Locale, key: CanvasCopyKey) {
   const messages: AppMessages = getRuntimeMessages(locale);
   return messages.customDashboards.canvas.editor[key];
+}
+/** A preset's field role; a role without copy shows its id. */
+export function canvasRoleLabel(role: string, locale: Locale) {
+  const messages: AppMessages = getRuntimeMessages(locale);
+  const roles: Readonly<Record<string, string | undefined>> =
+    messages.customDashboards.canvas.roles;
+  return roles[role] ?? role;
+}
+export function canvasShapeLabel(shape: DataShape, locale: Locale) {
+  const messages: AppMessages = getRuntimeMessages(locale);
+  return messages.customDashboards.canvas.shapes[shape];
+}
+export type CanvasChoice = keyof CanvasMessages["choices"];
+/** Wording for a style option's value, such as a legend that is shown. */
+export function canvasChoiceLabel(choice: CanvasChoice, locale: Locale) {
+  const messages: AppMessages = getRuntimeMessages(locale);
+  return messages.customDashboards.canvas.choices[choice];
 }

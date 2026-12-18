@@ -21,7 +21,11 @@ import {
 import { newEditorId } from "@/lib/custom-dashboards/editor/draft";
 import type { Locale } from "@/lib/i18n/config";
 
-import { canvasCopy } from "./canvas-editor-copy";
+import {
+  type CanvasChoice,
+  canvasChoiceLabel,
+  canvasCopy,
+} from "./canvas-editor-copy";
 
 type Preset = Extract<VisualizationV2, { mode: "preset" }>;
 type Spec = Extract<VisualizationV2, { mode: "spec" }>;
@@ -124,12 +128,17 @@ export function CanvasPresetControls({
   const mentionsTarget = ["gauge", "bullet", "progress"].includes(
     visual.presetId,
   );
+  const choices = (values: readonly CanvasChoice[]) =>
+    values.map((value) => ({
+      value,
+      label: canvasChoiceLabel(value, locale),
+    }));
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <Picker
         label={canvasCopy(locale, "legend")}
         value={options.legend ?? "auto"}
-        choices={["auto", "show", "hide"]}
+        choices={choices(["auto", "show", "hide"])}
         onChange={(legend) => {
           if (legend === "auto" || legend === "show" || legend === "hide")
             set({ legend });
@@ -139,7 +148,7 @@ export function CanvasPresetControls({
         <Picker
           label={canvasCopy(locale, "labels")}
           value={options.labels ?? "auto"}
-          choices={["auto", "always", "never"]}
+          choices={choices(["auto", "always", "never"])}
           onChange={(labels) => {
             if (labels === "auto" || labels === "always" || labels === "never")
               set({ labels });
@@ -150,7 +159,7 @@ export function CanvasPresetControls({
         <Picker
           label={canvasCopy(locale, "orientation")}
           value={options.orientation ?? "vertical"}
-          choices={["horizontal", "vertical"]}
+          choices={choices(["horizontal", "vertical"])}
           onChange={(orientation) => {
             if (orientation === "horizontal" || orientation === "vertical")
               set({ orientation });
@@ -161,13 +170,13 @@ export function CanvasPresetControls({
         <Picker
           label={canvasCopy(locale, "stack")}
           value={options.stack ?? "none"}
-          choices={[
+          choices={choices([
             "none",
             "grouped",
             "stacked",
             "percent",
-            ...(visual.presetId === "streamgraph" ? ["stream"] : []),
-          ]}
+            ...(visual.presetId === "streamgraph" ? (["stream"] as const) : []),
+          ])}
           onChange={(stack) => {
             if (
               stack === "none" ||

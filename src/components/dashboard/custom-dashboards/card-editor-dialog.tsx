@@ -57,10 +57,7 @@ import {
   dataDefinition,
   definitionsForShape,
 } from "@/lib/custom-dashboards/contract/definitions";
-import {
-  CARD_SIZE_SPANS,
-  type CardSize,
-} from "@/lib/custom-dashboards/contract/sizes";
+import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import {
   cardIssues,
   VISUALIZATIONS,
@@ -93,6 +90,7 @@ import { siteGoalsQueryOptions } from "./card-data";
 import {
   CardEditorFrame,
   CardEditorPreview,
+  CardSizeTiles,
   FormSection,
 } from "./card-editor-frame";
 import { CardRenderer } from "./card-renderer";
@@ -905,7 +903,6 @@ export function CardEditorDialog({
         (binding.range && !bindingRangeSchema.safeParse(binding.range).success),
     ) &&
     !missingReferences(draft);
-  const sizeLabelId = useId();
   const update = (patch: Partial<CardDraft>) =>
     setDraft((current) => ({ ...current, ...patch }));
   const updateBinding = (id: string, patch: Partial<BindingDraft>) =>
@@ -1287,54 +1284,13 @@ export function CardEditorDialog({
                 </div>
               </AutoTransition>
             </AutoResizer>
-            <Field>
-              <FieldLabel id={sizeLabelId}>{editor.size}</FieldLabel>
-              <div
-                role="radiogroup"
-                aria-labelledby={sizeLabelId}
-                className="flex flex-wrap gap-2"
-              >
-                {visualization.sizes.map((item) => {
-                  const shape = CARD_SIZE_SPANS[item];
-                  const selected = draft.size === item;
-                  return (
-                    <button
-                      key={item}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      onClick={() => update({ size: item })}
-                      className={cn(
-                        "flex items-center gap-2 border px-2.5 py-2 text-xs transition-colors focus-visible:outline-1 focus-visible:outline-ring",
-                        selected
-                          ? "border-primary bg-primary/5 text-foreground"
-                          : "border-border text-muted-foreground hover:bg-muted/40 hover:text-foreground",
-                      )}
-                    >
-                      <span
-                        aria-hidden
-                        className="grid gap-0.5"
-                        style={{
-                          gridTemplateColumns: "repeat(2, 0.5rem)",
-                          gridTemplateRows: "repeat(2, 0.5rem)",
-                        }}
-                      >
-                        <span
-                          className={cn(
-                            selected ? "bg-primary" : "bg-muted-foreground/50",
-                          )}
-                          style={{
-                            gridColumn: `span ${shape.columns}`,
-                            gridRow: `span ${shape.rows}`,
-                          }}
-                        />
-                      </span>
-                      {(copy.sizes as Record<string, string>)[item] ?? item}
-                    </button>
-                  );
-                })}
-              </div>
-            </Field>
+            <CardSizeTiles
+              label={editor.size}
+              sizes={visualization.sizes}
+              value={draft.size}
+              sizeLabels={copy.sizes}
+              onChange={(size) => update({ size })}
+            />
           </FormSection>
         </>
       }

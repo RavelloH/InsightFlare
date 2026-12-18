@@ -24,8 +24,10 @@ import {
   RiCloseLine,
   RiRefreshLine,
 } from "@remixicon/react";
+import { useQuery } from "@tanstack/react-query";
 
 import { FilterEditor } from "@/components/dashboard/filters/filter-editor";
+import { rangeLabel } from "@/components/dashboard/shell/dashboard-header-controls/range";
 import { canvasTransformSchema } from "@/lib/analytics/canvas-transforms-schema";
 import type { ColumnRef, DatasetColumn } from "@/lib/analytics/dataset";
 import type { CanvasCardSelection } from "@/lib/custom-dashboards/client/api";
@@ -58,8 +60,10 @@ import {
   putCanvasCard,
 } from "@/lib/custom-dashboards/editor/canvas-draft";
 import { newEditorId } from "@/lib/custom-dashboards/editor/draft";
+import { fetchFunnels } from "@/lib/dashboard/client/data";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+import { formatI18nTemplate } from "@/lib/i18n/template";
 import { cn } from "@/lib/utils";
 
 import { useCanvasCardData } from "./canvas-card";
@@ -71,6 +75,8 @@ import {
   canvasCategoryLabel,
   canvasChartLabel,
   canvasCopy,
+  canvasRoleLabel,
+  canvasShapeLabel,
 } from "./canvas-editor-copy";
 import { CanvasExploreControls } from "./canvas-explore-controls";
 import { CanvasLegacyFormulaControl } from "./canvas-legacy-formula-control";
@@ -85,9 +91,11 @@ import {
   CanvasSpecControls,
   makeCanvasSpec,
 } from "./canvas-visual-controls";
+import { siteGoalsQueryOptions } from "./card-data";
 import {
   CardEditorFrame,
   CardEditorPreview,
+  CardSizeTiles,
   FormSection,
 } from "./card-editor-frame";
 import type { SourceCatalog } from "./source-catalog";
@@ -270,19 +278,21 @@ function Option({
   label,
   value,
   options,
+  placeholder,
   onChange,
 }: {
   readonly label: string;
   readonly value: string;
   readonly options: readonly { id: string; label: string }[];
+  readonly placeholder?: string;
   readonly onChange: (value: string) => void;
 }) {
   return (
-    <Label className="grid gap-1.5">
+    <Label className="grid min-w-0 gap-1.5">
       <span>{label}</span>
       <Select value={value} onValueChange={onChange}>
         <SelectTrigger aria-label={label}>
-          <SelectValue />
+          <SelectValue placeholder={placeholder} />
         </SelectTrigger>
         <SelectContent>
           {options.map((item) => (
@@ -349,6 +359,7 @@ function JsonEditor({
 
 function QueryEditor({
   query,
+  index,
   catalog,
   messages,
   mode,
@@ -357,6 +368,8 @@ function QueryEditor({
   onRemove,
 }: {
   readonly query: DashboardQueryV2;
+  /** Position in the card, from 0; the form names queries by it. */
+  readonly index: number;
   readonly catalog: SourceCatalog;
   readonly messages: AppMessages;
   readonly mode: Mode;
@@ -392,15 +405,38 @@ function QueryEditor({
         : `team:${query.source.teamId}`;
   const fixedDefinition =
     query.kind === "fixed" ? DATA_DEFINITIONS[query.definitionId] : undefined;
+  const params = fixedDefinition?.params ?? [];
+  const goals = useQuery(
+    siteGoalsQueryOptions(siteId ?? "", params.includes("goal")),
+  );
+  const funnels = useQuery({
+    queryKey: ["custom-dashboard", "editor-funnels", siteId ?? ""],
+    queryFn: ({ signal }) => fetchFunnels(siteId ?? "", { signal }),
+    enabled: Boolean(siteId) && params.includes("funnel"),
+    staleTime: 60_000,
+  });
+  const editor = messages.customDashboards.editor;
+  const definitionLabels: Readonly<Record<string, string | undefined>> =
+    messages.customDashboards.definitions;
   const sourceLabelOptions = sourceOptions.some(({ id }) => id === sourceKey)
     ? sourceOptions
     : [{ id: sourceKey, label: catalog.label(query.source) }, ...sourceOptions];
   return (
     <section className="grid gap-3 border border-border p-3">
-      <div className="flex items-center justify-between gap-2">
-        <span className="font-mono text-xs text-muted-foreground">
-          {query.id} · {copy(query.kind)}
-        </span>
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <div className="flex min-w-0 items-baseline gap-2">
+          <span className="shrink-0 text-sm font-medium">
+            {formatI18nTemplate(copy("queryLabel"), { index: index + 1 })}
+          </span>
+          <span className="truncate text-xs text-muted-foreground">
+            {catalog.label(query.source)} · {copy(query.kind)}
+          </span>
+          {mode === "advanced" ? (
+            <span className="shrink-0 font-mono text-xs text-muted-foreground">
+              {query.id}
+            </span>
+          ) : null}
+        </div>
         <Button
           type="button"
           size="icon-xs"
@@ -458,9 +494,12 @@ function QueryEditor({
                   label: messages.customDashboards.editor.dateInherit,
                 },
                 ...(query.context.range?.preset === "custom"
-                  ? [{ id: "custom", label: "custom" }]
+                  ? [{ id: "custom", label: rangeLabel(messages, "custom") }]
                   : []),
-                ...DASHBOARD_RANGE_PRESETS.map((id) => ({ id, label: id })),
+                ...DASHBOARD_RANGE_PRESETS.map((id) => ({
+                  id,
+                  label: rangeLabel(messages, id),
+                })),
               ]}
               onChange={(value) => {
                 const preset = DASHBOARD_RANGE_PRESETS.find(
@@ -480,12 +519,12 @@ function QueryEditor({
               label={copy("comparison")}
               value={query.context.comparison ?? "inherit"}
               options={[
-                {
-                  id: "inherit",
-                  label: messages.customDashboards.editor.dateInherit,
-                },
+                { id: "inherit", label: copy("comparisonInherit") },
                 { id: "off", label: copy("none") },
-                { id: "previous", label: "previous" },
+                {
+                  id: "previous",
+                  label: messages.dashboardHeader.previousPeriod,
+                },
               ]}
               onChange={(value) => {
                 if (
@@ -515,7 +554,7 @@ function QueryEditor({
                 )
                 .map((definition) => ({
                   id: definition.id,
-                  label: definition.id,
+                  label: definitionLabels[definition.id] ?? definition.id,
                 }))}
               onChange={(value) => {
                 const definition = DATA_DEFINITIONS[value];
@@ -533,11 +572,11 @@ function QueryEditor({
               }}
             />
             <Option
-              label={copy("dimensions")}
+              label={copy("shape")}
               value={query.shape}
               options={(fixedDefinition?.shapes ?? []).map((id) => ({
                 id,
-                label: id,
+                label: canvasShapeLabel(id, locale),
               }))}
               onChange={(next) => {
                 const shape = fixedDefinition?.shapes.find(
@@ -546,15 +585,61 @@ function QueryEditor({
                 if (shape) onChange({ ...query, shape });
               }}
             />
+            {params.map((param) => {
+              if (param !== "goal" && param !== "funnel") return null;
+              const key = param === "goal" ? "goalId" : "funnelId";
+              const label = param === "goal" ? editor.goal : editor.funnel;
+              const current = String(query.sourceParams[key] ?? "");
+              const setParam = (value: string) =>
+                onChange({
+                  ...query,
+                  sourceParams: { ...query.sourceParams, [key]: value },
+                });
+              // Goals and funnels belong to one site; a team source keeps
+              // the plain id field.
+              if (!siteId)
+                return (
+                  <Label key={key} className="grid gap-1.5">
+                    <span>{label}</span>
+                    <Input
+                      value={current}
+                      onChange={(event) => setParam(event.target.value)}
+                    />
+                  </Label>
+                );
+              const items = (
+                param === "goal"
+                  ? (goals.data?.data.items ?? [])
+                  : (funnels.data?.data.items ?? [])
+              ).map((item) => ({ id: item.id, label: item.name }));
+              return (
+                <Option
+                  key={key}
+                  label={label}
+                  value={current}
+                  placeholder={
+                    param === "goal"
+                      ? editor.goalPlaceholder
+                      : editor.funnelPlaceholder
+                  }
+                  options={
+                    !current || items.some((item) => item.id === current)
+                      ? items
+                      : [{ id: current, label: current }, ...items]
+                  }
+                  onChange={setParam}
+                />
+              );
+            })}
           </>
         ) : null}
         {query.kind === "explore" && siteId ? (
           <Option
-            label={copy("explore")}
+            label={copy("exploreSource")}
             value={query.definition.source}
             options={[
-              { id: "visit", label: "Visit" },
-              { id: "event", label: "Event" },
+              { id: "visit", label: copy("sourceVisit") },
+              { id: "event", label: copy("sourceEvent") },
             ]}
             onChange={(source) => {
               const next = makeCanvasQuery(
@@ -575,28 +660,6 @@ function QueryEditor({
           onChange={onChange}
         />
       ) : null}
-      {fixedDefinition?.params?.map((param) => {
-        if (query.kind !== "fixed" || (param !== "goal" && param !== "funnel"))
-          return null;
-        const key = param === "goal" ? "goalId" : "funnelId";
-        return (
-          <Label key={key} className="grid gap-1.5">
-            <span>{key}</span>
-            <Input
-              value={String(query.sourceParams[key] ?? "")}
-              onChange={(event) =>
-                onChange({
-                  ...query,
-                  sourceParams: {
-                    ...query.sourceParams,
-                    [key]: event.target.value,
-                  },
-                })
-              }
-            />
-          </Label>
-        );
-      })}
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
@@ -653,11 +716,14 @@ function QueryEditor({
 function Mapping({
   visual,
   fields,
+  datasetLabel,
   locale,
   onChange,
 }: {
   readonly visual: PresetVisual;
   readonly fields: readonly { datasetId: string; column: DatasetColumn }[];
+  /** Names a dataset the way the form names its query. */
+  readonly datasetLabel: (datasetId: string) => string;
   readonly locale: Locale;
   readonly onChange: (visual: PresetVisual) => void;
 }) {
@@ -666,24 +732,38 @@ function Mapping({
   const preset = getCanvasPreset(visual.presetId);
   const encode = (ref: ColumnRef) =>
     JSON.stringify([ref.datasetId, ref.fieldId]);
+  // With one dataset the field name says enough; with more, it says which.
+  const manyDatasets = new Set(fields.map((field) => field.datasetId)).size > 1;
+  const fieldLabel = (datasetId: string, text: string) =>
+    manyDatasets ? `${datasetLabel(datasetId)} · ${text}` : text;
   if (!preset) return null;
   return (
-    <div className="grid gap-3">
-      <h3 className="text-sm font-semibold">{copy("mapping")}</h3>
+    <FormSection title={copy("mapping")}>
       {!fields.length && Object.keys(preset.roles).length > 0 ? (
         <p className="text-sm text-muted-foreground">{copy("dataFirst")}</p>
       ) : null}
       {Object.entries(preset.roles).map(([role, rule]) => {
         const selected = visual.bindings[role] ?? [];
+        const roleLabel = canvasRoleLabel(role, locale);
         const existing = selected.map((ref) => ({
           id: encode(ref),
-          label: `${ref.datasetId} · ${ref.fieldId}`,
+          label: fieldLabel(
+            ref.datasetId,
+            fields.find(
+              (field) =>
+                field.datasetId === ref.datasetId &&
+                field.column.id === ref.fieldId,
+            )?.column.label ?? ref.fieldId,
+          ),
         }));
         const eligible = fields
           .filter(({ column }) => isEligible(rule, column))
           .map(({ datasetId, column }) => ({
             id: encode({ datasetId, fieldId: column.id }),
-            label: `${datasetId} · ${column.label}${column.unit ? ` (${column.unit})` : ""}`,
+            label: fieldLabel(
+              datasetId,
+              `${column.label}${column.unit ? ` (${column.unit})` : ""}`,
+            ),
           }));
         const options = [
           ...eligible,
@@ -717,13 +797,17 @@ function Mapping({
         return (
           <fieldset key={role} className="grid gap-2 border border-border p-2">
             <legend className="px-1 text-xs font-medium">
-              {role}
-              {rule.min ? ` · ${copy("unmapped")}` : ""}
+              {roleLabel}
+              {rule.min ? (
+                <span className="font-normal text-muted-foreground">
+                  {` · ${copy("unmapped")}`}
+                </span>
+              ) : null}
             </legend>
             {selected.map((item, index) => (
               <Option
                 key={encode(item)}
-                label={`${role} ${index + 1}`}
+                label={rule.max > 1 ? `${roleLabel} ${index + 1}` : roleLabel}
                 value={encode(item)}
                 options={[{ id: "none", label: copy("none") }, ...options]}
                 onChange={(value) => apply(value, index)}
@@ -731,7 +815,9 @@ function Mapping({
             ))}
             {selected.length < rule.max && eligible.length > 0 ? (
               <Option
-                label={`${copy("add")}: ${role}`}
+                label={formatI18nTemplate(copy("addRole"), {
+                  role: roleLabel,
+                })}
                 value="none"
                 options={[
                   { id: "none", label: copy("none") },
@@ -745,7 +831,7 @@ function Mapping({
           </fieldset>
         );
       })}
-    </div>
+    </FormSection>
   );
 }
 
@@ -794,6 +880,9 @@ export function CanvasEditorDialog({
   );
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
+  // A new card starts on the chart list; an existing one shows its chart and
+  // opens the list on request.
+  const [pickerOpen, setPickerOpen] = useState(!initialCard);
   const [source, setSource] = useState(
     catalog.sites.length === 1 ? (catalog.sites[0]?.id ?? "") : "",
   );
@@ -835,7 +924,14 @@ export function CanvasEditorDialog({
       ),
     [datasets],
   );
+  const datasetLabel = (datasetId: string) => {
+    const index = card.queries.findIndex((query) => query.id === datasetId);
+    return index < 0
+      ? datasetId
+      : formatI18nTemplate(copy("queryLabel"), { index: index + 1 });
+  };
   const choosePreset = (id: PresetId) => {
+    setPickerOpen(false);
     const next = {
       ...card,
       visualization: changeCanvasPreset(card.visualization, id),
@@ -874,6 +970,9 @@ export function CanvasEditorDialog({
     );
     return () => window.clearTimeout(timer);
   }, [open, card, size]);
+  const currentCategory = currentPreset
+    ? getCanvasPreset(currentPreset)?.category
+    : undefined;
   const categoryOptions = [
     ...new Set(P3_PRESETS.map((preset) => preset.category)),
   ];
@@ -1047,24 +1146,13 @@ export function CanvasEditorDialog({
                 <Input
                   value={card.title}
                   maxLength={120}
+                  placeholder={legacyCopy.editor.titlePlaceholder}
                   onChange={(event) =>
                     setCard({ ...card, title: event.target.value })
                   }
                 />
               </Label>
-              <Option
-                label={legacyCopy.cardActions.size}
-                value={size}
-                options={allowed.map((id) => ({
-                  id,
-                  label: legacyCopy.sizes[id],
-                }))}
-                onChange={(value) => {
-                  const next = allowed.find((id) => id === value);
-                  if (next) setSize(next);
-                }}
-              />
-              <Label className="grid gap-1.5 sm:col-span-2">
+              <Label className="grid gap-1.5">
                 <span>{copy("descriptionLabel")}</span>
                 <Input
                   value={card.description}
@@ -1075,24 +1163,92 @@ export function CanvasEditorDialog({
                 />
               </Label>
             </div>
+            <CardSizeTiles
+              label={legacyCopy.editor.size}
+              sizes={allowed}
+              value={size}
+              sizeLabels={legacyCopy.sizes}
+              onChange={setSize}
+            />
           </FormSection>
           <AutoResizer initial={false}>
             <AutoTransition transitionKey={mode} type="fade" initial={false}>
-              <div className="grid gap-4">
-                <section className="grid gap-2">
-                  <h3 className="text-sm font-semibold">{copy("presets")}</h3>
-                  <Option
-                    label={copy("categories")}
-                    value={category}
-                    options={[
-                      { id: "all", label: copy("all") },
-                      ...categoryOptions.map((id) => ({
-                        id,
-                        label: canvasCategoryLabel(id, locale),
-                      })),
-                    ]}
-                    onChange={setCategory}
-                  />
+              <div className="grid gap-5">
+                <FormSection title={copy("presets")}>
+                  {currentPreset && !pickerOpen ? (
+                    <div className="flex min-w-0 items-center justify-between gap-3 border border-border p-2">
+                      <div className="flex min-w-0 items-center gap-2 text-sm">
+                        <CanvasPresetGlyph preset={currentPreset} />
+                        <span className="truncate font-medium">
+                          {canvasChartLabel(currentPreset, locale)}
+                        </span>
+                        {currentCategory &&
+                        canvasCategoryLabel(currentCategory, locale) !==
+                          canvasChartLabel(currentPreset, locale) ? (
+                          <span className="truncate text-xs text-muted-foreground">
+                            {canvasCategoryLabel(currentCategory, locale)}
+                          </span>
+                        ) : null}
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setPickerOpen(true)}
+                      >
+                        {copy("changeChart")}
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="grid gap-3">
+                      <div className="grid gap-3 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)]">
+                        <Option
+                          label={copy("categories")}
+                          value={category}
+                          options={[
+                            { id: "all", label: copy("all") },
+                            ...categoryOptions.map((id) => ({
+                              id,
+                              label: canvasCategoryLabel(id, locale),
+                            })),
+                          ]}
+                          onChange={setCategory}
+                        />
+                        <Label className="grid gap-1.5">
+                          <span>{copy("search")}</span>
+                          <Input
+                            type="search"
+                            value={search}
+                            onChange={(event) => setSearch(event.target.value)}
+                          />
+                        </Label>
+                      </div>
+                      <div
+                        role="group"
+                        aria-label={copy("presets")}
+                        className="grid max-h-72 grid-cols-2 gap-1 overflow-y-auto sm:grid-cols-3"
+                      >
+                        {visiblePresets.map((preset) => (
+                          <button
+                            type="button"
+                            key={preset.id}
+                            aria-pressed={currentPreset === preset.id}
+                            className={cn(
+                              "flex min-w-0 items-center gap-2 border border-border p-2 text-left text-sm hover:bg-muted focus-visible:outline-1 focus-visible:outline-ring",
+                              currentPreset === preset.id &&
+                                "border-primary bg-primary/5",
+                            )}
+                            onClick={() => choosePreset(preset.id)}
+                          >
+                            <CanvasPresetGlyph preset={preset.id} />
+                            <span className="min-w-0 truncate">
+                              {canvasChartLabel(preset.id, locale)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {recommended.length ? (
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-xs text-muted-foreground">
@@ -1104,6 +1260,7 @@ export function CanvasEditorDialog({
                           type="button"
                           variant="outline"
                           size="sm"
+                          aria-pressed={currentPreset === id}
                           onClick={() => choosePreset(id)}
                         >
                           <CanvasPresetGlyph preset={id} />
@@ -1112,37 +1269,6 @@ export function CanvasEditorDialog({
                       ))}
                     </div>
                   ) : null}
-                  <Input
-                    type="search"
-                    aria-label={copy("search")}
-                    placeholder={copy("search")}
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                  />
-                  <div
-                    role="group"
-                    aria-label={copy("presets")}
-                    className="grid max-h-48 grid-cols-2 gap-1 overflow-y-auto sm:grid-cols-3 lg:grid-cols-4"
-                  >
-                    {visiblePresets.map((preset) => (
-                      <button
-                        type="button"
-                        key={preset.id}
-                        aria-pressed={currentPreset === preset.id}
-                        className={cn(
-                          "flex min-w-0 items-center gap-2 border border-border p-2 text-left text-sm hover:bg-muted focus-visible:outline-1 focus-visible:outline-ring",
-                          currentPreset === preset.id &&
-                            "border-primary bg-primary/5",
-                        )}
-                        onClick={() => choosePreset(preset.id)}
-                      >
-                        <CanvasPresetGlyph preset={preset.id} />
-                        <span className="min-w-0 truncate">
-                          {canvasChartLabel(preset.id, locale)}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
                   {initialCard &&
                   currentPreset !==
                     (initialCard.visualization.mode === "preset"
@@ -1152,7 +1278,7 @@ export function CanvasEditorDialog({
                       {copy("confirmConvert")} {copy("replaceSize")}
                     </p>
                   ) : null}
-                </section>
+                </FormSection>
                 {card.visualization.mode === "preset" &&
                 card.visualization.presetId === "text" ? (
                   <Label className="grid gap-1.5">
@@ -1232,14 +1358,12 @@ export function CanvasEditorDialog({
                   </div>
                 ) : (
                   <>
-                    <section className="grid gap-3">
-                      <h3 className="text-sm font-semibold">
-                        {copy("sources")}
-                      </h3>
-                      {card.queries.map((query) => (
+                    <FormSection title={copy("sources")}>
+                      {card.queries.map((query, index) => (
                         <QueryEditor
                           key={query.id}
                           query={query}
+                          index={index}
                           mode={mode}
                           catalog={catalog}
                           messages={messages}
@@ -1276,7 +1400,7 @@ export function CanvasEditorDialog({
                           onChange={(id) => setSource(id === "none" ? "" : id)}
                         />
                         <Option
-                          label={copy("sources")}
+                          label={copy("queryKind")}
                           value={addKind}
                           options={(
                             ["fixed", "explore", "realtime"] as const
@@ -1312,11 +1436,8 @@ export function CanvasEditorDialog({
                           {copy("add")}
                         </Button>
                       </div>
-                    </section>
-                    <section className="grid gap-3 border-t border-border pt-3">
-                      <h3 className="text-sm font-semibold">
-                        {copy("transforms")}
-                      </h3>
+                    </FormSection>
+                    <FormSection title={copy("transforms")}>
                       {mode === "standard" ? (
                         <CanvasTransformControls
                           card={card}
@@ -1412,55 +1533,56 @@ export function CanvasEditorDialog({
                           }}
                         />
                       ) : null}
-                    </section>
+                    </FormSection>
                     {card.visualization.mode === "preset" ? (
                       <Mapping
                         visual={card.visualization}
                         fields={changedPreview ? [] : fields}
+                        datasetLabel={datasetLabel}
                         locale={locale}
                         onChange={changeVisual}
                       />
                     ) : null}
                     {card.visualization.mode === "preset" &&
                     card.visualization.presetId !== "text" ? (
-                      <section className="grid gap-3 border-t border-border pt-3">
-                        <h3 className="text-sm font-semibold">
-                          {copy("style")}
-                        </h3>
+                      <FormSection title={copy("style")}>
                         <CanvasPresetControls
                           visual={card.visualization}
                           locale={locale}
                           onChange={changeVisual}
                         />
-                        <JsonEditor
-                          key={JSON.stringify(card.visualization.options)}
-                          value={card.visualization.options}
-                          label={copy("appearance")}
-                          locale={locale}
-                          apply={(input) => {
-                            if (card.visualization.mode !== "preset")
-                              return copy("invalid");
-                            const parsed = presetVisualizationSchema.safeParse({
-                              ...card.visualization,
-                              options: input,
-                            });
-                            if (!parsed.success)
-                              return parsed.error.issues
-                                .map(
-                                  (problem) =>
-                                    `${problem.path.join(".")}: ${problem.message}`,
-                                )
-                                .join("; ");
-                            changeVisual(parsed.data);
-                            return null;
-                          }}
-                        />
-                      </section>
+                        {mode === "advanced" ? (
+                          <JsonEditor
+                            key={JSON.stringify(card.visualization.options)}
+                            value={card.visualization.options}
+                            label={copy("appearance")}
+                            locale={locale}
+                            apply={(input) => {
+                              if (card.visualization.mode !== "preset")
+                                return copy("invalid");
+                              const parsed =
+                                presetVisualizationSchema.safeParse({
+                                  ...card.visualization,
+                                  options: input,
+                                });
+                              if (!parsed.success)
+                                return parsed.error.issues
+                                  .map(
+                                    (problem) =>
+                                      `${problem.path.join(".")}: ${problem.message}`,
+                                  )
+                                  .join("; ");
+                              changeVisual(parsed.data);
+                              return null;
+                            }}
+                          />
+                        ) : null}
+                      </FormSection>
                     ) : null}
                   </>
                 )}
                 {mode === "advanced" ? (
-                  <section className="grid gap-3 border-t border-border pt-3">
+                  <FormSection title={copy("advancedSection")}>
                     {card.visualization.mode === "spec" ? (
                       <CanvasSpecControls
                         visual={card.visualization}
@@ -1501,7 +1623,7 @@ export function CanvasEditorDialog({
                         return null;
                       }}
                     />
-                  </section>
+                  </FormSection>
                 ) : null}
               </div>
             </AutoTransition>
