@@ -3573,11 +3573,14 @@ paths:
                                                                   type: array
                                                                   items:
                                                                     type: number
+                                                                bins:
+                                                                  type: integer
+                                                                  minimum: 2
+                                                                  maximum: 32
                                                               required:
                                                                 - id
                                                                 - field
                                                                 - operation
-                                                                - edges
                                                               additionalProperties: false
                                                             - type: object
                                                               properties:
@@ -4071,11 +4074,14 @@ paths:
                                                                   type: array
                                                                   items:
                                                                     type: number
+                                                                bins:
+                                                                  type: integer
+                                                                  minimum: 2
+                                                                  maximum: 32
                                                               required:
                                                                 - id
                                                                 - field
                                                                 - operation
-                                                                - edges
                                                               additionalProperties: false
                                                             - type: object
                                                               properties:
@@ -7071,11 +7077,14 @@ paths:
                                                             type: array
                                                             items:
                                                               type: number
+                                                          bins:
+                                                            type: integer
+                                                            minimum: 2
+                                                            maximum: 32
                                                         required:
                                                           - id
                                                           - field
                                                           - operation
-                                                          - edges
                                                         additionalProperties: false
                                                       - type: object
                                                         properties:
@@ -7569,11 +7578,14 @@ paths:
                                                             type: array
                                                             items:
                                                               type: number
+                                                          bins:
+                                                            type: integer
+                                                            minimum: 2
+                                                            maximum: 32
                                                         required:
                                                           - id
                                                           - field
                                                           - operation
-                                                          - edges
                                                         additionalProperties: false
                                                       - type: object
                                                         properties:
@@ -28747,11 +28759,14 @@ paths:
                                 type: array
                                 items:
                                   type: number
+                              bins:
+                                type: integer
+                                minimum: 2
+                                maximum: 32
                             required:
                               - id
                               - field
                               - operation
-                              - edges
                             additionalProperties: false
                           - type: object
                             properties:
@@ -29297,11 +29312,14 @@ paths:
                                 type: array
                                 items:
                                   type: number
+                              bins:
+                                type: integer
+                                minimum: 2
+                                maximum: 32
                             required:
                               - id
                               - field
                               - operation
-                              - edges
                             additionalProperties: false
                           - type: object
                             properties:

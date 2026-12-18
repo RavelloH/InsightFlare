@@ -4,6 +4,7 @@ import {
   scalarExtremum,
   sumNumbers,
 } from "@/lib/analytics/calculation";
+import type { ExploreStatisticSample } from "@/lib/analytics/explore-statistic-values";
 import { ExploreStatisticInputError } from "@/lib/analytics/explore-statistic-values";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import {
@@ -56,6 +57,7 @@ import {
   demoNumericStatisticSample,
   demoStatisticCellBudget,
   demoStatistics,
+  resolveDemoStatisticEdges,
 } from "./explore-statistics";
 
 function failure(status: number, error: AnalyticsDomainError) {
@@ -261,6 +263,18 @@ function runDemoExplore(
     }
     if (!demoStatisticCellBudget(query.statistics ?? [], groups.size))
       return null;
+    const readDuration = (visit: DemoVisitFact): ExploreStatisticSample =>
+      Number.isFinite(visit.durationMs) && visit.durationMs >= 0
+        ? demoNumericStatisticSample({
+            kind: "value",
+            value: visit.durationMs,
+          })
+        : { kind: "null" };
+    const statistics = resolveDemoStatisticEdges(
+      query.statistics,
+      [...groups.values()].flatMap((group) => group.visits),
+      readDuration,
+    );
     const result = [...groups].map(([key, group]): ExploreRow => {
       const sessions = new Set(group.visits.map((v) => v.sessionId));
       const visitors = new Set(group.visits.map((v) => v.visitorId));
@@ -296,21 +310,15 @@ function runDemoExplore(
         }),
       );
       const stats = demoStatistics(
-        query.statistics,
-        query.statistics?.length
+        statistics,
+        statistics?.length
           ? [...group.visits].sort(
               (a, b) =>
                 a.startedAt - b.startedAt ||
                 (a.visitId < b.visitId ? -1 : a.visitId > b.visitId ? 1 : 0),
             )
           : [],
-        (visit) =>
-          Number.isFinite(visit.durationMs) && visit.durationMs >= 0
-            ? demoNumericStatisticSample({
-                kind: "value",
-                value: visit.durationMs,
-              })
-            : { kind: "null" },
+        readDuration,
       );
       return {
         key,

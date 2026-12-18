@@ -7,7 +7,20 @@ import {
   exploreDistributionCellCount,
   ExploreStatisticInputError,
   type ExploreStatisticSample,
+  resolveExploreStatisticEdges,
 } from "@/lib/analytics/explore-statistic-values";
+
+/** Auto-binned distributions share edges computed over every group's facts. */
+export function resolveDemoStatisticEdges<F, T>(
+  statistics: readonly ExploreStatistic<F>[] | undefined,
+  items: readonly T[],
+  read: (item: T, field: F) => ExploreStatisticSample,
+): readonly ExploreStatistic<F>[] | undefined {
+  if (!statistics?.length) return statistics;
+  return resolveExploreStatisticEdges(statistics, (stat) =>
+    items.map((item) => read(item, stat.field)),
+  );
+}
 
 export function demoStatisticCellBudget(
   statistics: readonly ExploreStatistic<unknown>[],

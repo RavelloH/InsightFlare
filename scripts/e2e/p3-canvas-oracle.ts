@@ -158,7 +158,9 @@ function checkStatistics(
   ) {
     const interval = asInterval(row.values[id + "_bin"]);
     const point = asNumber(row.values[id + "_value"]);
+    // The oracle only checks explicit edges; auto bins are server-picked.
     const edges = stat.edges;
+    if (!edges) return undefined;
     const binIndex = interval
       ? edges.indexOf(interval.lower)
       : edges.findIndex(

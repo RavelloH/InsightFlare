@@ -42,7 +42,7 @@ const statistics = {
   box_summary:
     "Actual minimum, Type-7 quartiles, median, and maximum; min/max whiskers, no fabricated outliers.",
   histogram:
-    "Supply explicit increasing finite edges; bins are [lower,upper), with the final upper edge included.",
+    "Supply either explicit increasing finite edges or bins (2-32) for round auto edges shared by every group; bins are [lower,upper), with the final upper edge included.",
   histogram_2d:
     "Supply a second numeric field y and independently ordered edges and yEdges. Each cell counts X/Y pairs from the same fact, not multiplied marginal distributions.",
   density:

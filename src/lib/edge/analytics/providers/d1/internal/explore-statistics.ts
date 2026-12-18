@@ -4,6 +4,7 @@ import {
   exploreDistributionCellCount,
   ExploreStatisticInputError,
   type ExploreStatisticObservations,
+  resolveExploreStatisticEdges,
 } from "@/lib/analytics/explore-statistic-values";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import type { EventExploreRow } from "@/lib/edge/analytics/contract/operations/events";
@@ -158,9 +159,10 @@ export async function readExploreStatistics<F>(
     group.entries.push({ ordinal, values: fields });
   }
   const byKey = new Map<string, Record<string, ExploreStatisticValue>>();
+  let resolved: readonly ExploreStatistic<F>[] = statistics;
   const summarize = (entries: { values: unknown[] }[]) =>
     Object.fromEntries(
-      statistics.map((stat, i) => {
+      resolved.map((stat, i) => {
         const observations: ExploreStatisticObservations = {
           first: [],
           second: [],
@@ -176,6 +178,14 @@ export async function readExploreStatistics<F>(
       }),
     );
   try {
+    resolved = resolveExploreStatisticEdges(statistics, function* (_, i) {
+      for (const group of groups.values())
+        for (const entry of group.entries) {
+          const values = entry.values[i];
+          if (!Array.isArray(values)) invalid("invalid_statistic_projection");
+          yield decodeExploreStatisticSample(values[0]);
+        }
+    });
     for (const group of groups.values()) {
       guard();
       if (!group.dimensions) invalid("invalid_statistic_group");

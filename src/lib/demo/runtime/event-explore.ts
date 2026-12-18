@@ -72,6 +72,7 @@ import {
   demoNumericStatisticSample,
   demoStatisticCellBudget,
   demoStatistics,
+  resolveDemoStatisticEdges,
 } from "./explore-statistics";
 
 const DemoEventExploreSchema = ExploreEventParamsSchema.safeExtend(
@@ -310,6 +311,11 @@ function rowsFor(siteId: string, input: EventExploreQuery): EventExploreRow[] {
   }
   if (!demoStatisticCellBudget(input.statistics ?? [], groups.size))
     throw new BudgetError();
+  const statistics = resolveDemoStatisticEdges(
+    input.statistics,
+    [...groups.values()].flatMap((group) => group.facts),
+    (fact, field) => demoNumericStatisticSample(project(fact, field)),
+  );
   return orderEventExploreRows(
     [...groups].map(([key, group]) => {
       const measures = Object.fromEntries(
@@ -351,8 +357,8 @@ function rowsFor(siteId: string, input: EventExploreQuery): EventExploreRow[] {
         }),
       );
       const stats = demoStatistics(
-        input.statistics,
-        input.statistics?.length
+        statistics,
+        statistics?.length
           ? [...group.facts].sort((a, b) => {
               const delta =
                 (a.event?.occurredAt ?? a.visit?.startedAt ?? 0) -

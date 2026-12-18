@@ -4,6 +4,9 @@ export const EXPLORE_MAX_STATS_AND_MEASURES = 5;
 export const EXPLORE_MAX_DISTRIBUTION_CELLS = 1_000;
 export const EXPLORE_MAX_1D_EDGES = 33;
 export const EXPLORE_MAX_2D_EDGES = 21;
+/** Auto bins: the server picks round edges shared by every group. */
+export const EXPLORE_MIN_AUTO_BINS = 2;
+export const EXPLORE_MAX_AUTO_BINS = EXPLORE_MAX_1D_EDGES - 1;
 
 const statisticId = z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,31}$/);
 export const scalarExploreStatisticSchema = z.enum([
@@ -64,7 +67,13 @@ export function exploreStatisticSchema<F extends z.ZodType>(field: F) {
     z.strictObject({
       ...base,
       operation: z.enum(["histogram", "density", "cdf"]),
-      edges: edges(EXPLORE_MAX_1D_EDGES),
+      edges: edges(EXPLORE_MAX_1D_EDGES).optional(),
+      bins: z
+        .number()
+        .int()
+        .min(EXPLORE_MIN_AUTO_BINS)
+        .max(EXPLORE_MAX_AUTO_BINS)
+        .optional(),
     }),
     z.strictObject({
       ...base,
@@ -83,7 +92,9 @@ export type ExploreStatistic<F> = (
   | { readonly operation: "weighted_avg"; readonly weight: F }
   | {
       readonly operation: "histogram" | "density" | "cdf";
-      readonly edges: readonly number[];
+      /** Exactly one of edges (explicit) or bins (auto, shared across groups). */
+      readonly edges?: readonly number[];
+      readonly bins?: number;
     }
   | {
       readonly operation: "histogram_2d";
@@ -134,6 +145,18 @@ export function validateExploreStatistics<F>(
       path: ["statistics"],
       message: "At most one distribution may be requested.",
     });
+  for (const [i, stat] of statistics.entries())
+    if (
+      (stat.operation === "histogram" ||
+        stat.operation === "density" ||
+        stat.operation === "cdf") &&
+      (stat.edges === undefined) === (stat.bins === undefined)
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["statistics", i],
+        message: "Give either explicit edges or an auto bin count.",
+      });
   const ids = [
     ...query.measures,
     ...(query.dimensions ?? []),

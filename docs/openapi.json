@@ -5070,13 +5070,17 @@
                                                                     "items": {
                                                                       "type": "number"
                                                                     }
+                                                                  },
+                                                                  "bins": {
+                                                                    "type": "integer",
+                                                                    "minimum": 2,
+                                                                    "maximum": 32
                                                                   }
                                                                 },
                                                                 "required": [
                                                                   "id",
                                                                   "field",
-                                                                  "operation",
-                                                                  "edges"
+                                                                  "operation"
                                                                 ],
                                                                 "additionalProperties": false
                                                               },
@@ -5754,13 +5758,17 @@
                                                                     "items": {
                                                                       "type": "number"
                                                                     }
+                                                                  },
+                                                                  "bins": {
+                                                                    "type": "integer",
+                                                                    "minimum": 2,
+                                                                    "maximum": 32
                                                                   }
                                                                 },
                                                                 "required": [
                                                                   "id",
                                                                   "field",
-                                                                  "operation",
-                                                                  "edges"
+                                                                  "operation"
                                                                 ],
                                                                 "additionalProperties": false
                                                               },
@@ -9846,13 +9854,17 @@
                                                               "items": {
                                                                 "type": "number"
                                                               }
+                                                            },
+                                                            "bins": {
+                                                              "type": "integer",
+                                                              "minimum": 2,
+                                                              "maximum": 32
                                                             }
                                                           },
                                                           "required": [
                                                             "id",
                                                             "field",
-                                                            "operation",
-                                                            "edges"
+                                                            "operation"
                                                           ],
                                                           "additionalProperties": false
                                                         },
@@ -10530,13 +10542,17 @@
                                                               "items": {
                                                                 "type": "number"
                                                               }
+                                                            },
+                                                            "bins": {
+                                                              "type": "integer",
+                                                              "minimum": 2,
+                                                              "maximum": 32
                                                             }
                                                           },
                                                           "required": [
                                                             "id",
                                                             "field",
-                                                            "operation",
-                                                            "edges"
+                                                            "operation"
                                                           ],
                                                           "additionalProperties": false
                                                         },
@@ -40087,13 +40103,17 @@
                                   "items": {
                                     "type": "number"
                                   }
+                                },
+                                "bins": {
+                                  "type": "integer",
+                                  "minimum": 2,
+                                  "maximum": 32
                                 }
                               },
                               "required": [
                                 "id",
                                 "field",
-                                "operation",
-                                "edges"
+                                "operation"
                               ],
                               "additionalProperties": false
                             },
@@ -40846,13 +40866,17 @@
                                   "items": {
                                     "type": "number"
                                   }
+                                },
+                                "bins": {
+                                  "type": "integer",
+                                  "minimum": 2,
+                                  "maximum": 32
                                 }
                               },
                               "required": [
                                 "id",
                                 "field",
-                                "operation",
-                                "edges"
+                                "operation"
                               ],
                               "additionalProperties": false
                             },

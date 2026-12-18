@@ -200,8 +200,93 @@ function bin(edges: readonly number[], value: Numeric) {
 export function exploreDistributionCellCount(stat: ExploreStatistic<unknown>) {
   if (stat.operation === "histogram_2d")
     return (stat.edges.length - 1) * (stat.yEdges.length - 1);
-  if ("edges" in stat) return stat.edges.length - 1;
+  if (
+    stat.operation === "histogram" ||
+    stat.operation === "density" ||
+    stat.operation === "cdf"
+  )
+    // Auto edges never produce more bins than requested.
+    return stat.edges ? stat.edges.length - 1 : (stat.bins ?? 1);
   return 1;
+}
+
+/** Bins used when an auto distribution names no count. */
+export const EXPLORE_DEFAULT_AUTO_BINS = 12;
+const NICE_STEPS = [1, 2, 2.5, 5] as const;
+const tidy = (value: number) => Number(value.toPrecision(12));
+
+/**
+ * Round, evenly spaced edges covering every value, with at most `bins` bins.
+ * Integer-only data never gets a fractional step, so each bin holds whole
+ * counts like 1–2 items rather than 1.25–1.5.
+ */
+export function autoExploreEdges(
+  values: Iterable<Numeric>,
+  bins: number,
+): number[] {
+  let min = Infinity,
+    max = -Infinity,
+    integral = true;
+  for (const raw of values) {
+    const value = Number(raw);
+    if (!Number.isFinite(value)) continue;
+    if (value < min) min = value;
+    if (value > max) max = value;
+    if (!Number.isInteger(value)) integral = false;
+  }
+  if (min === Infinity) return [0, 1];
+  if (min === max) {
+    const width = integral ? 1 : tidy(Math.abs(min) * 0.1) || 1;
+    return [min, min + width];
+  }
+  const limit = Math.max(1, Math.floor(bins));
+  let exponent = Math.floor(Math.log10((max - min) / limit));
+  for (let attempt = 0; attempt < 40; attempt++, exponent++) {
+    for (const multiple of NICE_STEPS) {
+      const step = tidy(multiple * 10 ** exponent);
+      if (integral && (step < 1 || !Number.isInteger(step))) continue;
+      const lower = Math.floor(min / step) * step;
+      const upper = Math.ceil(max / step) * step;
+      const count = Math.max(1, Math.round((upper - lower) / step));
+      if (count > limit) continue;
+      const edges = Array.from({ length: count + 1 }, (_, i) =>
+        tidy(lower + i * step),
+      );
+      edges[0] = Math.min(edges[0]!, min);
+      edges[count] = Math.max(edges[count]!, max);
+      return edges;
+    }
+  }
+  return [min, max];
+}
+
+/**
+ * Fill auto-binned distributions with edges computed from every group's
+ * values, so grouped histograms share one x-axis.
+ */
+export function resolveExploreStatisticEdges<F>(
+  statistics: readonly ExploreStatistic<F>[],
+  samplesFor: (
+    stat: ExploreStatistic<F>,
+    index: number,
+  ) => Iterable<ExploreStatisticSample>,
+): ExploreStatistic<F>[] {
+  return statistics.map((stat, index) => {
+    if (
+      (stat.operation !== "histogram" &&
+        stat.operation !== "density" &&
+        stat.operation !== "cdf") ||
+      stat.edges
+    )
+      return stat;
+    const values: Numeric[] = [];
+    for (const sample of samplesFor(stat, index))
+      if (sample.kind === "value") values.push(sample.value);
+    return {
+      ...stat,
+      edges: autoExploreEdges(values, stat.bins ?? EXPLORE_DEFAULT_AUTO_BINS),
+    };
+  });
 }
 
 export function evaluateExploreStatistic(
@@ -262,13 +347,21 @@ export function evaluateExploreStatistic(
       }),
     };
   }
-  if ("edges" in stat) {
-    const counts = Array.from({ length: stat.edges.length - 1 }, () => 0);
+  if (
+    stat.operation === "histogram" ||
+    stat.operation === "density" ||
+    stat.operation === "cdf"
+  ) {
+    // Normally resolved across groups first; a lone group bins itself.
+    const edges =
+      stat.edges ??
+      autoExploreEdges(values, stat.bins ?? EXPLORE_DEFAULT_AUTO_BINS);
+    const counts = Array.from({ length: edges.length - 1 }, () => 0);
     let underflow = 0,
       overflow = 0,
       inRange = 0;
     for (const v of values) {
-      const index = bin(stat.edges, v);
+      const index = bin(edges, v);
       if (index < 0) underflow++;
       else if (index === counts.length) overflow++;
       else {
@@ -285,7 +378,7 @@ export function evaluateExploreStatistic(
       inRange,
       precision: stat.operation === "histogram" ? "exact" : "histogram-derived",
       bins: counts.map((count, i) => {
-        const edge = interval(stat.edges, i);
+        const edge = interval(edges, i);
         cumulative += count;
         return {
           interval: edge,

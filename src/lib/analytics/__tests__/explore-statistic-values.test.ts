@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  autoExploreEdges,
   decodeExploreStatisticSample,
   evaluateExploreStatistic,
   type ExploreStatisticSample,
+  resolveExploreStatisticEdges,
 } from "@/lib/analytics/explore-statistic-values";
 import { exploreProjectionDenied } from "@/lib/edge/analytics/application/event-explore-policy";
 import { siteQueryContext } from "@/lib/edge/analytics/contract";
@@ -222,5 +224,49 @@ describe("bounded Explore statistics", () => {
     expect(() => decodeExploreStatisticSample(["invalid"])).toThrow(
       "incompatible_or_container_field_type",
     );
+  });
+
+  it("picks round auto edges that cover every value within the bin budget", () => {
+    const hundred = Array.from({ length: 100 }, (_, i) => i + 1);
+    expect(autoExploreEdges(hundred, 10)).toEqual([
+      0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100,
+    ]);
+    expect(autoExploreEdges([0.12, 0.5, 0.97], 5)).toEqual([
+      0, 0.2, 0.4, 0.6, 0.8, 1,
+    ]);
+    // Whole-number data never gets fractional bins.
+    expect(autoExploreEdges([1, 2, 3], 12)).toEqual([1, 2, 3]);
+    expect(autoExploreEdges([7, 7], 12)).toEqual([7, 8]);
+    expect(autoExploreEdges([], 12)).toEqual([0, 1]);
+
+    const got = evaluateExploreStatistic(
+      { id: "h", operation: "histogram", field, bins: 4 },
+      { first: [n(3), n(9), n(14), n(20), nil], second: [] },
+    );
+    expect(got).toMatchObject({ inRange: 4, underflow: 0, overflow: 0 });
+    if (!("bins" in got)) throw Error("expected bins");
+    expect(got.bins.length).toBeLessThanOrEqual(4);
+
+    const [resolved] = resolveExploreStatisticEdges(
+      [{ id: "h", operation: "cdf", field, bins: 4 } as const],
+      () => [n(0), n(40), missing],
+    );
+    expect(resolved).toMatchObject({ edges: [0, 10, 20, 30, 40] });
+  });
+
+  it("accepts either explicit edges or an auto bin count, not both", () => {
+    const stat = { id: "h", operation: "histogram", field } as const;
+    const parse = (extra: object) =>
+      ExploreEventParamsSchema.safeParse({
+        source: "event",
+        measures: [],
+        statistics: [{ ...stat, ...extra }],
+      }).success;
+    expect(parse({ bins: 12 })).toBe(true);
+    expect(parse({ edges: [0, 1, 2] })).toBe(true);
+    expect(parse({ edges: [0, 1, 2], bins: 12 })).toBe(false);
+    expect(parse({})).toBe(false);
+    expect(parse({ bins: 1 })).toBe(false);
+    expect(parse({ bins: 33 })).toBe(false);
   });
 });
