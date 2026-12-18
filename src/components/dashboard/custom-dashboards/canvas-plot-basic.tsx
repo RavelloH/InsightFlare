@@ -1453,6 +1453,10 @@ function provenSubtotal(
     : datasetValue(undefined);
 }
 
+/** Pivot headers share the data table's sticky 32px header. */
+const PIVOT_HEAD =
+  "sticky top-0 z-[1] h-8 whitespace-nowrap border-b border-border bg-card px-2 font-medium";
+
 function PivotPlot(props: CanvasPlotProps) {
   const rowFields = props.model.roles.rows ?? [],
     colFields = props.model.roles.columns ?? [];
@@ -1535,9 +1539,9 @@ function PivotPlot(props: CanvasPlotProps) {
     );
   };
   return (
-    <div className="min-h-0 flex-1 overflow-auto px-3 pb-3">
+    <div className="min-h-0 flex-1 overflow-auto pb-3">
       <table
-        className="w-full border-collapse text-xs tabular-nums"
+        className="w-full border-collapse text-xs tabular-nums [&_tr>*:first-child]:pl-4 [&_tr>*:last-child]:pr-4"
         aria-rowcount={pivRows.size + (totals ? 2 : 1)}
         aria-colcount={
           1 + (pivCols.size + (totals ? 1 : 0)) * valueFields.length
@@ -1545,7 +1549,7 @@ function PivotPlot(props: CanvasPlotProps) {
       >
         <thead>
           <tr>
-            <th scope="col" className="border-b border-border p-1">
+            <th scope="col" className={cn(PIVOT_HEAD, "text-left")}>
               {rowFields.map(({ column }) => column.label).join(" · ")}
             </th>
             {showCols.flatMap(([key, label]) =>
@@ -1553,7 +1557,7 @@ function PivotPlot(props: CanvasPlotProps) {
                 <th
                   key={`${key}${f.ref.fieldId}`}
                   scope="col"
-                  className="whitespace-nowrap border-b border-border p-1"
+                  className={cn(PIVOT_HEAD, "text-right text-muted-foreground")}
                 >
                   {label} · {f.column.label}
                 </th>
@@ -1564,7 +1568,10 @@ function PivotPlot(props: CanvasPlotProps) {
                   <th
                     key={"subtotal-" + f.ref.fieldId}
                     scope="col"
-                    className="whitespace-nowrap border-b border-border p-1"
+                    className={cn(
+                      PIVOT_HEAD,
+                      "text-right text-muted-foreground",
+                    )}
                   >
                     {"\u03a3 " + f.column.label}
                   </th>
@@ -1574,8 +1581,14 @@ function PivotPlot(props: CanvasPlotProps) {
         </thead>
         <tbody>
           {showRows.map(([key, row]) => (
-            <tr key={key} className="border-b border-border/60">
-              <th scope="row" className="p-1 text-left font-normal">
+            <tr
+              key={key}
+              className="border-b border-border transition-colors hover:bg-muted/50"
+            >
+              <th
+                scope="row"
+                className="px-2 py-2 text-left font-normal leading-5"
+              >
                 {row.label}
               </th>
               {showCols.flatMap(([ck]) =>
@@ -1590,7 +1603,7 @@ function PivotPlot(props: CanvasPlotProps) {
                     >
                       <td
                         data-value-state={cell.kind}
-                        className="px-2 py-1 text-right"
+                        className="px-2 py-2 text-right leading-5"
                       >
                         {formatCanvasFieldCell(
                           cell,
@@ -1607,7 +1620,7 @@ function PivotPlot(props: CanvasPlotProps) {
                 ? valueFields.map((f, i) => (
                     <td
                       key={"subtotal-" + f.ref.fieldId}
-                      className="border-l border-border px-2 py-1 text-right"
+                      className="border-l border-border px-2 py-2 text-right leading-5"
                     >
                       {formatCanvasFieldCell(
                         provenSubtotal(
@@ -1629,7 +1642,7 @@ function PivotPlot(props: CanvasPlotProps) {
         {totals ? (
           <tfoot>
             <tr className="border-t border-border font-medium">
-              <th scope="row" className="px-2">
+              <th scope="row" className="px-2 py-2 text-left">
                 {"\u03a3"}
               </th>
               {showCols.flatMap(([key]) =>
@@ -1641,7 +1654,7 @@ function PivotPlot(props: CanvasPlotProps) {
                   return (
                     <td
                       key={key + "-total-" + f.ref.fieldId}
-                      className="px-2 py-1 text-right"
+                      className="px-2 py-2 text-right leading-5"
                     >
                       {formatCanvasFieldCell(
                         provenSubtotal(f, entries, i, proof[i] === true),
@@ -1656,7 +1669,7 @@ function PivotPlot(props: CanvasPlotProps) {
               {valueFields.map((f, i) => (
                 <td
                   key={"grand-" + f.ref.fieldId}
-                  className="border-l border-border px-2 py-1 text-right"
+                  className="border-l border-border px-2 py-2 text-right leading-5"
                 >
                   {formatCanvasFieldCell(
                     proof[i] === true

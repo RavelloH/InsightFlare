@@ -481,6 +481,10 @@ export const RetentionMatrix = memo(function RetentionMatrix({
               className={cn(
                 RETENTION_TABLE_COLUMNS,
                 "w-max min-w-full table-fixed border-separate border-spacing-0 text-left text-xs",
+                // Dashboard cards share the data table's 32px header and
+                // 16px edge, so the first column lines up with the title.
+                embedded &&
+                  "[&_thead_th]:h-8 [&_thead_th]:py-0 [&_tr>*:first-child]:pl-4",
               )}
             >
               <colgroup>
