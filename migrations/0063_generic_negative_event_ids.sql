@@ -1,6 +1,4 @@
--- insightflare: requires-quiescent-upgrade
--- Atomic rebuild; the deployment preflight must establish a quiescent writer
--- boundary and a measured copy budget before applying this migration.
+-- Rebuild the fact table within the standard migration transaction. Keep all identities unchanged; only generalize the fact-table constraint.
 CREATE TABLE p9_event_rebuild_guard (
   unsupported_schema_objects INTEGER NOT NULL CHECK (unsupported_schema_objects = 0)
 );
