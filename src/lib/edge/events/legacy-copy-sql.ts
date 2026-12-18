@@ -7,20 +7,6 @@
  * events.properties_json NOT NULL, aborting the whole transaction.
  */
 
-import {
-  LEGACY_OUTBOUND_EVENT_NAME,
-  OUTBOUND_EVENT_ID,
-  OUTBOUND_EVENT_NAME,
-} from "@/lib/events/registry";
-
-const canonicalLegacyNameId = (old: string) => `COALESCE(
-  (SELECT id FROM event_names
-    WHERE owner_scope = 0 AND id = ${OUTBOUND_EVENT_ID}
-      AND name = '${OUTBOUND_EVENT_NAME}' AND ${old}.name = '${LEGACY_OUTBOUND_EVENT_NAME}'),
-  (SELECT id FROM event_names
-    WHERE owner_scope = ${old}.site_pk AND id > 0 AND name = ${old}.name)
-)`;
-
 export const LEGACY_COPY_CHUNK_ROWS = 5000;
 /** Chunks per migration: the 0059 volume guard allows 200,000 events. */
 export const LEGACY_MIGRATION_COPY_CHUNKS = 40;
@@ -103,8 +89,8 @@ export function legacyCatchUpCopyStatement(
 ${REBUILD}INSERT INTO events (site_pk, event_id, event_name_id, occurred_at, received_at, sequence, source,
   visit_id, properties_json, node_count, payload_bytes)
 SELECT r.site_pk, r.event_id,
-  (SELECT ${canonicalLegacyNameId("old")} FROM custom_event_names old
-    WHERE old.id = r.event_name_id AND old.site_pk = r.site_pk),
+  (SELECT n.id FROM event_names n JOIN custom_event_names old ON old.id = r.event_name_id AND old.site_pk = r.site_pk
+    WHERE n.owner_scope = r.site_pk AND n.name = old.name),
   r.occurred_at, r.received_at, NULLIF(r.sequence, 0), 'unknown', r.visit_id,
   r.payload, r.node_count, length(CAST(r.payload AS BLOB))
 FROM rebuilt r ORDER BY r.event_pk`;
@@ -138,8 +124,9 @@ export function legacyRepairConflictExists(chosen: string): string {
     SELECT 1 FROM rebuilt r
     LEFT JOIN events e ON e.site_pk=r.site_pk AND e.event_id=r.event_id
     LEFT JOIN custom_event_names o ON o.id=r.event_name_id AND o.site_pk=r.site_pk
-    WHERE e.event_pk IS NULL OR o.id IS NULL
-      OR e.event_name_id IS NOT ${canonicalLegacyNameId("o")}
+    LEFT JOIN event_names n ON n.id=e.event_name_id AND n.owner_scope=e.site_pk
+    WHERE e.event_pk IS NULL OR o.id IS NULL OR n.id IS NULL
+      OR n.id <= 0 OR n.name IS NOT o.name
       OR e.occurred_at IS NOT r.occurred_at OR e.sequence IS NOT NULLIF(r.sequence,0)
       OR e.visit_id IS NOT r.visit_id OR e.session_id IS NOT NULL
       OR e.visitor_id IS NOT NULL OR e.user_id IS NOT NULL

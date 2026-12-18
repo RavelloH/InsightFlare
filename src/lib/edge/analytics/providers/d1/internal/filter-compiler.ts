@@ -1,14 +1,6 @@
 import { buildTrafficChannelSqlExpression } from "@/lib/analytics/traffic-channel-rules";
 import { browserEngineCaseSql } from "@/lib/browser-engine";
-import {
-  eventKeySql,
-  LEGACY_OUTBOUND_EVENT_KEY,
-  OUTBOUND_EVENT_KEY,
-} from "@/lib/edge/analytics/contract/event-identity";
-import {
-  LEGACY_OUTBOUND_EVENT_NAME,
-  OUTBOUND_EVENT_NAME,
-} from "@/lib/events/registry";
+import { eventKeySql } from "@/lib/edge/analytics/contract/event-identity";
 import {
   analyticsFilterDefinition,
   analyticsFilterRegistry,
@@ -16,7 +8,6 @@ import {
   type FilterCompilerStrategy,
   type RegisteredFilterField,
 } from "@/lib/filter-contract/filter-registry";
-import { matchFilterString } from "@/lib/filter-contract/filter-value-semantics";
 import {
   type FilterCondition,
   type FilterDocument,
@@ -134,7 +125,7 @@ function directColumn(
   // Name strings address ordinary site names only; system events (negative
   // ids) are never matched by a name, even a historical "@purchase".
   if (strategy === "event.name")
-    return `CASE WHEN ${compiler.eventAlias}.event_system = 0 THEN ${compiler.eventAlias}.event_name WHEN ${compiler.eventAlias}.event_name = '${OUTBOUND_EVENT_NAME}' THEN '${LEGACY_OUTBOUND_EVENT_NAME}' END`;
+    return `CASE WHEN ${compiler.eventAlias}.event_system = 0 THEN ${compiler.eventAlias}.event_name END`;
   if (strategy === "event.key") return eventKeySql(compiler.eventAlias);
   if (strategy === "event.source") return `${compiler.eventAlias}.event_source`;
   if (strategy === "derived.trafficChannel") {
@@ -307,31 +298,11 @@ function storedComparisonValue(
   value: string | number,
   operator: FilterOperator,
 ): string | number {
-  if (
-    field.id === "event.key" &&
-    value === LEGACY_OUTBOUND_EVENT_KEY &&
-    ["eq", "neq", "in", "notIn"].includes(operator)
-  )
-    return OUTBOUND_EVENT_KEY;
   return field.profile === "direct-referrer" &&
     value === "__direct__" &&
     ["eq", "neq", "in", "notIn"].includes(operator)
     ? ""
     : value;
-}
-
-function matchesLegacyOutboundKey(
-  field: RegisteredFilterField,
-  value: string,
-  operator: FilterOperator,
-): boolean {
-  return (
-    field.id === "event.key" &&
-    (operator === "contains" ||
-      operator === "startsWith" ||
-      operator === "endsWith") &&
-    matchFilterString(LEGACY_OUTBOUND_EVENT_KEY, value, operator, field.id)
-  );
 }
 
 function orVectorCondition(
@@ -354,12 +325,7 @@ function orVectorCondition(
   ) {
     return undefined;
   }
-  if (
-    item.operator !== "eq" &&
-    (typeof item.value !== "string" ||
-      matchesLegacyOutboundKey(field, item.value, item.operator))
-  ) {
-    // Such a term needs the canonical OR branch; don't vectorize it away.
+  if (item.operator !== "eq" && typeof item.value !== "string") {
     return undefined;
   }
   return {
@@ -472,35 +438,24 @@ function comparison(
     if (operator === "between") {
       return `${normalized} BETWEEN ${push(compiler, fieldScalar(field, value[0]!))} AND ${push(compiler, fieldScalar(field, value[1]!))}`;
     }
+    const storedValues =
+      field.profile === "direct-referrer"
+        ? value.map((item) => (item === "__direct__" ? "" : item))
+        : value;
     return setComparison(
       compiler,
       normalized,
       operator,
-      value.map((item) =>
-        storedComparisonValue(field, fieldScalar(field, item), operator),
-      ),
+      storedValues.map((item) => fieldScalar(field, item)),
     );
   }
-  const binding = storedComparisonValue(
-    field,
-    fieldScalar(field, value as FilterValue),
-    operator,
-  );
+  const binding = fieldScalar(field, value as FilterValue);
   if (
     operator === "contains" ||
     operator === "startsWith" ||
     operator === "endsWith"
   ) {
-    const predicate = boundStringMatch(
-      compiler,
-      normalized,
-      String(binding),
-      operator,
-    );
-    // Retain old pattern predicates without relabeling any result rows.
-    return matchesLegacyOutboundKey(field, String(binding), operator)
-      ? `(${predicate} OR ${source} = '${OUTBOUND_EVENT_KEY}')`
-      : predicate;
+    return boundStringMatch(compiler, normalized, String(binding), operator);
   }
   const sqlOperator: Record<string, string> = {
     eq: "=",

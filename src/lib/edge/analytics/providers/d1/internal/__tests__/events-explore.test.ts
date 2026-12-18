@@ -145,11 +145,11 @@ function query(overrides: Partial<EventExploreQuery> = {}): EventExploreQuery {
 }
 
 describe("A2 Event Explore SQLite raw oracle", () => {
-  it("resolves nested legacy outbound key predicates without merging custom hash names", async () => {
+  it("keeps ordinary and system outbound separate in nested key predicates", async () => {
     const { db, env } = fixture();
     try {
       db.exec(
-        "INSERT INTO event_names(id,site_pk,name) VALUES (-100,NULL,'#outbound_click'),(4,1,'#outbound_click')",
+        "INSERT INTO event_names(id,site_pk,name) VALUES (-100,NULL,'#outbound_click'),(4,1,'#outbound_click'),(5,1,'outbound_click')",
       );
       insertFixtureEvent(db, {
         sitePk: 1,
@@ -165,9 +165,16 @@ describe("A2 Event Explore SQLite raw oracle", () => {
         occurredAt: 180,
         source: "server",
       });
+      insertFixtureEvent(db, {
+        sitePk: 1,
+        eventId: "ordinary-outbound",
+        eventNameId: 5,
+        occurredAt: 180,
+        source: "internal",
+      });
       const runtime = createD1SiteQueryRuntime({ env, siteId: "site-a" });
       for (const [key, source] of [
-        ["custom:outbound_click", "browser"],
+        ["custom:outbound_click", "internal"],
         ["system:#outbound_click", "browser"],
         ["custom:#outbound_click", "server"],
       ]) {

@@ -2,12 +2,7 @@ import type { DatabaseStatement } from "@/lib/db";
 import { expandCustomEventDataJson } from "@/lib/edge/ingest/custom-event-json";
 import { type EventRecord, isEventRecordV4 } from "@/lib/edge/ingest/v2/lines";
 import { EVENT_IDENTIFIER_LIMITS } from "@/lib/events/protocol";
-import {
-  LEGACY_OUTBOUND_EVENT_NAME,
-  OUTBOUND_EVENT_ID,
-  OUTBOUND_EVENT_NAME,
-  systemEventRegistry,
-} from "@/lib/events/registry";
+import { systemEventRegistry } from "@/lib/events/registry";
 
 /** One canonical M3 fact, independent of the WAL version it came from. */
 export interface M3EventRecord {
@@ -48,15 +43,8 @@ export function m3RecordFromWal(record: EventRecord): M3RecordConversion {
       ok: true,
       record: {
         eventId: record.eventId,
-        eventName:
-          record.eventName === LEGACY_OUTBOUND_EVENT_NAME
-            ? OUTBOUND_EVENT_NAME
-            : record.eventName,
-        systemId:
-          record.eventName === LEGACY_OUTBOUND_EVENT_NAME &&
-          record.systemId === null
-            ? OUTBOUND_EVENT_ID
-            : record.systemId,
+        eventName: record.eventName,
+        systemId: record.systemId,
         eventDataJson: record.eventDataJson,
         nodeCount: record.nodeCount,
         payloadBytes: record.payloadBytes,
@@ -77,14 +65,8 @@ export function m3RecordFromWal(record: EventRecord): M3RecordConversion {
     ok: true,
     record: {
       eventId: record.eventId,
-      eventName:
-        record.eventName === LEGACY_OUTBOUND_EVENT_NAME
-          ? OUTBOUND_EVENT_NAME
-          : record.eventName,
-      systemId:
-        record.eventName === LEGACY_OUTBOUND_EVENT_NAME
-          ? OUTBOUND_EVENT_ID
-          : null,
+      eventName: record.eventName,
+      systemId: null,
       eventDataJson: expanded.data.json,
       nodeCount: expanded.data.nodes.length,
       payloadBytes: utf8Bytes(expanded.data.json),

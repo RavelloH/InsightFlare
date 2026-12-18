@@ -187,6 +187,46 @@ export function registerSitePluginLifecycle(x: E2eContext) {
         return (await response.json()).data.rows;
       }
 
+      const legacyStatuses = await page.evaluate(async (siteId) => {
+        const fresh = await fetch(
+          "/script.js?siteId=" + encodeURIComponent(siteId) + "&if_refresh=1",
+        );
+        const collectToken = fresh.headers.get("x-insightflare-collect-token");
+        if (!collectToken) throw new Error("Missing collector token");
+        const visitId = crypto.randomUUID();
+        const common = {
+          collectToken,
+          siteId,
+          visitId,
+          timestamp: Date.now(),
+          hostname: "127.0.0.1",
+          pathname: "/legacy-outbound",
+        };
+        const send = (payload: unknown) =>
+          fetch("/collect", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(payload),
+          }).then((response) => response.status);
+        const pageview = await send({ ...common, kind: "pageview" });
+        const event = {
+          ...common,
+          kind: "custom_event",
+          eventId: crypto.randomUUID(),
+          eventName: "outbound_click",
+          eventData: {
+            domain: "legacy.example.test",
+            url: "https://legacy.example.test/path",
+          },
+        };
+        return [pageview, await send(event), await send(event)];
+      }, siteA);
+      expect(legacyStatuses).toEqual([204, 204, 204]);
+      await expect
+        .poll(() => read(siteA, "custom:outbound_click"))
+        .toEqual([expect.objectContaining({ measures: { count: 1 } })]);
+      expect(await read(siteA, "system:#outbound_click")).toEqual([]);
+
       await clickLink(siteA, true);
       await expect
         .poll(() => read(siteA, "system:#outbound_click"))
@@ -250,8 +290,11 @@ export function registerSitePluginLifecycle(x: E2eContext) {
       await clickLink(siteA, false);
       await clickLink(siteB, true);
       await expect
-        .poll(() => read(siteA, "custom:outbound_click"))
+        .poll(() => read(siteA, "system:#outbound_click"))
         .toEqual([expect.objectContaining({ measures: { count: 1 } })]);
+      expect(await read(siteA, "custom:outbound_click")).toEqual([
+        expect.objectContaining({ measures: { count: 1 } }),
+      ]);
       await expect
         .poll(() => read(siteB, "system:#outbound_click"))
         .toEqual([expect.objectContaining({ measures: { count: 2 } })]);

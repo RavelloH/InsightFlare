@@ -96,7 +96,7 @@ class SqliteD1Database {
 }
 
 const siteId = "site-event-detail";
-const eventName = "navigation_click";
+const eventName = "outbound_click";
 const eventTime = Date.UTC(2026, 7, 14, 10);
 const window: QueryWindow = {
   startMs: eventTime - 60 * 60 * 1000,

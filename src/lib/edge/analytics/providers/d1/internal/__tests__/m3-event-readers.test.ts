@@ -184,13 +184,19 @@ describe("M3 event readers", () => {
     expect(page.rows[3]).toMatchObject({ pathname: "", country: null });
   });
 
-  it("matches old outbound filters to the canonical system event without merging a positive same-name event", async () => {
+  it("keeps historical ordinary filters and destination data separate from the system event", async () => {
     const custom = db
       .prepare(
         "INSERT INTO event_names(site_pk, name) VALUES (7, '#outbound_click') RETURNING id",
       )
       .get() as { id: number };
+    const old = db
+      .prepare(
+        "INSERT INTO event_names(site_pk, name) VALUES (7, 'outbound_click') RETURNING id",
+      )
+      .get() as { id: number };
     for (const [id, eventId] of [
+      [old.id, "old-outbound"],
       [-100, "system-outbound"],
       [custom.id, "legacy-custom-hash-outbound"],
     ] as const) {
@@ -210,7 +216,6 @@ describe("M3 event readers", () => {
       'event.name eq "outbound_click"',
       'event.key eq "custom:outbound_click"',
       'event.key in ["custom:outbound_click", "custom:nope"]',
-      'event.key eq "system:#outbound_click"',
       'event.key startsWith "custom:outbound_"',
       'event.key contains "custom:outbound"',
       'event.key endsWith "ustom:outbound_click"',
@@ -222,7 +227,7 @@ describe("M3 event readers", () => {
       expect(
         page.rows.map(({ eventId }) => eventId),
         source,
-      ).toEqual(["system-outbound"]);
+      ).toEqual(["old-outbound"]);
     }
     for (const [field, expected] of [
       ["/domain", "system-outbound.example"],
@@ -247,7 +252,14 @@ describe("M3 event readers", () => {
             stringValue,
             events,
           ]),
-        ).toEqual([[expected, 1]]);
+        ).toEqual([
+          [
+            typeof target === "string"
+              ? expected!.replace("system-outbound", "old-outbound")
+              : expected,
+            1,
+          ],
+        ]);
       }
     }
     const shareRows = await queryEventTypeAggregate(
@@ -257,10 +269,11 @@ describe("M3 event readers", () => {
       EMPTY_FILTER_DOCUMENT,
       20,
       undefined,
-      { ordinaryOnly: true, includeMigratedOutbound: true },
+      { ordinaryOnly: true },
     );
     const targets = shareRows.map((row) => [row.value, row.system ?? 0]);
-    expect(targets).toContainEqual(["#outbound_click", 1]);
+    expect(targets).not.toContainEqual(["#outbound_click", 1]);
+    expect(targets).toContainEqual(["outbound_click", 0]);
     expect(targets).toContainEqual(["#outbound_click", 0]);
     expect(targets).not.toContainEqual(["@purchase", 1]);
     expect(targets).toContainEqual(["@purchase", 0]);

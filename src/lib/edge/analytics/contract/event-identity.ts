@@ -14,7 +14,6 @@
 import {
   type EventNamespace,
   eventNamespace,
-  LEGACY_OUTBOUND_EVENT_NAME,
   OUTBOUND_EVENT_NAME,
   systemEventRegistry,
 } from "@/lib/events/registry";
@@ -26,28 +25,22 @@ export interface SystemEventTarget {
   readonly name: string;
 }
 
-/** Bare names address ordinary events, except the migrated outbound alias. */
+/** A bare string always addresses an ordinary (per-site) event name. */
 export type EventTargetInput = string | SystemEventTarget;
 
 export function eventTargetName(target: EventTargetInput): string {
-  if (target === LEGACY_OUTBOUND_EVENT_NAME) return OUTBOUND_EVENT_NAME;
   return typeof target === "string" ? target : target.name;
 }
 
 export function eventTargetIsSystem(
   target: EventTargetInput | undefined,
 ): boolean {
-  return (
-    target === LEGACY_OUTBOUND_EVENT_NAME ||
-    (typeof target === "object" && target.system)
-  );
+  return typeof target === "object" && target.system;
 }
 
 export function eventTargetFromKey(key: string): EventTargetInput | null {
   const parsed = parseEventKey(key);
   if (!parsed) return null;
-  if (!parsed.system && parsed.name === LEGACY_OUTBOUND_EVENT_NAME)
-    return { system: true, name: OUTBOUND_EVENT_NAME };
   return parsed.system ? { system: true, name: parsed.name } : parsed.name;
 }
 
@@ -90,10 +83,6 @@ export function eventIdentity(name: string, system: boolean): EventIdentity {
 }
 
 export const OUTBOUND_EVENT_KEY = eventKey(OUTBOUND_EVENT_NAME, true);
-export const LEGACY_OUTBOUND_EVENT_KEY = eventKey(
-  LEGACY_OUTBOUND_EVENT_NAME,
-  false,
-);
 
 /** SQL expression of the identity key over an alias exposing the event columns. */
 export function eventKeySql(alias = ""): string {

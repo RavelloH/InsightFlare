@@ -91,7 +91,6 @@ function minorAmount(
 
 export const OUTBOUND_EVENT_NAME = "#outbound_click";
 export const OUTBOUND_EVENT_ID = -100;
-export const LEGACY_OUTBOUND_EVENT_NAME = "outbound_click";
 
 function outboundProperties(properties: Record<string, unknown>): boolean {
   const { url, domain } = properties;
@@ -242,7 +241,6 @@ export function resolveEventName(
   source: SystemEventSource,
   registry: SystemEventRegistry = systemEventRegistry,
 ): EventNameResolution {
-  if (name === LEGACY_OUTBOUND_EVENT_NAME) name = OUTBOUND_EVENT_NAME;
   if (!isReservedEventName(name))
     return { ok: true, systemId: null, definition: null };
   const definition = registry.get(name);

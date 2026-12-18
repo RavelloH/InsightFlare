@@ -53,8 +53,8 @@ describe("m3RecordFromWal", () => {
       ok: true,
       record: {
         eventId: legacy.eventId,
-        eventName: "#outbound_click",
-        systemId: -100,
+        eventName: "outbound_click",
+        systemId: null,
         eventDataJson: legacy.eventDataJson,
       },
     });

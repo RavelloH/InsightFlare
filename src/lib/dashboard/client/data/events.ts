@@ -43,11 +43,7 @@ import type {
   JourneyEventDetailData,
   OverviewTabData,
 } from "@/lib/dashboard-api/client/edge";
-import {
-  LEGACY_OUTBOUND_EVENT_KEY,
-  OUTBOUND_EVENT_KEY,
-} from "@/lib/edge/analytics/contract/event-identity";
-import { LEGACY_OUTBOUND_EVENT_NAME } from "@/lib/events/registry";
+import { OUTBOUND_EVENT_KEY } from "@/lib/edge/analytics/contract/event-identity";
 import type { FilterDocument, FilterScope } from "@/lib/filter-contract";
 export { eventDisplayLabel };
 function withEventDisplayLabels<T extends { label: string; kind?: string }>(
@@ -188,11 +184,9 @@ export async function fetchEventsTrend(
       fallbackUnlessAborted(error, () => emptyEventsTrend(window.interval)),
     );
 }
-// The built-in report and its historical link both address one system event.
+// The built-in report addresses only the registered system event.
 function eventSelectorParams(eventName: string): Record<string, string> {
-  return eventName === OUTBOUND_EVENT_KEY ||
-    eventName === LEGACY_OUTBOUND_EVENT_KEY ||
-    eventName === LEGACY_OUTBOUND_EVENT_NAME
+  return eventName === OUTBOUND_EVENT_KEY
     ? { eventKey: OUTBOUND_EVENT_KEY }
     : { eventName };
 }

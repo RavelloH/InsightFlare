@@ -100,7 +100,7 @@ describe("system event registry", () => {
     });
     expect(server("outbound_click", write)).toMatchObject({
       ok: true,
-      envelope: { name: "#outbound_click", systemId: -100, source: "server" },
+      envelope: { name: "outbound_click", systemId: null, source: "server" },
     });
     expect(server("Outbound_click", write)).toMatchObject({
       ok: true,
