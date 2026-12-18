@@ -3,7 +3,7 @@ import {
   issueCollectToken,
   requestIp,
 } from "@/lib/edge/auth/collect-token";
-import { wantsLogDo } from "@/lib/edge/ingest/v2/selection";
+import { trackerV7Enabled } from "@/lib/edge/collector/tracker-rollout";
 import {
   normalizeSiteSettingsKey,
   readSiteTrackingConfig,
@@ -26,10 +26,6 @@ import { SDK_MIN as SDK_NO_PERF } from "@/tracker/sdk.no-perf.min";
 const SCRIPT_RESPONSE_CACHE_NAME = "insightflare-script-cache";
 const SCRIPT_RESPONSE_CACHE_TTL_SECONDS = 10 * 60;
 const SCRIPT_CACHE_VERSION = "sdk-prebuilt-v1";
-/** The new wire requires LogDO and an explicit rollout. */
-function servesLegacyTracker(env: Env, siteId: string): boolean {
-  return env.TRACKER_SDK !== "v7" || !wantsLogDo(env, siteId);
-}
 const MAX_SCRIPT_RESPONSE_CACHE_TTL_SECONDS = 24 * 60 * 60;
 const TRACKER_RUNTIME_CONFIG_KEY = "__insightflare_tracker_runtime_config__";
 function isEUCountry(request: Request): boolean {
@@ -169,7 +165,7 @@ export async function handleTrackerScriptRequest(
     return responseBadRequest("Missing siteId");
   }
 
-  const legacy = servesLegacyTracker(env, siteId);
+  const legacy = !trackerV7Enabled(env, siteId);
   const refresh = !legacy && incomingUrl.searchParams.get("if_refresh") === "1";
   let settings;
   try {

@@ -110,6 +110,12 @@ export function off(feature: string) {
 export const allowed = () =>
   S.mode_ == "active" || (S.mode_ == "pending" && S.defer_);
 
+/** Recheck consent after reading page-owned input. */
+function admits(epoch: number) {
+  syncMode();
+  return epoch == S.epoch_ && allowed();
+}
+
 /** May records captured in `epoch` still be sent? Rereads live options. */
 export const live = (epoch: number) => {
   syncMode();
@@ -253,13 +259,13 @@ function capture(fields: Facts, visit = S.visit_, at = Date.now()) {
       if (record.kind == "event")
         record.properties = clone((result as typeof record).properties);
     }
-    syncMode();
-    if (epoch != S.epoch_ || !allowed()) return;
+    if (!admits(epoch)) return;
     S.log_?.(record.kind);
     (S.mode_ == "active" ? S.deliver_ : S.defer_!)(record);
     return record;
   } catch {
     // Hooks and unserializable data fail closed.
+    syncMode();
   } finally {
     hooking = false;
   }
@@ -358,7 +364,8 @@ function input<T>(run: (epoch: number) => T) {
     settle();
     if (allowed()) return run(S.epoch_);
   } catch {
-    // Throwing input never falls back to sending the original.
+    // Throwing input still may have revoked consent.
+    syncMode();
   }
 }
 
@@ -372,7 +379,7 @@ const track = (event: unknown, data?: unknown, single?: boolean) =>
     // Top-level getters run here; a generation change voids the call.
     const properties = { ...S.props_, ...(typeof data == "object" && data) };
     if (
-      epoch == S.epoch_ &&
+      admits(epoch) &&
       capture({
         kind: "event",
         name: eventName,
@@ -403,7 +410,7 @@ export const api: InsightFlareV7Client = {
     input((epoch) => {
       const id = name(userId);
       const label = name(opts?.name);
-      if (!id || epoch != S.epoch_) return;
+      if (!admits(epoch) || !id) return;
       S.user_ = id;
       S.userName_ = label;
       if (S.visit_)
@@ -438,7 +445,7 @@ export const api: InsightFlareV7Client = {
   setGlobalProperties(props) {
     input((epoch) => {
       const next = clone({ ...S.props_, ...props }) as CollectProperties;
-      if (epoch == S.epoch_) S.props_ = next;
+      if (admits(epoch)) S.props_ = next;
     });
   },
   clearGlobalProperties() {

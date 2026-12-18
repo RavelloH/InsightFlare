@@ -13,7 +13,9 @@ export const collectRoutes = new Hono<AppEnv>();
 collectRoutes.options("/collect", (c) =>
   handleCollectOptionsRequest(c.req.raw),
 );
-collectRoutes.options("/submit", (c) => handleSubmitOptionsRequest(c.req.raw));
+collectRoutes.options("/submit", (c) =>
+  handleSubmitOptionsRequest(c.req.raw, c.env),
+);
 collectRoutes.post("/submit", (c) =>
   handleSubmitRequest(
     c.req.raw,

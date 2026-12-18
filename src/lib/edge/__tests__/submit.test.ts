@@ -40,6 +40,7 @@ const env = {
   REQUEST_ANALYTICS: { writeDataPoint: vi.fn() },
   SITE_SETTINGS_KV: {},
   MAIN_SECRET: "main-secret",
+  TRACKER_SDK: "v7",
 };
 const IP = "203.0.113.10";
 const context = { hostname: "example.com", pathname: "/pricing" };
@@ -166,6 +167,51 @@ beforeEach(() => {
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });
 
+describe("/submit rollout", () => {
+  it.each([
+    {},
+    { TRACKER_SDK: "v6" },
+    { TRACKER_SDK: "v7", INGEST_ENGINE: "v1" },
+    { TRACKER_SDK: "v7", INGEST_ENGINE_V2_SITES: " , " },
+  ])(
+    "closes POST before validation when no rollout is available: %j",
+    async (rollout) => {
+      const disabled = { ...env, TRACKER_SDK: undefined, ...rollout } as never;
+      const response = await handleSubmitRequest(req("not JSON"), disabled);
+      const preflight = await handleSubmitOptionsRequest(
+        new Request("https://collector.test/submit", { method: "OPTIONS" }),
+        disabled,
+      );
+      expect(response.status).toBe(404);
+      expect(preflight.status).toBe(404);
+      expect(readSettings).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("requires a valid token before checking site eligibility", async () => {
+    const rollout = { ...env, INGEST_ENGINE_V2_SITES: "another-site" } as never;
+    const admitted = await handleSubmitRequest(req(await batch()), rollout);
+    const unauthenticated = await handleSubmitRequest(
+      req(await batch(records(), { collectToken: "invalid" })),
+      rollout,
+    );
+    expect(admitted.status).toBe(404);
+    expect(unauthenticated.status).toBe(401);
+    expect(readSettings).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts a site explicitly selected for LogDO", async () => {
+    const response = await handleSubmitRequest(req(await batch()), {
+      ...env,
+      INGEST_ENGINE_V2_SITES: "another-site, site-1",
+    } as never);
+    expect(response.status).toBe(204);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
+});
+
 describe("POST /submit success and mapping", () => {
   it("passes verified UA hints through the existing collector and ingest contract", async () => {
     const page = records()[0];
@@ -260,6 +306,7 @@ describe("POST /submit success and mapping", () => {
         method: "OPTIONS",
         headers: { origin },
       }),
+      env as never,
     );
     const rejected = await submit(req("{", { origin }));
     for (const response of [preflight, rejected]) {
@@ -279,6 +326,7 @@ describe("POST /submit success and mapping", () => {
         method: "OPTIONS",
         headers: { origin: "https://Example.com/path" },
       }),
+      env as never,
     );
     expect(response.status).toBe(204);
     expect(response.headers.get("access-control-allow-origin")).toBe(
@@ -551,14 +599,34 @@ describe("POST /submit private stage is invisible to the client", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("returns 503 when the Ingest DO is unavailable and lets the batch be retried", async () => {
-    fetchMock.mockResolvedValue(new Response("down", { status: 503 }));
-    const response = await submit(req(await batch()));
-    await expectPublicStatus(response);
-    fetchMock.mockRejectedValue(new Error("boom"));
-    const thrown = await submit(req(await batch()));
-    await expectPublicStatus(thrown);
-  });
+  it.each(["response", "throw"])(
+    "keeps private filter and downstream failure indistinguishable (%s)",
+    async (failure) => {
+      if (failure === "response")
+        fetchMock.mockResolvedValue(new Response("down", { status: 503 }));
+      else fetchMock.mockRejectedValue(new Error("down"));
+      const init = { origin: "https://example.com" };
+      const body = await batch();
+      const describeResponse = async (response: Response) => ({
+        status: response.status,
+        body: await response.text(),
+        headers: Array.from(response.headers.entries()),
+      });
+      const eligible = await describeResponse(await submit(req(body, init)));
+      const attempted = fetchMock.mock.calls.length;
+      fetchMock.mockClear();
+      readSettings.mockResolvedValue({
+        ...settings,
+        pathBlacklist: ["/pricing"],
+      });
+      const filtered = await describeResponse(await submit(req(body, init)));
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(eligible).toEqual(filtered);
+      expect(eligible.status).toBe(204);
+      expect(eligible.body).toBe("");
+      expect(attempted).toBe(6);
+    },
+  );
 
   it("ignores a downstream 202 'ignored' reply without leaking it", async () => {
     fetchMock.mockResolvedValue(
@@ -569,15 +637,6 @@ describe("POST /submit private stage is invisible to the client", () => {
     expect(await response.text()).toBe("");
   });
 });
-async function expectPublicStatus(response: Response) {
-  expect(response.status).toBe(503);
-  expect(await response.json()).toEqual({
-    ok: false,
-    error: "temporarily_unavailable",
-  });
-  expect(response.headers.get("retry-after")).toBe("5");
-}
-
 describe("/collect isolation", () => {
   it("does not let a legacy client set submit-only fields or the performance kind", async () => {
     const ctx = { waitUntil: vi.fn() };

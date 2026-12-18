@@ -5,6 +5,7 @@ import {
   collectNoContent,
   prepareCollectForward,
 } from "@/lib/edge/collector/collect";
+import { trackerV7Enabled } from "@/lib/edge/collector/tracker-rollout";
 import { expandCustomEventData } from "@/lib/edge/ingest/custom-event-json";
 import { resolveTrustedClientTimestamp } from "@/lib/edge/ingest/normalize";
 import type { InvocationLogger } from "@/lib/edge/observability/logger";
@@ -38,8 +39,9 @@ import { visitorDailySaltSecret } from "@/lib/secrets";
  * (private) applies site settings, blocking rules, bot protection and the
  * tracking-strength policy per record through the same code as /collect and
  * delivers the surviving records to the site's Ingest Durable Object.
- * Private outcomes never change the response: success is always an empty 204
- * and says nothing about whether a record was counted, filtered or deduped.
+ * After public validation, private policy and delivery are best effort.
+ * The empty 204 is not a WAL receipt: private filters and downstream failures
+ * have the same public response.
  */
 
 const SUBMIT_KINDS: ReadonlySet<TrackerPayloadKind> = new Set([
@@ -69,10 +71,6 @@ type PublicFailure = CollectPublicError;
 
 function publicError(origin: string | null, error: PublicFailure): Response {
   const headers = collectCorsHeaders(origin);
-  if (error.status === 503) {
-    headers["retry-after"] = "5";
-    headers["access-control-expose-headers"] = "Retry-After";
-  }
   return jsonResponse(
     {
       ok: false,
@@ -103,10 +101,21 @@ function hostnameOf(origin: string | null): string {
   }
 }
 
+function submitNotFound(origin: string | null): Response {
+  return new Response("Not Found", {
+    status: 404,
+    headers: collectCorsHeaders(origin),
+  });
+}
+
 export async function handleSubmitOptionsRequest(
   request: Request,
+  env: Env,
 ): Promise<Response> {
-  return collectNoContent(originOf(request));
+  const origin = originOf(request);
+  return trackerV7Enabled(env)
+    ? collectNoContent(origin)
+    : submitNotFound(origin);
 }
 
 function performanceFromMetrics(
@@ -334,6 +343,8 @@ export async function handleSubmitRequest(
 ): Promise<Response> {
   const origin = originOf(request);
 
+  if (!trackerV7Enabled(env)) return submitNotFound(origin);
+
   // Stage 1: public validation. All-or-nothing for the whole batch.
   const read = await readBatch(request);
   if (!read.ok) {
@@ -353,6 +364,8 @@ export async function handleSubmitRequest(
     logger?.warn(`submit.rejected.${verification.reason}`);
     return publicError(origin, { status: 401, code: "invalid_collect_token" });
   }
+  // Site selection is public only to the holder of a valid site token.
+  if (!trackerV7Enabled(env, siteId)) return submitNotFound(origin);
   const dataIssues: CollectPublicIssue[] = [];
   batch.records.forEach((record, index) => {
     if (record.kind !== "event") return;
@@ -395,22 +408,21 @@ export async function handleSubmitRequest(
       logger?.warn("submit.filtered.origin_mismatch");
       continue;
     }
-    const payload = toLegacyPayload(batch, record);
-    const prepared = await prepareCollectForward(
-      request,
-      env,
-      payload,
-      url,
-      trace,
-      logger,
-      SUBMIT_KINDS,
-    );
-    if (!prepared.forward) continue;
-    const standalone =
-      record.kind === "event" && record.identity.kind === "standalone";
-    let delivered: Response;
     try {
-      delivered = standalone
+      const payload = toLegacyPayload(batch, record);
+      const prepared = await prepareCollectForward(
+        request,
+        env,
+        payload,
+        url,
+        trace,
+        logger,
+        SUBMIT_KINDS,
+      );
+      if (!prepared.forward) continue;
+      const standalone =
+        record.kind === "event" && record.identity.kind === "standalone";
+      const delivered = standalone
         ? await stub().fetch("https://ingest.internal/events", {
             method: "POST",
             headers: { "content-type": "application/json" },
@@ -433,17 +445,11 @@ export async function handleSubmitRequest(
             headers: { "content-type": "application/json" },
             body: JSON.stringify(prepared.envelope),
           });
+      if (!delivered.ok) logger?.warn("submit.downstream_unavailable");
     } catch {
-      delivered = new Response(null, { status: 503 });
-    }
-    if (delivered.status >= 500) {
-      // Records already delivered are idempotent on retry (record ID, Visit
-      // ID and revision), so the whole batch may be resent safely.
-      logger?.warn("submit.downstream_unavailable");
-      return publicError(origin, {
-        status: 503,
-        code: "temporarily_unavailable",
-      });
+      // This is after the public boundary. Do not turn a private failure
+      // into a public status or stop independent records in this batch.
+      logger?.warn("submit.private_processing_failed");
     }
   }
   return collectNoContent(origin);
