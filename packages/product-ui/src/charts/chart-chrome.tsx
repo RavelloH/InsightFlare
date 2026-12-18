@@ -309,6 +309,14 @@ export function ChartLegendSwatch({
   );
 }
 
+/**
+ * The same legend look for charts that use the ui `ChartLegendContent`:
+ * 8px square swatch, 6px to a muted, normal-weight label. Each chart keeps
+ * its own top padding, which its layout depends on.
+ */
+export const CHART_LEGEND_CONTENT_CLASS =
+  "flex-wrap justify-center gap-x-4 gap-y-1 text-muted-foreground [&>div]:gap-1.5 [&>div]:font-normal [&>div>div]:size-2 [&>div>div]:shrink-0 [&>div>div]:rounded-none";
+
 /** The V1 legend under the chart: centred, muted text-xs. */
 export function ChartLegend({
   items,

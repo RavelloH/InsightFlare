@@ -6,6 +6,7 @@ import {
 } from "@insightflare/ui/chart";
 import { Area, AreaChart, type TooltipProps, YAxis } from "recharts";
 
+import { CHART_FLUSH_MARGIN } from "./chart-chrome";
 import { createChartTooltipDateFormatter } from "./chart-time";
 import type { ChartLocale as Locale, DashboardInterval } from "./types";
 import {
@@ -205,10 +206,7 @@ export const MetricAreaChart = memo(function MetricAreaChart({
           className="h-full w-full aspect-auto"
           config={chartConfig}
         >
-          <AreaChart
-            data={chartDataWithComparison}
-            margin={{ top: 12, right: 0, left: 0, bottom: 0 }}
-          >
+          <AreaChart data={chartDataWithComparison} margin={CHART_FLUSH_MARGIN}>
             <defs>
               <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor={color} stopOpacity={0.36} />

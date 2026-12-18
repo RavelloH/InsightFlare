@@ -32,6 +32,13 @@ import {
   useCategoricalAnnotationProps,
 } from "../annotations/use-annotation-layer";
 import { cn } from "../utils/cn";
+import {
+  CHART_GRID,
+  CHART_LEGEND_CONTENT_CLASS,
+  CHART_MIN_TICK_GAP,
+  CHART_TICK,
+  chartPlotMargin,
+} from "./chart-chrome";
 import { intlLocale, numberFormat } from "./chart-format";
 import {
   type ChartAxisDateFormat,
@@ -74,8 +81,7 @@ export interface ShareTrendAreaChartProps extends ChartAnnotationOptions {
 const SHARE_TREND_AREA_ANIMATION_DURATION = 280;
 const LOADING_SERIES_KEY = "__share-trend-loading__";
 const SHARE_TREND_LEGEND_HEIGHT = 48;
-const SHARE_TREND_LEGEND_CLASS =
-  "pt-6 flex-wrap justify-center gap-x-4 gap-y-2 [&>div>div]:h-2.5 [&>div>div]:w-2.5 [&>div>div]:shrink-0 [&>div>div]:rounded-none";
+const SHARE_TREND_LEGEND_CLASS = `pt-6 ${CHART_LEGEND_CONTENT_CLASS}`;
 
 const LOADING_SERIES: ShareTrendAreaSeries = {
   key: LOADING_SERIES_KEY,
@@ -284,12 +290,12 @@ export const ShareTrendAreaChart = memo(function ShareTrendAreaChart({
         <AreaChart
           accessibilityLayer
           data={chartData}
-          margin={{ left: 12, right: 12, top: 12 }}
+          margin={chartPlotMargin(true, 12)}
           syncId={syncId}
           syncMethod="index"
           stackOffset="expand"
         >
-          <CartesianGrid vertical={false} />
+          <CartesianGrid {...CHART_GRID} />
           <XAxis
             dataKey="timestampMs"
             tickFormatter={(value) =>
@@ -297,8 +303,9 @@ export const ShareTrendAreaChart = memo(function ShareTrendAreaChart({
             }
             tickLine={false}
             axisLine={false}
+            tick={CHART_TICK}
             tickMargin={8}
-            minTickGap={12}
+            minTickGap={CHART_MIN_TICK_GAP}
           />
           <YAxis
             domain={[0, 1]}
@@ -307,6 +314,7 @@ export const ShareTrendAreaChart = memo(function ShareTrendAreaChart({
             }
             tickLine={false}
             axisLine={false}
+            tick={CHART_TICK}
             width={44}
           />
           <ChartTooltip

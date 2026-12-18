@@ -23,6 +23,13 @@ import {
   type ChartAnnotationOptions,
   useCategoricalAnnotationProps,
 } from "../annotations/use-annotation-layer";
+import {
+  CHART_GRID,
+  CHART_LEGEND_CONTENT_CLASS,
+  CHART_MIN_TICK_GAP,
+  CHART_TICK,
+  chartPlotMargin,
+} from "../charts/chart-chrome";
 import { numberFormat, percentFormat } from "../charts/chart-format";
 import {
   createChartAxisDateFormatter,
@@ -213,7 +220,7 @@ export function GoalTimeseriesView({
           <AreaChart
             accessibilityLayer
             data={data as GoalTimeseriesChartPoint[]}
-            margin={{ left: 0, right: 8, top: 12 }}
+            margin={chartPlotMargin(true, 12)}
           >
             <defs>
               <linearGradient
@@ -253,7 +260,7 @@ export function GoalTimeseriesView({
                 />
               </linearGradient>
             </defs>
-            <CartesianGrid vertical={false} />
+            <CartesianGrid {...CHART_GRID} />
             <XAxis
               dataKey="timestampMs"
               tickFormatter={(value) =>
@@ -261,8 +268,9 @@ export function GoalTimeseriesView({
               }
               tickLine={false}
               axisLine={false}
+              tick={CHART_TICK}
               tickMargin={8}
-              minTickGap={14}
+              minTickGap={CHART_MIN_TICK_GAP}
             />
             <YAxis
               width={yAxisWidth}
@@ -270,6 +278,7 @@ export function GoalTimeseriesView({
               tickFormatter={(value) => percentFormat(locale, Number(value))}
               tickLine={false}
               axisLine={false}
+              tick={CHART_TICK}
               tickMargin={4}
             />
             <ChartTooltip
@@ -340,7 +349,9 @@ export function GoalTimeseriesView({
               : null}
             <ChartLegend
               content={
-                <ChartLegendContent className="pt-2 flex-wrap justify-center gap-x-4 gap-y-2 [&>div>div]:h-2.5 [&>div>div]:w-2.5 [&>div>div]:shrink-0 [&>div>div]:rounded-none" />
+                <ChartLegendContent
+                  className={`pt-2 ${CHART_LEGEND_CONTENT_CLASS}`}
+                />
               }
             />
             {annotationLayer ? (

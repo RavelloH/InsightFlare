@@ -26,6 +26,12 @@ import {
   useCategoricalAnnotationProps,
 } from "../annotations/use-annotation-layer";
 import { cn } from "../utils/cn";
+import {
+  CHART_GRID,
+  CHART_MIN_TICK_GAP,
+  CHART_TICK,
+  chartPlotMargin,
+} from "./chart-chrome";
 import { buildDisplayCategoryPalette } from "./chart-colors";
 import { intlLocale, numberFormat } from "./chart-format";
 import {
@@ -790,7 +796,7 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
             <BarChart
               accessibilityLayer
               data={chartData}
-              margin={{ left: 12, right: 12, top: 12 }}
+              margin={chartPlotMargin(true, 12)}
               barCategoryGap={hasComparison ? "16%" : undefined}
               barGap={hasComparison ? 2 : 0}
               onMouseMove={(state) => {
@@ -812,7 +818,7 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
                 handleHoverSeries(null);
               }}
             >
-              <CartesianGrid vertical={false} />
+              <CartesianGrid {...CHART_GRID} />
               <XAxis
                 dataKey="timestampMs"
                 tickFormatter={(value) =>
@@ -820,8 +826,9 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
                 }
                 tickLine={false}
                 axisLine={false}
+                tick={CHART_TICK}
                 tickMargin={8}
-                minTickGap={12}
+                minTickGap={CHART_MIN_TICK_GAP}
               />
               <YAxis
                 width={yAxisWidth}
@@ -831,6 +838,7 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
                 allowDecimals={false}
                 tickLine={false}
                 axisLine={false}
+                tick={CHART_TICK}
                 tickMargin={4}
               />
               {hasComparison ? (
