@@ -567,7 +567,7 @@ describe("LogDO formal Durable Object routing", () => {
       INSIGHTFLARE_E2E: "1",
     } as Env;
     const open = (
-      overrides: Partial<Env> = {},
+      overrides: Partial<Env> & Record<string, unknown> = {},
       name: string | null = "site",
     ) => {
       const state = {
@@ -630,6 +630,20 @@ describe("LogDO formal Durable Object routing", () => {
       )
       .run(now, now, now, now);
   }
+
+  it("never routes an unidentifiable opaque namespace to the legacy writer", async () => {
+    const f = fixture();
+    try {
+      const opaque = f.open({}, null);
+      expect((await opaque.fetch(request(pv("new")))).status).toBe(503);
+      expect(
+        f.storage.db.prepare("SELECT visit_id FROM buffered_visits").all(),
+      ).toEqual([]);
+      expect(readMigrationMarker(f.storage)).toBeNull();
+    } finally {
+      f.close();
+    }
+  });
 
   it("activates an unnamed legacy instance from its verified persisted site", async () => {
     const f = fixture();

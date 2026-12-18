@@ -588,12 +588,24 @@ function createTestDo(
     DB: d1 as unknown as D1Database,
     INGEST_DO: {} as DurableObjectNamespace,
     DAILY_SALT_SECRET: "test-secret-with-enough-entropy",
-    INGEST_ENGINE: "v1", // This fixture exercises the legacy engine.
     ...envOverrides,
   } as Env;
 
+  const object = new IngestDurableObject(state, env);
+  // The old storage invariants remain independently exercised without
+  // installing a version choice in the shipping request router.
+  const dispatch = object["handleRequest"].bind(object);
+  vi.spyOn(
+    object as unknown as { handleRequest: typeof dispatch },
+    "handleRequest",
+  ).mockImplementation((request, url, logger) =>
+    url.pathname === "/ingest" && request.method === "POST"
+      ? object["handleIngest"](request, logger)
+      : dispatch(request, url, logger),
+  );
+
   return {
-    object: new IngestDurableObject(state, env),
+    object,
     sql,
     d1,
     state,

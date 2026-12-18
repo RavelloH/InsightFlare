@@ -370,7 +370,10 @@ export class IngestDurableObject extends DurableObject {
     if (url.pathname === "/ingest" && request.method === "POST") {
       return this.logdo
         ? this.logdo.ingest(request)
-        : this.handleIngest(request, logger);
+        : new Response("Ingest namespace unavailable", {
+            status: 503,
+            headers: { "retry-after": "60" },
+          });
     }
 
     if (url.pathname === "/events" && request.method === "POST") {
@@ -543,6 +546,7 @@ export class IngestDurableObject extends DurableObject {
     }
   }
 
+  // Legacy fixture seeding only. Public/internal ingress never routes here.
   private async handleIngest(
     request: Request,
     logger: InvocationLogger,

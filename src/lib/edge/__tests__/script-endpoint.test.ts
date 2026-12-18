@@ -27,7 +27,7 @@ vi.mock("@/lib/edge/sites/settings-store", async () => {
 const readSiteTrackingConfigMock = vi.mocked(readSiteTrackingConfig);
 const readDirect = vi.mocked(readSiteTrackingConfigDirect);
 
-function makeEnv(overrides: Partial<Env> = {}): Env {
+function makeEnv(overrides: Partial<Env> & Record<string, unknown> = {}): Env {
   return overrides as Env;
 }
 

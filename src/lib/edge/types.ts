@@ -7,9 +7,6 @@ export interface Env {
   /** Set to 0 to force in-process aggregation steps (A/B drills, rollback). */
   EVENT_AGGREGATION_LOOPBACK?: string;
   INGEST_DO: DurableObjectNamespace;
-  /** Defaults to V2; set v1 for a guarded rollback. */
-  INGEST_ENGINE?: "v1" | "v2";
-  INGEST_ENGINE_V2_SITES?: string;
   REQUEST_ANALYTICS?: AnalyticsEngineDataset;
   TRAFFIC_ANALYTICS?: AnalyticsEngineDataset;
   EVENT_ANALYTICS?: AnalyticsEngineDataset;
@@ -33,8 +30,6 @@ export interface Env {
   BOOTSTRAP_ADMIN_PASSWORD?: string;
   SESSION_WINDOW_MINUTES?: string;
   SCRIPT_CACHE_TTL_SECONDS?: string;
-  /** Opt into "v7" for LogDO sites; absent or "v6" keeps the previous tracker. */
-  TRACKER_SDK?: string;
   SITE_SETTINGS_KV?: KVNamespace;
   INSIGHTFLARE_LOGIN_TURNSTILE_DISABLED?: string;
   INSIGHTFLARE_ANALYTICS_ENGINE_DISABLED?: string;
