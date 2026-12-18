@@ -910,5 +910,4 @@ INSERT INTO d1_migrations (name) VALUES
   ('0060_mcp_site_onboarding.sql'),
   ('0061_oauth_dynamic_authorization.sql'),
   ('0062_project_model.sql'),
-  ('0063_generic_negative_event_ids.sql'),
-  ('0064_outbound_event_identity.sql');
+  ('0063_generic_negative_event_ids.sql');
