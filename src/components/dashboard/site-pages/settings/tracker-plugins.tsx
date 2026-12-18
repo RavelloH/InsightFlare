@@ -2,6 +2,7 @@ import { Button } from "@insightflare/ui/button";
 import { Card, CardContent } from "@insightflare/ui/card";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
+import { Spinner } from "@insightflare/ui/spinner";
 import { Switch } from "@insightflare/ui/switch";
 
 import {
@@ -124,6 +125,7 @@ export function TrackerPlugins({
               </p>
             )}
             <Button type="button" disabled={!dirty || !valid} onClick={onSave}>
+              {saving && <Spinner aria-hidden="true" />}
               {saveLabel}
             </Button>
           </fieldset>

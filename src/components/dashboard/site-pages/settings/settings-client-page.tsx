@@ -340,11 +340,15 @@ export function SettingsClientPage({
   const [savedPlugins, setSavedPlugins] = useState(pluginSettings);
   const [savingPlugins, setSavingPlugins] = useState(false);
 
-  function applyTrackerSettings(raw: unknown) {
+  function applyTrackerSettings(raw: unknown, pluginWrite = false) {
     const plugins = normalizeTrackerFeatureSettings(
       (raw as SiteSettingsConfig | null)?.trackerFeatures,
     );
-    setPluginSettings(plugins);
+    setPluginSettings((draft) =>
+      pluginWrite || JSON.stringify(draft) === JSON.stringify(savedPlugins)
+        ? plugins
+        : draft,
+    );
     setSavedPlugins(plugins);
     const normalized = normalizeSiteScriptSettings(raw);
     setPersistedSettings(normalized);
@@ -533,7 +537,7 @@ export function SettingsClientPage({
       siteId: site.id,
       config: input,
     });
-    applyTrackerSettings(savedSettings);
+    applyTrackerSettings(savedSettings, input.trackerFeatures !== undefined);
     toast.success(
       `${copy.toasts.saved} ${copy.toasts.settingsPropagationHint}`,
     );
