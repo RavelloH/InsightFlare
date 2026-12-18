@@ -1404,7 +1404,7 @@ sessionDetail:
 events:
   outbound:
     title: "外链分析"
-    subtitle: "查看外部链接点击情况。关闭跟踪不会隐藏历史数据。"
+    subtitle: "查看外部链接点击情况。关闭跟踪不会隐藏历史数据。?? outbound_click ??????????????"
     domains: "目标域名"
     urls: "目标网址"
     empty: "此时间段内无外链点击。"

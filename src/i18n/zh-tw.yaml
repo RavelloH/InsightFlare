@@ -1407,7 +1407,7 @@ sessionDetail:
 events:
   outbound:
     title: "外部連結分析"
-    subtitle: "查看外部連結的點擊情況。關閉追蹤不會隱藏歷史資料。"
+    subtitle: "查看外部連結的點擊情況。關閉追蹤不會隱藏歷史資料。?? outbound_click ?????????????"
     domains: "目標網域"
     urls: "目標網址"
     empty: "此期間沒有外部連結點擊。"

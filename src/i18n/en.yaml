@@ -1410,7 +1410,7 @@ sessionDetail:
 events:
   outbound:
     title: "Outbound links"
-    subtitle: "Review clicks on external links. Turning off tracking does not hide past clicks."
+    subtitle: "Review clicks on external links. Turning off tracking does not hide past clicks. Older outbound_click records remain under Custom Events."
     domains: "Destination domains"
     urls: "Destination URLs"
     empty: "No outbound clicks in this period."
