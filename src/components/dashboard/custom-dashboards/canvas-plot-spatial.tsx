@@ -1395,7 +1395,6 @@ export function canvasHierarchyScene({
 function SpatialHost(props: CanvasSpatialProps & { readonly name: string }) {
   const { ref, box } = useSvgBox(DESIGN);
   const motion = useSvgMotion();
-  const titleId = useId();
   const { model, name, focus } = props;
   const scene =
     model.presetId === "waffle"
@@ -1417,13 +1416,12 @@ function SpatialHost(props: CanvasSpatialProps & { readonly name: string }) {
         <div ref={ref} className="absolute inset-0">
           <svg
             role="img"
-            aria-labelledby={titleId}
+            aria-label={scene.name}
             viewBox={`0 0 ${box.width} ${box.height}`}
             width="100%"
             height="100%"
             className="block"
           >
-            <title id={titleId}>{scene.name}</title>
             <g>
               <SvgFadeIn active={motion} />
               {scene.marks}

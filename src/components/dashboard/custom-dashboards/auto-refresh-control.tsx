@@ -26,6 +26,7 @@ import {
   REFRESH_INTERVALS,
   type RefreshInterval,
 } from "./auto-refresh-state";
+import { HoverHint } from "./hover-hint";
 
 export function refreshPreferenceKey(userId: string, dashboardId: string) {
   return "insightflare:dashboard-refresh:" + userId + ":" + dashboardId;
@@ -166,54 +167,55 @@ export function DashboardAutoRefreshControl({
   ];
   return createPortal(
     <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          aria-label={label}
-          title={label}
-          data-auto-refresh={active ? "on" : "off"}
-          data-refresh-busy={busy || undefined}
-          className="shrink-0 gap-1.5"
-        >
-          <RiRefreshLine
-            data-icon="inline-start"
-            className={cn(
-              "text-muted-foreground",
-              (running || busy) && "motion-safe:animate-spin",
-              active && "text-primary",
-            )}
-          />
-          <AutoResizer
-            animateWidth
-            animateHeight={false}
-            initial={false}
-            className="inline-flex items-center"
+      <HoverHint content={label}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            aria-label={label}
+            data-auto-refresh={active ? "on" : "off"}
+            data-refresh-busy={busy || undefined}
+            className="shrink-0 gap-1.5"
           >
-            {active ? (
-              <span
-                className="inline-flex items-center whitespace-nowrap font-mono tabular-nums"
-                aria-hidden="true"
-              >
-                <AnimatedNumber value={minutes} />
-                <span>:</span>
-                <AnimatedNumber
-                  value={seconds}
-                  format={{ minimumIntegerDigits: 2, useGrouping: false }}
-                />
-              </span>
-            ) : (
-              <span className="hidden whitespace-nowrap sm:inline">
-                {copy.title}
-              </span>
-            )}
-          </AutoResizer>
-          <RiArrowDownSLine
-            data-icon="inline-end"
-            className="hidden text-muted-foreground sm:block"
-          />
-        </Button>
-      </DropdownMenuTrigger>
+            <RiRefreshLine
+              data-icon="inline-start"
+              className={cn(
+                "text-muted-foreground",
+                (running || busy) && "motion-safe:animate-spin",
+                active && "text-primary",
+              )}
+            />
+            <AutoResizer
+              animateWidth
+              animateHeight={false}
+              initial={false}
+              className="inline-flex items-center"
+            >
+              {active ? (
+                <span
+                  className="inline-flex items-center whitespace-nowrap font-mono tabular-nums"
+                  aria-hidden="true"
+                >
+                  <AnimatedNumber value={minutes} />
+                  <span>:</span>
+                  <AnimatedNumber
+                    value={seconds}
+                    format={{ minimumIntegerDigits: 2, useGrouping: false }}
+                  />
+                </span>
+              ) : (
+                <span className="hidden whitespace-nowrap sm:inline">
+                  {copy.title}
+                </span>
+              )}
+            </AutoResizer>
+            <RiArrowDownSLine
+              data-icon="inline-end"
+              className="hidden text-muted-foreground sm:block"
+            />
+          </Button>
+        </DropdownMenuTrigger>
+      </HoverHint>
       <DropdownMenuContent align="end" className="w-48">
         <DropdownMenuLabel>{copy.title}</DropdownMenuLabel>
         <DropdownMenuSeparator />

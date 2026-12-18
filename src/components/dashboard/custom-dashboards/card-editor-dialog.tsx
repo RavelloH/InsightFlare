@@ -94,6 +94,7 @@ import {
 import { siteGoalsQueryOptions } from "./card-data";
 import { CardRenderer } from "./card-renderer";
 import { CardChromeProvider } from "./card-shell";
+import { HoverHint } from "./hover-hint";
 import { metricListSlots } from "./metric-list-card";
 import type { SourceCatalog } from "./source-catalog";
 import { headerIcon, VISUALIZATION_ICONS } from "./visualization-icons";
@@ -518,16 +519,17 @@ function BindingFilter({
           </span>
         </Button>
         {filterDsl.trim() ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            aria-label={editor.filterClear}
-            title={editor.filterClear}
-            onClick={() => onChange("")}
-          >
-            <RiCloseLine />
-          </Button>
+          <HoverHint content={editor.filterClear}>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              aria-label={editor.filterClear}
+              onClick={() => onChange("")}
+            >
+              <RiCloseLine />
+            </Button>
+          </HoverHint>
         ) : null}
       </div>
       {filterDsl.trim() ? (

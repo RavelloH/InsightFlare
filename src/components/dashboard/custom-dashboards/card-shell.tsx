@@ -22,6 +22,8 @@ import {
 import type { AppMessages } from "@/lib/i18n/messages";
 import { cn } from "@/lib/utils";
 
+import { HoverHint } from "./hover-hint";
+
 export type CardStatus =
   | "loading"
   | "ready"
@@ -135,20 +137,21 @@ export function CardShell({
         {Icon ? (
           <Icon className="size-4 shrink-0 text-muted-foreground" />
         ) : null}
-        <h3
-          hidden={headless}
-          title={title}
-          className={cn(
-            "min-w-0 truncate",
-            // Chart cards title like analysis page cards; KPI tiles label
-            // like the overview metric grid.
-            Icon
-              ? "text-sm font-medium text-foreground"
-              : "text-xs text-muted-foreground",
-          )}
-        >
-          {title}
-        </h3>
+        <HoverHint content={title} whenTruncated>
+          <h3
+            hidden={headless}
+            className={cn(
+              "min-w-0 truncate",
+              // Chart cards title like analysis page cards; KPI tiles label
+              // like the overview metric grid.
+              Icon
+                ? "text-sm font-medium text-foreground"
+                : "text-xs text-muted-foreground",
+            )}
+          >
+            {title}
+          </h3>
+        </HoverHint>
         {note ? (
           <Tooltip>
             <TooltipTrigger asChild>

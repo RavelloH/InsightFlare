@@ -165,6 +165,7 @@ import { filterFromCanvasMark } from "./canvas-selection-client";
 import { scheduleCardRead, siteGoalsQueryOptions } from "./card-data";
 import { CardChromeProvider, CardShell } from "./card-shell";
 import { DashboardGrid } from "./dashboard-grid";
+import { HoverHint } from "./hover-hint";
 import { MetricCard } from "./metric-card";
 import { MetricListCard } from "./metric-list-card";
 import { DashboardReadTransportProvider } from "./read-transport";
@@ -1190,28 +1191,30 @@ function DashboardBody({
                     <span />
                   )}
                 </AutoTransition>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled={history.past.length === 0}
-                  aria-label={copy.actions.undo}
-                  title={`${copy.actions.undo} (Ctrl+Z)`}
-                  onClick={undo}
-                >
-                  <RiArrowGoBackLine />
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled={history.future.length === 0}
-                  aria-label={copy.actions.redo}
-                  title={`${copy.actions.redo} (Ctrl+Shift+Z)`}
-                  onClick={redo}
-                >
-                  <RiArrowGoForwardLine />
-                </Button>
+                <HoverHint content={`${copy.actions.undo} (Ctrl+Z)`}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    disabled={history.past.length === 0}
+                    aria-label={copy.actions.undo}
+                    onClick={undo}
+                  >
+                    <RiArrowGoBackLine />
+                  </Button>
+                </HoverHint>
+                <HoverHint content={`${copy.actions.redo} (Ctrl+Shift+Z)`}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    disabled={history.future.length === 0}
+                    aria-label={copy.actions.redo}
+                    onClick={redo}
+                  >
+                    <RiArrowGoForwardLine />
+                  </Button>
+                </HoverHint>
               </div>
             </div>
           ) : (
@@ -1254,26 +1257,27 @@ function DashboardBody({
                         value={{
                           icon: canvasHeaderIcon(card),
                           actions: (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-xs"
-                              className="opacity-0 transition-opacity group-hover/card:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
-                              aria-label={copy.card.expand}
-                              title={copy.card.expand}
-                              data-canvas-expand-dashboard={dashboard.id}
-                              data-canvas-expand-card={card.id}
-                              onClick={(event) => {
-                                expandTrigger.current = rememberCanvasExpand(
-                                  event.currentTarget,
-                                  dashboard.id,
-                                  card.id,
-                                );
-                                setExpanded({ card, size: placement.size });
-                              }}
-                            >
-                              <RiFullscreenLine />
-                            </Button>
+                            <HoverHint content={copy.card.expand}>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-xs"
+                                className="opacity-0 transition-opacity group-hover/card:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+                                aria-label={copy.card.expand}
+                                data-canvas-expand-dashboard={dashboard.id}
+                                data-canvas-expand-card={card.id}
+                                onClick={(event) => {
+                                  expandTrigger.current = rememberCanvasExpand(
+                                    event.currentTarget,
+                                    dashboard.id,
+                                    card.id,
+                                  );
+                                  setExpanded({ card, size: placement.size });
+                                }}
+                              >
+                                <RiFullscreenLine />
+                              </Button>
+                            </HoverHint>
                           ),
                         }}
                       >
