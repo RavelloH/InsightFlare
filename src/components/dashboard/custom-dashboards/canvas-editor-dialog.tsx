@@ -1,6 +1,7 @@
 import {
   type ComponentProps,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -78,6 +79,14 @@ import {
   canvasRoleLabel,
   canvasShapeLabel,
 } from "./canvas-editor-copy";
+import {
+  type EditorIssue,
+  EditorIssueList,
+  jsonIssue,
+  readIssues,
+  schemaIssues,
+  visualIssues,
+} from "./canvas-editor-issues";
 import { CanvasExploreControls } from "./canvas-explore-controls";
 import { CanvasLegacyFormulaControl } from "./canvas-legacy-formula-control";
 import { projectCanvasPresentation } from "./canvas-legacy-history";
@@ -306,53 +315,78 @@ function Option({
   );
 }
 
+/**
+ * A JSON field styled like the filter editor: one bordered box with the code
+ * on top and its apply action in a muted strip under it. Problems are listed
+ * in words under the box, and focus returns to the code so they are read out.
+ */
 function JsonEditor({
   label,
   apply,
   value,
   locale,
+  showDetail = true,
 }: {
   readonly label: string;
-  readonly apply: (input: unknown) => string | null;
+  /** Returns the problems with the input; an empty list means it applied. */
+  readonly apply: (input: unknown) => readonly EditorIssue[];
   readonly value: unknown;
   readonly locale: Locale;
+  /** Advanced editors show the validator's own words after each problem. */
+  readonly showDetail?: boolean;
 }) {
+  const id = useId();
+  const field = useRef<HTMLTextAreaElement>(null);
   const [source, setSource] = useState(() =>
     JSON.stringify(value ?? {}, null, 2),
   );
-  const [issue, setIssue] = useState<string | null>(null);
+  const [issues, setIssues] = useState<readonly EditorIssue[]>([]);
+  const run = () => {
+    let input: unknown;
+    try {
+      input = JSON.parse(source) as unknown;
+    } catch {
+      input = undefined;
+    }
+    const next = input === undefined ? [jsonIssue(locale)] : apply(input);
+    setIssues(next);
+    if (next.length) field.current?.focus();
+  };
   return (
-    <div className="grid gap-2">
-      <Label className="grid gap-1.5">
-        <span>{label}</span>
+    <div className="grid gap-1.5">
+      <Label htmlFor={`${id}-code`}>{label}</Label>
+      <div className="min-w-0 border border-border focus-within:border-ring">
         <Textarea
-          className="min-h-24 font-mono text-xs"
-          aria-label={label}
+          ref={field}
+          id={`${id}-code`}
+          spellCheck={false}
+          aria-invalid={issues.length ? true : undefined}
+          aria-describedby={issues.length ? `${id}-issues` : undefined}
+          className="block min-h-28 resize-y border-0 bg-transparent px-3 py-2 font-mono text-xs leading-5 focus-visible:outline-none dark:bg-transparent"
           value={source}
           onChange={(event) => setSource(event.target.value)}
-        />
-      </Label>
-      <div className="flex items-center gap-3">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            try {
-              setIssue(apply(JSON.parse(source) as unknown));
-            } catch {
-              setIssue(canvasCopy(locale, "invalid"));
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+              event.preventDefault();
+              run();
             }
           }}
-        >
-          {canvasCopy(locale, "apply")}
-        </Button>
-        {issue ? (
-          <span role="alert" className="text-sm text-destructive">
-            {issue}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/20 px-3 py-2">
+          <span className="text-xs text-muted-foreground">
+            {canvasCopy(locale, "jsonHint")}
           </span>
-        ) : null}
+          <Button type="button" variant="outline" size="xs" onClick={run}>
+            {canvasCopy(locale, "apply")}
+          </Button>
+        </div>
       </div>
+      <EditorIssueList
+        id={`${id}-issues`}
+        issues={issues}
+        locale={locale}
+        showDetail={showDetail}
+      />
     </div>
   );
 }
@@ -697,15 +731,15 @@ function QueryEditor({
           label={copy("queryJson")}
           value={query}
           locale={locale}
+          showDetail={mode === "advanced"}
           apply={(input) => {
             const result = dashboardQueryV2Schema.safeParse(input);
             if (!result.success)
-              return result.error.issues
-                .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
-                .join("; ");
-            if (result.data.id !== query.id) return copy("invalid");
+              return schemaIssues(result.error.issues, locale);
+            if (result.data.id !== query.id)
+              return [{ where: copy("idLabel"), what: copy("idLocked") }];
             onChange(result.data);
-            return null;
+            return [];
           }}
         />
       ) : null}
@@ -891,7 +925,14 @@ export function CanvasEditorDialog({
     config: DashboardConfigV2;
     card: DashboardCardV2;
   } | null>(null);
-  const [issue, setIssue] = useState<string | null>(null);
+  // Problems from the last press of Done. They stay up only while the card
+  // and size are the ones that were checked; `attempt` refocuses the list.
+  const [submitted, setSubmitted] = useState<{
+    card: DashboardCardV2;
+    size: CardSize;
+    issues: readonly EditorIssue[];
+    attempt: number;
+  } | null>(null);
   // True while the latest edit does not validate; the preview then keeps the
   // last version that did.
   const [previewIssue, setPreviewIssue] = useState(false);
@@ -1078,27 +1119,27 @@ export function CanvasEditorDialog({
         : read.data.status === "unavailable"
           ? "unavailable"
           : "ready";
-  const transformIssue = read.data?.transformIssues[0];
-  const queryIssue = read.data?.queries.find(
-    (query) => query.status === "error",
-  );
-  const previewNote =
-    [
-      read.data?.queries.some(
-        (query) =>
-          query.status === "partial" &&
-          query.referenceReason === "query_budget_exceeded",
-      )
-        ? copy("referenceBudgetNote")
-        : undefined,
-      transformIssue
-        ? `${transformIssue.side}: ${transformIssue.issue.code}`
-        : queryIssue?.status === "error"
-          ? queryIssue.code
-          : undefined,
-    ]
-      .filter(Boolean)
-      .join(" \u00b7 ") || undefined;
+  const previewNote = read.data?.queries.some(
+    (query) =>
+      query.status === "partial" &&
+      query.referenceReason === "query_budget_exceeded",
+  )
+    ? copy("referenceBudgetNote")
+    : undefined;
+  const dataIssues = read.data
+    ? readIssues(read.data, datasetLabel, locale)
+    : [];
+  const submitIssues =
+    submitted && submitted.card === card && submitted.size === size
+      ? submitted.issues
+      : [];
+  const reject = (issues: readonly EditorIssue[]) =>
+    setSubmitted((previous) => ({
+      card,
+      size,
+      issues,
+      attempt: (previous?.attempt ?? 0) + 1,
+    }));
   const modeSwitch = (
     <div
       role="group"
@@ -1462,11 +1503,18 @@ export function CanvasEditorDialog({
                                 apply={(input) => {
                                   const parsed =
                                     canvasTransformSchema.safeParse(input);
-                                  if (
-                                    !parsed.success ||
-                                    parsed.data.id !== transform.id
-                                  )
-                                    return copy("invalid");
+                                  if (!parsed.success)
+                                    return schemaIssues(
+                                      parsed.error.issues,
+                                      locale,
+                                    );
+                                  if (parsed.data.id !== transform.id)
+                                    return [
+                                      {
+                                        where: copy("idLabel"),
+                                        what: copy("idLocked"),
+                                      },
+                                    ];
                                   setCard({
                                     ...card,
                                     transforms: card.transforms.map((item) =>
@@ -1475,7 +1523,7 @@ export function CanvasEditorDialog({
                                         : item,
                                     ),
                                   });
-                                  return null;
+                                  return [];
                                 }}
                               />
                               <Button
@@ -1510,12 +1558,7 @@ export function CanvasEditorDialog({
                             const parsed =
                               canvasTransformSchema.safeParse(input);
                             if (!parsed.success)
-                              return parsed.error.issues
-                                .map(
-                                  (problem) =>
-                                    `${problem.path.join(".")}: ${problem.message}`,
-                                )
-                                .join("; ");
+                              return schemaIssues(parsed.error.issues, locale);
                             if (
                               card.transforms.some(
                                 (item) => item.id === parsed.data.id,
@@ -1524,12 +1567,17 @@ export function CanvasEditorDialog({
                                 (item) => item.id === parsed.data.id,
                               )
                             )
-                              return copy("invalid");
+                              return [
+                                {
+                                  where: copy("idLabel"),
+                                  what: copy("idTaken"),
+                                },
+                              ];
                             setCard({
                               ...card,
                               transforms: [...card.transforms, parsed.data],
                             });
-                            return null;
+                            return [];
                           }}
                         />
                       ) : null}
@@ -1559,21 +1607,19 @@ export function CanvasEditorDialog({
                             locale={locale}
                             apply={(input) => {
                               if (card.visualization.mode !== "preset")
-                                return copy("invalid");
+                                return [{ what: copy("invalid") }];
                               const parsed =
                                 presetVisualizationSchema.safeParse({
                                   ...card.visualization,
                                   options: input,
                                 });
                               if (!parsed.success)
-                                return parsed.error.issues
-                                  .map(
-                                    (problem) =>
-                                      `${problem.path.join(".")}: ${problem.message}`,
-                                  )
-                                  .join("; ");
+                                return schemaIssues(
+                                  parsed.error.issues,
+                                  locale,
+                                );
                               changeVisual(parsed.data);
-                              return null;
+                              return [];
                             }}
                           />
                         ) : null}
@@ -1613,14 +1659,11 @@ export function CanvasEditorDialog({
                       apply={(input) => {
                         const parsed = visualizationV2Schema.safeParse(input);
                         if (!parsed.success)
-                          return parsed.error.issues
-                            .map(
-                              (problem) =>
-                                `${problem.path.join(".")}: ${problem.message}`,
-                            )
-                            .join("; ");
+                          return schemaIssues(parsed.error.issues, locale, [
+                            "visualization",
+                          ]);
                         changeVisual(parsed.data);
-                        return null;
+                        return [];
                       }}
                     />
                   </FormSection>
@@ -1671,14 +1714,11 @@ export function CanvasEditorDialog({
                   {copy("dataUnavailable")}
                 </p>
               ) : null}
-              {issue ? (
-                <p
-                  role="alert"
-                  className="break-words text-sm text-destructive"
-                >
-                  {issue}
-                </p>
-              ) : null}
+              <EditorIssueList
+                issues={dataIssues}
+                locale={locale}
+                showDetail={mode === "advanced"}
+              />
             </>
           }
         >
@@ -1704,6 +1744,17 @@ export function CanvasEditorDialog({
           />
         </CardEditorPreview>
       }
+      notice={
+        submitIssues.length ? (
+          <EditorIssueList
+            key={submitted?.attempt}
+            autoFocus
+            issues={submitIssues}
+            locale={locale}
+            showDetail={mode === "advanced"}
+          />
+        ) : null
+      }
       footerStart={
         onClassicQuick && mode === "quick" && !card.queries.length ? (
           <Button type="button" variant="ghost" onClick={onClassicQuick}>
@@ -1727,14 +1778,7 @@ export function CanvasEditorDialog({
             onClick={() => {
               const result = candidate();
               if (!result.success)
-                return setIssue(
-                  result.error.issues
-                    .map(
-                      (problem) =>
-                        `${problem.path.join(".")}: ${problem.message}`,
-                    )
-                    .join("; "),
-                );
+                return reject(schemaIssues(result.error.issues, locale));
               const compiled = compileCanvasVisualization(
                 result.data.visualization,
                 size,
@@ -1754,14 +1798,7 @@ export function CanvasEditorDialog({
                   : undefined,
               );
               if (!compiled.ok)
-                return setIssue(
-                  compiled.issues
-                    .map(
-                      (problem) =>
-                        `${problem.path.join(".")} (${problem.code}): ${problem.suggestion}`,
-                    )
-                    .join("; "),
-                );
+                return reject(visualIssues(compiled.issues, locale));
               onSubmit(result.data, size);
             }}
           >

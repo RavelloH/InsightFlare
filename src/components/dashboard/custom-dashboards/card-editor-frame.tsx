@@ -148,6 +148,7 @@ export function CardEditorFrame({
   preview,
   footer,
   footerStart,
+  notice,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
@@ -162,6 +163,11 @@ export function CardEditorFrame({
   readonly footer: ReactNode;
   /** A secondary action kept apart from cancel and submit. */
   readonly footerStart?: ReactNode;
+  /**
+   * Problems that stop the submit. It sits above the footer, outside the
+   * panes, so it shows whichever pane is open on a narrow screen.
+   */
+  readonly notice?: ReactNode;
 }) {
   return (
     <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
@@ -187,6 +193,11 @@ export function CardEditorFrame({
           </div>
         </div>
         <FramePanes labels={labels} configure={configure} preview={preview} />
+        {notice ? (
+          <div className="max-h-40 shrink-0 overflow-y-auto border-t px-4 py-3 sm:px-6">
+            {notice}
+          </div>
+        ) : null}
         <ResponsiveDialogFooter className="shrink-0 border-t p-4 sm:p-6">
           {footerStart ? (
             <div className="flex sm:mr-auto">{footerStart}</div>
