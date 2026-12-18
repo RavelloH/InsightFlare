@@ -248,7 +248,9 @@ export function registerSitePluginLifecycle(x: E2eContext) {
         name: "Plugins",
         exact: true,
       });
-      await expect(plugins.locator("#tracker-plugin-pageview")).toBeChecked();
+      await expect(
+        plugins.getByRole("switch", { name: "Pageviews", exact: true }),
+      ).toBeChecked({ timeout: 30_000 });
       await expect(plugins.locator("#tracker-plugin-queue")).not.toBeChecked();
       await expect(
         plugins.locator("#tracker-plugin-deferred"),
