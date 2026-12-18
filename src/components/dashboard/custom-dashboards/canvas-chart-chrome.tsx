@@ -48,6 +48,21 @@ export function chartShowsAxes(size: CardSize, focus = false): boolean {
   return focus || size === "bigCube";
 }
 
+/**
+ * Plot margin inside the `px-2` chart frame. With axes, the left side is the
+ * axis's own width and the right keeps 12px for the last tick label (`top`
+ * leaves room for the top one). Without them, the plot sits 16px from the
+ * card's sides (8px here plus the frame's 8px), in line with the title.
+ */
+export function chartPlotMargin(
+  showAxes: boolean,
+  top: number = CHART_MARGIN.top,
+) {
+  return showAxes
+    ? { ...CHART_MARGIN, top, left: 0 }
+    : { ...CHART_MARGIN, left: 8, right: 8 };
+}
+
 /** The small V1 hover dot in the series colour. */
 export function chartActiveDot(color: string) {
   return { r: 2, stroke: color, fill: color } as const;

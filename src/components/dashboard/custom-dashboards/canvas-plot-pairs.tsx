@@ -13,12 +13,13 @@ import { createDatasetKey, type DatasetRow } from "@/lib/analytics/dataset";
 
 import {
   CHART_GRID,
-  CHART_MARGIN,
   CHART_MAX_BAR_SIZE,
   CHART_MIN_TICK_GAP,
   CHART_STROKE_WIDTH,
   CHART_TICK,
   chartActiveDot,
+  chartPlotMargin,
+  chartShowsAxes,
   ChartTooltipBox,
   useChartAnimation,
 } from "./canvas-chart-chrome";
@@ -382,10 +383,12 @@ function SlopeChart({
     [scene],
   );
   const width = plotAxisWidth(scene.axis.ticks.map(scene.format));
+  // The value axis and grid only on big cards; the two side names always.
+  const showAxes = chartShowsAxes(props.size, props.focus);
   return (
     <ChartContainer className="aspect-auto min-h-0 w-full min-w-0 flex-1">
-      <ComposedChart data={data} margin={{ ...CHART_MARGIN, top: 8, left: 0 }}>
-        <CartesianGrid {...CHART_GRID} />
+      <ComposedChart data={data} margin={chartPlotMargin(showAxes, 8)}>
+        {showAxes ? <CartesianGrid {...CHART_GRID} /> : null}
         <XAxis
           type="number"
           dataKey="side"
@@ -399,6 +402,7 @@ function SlopeChart({
         />
         <YAxis
           type="number"
+          hide={!showAxes}
           domain={scene.axis.domain}
           ticks={scene.axis.ticks}
           tickFormatter={scene.format}
@@ -474,13 +478,14 @@ function BandChart({
     [scene.mode, scene.paired, scene.axis.domain],
   );
   const bar = scene.mode === "range-bar";
+  // The value axis and grid only on big cards; row names always show.
+  const showAxes = chartShowsAxes(props.size, props.focus);
   return (
     <ChartContainer className="aspect-auto min-h-0 w-full min-w-0 flex-1">
       <ComposedChart
         layout="vertical"
         data={scene.rows as CanvasPairsRow[]}
-        // Room for half of the last value tick, so it is not thinned out.
-        margin={{ ...CHART_MARGIN, top: 8, right: 24, left: 0 }}
+        margin={chartPlotMargin(showAxes, 8)}
         // The gap applies to both sides, so 25% leaves the range bar half
         // of its band, as on the hand-drawn plot before.
         barCategoryGap={bar ? "25%" : "20%"}
@@ -491,9 +496,12 @@ function BandChart({
         }}
         className={props.onSelect ? "cursor-pointer" : undefined}
       >
-        <CartesianGrid {...CHART_GRID} vertical horizontal={false} />
+        {showAxes ? (
+          <CartesianGrid {...CHART_GRID} vertical horizontal={false} />
+        ) : null}
         <XAxis
           type="number"
+          hide={!showAxes}
           domain={scene.axis.domain}
           ticks={scene.axis.ticks}
           tickFormatter={scene.format}

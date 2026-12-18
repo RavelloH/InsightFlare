@@ -15,14 +15,15 @@ import type { DataPolarity } from "@/lib/custom-dashboards/contract/definitions"
 import {
   CHART_COMPARISON_DASH,
   CHART_GRID,
-  CHART_MARGIN,
   CHART_MIN_TICK_GAP,
   CHART_STROKE_WIDTH,
   CHART_TICK,
   chartActiveDot,
+  chartPlotMargin,
   type ChartReferenceLabels,
   chartReferenceLabels,
   chartReferenceRows,
+  chartShowsAxes,
   ChartTooltipBox,
   useChartAnimation,
 } from "./canvas-chart-chrome";
@@ -395,9 +396,12 @@ export function canvasDistributionScene(
 function DistributionChart({
   scene,
   labels,
+  showAxes,
 }: {
   readonly scene: CanvasDistributionScene;
   readonly labels: ChartReferenceLabels;
+  /** Both axes are values, so both show only on big cards. */
+  readonly showAxes: boolean;
 }) {
   const animation = useChartAnimation();
   const [active, setActive] = useState<number | null>(null);
@@ -446,9 +450,9 @@ function DistributionChart({
     <ChartContainer className="aspect-auto min-h-0 w-full min-w-0 flex-1">
       <ComposedChart
         data={data}
-        // Room for half of the last tick on each value axis, so the even
-        // thinning below never has to drop it and skip most of the axis.
-        margin={{ ...CHART_MARGIN, top: 12, left: 0, right: 24 }}
+        // Room for half of the top tick, so the even thinning below never
+        // has to drop it and skip most of the axis.
+        margin={chartPlotMargin(showAxes, 12)}
         onMouseMove={(state) =>
           setActive(
             typeof state?.activeTooltipIndex === "number"
@@ -458,10 +462,11 @@ function DistributionChart({
         }
         onMouseLeave={() => setActive(null)}
       >
-        <CartesianGrid {...CHART_GRID} />
+        {showAxes ? <CartesianGrid {...CHART_GRID} /> : null}
         <XAxis
           type="number"
           dataKey="x"
+          hide={!showAxes}
           domain={scene.xAxis.domain}
           ticks={scene.xAxis.ticks}
           tickFormatter={scene.xFormat}
@@ -473,6 +478,7 @@ function DistributionChart({
         />
         <YAxis
           type="number"
+          hide={!showAxes}
           domain={scene.yAxis.domain}
           ticks={scene.yAxis.ticks}
           tickFormatter={scene.yFormat}
@@ -636,6 +642,7 @@ export function CanvasDistributionPlot(props: CanvasPlotProps) {
       <DistributionChart
         scene={scene}
         labels={chartReferenceLabels(props.messages)}
+        showAxes={chartShowsAxes(props.size, props.focus)}
       />
     </PlotFrame>
   );

@@ -17,13 +17,14 @@ import type { DataPolarity } from "@/lib/custom-dashboards/contract/definitions"
 
 import {
   CHART_GRID,
-  CHART_MARGIN,
   CHART_MAX_BAR_SIZE,
   CHART_MIN_TICK_GAP,
   CHART_STROKE_WIDTH,
   CHART_TICK,
   chartActiveDot,
   type ChartLegendItem,
+  chartPlotMargin,
+  chartShowsAxes,
   ChartTooltipBox,
   useChartAnimation,
 } from "./canvas-chart-chrome";
@@ -808,13 +809,14 @@ function RowsChart({
       ),
     [scene, byKey],
   );
+  // The value axis and its grid only on big cards; row names always show.
+  const showAxes = chartShowsAxes(props.size, props.focus);
   return (
     <ChartContainer className="aspect-auto min-h-0 w-full min-w-0 flex-1">
       <ComposedChart
         layout="vertical"
         data={data}
-        // Room for half of the last value tick, so it is not thinned out.
-        margin={{ ...CHART_MARGIN, top: 8, right: 24, left: 0 }}
+        margin={chartPlotMargin(showAxes, 8)}
         barCategoryGap="20%"
         barGap={1}
         onClick={(state) => {
@@ -825,9 +827,12 @@ function RowsChart({
         }}
         className={props.onSelect ? "cursor-pointer" : undefined}
       >
-        <CartesianGrid {...CHART_GRID} vertical horizontal={false} />
+        {showAxes ? (
+          <CartesianGrid {...CHART_GRID} vertical horizontal={false} />
+        ) : null}
         <XAxis
           type="number"
+          hide={!showAxes}
           domain={scene.axis.domain}
           ticks={scene.axis.ticks}
           tickFormatter={scene.format}
@@ -1001,11 +1006,17 @@ function ColumnsChart({
   );
   const share = scene.legend.length > 0;
   const shareWidth = plotAxisWidth(SHARE_TICKS.map(scene.shareFormat));
+  // Value axes and grid only on big cards; column names always show.
+  const showAxes = chartShowsAxes(props.size, props.focus);
   return (
     <ChartContainer className="aspect-auto min-h-0 w-full min-w-0 flex-1">
       <ComposedChart
         data={scene.columns as CanvasBarsColumn[]}
-        margin={{ ...CHART_MARGIN, top: 8, left: 0, right: share ? 0 : 12 }}
+        // The share axis on the right brings its own width.
+        margin={{
+          ...chartPlotMargin(showAxes, 8),
+          ...(showAxes && share ? { right: 0 } : {}),
+        }}
         barCategoryGap="16%"
         onClick={(state) => {
           const column = state?.activePayload?.[0]?.payload as
@@ -1014,7 +1025,7 @@ function ColumnsChart({
         }}
         className={props.onSelect ? "cursor-pointer" : undefined}
       >
-        <CartesianGrid {...CHART_GRID} />
+        {showAxes ? <CartesianGrid {...CHART_GRID} /> : null}
         <XAxis
           dataKey="key"
           tickFormatter={(key: string) => labels.get(key) ?? ""}
@@ -1027,6 +1038,7 @@ function ColumnsChart({
         <YAxis
           yAxisId="value"
           type="number"
+          hide={!showAxes}
           domain={scene.axis.domain}
           ticks={scene.axis.ticks}
           tickFormatter={scene.format}
@@ -1040,6 +1052,7 @@ function ColumnsChart({
             yAxisId="share"
             orientation="right"
             type="number"
+            hide={!showAxes}
             domain={[0, 1]}
             ticks={SHARE_TICKS}
             tickFormatter={scene.shareFormat}
@@ -1153,7 +1166,8 @@ function RatioChart({
       <ComposedChart
         layout="vertical"
         data={data}
-        margin={{ ...CHART_MARGIN, top: 8, right: 24, left: 12 }}
+        // Only the two end labels: the bar keeps the title's 16px sides.
+        margin={{ ...chartPlotMargin(false), top: 8 }}
         // One band: a 25% gap on each side leaves the bar half the height.
         barCategoryGap="25%"
         onMouseLeave={() => setHover(null)}

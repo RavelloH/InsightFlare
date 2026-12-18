@@ -13,11 +13,12 @@ import { createDatasetKey } from "@/lib/analytics/dataset";
 
 import {
   CHART_GRID,
-  CHART_MARGIN,
   CHART_MIN_TICK_GAP,
   CHART_TICK,
   ChartLegend,
   type ChartLegendItem,
+  chartPlotMargin,
+  chartShowsAxes,
   ChartTooltipBox,
   type ChartTooltipRow,
   useChartAnimation,
@@ -215,19 +216,22 @@ export function CanvasXyPlot(props: CanvasPlotProps) {
     ),
   );
   const bubble = props.model.presetId === "bubble";
+  // Both axes are values, so both show only on big cards.
+  const showAxes = chartShowsAxes(props.size, props.focus);
   return (
-    <div className="flex min-h-0 flex-1 flex-col px-2 pb-2">
+    <div className="flex min-h-0 flex-1 flex-col px-2 pb-3">
       {scene.yName ? (
         <p className="truncate px-1 text-[11px] text-muted-foreground">
           {scene.yName}
         </p>
       ) : null}
       <ChartContainer className="aspect-auto min-h-0 w-full min-w-0 flex-1">
-        <ScatterChart margin={{ ...CHART_MARGIN, top: 8, left: 0 }}>
-          <CartesianGrid {...CHART_GRID} />
+        <ScatterChart margin={chartPlotMargin(showAxes, 8)}>
+          {showAxes ? <CartesianGrid {...CHART_GRID} /> : null}
           <XAxis
             type="number"
             dataKey="x"
+            hide={!showAxes}
             domain={scene.x.domain}
             ticks={scene.x.ticks}
             tickFormatter={scene.formatX}
@@ -241,6 +245,7 @@ export function CanvasXyPlot(props: CanvasPlotProps) {
           <YAxis
             type="number"
             dataKey="y"
+            hide={!showAxes}
             domain={scene.y.domain}
             ticks={scene.y.ticks}
             tickFormatter={scene.formatY}
