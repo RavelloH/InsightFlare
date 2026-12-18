@@ -19,7 +19,11 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
 import { useCalculatedSeries } from "./calc-data";
-import { ChartTooltipBox } from "./canvas-chart-chrome";
+import {
+  CHART_FLUSH_MARGIN,
+  ChartTooltipBox,
+  chartTrendMark,
+} from "./canvas-chart-chrome";
 import { useBindingContext, useGoalName, withGoalName } from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
 import { useHeaderComparison } from "./header-comparison";
@@ -113,6 +117,11 @@ export function TimeSeriesCard({
   const style = (card.visualization.options.style as string) ?? "line";
   const colors = sourceColors(bindings.length);
   const showAxes = size === "bigCube";
+  // A line or area trend follows the axes, not the saved style: an area run
+  // to the card's edges without them, lines with them. Bars keep theirs.
+  const mark =
+    style === "bar" ? "bar" : chartTrendMark(showAxes, bindings.length);
+  const flush = mark !== "bar" && !showAxes;
   // Comparison data always uses the gold chart palette: one series keeps the
   // analysis pages' amber, several sources take distinct gold steps, dashed.
   const comparisonColor = (index: number) =>
@@ -238,14 +247,22 @@ export function TimeSeriesCard({
       }
     >
       {status === "ready" ? (
-        <div className="flex h-full min-h-0 flex-col px-2 pb-3">
+        <div
+          className={`flex h-full min-h-0 flex-col ${
+            flush ? (legend ? "pb-3" : "") : "px-2 pb-3"
+          }`}
+        >
           <ChartContainer
             config={config}
             className="aspect-auto min-h-0 flex-1"
           >
             <Chart
               data={data}
-              margin={{ top: 4, right: 12, left: showAxes ? 0 : 12, bottom: 0 }}
+              margin={
+                flush
+                  ? CHART_FLUSH_MARGIN
+                  : { top: 4, right: 12, left: showAxes ? 0 : 12, bottom: 0 }
+              }
             >
               <defs>
                 {bindings.map((binding, index) => (
@@ -335,7 +352,7 @@ export function TimeSeriesCard({
               {bindings.map((binding, index) => {
                 const color = colors[index % colors.length];
                 const key = `s${index}`;
-                if (style === "bar")
+                if (mark === "bar")
                   return (
                     <Bar
                       key={binding.id}
@@ -348,7 +365,7 @@ export function TimeSeriesCard({
                       animationDuration={280}
                     />
                   );
-                if (style === "area")
+                if (mark === "area")
                   return (
                     <Area
                       key={binding.id}

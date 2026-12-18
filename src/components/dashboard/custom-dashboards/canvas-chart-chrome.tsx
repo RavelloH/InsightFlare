@@ -63,6 +63,30 @@ export function chartPlotMargin(
     : { ...CHART_MARGIN, left: 8, right: 8 };
 }
 
+/**
+ * A time trend without axes runs to the card's left, right and bottom edges;
+ * the top keeps 4px so the peak's stroke is not cut.
+ */
+export const CHART_FLUSH_MARGIN = {
+  top: 4,
+  right: 0,
+  bottom: 0,
+  left: 0,
+} as const;
+
+/**
+ * How a line or area time trend is drawn, decided by the axes rather than the
+ * preset: without axes one or two series fill as areas, and three or more
+ * stay unfilled lines so they do not cover each other; with axes, lines.
+ * The previous period is always a dashed line and is not counted.
+ */
+export function chartTrendMark(
+  showAxes: boolean,
+  series: number,
+): "area" | "line" {
+  return !showAxes && series <= 2 ? "area" : "line";
+}
+
 /** The small V1 hover dot in the series colour. */
 export function chartActiveDot(color: string) {
   return { r: 2, stroke: color, fill: color } as const;

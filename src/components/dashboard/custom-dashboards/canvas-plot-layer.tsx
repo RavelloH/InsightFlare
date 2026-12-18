@@ -26,6 +26,7 @@ import { shortDate, shortDateTime } from "@/lib/dashboard/format";
 
 import {
   CHART_COMPARISON_DASH,
+  CHART_FLUSH_MARGIN,
   CHART_GRID,
   CHART_MARGIN,
   CHART_MAX_BAR_SIZE,
@@ -43,6 +44,7 @@ import {
   chartReferenceRows,
   chartShowsAxes,
   ChartTooltipBox,
+  chartTrendMark,
   type ChartValueUnit,
   chartValueUnit,
   chartZeroBaseline,
@@ -91,6 +93,8 @@ type Mark =
   | "tick"
   | "text"
   | "symbol";
+/** Time trends whose line or area follows the axes (spec rule 1). */
+const TREND_PRESETS: ReadonlySet<string> = new Set(["line", "area", "step"]);
 type Scalar = number | string;
 type Point = number | [number, number];
 type ChartRow = Record<string, Scalar | Point | null>;
@@ -1247,13 +1251,34 @@ function AxisChart({
   const showAxes =
     props.model.visual.mode === "spec" ||
     chartShowsAxes(props.size, props.focus);
+  // A line or area trend follows the axes, not its preset: an area run to
+  // the card's edges without them, lines with them. Stacks keep theirs.
+  const trend =
+    props.model.visual.mode === "preset" &&
+    TREND_PRESETS.has(props.model.presetId ?? "") &&
+    !plane.stack;
+  const trendMark = trend
+    ? chartTrendMark(
+        showAxes,
+        plane.layers.filter(
+          (l) => !l.overlay && (l.mark === "line" || l.mark === "area"),
+        ).length,
+      )
+    : null;
+  const markOf = (l: Layer): Mark =>
+    trendMark && !l.overlay && (l.mark === "line" || l.mark === "area")
+      ? trendMark
+      : l.mark;
+  const flush = trend && !showAxes;
+  const legendShown = shouldLegend && plane.layers.length > 1;
   const colorOf = new Map(
     plane.layers.map((layer) => [layer.key, layer.color]),
   );
   const gradientScope = chartGradientId(id, "fill");
-  const filled = visible.filter(
-    ({ mark }) => mark === "area" || mark === "band",
-  );
+  const filled = visible.filter((l) => {
+    const mark = markOf(l);
+    return mark === "area" || mark === "band";
+  });
   const density = props.density ?? "standard";
   const focus = props.focus ?? false;
   if (invalid)
@@ -1263,14 +1288,22 @@ function AxisChart({
       </p>
     );
   return (
-    <div className="flex min-h-0 flex-1 flex-col px-2 pb-3">
+    <div
+      className={`flex min-h-0 flex-1 flex-col ${
+        flush ? (legendShown ? "pb-3" : "") : "px-2 pb-3"
+      }`}
+    >
       <ChartContainer
         config={config}
         className="aspect-auto min-h-0 w-full min-w-0 flex-1"
       >
         <ComposedChart
           data={chartRows}
-          margin={{ ...CHART_MARGIN, left: showAxes ? 0 : 12 }}
+          margin={
+            flush
+              ? CHART_FLUSH_MARGIN
+              : { ...CHART_MARGIN, left: showAxes ? 0 : 12 }
+          }
           stackOffset={plane.stack}
         >
           {filled.length
@@ -1463,7 +1496,7 @@ function AxisChart({
                     : null}
                 </Bar>
               );
-            if (l.mark === "area" || l.mark === "band")
+            if (markOf(l) === "area" || l.mark === "band")
               return (
                 <Area
                   key={key}
@@ -1677,7 +1710,7 @@ function AxisChart({
           {rangeLabel}
         </button>
       ) : null}
-      {shouldLegend && plane.layers.length > 1 ? (
+      {legendShown ? (
         <ChartLegend
           items={plane.layers
             .slice(0, density === "compact" && !focus ? 4 : 16)
