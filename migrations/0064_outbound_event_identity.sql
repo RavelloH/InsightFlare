@@ -51,4 +51,3 @@ UPDATE events AS e SET event_name_id = -100
 WHERE (e.site_pk, e.event_name_id) IN (
   SELECT site_pk, id FROM event_names WHERE name = 'outbound_click' AND site_pk IS NOT NULL
 );
-

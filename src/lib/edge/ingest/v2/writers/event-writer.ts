@@ -30,8 +30,7 @@ export interface M3EventRecord {
 }
 
 export type M3RecordConversion =
-  | { ok: true; record: M3EventRecord }
-  | { ok: false; error: string };
+  { ok: true; record: M3EventRecord } | { ok: false; error: string };
 
 function utf8Bytes(text: string): number {
   return new TextEncoder().encode(text).byteLength;
