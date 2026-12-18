@@ -3,6 +3,8 @@
  * Zod or package-runtime dependency. This does not authorize collection.
  * The authoritative server validates each public /submit batch atomically.
  */
+import { resolveEventName } from "./registry";
+
 export const COLLECT_BATCH_VERSION = 1 as const;
 export const COLLECT_BATCH_LIMITS = {
   maxBodyBytes: 48 * 1024,
@@ -422,9 +424,21 @@ export function validateCollectBatchV1(
     if (!context(r.context)) issue("context");
     if (kind === "event") {
       if (!text(r.name, L.maxNameLength, true)) issue("name");
-      else if (r.name.startsWith("@") || r.name.startsWith("#"))
+      else if (!resolveEventName(r.name, "browser").ok)
         issue("name", "reserved_event_name");
       if (!properties(r.properties)) issue("properties", "invalid_properties");
+      else if (typeof r.name === "string") {
+        const resolution = resolveEventName(r.name, "browser");
+        if (
+          resolution.ok &&
+          resolution.definition &&
+          !resolution.definition.validate(
+            r.properties as Record<string, unknown>,
+            () => undefined,
+          )
+        )
+          issue("properties", "invalid_properties");
+      }
       if (!identity(r.identity)) issue("identity");
       return;
     }

@@ -37,14 +37,16 @@ const observation = (
 
 const registry = new SystemEventRegistry([
   ...systemEventRegistry.definitions,
-  observation("#outbound_click", -100, ["browser", "server"]),
   observation("#browser_only", -101, ["browser"]),
 ]);
 
 function server(
   name: string,
   scopes: { write: boolean; systemWrite: boolean },
-  properties: Record<string, unknown> = { url: "https://x.test" },
+  properties: Record<string, unknown> = {
+    url: "https://x.test",
+    domain: "x.test",
+  },
 ) {
   return validateServerEvent(
     { eventId: "e", name, properties },
@@ -86,7 +88,7 @@ describe("system event registry", () => {
     expect(namespaceOfEventId(7, registry)).toBe("custom");
     expect(namespaceOfEventId(-1, registry)).toBe("business");
     expect(namespaceOfEventId(-100, registry)).toBe("observation");
-    expect(namespaceOfEventId(-999, registry)).toBe("custom");
+    expect(namespaceOfEventId(-999, registry)).toBeNull();
   });
 
   it("authorizes each server event by its registered kind", () => {
@@ -95,6 +97,23 @@ describe("system event registry", () => {
     expect(server("#outbound_click", write)).toMatchObject({
       ok: true,
       envelope: { systemId: -100, source: "server" },
+    });
+    expect(server("outbound_click", write)).toMatchObject({
+      ok: true,
+      envelope: { name: "#outbound_click", systemId: -100, source: "server" },
+    });
+    expect(server("Outbound_click", write)).toMatchObject({
+      ok: true,
+      envelope: { name: "Outbound_click", systemId: null },
+    });
+    expect(
+      server("#outbound_click", write, {
+        url: "https://x.test",
+        domain: "y.test",
+      }),
+    ).toEqual({
+      ok: false,
+      error: "invalid_system_properties",
     });
     expect(server("#outbound_click", system)).toEqual({
       ok: false,
@@ -152,6 +171,14 @@ describe("system event registry", () => {
 
   it("describes registered events for catalogs and SDKs", () => {
     expect(describeSystemEvents()).toEqual([
+      {
+        name: "#outbound_click",
+        id: -100,
+        kind: "observation",
+        allowedSources: ["browser", "server"],
+        schemaVersion: 1,
+        writeScope: "events:write",
+      },
       {
         name: "@purchase",
         id: -1,

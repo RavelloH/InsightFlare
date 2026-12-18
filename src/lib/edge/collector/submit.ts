@@ -1,3 +1,4 @@
+import { resolveEventName } from "@/lib/events/registry";
 import { readBoundedBody } from "@/lib/api-v1/application/request-budget";
 import { requestIp, verifyCollectToken } from "@/lib/edge/auth/collect-token";
 import {
@@ -272,12 +273,14 @@ async function standaloneEnvelope(
       secret,
     });
   }
+  const resolution = resolveEventName(record.name, "browser");
+  if (!resolution.ok) throw new Error("unvalidated_event_name");
   const properties = JSON.stringify(record.properties);
   return {
     v: 1,
     eventId: record.recordId,
-    name: record.name,
-    systemId: null,
+    name: resolution.definition?.name ?? record.name,
+    systemId: resolution.systemId,
     properties,
     nodeCount: jsonNodeCount(record.properties),
     payloadBytes: new TextEncoder().encode(properties).byteLength,

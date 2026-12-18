@@ -89,7 +89,7 @@ function browserEvent(
       ...(event.traceId ? { traceId: event.traceId } : {}),
       siteId: event.siteId,
       eventId: event.eventId,
-      eventName: event.eventName,
+      eventName: resolution.definition?.name ?? event.eventName,
       eventDataJson: payload.json,
       nodeCount: payload.nodeCount,
       payloadBytes: payload.payloadBytes,

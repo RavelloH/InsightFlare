@@ -89,7 +89,42 @@ function minorAmount(
   );
 }
 
+export const OUTBOUND_EVENT_NAME = "#outbound_click";
+export const OUTBOUND_EVENT_ID = -100;
+export const LEGACY_OUTBOUND_EVENT_NAME = "outbound_click";
+
+function outboundProperties(properties: Record<string, unknown>): boolean {
+  const { url, domain } = properties;
+  if (
+    typeof url !== "string" ||
+    typeof domain !== "string" ||
+    url.trim() !== url ||
+    url.length > 2048 ||
+    domain.length > 253
+  )
+    return false;
+  try {
+    const parsed = new URL(url);
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      !parsed.username &&
+      !parsed.password &&
+      parsed.hostname === domain
+    );
+  } catch {
+    return false;
+  }
+}
+
 export const SYSTEM_EVENTS = [
+  {
+    name: OUTBOUND_EVENT_NAME,
+    id: OUTBOUND_EVENT_ID,
+    kind: "observation",
+    allowedSources: ["browser", "server"],
+    schemaVersion: 1,
+    validate: outboundProperties,
+  },
   {
     name: "@purchase",
     id: -1,
@@ -182,9 +217,9 @@ export function writeScopeFor(namespace: EventNamespace): EventWriteScope {
 export function namespaceOfEventId(
   eventNameId: number,
   registry: SystemEventRegistry = systemEventRegistry,
-): EventNamespace {
+): EventNamespace | null {
   if (eventNameId >= 0) return "custom";
-  return registry.byIdentity(eventNameId)?.kind ?? "custom";
+  return registry.byIdentity(eventNameId)?.kind ?? null;
 }
 
 export type EventNameResolution =
@@ -207,6 +242,7 @@ export function resolveEventName(
   source: SystemEventSource,
   registry: SystemEventRegistry = systemEventRegistry,
 ): EventNameResolution {
+  if (name === LEGACY_OUTBOUND_EVENT_NAME) name = OUTBOUND_EVENT_NAME;
   if (!isReservedEventName(name))
     return { ok: true, systemId: null, definition: null };
   const definition = registry.get(name);
