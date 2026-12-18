@@ -204,6 +204,10 @@ describe("M3 event readers", () => {
       'event.key eq "custom:outbound_click"',
       'event.key in ["custom:outbound_click", "custom:nope"]',
       'event.key eq "system:#outbound_click"',
+      'event.key startsWith "custom:outbound_"',
+      'event.key contains "custom:outbound"',
+      'event.key endsWith "ustom:outbound_click"',
+      'event.key startsWith "custom:outbound_" OR event.key startsWith "nope:"',
       'EVENT { $.key eq "custom:outbound_click" } exists AND event.key eq "system:#outbound_click"',
     ]) {
       const page = await recordPage(

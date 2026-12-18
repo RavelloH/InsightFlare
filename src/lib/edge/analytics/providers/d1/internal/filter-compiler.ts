@@ -8,6 +8,7 @@ import {
   type FilterCompilerStrategy,
   type RegisteredFilterField,
 } from "@/lib/filter-contract/filter-registry";
+import { matchFilterString } from "@/lib/filter-contract/filter-value-semantics";
 import {
   type FilterCondition,
   type FilterDocument,
@@ -311,6 +312,20 @@ function storedComparisonValue(
     : value;
 }
 
+function matchesLegacyOutboundKey(
+  field: RegisteredFilterField,
+  value: string,
+  operator: FilterOperator,
+): boolean {
+  return (
+    field.id === "event.key" &&
+    (operator === "contains" ||
+      operator === "startsWith" ||
+      operator === "endsWith") &&
+    matchFilterString("custom:outbound_click", value, operator, field.id)
+  );
+}
+
 function orVectorCondition(
   compiler: Compiler,
   item: FilterExpression,
@@ -331,7 +346,12 @@ function orVectorCondition(
   ) {
     return undefined;
   }
-  if (item.operator !== "eq" && typeof item.value !== "string") {
+  if (
+    item.operator !== "eq" &&
+    (typeof item.value !== "string" ||
+      matchesLegacyOutboundKey(field, item.value, item.operator))
+  ) {
+    // Such a term needs the canonical OR branch; don't vectorize it away.
     return undefined;
   }
   return {
@@ -463,7 +483,16 @@ function comparison(
     operator === "startsWith" ||
     operator === "endsWith"
   ) {
-    return boundStringMatch(compiler, normalized, String(binding), operator);
+    const predicate = boundStringMatch(
+      compiler,
+      normalized,
+      String(binding),
+      operator,
+    );
+    // Retain old pattern predicates without relabeling any result rows.
+    return matchesLegacyOutboundKey(field, String(binding), operator)
+      ? `(${predicate} OR ${source} = 'system:#outbound_click')`
+      : predicate;
   }
   const sqlOperator: Record<string, string> = {
     eq: "=",
