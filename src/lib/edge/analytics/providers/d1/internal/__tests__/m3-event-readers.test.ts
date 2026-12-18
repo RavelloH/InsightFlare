@@ -181,6 +181,50 @@ describe("M3 event readers", () => {
     expect(page.rows[3]).toMatchObject({ pathname: "", country: null });
   });
 
+  it("matches old outbound filters to the canonical system event without merging a positive same-name event", async () => {
+    const custom = db
+      .prepare(
+        "INSERT INTO event_names(site_pk, name) VALUES (7, '#outbound_click') RETURNING id",
+      )
+      .get() as { id: number };
+    for (const [id, eventId] of [
+      [-100, "system-outbound"],
+      [custom.id, "legacy-custom-hash-outbound"],
+    ] as const) {
+      insertFixtureEvent(db, {
+        sitePk: 7,
+        eventId,
+        eventNameId: id,
+        occurredAt: 6000,
+        visitId: "v1",
+      });
+    }
+    for (const source of [
+      'event.name eq "outbound_click"',
+      'event.key eq "custom:outbound_click"',
+      'event.key in ["custom:outbound_click", "custom:nope"]',
+      'event.key eq "system:#outbound_click"',
+      'EVENT { $.key eq "custom:outbound_click" } exists AND event.key eq "system:#outbound_click"',
+    ]) {
+      const page = await recordPage(
+        parseFilterDsl(source, analyticsFilterRegistry),
+      );
+      expect(
+        page.rows.map(({ eventId }) => eventId),
+        source,
+      ).toEqual(["system-outbound"]);
+    }
+    const customPage = await recordPage(
+      parseFilterDsl(
+        'event.key eq "custom:#outbound_click"',
+        analyticsFilterRegistry,
+      ),
+    );
+    expect(customPage.rows.map(({ eventId }) => eventId)).toEqual([
+      "legacy-custom-hash-outbound",
+    ]);
+  });
+
   it("qualifies tagged and stored-source events and returns scoped filter suggestions", async () => {
     const ids = async (source: string) =>
       (
