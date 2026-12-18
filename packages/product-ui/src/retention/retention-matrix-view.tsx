@@ -507,9 +507,14 @@ export const RetentionMatrix = memo(function RetentionMatrix({
                       // header when the column is narrow.
                       "sticky left-[var(--retention-cohort-width)] z-40 truncate border-r border-b bg-card px-2 py-2 text-right font-medium text-muted-foreground",
                     )}
-                    title={labels.cohortSize}
                   >
-                    {labels.cohortSize}
+                    <AnalyticsTooltipTarget
+                      className="block truncate"
+                      contentKey={`retention-header:${labels.cohortSize}`}
+                      content={labels.cohortSize}
+                    >
+                      {labels.cohortSize}
+                    </AnalyticsTooltipTarget>
                   </th>
                   {columns.map((index) => (
                     <th
