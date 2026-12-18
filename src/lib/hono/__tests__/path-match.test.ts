@@ -11,6 +11,7 @@ describe("shouldUseHono", () => {
     "/api/public/resources/world-countries",
     "/api/public/resources/map/v1/styles/light/style.json",
     "/collect",
+    "/submit",
     "/script.js",
     "/healthz",
     "/notification-email-preview",
@@ -30,6 +31,7 @@ describe("shouldUseHono", () => {
     "/_next/static/chunk.js",
     "/favicon.ico",
     "/collect/",
+    "/submit/",
     "/admin/ws",
     "/admin/users",
   ])("leaves %s on the application router path", (pathname) => {

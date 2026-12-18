@@ -1,0 +1,89 @@
+// The Worker concatenates trusted, pre-minified fragments. Configuration
+// is embedded as escaped JSON; no code is compiled at request time.
+import {
+  type RuntimeConfig,
+  TRACKER_FEATURE_DEPENDENCIES,
+  TRACKER_FEATURES,
+  TRACKER_MODULES,
+  type TrackerFeature,
+  type TrackerModule,
+} from "./config";
+
+export type TrackerAssemblyError =
+  | "unknown_feature"
+  | "missing_fragment"
+  | "queue_config_mismatch"
+  | "deferred_config_mismatch"
+  | "invalid_config";
+
+export class TrackerAssemblyFailure extends Error {
+  constructor(readonly code: TrackerAssemblyError) {
+    super(`tracker assembly failed: ${code}`);
+  }
+}
+
+/** Include each selected feature and its earlier dependencies only once. */
+export function trackerModules(
+  features: readonly string[],
+  respectDnt = false,
+): TrackerModule[] {
+  const selected = new Set<TrackerModule>(["kernel", "boot"]);
+  if (respectDnt) selected.add("dnt");
+  for (const feature of features) {
+    if (!(TRACKER_FEATURES as readonly string[]).includes(feature))
+      throw new TrackerAssemblyFailure("unknown_feature");
+    selected.add(feature as TrackerFeature);
+  }
+  // Dependencies point strictly backwards (asserted at build time).
+  for (let i = TRACKER_FEATURES.length - 1; i >= 0; i--) {
+    const feature = TRACKER_FEATURES[i];
+    if (selected.has(feature)) {
+      for (const dependency of TRACKER_FEATURE_DEPENDENCIES[feature])
+        selected.add(dependency);
+    }
+  }
+  return TRACKER_MODULES.filter((name) => selected.has(name));
+}
+
+/** JSON safe even in an inline classic script. */
+export function scriptJson(value: unknown): string {
+  return JSON.stringify(value).replace(
+    /[<>&\u2028\u2029]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
+export function assembleTracker(
+  fragments: Readonly<Record<string, string>>,
+  features: readonly TrackerFeature[],
+  config: RuntimeConfig,
+): string {
+  if (
+    typeof config.site !== "string" ||
+    typeof config.token !== "string" ||
+    !Number.isFinite(config.window) ||
+    config.window <= 0
+  ) {
+    throw new TrackerAssemblyFailure("invalid_config");
+  }
+  if (features.includes("queue") !== Boolean(config.queue)) {
+    throw new TrackerAssemblyFailure("queue_config_mismatch");
+  }
+  if (features.includes("deferred") !== Boolean(config.deferred)) {
+    throw new TrackerAssemblyFailure("deferred_config_mismatch");
+  }
+  const body = trackerModules(features, !config.ignoreDnt).map((name) => {
+    const fragment = fragments[name];
+    if (!fragment) throw new TrackerAssemblyFailure("missing_fragment");
+    return fragment;
+  });
+  // Keep Worker-facing settings intact. The browser only needs values used by
+  // shipped fragments; undefined properties are omitted by JSON.stringify.
+  const payload = {
+    ...config,
+    ignoreDnt: undefined,
+    window: features.includes("lifecycle") ? config.window : undefined,
+    vitals: features.includes("vitals") ? config.vitals : undefined,
+  };
+  return `(cfg=>{${body.join("")}})(${scriptJson(payload)});\n`;
+}

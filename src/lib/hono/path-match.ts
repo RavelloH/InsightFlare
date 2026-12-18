@@ -17,6 +17,7 @@ export function shouldUseHono(pathname: string): boolean {
     pathname === "/__e2e__" ||
     pathname.startsWith("/__e2e__/") ||
     pathname === "/collect" ||
+    pathname === "/submit" ||
     pathname === "/script.js" ||
     pathname === "/healthz" ||
     pathname === "/notification-email-preview" ||

@@ -88,9 +88,15 @@ interface BaseLine {
 
 export type CoreLine = BaseLine &
   (
-    | { k: "pv"; r: NormalizedPageview; w: number; importedUpdatedAt?: number }
-    | { k: "vis"; r: NormalizedVisibility }
-    | { k: "leave"; r: NormalizedLeave }
+    | {
+        k: "pv";
+        r: NormalizedPageview;
+        w: number;
+        importedUpdatedAt?: number;
+        submitParent?: true;
+      }
+    | { k: "vis"; r: NormalizedVisibility; submitPending?: true }
+    | { k: "leave"; r: NormalizedLeave; submitPending?: true }
     | { k: "id"; r: NormalizedIdentify }
     | { k: "ev"; r: EventRecord; duplicate?: true; importedClean?: true }
     | { k: "fin"; ids: string[]; cold: string[]; sess: string[] }
@@ -126,6 +132,7 @@ export type ControlLine =
       visits: string[];
       events: string[];
       candidates: string[];
+      submitPending?: string[];
     }
   | { s: number; t: number; k: "epoch"; e: number }
   | {

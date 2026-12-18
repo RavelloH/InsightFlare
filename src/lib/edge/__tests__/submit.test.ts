@@ -1,0 +1,629 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { issueCollectToken } from "@/lib/edge/auth/collect-token";
+import { handleCollectRequest } from "@/lib/edge/collector/collect";
+import {
+  handleSubmitOptionsRequest,
+  handleSubmitRequest,
+} from "@/lib/edge/collector/submit";
+import type * as SiteSettingsStoreModule from "@/lib/edge/sites/settings-store";
+import { readSiteTrackingConfig } from "@/lib/edge/sites/settings-store";
+import { COLLECT_BATCH_LIMITS } from "@/lib/events/collect-batch-v1";
+import type { SiteTrackingConfig } from "@/lib/site-settings";
+
+vi.mock("@/lib/edge/sites/settings-store", async () => {
+  const actual = await vi.importActual<typeof SiteSettingsStoreModule>(
+    "@/lib/edge/sites/settings-store",
+  );
+  return { ...actual, readSiteTrackingConfig: vi.fn() };
+});
+const readSettings = vi.mocked(readSiteTrackingConfig);
+const CHROME_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+const settings: SiteTrackingConfig = {
+  siteId: "site-1",
+  siteDomain: "example.com",
+  allowedHostnames: [],
+  trackingStrength: "strong",
+  trackQueryParams: true,
+  trackHash: true,
+  autoTrackOutboundLinks: false,
+  domainWhitelist: [],
+  pathBlacklist: [],
+  ignoreDoNotTrack: true,
+  performanceSampleRate: 100,
+};
+const fetchMock = vi.fn();
+const env = {
+  INGEST_DO: { idFromName: vi.fn(), get: vi.fn() },
+  REQUEST_ANALYTICS: { writeDataPoint: vi.fn() },
+  SITE_SETTINGS_KV: {},
+  MAIN_SECRET: "main-secret",
+};
+const IP = "203.0.113.10";
+const context = { hostname: "example.com", pathname: "/pricing" };
+
+type Rec = Record<string, unknown>;
+function records(): Rec[] {
+  const at = Date.now();
+  return [
+    {
+      kind: "pageview",
+      recordId: "pv-1",
+      occurredAt: at,
+      context,
+      visitId: "visit-1",
+      startedAt: at,
+      visitorId: "client-visitor",
+      navigation: "initial",
+    },
+    {
+      kind: "event",
+      recordId: "ev-1",
+      occurredAt: at,
+      context,
+      name: "signup",
+      properties: { plan: "pro" },
+      identity: { kind: "visit", visitId: "visit-1" },
+    },
+    {
+      kind: "visibility",
+      recordId: "vis-1",
+      occurredAt: at,
+      context,
+      visitId: "visit-1",
+      revision: 1,
+      state: "hidden",
+    },
+    {
+      kind: "performance",
+      recordId: "perf-1",
+      occurredAt: at,
+      context,
+      visitId: "visit-1",
+      revision: 2,
+      metrics: { ttfb: 12.5, fcp: null, lcp: 40, cls: null, inp: null },
+    },
+    {
+      kind: "identify",
+      recordId: "id-1",
+      occurredAt: at,
+      context,
+      visitId: "visit-1",
+      revision: 3,
+      userId: null,
+    },
+    {
+      kind: "leave",
+      recordId: "leave-1",
+      occurredAt: at,
+      context,
+      visitId: "visit-1",
+      revision: 4,
+      reason: "pagehide",
+      durationMs: 1500,
+    },
+  ];
+}
+async function batch(recs: Rec[] = records(), overrides: Rec = {}) {
+  return {
+    version: 1,
+    siteId: "site-1",
+    collectToken: await issueCollectToken({ env, siteId: "site-1", ip: IP }),
+    records: recs,
+    ...overrides,
+  };
+}
+function req(
+  body: unknown,
+  init: {
+    origin?: string;
+    headers?: Record<string, string>;
+    raw?: BodyInit;
+  } = {},
+) {
+  const headers = new Headers({
+    "content-type": "application/json",
+    "cf-connecting-ip": IP,
+    "user-agent": CHROME_UA,
+    ...init.headers,
+  });
+  if (init.origin) headers.set("origin", init.origin);
+  return new Request("https://collector.test/submit", {
+    method: "POST",
+    headers,
+    body: init.raw ?? (typeof body === "string" ? body : JSON.stringify(body)),
+  });
+}
+async function submit(request: Request) {
+  return handleSubmitRequest(request, env as never, new URL(request.url));
+}
+type Sent = { url: string; body: Record<string, any> };
+function sent(): Sent[] {
+  return fetchMock.mock.calls.map(([url, init]) => ({
+    url: String(url),
+    body: JSON.parse(String((init as RequestInit).body)),
+  }));
+}
+async function expectPublic(response: Response, status: number, code: string) {
+  expect(response.status).toBe(status);
+  const body = (await response.json()) as Rec;
+  expect(body.error).toBe(code);
+  expect(fetchMock).not.toHaveBeenCalled();
+  return body;
+}
+
+beforeEach(() => {
+  readSettings.mockReset();
+  readSettings.mockResolvedValue(settings);
+  fetchMock.mockReset();
+  fetchMock.mockResolvedValue(new Response("ok", { status: 202 }));
+  env.INGEST_DO.idFromName.mockReset().mockReturnValue("do-id");
+  env.INGEST_DO.get.mockReset().mockReturnValue({ fetch: fetchMock });
+  env.REQUEST_ANALYTICS.writeDataPoint.mockReset();
+  vi.spyOn(console, "log").mockImplementation(() => undefined);
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+});
+
+describe("POST /submit success and mapping", () => {
+  it("passes verified UA hints through the existing collector and ingest contract", async () => {
+    const page = records()[0];
+    const uaClientHints = {
+      mobile: false,
+      platform: "Windows",
+      platformVersion: "19.0.0",
+      formFactors: ["Desktop"],
+    };
+    page.context = { ...context, uaClientHints };
+    const response = await submit(
+      req(await batch([page]), { origin: "https://example.com" }),
+    );
+    expect(response.status).toBe(204);
+    expect(sent()[0].body.client.uaClientHints).toEqual(uaClientHints);
+  });
+  it("returns an empty 204 and maps every record kind to the existing ingest path", async () => {
+    const response = await submit(
+      req(await batch(), { origin: "https://example.com" }),
+    );
+    expect(response.status).toBe(204);
+    expect(await response.text()).toBe("");
+    expect(response.headers.get("access-control-allow-origin")).toBe(
+      "https://example.com",
+    );
+    const calls = sent();
+    expect(calls.every((c) => c.url === "https://ingest.internal/ingest")).toBe(
+      true,
+    );
+    // Pageview first, leave last, other kinds keep their relative order.
+    expect(calls.map((c) => c.body.client.kind)).toEqual([
+      "pageview",
+      "custom_event",
+      "visibility",
+      "performance",
+      "identify",
+      "leave",
+    ]);
+    const [pv, ev, vis, perf, identify, leave] = calls.map(
+      (c) => c.body.client,
+    );
+    expect(pv).toMatchObject({
+      siteId: "site-1",
+      visitId: "visit-1",
+      visitorId: "client-visitor",
+      hostname: "example.com",
+      pathname: "/pricing",
+    });
+    expect(ev).toMatchObject({
+      visitId: "visit-1",
+      eventId: "ev-1",
+      eventName: "signup",
+      eventData: { plan: "pro" },
+    });
+    expect(vis).toMatchObject({ visibilityState: "hidden", revision: 1 });
+    // Unmeasured metrics are absent (null), never zero.
+    expect(perf.performance).toEqual({ ttfb: 12.5, lcp: 40 });
+    expect(perf.revision).toBe(2);
+    expect(identify).toMatchObject({
+      userId: "",
+      clearUser: true,
+      revision: 3,
+    });
+    expect(leave).toMatchObject({
+      exitReason: "pagehide",
+      durationMs: 1500,
+      revision: 4,
+    });
+    for (const c of calls) {
+      expect(c.body.client.collectToken).toBeUndefined();
+      expect(c.body.trace.source).toBe("submit");
+    }
+  });
+
+  it("accepts a sendBeacon style body (text/plain Blob) the same way", async () => {
+    const body = JSON.stringify(await batch());
+    const response = await submit(
+      req(body, {
+        headers: { "content-type": "text/plain;charset=UTF-8" },
+        raw: new Blob([body], { type: "application/json" }),
+        origin: "https://example.com",
+      }),
+    );
+    expect(response.status).toBe(204);
+    expect(sent()).toHaveLength(6);
+  });
+
+  it("does not grant CORS access to an opaque Origin", async () => {
+    const origin = "null";
+    const preflight = await handleSubmitOptionsRequest(
+      new Request("https://collector.test/submit", {
+        method: "OPTIONS",
+        headers: { origin },
+      }),
+    );
+    const rejected = await submit(req("{", { origin }));
+    for (const response of [preflight, rejected]) {
+      expect(response.headers.get("access-control-allow-origin")).toBeNull();
+      expect(
+        response.headers.get("access-control-allow-credentials"),
+      ).toBeNull();
+      expect(response.headers.get("vary")).toBe("Origin");
+    }
+    expect(preflight.status).toBe(204);
+    await expectPublic(rejected, 400, "invalid_envelope");
+  });
+
+  it("answers CORS preflight like /collect", async () => {
+    const response = await handleSubmitOptionsRequest(
+      new Request("https://collector.test/submit", {
+        method: "OPTIONS",
+        headers: { origin: "https://Example.com/path" },
+      }),
+    );
+    expect(response.status).toBe(204);
+    expect(response.headers.get("access-control-allow-origin")).toBe(
+      "https://example.com",
+    );
+    expect(response.headers.get("access-control-allow-headers")).toBe(
+      "content-type",
+    );
+  });
+
+  it("sends a standalone event to /events as a Visit-less browser event", async () => {
+    const at = Date.now();
+    const response = await submit(
+      req(
+        await batch([
+          {
+            kind: "event",
+            recordId: "solo-1",
+            occurredAt: at,
+            context,
+            name: "newsletter",
+            properties: { list: "weekly" },
+            identity: {
+              kind: "standalone",
+              visitorId: "v-9",
+              sessionId: "s-9",
+              userId: "u-9",
+            },
+          },
+        ]),
+        { origin: "https://example.com" },
+      ),
+    );
+    expect(response.status).toBe(204);
+    const [call] = sent();
+    expect(call.url).toBe("https://ingest.internal/events");
+    expect(call.body.siteId).toBe("site-1");
+    expect(call.body.events).toHaveLength(1);
+    expect(call.body.events[0]).toMatchObject({
+      v: 1,
+      eventId: "solo-1",
+      name: "newsletter",
+      systemId: null,
+      properties: '{"list":"weekly"}',
+      source: "browser",
+      visitId: null,
+      sessionId: "s-9",
+      visitorId: "v-9",
+      userId: "u-9",
+      sequence: null,
+    });
+    // Server authority: receivedAt is the server clock, never client input.
+    expect(call.body.events[0].receivedAt).toBeGreaterThanOrEqual(at);
+  });
+
+  it("replaces a standalone visitor ID the tracking strength refuses", async () => {
+    readSettings.mockResolvedValue({ ...settings, trackingStrength: "weak" });
+    await submit(
+      req(
+        await batch([
+          {
+            kind: "event",
+            recordId: "solo-2",
+            occurredAt: Date.now(),
+            context,
+            name: "newsletter",
+            properties: {},
+            identity: {
+              kind: "standalone",
+              visitorId: "v-9",
+              sessionId: "s-9",
+            },
+          },
+        ]),
+      ),
+    );
+    const event = sent()[0].body.events[0];
+    expect(event.visitorId).not.toBe("v-9");
+    expect(event.visitorId).toMatch(/^[0-9a-f]{64}$/);
+    expect(event.sessionId).toBeNull();
+  });
+
+  it("retains no client session without an accepted visitor and accepts JSON text", async () => {
+    readSettings.mockResolvedValue({ ...settings, trackingStrength: "weak" });
+    const response = await submit(
+      req(
+        await batch([
+          {
+            kind: "event",
+            recordId: "solo-3",
+            occurredAt: Date.now(),
+            context,
+            name: "newsletter",
+            properties: {},
+            identity: { kind: "standalone", sessionId: "session-only" },
+          },
+        ]),
+        {
+          origin: "https://example.com",
+          headers: { "content-type": "text/plain;charset=UTF-8" },
+        },
+      ),
+    );
+    expect(response.status).toBe(204);
+    expect(sent()[0].body.events[0]).toMatchObject({
+      visitId: null,
+      visitorId: null,
+      sessionId: null,
+    });
+  });
+
+  it("applies the tracking strength to pageview visitor IDs through the shared path", async () => {
+    readSettings.mockResolvedValue({ ...settings, trackingStrength: "weak" });
+    await submit(req(await batch()));
+    expect(sent()[0].body.client.visitorId).toBe("");
+  });
+});
+
+describe("POST /submit public validation", () => {
+  it("rejects invalid JSON, invalid UTF-8, empty bodies and duplicate keys", async () => {
+    await expectPublic(await submit(req("{")), 400, "invalid_envelope");
+    await expectPublic(
+      await submit(req("", { raw: new Uint8Array([0xff, 0xfe, 0x7b]) })),
+      400,
+      "invalid_envelope",
+    );
+    await expectPublic(
+      await submit(
+        new Request("https://collector.test/submit", { method: "POST" }),
+      ),
+      400,
+      "invalid_envelope",
+    );
+    const text = JSON.stringify(await batch());
+    await expectPublic(
+      await submit(req(text.replace("{", '{"siteId":"other",'))),
+      400,
+      "invalid_envelope",
+    );
+    // Duplicate key hidden inside a record is also refused.
+    await expectPublic(
+      await submit(
+        req(
+          text.replace('"recordId":"pv-1"', '"recordId":"x","recordId":"pv-1"'),
+        ),
+      ),
+      400,
+      "invalid_envelope",
+    );
+  });
+
+  it("reports unsupported versions, oversize bodies and too many records", async () => {
+    await expectPublic(
+      await submit(req(await batch(records(), { version: 2 }))),
+      400,
+      "unsupported_version",
+    );
+    await expectPublic(
+      await submit(
+        req("", { raw: "x".repeat(COLLECT_BATCH_LIMITS.maxBodyBytes + 1) }),
+      ),
+      413,
+      "batch_too_large",
+    );
+    const many = Array.from({ length: 21 }, (_, i) => ({
+      ...records()[1],
+      recordId: `e-${i}`,
+    }));
+    await expectPublic(
+      await submit(req(await batch(many))),
+      413,
+      "batch_too_large",
+    );
+  });
+
+  it("returns 422 with only index/field/code and ingests nothing from a partly bad batch", async () => {
+    const recs = records();
+    recs[2] = { ...recs[2], revision: 0 };
+    const body = await expectPublic(
+      await submit(req(await batch(recs))),
+      422,
+      "invalid_records",
+    );
+    expect(body.issues).toEqual([
+      { index: 2, field: "revision", code: "invalid_field" },
+    ]);
+  });
+
+  it("rejects the whole batch for a bad collect token without revealing why", async () => {
+    const wrongSite = await issueCollectToken({
+      env,
+      siteId: "another-site",
+      ip: IP,
+    });
+    const wrongIp = await issueCollectToken({
+      env,
+      siteId: "site-1",
+      ip: "198.51.100.7",
+    });
+    const bodies: string[] = [];
+    for (const token of [wrongSite, wrongIp, "a.b.c", "garbage"]) {
+      const response = await submit(
+        req(await batch(records(), { collectToken: token })),
+      );
+      expect(response.status).toBe(401);
+      bodies.push(await response.text());
+    }
+    expect(new Set(bodies).size).toBe(1);
+    expect(JSON.parse(bodies[0])).toEqual({
+      ok: false,
+      error: "invalid_collect_token",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid event properties after authentication with 422", async () => {
+    const recs = records();
+    recs[1] = {
+      ...recs[1],
+      properties: { a: { b: { c: { d: { e: { f: { g: 1 } } } } } } },
+    };
+    await expectPublic(
+      await submit(req(await batch(recs))),
+      422,
+      "invalid_records",
+    );
+  });
+});
+
+describe("POST /submit private stage is invisible to the client", () => {
+  async function silent(setup: () => void, origin = "https://example.com") {
+    const baseline = await submit(req(await batch(), { origin }));
+    const baselineBody = await baseline.text();
+    fetchMock.mockClear();
+    setup();
+    const response = await submit(req(await batch(), { origin }));
+    expect(response.status).toBe(baseline.status);
+    expect(await response.text()).toBe(baselineBody);
+    expect(response.status).toBe(204);
+  }
+
+  it("drops blocked paths with an identical 204", async () => {
+    await silent(() =>
+      readSettings.mockResolvedValue({
+        ...settings,
+        pathBlacklist: ["/pricing"],
+      }),
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("drops records for unknown sites with an identical 204", async () => {
+    await silent(() => readSettings.mockResolvedValue(null));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("drops records whose context hostname disagrees with the Origin", async () => {
+    await silent(() => undefined, "https://evil.example");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("drops bot traffic with an identical 204", async () => {
+    const response = await submit(
+      req(await batch(), {
+        origin: "https://example.com",
+        headers: { "user-agent": "curl/8.0 Googlebot" },
+      }),
+    );
+    expect(response.status).toBe(204);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("returns 503 when the Ingest DO is unavailable and lets the batch be retried", async () => {
+    fetchMock.mockResolvedValue(new Response("down", { status: 503 }));
+    const response = await submit(req(await batch()));
+    await expectPublicStatus(response);
+    fetchMock.mockRejectedValue(new Error("boom"));
+    const thrown = await submit(req(await batch()));
+    await expectPublicStatus(thrown);
+  });
+
+  it("ignores a downstream 202 'ignored' reply without leaking it", async () => {
+    fetchMock.mockResolvedValue(
+      new Response("ignored:waiting_for_visit", { status: 202 }),
+    );
+    const response = await submit(req(await batch()));
+    expect(response.status).toBe(204);
+    expect(await response.text()).toBe("");
+  });
+});
+async function expectPublicStatus(response: Response) {
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual({
+    ok: false,
+    error: "temporarily_unavailable",
+  });
+  expect(response.headers.get("retry-after")).toBe("5");
+}
+
+describe("/collect isolation", () => {
+  it("does not let a legacy client set submit-only fields or the performance kind", async () => {
+    const ctx = { waitUntil: vi.fn() };
+    const token = await issueCollectToken({ env, siteId: "site-1", ip: IP });
+    const legacy = (payload: Rec) => {
+      const request = new Request("https://collector.test/collect", {
+        method: "POST",
+        headers: { "cf-connecting-ip": IP, "user-agent": CHROME_UA },
+        body: JSON.stringify({
+          siteId: "site-1",
+          collectToken: token,
+          ...payload,
+        }),
+      });
+      return handleCollectRequest(
+        request,
+        env as never,
+        ctx as never,
+        new URL(request.url),
+      );
+    };
+    await legacy({
+      kind: "identify",
+      visitId: "visit-1",
+      userId: "",
+      clearUser: true,
+      revision: 5,
+    });
+    await legacy({
+      kind: "visibility",
+      visitId: "visit-1",
+      visibilityState: "hidden",
+      revision: 9,
+    });
+    await legacy({
+      kind: "performance",
+      visitId: "visit-1",
+      performance: { lcp: 1 },
+    });
+    // identify with an empty user is not forwardable? It is forwarded, but the
+    // submit-only fields are stripped; the performance kind is refused.
+    const forwarded = sent().map((c) => c.body.client);
+    expect(forwarded.some((c) => c.kind === "performance")).toBe(false);
+    for (const client of forwarded) {
+      expect(client.revision).toBeUndefined();
+      expect(client.clearUser).toBeUndefined();
+    }
+  });
+});

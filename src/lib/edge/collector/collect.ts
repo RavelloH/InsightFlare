@@ -89,10 +89,12 @@ function coerceTrimmedString(input: unknown, maxLength: number): string {
   if (typeof input !== "string") return "";
   return input.trim().slice(0, maxLength);
 }
-function isSupportedKind(input: unknown): input is TrackerPayloadKind {
+function isSupportedKind(
+  input: unknown,
+  supportedKinds: ReadonlySet<TrackerPayloadKind>,
+): input is TrackerPayloadKind {
   return (
-    typeof input === "string" &&
-    SUPPORTED_KINDS.has(input as TrackerPayloadKind)
+    typeof input === "string" && supportedKinds.has(input as TrackerPayloadKind)
   );
 }
 function normalizeClientHostname(input: unknown): string {
@@ -187,7 +189,13 @@ function canCheckPath(
     kind === "pageview" ||
     kind === "custom_event" ||
     kind === "visibility" ||
-    (kind === "leave" && coerceTrimmedString(payload.pathname, 4096).length > 0)
+    ((kind === "leave" ||
+      kind === "performance" ||
+      // Only POST /submit sets revision, and every submit record carries its
+      // page context, so identify is path-checked there. Legacy /collect
+      // identify payloads keep their historical (unchecked) behavior.
+      (kind === "identify" && payload.revision !== undefined)) &&
+      coerceTrimmedString(payload.pathname, 4096).length > 0)
   );
 }
 function blockingContext(
@@ -254,7 +262,8 @@ async function decideCollectionPolicy(
   env: Env,
   payload: TrackerClientPayload | null,
   requestUrl: URL,
-  logger?: InvocationLogger,
+  logger: InvocationLogger | undefined,
+  supportedKinds: ReadonlySet<TrackerPayloadKind>,
 ): Promise<CollectionDecision> {
   const origin = parseOrigin(request);
   const originHostname = parseOriginHostname(origin);
@@ -269,7 +278,7 @@ async function decideCollectionPolicy(
   }
 
   const kind = payload.kind;
-  if (!isSupportedKind(kind)) {
+  if (!isSupportedKind(kind, supportedKinds)) {
     return {
       shouldForward: false,
       allowOrigin: origin,
@@ -462,6 +471,10 @@ function createTraceId(): string {
     return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   }
 }
+export const collectCorsHeaders = toCorsHeaders;
+export function collectNoContent(origin: string | null): Response {
+  return noContent(origin);
+}
 function noContent(origin: string | null): Response {
   return new Response(null, { status: 204, headers: toCorsHeaders(origin) });
 }
@@ -493,6 +506,163 @@ export function applyTrackingStrength(
     (trackingStrength === "smart" && !isEUCountry);
   if (keepClientVisitorId || !payload.visitorId) return payload;
   return { ...payload, visitorId: "" };
+}
+
+export type PreparedCollectForward =
+  | { forward: false; allowOrigin: string | null }
+  | {
+      forward: true;
+      allowOrigin: string | null;
+      siteId: string;
+      envelope: IngestEnvelopePayload;
+    };
+/**
+ * Private collection stage shared by /collect and /submit: site settings,
+ * blocking rules, bot protection and visitor-identity policy. The caller has
+ * already authenticated the request and owns delivery to the Ingest DO.
+ */
+export async function prepareCollectForward(
+  requestWithCf: Request,
+  env: Env,
+  payload: TrackerClientPayload | null,
+  url: URL,
+  trace: IngestTracePayload,
+  logger?: InvocationLogger,
+  supportedKinds: ReadonlySet<TrackerPayloadKind> = SUPPORTED_KINDS,
+): Promise<PreparedCollectForward> {
+  const origin = parseOrigin(requestWithCf);
+  const decide = () =>
+    decideCollectionPolicy(
+      requestWithCf,
+      env,
+      payload,
+      url,
+      logger,
+      supportedKinds,
+    );
+  const decision = logger
+    ? await logger.measure("collect.policy", decide)
+    : await decide();
+  if (!decision.shouldForward) {
+    if (
+      decision.normalizedPayload &&
+      decision.blockedFields &&
+      decision.blockedFields.length > 0
+    ) {
+      logger?.info("collect.custom_blocked");
+      writeRequestAnalyticsPoint(
+        env,
+        {
+          request: requestWithCf,
+          payload: decision.normalizedPayload,
+          siteId: decision.siteId,
+          origin: decision.allowOrigin,
+          traceId: trace.id,
+          receivedAt: trace.acceptedAt,
+          category: "custom_block",
+          disposition: "blocked",
+          reasons: customBlockReasons(decision.blockedFields),
+        },
+        logger,
+      );
+    }
+    logger?.warn(`collect.rejected.${decision.reason}`);
+    return { forward: false, allowOrigin: decision.allowOrigin };
+  }
+
+  const classification = classifyCollectBotTraffic({
+    request: requestWithCf,
+    payload: decision.payload,
+    origin,
+  });
+
+  if (
+    classification.category === "bot" &&
+    decision.scriptSettings.botProtectionEnabled !== false
+  ) {
+    logger?.info("collect.bot_diverted");
+    writeRequestAnalyticsPoint(
+      env,
+      {
+        request: requestWithCf,
+        payload: decision.payload,
+        siteId: decision.siteId,
+        origin: decision.allowOrigin,
+        traceId: trace.id,
+        receivedAt: trace.acceptedAt,
+        category: "bot",
+        disposition: "blocked",
+        reasons: classification.reasons,
+      },
+      logger,
+    );
+    return { forward: false, allowOrigin: decision.allowOrigin };
+  }
+
+  if (
+    classification.category === "suspected_bot" &&
+    decision.scriptSettings.hostingProxyBlockingEnabled === true &&
+    (classification.reasons.includes("hosting_asn") ||
+      classification.reasons.includes("network_service_asn"))
+  ) {
+    logger?.info("collect.bot_diverted");
+    writeRequestAnalyticsPoint(
+      env,
+      {
+        request: requestWithCf,
+        payload: decision.payload,
+        siteId: decision.siteId,
+        origin: decision.allowOrigin,
+        traceId: trace.id,
+        receivedAt: trace.acceptedAt,
+        category: "suspected_bot",
+        disposition: "blocked",
+        reasons: classification.reasons,
+      },
+      logger,
+    );
+    return { forward: false, allowOrigin: decision.allowOrigin };
+  }
+
+  const clientPayload = applyTrackingStrength(
+    decision.payload,
+    decision.scriptSettings.trackingStrength,
+    Boolean(
+      (requestWithCf as Request & { cf?: { isEUCountry?: boolean } }).cf
+        ?.isEUCountry,
+    ),
+  );
+  const envelope: IngestEnvelopePayload = {
+    request: serializeRequestPayload(
+      requestWithCf,
+      JSON.stringify(clientPayload),
+    ),
+    client: clientPayload,
+    trace,
+  };
+
+  writeRequestAnalyticsPoint(
+    env,
+    {
+      request: requestWithCf,
+      payload: decision.payload,
+      siteId: decision.siteId,
+      origin: decision.allowOrigin,
+      traceId: trace.id,
+      receivedAt: trace.acceptedAt,
+      category: classification.category,
+      disposition: "included",
+      reasons: classification.reasons,
+    },
+    logger,
+  );
+
+  return {
+    forward: true,
+    allowOrigin: decision.allowOrigin,
+    siteId: decision.siteId,
+    envelope,
+  };
 }
 
 export async function handleCollectOptionsRequest(
@@ -528,6 +698,11 @@ export async function handleCollectRequest(
   if (body) {
     try {
       payload = sanitizeInputPayload(JSON.parse(body));
+      // Revision and identity-clearing are server-set fields of POST /submit.
+      if (payload) {
+        delete payload.revision;
+        delete payload.clearUser;
+      }
     } catch {
       logger?.warn("collect.rejected.invalid_json");
       return jsonError(origin, "Invalid JSON payload", 400);
@@ -562,129 +737,20 @@ export async function handleCollectRequest(
     }
   }
 
-  const decide = () =>
-    decideCollectionPolicy(requestWithCf, env, payload, url, logger);
-  const decision = logger
-    ? await logger.measure("collect.policy", decide)
-    : await decide();
-  if (!decision.shouldForward) {
-    if (
-      decision.normalizedPayload &&
-      decision.blockedFields &&
-      decision.blockedFields.length > 0
-    ) {
-      logger?.info("collect.custom_blocked");
-      writeRequestAnalyticsPoint(
-        env,
-        {
-          request: requestWithCf,
-          payload: decision.normalizedPayload,
-          siteId: decision.siteId,
-          origin: decision.allowOrigin,
-          traceId: trace.id,
-          receivedAt: trace.acceptedAt,
-          category: "custom_block",
-          disposition: "blocked",
-          reasons: customBlockReasons(decision.blockedFields),
-        },
-        logger,
-      );
-    }
-    logger?.warn(`collect.rejected.${decision.reason}`);
-    return noContent(decision.allowOrigin);
-  }
-
-  const classification = classifyCollectBotTraffic({
-    request: requestWithCf,
-    payload: decision.payload,
-    origin,
-  });
-
-  if (
-    classification.category === "bot" &&
-    decision.scriptSettings.botProtectionEnabled !== false
-  ) {
-    logger?.info("collect.bot_diverted");
-    writeRequestAnalyticsPoint(
-      env,
-      {
-        request: requestWithCf,
-        payload: decision.payload,
-        siteId: decision.siteId,
-        origin: decision.allowOrigin,
-        traceId: trace.id,
-        receivedAt: trace.acceptedAt,
-        category: "bot",
-        disposition: "blocked",
-        reasons: classification.reasons,
-      },
-      logger,
-    );
-    return noContent(decision.allowOrigin);
-  }
-
-  if (
-    classification.category === "suspected_bot" &&
-    decision.scriptSettings.hostingProxyBlockingEnabled === true &&
-    (classification.reasons.includes("hosting_asn") ||
-      classification.reasons.includes("network_service_asn"))
-  ) {
-    logger?.info("collect.bot_diverted");
-    writeRequestAnalyticsPoint(
-      env,
-      {
-        request: requestWithCf,
-        payload: decision.payload,
-        siteId: decision.siteId,
-        origin: decision.allowOrigin,
-        traceId: trace.id,
-        receivedAt: trace.acceptedAt,
-        category: "suspected_bot",
-        disposition: "blocked",
-        reasons: classification.reasons,
-      },
-      logger,
-    );
-    return noContent(decision.allowOrigin);
-  }
-
-  const doId = env.INGEST_DO.idFromName(decision.siteId);
-  const stub = env.INGEST_DO.get(doId);
-
-  const clientPayload = applyTrackingStrength(
-    decision.payload,
-    decision.scriptSettings.trackingStrength,
-    Boolean(
-      (requestWithCf as Request & { cf?: { isEUCountry?: boolean } }).cf
-        ?.isEUCountry,
-    ),
-  );
-  const envelope: IngestEnvelopePayload = {
-    request: serializeRequestPayload(
-      requestWithCf,
-      JSON.stringify(clientPayload),
-    ),
-    client: clientPayload,
-    trace,
-  };
-
-  logger?.info("collect.forward_queued");
-
-  writeRequestAnalyticsPoint(
+  const prepared = await prepareCollectForward(
+    requestWithCf,
     env,
-    {
-      request: requestWithCf,
-      payload: decision.payload,
-      siteId: decision.siteId,
-      origin: decision.allowOrigin,
-      traceId: trace.id,
-      receivedAt: trace.acceptedAt,
-      category: classification.category,
-      disposition: "included",
-      reasons: classification.reasons,
-    },
+    payload,
+    url,
+    trace,
     logger,
   );
+  if (!prepared.forward) return noContent(prepared.allowOrigin);
+  const decision = prepared;
+  const envelope = prepared.envelope;
+  const doId = env.INGEST_DO.idFromName(decision.siteId);
+  const stub = env.INGEST_DO.get(doId);
+  logger?.info("collect.forward_queued");
 
   const forward = stub
     .fetch("https://ingest.internal/ingest", {

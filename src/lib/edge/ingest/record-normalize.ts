@@ -28,6 +28,7 @@ import { expandCustomEventData } from "./custom-event-json";
 import {
   clampTimestamp,
   normalizePerformancePayload,
+  normalizePerformanceSnapshot,
   resolveTrustedClientTimestamp,
 } from "./normalize";
 import type {
@@ -82,6 +83,14 @@ function parseUtmFromQuery(queryString: string): {
     utmTerm: clampString(params.get("utm_term") || "", 255),
     utmContent: clampString(params.get("utm_content") || "", 255),
   };
+}
+function clientRevision(client: TrackerClientPayload): { revision?: number } {
+  const revision = client.revision;
+  return typeof revision === "number" &&
+    Number.isSafeInteger(revision) &&
+    revision > 0
+    ? { revision }
+    : {};
 }
 export async function normalizeIngestRecord(
   envelope: IngestEnvelopePayload,
@@ -292,6 +301,27 @@ export async function normalizeIngestRecord(
         exitReason:
           clampString(coerceString(client.exitReason || ""), 40) || "pagehide",
         performance: normalizePerformancePayload(client.performance),
+        ...clientRevision(client),
+      } satisfies NormalizedLeave,
+    };
+  }
+
+  if (kind === "performance") {
+    if (!visitId) return { record: null, reason: "missing_visit_id" };
+    return {
+      record: {
+        kind: "leave",
+        traceId,
+        siteId,
+        visitId,
+        performanceVisitId: visitId,
+        receivedAt,
+        leaveAt: eventAt,
+        durationMs: null,
+        exitReason: "",
+        performance: normalizePerformanceSnapshot(client.performance),
+        performanceOnly: true,
+        ...clientRevision(client),
       } satisfies NormalizedLeave,
     };
   }
@@ -318,6 +348,7 @@ export async function normalizeIngestRecord(
         visibilityState,
         receivedAt,
         eventAt,
+        ...clientRevision(client),
       } satisfies NormalizedVisibility,
     };
   }
@@ -325,7 +356,9 @@ export async function normalizeIngestRecord(
   if (kind === "identify") {
     if (!visitId) return { record: null, reason: "missing_visit_id" };
     const identifyUserId = clampString(coerceString(client.userId || ""), 255);
-    if (!identifyUserId) return { record: null, reason: "missing_user_id" };
+    // Only POST /submit may clear the identity (userId: null).
+    if (!identifyUserId && client.clearUser !== true)
+      return { record: null, reason: "missing_user_id" };
     const identifyUserName = clampString(
       coerceString(client.userName || ""),
       255,
@@ -339,6 +372,7 @@ export async function normalizeIngestRecord(
         userId: identifyUserId,
         userName: identifyUserName,
         receivedAt,
+        ...clientRevision(client),
       } satisfies NormalizedIdentify,
     };
   }

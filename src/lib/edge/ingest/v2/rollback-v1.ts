@@ -54,6 +54,7 @@ export async function rollbackToV1(input: {
     state.quarantined.size ||
     state.pendingIdentitiesByVisit.size ||
     state.pendingPerformanceByVisit.size ||
+    state.pendingSubmitVisits.size ||
     [...state.dependencies.values()].some((dep) => dep.kind !== "event")
   )
     throw new Error(

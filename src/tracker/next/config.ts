@@ -1,0 +1,105 @@
+// Shared between the browser SDK (types only) and the Worker assembler.
+// Pure TypeScript: no DOM or Worker dependency.
+
+/** Features in canonical assembly order. Dependencies always come first. */
+export const TRACKER_FEATURES = [
+  "visitor",
+  "hints",
+  "pageview",
+  "spa",
+  "lifecycle",
+  "vitals",
+  "click",
+  "form",
+  "outbound",
+  "debug",
+  "deferred",
+  "queue",
+] as const;
+
+export type TrackerFeature = (typeof TRACKER_FEATURES)[number];
+
+/**
+ * Internal shared modules. They are delivered only when at least one selected
+ * feature depends on them, and never selected directly.
+ */
+export const TRACKER_SHARED = ["dnt", "hide", "delegate", "listen"] as const;
+export type TrackerShared = (typeof TRACKER_SHARED)[number];
+
+/** The compiler and Worker use exactly the same shared scope order. */
+export const TRACKER_MODULES = [
+  "kernel",
+  ...TRACKER_SHARED,
+  ...TRACKER_FEATURES,
+  "boot",
+] as const;
+export type TrackerModule = (typeof TRACKER_MODULES)[number];
+
+export const TRACKER_FEATURE_DEPENDENCIES: Readonly<
+  Record<TrackerFeature, readonly (TrackerFeature | TrackerShared)[]>
+> = {
+  visitor: [],
+  hints: [],
+  pageview: [],
+  spa: [],
+  lifecycle: ["hide", "listen"],
+  vitals: ["hide"],
+  click: ["delegate", "listen"],
+  form: ["delegate", "listen"],
+  outbound: ["listen"],
+  debug: [],
+  deferred: [],
+  queue: ["hide"],
+};
+
+/**
+ * Features a browser may switch off through insightflareOptions.disable.
+ * Delivery and privacy features are deliberately excluded: the page cannot
+ * remove a consent buffer or change how eligible data is delivered.
+ */
+export const TRACKER_RUNTIME_DISABLEABLE: readonly TrackerFeature[] = [
+  "visitor",
+  "hints",
+  "pageview",
+  "spa",
+  "lifecycle",
+  "vitals",
+  "click",
+  "form",
+  "outbound",
+];
+
+export interface QueueConfig {
+  /** records per request, 1..20 (CollectBatch V1 maxRecords) */
+  batch: number;
+  /** max wait before a partial batch is sent (ms) */
+  wait: number;
+  /** retry attempts after the first try for 429/503/network failures */
+  retries: number;
+  /** max eligible records held in memory */
+  max: number;
+}
+
+export interface DeferredConfig {
+  /** max records held while consent is pending */
+  max: number;
+  /** max age of a pending record when consent arrives (ms) */
+  ttl: number;
+}
+
+/** Runtime configuration injected by the script endpoint. */
+export interface RuntimeConfig {
+  site: string;
+  token: string;
+  /** Opaque collection policy fingerprint for passive credential refresh. */
+  policy?: string;
+  query: boolean;
+  hash: boolean;
+  /** visit resume window after the page was hidden (ms) */
+  window: number;
+  ignoreDnt: boolean;
+  /** web vitals sample rate, 0..100 */
+  vitals?: number;
+  queue?: QueueConfig;
+  deferred?: DeferredConfig;
+}

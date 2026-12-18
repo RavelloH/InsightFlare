@@ -1,0 +1,44 @@
+// UA Client Hints (v6 set), read only while collection is active and
+// forgotten when it stops. The initial pageview waits up to 200 ms for the
+// high-entropy values; a late result only lands in its own generation.
+import type { CollectUaClientHints as Hints } from "../../../lib/events/collect-batch-v1";
+import { off, S } from "../kernel";
+
+const keys = [
+  "brands",
+  "mobile",
+  "platform",
+  "fullVersionList",
+  "platformVersion",
+  "model",
+  "formFactors",
+] as const;
+let hints: Hints | undefined;
+// Copy only the collector's known fields. High-entropy results include the
+// low-entropy ones.
+const pick = (source: Hints) => {
+  hints = {};
+  for (const key of keys) (hints as Record<string, unknown>)[key] = source[key];
+};
+S.hints_ = () => (off("hints") ? undefined : hints);
+S.modes_.push((mode) => {
+  const ua = (
+    navigator as Navigator & {
+      userAgentData?: Hints & {
+        getHighEntropyValues(keys: readonly string[]): Promise<Hints>;
+      };
+    }
+  ).userAgentData;
+  if (mode != "active") hints = undefined;
+  else if (!hints && !off("hints") && ua) {
+    const epoch = S.epoch_;
+    pick(ua);
+    S.ready_ = new Promise((done) => {
+      setTimeout(done, 200);
+      // A promise-returning Web IDL method rejects instead of throwing.
+      ua.getHighEntropyValues(keys.slice(3))
+        .then((high) => epoch == S.epoch_ && pick(high), done)
+        .then(done);
+    });
+  }
+});

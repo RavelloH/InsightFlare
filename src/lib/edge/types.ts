@@ -33,6 +33,8 @@ export interface Env {
   BOOTSTRAP_ADMIN_PASSWORD?: string;
   SESSION_WINDOW_MINUTES?: string;
   SCRIPT_CACHE_TTL_SECONDS?: string;
+  /** Opt into "v7" for LogDO sites; absent or "v6" keeps the previous tracker. */
+  TRACKER_SDK?: string;
   SITE_SETTINGS_KV?: KVNamespace;
   INSIGHTFLARE_LOGIN_TURNSTILE_DISABLED?: string;
   INSIGHTFLARE_ANALYTICS_ENGINE_DISABLED?: string;
@@ -65,7 +67,12 @@ export interface IngestTracePayload {
 }
 
 export type TrackerPayloadKind =
-  "pageview" | "leave" | "visibility" | "custom_event" | "identify";
+  | "pageview"
+  | "leave"
+  | "visibility"
+  | "custom_event"
+  | "identify"
+  | "performance";
 
 export interface TrackerPerformancePayload {
   ttfb?: number;
@@ -127,6 +134,9 @@ export interface TrackerClientPayload {
   utmContent?: string;
   uaClientHints?: TrackerUaClientHints;
   collectToken?: string;
+  /** Set only by the POST /submit adapter; /collect strips both fields. */
+  revision?: number;
+  clearUser?: boolean;
 }
 
 export interface IngestEnvelope {
@@ -203,6 +213,10 @@ export interface NormalizedLeave {
   durationMs: number | null;
   exitReason: string;
   performance: TrackerPerformancePayload | null;
+  /** Performance-only report: updates metrics and never closes the Visit. */
+  performanceOnly?: true;
+  /** Submit-path per-Visit revision; absent for legacy /collect records. */
+  revision?: number;
 }
 
 export interface NormalizedVisibility {
@@ -213,6 +227,7 @@ export interface NormalizedVisibility {
   visibilityState: "hidden" | "visible";
   receivedAt: number;
   eventAt: number;
+  revision?: number;
 }
 
 export interface NormalizedCustomEvent extends NormalizedVisitContext {
@@ -233,6 +248,7 @@ export interface NormalizedIdentify {
   userId: string;
   userName: string;
   receivedAt: number;
+  revision?: number;
 }
 
 export type NormalizedIngestRecord =

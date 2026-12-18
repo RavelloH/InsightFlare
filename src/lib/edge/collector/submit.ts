@@ -1,0 +1,450 @@
+import { readBoundedBody } from "@/lib/api-v1/application/request-budget";
+import { requestIp, verifyCollectToken } from "@/lib/edge/auth/collect-token";
+import {
+  collectCorsHeaders,
+  collectNoContent,
+  prepareCollectForward,
+} from "@/lib/edge/collector/collect";
+import { expandCustomEventData } from "@/lib/edge/ingest/custom-event-json";
+import { resolveTrustedClientTimestamp } from "@/lib/edge/ingest/normalize";
+import type { InvocationLogger } from "@/lib/edge/observability/logger";
+import { normalizeSiteSettingsKey } from "@/lib/edge/sites/settings-store";
+import type {
+  Env,
+  IngestTracePayload,
+  TrackerClientPayload,
+  TrackerPayloadKind,
+  TrackerPerformancePayload,
+} from "@/lib/edge/types";
+import { clampString, coerceString, deriveEuVisitorId } from "@/lib/edge/utils";
+import {
+  COLLECT_BATCH_LIMITS,
+  type CollectBatchV1,
+  type CollectPublicError,
+  type CollectPublicIssue,
+  type CollectRecordV1,
+  validateCollectBatchV1,
+} from "@/lib/events/collect-batch-v1";
+import { type EventEnvelopeV1, jsonNodeCount } from "@/lib/events/protocol";
+import { parseStrictJsonObject } from "@/lib/events/strict-json";
+import { jsonResponse } from "@/lib/response";
+import { visitorDailySaltSecret } from "@/lib/secrets";
+
+/**
+ * POST /submit: browser CollectBatch V1 ingestion adapter.
+ *
+ * Stage 1 (public) validates the whole batch: size, UTF-8, strict JSON,
+ * contract and collect token. Any failure rejects every record. Stage 2
+ * (private) applies site settings, blocking rules, bot protection and the
+ * tracking-strength policy per record through the same code as /collect and
+ * delivers the surviving records to the site's Ingest Durable Object.
+ * Private outcomes never change the response: success is always an empty 204
+ * and says nothing about whether a record was counted, filtered or deduped.
+ */
+
+const SUBMIT_KINDS: ReadonlySet<TrackerPayloadKind> = new Set([
+  "pageview",
+  "leave",
+  "visibility",
+  "custom_event",
+  "identify",
+  "performance",
+]);
+// Strict JSON scanner budgets derived from the contract limits.
+const MAX_BODY_NODES =
+  COLLECT_BATCH_LIMITS.maxRecords *
+    (COLLECT_BATCH_LIMITS.maxPropertiesNodes + 128) +
+  16;
+const MAX_BODY_DEPTH = COLLECT_BATCH_LIMITS.maxPropertiesDepth + 6;
+const RECORD_RANK: Record<CollectRecordV1["kind"], number> = {
+  pageview: 0,
+  event: 1,
+  identify: 1,
+  visibility: 1,
+  performance: 1,
+  leave: 2,
+};
+
+type PublicFailure = CollectPublicError;
+
+function publicError(origin: string | null, error: PublicFailure): Response {
+  const headers = collectCorsHeaders(origin);
+  if (error.status === 503) {
+    headers["retry-after"] = "5";
+    headers["access-control-expose-headers"] = "Retry-After";
+  }
+  return jsonResponse(
+    {
+      ok: false,
+      error: error.code,
+      ...(error.status === 422 ? { issues: error.issues } : {}),
+    },
+    error.status,
+    headers,
+  );
+}
+
+function originOf(request: Request): string | null {
+  const raw = (request.headers.get("origin") || "").trim();
+  if (!raw) return null;
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return null;
+  }
+}
+
+function hostnameOf(origin: string | null): string {
+  if (!origin) return "";
+  try {
+    return new URL(origin).hostname.trim().toLowerCase().replace(/\.+$/, "");
+  } catch {
+    return "";
+  }
+}
+
+export async function handleSubmitOptionsRequest(
+  request: Request,
+): Promise<Response> {
+  return collectNoContent(originOf(request));
+}
+
+function performanceFromMetrics(
+  metrics: Record<string, number | null>,
+): TrackerPerformancePayload {
+  const performance: Record<string, number> = {};
+  for (const [key, value] of Object.entries(metrics))
+    if (value !== null) performance[key] = value;
+  return performance as TrackerPerformancePayload;
+}
+
+function contextFields(record: CollectRecordV1): Partial<TrackerClientPayload> {
+  const c = record.context;
+  return {
+    hostname: c.hostname,
+    pathname: c.pathname,
+    ...(c.query !== undefined ? { query: c.query } : {}),
+    ...(c.hash !== undefined ? { hash: c.hash } : {}),
+    ...(c.title !== undefined ? { title: c.title } : {}),
+    ...(c.referrerUrl !== undefined ? { referrerUrl: c.referrerUrl } : {}),
+    ...(c.language !== undefined ? { language: c.language } : {}),
+    ...(c.timezone !== undefined ? { timezone: c.timezone } : {}),
+    ...(c.screenWidth != null ? { screenWidth: c.screenWidth } : {}),
+    ...(c.screenHeight != null ? { screenHeight: c.screenHeight } : {}),
+    ...(c.uaClientHints ? { uaClientHints: c.uaClientHints } : {}),
+  };
+}
+
+/** Map one validated record to the legacy collector payload shape. */
+export function toLegacyPayload(
+  batch: CollectBatchV1,
+  record: CollectRecordV1,
+): TrackerClientPayload {
+  const base: TrackerClientPayload = {
+    siteId: batch.siteId,
+    timestamp: record.occurredAt,
+    ...contextFields(record),
+  };
+  switch (record.kind) {
+    case "pageview":
+      return {
+        ...base,
+        kind: "pageview",
+        visitId: record.visitId,
+        startedAt: record.startedAt,
+        ...(record.visitorId ? { visitorId: record.visitorId } : {}),
+        ...(record.userId ? { userId: record.userId } : {}),
+        ...(record.userName ? { userName: record.userName } : {}),
+        ...(record.previousVisitId
+          ? { previousVisitId: record.previousVisitId }
+          : {}),
+        ...(record.navigation ? { navigation: record.navigation } : {}),
+      };
+    case "event":
+      return {
+        ...base,
+        kind: "custom_event",
+        // A standalone event has no parent Visit. The record ID only gives
+        // the shared policy code a non-empty subject; it is never persisted
+        // as a Visit.
+        visitId:
+          record.identity.kind === "visit"
+            ? record.identity.visitId
+            : record.recordId,
+        eventId: record.recordId,
+        eventName: record.name,
+        eventData: record.properties,
+        ...(record.identity.kind === "standalone" && record.identity.visitorId
+          ? { visitorId: record.identity.visitorId }
+          : {}),
+        ...(record.identity.kind === "standalone" && record.identity.userId
+          ? { userId: record.identity.userId }
+          : {}),
+      };
+    case "visibility":
+      return {
+        ...base,
+        kind: "visibility",
+        visitId: record.visitId,
+        visibilityState: record.state,
+        revision: record.revision,
+      };
+    case "leave":
+      return {
+        ...base,
+        kind: "leave",
+        visitId: record.visitId,
+        exitReason: record.reason,
+        ...(record.durationMs != null ? { durationMs: record.durationMs } : {}),
+        revision: record.revision,
+      };
+    case "identify":
+      return {
+        ...base,
+        kind: "identify",
+        visitId: record.visitId,
+        userId: record.userId ?? "",
+        ...(record.userId === null ? { clearUser: true } : {}),
+        ...(record.userName ? { userName: record.userName } : {}),
+        revision: record.revision,
+      };
+    case "performance":
+      return {
+        ...base,
+        kind: "performance",
+        visitId: record.visitId,
+        performance: performanceFromMetrics(
+          record.metrics as unknown as Record<string, number | null>,
+        ),
+        revision: record.revision,
+      };
+  }
+}
+
+async function standaloneEnvelope(
+  request: Request,
+  env: Env,
+  record: Extract<CollectRecordV1, { kind: "event" }>,
+  client: TrackerClientPayload,
+  receivedAt: number,
+  traceId: string,
+): Promise<EventEnvelopeV1> {
+  const identity =
+    record.identity.kind === "standalone" ? record.identity : null;
+  const occurredAt = resolveTrustedClientTimestamp(
+    record.occurredAt,
+    receivedAt,
+  );
+  let visitorId = client.visitorId || null;
+  const sessionId = visitorId ? (identity?.sessionId ?? null) : null;
+  if (identity?.visitorId && !visitorId) {
+    // The site's tracking strength refused the client-supplied visitor ID.
+    // Like /collect, replace it with the IP/UA/daily-salt derived identity;
+    // a client-chosen session ID would re-link it, so drop that too.
+    const secret = await visitorDailySaltSecret(env);
+    if (!secret)
+      throw new Error(
+        "MAIN_SECRET or DAILY_SALT_SECRET is required for visitor identity",
+      );
+    visitorId = await deriveEuVisitorId({
+      ip: clampString(
+        coerceString(
+          request.headers.get("cf-connecting-ip") ??
+            request.headers.get("x-forwarded-for") ??
+            "",
+        ),
+        80,
+      ),
+      ua: clampString(
+        coerceString(request.headers.get("user-agent") ?? ""),
+        1024,
+      ),
+      eventAtMs: occurredAt,
+      secret,
+    });
+  }
+  const properties = JSON.stringify(record.properties);
+  return {
+    v: 1,
+    eventId: record.recordId,
+    name: record.name,
+    systemId: null,
+    properties,
+    nodeCount: jsonNodeCount(record.properties),
+    payloadBytes: new TextEncoder().encode(properties).byteLength,
+    occurredAt,
+    receivedAt,
+    sequence: null,
+    source: "browser",
+    visitId: null,
+    sessionId,
+    visitorId,
+    userId: client.userId || null,
+    traceId,
+  };
+}
+
+async function readBatch(
+  request: Request,
+): Promise<
+  { ok: true; batch: CollectBatchV1 } | { ok: false; error: PublicFailure }
+> {
+  const bounded = await readBoundedBody(
+    request,
+    COLLECT_BATCH_LIMITS.maxBodyBytes,
+  );
+  if (!bounded.ok)
+    return {
+      ok: false,
+      error:
+        bounded.reason === "too_large"
+          ? { status: 413, code: "batch_too_large" }
+          : { status: 400, code: "invalid_envelope" },
+    };
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bounded.bytes);
+  } catch {
+    return { ok: false, error: { status: 400, code: "invalid_envelope" } };
+  }
+  const parsed = parseStrictJsonObject(text, {
+    maxBytes: COLLECT_BATCH_LIMITS.maxBodyBytes,
+    maxNodes: MAX_BODY_NODES,
+    maxDepth: MAX_BODY_DEPTH,
+  });
+  if (!parsed.ok)
+    return {
+      ok: false,
+      error:
+        parsed.error === "event_payload_too_large"
+          ? { status: 413, code: "batch_too_large" }
+          : { status: 400, code: "invalid_envelope" },
+    };
+  const validation = validateCollectBatchV1(parsed.value, Date.now());
+  return validation.ok
+    ? { ok: true, batch: validation.batch }
+    : { ok: false, error: validation.error };
+}
+
+export async function handleSubmitRequest(
+  request: Request,
+  env: Env,
+  url = new URL(request.url),
+  logger?: InvocationLogger,
+): Promise<Response> {
+  const origin = originOf(request);
+
+  // Stage 1: public validation. All-or-nothing for the whole batch.
+  const read = await readBatch(request);
+  if (!read.ok) {
+    logger?.warn(`submit.rejected.${read.error.code}`);
+    return publicError(origin, read.error);
+  }
+  const batch = read.batch;
+  const siteId = normalizeSiteSettingsKey(batch.siteId);
+  const verification = await verifyCollectToken({
+    env,
+    token: batch.collectToken,
+    siteId,
+    ip: requestIp(request),
+  });
+  if (!verification.ok) {
+    // The precise reason (signature, expiry, IP, site) is never disclosed.
+    logger?.warn(`submit.rejected.${verification.reason}`);
+    return publicError(origin, { status: 401, code: "invalid_collect_token" });
+  }
+  const dataIssues: CollectPublicIssue[] = [];
+  batch.records.forEach((record, index) => {
+    if (record.kind !== "event") return;
+    if (!expandCustomEventData(record.properties).ok)
+      dataIssues.push({
+        index,
+        field: "properties",
+        code: "invalid_properties",
+      });
+  });
+  if (dataIssues.length) {
+    logger?.warn("submit.rejected.invalid_records");
+    return publicError(origin, {
+      status: 422,
+      code: "invalid_records",
+      issues: dataIssues,
+    });
+  }
+
+  // Stage 2: private policy and delivery. Nothing below changes the status.
+  const receivedAt = Date.now();
+  const trace: IngestTracePayload = {
+    id: crypto.randomUUID(),
+    source: "submit",
+    acceptedAt: receivedAt,
+  };
+  const originHostname = hostnameOf(origin);
+  const ordered = batch.records
+    .map((record, index) => ({ record, index }))
+    .sort(
+      (a, b) =>
+        RECORD_RANK[a.record.kind] - RECORD_RANK[b.record.kind] ||
+        a.index - b.index,
+    );
+  const stub = () => env.INGEST_DO.get(env.INGEST_DO.idFromName(siteId));
+  for (const { record } of ordered) {
+    // The captured hostname is only trusted when the browser-asserted Origin
+    // agrees with it; a mismatch is dropped like any other private filter.
+    if (originHostname && originHostname !== record.context.hostname) {
+      logger?.warn("submit.filtered.origin_mismatch");
+      continue;
+    }
+    const payload = toLegacyPayload(batch, record);
+    const prepared = await prepareCollectForward(
+      request,
+      env,
+      payload,
+      url,
+      trace,
+      logger,
+      SUBMIT_KINDS,
+    );
+    if (!prepared.forward) continue;
+    const standalone =
+      record.kind === "event" && record.identity.kind === "standalone";
+    let delivered: Response;
+    try {
+      delivered = standalone
+        ? await stub().fetch("https://ingest.internal/events", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              siteId: prepared.siteId,
+              events: [
+                await standaloneEnvelope(
+                  request,
+                  env,
+                  record,
+                  prepared.envelope.client,
+                  receivedAt,
+                  trace.id,
+                ),
+              ],
+            }),
+          })
+        : await stub().fetch("https://ingest.internal/ingest", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(prepared.envelope),
+          });
+    } catch {
+      delivered = new Response(null, { status: 503 });
+    }
+    if (delivered.status >= 500) {
+      // Records already delivered are idempotent on retry (record ID, Visit
+      // ID and revision), so the whole batch may be resent safely.
+      logger?.warn("submit.downstream_unavailable");
+      return publicError(origin, {
+        status: 503,
+        code: "temporarily_unavailable",
+      });
+    }
+  }
+  return collectNoContent(origin);
+}

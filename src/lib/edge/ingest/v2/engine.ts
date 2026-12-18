@@ -28,7 +28,7 @@ import { handleLogDoDiagnostic, readLogDoDiagnostic } from "./diagnostic";
 import { LogDoEffects } from "./effects";
 import { type CoreInput, LogDoStorageEngine } from "./engine-storage";
 import { LogDoMaintenance } from "./maintenance";
-import { canApplyVisibility } from "./reducer";
+import { canApplyVisibility, canBufferSubmitLifecycle } from "./reducer";
 import type { AlarmStorage } from "./scheduler";
 import { peekLiveWalMeta, type WalStorage } from "./wal";
 
@@ -316,6 +316,7 @@ export class LogDoEngine {
         logger?.warn("do.ingest.ignored." + (result.reason || "unknown"));
       let input: CoreInput | null | undefined;
       const t = this.host.now();
+      const fromSubmit = envelope.trace?.source === "submit";
       if (record) {
         switch (record.kind) {
           case "pageview":
@@ -324,6 +325,7 @@ export class LogDoEngine {
               t,
               r: record,
               w: resolveSessionWindowMinutes(this.host.env) * 60_000,
+              ...(fromSubmit ? { submitParent: true } : {}),
             };
             break;
           case "visibility":
@@ -412,8 +414,16 @@ export class LogDoEngine {
         if (
           !coldActive &&
           (input.k === "vis" ? !canApplyVisibility(visit, input.r) : !hotActive)
-        )
-          return { completion: this.reconcile().then(response) };
+        ) {
+          if (
+            !fromSubmit ||
+            visit ||
+            cold ||
+            !canBufferSubmitLifecycle(engine.state, input)
+          )
+            return { completion: this.reconcile().then(response) };
+          input.submitPending = true;
+        }
       }
       // The synchronous prefix of maintenance.ingest appends before yielding.
       const completion = this.maintenance.ingest(input).then(() => response());

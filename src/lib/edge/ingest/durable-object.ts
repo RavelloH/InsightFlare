@@ -1346,6 +1346,19 @@ export class IngestDurableObject extends DurableObject {
     record: NormalizedLeave,
     logger: InvocationLogger,
   ): Promise<void> {
+    if (record.performanceOnly) {
+      // A performance snapshot never closes the Visit. The V1 fallback engine
+      // has no per-Visit revision guard; the last report received wins.
+      if (record.performance)
+        await this.attachPerformanceToVisit(
+          record.siteId,
+          record.performanceVisitId,
+          record.performance,
+          record.receivedAt,
+        );
+      logger.info("do.ingest.performance_snapshot");
+      return;
+    }
     const visit = this.sql.sqlOne<{
       visitId: string;
       startedAt: number;

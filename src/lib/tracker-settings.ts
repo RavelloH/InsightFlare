@@ -1,0 +1,187 @@
+// Server-authoritative tracker feature selection and per-request build plan.
+//
+// `trackerFeatures` is an optional site setting. Sites that never stored it
+// keep exactly the collection the v6 script performed. Outbound links and web
+// vitals stay governed by the existing `autoTrackOutboundLinks` and
+// `performanceSampleRate` settings, so there is a single source of truth.
+
+import type { SiteScriptSettings } from "@/lib/site-settings";
+import type {
+  DeferredConfig,
+  QueueConfig,
+  RuntimeConfig,
+  TrackerFeature,
+} from "@/tracker/next/config";
+
+export interface TrackerFeatureSettings {
+  visitor: boolean;
+  hints: boolean;
+  pageview: boolean;
+  spa: boolean;
+  lifecycle: boolean;
+  click: boolean;
+  form: boolean;
+  debug: boolean;
+  deferred: false | { max: number; ttlSeconds: number };
+  queue:
+    false | { batch: number; waitMs: number; retries: number; max: number };
+}
+
+/** What a v6 site collected; also the template for new sites. */
+export const DEFAULT_TRACKER_FEATURE_SETTINGS: TrackerFeatureSettings = {
+  visitor: true,
+  hints: true,
+  pageview: true,
+  spa: true,
+  lifecycle: true,
+  click: true,
+  form: true,
+  debug: true,
+  deferred: false,
+  queue: false,
+};
+
+export const DEFAULT_DEFERRED = { max: 100, ttlSeconds: 30 * 60 } as const;
+export const DEFAULT_QUEUE = {
+  batch: 10,
+  waitMs: 1000,
+  retries: 3,
+  max: 200,
+} as const;
+
+const BOOLEAN_FEATURES = [
+  "visitor",
+  "hints",
+  "pageview",
+  "spa",
+  "lifecycle",
+  "click",
+  "form",
+  "debug",
+] as const;
+
+function bool(input: unknown, fallback: boolean): boolean {
+  return typeof input === "boolean" ? input : fallback;
+}
+
+function int(input: unknown, fallback: number, min: number, max: number) {
+  return typeof input === "number" && Number.isFinite(input)
+    ? Math.max(min, Math.min(max, Math.round(input)))
+    : fallback;
+}
+
+/** `true` enables with defaults, an object enables with clamped values,
+ * `false` / missing / `{ enabled: false }` disables. */
+function option<T extends Record<string, number>>(
+  input: unknown,
+  defaults: T,
+  clamp: (source: Record<string, unknown>) => T,
+): false | T {
+  if (input === true) return { ...defaults };
+  if (!input || typeof input !== "object" || Array.isArray(input)) return false;
+  const source = input as Record<string, unknown>;
+  if (source.enabled === false) return false;
+  return clamp(source);
+}
+
+export function normalizeTrackerFeatureSettings(
+  input: unknown,
+): TrackerFeatureSettings {
+  const source =
+    input && typeof input === "object" && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : {};
+  const result = { ...DEFAULT_TRACKER_FEATURE_SETTINGS };
+  for (const feature of BOOLEAN_FEATURES) {
+    result[feature] = bool(source[feature], result[feature]);
+  }
+  result.deferred = option(source.deferred, DEFAULT_DEFERRED, (value) => ({
+    max: int(value.max, DEFAULT_DEFERRED.max, 1, 500),
+    ttlSeconds: int(
+      value.ttlSeconds,
+      DEFAULT_DEFERRED.ttlSeconds,
+      1,
+      23 * 3600,
+    ),
+  }));
+  result.queue = option(source.queue, DEFAULT_QUEUE, (value) => {
+    const batch = int(value.batch, DEFAULT_QUEUE.batch, 1, 20);
+    return {
+      batch,
+      waitMs: int(value.waitMs, DEFAULT_QUEUE.waitMs, 0, 30_000),
+      retries: int(value.retries, DEFAULT_QUEUE.retries, 0, 5),
+      max: int(value.max, DEFAULT_QUEUE.max, batch, 1000),
+    };
+  });
+  return result;
+}
+
+export interface TrackerBuildPlan {
+  features: TrackerFeature[];
+  config: RuntimeConfig;
+}
+
+/** Decide, per request, which fragments ship and with which configuration. */
+export function planTrackerBuild(input: {
+  siteId: string;
+  collectToken: string;
+  settings: Pick<
+    SiteScriptSettings,
+    | "trackQueryParams"
+    | "trackHash"
+    | "ignoreDoNotTrack"
+    | "autoTrackOutboundLinks"
+    | "performanceSampleRate"
+  >;
+  features: TrackerFeatureSettings;
+  /** tracking strength forbids a client visitor id for this request */
+  euMode: boolean;
+  sessionWindowMs: number;
+}): TrackerBuildPlan {
+  const { settings, features: selected } = input;
+  const vitals = Math.max(0, Math.min(100, settings.performanceSampleRate));
+  const features: TrackerFeature[] = [];
+  // EU mode: the visitor module would never store an id, so it is not shipped.
+  if (selected.visitor && !input.euMode) features.push("visitor");
+  if (selected.hints) features.push("hints");
+  if (selected.pageview) features.push("pageview");
+  if (selected.spa) features.push("spa");
+  if (selected.lifecycle) features.push("lifecycle");
+  if (vitals > 0) features.push("vitals");
+  if (selected.click) features.push("click");
+  if (selected.form) features.push("form");
+  if (settings.autoTrackOutboundLinks) features.push("outbound");
+  if (selected.debug) features.push("debug");
+  let deferred: DeferredConfig | undefined;
+  if (selected.deferred) {
+    features.push("deferred");
+    deferred = {
+      max: selected.deferred.max,
+      ttl: selected.deferred.ttlSeconds * 1000,
+    };
+  }
+  let queue: QueueConfig | undefined;
+  if (selected.queue) {
+    features.push("queue");
+    queue = {
+      batch: selected.queue.batch,
+      wait: selected.queue.waitMs,
+      retries: selected.queue.retries,
+      max: selected.queue.max,
+    };
+  }
+  return {
+    features,
+    config: {
+      site: input.siteId,
+      token: input.collectToken,
+      query: settings.trackQueryParams,
+      hash: settings.trackHash,
+      window: input.sessionWindowMs,
+      ignoreDnt: settings.ignoreDoNotTrack,
+      ...(vitals > 0 ? { vitals } : {}),
+      ...(queue ? { queue } : {}),
+      ...(deferred ? { deferred } : {}),
+    },
+  };
+}

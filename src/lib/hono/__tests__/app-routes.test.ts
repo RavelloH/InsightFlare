@@ -27,6 +27,10 @@ import {
   handleCollectRequest,
 } from "@/lib/edge/collector/collect";
 import { handleTrackerScriptRequest } from "@/lib/edge/collector/script-endpoint";
+import {
+  handleSubmitOptionsRequest,
+  handleSubmitRequest,
+} from "@/lib/edge/collector/submit";
 import { handleMapRelayRequest } from "@/lib/edge/resources/map-relay";
 import { handleWikiSummaryRequest } from "@/lib/edge/resources/wiki-summary";
 import { handleWorldCountriesRequest } from "@/lib/edge/resources/world-countries";
@@ -48,6 +52,10 @@ vi.mock("@/lib/edge/admin/users/handlers", () => ({
 vi.mock("@/lib/edge/collector/collect", () => ({
   handleCollectOptionsRequest: vi.fn(),
   handleCollectRequest: vi.fn(),
+}));
+vi.mock("@/lib/edge/collector/submit", () => ({
+  handleSubmitOptionsRequest: vi.fn(),
+  handleSubmitRequest: vi.fn(),
 }));
 vi.mock("@/lib/edge/auth/legacy-auth", () => ({
   handleLegacyAuthLogin: vi.fn(),
@@ -306,6 +314,16 @@ describe("Hono API app routing", () => {
       env as any,
       executionCtx,
     );
+    await apiApp.fetch(
+      request("/submit", { method: "OPTIONS" }),
+      env as any,
+      executionCtx,
+    );
+    await apiApp.fetch(
+      request("/submit", { method: "POST" }),
+      env as any,
+      executionCtx,
+    );
     await apiApp.fetch(request("/script.js"), env as any, executionCtx);
     await apiApp.fetch(
       request("/api/private/realtime/ws"),
@@ -319,6 +337,13 @@ describe("Hono API app routing", () => {
       env,
       executionCtx,
       new URL("https://app.test/collect"),
+      expect.anything(),
+    );
+    expect(handleSubmitOptionsRequest).toHaveBeenCalled();
+    expect(handleSubmitRequest).toHaveBeenCalledWith(
+      expect.any(Request),
+      env,
+      new URL("https://app.test/submit"),
       expect.anything(),
     );
     expect(handleTrackerScriptRequest).toHaveBeenCalledWith(

@@ -1,8 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  COLLECT_TOKEN_TTL_SECONDS,
+  verifyCollectToken,
+} from "@/lib/edge/auth/collect-token";
 import { handleTrackerScriptRequest } from "@/lib/edge/collector/script-endpoint";
 import type * as SiteSettingsStoreModule from "@/lib/edge/sites/settings-store";
-import { readSiteTrackingConfig } from "@/lib/edge/sites/settings-store";
+import {
+  readSiteTrackingConfig,
+  readSiteTrackingConfigDirect,
+} from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
 import type { SiteTrackingConfig } from "@/lib/site-settings";
 
@@ -21,10 +28,12 @@ vi.mock("@/lib/edge/sites/settings-store", async () => {
   return {
     ...actual,
     readSiteTrackingConfig: vi.fn(),
+    readSiteTrackingConfigDirect: vi.fn(),
   };
 });
 
 const readSiteTrackingConfigMock = vi.mocked(readSiteTrackingConfig);
+const readDirect = vi.mocked(readSiteTrackingConfigDirect);
 
 function makeEnv(overrides: Partial<Env> = {}): Env {
   return overrides as Env;
@@ -81,6 +90,8 @@ describe("edge script endpoint", () => {
     vi.unstubAllGlobals();
     readSiteTrackingConfigMock.mockReset();
     readSiteTrackingConfigMock.mockResolvedValue(makeSettings());
+    readDirect.mockReset();
+    readDirect.mockResolvedValue(makeSettings());
   });
 
   it("rejects non-GET requests and missing site IDs", async () => {
@@ -143,7 +154,7 @@ describe("edge script endpoint", () => {
     expect(response.status).toBe(404);
   });
 
-  it("injects site settings into the full SDK and writes cache entries", async () => {
+  it("v6 rollback: injects site settings into the full SDK and writes cache entries", async () => {
     const cache = {
       match: vi.fn().mockResolvedValue(null),
       put: vi.fn().mockResolvedValue(undefined),
@@ -168,6 +179,7 @@ describe("edge script endpoint", () => {
         ip: "203.0.113.9",
       }),
       makeEnv({
+        TRACKER_SDK: "v6",
         MAIN_SECRET: "main-secret",
         SCRIPT_CACHE_TTL_SECONDS: "12.9",
         SESSION_WINDOW_MINUTES: "0",
@@ -221,7 +233,7 @@ describe("edge script endpoint", () => {
     expect(cache.put).not.toHaveBeenCalled();
   });
 
-  it("serves no-perf scripts and clamps weak-mode cache/session settings", async () => {
+  it("v6 rollback: serves no-perf scripts and clamps weak-mode cache/session settings", async () => {
     readSiteTrackingConfigMock.mockResolvedValueOnce(
       makeSettings({
         trackingStrength: "weak",
@@ -234,6 +246,7 @@ describe("edge script endpoint", () => {
     const response = await handleTrackerScriptRequest(
       makeRequest({ isEUCountry: false }),
       makeEnv({
+        TRACKER_SDK: "v6",
         MAIN_SECRET: "main-secret",
         SCRIPT_CACHE_TTL_SECONDS: "999999",
         SESSION_WINDOW_MINUTES: "99999",
@@ -246,7 +259,7 @@ describe("edge script endpoint", () => {
     expect(response.headers.get("cache-control")).toBe("private, no-store");
   });
 
-  it("forces strong-mode non-EU scripts and ignores unavailable caches", async () => {
+  it("v6 rollback: forces strong-mode non-EU scripts and ignores unavailable caches", async () => {
     vi.stubGlobal("caches", {
       open: vi.fn().mockRejectedValue(new Error("cache unavailable")),
     });
@@ -260,6 +273,7 @@ describe("edge script endpoint", () => {
     const response = await handleTrackerScriptRequest(
       makeRequest({ isEUCountry: true }),
       makeEnv({
+        TRACKER_SDK: "v6",
         MAIN_SECRET: "main-secret",
         SCRIPT_CACHE_TTL_SECONDS: "-1",
         SESSION_WINDOW_MINUTES: "abc",
@@ -289,5 +303,204 @@ describe("edge script endpoint", () => {
     const firstKey = (cache.match.mock.calls[0]![0] as Request).url;
     const secondKey = (cache.match.mock.calls[1]![0] as Request).url;
     expect(firstKey).not.toBe(secondKey);
+  });
+
+  describe("v7 modular SDK", () => {
+    async function serve(
+      overrides: Partial<SiteTrackingConfig> = {},
+      request: Parameters<typeof makeRequest>[0] = {},
+    ) {
+      readSiteTrackingConfigMock.mockResolvedValueOnce(makeSettings(overrides));
+      const response = await handleTrackerScriptRequest(
+        makeRequest(request),
+        makeEnv({ TRACKER_SDK: "v7", MAIN_SECRET: "main-secret" }),
+      );
+      return { response, script: await response.text() };
+    }
+    const configOf = (script: string) =>
+      JSON.parse(script.slice(script.lastIndexOf("})(") + 3, -3));
+
+    it("serves the v6-equivalent default feature set for sites without trackerFeatures", async () => {
+      const { response, script } = await serve();
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(response.headers.get("x-insightflare-sdk")).toMatch(
+        /^7; build=[0-9a-f]{16}; features=visitor,hints,pageview,spa,lifecycle,vitals,click,form,debug$/,
+      );
+      expect(script.startsWith("(cfg=>{")).toBe(true);
+      expect(configOf(script)).toMatchObject({
+        site: "site-1",
+        query: true,
+        hash: true,
+        vitals: 50,
+        window: 1800000,
+      });
+      expect(configOf(script).token).toMatch(/^eyJ/);
+      expect(configOf(script)).not.toHaveProperty("ignoreDnt");
+      expect(script).not.toContain("doNotTrack");
+    });
+
+    it("includes the browser DNT probe only for sites that respect it", async () => {
+      const request = { ip: "203.0.113.10" };
+      const ignored = await serve({}, request);
+      const respected = await serve({ ignoreDoNotTrack: false }, request);
+      const ignoredConfig = configOf(ignored.script);
+      const respectedConfig = configOf(respected.script);
+      expect(ignored.script).not.toContain("doNotTrack");
+      expect(respected.script).toContain("doNotTrack");
+      expect(respected.response.status).toBe(200);
+      expect(respected.response.headers.get("x-insightflare-sdk")).toBe(
+        ignored.response.headers.get("x-insightflare-sdk"),
+      );
+      for (const config of [ignoredConfig, respectedConfig]) {
+        expect(config).not.toHaveProperty("ignoreDnt");
+        const verification = await verifyCollectToken({
+          env: { MAIN_SECRET: "main-secret" },
+          token: config.token,
+          siteId: "site-1",
+          ip: request.ip,
+        });
+        expect(verification).toMatchObject({
+          ok: true,
+          payload: { siteId: "site-1", ip: request.ip },
+        });
+        if (verification.ok) {
+          expect(verification.payload.exp - verification.payload.iat).toBe(
+            COLLECT_TOKEN_TTL_SECONDS,
+          );
+        }
+      }
+      expect(respectedConfig.policy).not.toBe(ignoredConfig.policy);
+    });
+
+    it("ships only the server-selected features", async () => {
+      const { response, script } = await serve({
+        performanceSampleRate: 0,
+        autoTrackOutboundLinks: true,
+        trackerFeatures: {
+          visitor: false,
+          hints: false,
+          pageview: false,
+          spa: false,
+          lifecycle: false,
+          click: false,
+          form: false,
+          debug: false,
+          deferred: { max: 10, ttlSeconds: 60 },
+          queue: { batch: 5, waitMs: 500, retries: 1, max: 50 },
+        },
+      });
+      expect(response.headers.get("x-insightflare-sdk")).toMatch(
+        /features=outbound,deferred,queue$/,
+      );
+      expect(script).not.toContain("localStorage");
+      expect(script).not.toContain("PerformanceObserver");
+      expect(configOf(script)).toMatchObject({
+        deferred: { max: 10, ttl: 60000 },
+        queue: { batch: 5, wait: 500, retries: 1, max: 50 },
+      });
+    });
+
+    it("does not ship visitor storage in EU mode", async () => {
+      const { response, script } = await serve({}, { isEUCountry: true });
+      expect(response.headers.get("x-insightflare-sdk")).not.toContain(
+        "visitor",
+      );
+      expect(script).not.toContain("localStorage");
+    });
+
+    it("renews only through the existing script route, without stale caches", async () => {
+      const initial = await serve({}, { ip: "203.0.113.10" });
+      const config = configOf(initial.script);
+      expect(config.policy).toMatch(/^[0-9a-f]{32}$/);
+      expect(initial.response.headers.has("x-insightflare-collect-token")).toBe(
+        false,
+      );
+
+      const cache = cacheStorageWith({
+        match: vi.fn().mockResolvedValue(new Response("stale")),
+        put: vi.fn(),
+      });
+      vi.stubGlobal("caches", cache);
+      const renewUrl =
+        "https://example.com/script.js?siteId=site-1&if_refresh=1";
+      const env = makeEnv({ TRACKER_SDK: "v7", MAIN_SECRET: "main-secret" });
+      const renewed = await handleTrackerScriptRequest(
+        makeRequest({ url: renewUrl, ip: "203.0.113.11" }),
+        env,
+      );
+      expect(readDirect).toHaveBeenCalledWith(env, "site-1");
+      expect(cache.open).not.toHaveBeenCalled();
+      expect(renewed.headers.get("cache-control")).toBe("private, no-store");
+      expect(renewed.headers.get("access-control-expose-headers")).toMatch(
+        /X-InsightFlare-Collect-Token/,
+      );
+      expect(renewed.headers.get("x-insightflare-tracker-policy")).toBe(
+        config.policy,
+      );
+      const renewedToken = renewed.headers.get("x-insightflare-collect-token");
+      expect(renewedToken).toMatch(/^eyJ/);
+      expect(renewedToken).not.toBe(config.token);
+      expect(configOf(await renewed.text()).token).toBe(renewedToken);
+
+      readDirect.mockResolvedValueOnce(
+        makeSettings({ trackQueryParams: false }),
+      );
+      const changed = await handleTrackerScriptRequest(
+        makeRequest({ url: renewUrl }),
+        env,
+      );
+      expect(changed.headers.get("x-insightflare-tracker-policy")).not.toBe(
+        config.policy,
+      );
+    });
+
+    it("keeps v6 by default and when LogDO is explicitly rolled back", async () => {
+      const url = "https://example.com/script.js?siteId=site-1&if_refresh=1";
+      for (const rollout of [
+        {},
+        { TRACKER_SDK: "v6" },
+        { TRACKER_SDK: "v7", INGEST_ENGINE: "v1" },
+        { TRACKER_SDK: "v7", INGEST_ENGINE_V2_SITES: "other" },
+      ] as const) {
+        const response = await handleTrackerScriptRequest(
+          makeRequest({ url }),
+          makeEnv({ MAIN_SECRET: "main-secret", ...rollout }),
+        );
+        expect(response.headers.get("x-insightflare-sdk")).toBe("6");
+        expect(response.headers.has("x-insightflare-collect-token")).toBe(
+          false,
+        );
+      }
+      expect(readDirect).not.toHaveBeenCalled();
+    });
+
+    it("keys the cache by build and feature selection", async () => {
+      const cache = {
+        match: vi.fn().mockResolvedValue(null),
+        put: vi.fn().mockResolvedValue(undefined),
+      };
+      vi.stubGlobal("caches", cacheStorageWith(cache));
+      await serve();
+      await serve({
+        trackerFeatures: {
+          visitor: true,
+          hints: false,
+          pageview: true,
+          spa: true,
+          lifecycle: true,
+          click: true,
+          form: true,
+          debug: true,
+          deferred: false,
+          queue: false,
+        },
+      });
+      const [first, second] = cache.match.mock.calls.map(
+        ([request]) => (request as Request).url,
+      );
+      expect(first).toContain(encodeURIComponent("sdk-v7-"));
+      expect(first).not.toBe(second);
+    });
   });
 });

@@ -1,0 +1,458 @@
+// InsightFlare browser SDK kernel (always delivered).
+//
+// Owns installation, privacy mode, the public API, record capture and direct
+// delivery to POST /submit with one passive 401 renewal. Optional features
+// only reach into the kernel through these exports; the kernel never names a
+// feature. Properties ending in "_" are internal and mangled at build time.
+//
+// `cfg` is provided by the assembly wrapper
+// `(cfg=>{ ...kernel, features, boot... })(<server JSON>)`.
+
+import type {
+  CollectContextV1,
+  CollectProperties,
+  CollectRecordV1,
+  CollectUaClientHints,
+} from "../../lib/events/collect-batch-v1";
+import type { InsightFlareV7Client, TrackerMode } from "../client";
+import type { RuntimeConfig } from "./config";
+
+declare const cfg: RuntimeConfig;
+
+export type Mode = TrackerMode;
+export type CaptureRecord = CollectRecordV1;
+
+export interface Visit {
+  id_: string;
+  /** visit start (ms) */
+  at_: number;
+  href_: string;
+  /** referrer recorded on the pageview */
+  ref_: string;
+  /** per-visit revision for visibility / leave / identify / performance */
+  rev_: number;
+  /** lifecycle: hidden since (ms), 0 when visible */
+  hidden_?: number;
+  /** lifecycle: leave already recorded */
+  left_?: boolean;
+}
+
+export interface RuntimeOptions {
+  mode?: Mode;
+  /** installed ordinary collection features to keep off on this page */
+  disable?: string[];
+  transformPathname?: (pathname: string) => string | null;
+  beforeSend?: (record: CaptureRecord) => CaptureRecord | null | false | void;
+  debug?: boolean;
+}
+
+const W = window as unknown as Record<string, unknown>;
+const script = document.currentScript as HTMLScriptElement;
+// v6 and v7 must never both collect on one page; v7 also claims the v6 key.
+if (W["__insightflare_tracker_v6__"])
+  throw Error("InsightFlare: already installed");
+
+/** Live options object; read at call time so later edits apply. */
+export const options = () => (W.insightflareOptions || {}) as RuntimeOptions;
+export const endpoint = new URL("/submit", script.src).href;
+
+/** Shared mutable state. Optional features install only what they use. */
+export const S: {
+  mode_: Mode;
+  /** privacy generation; bumps whenever collected state is invalidated */
+  epoch_: number;
+  visit_?: Visit | null;
+  hadVisit_?: boolean;
+  /** identify(): absent until a user is identified */
+  user_?: string;
+  userName_?: string;
+  props_: CollectProperties;
+  /** eligible record sink: direct POST, queue or the page-hide collector */
+  deliver_: (record: CaptureRecord) => unknown;
+  /** mode hooks, run in assembly order on every change and at boot */
+  modes_: Array<(mode: Mode) => void>;
+  locked_?: boolean;
+  /** set while page-hide hooks run: requests must outlive the page */
+  hiding_?: boolean;
+  defer_?: (record: CaptureRecord) => void;
+  hints_?: () => CollectUaClientHints | undefined;
+  ready_?: Promise<unknown>;
+  visitor_?: () => string | undefined;
+  log_?: (type: string, status?: number) => void;
+  pre_?: () => void;
+  /** auto-pageview installed: it opens the first Visit */
+  auto_?: boolean;
+  onVisit_?: (visit: Visit) => void;
+  finishVitals_?: () => void;
+  rotate_?: () => void;
+} = {
+  mode_: "active",
+  epoch_: 0,
+  props_: {},
+  deliver_: (record) => post([record]),
+  modes_: [],
+};
+
+export const uuid = () => crypto.randomUUID();
+export const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+export const visitDuration = (visit: Visit) =>
+  Math.max(0, Date.now() - visit.at_);
+
+/** A runtime-disabled ordinary feature; unreadable options fail closed. */
+export function off(feature: string) {
+  try {
+    return options().disable?.includes(feature);
+  } catch {
+    return true;
+  }
+}
+
+export const allowed = () =>
+  S.mode_ == "active" || (S.mode_ == "pending" && S.defer_);
+
+/** May records captured in `epoch` still be sent? Rereads live options. */
+export const live = (epoch: number) => {
+  syncMode();
+  return S.mode_ == "active" && epoch == S.epoch_;
+};
+
+// ── delivery ──
+
+export const body = (records: CaptureRecord[]) =>
+  JSON.stringify({
+    version: 1,
+    siteId: cfg.site,
+    collectToken: cfg.token,
+    records,
+  });
+
+/** At most one renewal per consent generation; an old generation's renewal
+ * can neither install its credential nor hold back a newer one. */
+const renewals: Record<number, Promise<void>> = {};
+
+/** One POST; an observed 401 may renew the credential once and resend the
+ * same immutable records. Resolves undefined when delivery is no longer
+ * allowed or the network failed. Requests started while the page is being
+ * hidden use keepalive so they survive unload. */
+export async function post(records: CaptureRecord[]) {
+  const epoch = S.epoch_;
+  const keepalive = !!S.hiding_;
+  const send = () =>
+    fetch(endpoint, {
+      method: "POST",
+      body: body(records),
+      keepalive,
+      // Never send the page's cookies or HTTP credentials, even same-origin.
+      credentials: "omit",
+    });
+  try {
+    // Timers (Queue) reach here without capture: reread live consent.
+    if (!live(epoch)) return;
+    const token = cfg.token;
+    let response = await send();
+    if (response.status == 401 && cfg.policy && live(epoch)) {
+      if (cfg.token == token)
+        // The install URL always carries ?siteId=. The renewal response is
+        // private, no-store and never executed; only a credential for the
+        // same collection policy may continue this page.
+        await (renewals[epoch] ??= fetch(script.src + "&if_refresh=1", {
+          credentials: "omit",
+        })
+          .then(({ headers }) => {
+            const renewed = headers.get("x-insightflare-collect-token");
+            if (
+              renewed &&
+              headers.get("x-insightflare-tracker-policy") == cfg.policy &&
+              live(epoch)
+            )
+              cfg.token = renewed;
+          })
+          .finally(() => delete renewals[epoch]));
+      if (cfg.token != token && live(epoch)) response = await send();
+    }
+    if (live(epoch)) {
+      S.log_?.("status", response.status);
+      return response;
+    }
+  } catch {
+    // Best effort; Direct never retries.
+  }
+}
+
+// ── capture ──
+
+/** Drop credentials and the URL parts the site does not collect. */
+export function cleanUrl(url: URL) {
+  url.username = url.password = "";
+  if (!cfg.query) url.search = "";
+  if (!cfg.hash) url.hash = "";
+  return url.href;
+}
+
+/** Developer path output: an absolute path or the record is dropped. */
+function cleanPath(value: unknown) {
+  if (typeof value != "string" || value[0] != "/") throw 0;
+  return value.slice(0, 2048).split(/[?#]/, 1)[0];
+}
+
+/** Page context of `visit`, or of the current page outside a visit. */
+function context(visit?: Visit | null): CollectContextV1 {
+  const url = new URL(visit?.href_ ?? location.href);
+  const referrer = visit?.ref_;
+  const transform = options().transformPathname;
+  cleanUrl(url);
+  return {
+    hostname: url.hostname,
+    pathname: cleanPath(transform ? transform(url.pathname) : url.pathname),
+    query: url.search.slice(0, 2048),
+    hash: url.hash.slice(0, 1024),
+    title: document.title.slice(0, 1024),
+    referrerUrl:
+      // Referrers are absolute: document.referrer or a Visit's href.
+      referrer && cleanUrl(new URL(referrer)).slice(0, 2000),
+    language: navigator.language,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    screenWidth: screen.width,
+    screenHeight: screen.height,
+    uaClientHints: S.hints_?.(),
+  };
+}
+
+type Facts<T = CaptureRecord> = T extends CaptureRecord
+  ? Omit<T, "recordId" | "occurredAt" | "context">
+  : never;
+type RevisionFacts<T = Facts> = T extends { revision: number }
+  ? Omit<T, "visitId" | "revision">
+  : never;
+
+// Developer hooks must not re-enter capture.
+let hooking = false;
+
+/** Build one immutable record, apply hooks once, then route it. The deep
+ * copy also takes page data (and runs its getters) inside this generation. */
+function capture(fields: Facts, visit = S.visit_, at = Date.now()) {
+  // Live consent is reread before any page data or developer hook is touched.
+  syncMode();
+  if (hooking || !allowed()) return;
+  const epoch = S.epoch_;
+  hooking = true;
+  try {
+    const record = clone({
+      ...fields,
+      recordId: uuid(),
+      occurredAt: at,
+      context: context(visit),
+    } as CaptureRecord);
+    const hook = options().beforeSend;
+    if (hook) {
+      // The hook edits a copy; only page-owned content is taken back.
+      const result = hook(clone(record));
+      if (!result) return;
+      record.context.pathname = cleanPath(result.context.pathname);
+      record.context.title = result.context.title?.slice(0, 1024);
+      if (record.kind == "event")
+        record.properties = clone((result as typeof record).properties);
+    }
+    syncMode();
+    if (epoch != S.epoch_ || !allowed()) return;
+    S.log_?.(record.kind);
+    (S.mode_ == "active" ? S.deliver_ : S.defer_!)(record);
+    return record;
+  } catch {
+    // Hooks and unserializable data fail closed.
+  } finally {
+    hooking = false;
+  }
+}
+
+export const visitRecord = (visit: Visit, fields: RevisionFacts) =>
+  capture(
+    { ...fields, visitId: visit.id_, revision: ++visit.rev_ } as Facts,
+    visit,
+  );
+
+export function startVisit(
+  navigation?: "initial" | "route" | "restore",
+  referrer = S.visit_?.href_ ?? document.referrer,
+  at = Date.now(),
+  href = location.href,
+) {
+  const visit: Visit = {
+    id_: uuid(),
+    at_: at,
+    href_: href,
+    ref_: referrer,
+    rev_: 0,
+  };
+  if (
+    capture(
+      {
+        kind: "pageview",
+        visitId: visit.id_,
+        startedAt: at,
+        visitorId: S.visitor_?.(),
+        userId: S.user_,
+        userName: S.user_ && S.userName_,
+        previousVisitId: S.visit_?.id_,
+        navigation,
+      },
+      visit,
+      at,
+    )
+  ) {
+    S.visit_ = visit;
+    S.hadVisit_ = true;
+    S.onVisit_?.(visit);
+  }
+}
+
+// ── privacy mode ──
+
+let once = new Set<string>();
+let observed: Mode | undefined;
+
+/** Unknown modes fail closed: nothing is collected or sent until a known
+ * mode is set again. */
+export function setMode(mode: Mode) {
+  if (S.locked_ || S.mode_ == mode) return;
+  // Leaving "active" or disabling forgets everything collected so far.
+  if (mode == "disabled" || S.mode_ == "active") {
+    S.epoch_++;
+    S.visit_ = null;
+    S.user_ = S.userName_ = undefined;
+    S.props_ = {};
+    once = new Set();
+    if (mode == "disabled") S.hadVisit_ = false;
+  }
+  S.mode_ = mode;
+  for (const hook of S.modes_) if (S.mode_ == mode) hook(mode);
+}
+
+/** Apply a live change of insightflareOptions.mode; explicit setMode stays
+ * authoritative until the option changes again. */
+export function syncMode() {
+  try {
+    const mode = options().mode;
+    if (mode != observed && (observed = mode)) setMode(mode);
+  } catch {
+    setMode("disabled");
+  }
+}
+
+/** Live mode plus a pending SPA route, before anything is captured. */
+export const settle = () => {
+  syncMode();
+  S.pre_?.();
+};
+
+// ── public API ──
+
+const name = (value: unknown) =>
+  typeof value == "string" ? value.trim().slice(0, 255) : "";
+
+/** Run a public call in the current consent generation. Page input (getters,
+ * hooks) may change it; state is only written if it did not. Calls made from
+ * a developer hook cannot capture (see `hooking`). */
+function input<T>(run: (epoch: number) => T) {
+  try {
+    settle();
+    if (allowed()) return run(S.epoch_);
+  } catch {
+    // Throwing input never falls back to sending the original.
+  }
+}
+
+const track = (event: unknown, data?: unknown, single?: boolean) =>
+  !!input((epoch) => {
+    const eventName = name(event);
+    // trackOnce remembers at most 1000 names.
+    if (!eventName || (single && (once.size > 999 || once.has(eventName))))
+      return;
+    const visit = S.visit_;
+    // Top-level getters run here; a generation change voids the call.
+    const properties = { ...S.props_, ...(typeof data == "object" && data) };
+    if (
+      epoch == S.epoch_ &&
+      capture({
+        kind: "event",
+        name: eventName,
+        properties,
+        identity: visit
+          ? { kind: "visit", visitId: visit.id_ }
+          : {
+              kind: "standalone",
+              visitorId: S.visitor_?.(),
+              userId: S.user_,
+            },
+      })
+    ) {
+      if (single) once.add(eventName);
+      return 1;
+    }
+  });
+
+export const api: InsightFlareV7Client = {
+  version: "7",
+  siteId: cfg.site,
+  track,
+  trackOnce: (event, data) => track(event, data, true),
+  page() {
+    input(() => startVisit(S.visit_ ? "route" : undefined));
+  },
+  identify(userId, opts) {
+    input((epoch) => {
+      const id = name(userId);
+      const label = name(opts?.name);
+      if (!id || epoch != S.epoch_) return;
+      S.user_ = id;
+      S.userName_ = label;
+      if (S.visit_)
+        visitRecord(S.visit_, {
+          kind: "identify",
+          userId: id,
+          userName: label,
+        });
+    });
+  },
+  reset() {
+    input((epoch) => {
+      const visit = S.visit_;
+      if (visit) {
+        S.finishVitals_?.();
+        visitRecord(visit, {
+          kind: "leave",
+          reason: "manual",
+          durationMs: visitDuration(visit),
+        });
+      }
+      // A hook may have revoked consent while the leave was captured.
+      if (epoch != S.epoch_) return;
+      S.user_ = S.userName_ = undefined;
+      S.rotate_?.();
+      if (visit) {
+        S.visit_ = null;
+        startVisit(undefined, "");
+      }
+    });
+  },
+  setGlobalProperties(props) {
+    input((epoch) => {
+      const next = clone({ ...S.props_, ...props }) as CollectProperties;
+      if (epoch == S.epoch_) S.props_ = next;
+    });
+  },
+  clearGlobalProperties() {
+    S.props_ = {};
+  },
+  setMode,
+  getMode: () => (syncMode(), S.mode_),
+  flush() {},
+  debug() {},
+};
+
+export function boot() {
+  W["__insightflare_tracker_v6__"] = W.insightflare = api;
+  // Mode hooks are idempotent; run them for the initial (or live) mode.
+  syncMode();
+  for (const hook of S.modes_) hook(S.mode_);
+}

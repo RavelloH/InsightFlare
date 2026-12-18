@@ -3,17 +3,33 @@ import {
   issueCollectToken,
   requestIp,
 } from "@/lib/edge/auth/collect-token";
+import { wantsLogDo } from "@/lib/edge/ingest/v2/selection";
 import {
   normalizeSiteSettingsKey,
   readSiteTrackingConfig,
+  readSiteTrackingConfigDirect,
 } from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
 import { resolveSessionWindowMinutes } from "@/lib/edge/utils";
+import { sha256Hex } from "@/lib/sha256";
+import {
+  DEFAULT_TRACKER_FEATURE_SETTINGS,
+  planTrackerBuild,
+} from "@/lib/tracker-settings";
+import { assembleTracker } from "@/tracker/next/assemble";
+import {
+  TRACKER_BUILD,
+  TRACKER_FRAGMENTS,
+} from "@/tracker/next/fragments.generated";
 import { SDK_MIN as SDK_FULL } from "@/tracker/sdk.min";
 import { SDK_MIN as SDK_NO_PERF } from "@/tracker/sdk.no-perf.min";
 const SCRIPT_RESPONSE_CACHE_NAME = "insightflare-script-cache";
 const SCRIPT_RESPONSE_CACHE_TTL_SECONDS = 10 * 60;
 const SCRIPT_CACHE_VERSION = "sdk-prebuilt-v1";
+/** The new wire requires LogDO and an explicit rollout. */
+function servesLegacyTracker(env: Env, siteId: string): boolean {
+  return env.TRACKER_SDK !== "v7" || !wantsLogDo(env, siteId);
+}
 const MAX_SCRIPT_RESPONSE_CACHE_TTL_SECONDS = 24 * 60 * 60;
 const TRACKER_RUNTIME_CONFIG_KEY = "__insightflare_tracker_runtime_config__";
 function isEUCountry(request: Request): boolean {
@@ -88,7 +104,6 @@ function settingsFingerprint(input: {
   performanceSampleRate: number;
   siteDomain: string;
   sessionWindowMinutes: number;
-  requestIp: string;
 }): string {
   return [
     input.trackingStrength,
@@ -99,7 +114,6 @@ function settingsFingerprint(input: {
     String(input.performanceSampleRate),
     input.siteDomain,
     String(input.sessionWindowMinutes),
-    input.requestIp,
   ].join("|");
 }
 function scriptCacheKeyRequest(
@@ -155,9 +169,13 @@ export async function handleTrackerScriptRequest(
     return responseBadRequest("Missing siteId");
   }
 
+  const legacy = servesLegacyTracker(env, siteId);
+  const refresh = !legacy && incomingUrl.searchParams.get("if_refresh") === "1";
   let settings;
   try {
-    settings = await readSiteTrackingConfig(env, siteId);
+    settings = await (
+      refresh ? readSiteTrackingConfigDirect : readSiteTrackingConfig
+    )(env, siteId);
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "site_settings_unavailable";
@@ -176,18 +194,36 @@ export async function handleTrackerScriptRequest(
     0,
     Math.min(100, Number(settings.performanceSampleRate || 0)),
   );
+  const trackerFeatures =
+    settings.trackerFeatures ?? DEFAULT_TRACKER_FEATURE_SETTINGS;
   const fingerprint = [
-    SCRIPT_CACHE_VERSION,
+    legacy ? SCRIPT_CACHE_VERSION : `sdk-v7-${TRACKER_BUILD}`,
+    legacy ? "" : JSON.stringify(trackerFeatures),
+    legacy
+      ? ""
+      : JSON.stringify([
+          settings.allowedHostnames,
+          settings.domainWhitelist,
+          settings.pathBlacklist,
+          settings.blockingRules,
+          settings.botProtectionEnabled,
+          settings.hostingProxyBlockingEnabled,
+        ]),
     settingsFingerprint({
       ...settings,
       autoTrackOutboundLinks: settings.autoTrackOutboundLinks,
       performanceSampleRate,
       sessionWindowMinutes,
-      requestIp: clientIp,
     }),
   ].join("|");
-  const cacheKey = scriptCacheKeyRequest(siteId, euMode, fingerprint);
-  const scriptCache = await openEdgeCache(SCRIPT_RESPONSE_CACHE_NAME);
+  const cacheKey = scriptCacheKeyRequest(
+    siteId,
+    euMode,
+    fingerprint + "|" + clientIp,
+  );
+  const scriptCache = refresh
+    ? null
+    : await openEdgeCache(SCRIPT_RESPONSE_CACHE_NAME);
   if (scriptCache) {
     const cached = await scriptCache.match(cacheKey);
     if (cached) {
@@ -210,18 +246,45 @@ export async function handleTrackerScriptRequest(
     return responseInternalServerError(message);
   }
 
-  const sdkTemplate = performanceSampleRate > 0 ? SDK_FULL : SDK_NO_PERF;
-  const script = applyConfigToSdk(sdkTemplate, {
-    siteId,
-    isEUMode: euMode,
-    trackQueryParams: settings.trackQueryParams,
-    trackHash: settings.trackHash,
-    ignoreDoNotTrack: settings.ignoreDoNotTrack,
-    autoTrackOutboundLinks: settings.autoTrackOutboundLinks,
-    performanceSampleRate,
-    sessionWindowMs,
-    collectToken,
-  });
+  let script: string;
+  let sdkHeader: string;
+  let policy = "";
+  if (legacy) {
+    const sdkTemplate = performanceSampleRate > 0 ? SDK_FULL : SDK_NO_PERF;
+    script = applyConfigToSdk(sdkTemplate, {
+      siteId,
+      isEUMode: euMode,
+      trackQueryParams: settings.trackQueryParams,
+      trackHash: settings.trackHash,
+      ignoreDoNotTrack: settings.ignoreDoNotTrack,
+      autoTrackOutboundLinks: settings.autoTrackOutboundLinks,
+      performanceSampleRate,
+      sessionWindowMs,
+      collectToken,
+    });
+    sdkHeader = "6";
+  } else {
+    const plan = planTrackerBuild({
+      siteId,
+      collectToken,
+      settings: { ...settings, performanceSampleRate },
+      features: trackerFeatures,
+      euMode,
+      sessionWindowMs,
+    });
+    try {
+      policy = (
+        await sha256Hex(JSON.stringify([siteId, euMode, fingerprint]))
+      ).slice(0, 32);
+      script = assembleTracker(TRACKER_FRAGMENTS, plan.features, {
+        ...plan.config,
+        policy,
+      });
+    } catch {
+      return responseInternalServerError("tracker_assembly_failed");
+    }
+    sdkHeader = `7; build=${TRACKER_BUILD}; features=${plan.features.join(",")}`;
+  }
 
   const response = new Response(script, {
     status: 200,
@@ -229,6 +292,15 @@ export async function handleTrackerScriptRequest(
       "content-type": "application/javascript; charset=utf-8",
       "cache-control": `public, max-age=${ttlSeconds}, s-maxage=${ttlSeconds}`,
       "access-control-allow-origin": "*",
+      "x-insightflare-sdk": sdkHeader,
+      ...(refresh
+        ? {
+            "access-control-expose-headers":
+              "X-InsightFlare-Collect-Token, X-InsightFlare-Tracker-Policy",
+            "x-insightflare-collect-token": collectToken,
+            "x-insightflare-tracker-policy": policy,
+          }
+        : {}),
     },
   });
 

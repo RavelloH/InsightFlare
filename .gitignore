@@ -13,6 +13,7 @@ dist
 *.ae-disabled.json
 src/tracker/sdk.min.ts
 src/tracker/sdk.no-perf.min.ts
+src/tracker/next/fragments.generated.ts
 coverage
 logs/
 plan/

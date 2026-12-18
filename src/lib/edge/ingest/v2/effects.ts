@@ -212,7 +212,10 @@ export class LogDoEffects {
     };
   }
 
-  prepare(line: CoreLine, effects: readonly ReducerEffect[]): PreparedEffects {
+  prepare(
+    parent: CoreLine,
+    effects: readonly ReducerEffect[],
+  ): PreparedEffects {
     const actions: Action[] = [];
     const context = (id: string) => {
       const current = this.view.visitContext(id);
@@ -220,6 +223,7 @@ export class LogDoEffects {
       return current;
     };
     for (const effect of effects) {
+      const line = effect.source ?? parent;
       try {
         switch (effect.kind) {
           case "pageview": {

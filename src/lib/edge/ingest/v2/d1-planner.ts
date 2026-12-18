@@ -103,7 +103,11 @@ export function updateTime(line: LogLine): number {
 
 /** An ack/epoch/checkpoint tail alone is never a reason to schedule a flush. */
 export function hasPendingD1Work(state: ReducerState): boolean {
-  if (state.dirtyWatermark.size > 0) return true;
+  if (
+    state.dirtyWatermark.size > 0 ||
+    state.submitPendingThrough > state.cursor
+  )
+    return true;
   for (const event of state.events.values())
     if (!event.importedClean && event.seq > state.cursor) return true;
   for (const dependency of state.dependencies.values())

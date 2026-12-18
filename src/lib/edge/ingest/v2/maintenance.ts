@@ -250,13 +250,24 @@ export class LogDoMaintenance {
     if (
       this.d1At === null &&
       (engine.state.dirtyWatermark.size > 0 ||
-        (changed && (line.k === "ev" || line.k === "id" || line.k === "leave")))
+        (changed &&
+          (line.k === "ev" ||
+            line.k === "id" ||
+            line.k === "leave" ||
+            (line.k === "vis" && line.submitPending))))
     )
       this.d1At =
         now() +
         (this.host.hasRealtimeViewer?.() === false
           ? UNOBSERVED_D1_FLUSH_INTERVAL_MS
           : D1_FLUSH_INTERVAL_MS);
+    if ((line.k === "vis" || line.k === "leave") && line.submitPending) {
+      const expiresAt = engine.state.pendingSubmitVisits.get(
+        line.r.visitId,
+      )?.expiresAt;
+      if (expiresAt !== undefined)
+        this.retentionAt = Math.min(this.retentionAt ?? Infinity, expiresAt);
+    }
     if (this.softAt === null) this.softAt = now() + SOFT_DELAY_MS;
   }
 

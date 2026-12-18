@@ -110,6 +110,9 @@ function serializeSiteTrackingConfig(
   if (settings.blockingRules !== undefined) {
     payload.blockingRules = settings.blockingRules;
   }
+  if (settings.trackerFeatures !== undefined) {
+    payload.trackerFeatures = settings.trackerFeatures;
+  }
 
   if (
     settings.performanceSampleRate !==

@@ -1,3 +1,8 @@
+import {
+  normalizeTrackerFeatureSettings,
+  type TrackerFeatureSettings,
+} from "@/lib/tracker-settings";
+
 export type TrackingStrength = "strong" | "smart" | "weak";
 
 export interface SiteScriptSettings {
@@ -31,6 +36,8 @@ export interface SiteSettingsConfig extends Omit<
   hostingProxyBlockingEnabled?: boolean;
   /** Raw versioned rules are kept for the shared blocking parser. */
   blockingRules?: SiteSettingsJsonValue;
+  /** Tracker feature selection; absent means the v6-compatible default. */
+  trackerFeatures?: TrackerFeatureSettings;
 }
 
 export interface SiteTrackingConfig extends SiteSettingsConfig {
@@ -279,6 +286,13 @@ export function normalizeSiteTrackingConfig(
     ...settings,
     ...(source.blockingRules !== undefined
       ? { blockingRules: source.blockingRules as SiteSettingsJsonValue }
+      : {}),
+    ...(source.trackerFeatures !== undefined
+      ? {
+          trackerFeatures: normalizeTrackerFeatureSettings(
+            source.trackerFeatures,
+          ),
+        }
       : {}),
   };
 }
