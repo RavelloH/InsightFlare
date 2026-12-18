@@ -338,14 +338,17 @@ export function SettingsClientPage({
     normalizeTrackerFeatureSettings(initialData?.config?.trackerFeatures),
   );
   const [savedPlugins, setSavedPlugins] = useState(pluginSettings);
+  const savedPluginsRef = useRef(pluginSettings);
   const [savingPlugins, setSavingPlugins] = useState(false);
 
   function applyTrackerSettings(raw: unknown, pluginWrite = false) {
     const plugins = normalizeTrackerFeatureSettings(
       (raw as SiteSettingsConfig | null)?.trackerFeatures,
     );
+    const previous = savedPluginsRef.current;
+    savedPluginsRef.current = plugins;
     setPluginSettings((draft) =>
-      pluginWrite || JSON.stringify(draft) === JSON.stringify(savedPlugins)
+      pluginWrite || JSON.stringify(draft) === JSON.stringify(previous)
         ? plugins
         : draft,
     );
