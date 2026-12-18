@@ -1,4 +1,4 @@
-﻿import { readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
@@ -47,6 +47,28 @@ describe("P9 general negative event identity migration", () => {
     expect(() => fact.run("future", -999)).not.toThrow();
     expect(() => fact.run("unregistered", -998)).toThrow();
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+
+  it("refuses to silently discard existing table-owned triggers", () => {
+    using db = fixture();
+    db.exec(`
+      CREATE TABLE side_effects (event_id TEXT NOT NULL);
+      CREATE TRIGGER custom_event_audit AFTER INSERT ON events
+      BEGIN INSERT INTO side_effects VALUES (new.event_id); END;
+    `);
+    expect(() => db.exec("BEGIN;" + migration + "COMMIT;")).toThrow();
+    db.exec("ROLLBACK");
+    expect(
+      db
+        .prepare("SELECT name FROM sqlite_schema WHERE name = ?")
+        .get("custom_event_audit"),
+    ).toMatchObject({ name: "custom_event_audit" });
+    expect(db.prepare("SELECT count(*) AS n FROM events").get()).toEqual({
+      n: 1,
+    });
+    expect(
+      db.prepare("SELECT id FROM event_names WHERE id = -100").get(),
+    ).toBeUndefined();
   });
 
   it("fails closed instead of removing an existing dynamic index", () => {

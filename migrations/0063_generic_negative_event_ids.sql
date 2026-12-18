@@ -2,12 +2,13 @@
 -- Atomic rebuild; the deployment preflight must establish a quiescent writer
 -- boundary and a measured copy budget before applying this migration.
 CREATE TABLE p9_event_rebuild_guard (
-  existing_dynamic_index INTEGER NOT NULL CHECK (existing_dynamic_index = 0)
+  unsupported_schema_objects INTEGER NOT NULL CHECK (unsupported_schema_objects = 0)
 );
 INSERT INTO p9_event_rebuild_guard
 SELECT count(*) FROM sqlite_schema
-WHERE type = 'index' AND tbl_name = 'events' AND sql IS NOT NULL
-  AND name NOT IN ('idx_events_site_time', 'idx_events_site_name_time', 'idx_events_site_visit_time', 'idx_events_direct_session_time', 'idx_events_direct_visitor_time', 'idx_events_direct_user_time', 'idx_events_purchase_order', 'idx_events_refund_id', 'idx_events_purchase_currency');
+-- DROP TABLE also drops table-owned triggers; never silently discard them.
+WHERE tbl_name = 'events' AND sql IS NOT NULL
+  AND (type = 'trigger' OR (type = 'index' AND name NOT IN ('idx_events_site_time', 'idx_events_site_name_time', 'idx_events_site_visit_time', 'idx_events_direct_session_time', 'idx_events_direct_visitor_time', 'idx_events_direct_user_time', 'idx_events_purchase_order', 'idx_events_refund_id', 'idx_events_purchase_currency')));
 DROP TABLE p9_event_rebuild_guard;
 
 INSERT INTO event_names (id, site_pk, name, created_at)
