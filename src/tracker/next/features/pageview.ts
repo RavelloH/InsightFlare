@@ -9,17 +9,14 @@ const start = () => {
   const epoch = S.epoch_;
   const at = Date.now();
   const href = location.href;
-  const go = () => {
-    // No Visit exists yet: the referrer defaults to document.referrer. A
-    // route taken meanwhile is still pending in SPA (300 ms > 200 ms wait).
-    if (epoch == S.epoch_ && ok()) startVisit("initial", undefined, at, href);
-  };
+  // No Visit exists yet: the referrer defaults to document.referrer. A
+  // route taken meanwhile is still pending in SPA (300 ms > 200 ms wait).
   if (S.ready_)
     S.ready_.then(() => {
       syncMode();
-      go();
+      if (epoch == S.epoch_ && ok()) startVisit("initial", undefined, at, href);
     });
-  else go();
+  else startVisit("initial", undefined, at, href);
 };
 S.modes_.push(() => {
   if (!ok()) return;
