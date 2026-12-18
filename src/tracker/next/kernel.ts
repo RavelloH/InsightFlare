@@ -253,7 +253,7 @@ function capture(fields: Facts, visit = S.visit_, at = Date.now()) {
     if (hook) {
       // The hook edits a copy; only page-owned content is taken back.
       const result = hook(clone(record));
-      if (!result) return;
+      if (!result) return void syncMode();
       record.context.pathname = cleanPath(result.context.pathname);
       record.context.title = result.context.title?.slice(0, 1024);
       if (record.kind == "event")
