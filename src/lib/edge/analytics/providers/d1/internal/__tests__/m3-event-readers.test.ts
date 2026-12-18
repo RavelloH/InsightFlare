@@ -7,7 +7,10 @@ import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
 import { mapEventRecord } from "@/lib/edge/analytics/providers/d1/internal/core-mappers";
-import { queryEventFieldsFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-fields";
+import {
+  queryEventFieldsFromD1,
+  queryEventFieldValuesPageFromD1,
+} from "@/lib/edge/analytics/providers/d1/internal/events-fields";
 import { queryEventTypeOverviewFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-overview";
 import {
   queryEventRecordDetailFromD1,
@@ -197,6 +200,10 @@ describe("M3 event readers", () => {
         eventNameId: id,
         occurredAt: 6000,
         visitId: "v1",
+        properties: {
+          domain: `${eventId}.example`,
+          url: `https://${eventId}.example/path`,
+        },
       });
     }
     for (const source of [
@@ -216,6 +223,32 @@ describe("M3 event readers", () => {
         page.rows.map(({ eventId }) => eventId),
         source,
       ).toEqual(["system-outbound"]);
+    }
+    for (const [field, expected] of [
+      ["/domain", "system-outbound.example"],
+      ["/url", "https://system-outbound.example/path"],
+    ]) {
+      for (const target of [
+        "outbound_click",
+        { system: true, name: "#outbound_click" },
+      ] as const) {
+        const destination = await queryEventFieldValuesPageFromD1(
+          env,
+          SITE,
+          WINDOW,
+          EMPTY_FILTER_DOCUMENT,
+          target,
+          field!,
+          "string",
+          10,
+        );
+        expect(
+          destination.items.map(({ stringValue, events }) => [
+            stringValue,
+            events,
+          ]),
+        ).toEqual([[expected, 1]]);
+      }
     }
     const shareRows = await queryEventTypeAggregate(
       env,
