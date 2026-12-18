@@ -1358,14 +1358,16 @@ function hierarchyPlot(
         {labels}
       </>
     ),
-    legend:
-      kind !== "mosaic" &&
-      [...tree.children.values()].some((item) => item.children.size > 0) ? (
-        <SvgLegend
-          items={legendItems}
-          attributes={{ "data-canvas-hierarchy-legend": kind }}
-        />
-      ) : undefined,
+    // The mosaic colours its columns by the first level too, so it keeps the
+    // legend as well; its cells carry values, not names.
+    legend: [...tree.children.values()].some(
+      (item) => item.children.size > 0,
+    ) ? (
+      <SvgLegend
+        items={legendItems}
+        attributes={{ "data-canvas-hierarchy-legend": kind }}
+      />
+    ) : undefined,
   };
 }
 

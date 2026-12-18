@@ -127,6 +127,21 @@ const signedAvg = canvasEventQuery({
   measures: [canvasNumeric("score", "avg", "/scoreDelta")],
 });
 
+/** A readable legend and tooltip name for a demo field. */
+const named = (datasetId: string, fieldId: string, label: string) => ({
+  ref: { datasetId, fieldId },
+  style: { label },
+});
+const rangeNames = [
+  named("q", "lower", "Fastest run"),
+  named("q", "upper", "Slowest run"),
+  named("q", "center", "Mean duration"),
+];
+const pairNames = [
+  named("paired", "before", "Yesterday"),
+  named("paired", "after", "Today"),
+];
+
 export const BASE_CANVAS_CARDS: readonly DashboardCardV2[] = [
   canvasCard(
     "metric",
@@ -222,6 +237,7 @@ export const BASE_CANVAS_CARDS: readonly DashboardCardV2[] = [
     { time: ["time"], value: ["count", "models"] },
     {
       overrides: [
+        named("q", "count", "Model runs"),
         {
           ref: { datasetId: "q", fieldId: "models" },
           style: { axis: "right", label: "Distinct models" },
@@ -229,12 +245,18 @@ export const BASE_CANVAS_CARDS: readonly DashboardCardV2[] = [
       ],
     },
   ),
-  canvasCard("range-band", "Daily latency / min, mean and max", [timeRange], {
-    time: ["time"],
-    lower: ["lower"],
-    upper: ["upper"],
-    center: ["center"],
-  }),
+  canvasCard(
+    "range-band",
+    "Daily latency / min, mean and max",
+    [timeRange],
+    {
+      time: ["time"],
+      lower: ["lower"],
+      upper: ["upper"],
+      center: ["center"],
+    },
+    { overrides: rangeNames },
+  ),
   canvasCard(
     "bump",
     "Model rank by daily run count",
@@ -276,14 +298,14 @@ export const BASE_CANVAS_CARDS: readonly DashboardCardV2[] = [
     "Model run counts / yesterday and today",
     [before, after],
     pairMembers,
-    { transforms: [pair] },
+    { transforms: [pair], overrides: pairNames },
   ),
   canvasCard(
     "dumbbell",
     "Model count change since yesterday",
     [before, after],
     pairMembers,
-    { transforms: [pair] },
+    { transforms: [pair], overrides: pairNames },
   ),
   canvasCard("lollipop", "Run frequency for each model", [latestByModel], {
     category: ["model"],
@@ -295,19 +317,24 @@ export const BASE_CANVAS_CARDS: readonly DashboardCardV2[] = [
     [signedAvg],
     { category: ["model"], signedValue: ["score"] },
   ),
-  canvasCard("range-bar", "Min to max model latency", [modelRange], {
-    category: ["model"],
-    lower: ["lower"],
-    upper: ["upper"],
-  }),
+  canvasCard(
+    "range-bar",
+    "Min to max model latency",
+    [modelRange],
+    { category: ["model"], lower: ["lower"], upper: ["upper"] },
+    { overrides: rangeNames },
+  ),
   canvasCard("waterfall", "Daily signed score contributions", [sumDelta], {
     order: ["time"],
     delta: ["delta"],
   }),
-  canvasCard("pareto", "Concentration of runs by model", [latestByModel], {
-    category: ["model"],
-    weight: ["count"],
-  }),
+  canvasCard(
+    "pareto",
+    "Concentration of runs by model",
+    [latestByModel],
+    { category: ["model"], weight: ["count"] },
+    { overrides: [named("q", "count", "Model runs")] },
+  ),
   canvasCard("radar", "Latency profile across models", [modelRange], {
     dimension: ["model"],
     value: ["center"],

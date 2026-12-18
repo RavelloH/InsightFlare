@@ -306,7 +306,7 @@ describe("Canvas presets in the V1 anatomy", () => {
     );
   };
 
-  it("draws pie and donut as a ring with a share legend, bare on a small tile", () => {
+  it("draws pie and donut as a ring with a share legend, at the bottom on a small tile", () => {
     const rows = three;
     const bindings = { category: [ref("c")], weight: [ref("v")] };
     const fat = draw("donut", bindings, "fat", rows);
@@ -317,8 +317,9 @@ describe("Canvas presets in the V1 anatomy", () => {
     expect(draw("pie", bindings, "bigCube", rows, "tall")).toContain(
       "pb-4 flex-col",
     );
+    // A small tile keeps the three largest slices in the bottom legend.
     const cube = draw("donut", bindings, "cube", rows);
-    expect(cube).not.toContain("<li");
+    expect(cube.match(/<li/g)).toHaveLength(3);
     expect(cube).toContain("37.5%");
     expect(draw("pie", bindings, "cube", rows)).not.toContain("37.5%");
   });

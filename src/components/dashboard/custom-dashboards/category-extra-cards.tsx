@@ -22,6 +22,7 @@ import {
   useDashboardRefreshSnapshot,
   withRefreshPlaceholder,
 } from "./auto-refresh-state";
+import { ChartLegend } from "./canvas-chart-chrome";
 import { siteCategoryQueryOptions, useBindingContext } from "./card-data";
 import { CardShell, type CardStatus } from "./card-shell";
 import {
@@ -171,64 +172,56 @@ export function CategoryBarCard({
       messages={messages}
     >
       {status === "ready" ? (
-        <div className="flex h-full min-h-0 flex-col gap-2 overflow-hidden px-4 pb-3">
-          {bindings.length > 1 ? (
-            <div className="flex shrink-0 flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              {bindings.map((binding, index) => (
-                <span
-                  key={binding.id}
-                  className="inline-flex items-center gap-1"
-                >
-                  <span
-                    className="size-2 shrink-0"
-                    style={{
-                      background: colors[index % colors.length],
-                    }}
-                  />
-                  <span className="truncate">
-                    {binding.label || catalog.label(binding.source)}
-                  </span>
-                </span>
-              ))}
-            </div>
-          ) : null}
-          {rows.map((row) => {
-            const presentation = present(row.label);
-            return (
-              <div key={row.key} className="min-h-0 flex-1 space-y-1">
-                <CategoryButton
-                  onSelect={
-                    filterBy && row.key ? () => filterBy(row.key) : null
-                  }
-                  label={presentation.label}
-                  className="flex w-full justify-between gap-2 text-xs"
-                >
-                  <CategoryLabel presentation={presentation} />
-                </CategoryButton>
-                {row.values.map((value, index) => (
-                  <div
-                    key={bindings[index]?.id ?? index}
-                    className="flex items-center gap-2"
+        <div className="flex h-full min-h-0 flex-col overflow-hidden pb-3">
+          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden px-4">
+            {rows.map((row) => {
+              const presentation = present(row.label);
+              return (
+                <div key={row.key} className="min-h-0 flex-1 space-y-1">
+                  <CategoryButton
+                    onSelect={
+                      filterBy && row.key ? () => filterBy(row.key) : null
+                    }
+                    label={presentation.label}
+                    className="flex w-full justify-between gap-2 text-xs"
                   >
-                    <div className="h-2 min-w-0 flex-1 bg-muted/60">
-                      {value !== null ? (
-                        <div
-                          className="h-full transition-[width] duration-300 ease-out motion-reduce:transition-none"
-                          style={{
-                            width: `${(value / max) * 100}%`,
-                            background: colors[index % colors.length],
-                          }}
-                        />
-                      ) : null}
+                    <CategoryLabel presentation={presentation} />
+                  </CategoryButton>
+                  {row.values.map((value, index) => (
+                    <div
+                      key={bindings[index]?.id ?? index}
+                      className="flex items-center gap-2"
+                    >
+                      <div className="h-2 min-w-0 flex-1 bg-muted/60">
+                        {value !== null ? (
+                          <div
+                            className="h-full transition-[width] duration-300 ease-out motion-reduce:transition-none"
+                            style={{
+                              width: `${(value / max) * 100}%`,
+                              background: colors[index % colors.length],
+                            }}
+                          />
+                        ) : null}
+                      </div>
+                      <span className="w-16 shrink-0 text-right font-mono text-xs tabular-nums text-muted-foreground">
+                        {value === null ? "—" : numberFormat(locale, value)}
+                      </span>
                     </div>
-                    <span className="w-16 shrink-0 text-right font-mono text-xs tabular-nums text-muted-foreground">
-                      {value === null ? "—" : numberFormat(locale, value)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            );
-          })}
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+          {/* The shared bottom legend, as on the canvas charts. */}
+          {bindings.length > 1 ? (
+            <ChartLegend
+              items={bindings.map((binding, index) => ({
+                key: binding.id,
+                label: binding.label || catalog.label(binding.source),
+                color: colors[index % colors.length] ?? "",
+              }))}
+            />
+          ) : null}
         </div>
       ) : null}
     </CardShell>

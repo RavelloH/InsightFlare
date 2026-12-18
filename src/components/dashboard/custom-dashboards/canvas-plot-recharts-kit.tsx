@@ -51,6 +51,21 @@ export function plotAxisWidth(labels: readonly string[], max = 80) {
   );
 }
 
+/**
+ * Legend items for a card: narrow (compact) cards keep the first four and
+ * count the rest as "+N", like the time charts.
+ */
+export function plotLegend(
+  props: Pick<CanvasPlotProps, "density" | "focus">,
+  items: readonly ChartLegendItem[],
+) {
+  const cap = props.density === "compact" && !props.focus ? 4 : 16;
+  return {
+    legend: items.slice(0, cap),
+    more: items.length > cap ? items.length - cap : 0,
+  };
+}
+
 /** The "no data" or "unsupported" line shown in place of a plot. */
 export function PlotEmpty({ props }: { readonly props: CanvasPlotProps }) {
   return (
@@ -66,17 +81,21 @@ export function PlotFrame({
   xName,
   yName,
   legend = [],
+  more = 0,
   shown,
   children,
 }: {
   readonly xName?: string;
   readonly yName?: string;
   readonly legend?: readonly ChartLegendItem[];
+  /** Legend items left out, shown as "+N". */
+  readonly more?: number;
   readonly shown?: readonly [number, number];
   readonly children: ReactNode;
 }) {
+  // pb-3 keeps the legend 12px off the card edge, as on the time charts.
   return (
-    <div className="flex min-h-0 flex-1 flex-col px-2 pb-2">
+    <div className="flex min-h-0 flex-1 flex-col px-2 pb-3">
       {yName ? (
         <p className="truncate px-1 text-[11px] text-muted-foreground">
           {yName}
@@ -88,7 +107,7 @@ export function PlotFrame({
           {xName}
         </p>
       ) : null}
-      <ChartLegend items={legend} />
+      <ChartLegend items={legend} more={more} />
       {shown && shown[0] !== shown[1] ? (
         <p className="text-right text-xs text-muted-foreground">
           {shown[0]}/{shown[1]}

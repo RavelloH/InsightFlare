@@ -47,6 +47,7 @@ import {
   plotCategoryTick,
   PlotEmpty,
   PlotFrame,
+  plotLegend,
   plotPick as pick,
   type PlotSelection as Selection,
   type PlotTip,
@@ -57,6 +58,7 @@ import { SVG_MARK_GAP } from "./canvas-plot-svg-kit";
 import type { CanvasPlotProps } from "./canvas-render";
 import {
   type CanvasBoundField,
+  canvasFieldOverride,
   canvasFieldValue,
   sameCanvasDataset,
 } from "./canvas-view-model";
@@ -214,7 +216,13 @@ export function canvasPairsScene(
     // Four steps fit beside the category labels without thinning.
     axis: plotValueAxis(domain, 4, false),
     format: (value) => tickText(props, before, value),
-    sides: [before.column.label, after?.column.label ?? ""],
+    // A name the user gave a field in the editor wins over the column's own.
+    sides: [before, after].map((field) =>
+      field
+        ? (canvasFieldOverride(field, props.model.visual)?.label ??
+          field.column.label)
+        : "",
+    ) as [string, string],
     paired: Boolean(after),
     unitName: unit(before),
     shown: [shown.length, all.length],
@@ -530,16 +538,52 @@ function BandChart({
   );
 }
 
+/**
+ * What each colour means: one entry per slope line, the two dumbbell ends,
+ * or the current and previous period once a bar mode shows the comparison.
+ * A single-colour plot needs none.
+ */
+function pairsLegend(props: CanvasPlotProps, scene: CanvasPairsScene) {
+  if (scene.mode === "slope")
+    return scene.rows.map(({ key, label, color }) => ({ key, label, color }));
+  if (scene.mode === "dumbbell" && scene.paired)
+    return [
+      { key: "before", label: scene.sides[0], color: NEUTRAL },
+      { key: "after", label: scene.sides[1], color: PRIMARY },
+    ];
+  const previous = props.messages.dashboardHeader?.previousPeriod;
+  if (!previous || !scene.rows.some((row) => row.reference)) return [];
+  return [
+    {
+      key: "current",
+      label: scene.sides.filter(Boolean).join(" – "),
+      color: PRIMARY,
+    },
+    { key: "previous", label: previous, color: COMPARISON },
+  ];
+}
+
 /** Slope, dumbbell, lollipop and range bar on the shared Recharts chrome. */
 export function CanvasPairsPlot(props: CanvasPlotProps) {
   const scene = useMemo(() => canvasPairsScene(props), [props]);
   if (!scene || !scene.rows.length) return <PlotEmpty props={props} />;
+  const { legend, more } = plotLegend(props, pairsLegend(props, scene));
   return scene.mode === "slope" ? (
-    <PlotFrame yName={scene.unitName} shown={scene.shown}>
+    <PlotFrame
+      yName={scene.unitName}
+      legend={legend}
+      more={more}
+      shown={scene.shown}
+    >
       <SlopeChart props={props} scene={scene} />
     </PlotFrame>
   ) : (
-    <PlotFrame xName={scene.unitName} shown={scene.shown}>
+    <PlotFrame
+      xName={scene.unitName}
+      legend={legend}
+      more={more}
+      shown={scene.shown}
+    >
       <BandChart props={props} scene={scene} />
     </PlotFrame>
   );

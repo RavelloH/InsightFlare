@@ -71,6 +71,7 @@ import {
   boundCanvasField,
   type CanvasBoundField,
   canvasFieldExtent,
+  canvasFieldOverride,
   canvasFieldValue,
   canvasNumber,
   formatCanvasCell,
@@ -478,14 +479,19 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
       return null;
     const band = makeLayers(props, [lower], "band")?.[0];
     if (!band) return null;
+    // A name the user gave a field in the editor wins, as it does on the
+    // other series.
+    const name = (field: CanvasBoundField) =>
+      canvasFieldOverride(field, props.model.visual)?.label ??
+      field.column.label;
     layers.push({
       ...band,
-      label: `${lower.column.label} – ${upper.column.label}`,
+      label: `${name(lower)} – ${name(upper)}`,
     });
     if (center)
       layers.push({
         key: "center",
-        label: center.column.label,
+        label: name(center),
         color: resolveCanvasColor(),
         axis: "left",
         unit: center.column.unit,

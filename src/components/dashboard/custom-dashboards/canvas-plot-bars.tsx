@@ -55,6 +55,7 @@ import {
   plotCategoryTick,
   PlotEmpty,
   PlotFrame,
+  plotLegend,
   plotPick,
   type PlotSelection,
   type PlotTip,
@@ -65,6 +66,7 @@ import { SVG_MARK_GAP } from "./canvas-plot-svg-kit";
 import type { CanvasPlotProps } from "./canvas-render";
 import {
   type CanvasBoundField,
+  canvasFieldOverride,
   canvasFieldValue,
   hasCanvasCompletePartition,
   sameCanvasDataset,
@@ -564,7 +566,14 @@ function columns(props: CanvasPlotProps): CanvasBarsScene | null {
     unitName: unit(value),
     legend: share
       ? [
-          { key: "value", label: value.column.label, color: PRIMARY },
+          {
+            key: "value",
+            // A name the user gave the field in the editor wins.
+            label:
+              canvasFieldOverride(value, props.model.visual)?.label ??
+              value.column.label,
+            color: PRIMARY,
+          },
           { key: "share", label: "Σ %", color: SHARE },
         ]
       : [],
@@ -1192,7 +1201,17 @@ export function CanvasBarsPlot(props: CanvasPlotProps) {
   if (!scene) return <PlotEmpty props={props} />;
   if (scene.kind === "ratio")
     return scene.segments.length ? (
-      <PlotFrame>
+      // The bar has no labels of its own, so the legend names each colour.
+      <PlotFrame
+        {...plotLegend(
+          props,
+          scene.segments.map(({ key, color, tip }) => ({
+            key,
+            label: tip.title,
+            color,
+          })),
+        )}
+      >
         <RatioChart props={props} scene={scene} />
       </PlotFrame>
     ) : (
