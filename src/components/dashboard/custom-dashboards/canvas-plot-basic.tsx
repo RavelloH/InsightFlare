@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { DonutChart, MetricAreaChart } from "@insightflare/product-ui/charts";
 import { ChartContainer } from "@insightflare/ui/chart";
+import { VerticalScrollMask } from "@insightflare/ui/vertical-scroll-mask";
 import { PolarAngleAxis, PolarGrid, Radar, RadarChart } from "recharts";
 
 import {
@@ -23,7 +24,6 @@ import { cn } from "@/lib/utils";
 import {
   CHART_COMPARISON_DASH,
   CHART_STROKE_WIDTH,
-  ChartLegend,
 } from "./canvas-chart-chrome";
 import {
   CANVAS_LEGACY_COMPARISON_COLOR,
@@ -863,12 +863,58 @@ function ShareRing({
       className="aspect-square h-full w-full"
     />
   );
+  // Every slice is listed; a list longer than its room scrolls under the
+  // fading masks instead of folding the rest into "+N".
+  const list = (compact: boolean) => (
+    <VerticalScrollMask
+      className={cn(
+        "min-w-0 text-xs",
+        compact ? "max-h-[4.5rem] shrink-0" : "max-h-full min-h-0",
+      )}
+      maskClassName="from-card via-card/80 to-transparent"
+      syncKey={data.length}
+    >
+      <ul>
+        {data.map((slice) => (
+          <li
+            key={slice.key}
+            onMouseEnter={() => setHighlight(slice.key)}
+            onMouseLeave={() => setHighlight(null)}
+            className={cn(
+              "flex w-full items-center gap-2 px-1 transition-opacity",
+              compact ? "h-6" : "h-7",
+              highlight && highlight !== slice.key && "opacity-50",
+            )}
+          >
+            <span
+              className="size-2 shrink-0"
+              style={{ background: slice.color }}
+            />
+            <HoverHint content={slice.label} whenTruncated>
+              <span className="min-w-0 flex-1 truncate">{slice.label}</span>
+            </HoverHint>
+            <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
+              {percentFormatWithOneDecimal(locale, slice.share)}
+            </span>
+            {comparisonData.length && !compact ? (
+              <CanvasReferenceChange
+                current={slice.value}
+                reference={previous.get(slice.key)}
+                label={props.messages.customDashboards.comparedToPrevious}
+                fresh={props.messages.customDashboards.card?.newInPeriod}
+                polarity={polarity}
+              />
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </VerticalScrollMask>
+  );
   if (size === "cube" && !props.focus) {
     const centered = pie
       ? undefined
       : (data.find(({ key }) => key === highlight) ?? data[0]);
-    // No room for the side list: the three largest slices go in the bottom
-    // legend, as on the other narrow charts, and the rest count as "+N".
+    // No room beside the ring: the full list sits under it.
     return (
       <div className="flex h-full min-h-0 w-full flex-1 flex-col px-2 pb-3">
         <div
@@ -892,24 +938,10 @@ function ShareRing({
             ) : null}
           </div>
         </div>
-        <ChartLegend
-          items={data
-            .slice(0, 3)
-            .map(({ key, label, color }) => ({ key, label, color }))}
-          more={Math.max(0, data.length - 3)}
-        />
+        {list(true)}
       </div>
     );
   }
-  // The side list keeps to the rows that fit; a last "+N" row counts the rest.
-  const rows = props.focus
-    ? data.length
-    : size === "bigCube"
-      ? 10
-      : size === "tall"
-        ? 5
-        : 4;
-  const listed = data.length > rows ? data.slice(0, rows - 1) : data;
   return (
     <div
       className={cn(
@@ -926,44 +958,9 @@ function ShareRing({
       >
         {ring}
       </div>
-      <ul className="min-h-0 min-w-0 flex-1 self-center overflow-hidden text-xs">
-        {listed.map((slice) => (
-          <li
-            key={slice.key}
-            onMouseEnter={() => setHighlight(slice.key)}
-            onMouseLeave={() => setHighlight(null)}
-            className={cn(
-              "flex h-7 w-full items-center gap-2 px-1 transition-opacity",
-              highlight && highlight !== slice.key && "opacity-50",
-            )}
-          >
-            <span
-              className="size-2 shrink-0"
-              style={{ background: slice.color }}
-            />
-            <HoverHint content={slice.label} whenTruncated>
-              <span className="min-w-0 flex-1 truncate">{slice.label}</span>
-            </HoverHint>
-            <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
-              {percentFormatWithOneDecimal(locale, slice.share)}
-            </span>
-            {comparisonData.length ? (
-              <CanvasReferenceChange
-                current={slice.value}
-                reference={previous.get(slice.key)}
-                label={props.messages.customDashboards.comparedToPrevious}
-                fresh={props.messages.customDashboards.card?.newInPeriod}
-                polarity={polarity}
-              />
-            ) : null}
-          </li>
-        ))}
-        {listed.length < data.length ? (
-          <li className="flex h-7 items-center px-1 pl-5 text-muted-foreground">
-            +{data.length - listed.length}
-          </li>
-        ) : null}
-      </ul>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col justify-center self-stretch">
+        {list(false)}
+      </div>
     </div>
   );
 }

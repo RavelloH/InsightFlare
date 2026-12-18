@@ -306,7 +306,7 @@ describe("Canvas presets in the V1 anatomy", () => {
     );
   };
 
-  it("draws pie and donut as a ring with a share legend, at the bottom on a small tile", () => {
+  it("draws pie and donut as a ring with the full share list, under it on a small tile", () => {
     const rows = three;
     const bindings = { category: [ref("c")], weight: [ref("v")] };
     const fat = draw("donut", bindings, "fat", rows);
@@ -317,11 +317,13 @@ describe("Canvas presets in the V1 anatomy", () => {
     expect(draw("pie", bindings, "bigCube", rows, "tall")).toContain(
       "pb-4 flex-col",
     );
-    // A small tile keeps the three largest slices in the bottom legend.
-    const cube = draw("donut", bindings, "cube", rows);
+    // A small tile lists every slice under the ring, shares included.
+    const cube = draw("pie", bindings, "cube", rows);
     expect(cube.match(/<li/g)).toHaveLength(3);
     expect(cube).toContain("37.5%");
-    expect(draw("pie", bindings, "cube", rows)).not.toContain("37.5%");
+    // Nothing folds into "+N": a long list scrolls in its masked frame.
+    expect(cube).toContain("os-scrollbar-viewport");
+    expect(fat).not.toMatch(/>\+\d/);
   });
 
   it("marks thresholds on gauges and keeps bar thresholds above the fill", () => {
