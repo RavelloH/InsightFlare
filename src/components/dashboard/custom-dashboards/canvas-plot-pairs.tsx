@@ -31,6 +31,7 @@ import {
 } from "./canvas-palette";
 import {
   dataCap,
+  drawMode,
   label,
   number,
   range,
@@ -137,7 +138,7 @@ function tipOf(
 export function canvasPairsScene(
   props: CanvasPlotProps,
 ): CanvasPairsScene | null {
-  const mode = props.model.presetId;
+  const mode = drawMode(props);
   if (
     mode !== "slope" &&
     mode !== "dumbbell" &&

@@ -51,7 +51,7 @@ function emptyCells(
 }
 
 describe("registry-backed Canvas showcase", () => {
-  it("registers 48 real Demo presets and every legal size in isolated QA resources", () => {
+  it("registers 44 real Demo presets and every legal size in isolated QA resources", () => {
     const showcase = demoCanvasShowcases();
     const visible = showcase.filter(({ id }) => !isHiddenCanvasShowcase(id));
     const normal = visible.filter(
@@ -64,7 +64,7 @@ describe("registry-backed Canvas showcase", () => {
     const stress = showcase.find(
       ({ id }) => id === CANVAS_STRESS_DASHBOARD_ID,
     )!;
-    expect(stress.config.cards).toHaveLength(48);
+    expect(stress.config.cards).toHaveLength(44);
     expect(
       new TextEncoder().encode(JSON.stringify(stress.config)).byteLength,
     ).toBeLessThanOrEqual(256 * 1024);

@@ -19,6 +19,7 @@ import {
 } from "./canvas-plot-distribution";
 import {
   dataCap,
+  drawMode,
   label,
   number,
   options,
@@ -851,7 +852,7 @@ function NamedSvgPlot({
 }
 
 function builder(props: CanvasPlotProps): Build | null {
-  const mode = props.model.presetId;
+  const mode = drawMode(props);
   switch (mode) {
     case "violin":
       return (f) => violin(props, f);
@@ -863,19 +864,12 @@ function builder(props: CanvasPlotProps): Build | null {
 }
 
 export function CanvasCartesianPlot(props: CanvasPlotProps) {
-  const mode = props.model.presetId;
+  const mode = drawMode(props);
   const layered =
     mode === null ||
-    [
-      "line",
-      "area",
-      "time-bar",
-      "step",
-      "combo",
-      "range-band",
-      "bump",
-      "streamgraph",
-    ].includes(mode) ||
+    ["line", "area", "time-bar", "combo", "range-band", "bump"].includes(
+      mode,
+    ) ||
     (mode === "category-bar" && options(props).orientation !== "horizontal");
   if (layered) return <CanvasLayerPlot {...props} />;
   if (mode === "scatter" || mode === "bubble")

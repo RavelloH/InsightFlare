@@ -4,6 +4,10 @@ import {
   datasetValue,
 } from "@/lib/analytics/dataset";
 import type { DataPolarity } from "@/lib/custom-dashboards/contract/definitions";
+import {
+  type CanvasDrawMode,
+  canvasDrawMode,
+} from "@/lib/custom-dashboards/contract/visualization-v2";
 import { intlLocale } from "@/lib/dashboard/format";
 
 import {
@@ -112,6 +116,10 @@ export function referenceTipRows(
 }
 export function options(props: CanvasPlotProps) {
   return props.model.visual.mode === "preset" ? props.model.visual.options : {};
+}
+/** The preset, or the layout it draws: violin on density, slope on dumbbell. */
+export function drawMode(props: CanvasPlotProps): CanvasDrawMode | null {
+  return canvasDrawMode(props.model.presetId, props.model.visual);
 }
 export function range(
   values: readonly number[],

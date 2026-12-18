@@ -12,15 +12,11 @@ const paths = {
   line: "M3 16h14M3 16V4M5 13l4-3 3 2 5-6",
   area: "M3 16h14V7l-4 4-3-1-7 6Z",
   "time-bar": "M3 16h14M5 15V9h2v6m3 0V5h2v10m3 0v-4h2v4",
-  step: "M3 16h14M4 13h4V8h4v3h5V6",
   combo: "M3 16h14M6 15v-3m4 3V9m4 6v-5M4 9l4-4 4 2 5-4",
   "range-band": "M3 8l4-3 5 2 5-3M3 14l4-4 5 3 5-3M3 11l4-3 5 2 5-3",
   bump: "M4 6h3l6 8h3M4 14h3l6-8h3M3 10h14",
-  streamgraph:
-    "M3 9c5-1 4-4 8-3s3 3 6 2M3 12c4-2 6 1 10 0s3-2 4-2M3 14c5-2 6 2 10 0l4-1",
   "category-bar": "M4 3v14M4 5h10v2H4m0 2h13v2H4m0 2h6v2H4",
   ranking: "M7 5h10M7 10h8M7 15h6M3 5h1M3 10h1M3 15h1",
-  slope: "M4 14l12-8M4 7l12 6M4 5v10m12-10v10",
   dumbbell: "M5 6h9m-6 7h8M4 6h.01M15 6h.01M7 13h.01M17 13h.01",
   lollipop: "M3 4v12M3 6h11M3 10h7M3 14h13M14 6h.01M10 10h.01M16 14h.01",
   "diverging-bar": "M10 3v14m0-12H4v2h6m0 2h7v2h-7m0 2H7v2h3",
@@ -40,7 +36,6 @@ const paths = {
   mosaic: "M3 3h14v14H3zM8 3v14m4-14v14M3 8h5m0 5h4m0-6h5",
   histogram: "M3 16h14m-13-1v-4h3V8h3V4h2v6h3v2h2v3",
   "box-plot": "M3 10h3m8 0h3M6 6h8v8H6zM10 6v8M3 8v4m14-4v4",
-  violin: "M10 3v14M10 3c-1 3-5 4-5 8 0 2 3 3 5 6m0-14c1 3 5 4 5 8 0 2-3 3-5 6",
   cdf: "M3 16h14M3 16V3m2 10h4V9h4V6h4V3",
   density: "M3 16h14M3 14c3 1 4-5 6-7s4 4 8 5",
   "histogram-2d":

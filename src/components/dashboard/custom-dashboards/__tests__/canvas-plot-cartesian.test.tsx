@@ -111,11 +111,12 @@ describe("Canvas plot rendered coordinates", () => {
         { model: "Luna", latency: 40, density: 0.3 },
       ],
     );
-    const html = renderPlot("violin", data, {
-      group: ["model"],
-      value: ["latency"],
-      density: ["density"],
-    });
+    const html = renderPlot(
+      "density",
+      data,
+      { group: ["model"], value: ["latency"], density: ["density"] },
+      { densityLayout: "violin" },
+    );
     expect(html).toContain(">Astra</text>");
     expect(html).toContain(">Luna</text>");
     const paths = [

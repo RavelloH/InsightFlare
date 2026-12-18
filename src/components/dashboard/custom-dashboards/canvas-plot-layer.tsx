@@ -94,7 +94,7 @@ type Mark =
   | "text"
   | "symbol";
 /** Time trends whose line or area follows the axes (spec rule 1). */
-const TREND_PRESETS: ReadonlySet<string> = new Set(["line", "area", "step"]);
+const TREND_PRESETS: ReadonlySet<string> = new Set(["line", "area"]);
 type Scalar = number | string;
 type Point = number | [number, number];
 type ChartRow = Record<string, Scalar | Point | null>;
@@ -440,7 +440,7 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
   const mark: Mark =
     preset === "time-bar" || preset === "category-bar"
       ? "bar"
-      : preset === "area" || preset === "streamgraph"
+      : preset === "area"
         ? "area"
         : "line";
   const values = model.roles[preset === "bump" ? "rank" : "value"] ?? [];
@@ -534,7 +534,6 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
     const seed = makeLayers(props, values, mark);
     if (!seed) return null;
     const enforceStack =
-      preset === "streamgraph" ||
       options.stack === "percent" ||
       options.stack === "stacked" ||
       options.stack === "stream";
@@ -578,7 +577,7 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
         layers.push({
           ...base,
           mark: preset === "combo" && idx === 0 ? "bar" : base.mark,
-          step: preset === "step" || options.interpolation === "step",
+          step: options.interpolation === "step",
           smooth: options.interpolation === "monotone",
         });
       for (const row of v.dataset.rows) {
@@ -601,7 +600,7 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
               label: formatCanvasCell(group, props.locale, series.column),
               color: appearance.color,
               // V1 draws every series solid: a dash means comparison only.
-              step: preset === "step" || options.interpolation === "step",
+              step: options.interpolation === "step",
               smooth: options.interpolation === "monotone",
             };
             named.set(key, layer);
@@ -734,7 +733,7 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
     referenceMarks,
     reverse: preset === "bump",
     stack:
-      preset === "streamgraph" || options.stack === "stream"
+      options.stack === "stream"
         ? "wiggle"
         : options.stack === "percent"
           ? "expand"

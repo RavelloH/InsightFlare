@@ -23,9 +23,9 @@ import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations"
 const ref = (fieldId: string) => ({ datasetId: "query", fieldId });
 
 describe("Canvas preset contract", () => {
-  it("declares exactly 48 versioned presets with coherent role and size metadata", () => {
-    expect(P3_PRESETS).toHaveLength(48);
-    expect(new Set(P3_PRESETS.map((preset) => preset.id)).size).toBe(48);
+  it("declares exactly 44 versioned presets with coherent role and size metadata", () => {
+    expect(P3_PRESETS).toHaveLength(44);
+    expect(new Set(P3_PRESETS.map((preset) => preset.id)).size).toBe(44);
     for (const preset of P3_PRESETS) {
       expect(preset.allowedSizes).toContain(preset.defaultSize);
       for (const size of preset.allowedSizes)

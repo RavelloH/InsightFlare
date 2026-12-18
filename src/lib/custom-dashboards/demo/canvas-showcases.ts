@@ -19,7 +19,10 @@ import {
   canvasProperty,
   canvasTime,
 } from "./canvas-showcase-helpers";
-import { SPECIAL_CANVAS_CARDS } from "./canvas-showcase-special";
+import {
+  CANVAS_VIOLIN_CARD,
+  SPECIAL_CANVAS_CARDS,
+} from "./canvas-showcase-special";
 
 const model = canvasProperty("model", "/model", "string");
 const version = canvasProperty("version", "/version", "string");
@@ -226,10 +229,6 @@ export const BASE_CANVAS_CARDS: readonly DashboardCardV2[] = [
     time: ["time"],
     value: ["count"],
   }),
-  canvasCard("step", "Recorded runs / daily steps", [fromRange], {
-    time: ["time"],
-    value: ["count"],
-  }),
   canvasCard(
     "combo",
     "Daily runs and models observed",
@@ -268,15 +267,6 @@ export const BASE_CANVAS_CARDS: readonly DashboardCardV2[] = [
     },
     { transforms: [ordinalRank] },
   ),
-  canvasCard(
-    "streamgraph",
-    "Daily runs by model",
-    [timeModel],
-    { time: ["time"], value: ["count"], series: ["model"] },
-    {
-      options: { stack: "stream" },
-    },
-  ),
 
   canvasCard(
     "category-bar",
@@ -293,13 +283,6 @@ export const BASE_CANVAS_CARDS: readonly DashboardCardV2[] = [
     category: ["model"],
     value: ["count"],
   }),
-  canvasCard(
-    "slope",
-    "Model run counts / yesterday and today",
-    [before, after],
-    pairMembers,
-    { transforms: [pair], overrides: pairNames },
-  ),
   canvasCard(
     "dumbbell",
     "Model count change since yesterday",
@@ -423,7 +406,7 @@ export function isCanvasCategoryDashboard(id: string): boolean {
 
 /**
  * The gallery's reading order and sizes: grouped by kind and chosen so the
- * six-column grid fills 23 full rows with no empty cell.
+ * six-column grid fills 20 full rows with no empty cell.
  */
 const GALLERY_LAYOUT = [
   ["metric", "cube"],
@@ -434,12 +417,9 @@ const GALLERY_LAYOUT = [
   ["line", "fat"],
   ["area", "fat"],
   ["time-bar", "fat"],
-  ["step", "fat"],
-  ["combo", "fat"],
+  ["combo", "bigCube"],
   ["range-band", "fat"],
   ["bump", "bigCube"],
-  ["streamgraph", "bigCube"],
-  ["slope", "bigCube"],
   ["category-bar", "tall"],
   ["ranking", "tall"],
   ["dumbbell", "tall"],
@@ -459,7 +439,6 @@ const GALLERY_LAYOUT = [
   ["mosaic", "bigCube"],
   ["histogram", "bigCube"],
   ["box-plot", "bigCube"],
-  ["violin", "bigCube"],
   ["histogram-2d", "bigCube"],
   ["scatter", "bigCube"],
   ["bubble", "bigCube"],
@@ -582,6 +561,19 @@ function optionVariants(cards: readonly DashboardCardV2[]): DashboardCardV2[] {
     vary("line", "zero-baseline", "Daily runs / axis from zero", {
       zeroBaseline: true,
     }),
+    vary("line", "step", "Daily runs / step line", {
+      interpolation: "step",
+    }),
+    byModel("area", "stream", "Daily runs by model / stream", {
+      stack: "stream",
+    }),
+    vary("dumbbell", "slope", "Model run counts / yesterday and today", {
+      pairLayout: "slope",
+    }),
+    named(CANVAS_VIOLIN_CARD, "violin"),
+    vary("density", "violin-single", "Run duration density / one violin", {
+      densityLayout: "violin",
+    }),
     vary("time-bar", "labels", "Daily runs / value labels", {
       labels: "always",
     }),
@@ -668,16 +660,14 @@ const OPTION_PAGES = [
       ["time-bar_stacked", "bigCube"],
       ["time-bar--bigCube", "bigCube"],
       ["time-bar_percent", "fat"],
-      ["step--fat", "fat"],
-      ["step--bigCube", "bigCube"],
+      ["line_step", "fat"],
+      ["area_stream", "bigCube"],
       ["combo--fat", "fat"],
       ["combo--bigCube", "bigCube"],
       ["range-band--bigCube", "bigCube"],
       ["range-band--fat", "fat"],
       ["bump--bigCube", "bigCube"],
       ["bump--fat", "fat"],
-      ["streamgraph--bigCube", "bigCube"],
-      ["streamgraph--fat", "fat"],
       ["line_monotone", "fat"],
       ["line_zero-baseline", "fat"],
       ["time-bar_labels", "fat"],
@@ -704,9 +694,7 @@ const OPTION_PAGES = [
       ["ranking--bigCube", "bigCube"],
       ["ranking--cube", "cube"],
       ["ranking--fat", "fat"],
-      ["slope--fat", "fat"],
-      ["slope--bigCube", "bigCube"],
-      ["slope--tall", "tall"],
+      ["dumbbell_slope", "tall"],
       ["range-bar--tall", "tall"],
       ["range-bar--bigCube", "bigCube"],
       ["range-bar--fat", "fat"],
@@ -757,14 +745,14 @@ const OPTION_PAGES = [
       ["histogram--bigCube", "bigCube"],
       ["box-plot--fat", "fat"],
       ["box-plot--bigCube", "bigCube"],
-      ["violin--fat", "fat"],
-      ["violin--bigCube", "bigCube"],
+      ["density_violin", "bigCube"],
       ["cdf--bigCube", "bigCube"],
       ["cdf--fat", "fat"],
       ["density--fat", "fat"],
       ["density--bigCube", "bigCube"],
       ["histogram-2d--bigCube", "bigCube"],
       ["histogram-2d--fat", "fat"],
+      ["density_violin-single", "fat"],
     ],
   ],
   [
@@ -984,8 +972,8 @@ export function demoCanvasShowcases(): CanvasShowcase[] {
     ...dashboards,
     {
       id: CANVAS_STRESS_DASHBOARD_ID,
-      name: "Canvas 48-card workload",
-      description: "All 48 real Demo query presets in one dashboard.",
+      name: "Canvas 44-card workload",
+      description: "All 44 real Demo query presets in one dashboard.",
       config: stress,
     },
     {

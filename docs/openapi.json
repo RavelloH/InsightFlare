@@ -7416,14 +7416,11 @@
                                                   "line",
                                                   "area",
                                                   "time-bar",
-                                                  "step",
                                                   "combo",
                                                   "range-band",
                                                   "bump",
-                                                  "streamgraph",
                                                   "category-bar",
                                                   "ranking",
-                                                  "slope",
                                                   "dumbbell",
                                                   "lollipop",
                                                   "diverging-bar",
@@ -7441,7 +7438,6 @@
                                                   "mosaic",
                                                   "histogram",
                                                   "box-plot",
-                                                  "violin",
                                                   "cdf",
                                                   "density",
                                                   "histogram-2d",
@@ -7573,6 +7569,20 @@
                                                       "linear",
                                                       "step",
                                                       "monotone"
+                                                    ]
+                                                  },
+                                                  "densityLayout": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "curve",
+                                                      "violin"
+                                                    ]
+                                                  },
+                                                  "pairLayout": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "dumbbell",
+                                                      "slope"
                                                     ]
                                                   },
                                                   "displayLimit": {
@@ -8499,14 +8509,11 @@
                                                   "line",
                                                   "area",
                                                   "time-bar",
-                                                  "step",
                                                   "combo",
                                                   "range-band",
                                                   "bump",
-                                                  "streamgraph",
                                                   "category-bar",
                                                   "ranking",
-                                                  "slope",
                                                   "dumbbell",
                                                   "lollipop",
                                                   "diverging-bar",
@@ -8524,7 +8531,6 @@
                                                   "mosaic",
                                                   "histogram",
                                                   "box-plot",
-                                                  "violin",
                                                   "cdf",
                                                   "density",
                                                   "histogram-2d",
@@ -12347,6 +12353,20 @@
                                                 "linear",
                                                 "step",
                                                 "monotone"
+                                              ]
+                                            },
+                                            "densityLayout": {
+                                              "type": "string",
+                                              "enum": [
+                                                "curve",
+                                                "violin"
+                                              ]
+                                            },
+                                            "pairLayout": {
+                                              "type": "string",
+                                              "enum": [
+                                                "dumbbell",
+                                                "slope"
                                               ]
                                             },
                                             "displayLimit": {
@@ -77715,14 +77735,11 @@
           "line",
           "area",
           "time-bar",
-          "step",
           "combo",
           "range-band",
           "bump",
-          "streamgraph",
           "category-bar",
           "ranking",
-          "slope",
           "dumbbell",
           "lollipop",
           "diverging-bar",
@@ -77740,7 +77757,6 @@
           "mosaic",
           "histogram",
           "box-plot",
-          "violin",
           "cdf",
           "density",
           "histogram-2d",

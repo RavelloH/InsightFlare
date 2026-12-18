@@ -804,10 +804,11 @@ export function canvasDevFixtures(
     [
       {
         ...canvasCard(
-          "step",
+          "line",
           "Daily runs / one step line per source",
           [byDimension(source)],
           { time: ["time"], value: ["count"], series: ["source"] },
+          { options: { interpolation: "step" } },
         ),
         id: "step_series",
       },

@@ -34,6 +34,7 @@ import {
   resolveCanvasColor,
 } from "./canvas-palette";
 import {
+  drawMode,
   label,
   number,
   range,
@@ -94,7 +95,7 @@ export interface CanvasDistributionData {
 export function canvasDistributionGroups(
   props: CanvasPlotProps,
 ): CanvasDistributionData | null {
-  const mode = props.model.presetId;
+  const mode = drawMode(props);
   const series = role(props, "series") ?? role(props, "group");
   const example = role(props, "value");
   const bin = role(props, "bin");
@@ -259,7 +260,7 @@ export interface CanvasDistributionScene {
 export function canvasDistributionScene(
   props: CanvasPlotProps,
 ): CanvasDistributionScene | null {
-  const mode = props.model.presetId;
+  const mode = drawMode(props);
   if (mode !== "histogram" && mode !== "cdf" && mode !== "density") return null;
   const data = canvasDistributionGroups(props);
   if (!data) return null;

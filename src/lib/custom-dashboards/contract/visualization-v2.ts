@@ -155,19 +155,6 @@ export const P3_PRESETS = [
     legacy: true,
   },
   {
-    id: "step",
-    version: 1,
-    category: "trend",
-    family: "cartesian",
-    allowedSizes: ["fat", "bigCube"],
-    defaultSize: "fat",
-    roles: {
-      time: { min: 1, max: 1, kind: "instant" },
-      value: { min: 1, max: 1, kind: "numeric" },
-      series: { min: 0, max: 1, kind: "dimension" },
-    },
-  },
-  {
     id: "combo",
     version: 1,
     category: "trend",
@@ -207,20 +194,6 @@ export const P3_PRESETS = [
     },
   },
   {
-    id: "streamgraph",
-    version: 1,
-    category: "trend",
-    family: "cartesian",
-    allowedSizes: ["fat", "bigCube"],
-    defaultSize: "bigCube",
-    roles: {
-      time: { min: 1, max: 1, kind: "instant" },
-      value: { min: 1, max: 1, kind: "numeric" },
-      series: { min: 1, max: 1, kind: "dimension" },
-    },
-    requiresAdditivePartition: true,
-  },
-  {
     id: "category-bar",
     version: 1,
     category: "comparison",
@@ -246,19 +219,6 @@ export const P3_PRESETS = [
       value: { min: 1, max: 1, kind: "numeric" },
     },
     legacy: true,
-  },
-  {
-    id: "slope",
-    version: 1,
-    category: "comparison",
-    family: "cartesian",
-    allowedSizes: ["fat", "tall", "bigCube"],
-    defaultSize: "bigCube",
-    roles: {
-      category: { min: 1, max: 1, kind: "dimension" },
-      before: { min: 1, max: 1, kind: "numeric" },
-      after: { min: 1, max: 1, kind: "numeric" },
-    },
   },
   {
     id: "dumbbell",
@@ -492,20 +452,6 @@ export const P3_PRESETS = [
     statistical: true,
   },
   {
-    id: "violin",
-    version: 1,
-    category: "distribution",
-    family: "cartesian",
-    allowedSizes: ["fat", "bigCube"],
-    defaultSize: "bigCube",
-    roles: {
-      group: { min: 0, max: 1, kind: "dimension" },
-      value: { min: 1, max: 1, kind: "numeric" },
-      density: { min: 1, max: 1, kind: "numeric" },
-    },
-    statistical: true,
-  },
-  {
     id: "cdf",
     version: 1,
     category: "distribution",
@@ -703,6 +649,23 @@ export function getCanvasPreset(id: string): CanvasPreset | undefined {
   return presetsById.get(id);
 }
 
+/**
+ * What a renderer draws. Violin and slope are layouts of density and
+ * dumbbell, chosen by an option, so they have no preset of their own.
+ */
+export type CanvasDrawMode = PresetId | "violin" | "slope";
+export function canvasDrawMode(
+  presetId: PresetId | null,
+  visual: VisualizationV2,
+): CanvasDrawMode | null {
+  const options = visual.mode === "preset" ? visual.options : undefined;
+  if (presetId === "density" && options?.densityLayout === "violin")
+    return "violin";
+  if (presetId === "dumbbell" && options?.pairLayout === "slope")
+    return "slope";
+  return presetId;
+}
+
 export const CANVAS_RENDER_LIMITS = {
   layers: 8,
   axes: 2,
@@ -805,6 +768,8 @@ const optionsSchema = z.strictObject({
   target: numeric.optional(),
   zeroBaseline: z.boolean().optional(),
   interpolation: z.enum(["linear", "step", "monotone"]).optional(),
+  densityLayout: z.enum(["curve", "violin"]).optional(),
+  pairLayout: z.enum(["dumbbell", "slope"]).optional(),
   displayLimit: z.number().int().min(1).max(1000).optional(),
   waffleCells: z.number().int().min(10).max(100).optional(),
   threshold: z
@@ -1578,19 +1543,32 @@ export function compileCanvasVisualization(
     );
     if (
       stacked &&
-      ![
-        "line",
-        "area",
-        "time-bar",
-        "combo",
-        "category-bar",
-        "streamgraph",
-      ].includes(input.presetId)
+      !["line", "area", "time-bar", "combo", "category-bar"].includes(
+        input.presetId,
+      )
     )
       issue(
         ["options", "stack"],
         "INVALID_LAYOUT",
         "This chart does not support stacking.",
+      );
+    if (input.options.stack === "stream" && input.presetId !== "area")
+      issue(
+        ["options", "stack"],
+        "INVALID_LAYOUT",
+        "Only area charts can stream.",
+      );
+    if (input.options.densityLayout && input.presetId !== "density")
+      issue(
+        ["options", "densityLayout"],
+        "INVALID_LAYOUT",
+        "Only density charts have this layout.",
+      );
+    if (input.options.pairLayout && input.presetId !== "dumbbell")
+      issue(
+        ["options", "pairLayout"],
+        "INVALID_LAYOUT",
+        "Only dumbbell charts have this layout.",
       );
     for (const [role, rule] of Object.entries(preset.roles)) {
       const refs = input.bindings[role] ?? [];

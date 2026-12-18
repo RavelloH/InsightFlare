@@ -118,11 +118,11 @@ export function CanvasPresetControls({
     "time-bar",
     "combo",
     "category-bar",
-    "streamgraph",
   ].includes(visual.presetId);
+  const curved = ["line", "area", "combo"].includes(visual.presetId);
   // Value labels render on the chart-library plots only.
   const labelled =
-    ["line", "area", "time-bar", "step", "combo"].includes(visual.presetId) ||
+    ["line", "area", "time-bar", "combo"].includes(visual.presetId) ||
     (visual.presetId === "category-bar" &&
       options.orientation !== "horizontal");
   const mentionsTarget = ["gauge", "bullet", "progress"].includes(
@@ -175,7 +175,7 @@ export function CanvasPresetControls({
             "grouped",
             "stacked",
             "percent",
-            ...(visual.presetId === "streamgraph" ? (["stream"] as const) : []),
+            ...(visual.presetId === "area" ? (["stream"] as const) : []),
           ])}
           onChange={(stack) => {
             if (
@@ -186,6 +186,43 @@ export function CanvasPresetControls({
               stack === "stream"
             )
               set({ stack });
+          }}
+        />
+      ) : null}
+      {curved ? (
+        <Picker
+          label={canvasCopy(locale, "interpolation")}
+          value={options.interpolation ?? "linear"}
+          choices={choices(["linear", "step", "monotone"])}
+          onChange={(interpolation) => {
+            if (
+              interpolation === "linear" ||
+              interpolation === "step" ||
+              interpolation === "monotone"
+            )
+              set({ interpolation });
+          }}
+        />
+      ) : null}
+      {visual.presetId === "density" ? (
+        <Picker
+          label={canvasCopy(locale, "densityLayout")}
+          value={options.densityLayout ?? "curve"}
+          choices={choices(["curve", "violin"])}
+          onChange={(densityLayout) => {
+            if (densityLayout === "curve" || densityLayout === "violin")
+              set({ densityLayout });
+          }}
+        />
+      ) : null}
+      {visual.presetId === "dumbbell" ? (
+        <Picker
+          label={canvasCopy(locale, "pairLayout")}
+          value={options.pairLayout ?? "dumbbell"}
+          choices={choices(["dumbbell", "slope"])}
+          onChange={(pairLayout) => {
+            if (pairLayout === "dumbbell" || pairLayout === "slope")
+              set({ pairLayout });
           }}
         />
       ) : null}

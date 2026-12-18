@@ -5269,14 +5269,11 @@ paths:
                                                 - line
                                                 - area
                                                 - time-bar
-                                                - step
                                                 - combo
                                                 - range-band
                                                 - bump
-                                                - streamgraph
                                                 - category-bar
                                                 - ranking
-                                                - slope
                                                 - dumbbell
                                                 - lollipop
                                                 - diverging-bar
@@ -5294,7 +5291,6 @@ paths:
                                                 - mosaic
                                                 - histogram
                                                 - box-plot
-                                                - violin
                                                 - cdf
                                                 - density
                                                 - histogram-2d
@@ -5396,6 +5392,16 @@ paths:
                                                     - linear
                                                     - step
                                                     - monotone
+                                                densityLayout:
+                                                  type: string
+                                                  enum:
+                                                    - curve
+                                                    - violin
+                                                pairLayout:
+                                                  type: string
+                                                  enum:
+                                                    - dumbbell
+                                                    - slope
                                                 displayLimit:
                                                   type: integer
                                                   minimum: 1
@@ -6089,14 +6095,11 @@ paths:
                                                 - line
                                                 - area
                                                 - time-bar
-                                                - step
                                                 - combo
                                                 - range-band
                                                 - bump
-                                                - streamgraph
                                                 - category-bar
                                                 - ranking
-                                                - slope
                                                 - dumbbell
                                                 - lollipop
                                                 - diverging-bar
@@ -6114,7 +6117,6 @@ paths:
                                                 - mosaic
                                                 - histogram
                                                 - box-plot
-                                                - violin
                                                 - cdf
                                                 - density
                                                 - histogram-2d
@@ -8881,6 +8883,16 @@ paths:
                                               - linear
                                               - step
                                               - monotone
+                                          densityLayout:
+                                            type: string
+                                            enum:
+                                              - curve
+                                              - violin
+                                          pairLayout:
+                                            type: string
+                                            enum:
+                                              - dumbbell
+                                              - slope
                                           displayLimit:
                                             type: integer
                                             minimum: 1
@@ -55419,14 +55431,11 @@ components:
         - line
         - area
         - time-bar
-        - step
         - combo
         - range-band
         - bump
-        - streamgraph
         - category-bar
         - ranking
-        - slope
         - dumbbell
         - lollipop
         - diverging-bar
@@ -55444,7 +55453,6 @@ components:
         - mosaic
         - histogram
         - box-plot
-        - violin
         - cdf
         - density
         - histogram-2d
