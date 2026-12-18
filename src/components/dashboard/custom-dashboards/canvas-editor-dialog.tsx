@@ -1,17 +1,15 @@
-import { type ComponentProps, useMemo, useState } from "react";
+import {
+  type ComponentProps,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
-import {
-  ResponsiveDialog,
-  ResponsiveDialogBody,
-  ResponsiveDialogContent,
-  ResponsiveDialogFooter,
-  ResponsiveDialogHeader,
-  ResponsiveDialogTitle,
-} from "@insightflare/ui/responsive-dialog";
 import {
   Select,
   SelectContent,
@@ -19,7 +17,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@insightflare/ui/select";
-import { RiAddLine, RiBarChartBoxLine, RiCloseLine } from "@remixicon/react";
+import {
+  RiAddLine,
+  RiBarChartBoxLine,
+  RiCheckLine,
+  RiCloseLine,
+  RiRefreshLine,
+} from "@remixicon/react";
 
 import { FilterEditor } from "@/components/dashboard/filters/filter-editor";
 import { canvasTransformSchema } from "@/lib/analytics/canvas-transforms-schema";
@@ -81,6 +85,11 @@ import {
   CanvasSpecControls,
   makeCanvasSpec,
 } from "./canvas-visual-controls";
+import {
+  CardEditorFrame,
+  CardEditorPreview,
+  FormSection,
+} from "./card-editor-frame";
 import type { SourceCatalog } from "./source-catalog";
 
 function Textarea({ className, ...props }: ComponentProps<"textarea">) {
@@ -114,6 +123,8 @@ const queryContext = {
   scopePreference: "auto",
 } as const;
 const numeric = new Set(["number", "integer", "decimal"]);
+/** How long the preview waits after the last edit before reading again. */
+export const CANVAS_PREVIEW_DELAY_MS = 450;
 
 function blankCard(): DashboardCardV2 {
   return {
@@ -792,6 +803,14 @@ export function CanvasEditorDialog({
     card: DashboardCardV2;
   } | null>(null);
   const [issue, setIssue] = useState<string | null>(null);
+  // True while the latest edit does not validate; the preview then keeps the
+  // last version that did.
+  const [previewIssue, setPreviewIssue] = useState(false);
+  const previewStarted = useRef(false);
+  // The layout is only context for the read; its identity must not restart
+  // the pause after every parent render.
+  const layout = useRef({ config, columns });
+  layout.current = { config, columns };
   const copy = (key: Parameters<typeof canvasCopy>[1]) =>
     canvasCopy(locale, key);
   const legacyCopy = messages.customDashboards;
@@ -828,6 +847,33 @@ export function CanvasEditorDialog({
   const changeVisual = (visualization: DashboardCardV2["visualization"]) =>
     setCard({ ...card, visualization });
   const candidate = () => dashboardCardV2Schema.safeParse(card);
+  // The preview follows the form: a short pause after the last edit, then the
+  // card reads again. The first preview after opening starts at once.
+  useEffect(() => {
+    if (!open) {
+      previewStarted.current = false;
+      return;
+    }
+    const timer = window.setTimeout(
+      () => {
+        previewStarted.current = true;
+        const result = dashboardCardV2Schema.safeParse(card);
+        if (!result.success) return setPreviewIssue(true);
+        setPreviewIssue(false);
+        setPreview({
+          config: putCanvasCard(
+            layout.current.config,
+            result.data,
+            size,
+            layout.current.columns,
+          ),
+          card: result.data,
+        });
+      },
+      previewStarted.current ? CANVAS_PREVIEW_DELAY_MS : 0,
+    );
+    return () => window.clearTimeout(timer);
+  }, [open, card, size]);
   const categoryOptions = [
     ...new Set(P3_PRESETS.map((preset) => preset.category)),
   ];
@@ -907,56 +953,94 @@ export function CanvasEditorDialog({
     [changedPreview, datasets],
   );
   const canApply = allowed.includes(size);
-  const previewChart = useMemo(() => {
-    if (changedPreview || !read.data)
-      return projectCanvasPresentation(card, [], [], [], [], legacy);
-    return projectCanvasPresentation(
-      card,
-      read.data.datasets,
-      read.data.referenceDatasets,
-      read.data.legacyTrendDatasets ?? [],
-      read.data.legacyReferenceTrendDatasets ?? [],
-      legacy,
-    );
-  }, [card, changedPreview, read.data, legacy]);
+  // Until a changed query reads again, the preview keeps showing the version
+  // its data belongs to; style and mapping edits show at once.
+  const previewCard = changedPreview && preview ? preview.card : card;
+  const previewChart = useMemo(
+    () =>
+      projectCanvasPresentation(
+        previewCard,
+        read.data?.datasets ?? [],
+        read.data?.referenceDatasets ?? [],
+        read.data?.legacyTrendDatasets ?? [],
+        read.data?.legacyReferenceTrendDatasets ?? [],
+        legacy,
+      ),
+    [previewCard, read.data, legacy],
+  );
+  const previewPending =
+    Boolean(changedPreview) || (read.isFetching && Boolean(read.data));
+  const previewStatus = !previewCard.queries.length
+    ? "ready"
+    : read.isError
+      ? "error"
+      : !read.data
+        ? "loading"
+        : read.data.status === "unavailable"
+          ? "unavailable"
+          : "ready";
+  const transformIssue = read.data?.transformIssues[0];
+  const queryIssue = read.data?.queries.find(
+    (query) => query.status === "error",
+  );
+  const previewNote =
+    [
+      read.data?.queries.some(
+        (query) =>
+          query.status === "partial" &&
+          query.referenceReason === "query_budget_exceeded",
+      )
+        ? copy("referenceBudgetNote")
+        : undefined,
+      transformIssue
+        ? `${transformIssue.side}: ${transformIssue.issue.code}`
+        : queryIssue?.status === "error"
+          ? queryIssue.code
+          : undefined,
+    ]
+      .filter(Boolean)
+      .join(" \u00b7 ") || undefined;
+  const modeSwitch = (
+    <div
+      role="group"
+      aria-label={copy("mode")}
+      className="inline-grid grid-cols-3 border border-border p-0.5"
+    >
+      {(["quick", "standard", "advanced"] as const).map((item) => (
+        <button
+          key={item}
+          type="button"
+          aria-pressed={mode === item}
+          onClick={() => setMode(item)}
+          className={cn(
+            "h-7 px-3 text-xs transition-colors",
+            mode === item
+              ? "bg-muted font-medium text-foreground"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {copy(item)}
+        </button>
+      ))}
+    </div>
+  );
   return (
-    <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
-      <ResponsiveDialogContent desktopClassName="max-w-5xl">
-        <ResponsiveDialogHeader>
-          <ResponsiveDialogTitle icon={RiBarChartBoxLine}>
-            {copy("canvas")}
-          </ResponsiveDialogTitle>
-        </ResponsiveDialogHeader>
-        <ResponsiveDialogBody>
-          <div className="grid gap-4 pb-2">
-            <div
-              role="group"
-              aria-label={copy("mode")}
-              className="flex flex-wrap gap-2"
-            >
-              {onClassicQuick && mode === "quick" && !card.queries.length ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={onClassicQuick}
-                >
-                  {copy("quickLegacy")}
-                </Button>
-              ) : null}
-              {(["quick", "standard", "advanced"] as const).map((item) => (
-                <Button
-                  key={item}
-                  type="button"
-                  size="sm"
-                  variant={mode === item ? "default" : "outline"}
-                  aria-pressed={mode === item}
-                  onClick={() => setMode(item)}
-                >
-                  {copy(item)}
-                </Button>
-              ))}
-            </div>
+    <CardEditorFrame
+      open={open}
+      onOpenChange={onOpenChange}
+      icon={RiBarChartBoxLine}
+      title={
+        initialCard ? legacyCopy.editor.editTitle : legacyCopy.editor.addTitle
+      }
+      description={copy("dialogDescription")}
+      headerAside={modeSwitch}
+      labels={{
+        configure: legacyCopy.editor.configure,
+        preview: legacyCopy.editor.preview,
+      }}
+      configure={
+        <>
+          <FormSection title={legacyCopy.editor.sectionBasics} divided={false}>
             <div className="grid gap-3 sm:grid-cols-2">
               <Label className="grid gap-1.5">
                 <span>{legacyCopy.editor.titleLabel}</span>
@@ -981,7 +1065,7 @@ export function CanvasEditorDialog({
                 }}
               />
               <Label className="grid gap-1.5 sm:col-span-2">
-                <span>{legacyCopy.editor.description}</span>
+                <span>{copy("descriptionLabel")}</span>
                 <Input
                   value={card.description}
                   maxLength={500}
@@ -991,521 +1075,529 @@ export function CanvasEditorDialog({
                 />
               </Label>
             </div>
-            <AutoResizer initial={false}>
-              <AutoTransition transitionKey={mode} type="fade" initial={false}>
-                <div className="grid gap-4">
-                  <section className="grid gap-2">
-                    <h3 className="text-sm font-semibold">{copy("presets")}</h3>
-                    <Option
-                      label={copy("categories")}
-                      value={category}
-                      options={[
-                        { id: "all", label: copy("all") },
-                        ...categoryOptions.map((id) => ({
-                          id,
-                          label: canvasCategoryLabel(id, locale),
-                        })),
-                      ]}
-                      onChange={setCategory}
-                    />
-                    {recommended.length ? (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs text-muted-foreground">
-                          {copy("recommended")}
-                        </span>
-                        {[...new Set(recommended)].slice(0, 8).map((id) => (
-                          <Button
-                            key={id}
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => choosePreset(id)}
-                          >
-                            <CanvasPresetGlyph preset={id} />
-                            {canvasChartLabel(id, locale)}
-                          </Button>
-                        ))}
-                      </div>
-                    ) : null}
-                    <Input
-                      type="search"
-                      aria-label={copy("search")}
-                      placeholder={copy("search")}
-                      value={search}
-                      onChange={(event) => setSearch(event.target.value)}
-                    />
-                    <div
-                      role="group"
-                      aria-label={copy("presets")}
-                      className="grid max-h-48 grid-cols-2 gap-1 overflow-y-auto sm:grid-cols-3 lg:grid-cols-4"
-                    >
-                      {visiblePresets.map((preset) => (
-                        <button
+          </FormSection>
+          <AutoResizer initial={false}>
+            <AutoTransition transitionKey={mode} type="fade" initial={false}>
+              <div className="grid gap-4">
+                <section className="grid gap-2">
+                  <h3 className="text-sm font-semibold">{copy("presets")}</h3>
+                  <Option
+                    label={copy("categories")}
+                    value={category}
+                    options={[
+                      { id: "all", label: copy("all") },
+                      ...categoryOptions.map((id) => ({
+                        id,
+                        label: canvasCategoryLabel(id, locale),
+                      })),
+                    ]}
+                    onChange={setCategory}
+                  />
+                  {recommended.length ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs text-muted-foreground">
+                        {copy("recommended")}
+                      </span>
+                      {[...new Set(recommended)].slice(0, 8).map((id) => (
+                        <Button
+                          key={id}
                           type="button"
-                          key={preset.id}
-                          aria-pressed={currentPreset === preset.id}
-                          className={cn(
-                            "flex min-w-0 items-center gap-2 border border-border p-2 text-left text-sm hover:bg-muted focus-visible:outline-1 focus-visible:outline-ring",
-                            currentPreset === preset.id &&
-                              "border-primary bg-primary/5",
-                          )}
-                          onClick={() => choosePreset(preset.id)}
+                          variant="outline"
+                          size="sm"
+                          onClick={() => choosePreset(id)}
                         >
-                          <CanvasPresetGlyph preset={preset.id} />
-                          <span className="min-w-0 truncate">
-                            {canvasChartLabel(preset.id, locale)}
-                          </span>
-                        </button>
+                          <CanvasPresetGlyph preset={id} />
+                          {canvasChartLabel(id, locale)}
+                        </Button>
                       ))}
                     </div>
-                    {initialCard &&
-                    currentPreset !==
-                      (initialCard.visualization.mode === "preset"
-                        ? initialCard.visualization.presetId
-                        : initialCard.visualization.presetHint) ? (
-                      <p className="text-xs text-muted-foreground">
-                        {copy("confirmConvert")} {copy("replaceSize")}
-                      </p>
-                    ) : null}
-                  </section>
-                  {card.visualization.mode === "preset" &&
-                  card.visualization.presetId === "text" ? (
-                    <Label className="grid gap-1.5">
-                      <span>{copy("text")}</span>
-                      <Textarea
-                        value={card.visualization.options.text ?? ""}
-                        onChange={(event) => {
-                          if (card.visualization.mode === "preset")
-                            changeVisual({
-                              ...card.visualization,
-                              options: {
-                                ...card.visualization.options,
-                                text: event.target.value,
-                              },
-                            });
-                        }}
-                      />
-                    </Label>
                   ) : null}
-                  {mode === "quick"
-                    ? card.transforms.map((transform) =>
-                        transform.kind === "formula" &&
-                        transform.params.dialect === "legacy-af" ? (
-                          <CanvasLegacyFormulaControl
-                            key={transform.id}
-                            card={card}
-                            transform={transform}
-                            catalog={catalog}
-                            messages={messages}
-                            onChange={setCard}
-                          />
-                        ) : null,
-                      )
-                    : null}
-                  {mode === "quick" ? (
-                    <div className="grid gap-2 sm:grid-cols-[1fr_auto] sm:items-end">
-                      <Option
-                        label={copy("chooseSite")}
-                        value={source || "none"}
-                        options={[
-                          { id: "none", label: copy("none") },
-                          ...catalog.sites.map((site) => ({
-                            id: site.id,
-                            label: site.name,
-                          })),
-                        ]}
-                        onChange={(id) => setSource(id === "none" ? "" : id)}
-                      />
-                      <Button
+                  <Input
+                    type="search"
+                    aria-label={copy("search")}
+                    placeholder={copy("search")}
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                  />
+                  <div
+                    role="group"
+                    aria-label={copy("presets")}
+                    className="grid max-h-48 grid-cols-2 gap-1 overflow-y-auto sm:grid-cols-3 lg:grid-cols-4"
+                  >
+                    {visiblePresets.map((preset) => (
+                      <button
                         type="button"
-                        variant="outline"
-                        disabled={
-                          !source ||
-                          Boolean(card.queries.length) ||
-                          !currentPreset ||
-                          ![
-                            "metric",
-                            "metric-list",
-                            "line",
-                            "area",
-                            "time-bar",
-                            "step",
-                            "combo",
-                            "category-bar",
-                            "ranking",
-                            "lollipop",
-                            "table",
-                          ].includes(currentPreset)
-                        }
-                        onClick={() => {
-                          if (currentPreset && source)
-                            setCard(quickVisit(card, source, currentPreset));
-                        }}
+                        key={preset.id}
+                        aria-pressed={currentPreset === preset.id}
+                        className={cn(
+                          "flex min-w-0 items-center gap-2 border border-border p-2 text-left text-sm hover:bg-muted focus-visible:outline-1 focus-visible:outline-ring",
+                          currentPreset === preset.id &&
+                            "border-primary bg-primary/5",
+                        )}
+                        onClick={() => choosePreset(preset.id)}
                       >
-                        {copy("basicTemplate")}
-                      </Button>
-                    </div>
-                  ) : (
-                    <>
-                      <section className="grid gap-3">
-                        <h3 className="text-sm font-semibold">
-                          {copy("sources")}
-                        </h3>
-                        {card.queries.map((query) => (
-                          <QueryEditor
-                            key={query.id}
-                            query={query}
-                            mode={mode}
-                            catalog={catalog}
-                            messages={messages}
-                            locale={locale}
-                            onChange={(next) =>
-                              setCard({
-                                ...card,
-                                queries: card.queries.map((item) =>
-                                  item.id === next.id ? next : item,
-                                ),
-                              })
-                            }
-                            onRemove={() =>
-                              setCard({
-                                ...card,
-                                queries: card.queries.filter(
-                                  (item) => item.id !== query.id,
-                                ),
-                              })
-                            }
-                          />
-                        ))}
-                        <div className="flex flex-wrap items-end gap-2">
-                          <Option
-                            label={copy("chooseSite")}
-                            value={source || "none"}
-                            options={[
-                              { id: "none", label: copy("none") },
-                              ...catalog.sites.map((site) => ({
-                                id: site.id,
-                                label: site.name,
-                              })),
-                            ]}
-                            onChange={(id) =>
-                              setSource(id === "none" ? "" : id)
-                            }
-                          />
-                          <Option
-                            label={copy("sources")}
-                            value={addKind}
-                            options={(
-                              ["fixed", "explore", "realtime"] as const
-                            ).map((id) => ({ id, label: copy(id) }))}
-                            onChange={(kind) => {
-                              if (
-                                kind === "fixed" ||
-                                kind === "explore" ||
-                                kind === "realtime"
-                              )
-                                setAddKind(kind);
-                            }}
-                          />
-                          <Button
-                            type="button"
-                            variant="outline"
-                            disabled={!source || card.queries.length >= 32}
-                            onClick={() =>
-                              setCard({
-                                ...card,
-                                queries: [
-                                  ...card.queries,
-                                  makeCanvasQuery(
-                                    source,
-                                    addKind,
-                                    newEditorId("q"),
-                                  ),
-                                ],
-                              })
-                            }
-                          >
-                            <RiAddLine />
-                            {copy("add")}
-                          </Button>
-                        </div>
-                      </section>
-                      <section className="grid gap-3 border-t border-border pt-3">
-                        <h3 className="text-sm font-semibold">
-                          {copy("transforms")}
-                        </h3>
-                        {mode === "standard" ? (
-                          <CanvasTransformControls
-                            card={card}
-                            fields={fields}
-                            locale={locale}
-                            onChange={(transforms) =>
-                              setCard({ ...card, transforms })
-                            }
-                          />
-                        ) : null}
-                        {mode === "advanced"
-                          ? card.transforms.map((transform) => (
-                              <div
-                                key={transform.id}
-                                className="grid gap-2 border border-border p-2"
-                              >
-                                <JsonEditor
-                                  key={JSON.stringify(transform)}
-                                  value={transform}
-                                  locale={locale}
-                                  label={`${copy("transformJson")} · ${transform.id}`}
-                                  apply={(input) => {
-                                    const parsed =
-                                      canvasTransformSchema.safeParse(input);
-                                    if (
-                                      !parsed.success ||
-                                      parsed.data.id !== transform.id
-                                    )
-                                      return copy("invalid");
-                                    setCard({
-                                      ...card,
-                                      transforms: card.transforms.map((item) =>
-                                        item.id === transform.id
-                                          ? parsed.data
-                                          : item,
-                                      ),
-                                    });
-                                    return null;
-                                  }}
-                                />
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() =>
-                                    setCard({
-                                      ...card,
-                                      transforms: card.transforms.filter(
-                                        (item) => item.id !== transform.id,
-                                      ),
-                                    })
-                                  }
-                                >
-                                  {copy("remove")}
-                                </Button>
-                              </div>
-                            ))
-                          : null}
-                        {mode === "advanced" && card.transforms.length < 16 ? (
-                          <JsonEditor
-                            value={{
-                              id: "derived",
-                              kind: "project",
-                              inputs: [card.queries[0]?.id ?? "query"],
-                              params: { fields: [{ fieldId: "value" }] },
-                            }}
-                            label={`${copy("add")}: ${copy("transformJson")}`}
-                            locale={locale}
-                            apply={(input) => {
-                              const parsed =
-                                canvasTransformSchema.safeParse(input);
-                              if (!parsed.success)
-                                return parsed.error.issues
-                                  .map(
-                                    (problem) =>
-                                      `${problem.path.join(".")}: ${problem.message}`,
-                                  )
-                                  .join("; ");
-                              if (
-                                card.transforms.some(
-                                  (item) => item.id === parsed.data.id,
-                                ) ||
-                                card.queries.some(
-                                  (item) => item.id === parsed.data.id,
-                                )
-                              )
-                                return copy("invalid");
-                              setCard({
-                                ...card,
-                                transforms: [...card.transforms, parsed.data],
-                              });
-                              return null;
-                            }}
-                          />
-                        ) : null}
-                      </section>
-                      {card.visualization.mode === "preset" ? (
-                        <Mapping
-                          visual={card.visualization}
-                          fields={changedPreview ? [] : fields}
-                          locale={locale}
-                          onChange={changeVisual}
+                        <CanvasPresetGlyph preset={preset.id} />
+                        <span className="min-w-0 truncate">
+                          {canvasChartLabel(preset.id, locale)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  {initialCard &&
+                  currentPreset !==
+                    (initialCard.visualization.mode === "preset"
+                      ? initialCard.visualization.presetId
+                      : initialCard.visualization.presetHint) ? (
+                    <p className="text-xs text-muted-foreground">
+                      {copy("confirmConvert")} {copy("replaceSize")}
+                    </p>
+                  ) : null}
+                </section>
+                {card.visualization.mode === "preset" &&
+                card.visualization.presetId === "text" ? (
+                  <Label className="grid gap-1.5">
+                    <span>{copy("text")}</span>
+                    <Textarea
+                      value={card.visualization.options.text ?? ""}
+                      onChange={(event) => {
+                        if (card.visualization.mode === "preset")
+                          changeVisual({
+                            ...card.visualization,
+                            options: {
+                              ...card.visualization.options,
+                              text: event.target.value,
+                            },
+                          });
+                      }}
+                    />
+                  </Label>
+                ) : null}
+                {mode === "quick"
+                  ? card.transforms.map((transform) =>
+                      transform.kind === "formula" &&
+                      transform.params.dialect === "legacy-af" ? (
+                        <CanvasLegacyFormulaControl
+                          key={transform.id}
+                          card={card}
+                          transform={transform}
+                          catalog={catalog}
+                          messages={messages}
+                          onChange={setCard}
                         />
-                      ) : null}
-                      {card.visualization.mode === "preset" &&
-                      card.visualization.presetId !== "text" ? (
-                        <section className="grid gap-3 border-t border-border pt-3">
-                          <h3 className="text-sm font-semibold">
-                            {copy("style")}
-                          </h3>
-                          <CanvasPresetControls
-                            visual={card.visualization}
-                            locale={locale}
-                            onChange={changeVisual}
-                          />
-                          <JsonEditor
-                            key={JSON.stringify(card.visualization.options)}
-                            value={card.visualization.options}
-                            label={copy("appearance")}
-                            locale={locale}
-                            apply={(input) => {
-                              if (card.visualization.mode !== "preset")
-                                return copy("invalid");
-                              const parsed =
-                                presetVisualizationSchema.safeParse({
-                                  ...card.visualization,
-                                  options: input,
-                                });
-                              if (!parsed.success)
-                                return parsed.error.issues
-                                  .map(
-                                    (problem) =>
-                                      `${problem.path.join(".")}: ${problem.message}`,
-                                  )
-                                  .join("; ");
-                              changeVisual(parsed.data);
-                              return null;
-                            }}
-                          />
-                        </section>
-                      ) : null}
-                    </>
-                  )}
-                  {mode === "advanced" ? (
-                    <section className="grid gap-3 border-t border-border pt-3">
-                      {card.visualization.mode === "spec" ? (
-                        <CanvasSpecControls
-                          visual={card.visualization}
-                          fields={changedPreview ? [] : fields}
+                      ) : null,
+                    )
+                  : null}
+                {mode === "quick" ? (
+                  <div className="grid gap-2 sm:grid-cols-[1fr_auto] sm:items-end">
+                    <Option
+                      label={copy("chooseSite")}
+                      value={source || "none"}
+                      options={[
+                        { id: "none", label: copy("none") },
+                        ...catalog.sites.map((site) => ({
+                          id: site.id,
+                          label: site.name,
+                        })),
+                      ]}
+                      onChange={(id) => setSource(id === "none" ? "" : id)}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={
+                        !source ||
+                        Boolean(card.queries.length) ||
+                        !currentPreset ||
+                        ![
+                          "metric",
+                          "metric-list",
+                          "line",
+                          "area",
+                          "time-bar",
+                          "step",
+                          "combo",
+                          "category-bar",
+                          "ranking",
+                          "lollipop",
+                          "table",
+                        ].includes(currentPreset)
+                      }
+                      onClick={() => {
+                        if (currentPreset && source)
+                          setCard(quickVisit(card, source, currentPreset));
+                      }}
+                    >
+                      {copy("basicTemplate")}
+                    </Button>
+                  </div>
+                ) : (
+                  <>
+                    <section className="grid gap-3">
+                      <h3 className="text-sm font-semibold">
+                        {copy("sources")}
+                      </h3>
+                      {card.queries.map((query) => (
+                        <QueryEditor
+                          key={query.id}
+                          query={query}
+                          mode={mode}
+                          catalog={catalog}
+                          messages={messages}
                           locale={locale}
-                          onChange={changeVisual}
+                          onChange={(next) =>
+                            setCard({
+                              ...card,
+                              queries: card.queries.map((item) =>
+                                item.id === next.id ? next : item,
+                              ),
+                            })
+                          }
+                          onRemove={() =>
+                            setCard({
+                              ...card,
+                              queries: card.queries.filter(
+                                (item) => item.id !== query.id,
+                              ),
+                            })
+                          }
                         />
-                      ) : getCanvasPreset(card.visualization.presetId)
-                          ?.family === "cartesian" ? (
+                      ))}
+                      <div className="flex flex-wrap items-end gap-2">
+                        <Option
+                          label={copy("chooseSite")}
+                          value={source || "none"}
+                          options={[
+                            { id: "none", label: copy("none") },
+                            ...catalog.sites.map((site) => ({
+                              id: site.id,
+                              label: site.name,
+                            })),
+                          ]}
+                          onChange={(id) => setSource(id === "none" ? "" : id)}
+                        />
+                        <Option
+                          label={copy("sources")}
+                          value={addKind}
+                          options={(
+                            ["fixed", "explore", "realtime"] as const
+                          ).map((id) => ({ id, label: copy(id) }))}
+                          onChange={(kind) => {
+                            if (
+                              kind === "fixed" ||
+                              kind === "explore" ||
+                              kind === "realtime"
+                            )
+                              setAddKind(kind);
+                          }}
+                        />
                         <Button
                           type="button"
-                          size="sm"
                           variant="outline"
-                          onClick={() => {
-                            if (card.visualization.mode !== "preset") return;
-                            const spec = makeCanvasSpec(card.visualization);
-                            if (spec) changeVisual(spec);
-                          }}
+                          disabled={!source || card.queries.length >= 32}
+                          onClick={() =>
+                            setCard({
+                              ...card,
+                              queries: [
+                                ...card.queries,
+                                makeCanvasQuery(
+                                  source,
+                                  addKind,
+                                  newEditorId("q"),
+                                ),
+                              ],
+                            })
+                          }
                         >
-                          {copy("showType")}
+                          <RiAddLine />
+                          {copy("add")}
                         </Button>
-                      ) : null}
-                      <JsonEditor
-                        key={JSON.stringify(card.visualization)}
-                        value={card.visualization}
-                        label={copy("specJson")}
-                        locale={locale}
-                        apply={(input) => {
-                          const parsed = visualizationV2Schema.safeParse(input);
-                          if (!parsed.success)
-                            return parsed.error.issues
-                              .map(
-                                (problem) =>
-                                  `${problem.path.join(".")}: ${problem.message}`,
-                              )
-                              .join("; ");
-                          changeVisual(parsed.data);
-                          return null;
-                        }}
-                      />
+                      </div>
                     </section>
-                  ) : null}
-                </div>
-              </AutoTransition>
-            </AutoResizer>
-            <section className="grid gap-2 border-t border-border pt-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={!card.queries.length || read.isFetching}
-                  onClick={() => {
-                    const result = candidate();
-                    if (!result.success)
-                      return setIssue(
-                        result.error.issues
-                          .map(
-                            (problem) =>
-                              `${problem.path.join(".")}: ${problem.message}`,
-                          )
-                          .join("; "),
-                      );
-                    setIssue(null);
-                    setPreview({
-                      config: putCanvasCard(config, result.data, size, columns),
-                      card: result.data,
-                    });
-                    if (preview && !changedPreview) void read.refetch();
-                  }}
-                >
-                  {copy("preview")}
-                </Button>
-                {changedPreview ? (
-                  <p className="text-xs text-muted-foreground">
-                    {copy("refreshPreview")}
-                  </p>
-                ) : null}
-                {read.isError ? (
-                  <p role="alert" className="text-sm text-destructive">
-                    {copy("dataUnavailable")}
-                  </p>
+                    <section className="grid gap-3 border-t border-border pt-3">
+                      <h3 className="text-sm font-semibold">
+                        {copy("transforms")}
+                      </h3>
+                      {mode === "standard" ? (
+                        <CanvasTransformControls
+                          card={card}
+                          fields={fields}
+                          locale={locale}
+                          onChange={(transforms) =>
+                            setCard({ ...card, transforms })
+                          }
+                        />
+                      ) : null}
+                      {mode === "advanced"
+                        ? card.transforms.map((transform) => (
+                            <div
+                              key={transform.id}
+                              className="grid gap-2 border border-border p-2"
+                            >
+                              <JsonEditor
+                                key={JSON.stringify(transform)}
+                                value={transform}
+                                locale={locale}
+                                label={`${copy("transformJson")} · ${transform.id}`}
+                                apply={(input) => {
+                                  const parsed =
+                                    canvasTransformSchema.safeParse(input);
+                                  if (
+                                    !parsed.success ||
+                                    parsed.data.id !== transform.id
+                                  )
+                                    return copy("invalid");
+                                  setCard({
+                                    ...card,
+                                    transforms: card.transforms.map((item) =>
+                                      item.id === transform.id
+                                        ? parsed.data
+                                        : item,
+                                    ),
+                                  });
+                                  return null;
+                                }}
+                              />
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={() =>
+                                  setCard({
+                                    ...card,
+                                    transforms: card.transforms.filter(
+                                      (item) => item.id !== transform.id,
+                                    ),
+                                  })
+                                }
+                              >
+                                {copy("remove")}
+                              </Button>
+                            </div>
+                          ))
+                        : null}
+                      {mode === "advanced" && card.transforms.length < 16 ? (
+                        <JsonEditor
+                          value={{
+                            id: "derived",
+                            kind: "project",
+                            inputs: [card.queries[0]?.id ?? "query"],
+                            params: { fields: [{ fieldId: "value" }] },
+                          }}
+                          label={`${copy("add")}: ${copy("transformJson")}`}
+                          locale={locale}
+                          apply={(input) => {
+                            const parsed =
+                              canvasTransformSchema.safeParse(input);
+                            if (!parsed.success)
+                              return parsed.error.issues
+                                .map(
+                                  (problem) =>
+                                    `${problem.path.join(".")}: ${problem.message}`,
+                                )
+                                .join("; ");
+                            if (
+                              card.transforms.some(
+                                (item) => item.id === parsed.data.id,
+                              ) ||
+                              card.queries.some(
+                                (item) => item.id === parsed.data.id,
+                              )
+                            )
+                              return copy("invalid");
+                            setCard({
+                              ...card,
+                              transforms: [...card.transforms, parsed.data],
+                            });
+                            return null;
+                          }}
+                        />
+                      ) : null}
+                    </section>
+                    {card.visualization.mode === "preset" ? (
+                      <Mapping
+                        visual={card.visualization}
+                        fields={changedPreview ? [] : fields}
+                        locale={locale}
+                        onChange={changeVisual}
+                      />
+                    ) : null}
+                    {card.visualization.mode === "preset" &&
+                    card.visualization.presetId !== "text" ? (
+                      <section className="grid gap-3 border-t border-border pt-3">
+                        <h3 className="text-sm font-semibold">
+                          {copy("style")}
+                        </h3>
+                        <CanvasPresetControls
+                          visual={card.visualization}
+                          locale={locale}
+                          onChange={changeVisual}
+                        />
+                        <JsonEditor
+                          key={JSON.stringify(card.visualization.options)}
+                          value={card.visualization.options}
+                          label={copy("appearance")}
+                          locale={locale}
+                          apply={(input) => {
+                            if (card.visualization.mode !== "preset")
+                              return copy("invalid");
+                            const parsed = presetVisualizationSchema.safeParse({
+                              ...card.visualization,
+                              options: input,
+                            });
+                            if (!parsed.success)
+                              return parsed.error.issues
+                                .map(
+                                  (problem) =>
+                                    `${problem.path.join(".")}: ${problem.message}`,
+                                )
+                                .join("; ");
+                            changeVisual(parsed.data);
+                            return null;
+                          }}
+                        />
+                      </section>
+                    ) : null}
+                  </>
+                )}
+                {mode === "advanced" ? (
+                  <section className="grid gap-3 border-t border-border pt-3">
+                    {card.visualization.mode === "spec" ? (
+                      <CanvasSpecControls
+                        visual={card.visualization}
+                        fields={changedPreview ? [] : fields}
+                        locale={locale}
+                        onChange={changeVisual}
+                      />
+                    ) : getCanvasPreset(card.visualization.presetId)?.family ===
+                      "cartesian" ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          if (card.visualization.mode !== "preset") return;
+                          const spec = makeCanvasSpec(card.visualization);
+                          if (spec) changeVisual(spec);
+                        }}
+                      >
+                        {copy("showType")}
+                      </Button>
+                    ) : null}
+                    <JsonEditor
+                      key={JSON.stringify(card.visualization)}
+                      value={card.visualization}
+                      label={copy("specJson")}
+                      locale={locale}
+                      apply={(input) => {
+                        const parsed = visualizationV2Schema.safeParse(input);
+                        if (!parsed.success)
+                          return parsed.error.issues
+                            .map(
+                              (problem) =>
+                                `${problem.path.join(".")}: ${problem.message}`,
+                            )
+                            .join("; ");
+                        changeVisual(parsed.data);
+                        return null;
+                      }}
+                    />
+                  </section>
                 ) : null}
               </div>
-              {preview && !changedPreview ? (
-                <div className="h-52">
-                  <CanvasRender
-                    visual={previewChart.visual}
-                    datasets={previewChart.datasets}
-                    reference={previewChart.reference}
-                    title={
-                      card.title ||
-                      legacyCanvasDefaultTitle(
-                        legacyCard,
-                        messages,
-                        previewChart.datasets,
-                      )
-                    }
-                    size={size}
-                    locale={locale}
-                    messages={messages}
-                    legacy={legacy}
-                    legacySourceLabels={legacySourceLabels}
-                    status={
-                      read.isFetching
-                        ? "loading"
-                        : read.isError
-                          ? "error"
-                          : "ready"
-                    }
-                  />
-                </div>
+            </AutoTransition>
+          </AutoResizer>
+        </>
+      }
+      preview={
+        <CardEditorPreview
+          label={legacyCopy.editor.preview}
+          meta={
+            currentPreset
+              ? `${canvasChartLabel(currentPreset, locale)} · ${legacyCopy.sizes[size]}`
+              : legacyCopy.sizes[size]
+          }
+          action={
+            previewCard.queries.length ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                disabled={!preview || read.isFetching}
+                onClick={() => void read.refetch()}
+              >
+                <RiRefreshLine data-icon="inline-start" />
+                {copy("refreshData")}
+              </Button>
+            ) : null
+          }
+          size={size}
+          dimmed={previewPending}
+          notes={
+            <>
+              {previewIssue ? (
+                <p className="text-xs text-muted-foreground">
+                  {copy("previewStale")}
+                </p>
               ) : null}
-            </section>
-            {issue ? (
-              <p role="alert" className="break-words text-sm text-destructive">
-                {issue}
-              </p>
-            ) : null}
-          </div>
-        </ResponsiveDialogBody>
-        <ResponsiveDialogFooter>
+              {!previewCard.queries.length && currentPreset !== "text" ? (
+                <p className="text-xs text-muted-foreground">
+                  {copy("previewNeedsQuery")}
+                </p>
+              ) : null}
+              {read.isError ? (
+                <p role="alert" className="text-xs text-destructive">
+                  {copy("dataUnavailable")}
+                </p>
+              ) : null}
+              {issue ? (
+                <p
+                  role="alert"
+                  className="break-words text-sm text-destructive"
+                >
+                  {issue}
+                </p>
+              ) : null}
+            </>
+          }
+        >
+          <CanvasRender
+            visual={previewChart.visual}
+            datasets={previewChart.datasets}
+            reference={previewChart.reference}
+            title={
+              previewCard.title ||
+              legacyCanvasDefaultTitle(
+                legacyCard,
+                messages,
+                previewChart.datasets,
+              )
+            }
+            size={size}
+            locale={locale}
+            messages={messages}
+            legacy={legacy}
+            legacySourceLabels={legacySourceLabels}
+            status={previewStatus}
+            note={previewNote}
+          />
+        </CardEditorPreview>
+      }
+      footerStart={
+        onClassicQuick && mode === "quick" && !card.queries.length ? (
+          <Button type="button" variant="ghost" onClick={onClassicQuick}>
+            {copy("quickLegacy")}
+          </Button>
+        ) : null
+      }
+      footer={
+        <>
           <Button
             type="button"
             variant="outline"
             onClick={() => onOpenChange(false)}
           >
-            {legacyCopy.actions.cancel}
+            <RiCloseLine data-icon="inline-start" />
+            {legacyCopy.editor.cancel}
           </Button>
           <Button
             type="button"
@@ -1551,10 +1643,15 @@ export function CanvasEditorDialog({
               onSubmit(result.data, size);
             }}
           >
-            {copy("apply")}
+            {initialCard ? (
+              <RiCheckLine data-icon="inline-start" />
+            ) : (
+              <RiAddLine data-icon="inline-start" />
+            )}
+            {initialCard ? legacyCopy.editor.apply : legacyCopy.editor.add}
           </Button>
-        </ResponsiveDialogFooter>
-      </ResponsiveDialogContent>
-    </ResponsiveDialog>
+        </>
+      }
+    />
   );
 }

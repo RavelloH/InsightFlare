@@ -32,6 +32,9 @@ vi.mock("@insightflare/ui/responsive-dialog", () => ({
   ResponsiveDialogTitle: ({ children }: { children: ReactNode }) => (
     <h2>{children}</h2>
   ),
+  ResponsiveDialogDescription: ({ children }: { children: ReactNode }) => (
+    <p>{children}</p>
+  ),
   ResponsiveDialogBody: ({ children }: { children: ReactNode }) => (
     <div>{children}</div>
   ),
@@ -172,12 +175,7 @@ it("passes the project host's exact draft to the shared real editor and renders 
         </QueryClientProvider>,
       ),
     );
-    const button = Array.from(rootNode.querySelectorAll("button")).find(
-      (item) => item.textContent === "Preview data",
-    );
-    expect(button).toBeDefined();
-    expect(button?.disabled).toBe(false);
-    await act(async () => button!.click());
+    // The preview reads on its own as soon as the editor opens.
     await vi.dynamicImportSettled();
     await vi.waitFor(
       async () => {
