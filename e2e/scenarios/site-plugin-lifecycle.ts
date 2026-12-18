@@ -129,7 +129,7 @@ export function registerSitePluginLifecycle(x: E2eContext) {
             a.textContent = "Outbound test link";
             a.target = "_blank";
             a.addEventListener("click", (event) => event.preventDefault());
-            document.body.append(a);
+            document.body.appendChild(a);
           });
           const sent = enabled
             ? tab.waitForResponse(
