@@ -3766,6 +3766,7 @@ customDashboards:
     expand: 拡大表示
     activeHours: アクティブな時間帯
     currentPeriod: 現在の期間
+    newInPeriod: 新規
   definitions:
     traffic.visitors: 訪問者
     traffic.views: 閲覧数

@@ -502,4 +502,42 @@ describe("P3 private Canvas executes the authenticated native providers", () => 
       db.close();
     }
   });
+
+  it("lets the header comparison override a card that only switched its own comparison off", async () => {
+    const { db, env } = createFixture();
+    try {
+      const off = { ...context, filterDsl: "", comparison: "off" } as const;
+      const chosen = config([
+        {
+          kind: "explore",
+          id: "visit",
+          source: a,
+          context: off,
+          definition: {
+            source: "visit",
+            measures: [{ id: "Views", operation: "metric", metric: "views" }],
+          },
+        },
+        fixed("fixed", "traffic.views", "scalar", { context: off }),
+      ]);
+      const read = (header: boolean) =>
+        readPrivateCanvasCardData(request, env, {
+          config: chosen,
+          card: chosen.cards[0]!,
+          session: claims("member"),
+          dashboardTeamId: "t",
+          timeRange,
+          nowMs,
+          ...(header ? { reference: { mode: "same" as const } } : {}),
+        });
+      const compared = await read(true);
+      expect(compared.referenceDatasets.map(({ id }) => id).sort()).toEqual([
+        "fixed",
+        "visit",
+      ]);
+      expect((await read(false)).referenceDatasets).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
 });

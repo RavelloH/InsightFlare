@@ -26,6 +26,7 @@ import {
   canvasMetricDisplay,
   canvasMetricPolarity,
   CanvasReferenceBars,
+  CanvasReferenceChange,
 } from "./canvas-metric-presentation";
 import { canvasLegacySeriesColor, resolveCanvasColor } from "./canvas-palette";
 import {
@@ -51,6 +52,7 @@ import {
   sameCanvasDataset,
 } from "./canvas-view-model";
 import { HoverHint } from "./hover-hint";
+import { comparisonColorAt } from "./palette";
 import {
   performanceStatusColor,
   PerformanceStatusIcon,
@@ -721,10 +723,19 @@ function ShareRing({
   const { model, locale, size } = props;
   const [highlight, setHighlight] = useState<string | null>(null);
   const pie = model.presetId === "pie";
+  const previous = new Map(
+    comparisonData.map(({ key, value }) => [key, value] as const),
+  );
+  const weight = model.roles.weight?.[0];
+  const polarity = weight
+    ? canvasMetricPolarity(weight, model.visual, model.legacy)
+    : "neutral";
   const ring = (
     <DonutChart
       data={data}
       comparisonData={comparisonData}
+      currentLabel={props.messages.customDashboards.card?.currentPeriod}
+      comparisonLabel={props.messages.dashboardHeader?.previousPeriod}
       innerRadius={pie ? 0 : "68%"}
       outerRadius="96%"
       locale={locale}
@@ -799,6 +810,15 @@ function ShareRing({
             <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
               {percentFormatWithOneDecimal(locale, slice.share)}
             </span>
+            {comparisonData.length ? (
+              <CanvasReferenceChange
+                current={slice.value}
+                reference={previous.get(slice.key)}
+                label={props.messages.customDashboards.comparedToPrevious}
+                fresh={props.messages.customDashboards.card?.newInPeriod}
+                polarity={polarity}
+              />
+            ) : null}
           </li>
         ))}
       </ul>
@@ -816,11 +836,19 @@ function RadialPlot(props: CanvasPlotProps) {
   if (model.presetId === "pie" || model.presetId === "donut") {
     const data = radialData(props);
     if (!data.length) return <NoPlot props={props} />;
+    // The previous-period ring pairs each slice's green step with its gold step.
+    const order = new Map(data.map(({ key }, i) => [key, i] as const));
     return (
       <ShareRing
         props={props}
         data={data}
-        comparisonData={radialData(props, true)}
+        comparisonData={radialData(props, true).map((item) => ({
+          ...item,
+          color: comparisonColorAt(
+            order.get(item.key) ?? data.length,
+            data.length,
+          ),
+        }))}
       />
     );
   }

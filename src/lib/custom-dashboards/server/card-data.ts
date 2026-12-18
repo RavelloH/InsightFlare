@@ -1540,15 +1540,20 @@ function comparisonMode(config: DashboardConfigV2, query: DashboardQueryV2) {
     : config.defaults.comparison.mode;
 }
 
+/** The header Compare button wins over a card that only switched its own
+ * comparison off; a card that authors its own previous-period comparison keeps
+ * it. Classic projections keep their exact V1 semantics. */
 function headerReference(
   query: DashboardQueryV2,
   options: CanvasCardReadOptions,
   exactLegacy = false,
 ): CanvasHeaderReference | undefined {
+  const { comparison } = query.context;
   return options.privateDashboard &&
     (query.context.filterMode === "inherit" || exactLegacy) &&
-    (query.context.comparison === undefined ||
-      query.context.comparison === "inherit")
+    (comparison === undefined ||
+      comparison === "inherit" ||
+      (comparison === "off" && !exactLegacy))
     ? options.reference
     : undefined;
 }
@@ -1874,7 +1879,12 @@ async function fixedCanvasQuery(
   const comparability =
     ["scalar", "time-series", "category-series"].includes(query.shape) &&
     query.kind !== "realtime";
-  if (header && comparability) {
+  // The header reference is a second read of the same query in the reference
+  // window, so every non-realtime Canvas shape can take it. Classic
+  // projections keep the V1 comparable shapes.
+  const headerComparable =
+    comparability || (!exactLegacy && query.kind !== "realtime");
+  if (header && headerComparable) {
     const currentWindow = bindingWindow(
       canvasGlobalWindow(config, options),
       context.range,

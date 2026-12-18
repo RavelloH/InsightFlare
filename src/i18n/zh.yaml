@@ -3750,6 +3750,7 @@ customDashboards:
     expand: 放大查看
     activeHours: 活跃时段
     currentPeriod: 本期
+    newInPeriod: 新
   definitions:
     traffic.visitors: 访客
     traffic.views: 浏览量

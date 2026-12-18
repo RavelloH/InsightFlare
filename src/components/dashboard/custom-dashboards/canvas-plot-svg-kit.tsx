@@ -11,6 +11,8 @@ import {
   CHART_GRID,
   CHART_TICK,
   CHART_TOOLTIP_BOX_CLASS,
+  chartTooltipValueClass,
+  type ChartValueTone,
 } from "./canvas-chart-chrome";
 import { continuousColor } from "./palette";
 
@@ -153,6 +155,7 @@ export interface SvgTip {
     readonly label: string;
     readonly value: string;
     readonly color?: string;
+    readonly tone?: ChartValueTone;
   }[];
 }
 
@@ -189,7 +192,7 @@ export function SvgTooltipBox({ tip }: { readonly tip: SvgTip }) {
                 <span className="truncate text-muted-foreground">
                   {row.label}
                 </span>
-                <span className="font-mono font-medium text-foreground tabular-nums">
+                <span className={chartTooltipValueClass(row.tone)}>
                   {row.value}
                 </span>
               </div>

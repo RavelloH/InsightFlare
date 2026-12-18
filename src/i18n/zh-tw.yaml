@@ -3753,6 +3753,7 @@ customDashboards:
     expand: 放大檢視
     activeHours: 活躍時段
     currentPeriod: 本期
+    newInPeriod: 新
   definitions:
     traffic.visitors: 訪客
     traffic.views: 瀏覽量

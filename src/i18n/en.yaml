@@ -3875,6 +3875,7 @@ customDashboards:
     expand: Expand
     activeHours: Active hours
     currentPeriod: This period
+    newInPeriod: New
   definitions:
     traffic.visitors: Visitors
     traffic.views: Views

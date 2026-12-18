@@ -170,6 +170,55 @@ export function CanvasChangeBadge({
   );
 }
 
+/** Relative change of a value against its reference, or null when the
+ * reference is missing or zero. */
+export function canvasRelativeChange(
+  current: number | null | undefined,
+  reference: number | null | undefined,
+): number | null {
+  return current != null &&
+    reference != null &&
+    Number.isFinite(current) &&
+    Number.isFinite(reference) &&
+    reference !== 0
+    ? (current - reference) / Math.abs(reference)
+    : null;
+}
+
+/**
+ * One item's change against the header comparison: the small change badge,
+ * or a muted "new" mark for an item the reference period did not have.
+ */
+export function CanvasReferenceChange({
+  current,
+  reference,
+  label,
+  fresh,
+  polarity = "neutral",
+}: {
+  readonly current: number | null | undefined;
+  readonly reference: number | null | undefined;
+  readonly label?: string;
+  readonly fresh?: string;
+  readonly polarity?: DataPolarity;
+}) {
+  const change = canvasRelativeChange(current, reference);
+  if (change !== null)
+    return (
+      <CanvasChangeBadge
+        change={change}
+        polarity={polarity}
+        label={label}
+        small
+      />
+    );
+  return current != null && current !== 0 && !reference && fresh ? (
+    <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+      {fresh}
+    </span>
+  ) : null;
+}
+
 /**
  * This period against its reference as two bars, for tiles without a trend
  * (a local copy of the V1 metric tile's private ReferenceBars).

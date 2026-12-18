@@ -16,6 +16,7 @@ import {
   chartGradientOpacity,
   ChartLegend,
   ChartLegendSwatch,
+  chartReferenceRows,
   chartShowsAxes,
   ChartTooltipBox,
   chartValueUnit,
@@ -235,5 +236,47 @@ describe("Canvas chart unit-aware ticks", () => {
     expect(chartZeroBaseline([-11, -4.5])).toEqual([-11, 0]);
     expect(chartZeroBaseline([-5, 8])).toEqual([-5, 8]);
     expect(chartZeroBaseline(["dataMin", "auto"])).toEqual(["dataMin", "auto"]);
+  });
+
+  it("adds the previous value and its change under a compared mark", () => {
+    const labels = { previous: "Previous", change: "Change", fresh: "New" };
+    const format = (value: number) => String(value);
+    expect(
+      chartReferenceRows(
+        "a",
+        120,
+        100,
+        format,
+        labels,
+        "gold",
+        "higher-better",
+      ),
+    ).toEqual([
+      { key: "a:reference", label: "Previous", color: "gold", value: "100" },
+      {
+        key: "a:change",
+        label: "Change",
+        color: "transparent",
+        value: "+20.0%",
+        tone: "positive",
+      },
+    ]);
+    expect(
+      chartReferenceRows("a", 80, 100, format, labels, "gold")[1],
+    ).toMatchObject({ value: "-20.0%", tone: "neutral" });
+    expect(
+      chartReferenceRows("a", 5, undefined, format, labels, "gold"),
+    ).toEqual([
+      {
+        key: "a:change",
+        label: "Change",
+        color: "transparent",
+        value: "New",
+        tone: "neutral",
+      },
+    ]);
+    expect(
+      chartReferenceRows("a", 0, undefined, format, labels, "gold"),
+    ).toEqual([]);
   });
 });

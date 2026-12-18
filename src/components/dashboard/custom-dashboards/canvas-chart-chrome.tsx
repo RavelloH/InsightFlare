@@ -1,6 +1,11 @@
 import { useReducedMotion } from "motion/react";
 
-import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
+import {
+  changeTone,
+  dataDefinition,
+  type DataPolarity,
+  isFlatChange,
+} from "@/lib/custom-dashboards/contract/definitions";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import {
   durationFormat,
@@ -9,6 +14,7 @@ import {
   percentFormatWithOneDecimal,
 } from "@/lib/dashboard/format";
 import type { Locale } from "@/lib/i18n/config";
+import type { AppMessages } from "@/lib/i18n/messages";
 
 import { HoverHint } from "./hover-hint";
 
@@ -106,6 +112,95 @@ export interface ChartTooltipRow {
   readonly label: string;
   readonly color: string;
   readonly value: string;
+  /** A change value takes the up/down colours of the change badges. */
+  readonly tone?: ChartValueTone;
+}
+
+export type ChartValueTone = "positive" | "negative" | "neutral";
+
+/** Value class for a tooltip row: foreground, or the change badge colours. */
+export function chartTooltipValueClass(tone?: ChartValueTone): string {
+  const color =
+    tone === "positive"
+      ? "text-metric-positive"
+      : tone === "negative"
+        ? "text-metric-negative"
+        : tone === "neutral"
+          ? "text-muted-foreground"
+          : "text-foreground";
+  return `font-mono font-medium ${color} tabular-nums`;
+}
+
+export interface ChartReferenceLabels {
+  /** Name of the reference period, as the header and legends call it. */
+  readonly previous: string;
+  readonly change: string;
+  /** Mark for a category that has no value in the reference period. */
+  readonly fresh: string;
+}
+
+/** Tooltip labels for compared marks, from the card's messages. */
+export function chartReferenceLabels(
+  messages: AppMessages,
+): ChartReferenceLabels {
+  return {
+    previous: messages.dashboardHeader?.previousPeriod ?? "",
+    change: messages.common?.change ?? "",
+    fresh: messages.customDashboards.card?.newInPeriod ?? "",
+  };
+}
+
+/**
+ * The rows a compared mark adds under its own: the reference value on the
+ * gold swatch, then the signed change (or the "new" mark) in the change
+ * badge colours. The change row keeps an invisible swatch so labels align.
+ */
+export function chartReferenceRows(
+  key: string,
+  current: number,
+  reference: number | null | undefined,
+  format: (value: number) => string,
+  labels: ChartReferenceLabels,
+  color: string,
+  polarity: DataPolarity = "neutral",
+): ChartTooltipRow[] {
+  const known = reference !== null && reference !== undefined;
+  const rows: ChartTooltipRow[] = known
+    ? [
+        {
+          key: `${key}:reference`,
+          label: labels.previous,
+          color,
+          value: format(reference),
+        },
+      ]
+    : [];
+  if (known && reference !== 0) {
+    const change = (current - reference) / Math.abs(reference);
+    rows.push({
+      key: `${key}:change`,
+      label: labels.change,
+      color: "transparent",
+      value: formatChartSignedChange(change),
+      tone: changeTone(change, polarity),
+    });
+  } else if (current !== 0) {
+    rows.push({
+      key: `${key}:change`,
+      label: labels.change,
+      color: "transparent",
+      value: labels.fresh,
+      tone: "neutral",
+    });
+  }
+  return rows;
+}
+
+/** "+3.2%" / "-1.4%" / "0.0%", as the change badges print it. */
+function formatChartSignedChange(change: number): string {
+  if (isFlatChange(change)) return "0.0%";
+  const percent = change * 100;
+  return `${percent > 0 ? "+" : ""}${percent.toFixed(1)}%`;
 }
 
 /**
@@ -149,9 +244,7 @@ export function ChartTooltipBoxRow({ row }: { readonly row: ChartTooltipRow }) {
       />
       <div className="flex min-w-0 flex-1 items-center justify-between gap-3 leading-none">
         <span className="truncate text-muted-foreground">{row.label}</span>
-        <span className="font-mono font-medium text-foreground tabular-nums">
-          {row.value}
-        </span>
+        <span className={chartTooltipValueClass(row.tone)}>{row.value}</span>
       </div>
     </div>
   );
