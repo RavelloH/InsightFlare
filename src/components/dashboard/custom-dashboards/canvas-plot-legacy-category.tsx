@@ -20,6 +20,7 @@ import {
 } from "@/lib/dashboard/format";
 import { cn } from "@/lib/utils";
 
+import { ChartLegend } from "./canvas-chart-chrome";
 import type { CanvasPlotProps } from "./canvas-render";
 import {
   type CanvasBoundField,
@@ -570,78 +571,72 @@ export function CanvasLegacyCategoryBar(props: CanvasPlotProps) {
   );
   return (
     <div
-      className="flex h-full min-h-0 flex-col gap-2 overflow-hidden px-4 pb-3"
+      className="flex h-full min-h-0 flex-col overflow-hidden pb-3"
       data-canvas-orientation="horizontal"
     >
-      {data.sources.length > 1 ? (
-        <div className="flex shrink-0 flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          {data.sources.map((field, index) => (
-            <span
-              key={field.dataset.id}
-              className="inline-flex items-center gap-1"
-            >
-              <span
-                className="size-2 shrink-0"
-                style={{ background: colors[index] }}
-              />
-              <span className="truncate">
-                {legacySourceLabels?.[field.dataset.id] ?? field.column.label}
-              </span>
-            </span>
-          ))}
-        </div>
-      ) : null}
-      {data.rows.map((row) => {
-        const presentation = present(row.label);
-        return (
-          <div key={row.key} className="min-h-0 flex-1 space-y-1">
-            {onSelect && row.key ? (
-              <button
-                type="button"
-                className="flex w-full cursor-pointer gap-2 text-start text-xs hover:text-foreground"
-                onClick={() =>
-                  onSelect({
-                    kind: "category",
-                    field: data.category.ref,
-                    values: [datasetValue(row.key)],
-                  })
-                }
-              >
-                <CategoryLabel presentation={presentation} />
-              </button>
-            ) : (
-              <div className="text-xs">
-                <CategoryLabel presentation={presentation} />
-              </div>
-            )}
-            {row.values.map((value, index) => (
-              <div
-                key={data.sources[index]?.dataset.id ?? index}
-                className="flex items-center gap-2"
-              >
-                <div className="h-2 min-w-0 flex-1 bg-muted/60">
-                  {value !== null ? (
-                    <div
-                      data-canvas-mark="legacy-category-bar"
-                      className="h-full transition-[width] duration-300 ease-out motion-reduce:transition-none"
-                      style={{
-                        width: (value / max) * 100 + "%",
-                        background: colors[index],
-                      }}
-                    />
-                  ) : null}
-                </div>
-                <span
-                  className="w-16 shrink-0 text-right font-mono text-xs tabular-nums"
-                  data-value-state={value === null ? "missing" : "value"}
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden px-4">
+        {data.rows.map((row) => {
+          const presentation = present(row.label);
+          return (
+            <div key={row.key} className="min-h-0 flex-1 space-y-1">
+              {onSelect && row.key ? (
+                <button
+                  type="button"
+                  className="flex w-full cursor-pointer gap-2 text-start text-xs hover:text-foreground"
+                  onClick={() =>
+                    onSelect({
+                      kind: "category",
+                      field: data.category.ref,
+                      values: [datasetValue(row.key)],
+                    })
+                  }
                 >
-                  {value === null ? "\u2014" : numberFormat(locale, value)}
-                </span>
-              </div>
-            ))}
-          </div>
-        );
-      })}
+                  <CategoryLabel presentation={presentation} />
+                </button>
+              ) : (
+                <div className="text-xs">
+                  <CategoryLabel presentation={presentation} />
+                </div>
+              )}
+              {row.values.map((value, index) => (
+                <div
+                  key={data.sources[index]?.dataset.id ?? index}
+                  className="flex items-center gap-2"
+                >
+                  <div className="h-2 min-w-0 flex-1 bg-muted/60">
+                    {value !== null ? (
+                      <div
+                        data-canvas-mark="legacy-category-bar"
+                        className="h-full transition-[width] duration-300 ease-out motion-reduce:transition-none"
+                        style={{
+                          width: (value / max) * 100 + "%",
+                          background: colors[index],
+                        }}
+                      />
+                    ) : null}
+                  </div>
+                  <span
+                    className="w-16 shrink-0 text-right font-mono text-xs tabular-nums"
+                    data-value-state={value === null ? "missing" : "value"}
+                  >
+                    {value === null ? "\u2014" : numberFormat(locale, value)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+      {/* Every chart names its colours in the same bottom legend. */}
+      {data.sources.length > 1 ? (
+        <ChartLegend
+          items={data.sources.map((field, index) => ({
+            key: field.dataset.id,
+            label: legacySourceLabels?.[field.dataset.id] ?? field.column.label,
+            color: colors[index] ?? "",
+          }))}
+        />
+      ) : null}
     </div>
   );
 }
