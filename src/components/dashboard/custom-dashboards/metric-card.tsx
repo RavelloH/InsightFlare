@@ -29,8 +29,9 @@ import {
 import { useBindingContext, useGoalName, withGoalName } from "./card-data";
 import { CardShell } from "./card-shell";
 import { definitionLabel, formatDefinitionValue } from "./format";
-import { COMPARISON_COLOR, useHeaderComparison } from "./header-comparison";
+import { useHeaderComparison } from "./header-comparison";
 import { HoverHint } from "./hover-hint";
+import { KPI_AREA_COLOR, KPI_COMPARISON_COLOR } from "./palette";
 import {
   performanceStatusColor,
   PerformanceStatusIcon,
@@ -38,7 +39,9 @@ import {
 } from "./performance-status";
 import { useScalarSeries } from "./scalar-data";
 
-const AREA_COLOR = "var(--color-chart-1)";
+/** Green step 1 like the overview KPI area; its comparison takes gold step 1. */
+const AREA_COLOR = KPI_AREA_COLOR;
+const COMPARISON_COLOR = KPI_COMPARISON_COLOR;
 
 /** Signed percentage like the overview metric grid ("+3.2%", "-1.4%"). */
 export function formatSignedChange(change: number): string {

@@ -29,7 +29,12 @@ import {
 import { CategoryLabel, useCategoryPresentation } from "./category-labels";
 import { CategoryTable } from "./category-table";
 import { HoverHint } from "./hover-hint";
-import { distributionColor, MAX_NAMED_SLICES, sourceColors } from "./palette";
+import {
+  distributionColor,
+  MAX_NAMED_SLICES,
+  SINGLE_SERIES_COLOR,
+  sourceColors,
+} from "./palette";
 import { useFitCount } from "./use-fit-count";
 
 const TABLE_MEASURES = ["views", "visitors", "sessions"] as const;
@@ -696,9 +701,9 @@ export function CanvasLegacyCategoryRadar(props: CanvasPlotProps) {
           />
           <Radar
             dataKey="value"
-            stroke="var(--color-chart-1)"
+            stroke={SINGLE_SERIES_COLOR}
             strokeWidth={1.5}
-            fill="var(--color-chart-1)"
+            fill={SINGLE_SERIES_COLOR}
             fillOpacity={0.2}
             isAnimationActive={false}
           />

@@ -5,8 +5,10 @@ import {
   canvasCategoryAppearance,
   canvasContinuousColor,
   canvasLegacySeriesColor,
+  canvasSlotColor,
   resolveCanvasColor,
 } from "@/components/dashboard/custom-dashboards/canvas-palette";
+import { comparisonColorAt } from "@/components/dashboard/custom-dashboards/palette";
 import { datasetValue } from "@/lib/analytics/dataset";
 import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
 import { migrateDashboardConfigV1 } from "@/lib/custom-dashboards/contract/config-v2";
@@ -187,9 +189,14 @@ describe("Canvas token palette compatibility", () => {
     expect(
       resolveCanvasColor({ kind: "semanticRole", role: "comparison" }),
     ).toBe("var(--data-comparison)");
-    expect(canvasContinuousColor(Number.NaN)).toBe("var(--color-chart-1)");
-    expect(canvasContinuousColor(-1)).toBe("var(--color-chart-1)");
-    expect(canvasContinuousColor(1.5)).toBe("var(--color-chart-5)");
+    // Colour-by-value uses the heatmap's single ramp, not stepped greens.
+    expect(canvasContinuousColor(Number.NaN)).toBe(
+      "color-mix(in srgb, var(--color-chart-4) 8%, var(--color-muted))",
+    );
+    expect(canvasContinuousColor(-1)).toBe(canvasContinuousColor(0));
+    expect(canvasContinuousColor(1.5)).toBe(
+      "color-mix(in srgb, var(--color-chart-4) 90%, var(--color-muted))",
+    );
     expect(canvasLegacySeriesColor(3, 5, true, true)).toBe(
       "var(--muted-foreground)",
     );
@@ -199,5 +206,27 @@ describe("Canvas token palette compatibility", () => {
     expect(canvasLegacySeriesColor(0, 2, false, false)).toBe(
       "var(--color-chart-4)",
     );
+  });
+
+  it("keeps one palette per card for shares, slots and comparisons", () => {
+    const green = /^var\(--color-chart-[1-5]\)$/;
+    // More than five share slices take the gradient for the whole card.
+    const shares = Array.from({ length: 7 }, (_, i) =>
+      canvasLegacySeriesColor(i, 7, true, false),
+    );
+    expect(new Set(shares).size).toBe(7);
+    for (const color of shares) expect(color).not.toMatch(green);
+    expect(canvasLegacySeriesColor(4, 5, true, false)).toBe(
+      "var(--color-chart-5)",
+    );
+    // Explicit slots: green while the card fits, gradient once it does not.
+    expect(canvasSlotColor(1, 3)).toBe("var(--color-chart-1)");
+    expect(canvasSlotColor(1, 7)).not.toMatch(green);
+    expect(canvasSlotColor(6, 7)).not.toBe(canvasSlotColor(1, 7));
+    // Comparison lines pair with green steps up to five series, then all
+    // take gold step 3.
+    expect(comparisonColorAt(0, 3)).toBe("var(--color-chart-secondary-4)");
+    expect(comparisonColorAt(0, 7)).toBe("var(--color-chart-secondary-3)");
+    expect(comparisonColorAt(6, 7)).toBe("var(--color-chart-secondary-3)");
   });
 });

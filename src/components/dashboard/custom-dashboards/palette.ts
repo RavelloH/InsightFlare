@@ -68,6 +68,33 @@ export function categoryColorAt(index: number, count: number): string {
   return palette[index % palette.length] ?? SINGLE_SERIES_COLOR;
 }
 
+/**
+ * Slice colour for share charts (donut, ratio bar): green steps 1 to 5 in
+ * rank order while the slices fit, the gradient for larger sets, grey for
+ * the grouped "other".
+ */
+export function shareColorAt(
+  index: number,
+  count: number,
+  synthetic: boolean,
+): string {
+  if (synthetic) return OTHER_COLOR;
+  return count > FEW_CATEGORY_LIMIT
+    ? categoryColorAt(index, count)
+    : distributionColor(index, false);
+}
+
+/**
+ * Continuous values (heat cells, colour-by-value points) use one ramp: green
+ * step 4 mixed over the muted surface, never the category gradient.
+ */
+export function continuousColor(fraction: number): string {
+  const clamped = Number.isFinite(fraction)
+    ? Math.min(1, Math.max(0, fraction))
+    : 0;
+  return `color-mix(in srgb, var(--color-chart-4) ${Math.round(8 + 82 * clamped)}%, var(--color-muted))`;
+}
+
 /** Green palette slot used when a value's position in the card is unknown. */
 export function fewCategoryColor(slot: number): string {
   return SOURCE_COLORS[slot % FEW_CATEGORY_LIMIT] ?? SINGLE_SERIES_COLOR;
@@ -79,6 +106,13 @@ export function fewCategoryColor(slot: number): string {
  */
 export const COMPARISON_SERIES_COLOR = "var(--color-chart-secondary-3)";
 
+/**
+ * The KPI area stays on green step 1 like the overview page, so its
+ * comparison line takes the matching gold step 1.
+ */
+export const KPI_AREA_COLOR = "var(--color-chart-1)";
+export const KPI_COMPARISON_COLOR = "var(--color-chart-secondary-1)";
+
 /** Deep and light golds alternate, mirroring the green source order. */
 const COMPARISON_COLORS = [
   "var(--color-chart-secondary-4)",
@@ -88,9 +122,14 @@ const COMPARISON_COLORS = [
   "var(--color-chart-secondary-3)",
 ] as const;
 
-/** The comparison colour for series `index` of `count` compared series. */
+/**
+ * The comparison colour for series `index` of `count` compared series. Up to
+ * {@link FEW_CATEGORY_LIMIT} series pair each green step with its gold step;
+ * beyond that the current series use the gradient, which has no gold twin, so
+ * every comparison line takes gold step 3 and is told apart by its dash.
+ */
 export function comparisonColorAt(index: number, count: number): string {
-  if (count <= 1) return COMPARISON_SERIES_COLOR;
+  if (count <= 1 || count > FEW_CATEGORY_LIMIT) return COMPARISON_SERIES_COLOR;
   return (
     COMPARISON_COLORS[index % COMPARISON_COLORS.length] ??
     COMPARISON_SERIES_COLOR

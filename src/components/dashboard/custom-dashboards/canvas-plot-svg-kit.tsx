@@ -12,6 +12,7 @@ import {
   CHART_TICK,
   CHART_TOOLTIP_BOX_CLASS,
 } from "./canvas-chart-chrome";
+import { continuousColor } from "./palette";
 
 /**
  * V1 chart language for the hand-drawn SVG scenes (scatter, matrix, hierarchy
@@ -31,10 +32,7 @@ export const SVG_LEGEND_CLASS =
 
 /** V1 heatmap ramp: the trend green mixed over the muted surface. */
 export function svgHeatColor(fraction: number): string {
-  const clamped = Number.isFinite(fraction)
-    ? Math.min(1, Math.max(0, fraction))
-    : 0;
-  return `color-mix(in srgb, var(--color-chart-4) ${Math.round(8 + 82 * clamped)}%, var(--color-muted))`;
+  return continuousColor(fraction);
 }
 
 /** Approximate rendered width of 11px UI text; CJK glyphs are full width. */

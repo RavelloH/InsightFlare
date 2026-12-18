@@ -2,19 +2,16 @@ import { buildDisplayCategoryPalette } from "@insightflare/product-ui/charts";
 
 import { createDatasetKey, type DatasetValue } from "@/lib/analytics/dataset";
 import type { ColorReference } from "@/lib/custom-dashboards/contract/visualization-v2";
-import {
-  continuousChartSlot,
-  SIGNED_CHART_TOKENS,
-} from "@/lib/dashboard/chart-colors";
+import { SIGNED_CHART_TOKENS } from "@/lib/dashboard/chart-colors";
 
 import {
   categoryColorAt,
   comparisonColorAt,
-  DISTRIBUTION_COLORS,
-  distributionColor,
+  continuousColor,
   FEW_CATEGORY_LIMIT,
   fewCategoryColor,
   OTHER_COLOR,
+  shareColorAt,
   SINGLE_SERIES_COLOR,
   sourceColors,
 } from "./palette";
@@ -125,9 +122,7 @@ export function resolveCanvasColor(
             .color
         : SINGLE_SERIES_COLOR;
     case "seriesSlot":
-      return reference.slot < FEW_CATEGORY_LIMIT
-        ? fewCategoryColor(reference.slot)
-        : (categoryColors[reference.slot] ?? SINGLE_SERIES_COLOR);
+      return canvasSlotColor(reference.slot, reference.slot + 1);
     case "semanticRole":
       return semanticColors[reference.role];
     case "approvedThemeToken":
@@ -138,6 +133,19 @@ export function resolveCanvasColor(
   }
 }
 
+/**
+ * The colour of explicit series slot `slot` in a card that uses `slotCount`
+ * slots: the green palette while the card fits in it, the inverse gradient for
+ * the whole card once it does not, so one card never mixes the two.
+ */
+export function canvasSlotColor(slot: number, slotCount: number): string {
+  const count = Math.max(slotCount, slot + 1);
+  if (count <= FEW_CATEGORY_LIMIT) return fewCategoryColor(slot);
+  return count <= CANVAS_CATEGORY_SLOTS
+    ? categoryColorAt(slot, count)
+    : (categoryColors[slot] ?? SINGLE_SERIES_COLOR);
+}
+
 /** Comparison marks use the gold palette: one series keeps the comparison role colour. */
 export function canvasComparisonColor(index: number, count: number): string {
   return count <= 1
@@ -145,10 +153,9 @@ export function canvasComparisonColor(index: number, count: number): string {
     : comparisonColorAt(index, count);
 }
 
+/** Colour-by-value marks share the heatmap's single green ramp. */
 export function canvasContinuousColor(fraction: number): string {
-  return (
-    DISTRIBUTION_COLORS[continuousChartSlot(fraction)] ?? SINGLE_SERIES_COLOR
-  );
+  return continuousColor(fraction);
 }
 
 export function canvasLegacySeriesColor(
@@ -159,6 +166,6 @@ export function canvasLegacySeriesColor(
 ): string {
   if (synthetic) return OTHER_COLOR;
   return share
-    ? distributionColor(index, false)
+    ? shareColorAt(index, count, false)
     : (sourceColors(count)[index] ?? SINGLE_SERIES_COLOR);
 }

@@ -224,8 +224,13 @@ describe("Canvas native palette", () => {
     expect(
       resolveCanvasColor({ kind: "semanticRole", role: "comparison" }),
     ).toBe("var(--data-comparison)");
-    expect(canvasContinuousColor(0)).toBe("var(--color-chart-1)");
-    expect(canvasContinuousColor(1)).toBe("var(--color-chart-5)");
+    // Continuous values share the heatmap's single green ramp.
+    expect(canvasContinuousColor(0)).toBe(
+      "color-mix(in srgb, var(--color-chart-4) 8%, var(--color-muted))",
+    );
+    expect(canvasContinuousColor(1)).toBe(
+      "color-mix(in srgb, var(--color-chart-4) 90%, var(--color-muted))",
+    );
     expect(canvasLegacySeriesColor(0, 2, true, false)).toBe(
       "var(--color-chart-1)",
     );

@@ -52,6 +52,7 @@ import {
   canvasComparisonColor,
   canvasContinuousColor,
   canvasLegacySeriesColor,
+  canvasSlotColor,
   resolveCanvasColor,
 } from "./canvas-palette";
 import {
@@ -147,6 +148,8 @@ const COMPARISON = resolveCanvasColor({
   kind: "semanticRole",
   role: "comparison",
 });
+/** Targets, medians and other reference lines: thin foreground, no series colour. */
+const REFERENCE_LINE_COLOR = "var(--foreground)";
 const DASHES = {
   solid: undefined,
   dash: CHART_COMPARISON_DASH,
@@ -594,6 +597,19 @@ export function specPlane(
       }
     >
   > = {};
+  // Explicit series slots colour the whole card from one palette: green
+  // while the card's slots fit in it, the gradient once they do not.
+  const slotCount = visual.layers.reduce(
+    (count, layer) =>
+      !layer.reference && layer.color?.kind === "seriesSlot"
+        ? Math.max(count, layer.color.slot + 1)
+        : count,
+    0,
+  );
+  const layerColor = (color: (typeof visual.layers)[number]["color"]) =>
+    color?.kind === "seriesSlot"
+      ? canvasSlotColor(color.slot, slotCount)
+      : resolveCanvasColor(color);
   for (const scale of visual.scales) {
     if (scale.axis === "size" || scale.axis === "color") continue;
     axisOptions[scale.axis] = {
@@ -610,7 +626,13 @@ export function specPlane(
       referenceLines.push({
         axis: layer.axis,
         value: layer.reference.value,
-        color: resolveCanvasColor(layer.color),
+        // Reference lines are not data: a thin foreground line, unless the
+        // author marked it as a good / warn / bad threshold.
+        color:
+          layer.color?.kind === "semanticRole" &&
+          layer.color.role.startsWith("threshold-")
+            ? resolveCanvasColor(layer.color)
+            : REFERENCE_LINE_COLOR,
         label: layer.reference.label,
       });
       continue;
@@ -712,7 +734,7 @@ export function specPlane(
     layers.push({
       key: layer.id,
       label: y.column.label,
-      color: resolveCanvasColor(layer.color),
+      color: layerColor(layer.color),
       axis: layer.axis,
       unit: y.column.unit,
       valueUnit: chartValueUnit(y.column),
@@ -775,7 +797,7 @@ export function specPlane(
             appearance?.color ??
             (fraction !== null
               ? canvasContinuousColor(fraction)
-              : resolveCanvasColor(layer.color)),
+              : layerColor(layer.color)),
           size: radius,
           opacity: alpha,
           shape: glyph,
@@ -1145,8 +1167,13 @@ function AxisChart({
               yAxisId={r.axis}
               y={r.projected}
               stroke={r.color}
-              strokeDasharray={CHART_COMPARISON_DASH}
-              label={r.label}
+              strokeWidth={1}
+              label={{
+                value: r.label,
+                position: "insideTopRight",
+                fontSize: 11,
+                fill: "var(--muted-foreground)",
+              }}
             />
           ))}
           {showTooltip ? (

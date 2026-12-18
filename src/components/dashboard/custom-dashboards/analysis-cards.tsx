@@ -40,6 +40,7 @@ import { CardShell, type CardStatus } from "./card-shell";
 import { cardHeading, useCategory } from "./category-cards";
 import { CategoryLabel, useCategoryPresentation } from "./category-labels";
 import { definitionLabel } from "./format";
+import { continuousColor, SINGLE_SERIES_COLOR } from "./palette";
 
 interface CardProps {
   readonly card: DashboardCard;
@@ -472,7 +473,9 @@ export function HeatmapCard({ card, locale, messages }: CardProps) {
                             aria-label={`${dayLong.format(date)} ${hour(cell.hour)} · ${numberFormat(locale, cell.value)}`}
                             className="block h-full transition-[outline-color] outline-1 -outline-offset-1 outline-transparent hover:outline-foreground/50"
                             style={{
-                              background: `color-mix(in srgb, var(--color-chart-4) ${Math.round(8 + 82 * intensity(cell.value))}%, var(--color-muted))`,
+                              background: continuousColor(
+                                intensity(cell.value),
+                              ),
                             }}
                           />
                         </AnalyticsTooltipTarget>
@@ -527,9 +530,9 @@ export function RadarCard({ card, locale, messages }: CardProps) {
             />
             <Radar
               dataKey="value"
-              stroke="var(--color-chart-1)"
+              stroke={SINGLE_SERIES_COLOR}
               strokeWidth={1.5}
-              fill="var(--color-chart-1)"
+              fill={SINGLE_SERIES_COLOR}
               fillOpacity={0.2}
               isAnimationActive={false}
             />
