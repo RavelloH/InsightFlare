@@ -1891,6 +1891,17 @@ siteSettings:
       batch: Batch size
       waitMs: Wait (ms)
       retries: Retries
+    descriptions:
+      visitor: "Assign a browser visitor ID when the privacy policy permits."
+      hints: "Add supported browser and device hints."
+      pageview: "Record the initial page visit."
+      spa: "Record route changes without a full page load."
+      lifecycle: "Track visibility, exit, and restore for an active automatic or manual visit."
+      click: "Capture explicitly annotated clicks."
+      form: "Capture explicitly annotated form submissions."
+      debug: "Enable opt-in console diagnostics without logging payloads."
+      deferred: "Hold eligible records while consent is pending, then discard expired records."
+      queue: "Batch eligible records in memory and retry transient delivery failures."
     labels:
       visitor: Visitor identity
       hints: User-Agent Client Hints

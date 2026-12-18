@@ -26,6 +26,7 @@ export function TrackerPlugins({
   unavailable,
   ready,
   labels,
+  descriptions,
   fields,
   invalid,
 }: {
@@ -40,6 +41,10 @@ export function TrackerPlugins({
   ready: boolean;
   fields: Record<DeliveryField, string>;
   invalid: string;
+  descriptions: Record<
+    (typeof TRACKER_BOOLEAN_FEATURES)[number] | "deferred" | "queue",
+    string
+  >;
   labels: Record<
     (typeof TRACKER_BOOLEAN_FEATURES)[number] | "deferred" | "queue",
     string
@@ -59,11 +64,20 @@ export function TrackerPlugins({
                   className="flex items-center justify-between gap-3 border p-3"
                   key={feature}
                 >
-                  <Label htmlFor={`tracker-plugin-${feature}`}>
-                    {labels[feature]}
-                  </Label>
+                  <div className="min-w-0 space-y-1">
+                    <Label htmlFor={`tracker-plugin-${feature}`}>
+                      {labels[feature]}
+                    </Label>
+                    <p
+                      id={`tracker-plugin-${feature}-help`}
+                      className="text-sm text-muted-foreground"
+                    >
+                      {descriptions[feature]}
+                    </p>
+                  </div>
                   <Switch
                     id={`tracker-plugin-${feature}`}
+                    aria-describedby={`tracker-plugin-${feature}-help`}
                     checked={value[feature]}
                     onCheckedChange={(checked) =>
                       onChange({ ...value, [feature]: checked })
@@ -79,11 +93,20 @@ export function TrackerPlugins({
               return (
                 <div className="space-y-3 border p-3" key={feature}>
                   <div className="flex items-center justify-between gap-3">
-                    <Label htmlFor={`tracker-plugin-${feature}`}>
-                      {labels[feature]}
-                    </Label>
+                    <div className="min-w-0 space-y-1">
+                      <Label htmlFor={`tracker-plugin-${feature}`}>
+                        {labels[feature]}
+                      </Label>
+                      <p
+                        id={`tracker-plugin-${feature}-help`}
+                        className="text-sm text-muted-foreground"
+                      >
+                        {descriptions[feature]}
+                      </p>
+                    </div>
                     <Switch
                       id={`tracker-plugin-${feature}`}
+                      aria-describedby={`tracker-plugin-${feature}-help`}
                       checked={config !== false}
                       onCheckedChange={(checked) =>
                         onChange({

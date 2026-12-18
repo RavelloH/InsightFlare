@@ -1859,6 +1859,17 @@ siteSettings:
       batch: 批量大小
       waitMs: 等待时间（毫秒）
       retries: 重试次数
+    descriptions:
+      visitor: "在隐私策略允许时分配浏览器访客 ID。"
+      hints: "补充浏览器支持的设备和客户端信息。"
+      pageview: "记录页面首次访问。"
+      spa: "在不重新加载页面时记录路由变化。"
+      lifecycle: "记录当前自动或手动访问的可见性、离开和恢复。"
+      click: "采集显式标记的点击。"
+      form: "采集显式标记的表单提交。"
+      debug: "允许主动开启控制台诊断，不记录数据载荷。"
+      deferred: "许可待定时暂存可采集记录，过期后丢弃。"
+      queue: "在内存中批量发送可采集记录，临时发送失败时重试。"
     labels:
       visitor: 访客标识
       hints: 浏览器客户端提示

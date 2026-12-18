@@ -1862,6 +1862,17 @@ siteSettings:
       batch: 批次大小
       waitMs: 等待時間（毫秒）
       retries: 重試次數
+    descriptions:
+      visitor: "隱私權政策允許時分配瀏覽器訪客 ID。"
+      hints: "補充瀏覽器支援的裝置與用戶端資訊。"
+      pageview: "記錄初次頁面瀏覽。"
+      spa: "無須重新載入頁面即可記錄路由變更。"
+      lifecycle: "記錄目前自動或手動造訪的可見性、離開與還原。"
+      click: "收集明確標記的點擊。"
+      form: "收集明確標記的表單提交。"
+      debug: "允許自行開啟主控台診斷，不記錄資料內容。"
+      deferred: "許可待定時暫存可收集記錄，過期後捨棄。"
+      queue: "在記憶體中批次傳送可收集記錄，暫時性失敗時重試。"
     labels:
       visitor: 訪客識別
       hints: 瀏覽器用戶端提示

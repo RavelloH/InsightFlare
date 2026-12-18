@@ -1500,6 +1500,7 @@ export function SettingsClientPage({
           ready={!settingsLocked}
           saveLabel={copy.plugins.save}
           labels={copy.plugins.labels}
+          descriptions={copy.plugins.descriptions}
           fields={copy.plugins.fields}
           invalid={copy.plugins.invalid}
         />
