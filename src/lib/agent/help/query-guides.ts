@@ -35,7 +35,7 @@ export const queryGuides = {
   comparison_breakdown: guide(
     "Inspect how a dimension contributes to a change between cohorts or periods.",
     { reference, dimension: "geo.country", metrics: ["views"] },
-    "Dimension cells do not establish causes. Follow pagination and do not add distinct counts.",
+    "Only views, sessions and visitors are supported; rows contain the selected counts. For ratios or other metrics use comparison with a segment filter or Explore. Follow pagination and do not add distinct counts.",
   ),
   performance_breakdown: guide(
     "Break down web performance by country.",
@@ -127,7 +127,7 @@ export const queryGuides = {
     "Distinguish incomplete recent cohorts from observed zero retention; use returned cohort boundaries.",
   ),
   performance: guide(
-    "Inspect site web performance summary or trend.",
+    "Inspect site web performance (Web Vitals: TTFB, FCP, LCP, CLS, INP) summary or trend.",
     { mode: "summary" },
     "Use timeseries mode for changes over time. Compare the same metric, unit and statistic.",
   ),
