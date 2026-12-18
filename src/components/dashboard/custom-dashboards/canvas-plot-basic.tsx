@@ -21,6 +21,10 @@ import type { DashboardInterval } from "@/lib/dashboard/query-state";
 import { cn } from "@/lib/utils";
 
 import {
+  CHART_COMPARISON_DASH,
+  CHART_STROKE_WIDTH,
+} from "./canvas-chart-chrome";
+import {
   CANVAS_LEGACY_COMPARISON_COLOR,
   CanvasChangeBadge,
   canvasMetricDisplay,
@@ -33,7 +37,11 @@ import {
   canvasLegacySeriesColor,
   resolveCanvasColor,
 } from "./canvas-palette";
-import { referenceByRow, type ReferenceCell } from "./canvas-plot-fields";
+import {
+  referenceByRow,
+  type ReferenceCell,
+  referenceTwin,
+} from "./canvas-plot-fields";
 import {
   CanvasLegacyCategoryBar,
   CanvasLegacyCategoryRadar,
@@ -135,11 +143,46 @@ function MetricPlot(props: CanvasPlotProps) {
           model.visual,
         )
       : targetValue;
+    // The header's previous period: a gold mark at last period's value and
+    // the change beside the figure; the target keeps its dark mark.
+    const priorField = referenceTwin(props, lead);
+    const prior =
+      priorField && priorField.column.unit === lead.column.unit
+        ? canvasNumber(canvasScalar(priorField), priorField.column)?.value
+        : undefined;
+    const priorRatio =
+      prior === undefined
+        ? null
+        : (prior - domain.min) / (domain.max - domain.min);
+    const priorMark =
+      priorRatio !== null && priorRatio >= 0 && priorRatio <= 1
+        ? priorRatio
+        : null;
+    const priorLabel =
+      priorField && prior !== undefined
+        ? `${props.messages.dashboardHeader?.previousPeriod ?? ""} ${formatCanvasFieldCell(
+            canvasScalar(priorField),
+            locale,
+            priorField,
+            model.visual,
+          )}`.trim()
+        : null;
+    const priorColor = canvasComparisonColor(0, 1);
+    const priorBadge =
+      prior !== undefined && prior !== 0 ? (
+        <CanvasChangeBadge
+          change={(a.value - prior) / Math.abs(prior)}
+          polarity={canvasMetricPolarity(lead, model.visual, model.legacy)}
+          label={priorLabel ?? undefined}
+          small
+        />
+      ) : null;
     const valueLabel = [
       lead.column.label,
       exactActual ?? actualText,
       lead.column.unit,
       targetText,
+      priorLabel,
     ]
       .filter((v) => v != null)
       .join(" · ");
@@ -196,13 +239,57 @@ function MetricPlot(props: CanvasPlotProps) {
                   fill="var(--foreground)"
                 />
               ) : null}
+              {priorMark !== null
+                ? (() => {
+                    // A small gold pointer outside the arc, tip inward.
+                    const cos = Math.cos(priorMark * Math.PI);
+                    const sin = Math.sin(priorMark * Math.PI);
+                    const at = (r: number, side: number) =>
+                      `${60 - r * cos + side * 2.75 * sin},${58 - r * sin - side * 2.75 * cos}`;
+                    return (
+                      <polygon
+                        data-canvas-reference
+                        points={`${at(52.5, 0)} ${at(58, 1)} ${at(58, -1)}`}
+                        fill={priorColor}
+                      />
+                    );
+                  })()
+                : null}
             </svg>
           </HoverHint>
+          <div className="flex flex-wrap items-end justify-center gap-x-1.5 gap-y-1">
+            <HoverHint content={exactActual}>
+              <strong
+                data-canvas-scalar
+                className="min-w-0 break-all font-mono text-2xl font-semibold leading-none tracking-tight tabular-nums"
+                aria-label={exactActual}
+              >
+                <span
+                  data-canvas-scalar-display
+                  aria-hidden={exactActual ? true : undefined}
+                >
+                  {actualText}
+                </span>
+                {exactActual ? (
+                  <span className="sr-only">{exactActual}</span>
+                ) : null}
+              </strong>
+            </HoverHint>
+            {priorBadge}
+          </div>
+          <span className="mt-1.5 text-xs text-muted-foreground">
+            {domain.min} – {domain.max}
+            {targetText != null ? ` · ${targetText}` : ""}
+          </span>
+        </div>
+      );
+    return (
+      <div className="flex min-h-0 flex-1 flex-col justify-center gap-2 px-4 pb-3">
+        <div className="flex flex-wrap items-end gap-x-1.5 gap-y-1">
           <HoverHint content={exactActual}>
             <strong
               data-canvas-scalar
               className="min-w-0 break-all font-mono text-2xl font-semibold leading-none tracking-tight tabular-nums"
-              aria-label={exactActual}
             >
               <span
                 data-canvas-scalar-display
@@ -213,38 +300,16 @@ function MetricPlot(props: CanvasPlotProps) {
               {exactActual ? (
                 <span className="sr-only">{exactActual}</span>
               ) : null}
+              {targetText != null ? (
+                <span className="text-sm font-normal tracking-normal text-muted-foreground">
+                  {" "}
+                  / {targetText}
+                </span>
+              ) : null}
             </strong>
           </HoverHint>
-          <span className="mt-1.5 text-xs text-muted-foreground">
-            {domain.min} – {domain.max}
-            {targetText != null ? ` · ${targetText}` : ""}
-          </span>
+          {priorBadge}
         </div>
-      );
-    return (
-      <div className="flex min-h-0 flex-1 flex-col justify-center gap-2 px-4 pb-3">
-        <HoverHint content={exactActual}>
-          <strong
-            data-canvas-scalar
-            className="min-w-0 break-all font-mono text-2xl font-semibold leading-none tracking-tight tabular-nums"
-          >
-            <span
-              data-canvas-scalar-display
-              aria-hidden={exactActual ? true : undefined}
-            >
-              {actualText}
-            </span>
-            {exactActual ? (
-              <span className="sr-only">{exactActual}</span>
-            ) : null}
-            {targetText != null ? (
-              <span className="text-sm font-normal tracking-normal text-muted-foreground">
-                {" "}
-                / {targetText}
-              </span>
-            ) : null}
-          </strong>
-        </HoverHint>
         <HoverHint content={valueLabel}>
           <svg
             role="img"
@@ -290,6 +355,18 @@ function MetricPlot(props: CanvasPlotProps) {
                 y2={12}
                 stroke="var(--foreground)"
                 strokeWidth={2}
+                vectorEffect="non-scaling-stroke"
+              />
+            ) : null}
+            {priorMark !== null ? (
+              <line
+                data-canvas-reference
+                x1={priorMark * 100}
+                x2={priorMark * 100}
+                y1={0}
+                y2={12}
+                stroke={priorColor}
+                strokeWidth={CHART_STROKE_WIDTH}
                 vectorEffect="non-scaling-stroke"
               />
             ) : null}
@@ -907,6 +984,29 @@ function RadialPlot(props: CanvasPlotProps) {
       byDimension.set(id, target);
     }
     if (byDimension.size < 3 || !lineKeys.size) return <NoPlot props={props} />;
+    // The header's previous period: each line's last-period outline, matched
+    // by category and series, drawn under it as a gold dashed polygon.
+    const refDimension = referenceTwin(props, dimension),
+      refValue = referenceTwin(props, value),
+      refSeries = series ? referenceTwin(props, series) : undefined;
+    const refDataset = sameCanvasDataset([refDimension, refValue, refSeries]);
+    const compared = new Set<string>();
+    if (refDataset && refDimension && refValue && (!series || refSeries))
+      for (const row of refDataset.rows) {
+        const val = canvasNumber(
+          canvasFieldValue(refValue, row),
+          refValue.column,
+        );
+        if (!val) continue;
+        const target = byDimension.get(
+          createDatasetKey([canvasFieldValue(refDimension, row)]),
+        );
+        const serie = refSeries ? canvasFieldValue(refSeries, row) : null;
+        const line = lineKeys.get(serie ? createDatasetKey([serie]) : "value");
+        if (!target || !line) continue;
+        target[`${line.key}Reference`] = val.value;
+        compared.add(line.key);
+      }
     const lines = [...lineKeys.values()];
     // The V1 radar anatomy: hairline grid, 10px muted ticks, a 1.5px line
     // over a light fill; several series add a legend underneath.
@@ -922,6 +1022,22 @@ function RadialPlot(props: CanvasPlotProps) {
               dataKey="label"
               tick={{ fontSize: 10, fill: "var(--color-muted-foreground)" }}
             />
+            {lines.flatMap(({ key }, i) =>
+              compared.has(key)
+                ? [
+                    <Radar
+                      key={`${key}Reference`}
+                      data-canvas-reference
+                      dataKey={`${key}Reference`}
+                      fill="none"
+                      stroke={canvasComparisonColor(i, lines.length)}
+                      strokeWidth={CHART_STROKE_WIDTH}
+                      strokeDasharray={CHART_COMPARISON_DASH}
+                      isAnimationActive={false}
+                    />,
+                  ]
+                : [],
+            )}
             {lines.map(({ key, color }) => (
               <Radar
                 key={key}
