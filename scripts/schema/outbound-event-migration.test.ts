@@ -1,5 +1,22 @@
 import { describe, expect, it } from "vitest";
 
+import { createDatabaseRuntime } from "@/lib/db";
+import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import {
+  addEvent,
+  emptyCheckpoint,
+  serializeCheckpoint,
+} from "@/lib/edge/events/aggregation/accumulator";
+import {
+  HOUR_MS,
+  runAggregationStep,
+} from "@/lib/edge/events/aggregation/pipeline";
+import { runLegacyEventCleanup } from "@/lib/edge/events/legacy-cleanup";
+import {
+  runLegacyRepair,
+  runLegacyVerification,
+} from "@/lib/edge/events/legacy-recovery";
+
 import { loadMigrations } from "./database";
 import { legacyDatabase, writeLegacyEvent } from "./event-m3-fixtures";
 
@@ -86,6 +103,170 @@ describe("outbound identity migration", () => {
       db.close();
     }
   });
+
+  it("repairs and verifies still-fenced M3 rows using canonical outbound identity", async () => {
+    const { db, migrate } = fixture();
+    try {
+      db.exec(`CREATE TABLE d1_migrations (name TEXT PRIMARY KEY);
+        INSERT INTO d1_migrations VALUES ('0059_event_m3_foundation.sql');`);
+      migrate();
+      db.exec("DELETE FROM events WHERE event_id='oneoutbound_click'");
+      const runtime = createDatabaseRuntime(createSqliteD1Database(db));
+      expect(await runLegacyRepair(runtime)).toEqual({
+        copied: 1,
+        pending: false,
+      });
+      expect(await runLegacyRepair(runtime)).toEqual({
+        copied: 0,
+        pending: false,
+      });
+      await expect(runLegacyVerification(runtime)).resolves.toMatchObject({
+        status: "verified",
+        pending: false,
+      });
+      expect(
+        db
+          .prepare("SELECT verification_cursor FROM event_m3_upgrade_state")
+          .get(),
+      ).toEqual({ verification_cursor: null });
+      expect(
+        db
+          .prepare(
+            "SELECT event_name_id FROM events WHERE event_id='oneoutbound_click'",
+          )
+          .get(),
+      ).toEqual({ event_name_id: -100 });
+      const now = 1_800_000_000_000;
+      expect(await runLegacyEventCleanup(runtime, now)).toMatchObject({
+        status: "waiting",
+        reason: "runtime_observation_window",
+      });
+      let result;
+      for (let tick = 1; tick <= 48; tick++) {
+        result = await runLegacyEventCleanup(
+          runtime,
+          now + (tick * HOUR_MS) / 2,
+        );
+      }
+      expect(result).toMatchObject({ status: "dropped" });
+      expect(
+        await runLegacyEventCleanup(runtime, now + 25 * HOUR_MS),
+      ).toMatchObject({ status: "absent" });
+    } finally {
+      db.close();
+    }
+  });
+
+  it.each(["compute", "catalog", "publish"])(
+    "restarts a stale %s claim and publishes only canonical history",
+    async (phase) => {
+      const { db, migrate } = fixture();
+      try {
+        const old = Number(
+          db
+            .prepare(
+              "SELECT id FROM event_names WHERE site_pk=1 AND name='outbound_click'",
+            )
+            .get()!.id,
+        );
+        const hour = Math.floor(1_700_000_000_000 / HOUR_MS);
+        const checkpoint = emptyCheckpoint();
+        addEvent(checkpoint, old, { domain: "external.test" });
+        db.prepare(
+          `INSERT INTO event_hourly_aggregation_state
+        (site_pk,aggregated_until_hour,claim_hour,claim_mode,claim_token,lease_expires_at,phase,step,checkpoint_json)
+        VALUES(1,?,?,'repair','prior',9999999999999,?,3,?)`,
+        ).run(hour, hour, phase, serializeCheckpoint(checkpoint));
+        db.prepare(
+          "INSERT INTO event_dirty_hours(site_pk,hour_bucket) VALUES(1,?)",
+        ).run(hour);
+        migrate();
+        migrate();
+        expect(
+          db
+            .prepare(
+              "SELECT phase,fact_revision,lease_expires_at,checkpoint_json FROM event_hourly_aggregation_state WHERE site_pk=1",
+            )
+            .get(),
+        ).toEqual({
+          phase: "compute",
+          fact_revision: 1,
+          lease_expires_at: 0,
+          checkpoint_json: "{}",
+        });
+        const ctx = {
+          db: createDatabaseRuntime(createSqliteD1Database(db)),
+          sitePk: 1,
+          now: (hour + 13) * HOUR_MS,
+          tokens: new Map<number, string>(),
+          newToken: () => "restart",
+        };
+        const steps = [];
+        for (let i = 0; i < 16; i++) {
+          const step = await runAggregationStep(ctx);
+          steps.push(step);
+          if (step === "published") break;
+        }
+        expect(steps.at(-1)).toBe("published");
+        expect(
+          db
+            .prepare(
+              "SELECT event_name_id,event_count FROM event_hourly_rollups WHERE site_pk=1 ORDER BY event_name_id",
+            )
+            .all(),
+        ).toEqual([
+          { event_name_id: -100, event_count: 1 },
+          expect.objectContaining({ event_count: 1 }),
+        ]);
+        expect(
+          db
+            .prepare(
+              "SELECT event_name_id FROM event_hourly_rollups WHERE event_name_id=?",
+            )
+            .get(old),
+        ).toBeUndefined();
+        expect(db.prepare("SELECT * FROM event_dirty_hours").all()).toEqual([]);
+      } finally {
+        db.close();
+      }
+    },
+  );
+
+  it.each([true, false])(
+    "does not restart an hour with incomplete raw history (entirely expired=%s)",
+    (expireAll) => {
+      const { db, migrate } = fixture();
+      try {
+        const hour = Math.floor(1_700_000_000_000 / HOUR_MS);
+        db.prepare(
+          `INSERT INTO event_hourly_rollups
+        (site_pk,event_name_id,hour_bucket,event_count,input_cutoff_ms)
+        SELECT 1,id,?,15,1800000000000 FROM event_names
+        WHERE site_pk=1 AND name='#outbound_click'`,
+        ).run(hour);
+        if (expireAll)
+          db.exec("DELETE FROM events WHERE event_id='one#outbound_click'");
+        db.prepare(
+          `INSERT INTO event_hourly_aggregation_state
+        (site_pk,aggregated_until_hour,claim_hour,claim_mode,claim_token,lease_expires_at,phase)
+        VALUES(1,?,?,'repair','prior',9999999999999,'publish')`,
+        ).run(hour, hour);
+        expect(migrate).toThrow();
+        expect(
+          db.prepare("SELECT event_count FROM event_hourly_rollups").get(),
+        ).toEqual({ event_count: 15 });
+        expect(
+          db
+            .prepare(
+              "SELECT phase,fact_revision FROM event_hourly_aggregation_state WHERE site_pk=1",
+            )
+            .get(),
+        ).toEqual({ phase: "publish", fact_revision: 0 });
+      } finally {
+        db.close();
+      }
+    },
+  );
 
   it("rejects overlap instead of summing non-additive history", () => {
     const { db, migrate } = fixture();

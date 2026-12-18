@@ -12,6 +12,35 @@ SELECT CASE WHEN EXISTS (
   WHERE name.name = 'outbound_click'
 ) THEN json('outbound_rollup_collision') ELSE 1 END;
 
+-- A restart republishes the entire hour. Never let it erase a retained
+-- rollup for a name whose raw facts have already expired.
+SELECT CASE WHEN EXISTS (
+  SELECT 1 FROM event_hourly_aggregation_state state
+  JOIN event_hourly_rollups r ON r.site_pk = state.site_pk AND r.hour_bucket = state.claim_hour
+  WHERE state.claim_token IS NOT NULL
+    AND (
+      SELECT count(*) FROM events e
+      WHERE e.site_pk = r.site_pk
+        AND e.event_name_id = r.event_name_id
+        AND e.occurred_at >= state.claim_hour * 3600000
+        AND e.occurred_at < (state.claim_hour + 1) * 3600000
+        AND e.received_at <= r.input_cutoff_ms
+    ) < r.event_count
+    AND EXISTS (
+      SELECT 1 FROM event_names old
+      WHERE old.site_pk = state.site_pk AND old.name = 'outbound_click'
+        AND (EXISTS (
+          SELECT 1 FROM events e
+          WHERE e.site_pk = state.site_pk AND e.event_name_id = old.id
+            AND e.occurred_at >= state.claim_hour * 3600000
+            AND e.occurred_at < (state.claim_hour + 1) * 3600000
+        ) OR EXISTS (
+          SELECT 1 FROM json_each(state.checkpoint_json, '$.names') entry
+          WHERE entry.key = CAST(old.id AS TEXT)
+        ))
+    )
+) THEN json('outbound_checkpoint_retained_rollup') ELSE 1 END;
+
 INSERT INTO event_property_definitions
   (site_pk, event_name_id, path_id, value_type, discovered_at, enum_state, numeric_rollup_from_hour)
 SELECT d.site_pk, -100, d.path_id, d.value_type, d.discovered_at, d.enum_state, d.numeric_rollup_from_hour
@@ -45,6 +74,26 @@ SELECT CASE WHEN EXISTS (
 UPDATE event_payload_indexes AS i SET event_name_id = -100
 WHERE (i.site_pk, i.event_name_id) IN (
   SELECT site_pk, id FROM event_names WHERE name = 'outbound_click' AND site_pk IS NOT NULL
+);
+
+-- Keep the hour/mode, watermark and any dirty marker. Invalidate stale
+-- CAS and lease together so restart computes against the migrated facts.
+UPDATE event_hourly_aggregation_state AS state
+SET fact_revision = fact_revision + 1, step = 0, phase = 'compute',
+    cursor_occurred_at = NULL, cursor_event_pk = NULL, checkpoint_json = '{}',
+    lease_expires_at = 0, backoff_until = NULL
+WHERE claim_token IS NOT NULL AND EXISTS (
+  SELECT 1 FROM event_names old
+  WHERE old.site_pk = state.site_pk AND old.name = 'outbound_click'
+    AND (EXISTS (
+      SELECT 1 FROM events e
+      WHERE e.site_pk = state.site_pk AND e.event_name_id = old.id
+        AND e.occurred_at >= state.claim_hour * 3600000
+        AND e.occurred_at < (state.claim_hour + 1) * 3600000
+    ) OR EXISTS (
+      SELECT 1 FROM json_each(state.checkpoint_json, '$.names') entry
+      WHERE entry.key = CAST(old.id AS TEXT)
+    ))
 );
 
 UPDATE events AS e SET event_name_id = -100
