@@ -1,6 +1,15 @@
-import { type DatasetRow, datasetValue } from "@/lib/analytics/dataset";
+import {
+  createDatasetKey,
+  type DatasetRow,
+  datasetValue,
+} from "@/lib/analytics/dataset";
+import type { DataPolarity } from "@/lib/custom-dashboards/contract/definitions";
 import { intlLocale } from "@/lib/dashboard/format";
 
+import {
+  chartReferenceLabels,
+  chartReferenceRows,
+} from "./canvas-chart-chrome";
 import type { CanvasPlotProps } from "./canvas-render";
 import {
   type CanvasBoundField,
@@ -20,7 +29,7 @@ export function number(field: CanvasBoundField | undefined, row: DatasetRow) {
     : null;
 }
 export function label(
-  props: CanvasPlotProps,
+  props: Pick<CanvasPlotProps, "model" | "locale">,
   f: CanvasBoundField | undefined,
   row: DatasetRow,
 ) {
@@ -35,6 +44,71 @@ export function label(
 }
 export function role(props: CanvasPlotProps, key: string) {
   return props.model.roles[key]?.[0];
+}
+
+/** What the reference readers need: the data table has no card size. */
+type ReferenceProps = Pick<CanvasPlotProps, "model" | "locale" | "messages">;
+
+/**
+ * The reference-period twin of a bound field: the field at the same role and
+ * position in referenceRoles. The header comparison reruns the card's own
+ * query over the reference window, so rows keep their keys.
+ */
+export function referenceTwin(
+  props: Pick<CanvasPlotProps, "model">,
+  field: CanvasBoundField | undefined,
+): CanvasBoundField | undefined {
+  if (!field) return undefined;
+  for (const [name, list] of Object.entries(props.model.roles)) {
+    const index = list.indexOf(field);
+    if (index >= 0) return props.model.referenceRoles[name]?.[index];
+  }
+  return undefined;
+}
+
+export interface ReferenceCell {
+  readonly value: number;
+  /** The value as the card formats it, for tooltips. */
+  readonly text: string;
+}
+
+/** Reference values of a field by row key; null when nothing is compared. */
+export function referenceByRow(
+  props: ReferenceProps,
+  field: CanvasBoundField | undefined,
+): ReadonlyMap<string, ReferenceCell> | null {
+  const twin = referenceTwin(props, field);
+  if (!twin) return null;
+  const out = new Map<string, ReferenceCell>();
+  for (const row of twin.dataset.rows) {
+    const value = number(twin, row);
+    if (value !== null)
+      out.set(createDatasetKey(row.key), {
+        value,
+        text: label(props, twin, row),
+      });
+  }
+  return out;
+}
+
+/** Tooltip rows for a compared mark (previous value, then the change). */
+export function referenceTipRows(
+  props: ReferenceProps,
+  key: string,
+  current: number,
+  reference: ReferenceCell | undefined,
+  color: string,
+  polarity: DataPolarity = "neutral",
+) {
+  return chartReferenceRows(
+    key,
+    current,
+    reference?.value,
+    () => reference?.text ?? "",
+    chartReferenceLabels(props.messages),
+    color,
+    polarity,
+  );
 }
 export function options(props: CanvasPlotProps) {
   return props.model.visual.mode === "preset" ? props.model.visual.options : {};

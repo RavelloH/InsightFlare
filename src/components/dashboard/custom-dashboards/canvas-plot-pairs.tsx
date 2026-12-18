@@ -22,12 +22,20 @@ import {
   ChartTooltipBox,
   useChartAnimation,
 } from "./canvas-chart-chrome";
-import { canvasCategoryAppearance, resolveCanvasColor } from "./canvas-palette";
+import { canvasMetricPolarity } from "./canvas-metric-presentation";
+import {
+  canvasCategoryAppearance,
+  canvasComparisonColor,
+  resolveCanvasColor,
+} from "./canvas-palette";
 import {
   dataCap,
   label,
   number,
   range,
+  referenceByRow,
+  type ReferenceCell,
+  referenceTipRows,
   role,
   selectCategory,
   tickLabel,
@@ -45,6 +53,7 @@ import {
   PlotTipBox,
   plotValueAxis,
 } from "./canvas-plot-recharts-kit";
+import { SVG_MARK_GAP } from "./canvas-plot-svg-kit";
 import type { CanvasPlotProps } from "./canvas-render";
 import {
   type CanvasBoundField,
@@ -56,6 +65,8 @@ const PRIMARY = resolveCanvasColor();
 // Gold stays reserved for the header's period comparison, so a card's own
 // "before" end starts grey.
 const NEUTRAL = resolveCanvasColor({ kind: "semanticRole", role: "neutral" });
+/** The header comparison's previous period: the middle gold. */
+const COMPARISON = canvasComparisonColor(0, 1);
 const DOT = 3;
 
 export interface CanvasPairsRow {
@@ -67,6 +78,11 @@ export interface CanvasPairsRow {
   readonly b: number;
   /** [a, b] sorted, for the range bar that carries each row. */
   readonly range: readonly [number, number];
+  /**
+   * The previous period under the header comparison: a lollipop's value as
+   * [value, value], or a range bar's [lower, upper].
+   */
+  readonly reference?: readonly [number, number];
   readonly color: string;
   readonly tip: PlotTip;
   readonly select: Selection;
@@ -145,10 +161,53 @@ export function canvasPairsScene(
   });
   if (mode === "range-bar" && all.some(({ a, b }) => a > b)) return null;
   const shown = all.slice(0, dataCap(props, 16));
+  // Lollipop and range bar take the header comparison; slope and dumbbell
+  // already compare two sides of their own.
+  const compared = mode === "lollipop" || mode === "range-bar";
+  const previousA = compared ? referenceByRow(props, before) : null;
+  const previousB = compared && after ? referenceByRow(props, after) : null;
+  const previousOf = (row: DatasetRow) => {
+    const key = createDatasetKey(row.key);
+    const a = previousA?.get(key);
+    const b = after ? previousB?.get(key) : a;
+    return { a, b };
+  };
+  const referenceOf = (row: DatasetRow) => {
+    const { a, b } = previousOf(row);
+    return a && b
+      ? ([Math.min(a.value, b.value), Math.max(a.value, b.value)] as const)
+      : undefined;
+  };
   const domain = range(
-    all.flatMap(({ a, b }) => [a, b]),
+    all.flatMap(({ row, a, b }) => [a, b, ...(referenceOf(row) ?? [])]),
     mode === "lollipop",
   );
+  /** The previous-period rows under each measure's own tooltip row. */
+  const tipRows = (
+    row: DatasetRow,
+    a: number,
+    b: number,
+  ): readonly PlotTip["rows"][] => {
+    if (!previousA) return [];
+    const previous = previousOf(row);
+    const rowsOf = (
+      field: CanvasBoundField,
+      current: number,
+      cell: ReferenceCell | undefined,
+    ) =>
+      referenceTipRows(
+        props,
+        field.ref.fieldId,
+        current,
+        cell,
+        COMPARISON,
+        canvasMetricPolarity(field, props.model.visual, props.model.legacy),
+      );
+    return [
+      rowsOf(before, a, previous.a),
+      after ? rowsOf(after, b, previous.b) : [],
+    ];
+  };
   return {
     mode,
     // Nice-rounded only, as before: latency ranges should not dip below 0.
@@ -171,14 +230,23 @@ export function canvasPairsScene(
             ).color
           : PRIMARY;
       const title = label(props, cat, row);
+      const tip = tipOf(props, title, row, [before, after], color);
+      const extra = tipRows(row, a, b);
       return {
         key: createDatasetKey(row.key),
         label: mode === "slope" ? title : tickLabel(props, cat, row),
         a,
         b,
         range: a <= b ? [a, b] : [b, a],
+        reference: referenceOf(row),
         color,
-        tip: tipOf(props, title, row, [before, after], color),
+        tip: {
+          title,
+          rows: tip.rows.flatMap((entry, index) => [
+            entry,
+            ...(extra[index] ?? []),
+          ]),
+        },
         select: selectCategory(cat, row),
       };
     }),
@@ -191,31 +259,67 @@ interface BarShapeProps {
   readonly width?: number;
   readonly height?: number;
   readonly payload?: CanvasPairsRow;
+  readonly background?: { readonly x?: number; readonly width?: number };
 }
 
 /**
  * Marks drawn over each row's bar slot: a plain bar for the range bar, a
- * stem with end dots for the lollipop and dumbbell.
+ * stem with end dots for the lollipop and dumbbell. Under the header
+ * comparison a range bar gains a thin gold bar beneath for the previous
+ * period, and a lollipop a hollow gold dot at its previous value.
  */
-function pairShape(mode: CanvasPairsScene["mode"], paired: boolean) {
-  return function PairMark({
-    x = 0,
-    y = 0,
-    width = 0,
-    height = 0,
-    payload,
-  }: BarShapeProps) {
+function pairShape(
+  mode: CanvasPairsScene["mode"],
+  paired: boolean,
+  domain: readonly [number, number],
+) {
+  return function PairMark(raw: unknown) {
+    const {
+      x = 0,
+      y = 0,
+      width = 0,
+      height = 0,
+      payload,
+      background,
+    } = raw as BarShapeProps;
     if (!payload) return <g />;
-    if (mode === "range-bar")
+    const span = domain[1] - domain[0] || 1;
+    const previous =
+      payload.reference &&
+      background?.x !== undefined &&
+      background.width !== undefined
+        ? payload.reference.map(
+            (value) =>
+              (background.x ?? 0) +
+              ((value - domain[0]) / span) * (background.width ?? 0),
+          )
+        : null;
+    if (mode === "range-bar") {
+      // The current bar keeps two thirds of its band; the gold one sits under.
+      const current = previous
+        ? Math.max(2, Math.round(height * 0.64))
+        : height;
       return (
-        <rect
-          x={x}
-          y={y}
-          width={Math.max(1, width)}
-          height={height}
-          fill={PRIMARY}
-        />
+        <g>
+          <rect
+            x={x}
+            y={y}
+            width={Math.max(1, width)}
+            height={current}
+            fill={PRIMARY}
+          />
+          {previous ? (
+            <rect
+              x={previous[0]}
+              y={y + current + 1}
+              width={Math.max(1, (previous[1] ?? 0) - (previous[0] ?? 0))}
+              height={Math.max(2, height - current - 1)}
+              fill={COMPARISON}
+            />
+          ) : null}
+        </g>
       );
+    }
     const at = (value: number) => (value === payload.range[0] ? x : x + width);
     const cy = y + height / 2;
     const ax = at(payload.a),
@@ -231,6 +335,16 @@ function pairShape(mode: CanvasPairsScene["mode"], paired: boolean) {
           stroke={stem}
           strokeWidth={CHART_STROKE_WIDTH}
         />
+        {previous && mode === "lollipop" ? (
+          <circle
+            cx={previous[0]}
+            cy={cy}
+            r={DOT}
+            fill={SVG_MARK_GAP}
+            stroke={COMPARISON}
+            strokeWidth={CHART_STROKE_WIDTH}
+          />
+        ) : null}
         <circle cx={ax} cy={cy} r={DOT} fill={stem} />
         {paired ? <circle cx={bx} cy={cy} r={DOT} fill={PRIMARY} /> : null}
       </g>
@@ -348,8 +462,8 @@ function BandChart({
     [categoryWidth, labels],
   );
   const shape = useMemo(
-    () => pairShape(scene.mode, scene.paired),
-    [scene.mode, scene.paired],
+    () => pairShape(scene.mode, scene.paired, scene.axis.domain),
+    [scene.mode, scene.paired, scene.axis.domain],
   );
   const bar = scene.mode === "range-bar";
   return (

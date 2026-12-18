@@ -28,7 +28,12 @@ import {
   CanvasReferenceBars,
   CanvasReferenceChange,
 } from "./canvas-metric-presentation";
-import { canvasLegacySeriesColor, resolveCanvasColor } from "./canvas-palette";
+import {
+  canvasComparisonColor,
+  canvasLegacySeriesColor,
+  resolveCanvasColor,
+} from "./canvas-palette";
+import { referenceByRow, type ReferenceCell } from "./canvas-plot-fields";
 import {
   CanvasLegacyCategoryBar,
   CanvasLegacyCategoryRadar,
@@ -1045,12 +1050,18 @@ function rawGrid(
   return rows;
 }
 
+/** A ranking's previous length: a thin gold line along the row's foot. */
+const TABLE_REFERENCE = canvasComparisonColor(0, 1);
+
 export function CanvasDataTable({
   model,
   locale,
   messages,
   focus = false,
-}: Pick<CanvasPlotProps, "model" | "locale" | "messages" | "focus">) {
+  size,
+}: Pick<CanvasPlotProps, "model" | "locale" | "messages" | "focus"> & {
+  readonly size?: CanvasPlotProps["size"];
+}) {
   const [page, setPage] = useState(0);
   const [group, setGroup] = useState("");
   const groups = useMemo(
@@ -1076,6 +1087,19 @@ export function CanvasDataTable({
         : [],
     [dataset, fields, model.presetId],
   );
+  // Under the header comparison each measure gains a change column; a
+  // one-column card keeps only the first so the values stay readable.
+  const narrow = size === "cube" || size === "tall";
+  const previous = useMemo(() => {
+    const out = new Map<string, ReadonlyMap<string, ReferenceCell>>();
+    if (!fields || active?.reference) return out;
+    for (const field of fields) {
+      if (field.column.role !== "measure" || (narrow && out.size)) continue;
+      const cells = referenceByRow({ model, locale, messages }, field);
+      if (cells) out.set(field.ref.fieldId, cells);
+    }
+    return out;
+  }, [fields, active?.reference, narrow, model, locale, messages]);
   const displayLimit =
     model.visual.mode === "preset"
       ? model.visual.options.displayLimit
@@ -1101,13 +1125,51 @@ export function CanvasDataTable({
     const n = canvasNumber(canvasFieldValue(barField, row), barField.column);
     return n && n.value > 0 ? n.value : 0;
   };
-  const barMax = barField ? Math.max(0, ...limited.map(barValue)) : 0;
+  const barPrevious = (row: DatasetRow) => {
+    const cell = barField
+      ? previous.get(barField.ref.fieldId)?.get(createDatasetKey(row.key))
+      : undefined;
+    return cell && cell.value > 0 ? cell.value : 0;
+  };
+  const barMax = barField
+    ? Math.max(
+        0,
+        ...limited.flatMap((row) => [barValue(row), barPrevious(row)]),
+      )
+    : 0;
+  // Each compared measure is followed by its change column.
+  const columns = fields.flatMap((f, index) => [
+    { key: f.ref.fieldId, field: f, index, change: false },
+    ...(previous.has(f.ref.fieldId)
+      ? [{ key: `${f.ref.fieldId}:change`, field: f, index, change: true }]
+      : []),
+  ]);
   const edge = (index: number) =>
     index === 0
       ? "pl-4 pr-2"
-      : index === fields.length - 1
+      : index === columns.length - 1
         ? "pl-2 pr-4"
         : "px-2";
+  const barStyle = (row: DatasetRow) => {
+    if (barMax <= 0) return undefined;
+    const share = (value: number) => ((value / barMax) * 100).toFixed(2);
+    const prior = barPrevious(row);
+    const muted = "linear-gradient(90deg, var(--muted) 0%, var(--muted) 100%)";
+    const gold = `linear-gradient(90deg, ${TABLE_REFERENCE} 0%, ${TABLE_REFERENCE} 100%)`;
+    return prior > 0
+      ? {
+          backgroundImage: `${gold}, ${muted}`,
+          backgroundSize: `${share(prior)}% 2px, ${share(barValue(row))}% 100%`,
+          backgroundPosition: "left bottom, left top",
+          backgroundRepeat: "no-repeat",
+        }
+      : {
+          backgroundImage: muted,
+          backgroundSize: `${share(barValue(row))}% 100%`,
+          backgroundPosition: "left top",
+          backgroundRepeat: "no-repeat",
+        };
+  };
   return (
     <div className="min-h-0 flex-1 overflow-auto pb-3">
       {groups.length > 1 ? (
@@ -1134,19 +1196,19 @@ export function CanvasDataTable({
       >
         <thead>
           <tr>
-            {fields.map((f, index) => (
+            {columns.map(({ key, field: f, index, change }, at) => (
               <th
-                key={f.ref.fieldId}
+                key={key}
                 scope="col"
                 className={cn(
                   "sticky top-0 z-[1] h-8 whitespace-nowrap border-b border-border bg-card font-medium",
-                  edge(index),
-                  f.column.role === "measure" && index > 0
+                  edge(at),
+                  change || (f.column.role === "measure" && index > 0)
                     ? "text-right text-muted-foreground"
                     : "text-left",
                 )}
               >
-                {f.column.label}
+                {change ? messages.common.change : f.column.label}
               </th>
             ))}
           </tr>
@@ -1158,20 +1220,37 @@ export function CanvasDataTable({
               <tr
                 key={createDatasetKey(row.key)}
                 className="border-b border-border transition-colors last:border-0 hover:bg-muted/50"
-                style={
-                  barMax > 0
-                    ? {
-                        backgroundImage:
-                          "linear-gradient(90deg, var(--muted) 0%, var(--muted) 100%)",
-                        backgroundSize: `${((barValue(row) / barMax) * 100).toFixed(2)}% 100%`,
-                        backgroundPosition: "left top",
-                        backgroundRepeat: "no-repeat",
-                      }
-                    : undefined
-                }
+                style={barStyle(row)}
               >
-                {fields.map((f, index) => {
+                {columns.map(({ key, field: f, index, change }, at) => {
                   const cell = canvasFieldValue(f, row);
+                  if (change) {
+                    const prior = previous
+                      .get(f.ref.fieldId)
+                      ?.get(createDatasetKey(row.key));
+                    return (
+                      <td
+                        key={key}
+                        className={cn("py-2 text-right leading-5", edge(at))}
+                      >
+                        <CanvasReferenceChange
+                          current={canvasNumber(cell, f.column)?.value}
+                          reference={prior?.value}
+                          label={
+                            prior
+                              ? `${messages.dashboardHeader.previousPeriod} ${prior.text}`
+                              : undefined
+                          }
+                          fresh={messages.customDashboards.card.newInPeriod}
+                          polarity={canvasMetricPolarity(
+                            f,
+                            model.visual,
+                            model.legacy,
+                          )}
+                        />
+                      </td>
+                    );
+                  }
                   const text = formatCanvasFieldCell(
                     cell,
                     locale,
@@ -1181,7 +1260,7 @@ export function CanvasDataTable({
                   const exact = canvasRawNumericLabel(cell, f);
                   return (
                     <HoverHint
-                      key={f.ref.fieldId}
+                      key={key}
                       content={exact ?? text}
                       whenTruncated={exact == null || exact === text}
                     >
@@ -1189,7 +1268,7 @@ export function CanvasDataTable({
                         data-value-state={cell.kind}
                         className={cn(
                           "max-w-60 truncate py-2 leading-5",
-                          edge(index),
+                          edge(at),
                           f.column.role === "measure" &&
                             index > 0 &&
                             "text-right font-mono",
@@ -1271,7 +1350,12 @@ function PivotPlot(props: CanvasPlotProps) {
     return <NoPlot props={props} />;
   const pivRows = new Map<
     string,
-    { label: string; cells: Map<string, DatasetValue[]> }
+    {
+      label: string;
+      cells: Map<string, DatasetValue[]>;
+      /** The source row of each cell, to find its reference twin. */
+      keys: Map<string, string>;
+    }
   >();
   const pivCols = new Map<string, string>();
   for (const row of dataset.rows) {
@@ -1280,12 +1364,14 @@ function PivotPlot(props: CanvasPlotProps) {
     const entry = pivRows.get(rk) ?? {
       label: rowFields.map((f) => legend(props, f, row)).join(" · "),
       cells: new Map(),
+      keys: new Map(),
     };
     if (entry.cells.has(ck)) return <NoPlot props={props} />;
     entry.cells.set(
       ck,
       valueFields.map((f) => canvasFieldValue(f, row)),
     );
+    entry.keys.set(ck, createDatasetKey(row.key));
     pivRows.set(rk, entry);
     pivCols.set(
       ck,
@@ -1303,6 +1389,35 @@ function PivotPlot(props: CanvasPlotProps) {
   const totals = proof.includes(true);
   const showCols = cols.slice(0, props.focus ? 50 : 12);
   const showRows = [...pivRows.entries()].slice(0, props.focus ? 100 : 30);
+  // Under the header comparison a cell's tooltip carries its previous value.
+  const previous = valueFields.map((f) => referenceByRow(props, f));
+  const previousHint = (
+    f: CanvasBoundField,
+    index: number,
+    cell: DatasetValue,
+    rowKey: string | undefined,
+  ) => {
+    const prior = rowKey ? previous[index]?.get(rowKey) : undefined;
+    if (!previous[index]) return null;
+    return (
+      <span className="flex items-center gap-2">
+        <span>
+          {props.messages.dashboardHeader.previousPeriod}{" "}
+          <span className="font-mono">{prior?.text ?? "–"}</span>
+        </span>
+        <CanvasReferenceChange
+          current={canvasNumber(cell, f.column)?.value}
+          reference={prior?.value}
+          fresh={props.messages.customDashboards.card.newInPeriod}
+          polarity={canvasMetricPolarity(
+            f,
+            props.model.visual,
+            props.model.legacy,
+          )}
+        />
+      </span>
+    );
+  };
   return (
     <div className="min-h-0 flex-1 overflow-auto px-3 pb-3">
       <table
@@ -1353,18 +1468,22 @@ function PivotPlot(props: CanvasPlotProps) {
                     kind: "missing" as const,
                   };
                   return (
-                    <td
+                    <HoverHint
                       key={`${ck}${f.ref.fieldId}`}
-                      data-value-state={cell.kind}
-                      className="px-2 py-1 text-right"
+                      content={previousHint(f, i, cell, row.keys.get(ck))}
                     >
-                      {formatCanvasFieldCell(
-                        cell,
-                        props.locale,
-                        f,
-                        props.model.visual,
-                      )}
-                    </td>
+                      <td
+                        data-value-state={cell.kind}
+                        className="px-2 py-1 text-right"
+                      >
+                        {formatCanvasFieldCell(
+                          cell,
+                          props.locale,
+                          f,
+                          props.model.visual,
+                        )}
+                      </td>
+                    </HoverHint>
                   );
                 }),
               )}

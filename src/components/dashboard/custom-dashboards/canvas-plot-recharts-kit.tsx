@@ -5,6 +5,7 @@ import {
   ChartLegend,
   type ChartLegendItem,
   ChartTooltipBox,
+  type ChartValueTone,
 } from "./canvas-chart-chrome";
 import { padded, type selectCategory } from "./canvas-plot-fields";
 import { svgFit, svgNiceTicks, svgTextWidth } from "./canvas-plot-svg-kit";
@@ -23,6 +24,7 @@ export interface PlotTip {
     readonly label: string;
     readonly value: string;
     readonly color: string;
+    readonly tone?: ChartValueTone;
   }[];
 }
 

@@ -9,6 +9,7 @@ import {
   ComposedChart,
   LabelList,
   Line,
+  Rectangle,
   ReferenceLine,
   Scatter,
   XAxis,
@@ -38,6 +39,8 @@ import {
   chartGradientDefs,
   chartGradientId,
   ChartLegend,
+  chartReferenceLabels,
+  chartReferenceRows,
   chartShowsAxes,
   ChartTooltipBox,
   type ChartValueUnit,
@@ -47,6 +50,7 @@ import {
   useChartAnimation,
 } from "./canvas-chart-chrome";
 import { canvasCopy } from "./canvas-editor-copy";
+import { canvasMetricPolarity } from "./canvas-metric-presentation";
 import {
   canvasCategoryPalette,
   canvasComparisonColor,
@@ -55,6 +59,7 @@ import {
   canvasSlotColor,
   resolveCanvasColor,
 } from "./canvas-palette";
+import { referenceByRow, type ReferenceCell } from "./canvas-plot-fields";
 import {
   canvasEncodingScale,
   type CanvasScaleKind,
@@ -102,6 +107,8 @@ interface Layer {
   /** Monotone curve through the points (interpolation "monotone"). */
   readonly smooth?: boolean;
   readonly overlay?: boolean;
+  /** A category bar's previous period, read through its own layer's tooltip. */
+  readonly referenceOf?: string;
   readonly dynamic?: ReadonlyMap<
     Scalar,
     {
@@ -131,6 +138,12 @@ interface Plane {
   >;
   readonly reverse?: boolean;
   readonly stack?: "expand" | "wiggle" | "none";
+  /**
+   * Previous-period values of category bars by [x, layer]. `tick` bars carry
+   * a gold tick at `mark`, measured like the bar: `below` and `mark` in the
+   * bar's own units, `scale` turning its raw value into them.
+   */
+  readonly referenceMarks?: ReadonlyMap<string, ReferenceMark>;
   readonly axisOptions?: Readonly<
     Partial<
       Record<
@@ -142,6 +155,22 @@ interface Plane {
       >
     >
   >;
+}
+
+interface ComparedBar {
+  readonly id: Scalar;
+  readonly layer: string;
+  readonly value: number;
+  readonly cell?: ReferenceCell;
+}
+
+interface ReferenceMark {
+  readonly cell?: ReferenceCell;
+  readonly color: string;
+  readonly tick: boolean;
+  readonly below: number;
+  readonly mark: number;
+  readonly scale: number;
 }
 
 const COMPARISON = resolveCanvasColor({
@@ -305,6 +334,96 @@ function xKey(cell: DatasetValue, isTime: boolean) {
     : createDatasetKey([cell]);
 }
 
+/**
+ * Where each category bar's previous period lands. A lone bar reads it from
+ * the gold bar beside it; grouped and stacked bars get a gold tick at the
+ * previous value, or at the previous running total when stacked (as a share
+ * of the previous total when the stack is a percent one).
+ */
+function categoryReferenceMarks(
+  compared: readonly ComparedBar[],
+  layers: readonly Layer[],
+  mode: unknown,
+): ReadonlyMap<string, ReferenceMark> | undefined {
+  if (!compared.length) return undefined;
+  const order = layers.filter((layer) => !layer.overlay).map(({ key }) => key);
+  const stacked = mode === "stacked" || mode === "percent";
+  const percent = mode === "percent";
+  const byX = new Map<Scalar, ComparedBar[]>();
+  for (const entry of compared)
+    byX.set(entry.id, [...(byX.get(entry.id) ?? []), entry]);
+  const out = new Map<string, ReferenceMark>();
+  for (const [id, entries] of byX) {
+    entries.sort((a, b) => order.indexOf(a.layer) - order.indexOf(b.layer));
+    const total = entries.reduce((sum, { value }) => sum + value, 0);
+    const priorTotal = entries.reduce(
+      (sum, { cell }) => sum + (cell?.value ?? 0),
+      0,
+    );
+    if (percent && !(total > 0 && priorTotal > 0)) continue;
+    let below = 0,
+      prior = 0;
+    for (const [index, entry] of entries.entries()) {
+      prior += entry.cell?.value ?? 0;
+      // A percent stack always tops out at 100%: its last tick says nothing.
+      const last = percent && index === entries.length - 1;
+      out.set(JSON.stringify([id, entry.layer]), {
+        cell: entry.cell,
+        color: canvasComparisonColor(order.indexOf(entry.layer), order.length),
+        tick: mode !== "single" && entry.cell !== undefined && !last,
+        below: stacked ? (percent ? below / total : below) : 0,
+        mark: stacked
+          ? percent
+            ? prior / priorTotal
+            : prior
+          : (entry.cell?.value ?? 0),
+        scale: percent ? 1 / total : 1,
+      });
+      below += entry.value;
+    }
+  }
+  return out.size ? out : undefined;
+}
+
+/** A bar that also carries a gold tick at its previous period. */
+function tickedBar(marks: ReadonlyMap<string, ReferenceMark>, layer: string) {
+  return function TickedBar(raw: unknown) {
+    const shape = raw as {
+      x?: number;
+      y?: number;
+      width?: number;
+      height?: number;
+      payload?: Record<string, unknown>;
+    };
+    const { x = 0, y = 0, width = 0, height = 0, payload } = shape;
+    const original = payload?.__canvasOriginalX;
+    const value = payload?.[layer];
+    const entry =
+      typeof original === "number" || typeof original === "string"
+        ? marks.get(JSON.stringify([original, layer]))
+        : undefined;
+    const size = typeof value === "number" ? value * (entry?.scale ?? 1) : 0;
+    if (!entry?.tick || !(size > 0) || !(height > 0))
+      return <Rectangle {...(raw as object)} />;
+    const unit = height / size;
+    const at = y + height + entry.below * unit - entry.mark * unit;
+    return (
+      <g>
+        <Rectangle {...(raw as object)} />
+        <line
+          x1={x - 2}
+          x2={x + width + 2}
+          y1={at}
+          y2={at}
+          stroke={entry.color}
+          strokeWidth={CHART_STROKE_WIDTH}
+          strokeLinecap="round"
+        />
+      </g>
+    );
+  };
+}
+
 function presetPlane(props: CanvasPlotProps): Plane | null {
   const { model } = props;
   if (model.visual.mode !== "preset") return null;
@@ -325,6 +444,7 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
   const labels = new Map<Scalar, string>();
   const exact = new Map<string, string>();
   const layers: Layer[] = [];
+  const compared: ComparedBar[] = [];
   const set = (key: Scalar, column: string, value: Point | null) => {
     const item = allRows.get(key) ?? { x: key };
     if (Object.hasOwn(item, column)) return false;
@@ -441,6 +561,8 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
       const domain = xFieldFor(x, v, model.legacy ?? false);
       if (!base || !domain || (series && series.dataset !== v.dataset))
         return null;
+      // Category bars keep their row keys in the reference window.
+      const prior = isTime ? null : referenceByRow(props, v);
       const named = new Map<string, Layer>();
       if (!series)
         layers.push({
@@ -479,6 +601,13 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
         const value = plotValue(v, row);
         if (enforceStack && value != null && value < 0) return null;
         if (!set(id, layer.key, value)) return null;
+        if (prior)
+          compared.push({
+            id,
+            layer: layer.key,
+            value: typeof value === "number" ? value : 0,
+            cell: prior.get(createDatasetKey(row.key)),
+          });
         exact.set(
           JSON.stringify([id, layer.key]),
           formatCanvasFieldCell(
@@ -488,6 +617,28 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
             props.model.visual,
           ),
         );
+      }
+      // A lone category bar gains a gold bar beside it for the previous period.
+      if (prior && !series) {
+        const key = `ref${idx}`;
+        const color =
+          values.length > 1
+            ? canvasComparisonColor(idx, values.length)
+            : COMPARISON;
+        for (const entry of compared) {
+          if (entry.layer !== base.key || !entry.cell) continue;
+          set(entry.id, key, entry.cell.value);
+          exact.set(JSON.stringify([entry.id, key]), entry.cell.text);
+        }
+        layers.push({
+          ...base,
+          key,
+          mark: "bar",
+          overlay: true,
+          referenceOf: base.key,
+          color,
+          label: `${base.label} · −`,
+        });
       }
       const ref = model.referenceRoles.value?.[idx];
       if (!series && isTime && ref) {
@@ -552,6 +703,11 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
       }
     }
   }
+  const referenceMarks = categoryReferenceMarks(
+    compared,
+    layers,
+    series ? options.stack : "single",
+  );
   const rows = [...allRows.values()];
   if (isTime) rows.sort((a, b) => Number(a.x) - Number(b.x));
   const limited =
@@ -565,6 +721,7 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
     exact,
     temporal: isTime,
     xField: x,
+    referenceMarks,
     reverse: preset === "bump",
     stack:
       preset === "streamgraph" || options.stack === "stream"
@@ -974,6 +1131,19 @@ function AxisChart({
   const visible = plane.stack
     ? plane.layers
     : plane.layers.filter(({ key }) => !hidden.has(key));
+  // A category bar's gold twin speaks through its own bar's tooltip rows.
+  const referenceLayers = new Set(
+    plane.layers.flatMap((l) => (l.referenceOf ? [l.key] : [])),
+  );
+  const referenceLabels = chartReferenceLabels(props.messages);
+  const valueField = props.model.roles.value?.[0];
+  const polarity = valueField
+    ? canvasMetricPolarity(
+        valueField,
+        props.model.visual,
+        props.model.legacy ?? false,
+      )
+    : "neutral";
   const left =
     visible.some(({ axis }) => axis === "left") ||
     plane.referenceLines?.some(({ axis }) => axis === "left");
@@ -1185,20 +1355,38 @@ function AxisChart({
                     title={projectedXTick(label as Scalar)}
                     rows={payload.flatMap((item) => {
                       const key = String(item.dataKey);
-                      if (item.value == null || hidden.has(key)) return [];
+                      if (
+                        item.value == null ||
+                        hidden.has(key) ||
+                        referenceLayers.has(key)
+                      )
+                        return [];
+                      const at = JSON.stringify([
+                        rawX.get(label as Scalar) ?? label,
+                        key,
+                      ]);
+                      const prior = plane.referenceMarks?.get(at);
+                      const current = (
+                        item.payload as Record<string, unknown> | undefined
+                      )?.[key];
                       return [
                         {
                           key,
                           label: config[key]?.label ?? key,
                           color: colorOf.get(key) ?? String(item.color),
-                          value:
-                            plane.exact.get(
-                              JSON.stringify([
-                                rawX.get(label as Scalar) ?? label,
-                                key,
-                              ]),
-                            ) ?? String(item.value),
+                          value: plane.exact.get(at) ?? String(item.value),
                         },
+                        ...(prior && typeof current === "number"
+                          ? chartReferenceRows(
+                              key,
+                              current,
+                              prior.cell?.value,
+                              () => prior.cell?.text ?? "",
+                              referenceLabels,
+                              prior.color,
+                              polarity,
+                            )
+                          : []),
                       ];
                     })}
                   />
@@ -1247,6 +1435,11 @@ function AxisChart({
                   opacity={alpha}
                   stackId={stack}
                   maxBarSize={CHART_MAX_BAR_SIZE}
+                  shape={
+                    plane.referenceMarks && !l.overlay
+                      ? tickedBar(plane.referenceMarks, key)
+                      : undefined
+                  }
                   {...animation}
                 >
                   {labelsFor(l, Boolean(stack))}

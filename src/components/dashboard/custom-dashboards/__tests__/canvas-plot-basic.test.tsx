@@ -17,8 +17,11 @@ import { presetVisualizationSchema } from "@/lib/custom-dashboards/contract/visu
 import type { AppMessages } from "@/lib/i18n/messages";
 
 const messages = {
-  common: { noData: "Empty" },
-  customDashboards: { card: { unsupported: "Unsupported" } },
+  common: { noData: "Empty", change: "Change" },
+  dashboardHeader: { previousPeriod: "Previous" },
+  customDashboards: {
+    card: { unsupported: "Unsupported", newInPeriod: "New" },
+  },
 } as AppMessages;
 const measure: DatasetColumn = {
   id: "v",
@@ -93,6 +96,10 @@ describe("Canvas Focus details and pivot totals", () => {
         ),
       );
       expect(el.querySelector("td")?.textContent).toBe("12");
+      // The header comparison adds a change column beside the value.
+      expect(
+        Array.from(el.querySelectorAll("th")).map((th) => th.textContent),
+      ).toContain("Change");
       const next = Array.from(el.querySelectorAll("button")).find(
         (button) => button.textContent === "Current 2",
       );
