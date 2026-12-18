@@ -464,9 +464,7 @@ describe("edge script endpoint", () => {
           makeEnv({ MAIN_SECRET: "main-secret", ...rollout }),
         );
         expect(response.headers.get("x-insightflare-sdk")).toMatch(/^7;/);
-        expect(response.headers.has("x-insightflare-collect-token")).toBe(
-          true,
-        );
+        expect(response.headers.has("x-insightflare-collect-token")).toBe(true);
       }
       expect(readDirect).toHaveBeenCalledTimes(4);
     });

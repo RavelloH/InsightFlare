@@ -335,7 +335,6 @@ export async function handleSubmitRequest(
 ): Promise<Response> {
   const origin = originOf(request);
 
-
   // Stage 1: public validation. All-or-nothing for the whole batch.
   const read = await readBatch(request);
   if (!read.ok) {

@@ -173,17 +173,20 @@ describe("/submit version-independent contract", () => {
     { TRACKER_SDK: "v6" },
     { TRACKER_SDK: "v7", INGEST_ENGINE: "v1" },
     { TRACKER_SDK: "v7", INGEST_ENGINE_V2_SITES: "another-site" },
-  ])("keeps preflight and authenticated submits available: %j", async (legacy) => {
-    const config = { ...env, TRACKER_SDK: undefined, ...legacy } as never;
-    const preflight = await handleSubmitOptionsRequest(
-      new Request("https://collector.test/submit", { method: "OPTIONS" }),
-      config,
-    );
-    expect(preflight.status).toBe(204);
-    const response = await handleSubmitRequest(req(await batch()), config);
-    expect(response.status).toBe(204);
-    expect(fetchMock).toHaveBeenCalledTimes(6);
-  });
+  ])(
+    "keeps preflight and authenticated submits available: %j",
+    async (legacy) => {
+      const config = { ...env, TRACKER_SDK: undefined, ...legacy } as never;
+      const preflight = await handleSubmitOptionsRequest(
+        new Request("https://collector.test/submit", { method: "OPTIONS" }),
+        config,
+      );
+      expect(preflight.status).toBe(204);
+      const response = await handleSubmitRequest(req(await batch()), config);
+      expect(response.status).toBe(204);
+      expect(fetchMock).toHaveBeenCalledTimes(6);
+    },
+  );
 });
 
 describe("POST /submit success and mapping", () => {
