@@ -4,7 +4,7 @@
 // was measured.
 import type { CollectPerformanceV1 } from "../../../lib/events/collect-batch-v1";
 import type { RuntimeConfig } from "../config";
-import { off, S, type Visit, visitRecord } from "../kernel";
+import { off, S, syncMode, type Visit, visitRecord } from "../kernel";
 import { hideHooks } from "./hide";
 
 declare const cfg: RuntimeConfig;
@@ -55,9 +55,12 @@ const begin = (started?: Visit | null) => {
       (performance.getEntriesByType("navigation")[0] as Entry)?.responseStart,
     );
     // A callback while disabled at runtime ends measuring for this page.
-    observer = new PerformanceObserver((list) =>
-      off("vitals") ? stop() : (list.getEntries() as Entry[]).forEach(apply),
-    );
+    observer = new PerformanceObserver((list) => {
+      syncMode();
+      if (!visit) return;
+      if (off("vitals")) stop();
+      else (list.getEntries() as Entry[]).forEach(apply);
+    });
     // Unsupported entry types are ignored by the browser and stay null.
     for (const type of ["paint", LCP, "layout-shift", "event"])
       observer.observe({

@@ -2,7 +2,7 @@
 // forgotten when it stops. The initial pageview waits up to 200 ms for the
 // high-entropy values; a late result only lands in its own generation.
 import type { CollectUaClientHints as Hints } from "../../../lib/events/collect-batch-v1";
-import { off, S } from "../kernel";
+import { live, off, S } from "../kernel";
 
 const keys = [
   "brands",
@@ -37,7 +37,7 @@ S.modes_.push((mode) => {
       setTimeout(done, 200);
       // A promise-returning Web IDL method rejects instead of throwing.
       ua.getHighEntropyValues(keys.slice(3))
-        .then((high) => epoch == S.epoch_ && pick(high), done)
+        .then((high) => live(epoch) && pick(high), done)
         .then(done);
     });
   }
