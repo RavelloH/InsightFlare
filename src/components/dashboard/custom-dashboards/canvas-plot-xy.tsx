@@ -19,15 +19,23 @@ import {
   ChartLegend,
   type ChartLegendItem,
   ChartTooltipBox,
+  type ChartTooltipRow,
   useChartAnimation,
 } from "./canvas-chart-chrome";
-import { canvasCategoryPalette, resolveCanvasColor } from "./canvas-palette";
+import { canvasMetricPolarity } from "./canvas-metric-presentation";
+import {
+  canvasCategoryPalette,
+  canvasComparisonColor,
+  resolveCanvasColor,
+} from "./canvas-palette";
 import {
   dataCap,
   label,
   number,
   padded,
   range,
+  referenceByRow,
+  referenceTipRows,
   role,
   tickText,
   unit,
@@ -53,6 +61,8 @@ export interface CanvasXyPoint {
   readonly area: number;
   readonly title: string;
   readonly rows: readonly { label: string; value: string }[];
+  /** The header's previous period for the y measure, then its change. */
+  readonly reference: readonly ChartTooltipRow[];
 }
 
 export interface CanvasXyGroup {
@@ -110,6 +120,12 @@ export function canvasXyScene(props: CanvasPlotProps): CanvasXyScene | null {
         visible.map(({ row }) => [canvasFieldValue(cf, row)]),
       )
     : null;
+  const previous = referenceByRow(props, yf);
+  const polarity = canvasMetricPolarity(
+    yf,
+    props.model.visual,
+    props.model.legacy,
+  );
   const groups = new Map<string, CanvasXyGroup & { points: CanvasXyPoint[] }>();
   for (const { row, x, y, size } of visible) {
     const area = sf
@@ -143,6 +159,16 @@ export function canvasXyScene(props: CanvasPlotProps): CanvasXyScene | null {
           ? [{ label: field.column.label, value: label(props, field, row) }]
           : [],
       ),
+      reference: previous
+        ? referenceTipRows(
+            props,
+            "y",
+            y,
+            previous.get(createDatasetKey(row.key)),
+            canvasComparisonColor(0, 1),
+            polarity,
+          )
+        : [],
     });
   }
   const list = [...groups.values()];
@@ -240,12 +266,15 @@ export function CanvasXyPlot(props: CanvasPlotProps) {
               return active && point ? (
                 <ChartTooltipBox
                   title={point.title}
-                  rows={point.rows.map((row, index) => ({
-                    key: String(index),
-                    label: row.label,
-                    value: row.value,
-                    color: group?.color ?? PRIMARY,
-                  }))}
+                  rows={[
+                    ...point.rows.map((row, index) => ({
+                      key: String(index),
+                      label: row.label,
+                      value: row.value,
+                      color: group?.color ?? PRIMARY,
+                    })),
+                    ...point.reference,
+                  ]}
                 />
               ) : null;
             }}

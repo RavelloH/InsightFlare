@@ -11,10 +11,11 @@ import {
   buildRetentionViewModel,
   retentionLoadingShape,
 } from "@/components/dashboard/site-pages/retention/model";
-import type {
-  CohortDataset,
-  DatasetMetadata,
-  LegacyGeoPoints,
+import {
+  type CohortDataset,
+  createDatasetKey,
+  type DatasetMetadata,
+  type LegacyGeoPoints,
 } from "@/lib/analytics/dataset";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import { categoryMeasure } from "@/lib/custom-dashboards/query/category";
@@ -30,7 +31,11 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { buildFunnelVisualizationLabels } from "@/lib/product-ui-labels/funnel";
 import { buildRetentionLabels } from "@/lib/product-ui-labels/retention";
 
+import { chartReferenceLabels } from "./canvas-chart-chrome";
 import { canvasFunnelSteps } from "./canvas-funnel-steps";
+import { canvasMetricPolarity } from "./canvas-metric-presentation";
+import { canvasComparisonColor } from "./canvas-palette";
+import { referenceByRow, referenceTipRows } from "./canvas-plot-fields";
 import {
   canvasFieldValue,
   canvasNumber,
@@ -263,6 +268,9 @@ function CanvasGeo({
         messages={messages}
       />
     );
+  // The header's previous period by row key, for the hover readout.
+  const previous = referenceByRow({ model, locale, messages }, value);
+  const polarity = canvasMetricPolarity(value, model.visual, model.legacy);
   const rows = value.dataset.rows.map((row, index) => {
     const place = canvasFieldValue(location, row);
     const measure = canvasFieldValue(value, row);
@@ -277,6 +285,7 @@ function CanvasGeo({
       label: locationLabel,
       exact: formatCanvasCell(measure, locale, value.column),
       quantity: canvasNumber(measure, value.column)?.value ?? null,
+      row,
     };
   });
   const measures = new Map<string, GeoPointsMapCountryMeasure>();
@@ -288,10 +297,30 @@ function CanvasGeo({
     )
       continue;
     if (measures.has(row.country)) return null;
+    const compared = previous
+      ? referenceTipRows(
+          { model, locale, messages },
+          row.country,
+          row.quantity,
+          previous.get(createDatasetKey(row.row.key)),
+          canvasComparisonColor(0, 1),
+          polarity,
+        )
+      : [];
+    const was = compared.find(({ key }) => key.endsWith(":reference"));
+    const change = compared.find(({ key }) => key.endsWith(":change"));
     measures.set(row.country, {
       country: row.country,
       value: row.quantity,
       text: row.exact,
+      reference: compared.length
+        ? {
+            label: chartReferenceLabels(messages).previous,
+            text: was?.value ?? "—",
+            change: change?.value,
+            tone: change?.tone,
+          }
+        : undefined,
     });
   }
   const cap = focus ? 1000 : 20;

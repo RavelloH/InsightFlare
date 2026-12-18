@@ -2,7 +2,10 @@ import { useId, useMemo, useState } from "react";
 import { ChartContainer, ChartTooltip } from "@insightflare/ui/chart";
 import { Cell, Pie, PieChart, Treemap } from "recharts";
 
+import type { DataPolarity } from "@/lib/custom-dashboards/contract/definitions";
+
 import { useChartAnimation } from "./canvas-chart-chrome";
+import { CanvasChangeBadge } from "./canvas-metric-presentation";
 import {
   PlotFrame,
   type PlotTip,
@@ -28,6 +31,8 @@ export interface HierarchyNode {
   readonly hatch: boolean;
   readonly dash?: string;
   readonly tip: PlotTip;
+  /** The signed change against the header's previous period, if compared. */
+  readonly change?: string;
   readonly children: readonly HierarchyNode[];
 }
 
@@ -36,6 +41,12 @@ export interface HierarchyScene {
   readonly nodes: readonly HierarchyNode[];
   /** Deepest level, counted from one. */
   readonly depth: number;
+  /** The whole's change against the header's previous period (sunburst). */
+  readonly center?: {
+    readonly change: number;
+    readonly polarity: DataPolarity;
+    readonly label: string;
+  };
   readonly legend: readonly {
     readonly key: string;
     readonly label: string;
@@ -120,6 +131,17 @@ function TreemapCell({
           {height >= 34 ? (
             <tspan x={x + 5} dy={14} fillOpacity={0.85} className="font-mono">
               {svgFit(node.shown, budget)}
+            </tspan>
+          ) : null}
+          {node.change && height >= 50 ? (
+            <tspan
+              data-canvas-reference
+              x={x + 5}
+              dy={14}
+              fillOpacity={0.85}
+              className="font-mono"
+            >
+              {svgFit(node.change, budget)}
             </tspan>
           ) : null}
         </text>
@@ -217,7 +239,7 @@ function SunburstChart({ scene }: { readonly scene: HierarchyScene }) {
   const hole = 28;
   const outer = 98;
   const ring = (outer - hole) / Math.max(1, rings.length);
-  return (
+  const chart = (
     <ChartContainer className="aspect-auto min-h-0 w-full min-w-0 flex-1">
       <PieChart margin={{ top: 0, right: 0, bottom: 0, left: 0 }}>
         <ChartTooltip
@@ -272,6 +294,22 @@ function SunburstChart({ scene }: { readonly scene: HierarchyScene }) {
         ))}
       </PieChart>
     </ChartContainer>
+  );
+  if (!scene.center) return chart;
+  return (
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      {chart}
+      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+        <span className="pointer-events-auto" data-canvas-reference>
+          <CanvasChangeBadge
+            change={scene.center.change}
+            polarity={scene.center.polarity}
+            label={scene.center.label}
+            small
+          />
+        </span>
+      </div>
+    </div>
   );
 }
 

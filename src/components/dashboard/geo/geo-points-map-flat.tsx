@@ -59,6 +59,13 @@ export interface GeoPointsMapCountryMeasure {
   country: string;
   value: number;
   text: string;
+  /** The dashboard header's previous period, shown after the value on hover. */
+  reference?: {
+    label: string;
+    text: string;
+    change?: string;
+    tone?: "positive" | "negative" | "neutral";
+  };
 }
 
 interface GeoPointsMapProps {
@@ -776,6 +783,9 @@ export function FlatGeoPointsMap({
   const hoveredCountryCounts = hoveredCountryCode
     ? countryCountMap.get(hoveredCountryCode)
     : null;
+  const hoveredReference = hoveredCountryCode
+    ? countryMeasureMap.get(hoveredCountryCode)?.reference
+    : undefined;
   const hoveredViewsText = numberFormat(
     locale,
     hoveredCountryCounts?.views ?? 0,
@@ -891,6 +901,29 @@ export function FlatGeoPointsMap({
                       ? countryMeasureMap.get(hoveredCountryCode)?.text
                       : undefined) ?? "—"}
                   </span>
+                  {hoveredReference ? (
+                    <>
+                      <span className="truncate">
+                        {hoveredReference.label}:
+                      </span>
+                      <span className="tabular-nums">
+                        {hoveredReference.text}
+                      </span>
+                      {hoveredReference.change ? (
+                        <span
+                          className={`tabular-nums ${
+                            hoveredReference.tone === "positive"
+                              ? "text-metric-positive"
+                              : hoveredReference.tone === "negative"
+                                ? "text-metric-negative"
+                                : ""
+                          }`}
+                        >
+                          {hoveredReference.change}
+                        </span>
+                      ) : null}
+                    </>
+                  ) : null}
                 </span>
               ) : (
                 <>

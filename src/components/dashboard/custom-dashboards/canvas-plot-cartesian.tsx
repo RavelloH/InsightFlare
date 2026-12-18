@@ -6,7 +6,12 @@ import {
   type DatasetValue,
 } from "@/lib/analytics/dataset";
 
-import { resolveCanvasColor } from "./canvas-palette";
+import {
+  CHART_COMPARISON_DASH,
+  CHART_STROKE_WIDTH,
+} from "./canvas-chart-chrome";
+import { canvasMetricPolarity } from "./canvas-metric-presentation";
+import { canvasComparisonColor, resolveCanvasColor } from "./canvas-palette";
 import { CanvasBarsPlot } from "./canvas-plot-bars";
 import {
   canvasDistributionGroups,
@@ -18,6 +23,8 @@ import {
   number,
   options,
   range,
+  referenceByRow,
+  referenceTipRows,
   role,
   tickLabel,
   tickText,
@@ -71,7 +78,8 @@ type Glyph =
       hit?: boolean;
     }
   | { type: "point"; x: number; y: number; r: number; shape?: string }
-  | { type: "path"; path: string; strokeOnly?: boolean };
+  /** outline: the header's previous period, gold and dashed, no fill. */
+  | { type: "path"; path: string; outline?: boolean };
 type Item = Glyph & {
   readonly key: string;
   readonly color: string;
@@ -186,14 +194,26 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
   const data = canvasDistributionGroups(props);
   if (!data) return null;
   const { series, example, y, xInterval, groups } = data;
+  // The header's previous period, read by the same rules and matched by group.
+  const prior = canvasDistributionGroups({
+    ...props,
+    model: { ...props.model, roles: props.model.referenceRoles },
+  });
+  const priorOf = new Map(prior?.groups.map((group) => [group.key, group]));
+  const polarity = canvasMetricPolarity(
+    y,
+    props.model.visual,
+    props.model.legacy,
+  );
   const full = groups.flatMap((g) => g.rows);
+  const priorFull = groups.flatMap((g) => priorOf.get(g.key)?.rows ?? []);
   const xd = nice(
       range(full.flatMap(({ first, last }) => [first, last])),
       f,
       true,
     ),
     yd = range(
-      full.map(({ height }) => height),
+      [...full, ...priorFull].map(({ height }) => height),
       true,
     );
   const x = scale(xd, [f.L, f.R]);
@@ -222,6 +242,27 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
           axis,
         ),
       });
+    const previous = priorOf.get(group.key);
+    const gold = canvasComparisonColor(groupIndex, groups.length);
+    const priorCells = new Map(
+      previous?.rows.map((cell) => [`${cell.first}:${cell.last}`, cell]),
+    );
+    if (previous?.rows.length && prior)
+      items.push({
+        type: "path",
+        key: JSON.stringify([group.key, "reference"]),
+        color: gold,
+        text: group.name,
+        outline: true,
+        path: violinOutline(
+          previous.rows.map((cell) => ({
+            from: x(xInterval ? cell.first : cell.last),
+            to: x(cell.last),
+            half: halfOf(cell.height),
+          })),
+          axis,
+        ),
+      });
     for (const [i, v] of group.rows.entries()) {
       const key = JSON.stringify([group.key, i]);
       const text = [
@@ -231,7 +272,7 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
       ]
         .filter(Boolean)
         .join(" · ");
-      const tip = tipOf(
+      let tip = tipOf(
         props,
         series
           ? label(props, series, v.row)
@@ -240,6 +281,22 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
         [series ? (xInterval ?? example) : undefined, y],
         group.color,
       );
+      const was = priorCells.get(`${v.first}:${v.last}`);
+      if (previous && prior)
+        tip = {
+          ...tip,
+          rows: [
+            ...tip.rows,
+            ...referenceTipRows(
+              props,
+              key,
+              v.count,
+              was && { value: was.count, text: label(props, prior.y, was.row) },
+              gold,
+              polarity,
+            ),
+          ],
+        };
       const half = halfOf(v.height);
       const prev = group.rows[i - 1];
       if (xInterval)
@@ -348,8 +405,43 @@ function box(props: CanvasPlotProps, f: Frame): Scene | null {
   )
     return null;
   const visible = summaries.slice(0, dataCap(props, 16));
+  // The header's previous period, matched by row key: a gold dashed box and
+  // median over the current one.
+  const previous = {
+    lower: referenceByRow(props, lo),
+    first: referenceByRow(props, q1),
+    median: referenceByRow(props, m),
+    third: referenceByRow(props, q3),
+    upper: referenceByRow(props, hi),
+  };
+  const priorOf = (row: DatasetRow) => {
+    const key = createDatasetKey(row.key);
+    return {
+      lower: previous.lower?.get(key),
+      first: previous.first?.get(key),
+      median: previous.median?.get(key),
+      third: previous.third?.get(key),
+      upper: previous.upper?.get(key),
+    };
+  };
+  const gold = canvasComparisonColor(0, 1);
+  const polarity = canvasMetricPolarity(
+    m,
+    props.model.visual,
+    props.model.legacy,
+  );
   const xd = nice(
-    range(summaries.flatMap(({ lower, upper }) => [lower, upper])),
+    range(
+      summaries.flatMap(({ row, lower, upper }) => {
+        const was = priorOf(row);
+        return [
+          lower,
+          upper,
+          was.first?.value ?? lower,
+          was.third?.value ?? upper,
+        ];
+      }),
+    ),
     f,
     true,
   );
@@ -365,13 +457,23 @@ function box(props: CanvasPlotProps, f: Frame): Scene | null {
         label(props, group, row),
         ...([lo, q1, m, q3, hi] as const).map((f) => label(props, f, row)),
       ].join(" · ");
-    const tip = tipOf(props, label(props, group, row), row, [
+    const was = priorOf(row);
+    const base = tipOf(props, label(props, group, row), row, [
       lo,
       q1,
       m,
       q3,
       hi,
     ]);
+    const tip = previous.median
+      ? {
+          ...base,
+          rows: [
+            ...base.rows,
+            ...referenceTipRows(props, key, median, was.median, gold, polarity),
+          ],
+        }
+      : base;
     items.push({
       type: "line",
       key: `${key}whiskers`,
@@ -417,6 +519,21 @@ function box(props: CanvasPlotProps, f: Frame): Scene | null {
       x2: x(median),
       y2: mid + h * 0.25,
     });
+    if (was.first && was.third) {
+      const top = mid - h * 0.25,
+        bottom = mid + h * 0.25;
+      items.push({
+        type: "path",
+        key: `${key}reference`,
+        color: gold,
+        text: labelText,
+        tip,
+        outline: true,
+        path:
+          `M${x(was.first.value)},${top}H${x(was.third.value)}V${bottom}H${x(was.first.value)}Z` +
+          (was.median ? `M${x(was.median.value)},${top}V${bottom}` : ""),
+      });
+    }
   }
   return {
     x: ticks(props, f, true, xd, x, lo),
@@ -469,10 +586,20 @@ function GlyphShape({ glyph }: { readonly glyph: Item }) {
         />
       );
     case "path":
-      return (
+      return glyph.outline ? (
+        <path
+          data-canvas-reference
+          d={glyph.path}
+          fill="none"
+          stroke={glyph.color}
+          strokeWidth={CHART_STROKE_WIDTH}
+          strokeDasharray={CHART_COMPARISON_DASH}
+          vectorEffect="non-scaling-stroke"
+        />
+      ) : (
         <path
           d={glyph.path}
-          fill={glyph.strokeOnly ? "none" : glyph.color}
+          fill={glyph.color}
           fillOpacity={0.72}
           stroke={glyph.color}
         />

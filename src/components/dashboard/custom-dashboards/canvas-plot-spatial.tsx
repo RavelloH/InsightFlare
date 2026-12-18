@@ -10,11 +10,18 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
 import { canvasChartLabel } from "./canvas-editor-copy";
+import { canvasMetricPolarity } from "./canvas-metric-presentation";
 import {
   canvasCategoryAppearance,
   canvasCategoryPalette,
+  canvasComparisonColor,
   resolveCanvasColor,
 } from "./canvas-palette";
+import {
+  referenceByRow,
+  type ReferenceCell,
+  referenceTipRows,
+} from "./canvas-plot-fields";
 import {
   CanvasHierarchyPlot,
   type HierarchyNode,
@@ -95,6 +102,30 @@ class Tips {
   text(text: string, color?: string): number {
     return this.add(svgTipFromText(text, color));
   }
+}
+
+/**
+ * The header's previous period for one measure: last period's value by
+ * source row, and the tooltip rows (gold previous value, then the change).
+ */
+function previousOf(props: CanvasSpatialProps, field: CanvasBoundField) {
+  const prior = referenceByRow(props, field);
+  if (!prior) return null;
+  const polarity = canvasMetricPolarity(
+    field,
+    props.model.visual,
+    props.model.legacy,
+  );
+  const color = canvasComparisonColor(0, 1);
+  return {
+    polarity,
+    get: (row: DatasetRow) => prior.get(createDatasetKey(row.key)),
+    rows: (
+      key: string,
+      current: number,
+      reference: ReferenceCell | undefined,
+    ) => referenceTipRows(props, key, current, reference, color, polarity),
+  };
 }
 
 function rowValue(field: CanvasBoundField, row: DatasetRow): number | null {
@@ -289,10 +320,11 @@ function ramp(min: string, max: string) {
 const WEEK_ORIGIN = Date.UTC(2024, 0, 1); // A Monday, like the V1 active-hours card.
 
 function matrixPlot(
-  { model, size, focus, locale }: CanvasSpatialProps,
+  props: CanvasSpatialProps,
   name: string,
   box: Box,
 ): SpatialScene | null {
+  const { model, size, focus, locale } = props;
   const x = model.roles[model.presetId === "histogram-2d" ? "binX" : "x"]?.[0];
   const y = model.roles[model.presetId === "histogram-2d" ? "binY" : "y"]?.[0];
   const v =
@@ -312,6 +344,7 @@ function matrixPlot(
   )
     return null;
   const mapping = mappedColor(colorField, locale);
+  const previous = previousOf(props, v);
   // A migrated V1 "active hours" card: draw it the V1 way, hours across and
   // weekdays down, without changing which value sits in which cell.
   const activeHours =
@@ -607,11 +640,15 @@ function matrixPlot(
         const day = activeHours ? rowValue(x, row) : null;
         const hour = activeHours ? rowValue(y, row) : null;
         const hh = (n: number) => `${String(n).padStart(2, "0")}:00`;
+        const priorRows =
+          previous && value != null
+            ? previous.rows(key, value, previous.get(row))
+            : [];
         const tip = tips.add(
           day != null && hour != null
             ? {
                 title: `${weekdayLong.format(WEEK_ORIGIN + day * DAY)} ${hh(hour)}–${hh(hour + 1)}`,
-                rows: [{ label: v.column.label, value: exact }],
+                rows: [{ label: v.column.label, value: exact }, ...priorRows],
               }
             : {
                 title,
@@ -621,6 +658,7 @@ function matrixPlot(
                     value: exact,
                     color: appearance?.color,
                   },
+                  ...priorRows,
                   ...(appearance && colorField
                     ? [
                         {
@@ -954,6 +992,7 @@ function wafflePlot(
     maximumFractionDigits: 1,
   });
   const tips = new Tips();
+  const previous = previousOf(props, weight);
   const tipFor = new Map(
     rows.map((row) => [
       row.key,
@@ -966,6 +1005,9 @@ function wafflePlot(
             color: layerColor(row.keyParts),
           },
           { label: "%", value: share.format(row.weight / total) },
+          ...(previous
+            ? previous.rows(row.key, row.weight, previous.get(row.source))
+            : []),
         ],
       }),
     ]),
@@ -1041,6 +1083,44 @@ function treeOf(rows: readonly WeightedLeaf[]): TreeNode {
   return root;
 }
 
+/**
+ * Last period's value for every node: a leaf's own row, a group's sum of the
+ * leaves that have one. Nothing when the header comparison is off.
+ */
+function previousNodes(
+  props: CanvasSpatialProps,
+  weight: CanvasBoundField,
+  rows: readonly WeightedLeaf[],
+  number: Intl.NumberFormat,
+) {
+  const previous = previousOf(props, weight);
+  if (!previous) return null;
+  const leaves = new Map(
+    rows.map((row) => [row.key, previous.get(row.source)]),
+  );
+  const sum = (node: TreeNode): number | undefined => {
+    if (node.children.size === 0) return leaves.get(node.key)?.value;
+    let total: number | undefined;
+    for (const child of node.children.values()) {
+      const value = sum(child);
+      if (value !== undefined) total = (total ?? 0) + value;
+    }
+    return total;
+  };
+  const cell = (node: TreeNode): ReferenceCell | undefined => {
+    if (node.children.size === 0) return leaves.get(node.key);
+    const value = sum(node);
+    return value === undefined
+      ? undefined
+      : { value, text: number.format(value) };
+  };
+  return {
+    polarity: previous.polarity,
+    total: sum,
+    rows: (node: TreeNode) => previous.rows(node.key, node.sum, cell(node)),
+  };
+}
+
 /** Name and value printed inside a block when it has room, like a V1 card list. */
 function BlockLabel({
   x,
@@ -1079,10 +1159,11 @@ function BlockLabel({
 }
 
 function hierarchyPlot(
-  { model, locale, focus }: CanvasSpatialProps,
+  props: CanvasSpatialProps,
   name: string,
   box: Box,
 ): SpatialScene | null {
+  const { model, locale, focus } = props;
   const fields =
     model.presetId === "mosaic"
       ? [model.roles.categoryX?.[0], model.roles.categoryY?.[0]]
@@ -1109,6 +1190,7 @@ function hierarchyPlot(
   const depthLimit = Math.max(1, dimensions.length);
   const scope = dimensions[0]?.column.dimensionIdentity ?? "hierarchy";
   const number = new Intl.NumberFormat(locale);
+  const previous = previousNodes(props, weight, rows, number);
   const share = new Intl.NumberFormat(locale, {
     style: "percent",
     maximumFractionDigits: 1,
@@ -1157,6 +1239,7 @@ function hierarchyPlot(
             color: appearance?.color ?? color,
           },
           { label: "%", value: share.format(item.sum / tree.sum) },
+          ...(previous ? previous.rows(item) : []),
           ...(appearance ? [{ label: "", value: appearance.text }] : []),
         ],
       });
@@ -1290,11 +1373,10 @@ function hierarchyPlot(
  * Treemap and sunburst as a tree for the Recharts plot: each node with its
  * colour, exact value and tooltip, the same way the SVG layouts read them.
  */
-export function canvasHierarchyScene({
-  model,
-  locale,
-  focus,
-}: CanvasSpatialProps): (HierarchyScene & { cells: LabeledCell[] }) | null {
+export function canvasHierarchyScene(
+  props: CanvasSpatialProps,
+): (HierarchyScene & { cells: LabeledCell[] }) | null {
+  const { model, locale, focus } = props;
   const kind = model.presetId;
   if (kind !== "treemap" && kind !== "sunburst") return null;
   const dimensions = model.roles.hierarchy ?? [];
@@ -1313,6 +1395,7 @@ export function canvasHierarchyScene({
   if (!(tree.sum > 0) || !Number.isFinite(tree.sum)) return null;
   const scope = dimensions[0]?.column.dimensionIdentity ?? "hierarchy";
   const number = new Intl.NumberFormat(locale);
+  const previous = previousNodes(props, weight, rows, number);
   const share = new Intl.NumberFormat(locale, {
     style: "percent",
     maximumFractionDigits: 1,
@@ -1332,6 +1415,7 @@ export function canvasHierarchyScene({
     const leaf = item.children.size === 0;
     const fill =
       kind === "treemap" && leaf ? (appearance?.color ?? color) : color;
+    const priorRows = previous ? previous.rows(item) : [];
     return {
       key: item.key,
       name: item.label,
@@ -1364,22 +1448,36 @@ export function canvasHierarchyScene({
             value: share.format(item.sum / tree.sum),
             color: "transparent",
           },
+          ...priorRows,
           ...(appearance
             ? [{ label: "", value: appearance.text, color: "transparent" }]
             : []),
         ],
       },
+      // The change printed inside large treemap blocks.
+      change: priorRows.find((row) => row.key.endsWith(":change"))?.value,
       children: [...item.children.values()].map((child) =>
         build(child, depth + 1, [...parents, item.label]),
       ),
     };
   };
+  const priorTotal = previous?.total(tree);
   const tops = [...tree.children.values()];
   const nested = tops.some((item) => item.children.size > 0);
   return {
     kind,
     nodes: tops.map((item) => build(item, 0, [])),
     depth: Math.max(1, dimensions.length),
+    // The sunburst's hole carries the change of the whole.
+    center:
+      kind === "sunburst" && previous && priorTotal
+        ? {
+            change: (tree.sum - priorTotal) / Math.abs(priorTotal),
+            polarity: previous.polarity,
+            label:
+              `${props.messages.dashboardHeader?.previousPeriod ?? ""} ${number.format(priorTotal)}`.trim(),
+          }
+        : undefined,
     legend:
       kind === "sunburst" || nested
         ? tops.slice(0, focus ? 20 : 5).map((item) => ({

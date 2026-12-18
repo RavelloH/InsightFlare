@@ -10,18 +10,28 @@ import {
 } from "recharts";
 
 import { createDatasetKey, type DatasetRow } from "@/lib/analytics/dataset";
+import type { DataPolarity } from "@/lib/custom-dashboards/contract/definitions";
 
 import {
+  CHART_COMPARISON_DASH,
   CHART_GRID,
   CHART_MARGIN,
   CHART_MIN_TICK_GAP,
   CHART_STROKE_WIDTH,
   CHART_TICK,
   chartActiveDot,
+  type ChartReferenceLabels,
+  chartReferenceLabels,
+  chartReferenceRows,
   ChartTooltipBox,
   useChartAnimation,
 } from "./canvas-chart-chrome";
-import { canvasCategoryPalette, resolveCanvasColor } from "./canvas-palette";
+import { canvasMetricPolarity } from "./canvas-metric-presentation";
+import {
+  canvasCategoryPalette,
+  canvasComparisonColor,
+  resolveCanvasColor,
+} from "./canvas-palette";
 import {
   label,
   number,
@@ -206,6 +216,8 @@ export interface CanvasDistributionRow {
   readonly title: string;
   /** Plotted height per group key. */
   readonly values: Readonly<Record<string, number>>;
+  /** Source value per group key, for the previous-period change. */
+  readonly counts: Readonly<Record<string, number>>;
   /** Formatted source value per group key, for the tooltip. */
   readonly exact: Readonly<Record<string, string>>;
 }
@@ -221,6 +233,16 @@ export interface CanvasDistributionScene {
   }[];
   readonly bins: readonly CanvasDistributionBin[];
   readonly rows: readonly CanvasDistributionRow[];
+  /**
+   * The header's previous period, matched to the current groups: bins drawn
+   * as gold dashed outlines, lines and steps as gold dashed lines. Null when
+   * nothing is compared.
+   */
+  readonly reference: {
+    readonly bins: readonly CanvasDistributionBin[];
+    readonly rows: readonly Omit<CanvasDistributionRow, "title">[];
+    readonly polarity: DataPolarity;
+  } | null;
   readonly xAxis: Axis;
   readonly yAxis: Axis;
   readonly xFormat: (value: number) => string;
@@ -258,6 +280,7 @@ export function canvasDistributionScene(
       x: number;
       title: string;
       values: Record<string, number>;
+      counts: Record<string, number>;
       exact: Record<string, string>;
     }
   >();
@@ -275,12 +298,55 @@ export function canvasDistributionScene(
         x,
         title: label(props, xInterval ?? example, cell.row),
         values: {},
+        counts: {},
         exact: {},
       };
       row.values[group.key] = cell.height;
+      row.counts[group.key] = cell.count;
       row.exact[group.key] = label(props, y, cell.row);
       rows.set(x, row);
     }
+  // The header's previous period, read by the same rules and matched to the
+  // current groups; a group that only existed last period is left out.
+  const prior = canvasDistributionGroups({
+    ...props,
+    model: { ...props.model, roles: props.model.referenceRoles },
+  });
+  const keyOf = new Map(
+    data.groups.map((group, index) => [group.key, `g${index}`] as const),
+  );
+  const referenceBins: CanvasDistributionBin[] = [];
+  const reference = new Map<
+    number,
+    {
+      x: number;
+      values: Record<string, number>;
+      counts: Record<string, number>;
+      exact: Record<string, string>;
+    }
+  >();
+  for (const group of prior?.groups ?? []) {
+    const key = keyOf.get(group.key);
+    if (!key || !prior) continue;
+    for (const cell of group.rows) {
+      if (shape === "bins")
+        referenceBins.push({
+          group: key,
+          first: cell.first,
+          last: cell.last,
+          height: cell.height,
+        });
+      const x = shape === "bins" ? (cell.first + cell.last) / 2 : cell.last;
+      const row = reference.get(x) ?? { x, values: {}, counts: {}, exact: {} };
+      row.values[key] = cell.height;
+      row.counts[key] = cell.count;
+      row.exact[key] = label(props, prior.y, cell.row);
+      reference.set(x, row);
+    }
+  }
+  const priorHeights = [...reference.values()].flatMap((row) =>
+    Object.values(row.values),
+  );
   const full = groups.flatMap((group) => group.rows);
   const xField = xInterval ?? example;
   const percent = mode === "cdf";
@@ -290,6 +356,17 @@ export function canvasDistributionScene(
     groups: groups.map(({ key, name, color }) => ({ key, name, color })),
     bins,
     rows: [...rows.values()].sort((a, b) => a.x - b.x),
+    reference: reference.size
+      ? {
+          bins: referenceBins,
+          rows: [...reference.values()].sort((a, b) => a.x - b.x),
+          polarity: canvasMetricPolarity(
+            y,
+            props.model.visual,
+            props.model.legacy,
+          ),
+        }
+      : null,
     xAxis: plotValueAxis(
       range(full.flatMap(({ first, last }) => [first, last])),
       4,
@@ -298,10 +375,7 @@ export function canvasDistributionScene(
     yAxis: percent
       ? { domain: [0, 1], ticks: SHARE_TICKS }
       : plotValueAxis(
-          range(
-            full.map(({ height }) => height),
-            true,
-          ),
+          range([...full.map(({ height }) => height), ...priorHeights], true),
           4,
           false,
         ),
@@ -320,26 +394,54 @@ export function canvasDistributionScene(
 
 function DistributionChart({
   scene,
+  labels,
 }: {
   readonly scene: CanvasDistributionScene;
+  readonly labels: ChartReferenceLabels;
 }) {
   const animation = useChartAnimation();
   const [active, setActive] = useState<number | null>(null);
-  const data = useMemo(
-    () => scene.rows.map((row) => ({ x: row.x, ...row.values })),
-    [scene],
-  );
+  const lines = scene.shape !== "bins" && scene.reference;
+  const data = useMemo(() => {
+    const byPoint = new Map<number, Record<string, number>>(
+      scene.rows.map((row) => [row.x, { x: row.x, ...row.values }]),
+    );
+    // Lines and steps carry last period as extra keys on the same x axis.
+    if (scene.shape !== "bins")
+      for (const row of scene.reference?.rows ?? []) {
+        const point = byPoint.get(row.x) ?? { x: row.x };
+        for (const [key, value] of Object.entries(row.values))
+          point[`${key}Reference`] = value;
+        byPoint.set(row.x, point);
+      }
+    return [...byPoint.values()].sort((a, b) => (a.x ?? 0) - (b.x ?? 0));
+  }, [scene]);
   const byX = useMemo(
     () => new Map(scene.rows.map((row) => [row.x, row])),
+    [scene],
+  );
+  const priorByX = useMemo(
+    () => new Map(scene.reference?.rows.map((row) => [row.x, row])),
     [scene],
   );
   const colors = useMemo(
     () => new Map(scene.groups.map((group) => [group.key, group.color])),
     [scene],
   );
+  const gold = useMemo(
+    () =>
+      new Map(
+        scene.groups.map((group, index) => [
+          group.key,
+          canvasComparisonColor(index, scene.groups.length),
+        ]),
+      ),
+    [scene],
+  );
   // Overlapping groups stay readable through each other.
   const several = scene.groups.length > 1;
-  const activeRow = active == null ? undefined : scene.rows[active];
+  const activeX = active == null ? undefined : data[active]?.x;
+  const activeRow = activeX === undefined ? undefined : byX.get(activeX);
   return (
     <ChartContainer className="aspect-auto min-h-0 w-full min-w-0 flex-1">
       <ComposedChart
@@ -386,6 +488,7 @@ function DistributionChart({
           cursor={false}
           content={({ active: shown, label: x }) => {
             const row = byX.get(Number(x));
+            const prior = priorByX.get(Number(x));
             return shown && row ? (
               <ChartTooltipBox
                 title={row.title}
@@ -398,6 +501,17 @@ function DistributionChart({
                           color: group.color,
                           value: row.exact[group.key] ?? "",
                         },
+                        ...(scene.reference
+                          ? chartReferenceRows(
+                              group.key,
+                              row.counts[group.key] ?? 0,
+                              prior?.counts[group.key],
+                              () => prior?.exact[group.key] ?? "",
+                              labels,
+                              gold.get(group.key) ?? PRIMARY,
+                              scene.reference.polarity,
+                            )
+                          : []),
                       ]
                     : [],
                 )}
@@ -430,6 +544,40 @@ function DistributionChart({
                 />
               );
             })
+          : null}
+        {scene.shape === "bins"
+          ? scene.reference?.bins.map((bin) => (
+              <ReferenceArea
+                key={`reference:${bin.group}:${bin.first}:${bin.last}`}
+                data-canvas-reference
+                x1={bin.first}
+                x2={bin.last}
+                y1={0}
+                y2={bin.height}
+                fill="none"
+                stroke={gold.get(bin.group) ?? PRIMARY}
+                strokeWidth={CHART_STROKE_WIDTH}
+                strokeDasharray={CHART_COMPARISON_DASH}
+                ifOverflow="visible"
+              />
+            ))
+          : null}
+        {lines
+          ? scene.groups.map((group) => (
+              <Line
+                key={`${group.key}Reference`}
+                dataKey={`${group.key}Reference`}
+                type={scene.shape === "step" ? "stepAfter" : "linear"}
+                stroke={gold.get(group.key)}
+                strokeWidth={CHART_STROKE_WIDTH}
+                strokeDasharray={CHART_COMPARISON_DASH}
+                connectNulls
+                dot={false}
+                activeDot={false}
+                legendType="none"
+                {...animation}
+              />
+            ))
           : null}
         {scene.groups.map((group) =>
           scene.shape === "bins" ? (
@@ -485,7 +633,10 @@ export function CanvasDistributionPlot(props: CanvasPlotProps) {
           : []
       }
     >
-      <DistributionChart scene={scene} />
+      <DistributionChart
+        scene={scene}
+        labels={chartReferenceLabels(props.messages)}
+      />
     </PlotFrame>
   );
 }
