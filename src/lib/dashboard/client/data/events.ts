@@ -413,6 +413,7 @@ export async function fetchEventTypeFieldValues(
     search?: string;
     signal?: AbortSignal;
     resolvedScope?: FilterScope;
+    preserveErrors?: boolean;
   },
 ): Promise<EventFieldValuesData> {
   const normalizedEventName = eventName?.trim() ?? "";
@@ -443,11 +444,12 @@ export async function fetchEventTypeFieldValues(
       options?.resolvedScope,
     ),
     { signal: options?.signal },
-  ).catch((error) =>
-    fallbackUnlessAborted(error, () =>
+  ).catch((error) => {
+    if (options?.preserveErrors) throw error;
+    return fallbackUnlessAborted(error, () =>
       emptyEventFieldValues(normalizedFieldPath, fieldValueType),
-    ),
-  );
+    );
+  });
   return {
     ...payload,
     data: normalizePaginatedCollection<EventFieldValueStat>(payload.data),

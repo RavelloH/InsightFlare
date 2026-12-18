@@ -17,6 +17,7 @@ import { JourneyDetailStateSwitch } from "@/components/dashboard/journeys/journe
 import { useDashboardTimeWindow } from "@/components/dashboard/site-pages/common/use-dashboard-query";
 import { EventFieldsCard } from "@/components/dashboard/site-pages/events/fields-card";
 import { createEventMetricItems } from "@/components/dashboard/site-pages/events/metrics-components";
+import { OutboundBreakdown } from "@/components/dashboard/site-pages/events/outbound-breakdown";
 import { EventPageHeader } from "@/components/dashboard/site-pages/events/page-header";
 import { EventRecordsSection } from "@/components/dashboard/site-pages/events/records-section";
 import { parseOverviewCardFilters } from "@/components/dashboard/site-pages/overview/overview-filter-model";
@@ -24,7 +25,6 @@ import { OverviewPagesSection } from "@/components/dashboard/site-pages/overview
 import {
   fetchEventTypeContextCards,
   fetchEventTypeDetail,
-  fetchEventTypeFieldValues,
   type OverviewTabRows,
 } from "@/lib/dashboard/client/data/index";
 import { useLiveSearchParams } from "@/lib/dashboard/client/history";
@@ -47,74 +47,6 @@ interface EventTypeDetailClientPageProps {
   siteDomain: string;
   pathname: string;
   eventName: string;
-}
-function OutboundBreakdown({
-  siteId,
-  filters,
-  window,
-  path,
-  title,
-  empty,
-  count,
-}: {
-  siteId: string;
-  filters: FilterDocument;
-  window: TimeWindow;
-  path: "/domain" | "/url";
-  title: string;
-  empty: string;
-  count: string;
-}) {
-  const query = useQuery({
-    enabled: typeof globalThis.window !== "undefined",
-    queryKey: [
-      "outbound-destination",
-      siteId,
-      window,
-      filterQueryKey(filters),
-      path,
-    ],
-    queryFn: ({ signal }) =>
-      fetchEventTypeFieldValues(
-        siteId,
-        window,
-        OUTBOUND_EVENT_KEY,
-        path,
-        "string",
-        filters,
-        { signal, limit: 10 },
-      ),
-  });
-  const rows = query.data?.data.items ?? [];
-  return (
-    <Card aria-busy={query.isPending}>
-      <CardHeader>
-        <CardTitle>{title}</CardTitle>
-      </CardHeader>
-      <CardContent>
-        {rows.length ? (
-          <ul className="space-y-2">
-            {rows.map(({ value, events }) => (
-              <li
-                key={String(value)}
-                className="flex justify-between gap-3 text-sm"
-              >
-                <span className="break-all">{String(value)}</span>
-                <span
-                  className="shrink-0 tabular-nums"
-                  aria-label={`${count}: ${events}`}
-                >
-                  {events}
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : query.isPending ? null : (
-          <p className="text-sm text-muted-foreground">{empty}</p>
-        )}
-      </CardContent>
-    </Card>
-  );
 }
 function emptyEventTypeDetail(eventName: string): EventTypeDetailData {
   return {
@@ -689,6 +621,7 @@ export const EventTypeDetailClientPage = memo(
                 path="/domain"
                 title={labels.outbound.domains}
                 empty={labels.outbound.empty}
+                error={labels.loadError}
                 count={labels.triggerCount}
               />
               <OutboundBreakdown
@@ -696,6 +629,7 @@ export const EventTypeDetailClientPage = memo(
                 path="/url"
                 title={labels.outbound.urls}
                 empty={labels.outbound.empty}
+                error={labels.loadError}
                 count={labels.triggerCount}
               />
               <a
