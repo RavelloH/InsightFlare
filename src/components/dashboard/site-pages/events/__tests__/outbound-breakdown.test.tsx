@@ -17,7 +17,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 it("renders pending, empty, typed domain rows and a distinct request error", async () => {
   const host = document.createElement("div");
-  document.body.append(host);
+  document.body.appendChild(host);
   const root = createRoot(host);
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
