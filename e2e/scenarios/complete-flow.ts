@@ -10,6 +10,7 @@ import { registerNotificationScenarios } from "./notifications";
 import { registerP2AnalyticsScenario } from "./p2-analytics";
 import { registerPerceptionScenarios } from "./perception-search";
 import { registerPlatformIntegrationScenarios } from "./platform-integrations";
+import { registerSitePluginLifecycle } from "./site-plugin-lifecycle";
 import { registerSystemLifecycleScenarios } from "./system-lifecycle";
 import { registerTeamSiteManagementScenarios } from "./team-site-management";
 import {
@@ -42,6 +43,7 @@ test.describe.serial("InsightFlare E2E", () => {
 // These cases create independent data or exercise public component fixtures.
 // A failing shared-data scenario must not prevent their diagnostics.
 test.describe("InsightFlare independent E2E", () => {
+  registerSitePluginLifecycle(context);
   registerUiGalleryScenarios();
   registerOverviewPreviewScenario(context);
   registerRealtimeRevocationScenario(context);
