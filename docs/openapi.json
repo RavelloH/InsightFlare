@@ -5912,6 +5912,30 @@
                                                             ]
                                                           }
                                                         },
+                                                        "statisticRollup": {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "by": {
+                                                              "type": "string",
+                                                              "const": "visitor"
+                                                            },
+                                                            "operation": {
+                                                              "type": "string",
+                                                              "enum": [
+                                                                "count",
+                                                                "sum",
+                                                                "avg",
+                                                                "min",
+                                                                "max"
+                                                              ]
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "by",
+                                                            "operation"
+                                                          ],
+                                                          "additionalProperties": false
+                                                        },
                                                         "dimensions": {
                                                           "default": [],
                                                           "maxItems": 3,
@@ -10711,6 +10735,30 @@
                                                         }
                                                       ]
                                                     }
+                                                  },
+                                                  "statisticRollup": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "by": {
+                                                        "type": "string",
+                                                        "const": "visitor"
+                                                      },
+                                                      "operation": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                          "count",
+                                                          "sum",
+                                                          "avg",
+                                                          "min",
+                                                          "max"
+                                                        ]
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "by",
+                                                      "operation"
+                                                    ],
+                                                    "additionalProperties": false
                                                   },
                                                   "dimensions": {
                                                     "default": [],
@@ -40280,6 +40328,30 @@
                             }
                           ]
                         }
+                      },
+                      "statisticRollup": {
+                        "type": "object",
+                        "properties": {
+                          "by": {
+                            "type": "string",
+                            "const": "visitor"
+                          },
+                          "operation": {
+                            "type": "string",
+                            "enum": [
+                              "count",
+                              "sum",
+                              "avg",
+                              "min",
+                              "max"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "by",
+                          "operation"
+                        ],
+                        "additionalProperties": false
                       },
                       "dimensions": {
                         "default": [],

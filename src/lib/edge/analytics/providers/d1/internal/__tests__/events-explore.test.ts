@@ -1357,6 +1357,61 @@ describe("P3 Explore statistics in the real SQLite providers", () => {
     }
   });
 
+  it("rolls facts up per visitor before the statistic and keeps visitorless facts as one missing observation", async () => {
+    const { db, env } = fixture();
+    try {
+      db.exec("INSERT INTO event_names(id,site_pk,name) VALUES (4,1,'rollup')");
+      for (const [id, at, visitorId, properties] of [
+        ["a", 100, "v1", { amount: 10 }],
+        ["b", 105, "v2", { amount: 7 }],
+        ["c", 110, "v1", { amount: 5 }],
+        ["d", 120, "v3", { amount: null }],
+        ["e", 130, undefined, { amount: 100 }],
+        ["f", 140, undefined, { amount: 200 }],
+      ] as const)
+        insertFixtureEvent(db, {
+          sitePk: 1,
+          eventId: "rollup-" + id,
+          eventNameId: 4,
+          occurredAt: at,
+          visitorId,
+          properties,
+        });
+      const run = (operation: "sum" | "count") =>
+        queryEventExploreFromD1(
+          env,
+          "site-a",
+          query({
+            eventTargets: ["rollup"],
+            measures: [],
+            statistics: [
+              { id: "median", operation: "median", field: field("/amount") },
+              { id: "first", operation: "first", field: field("/amount") },
+            ],
+            statisticRollup: { by: "visitor", operation },
+          }),
+        );
+      const summed = (await run("sum")).value.rows[0];
+      expect(summed?.measures).toMatchObject({ median: "11", first: "15" });
+      expect(summed?.statistics?.median?.sample).toEqual({
+        total: 4,
+        valid: 2,
+        null: 1,
+        missing: 1,
+      });
+      const counted = (await run("count")).value.rows[0];
+      expect(counted?.measures).toMatchObject({ median: "1", first: "2" });
+      expect(counted?.statistics?.median?.sample).toEqual({
+        total: 4,
+        valid: 3,
+        null: 0,
+        missing: 1,
+      });
+    } finally {
+      db.close();
+    }
+  });
+
   it("buckets actual Event X/Y pairs, preserves explicit null and missing, and excludes other sites", async () => {
     const { db, env } = fixture();
     try {

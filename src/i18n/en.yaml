@@ -4234,6 +4234,7 @@ customDashboards:
       groupProperty: "Group property"
       valueType: "Value type"
       bins: "Bins"
+      statisticRollup: "Per visitor first"
       valuePathRequired: "Enter the event property to measure first, such as /amount."
       retentionStartEvent: "Cohort start event"
       retentionReturnEvent: "Return event"

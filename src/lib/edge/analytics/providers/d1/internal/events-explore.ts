@@ -51,6 +51,7 @@ import {
 import {
   attachExploreStatistics,
   eventStatisticSql,
+  numericStatisticSql,
   readExploreStatistics,
 } from "./explore-statistics";
 import { compileJsonPointerValue } from "./filter-json-pointer-value";
@@ -285,12 +286,28 @@ async function readRows(
     statisticFieldNames.set(key, alias);
     return alias;
   };
+  // Per-visitor rollup: reduce each visitor's numeric values in SQL, then
+  // project one observation per visitor instead of one per fact.
+  const rollup = statistics.length ? input.statisticRollup : undefined;
+  const unitColumns: string[] = [];
+  const statisticValue = (field: Parameters<typeof fieldSql>[0]) => {
+    const alias = scalarField(field);
+    if (!rollup) return eventStatisticSql(alias);
+    const name = "u" + unitColumns.length / 2;
+    const numeric = `CASE WHEN json_extract(${alias},'$.t')=2 THEN json_extract(${alias},'$.v') END`;
+    unitColumns.push(
+      `${rollup.operation}(${numeric}) AS ${name}`,
+      `MAX(CASE WHEN ${alias} IS NOT NULL AND json_extract(${alias},'$.t') NOT IN (0,2) THEN 1 ELSE 0 END) AS ${name}_bad`,
+    );
+    return `CASE WHEN unit_id IS NULL THEN json_array('missing')
+    WHEN ${name}_bad THEN json_array('invalid')
+    ELSE ${numericStatisticSql(name)} END`;
+  };
   const statisticValues = statistics.map((stat): [string, string?] => {
-    const x = eventStatisticSql(scalarField(stat.field));
+    const x = statisticValue(stat.field);
     if (stat.operation === "weighted_avg")
-      return [x, eventStatisticSql(scalarField(stat.weight))];
-    if (stat.operation === "histogram_2d")
-      return [x, eventStatisticSql(scalarField(stat.y))];
+      return [x, statisticValue(stat.weight)];
+    if (stat.operation === "histogram_2d") return [x, statisticValue(stat.y)];
     return [x];
   });
   const projectedFields = fields.map((f, i) => `${f.sql} AS f${i}`);
@@ -320,6 +337,16 @@ async function readRows(
       return `count(DISTINCT ${v}) AS ${alias}`;
     return `CAST(${m.operation}(${v}) AS TEXT) AS ${alias}`;
   });
+  const groupBy = dimensionNames.flatMap((name) => [
+    `json_extract(${name},'$.t')`,
+    `json_extract(${name},'$.v')`,
+  ]);
+  const unitCte = rollup
+    ? `, stat_units AS MATERIALIZED (
+  SELECT ${[...dimensionNames, "MIN(occurred_at) AS first_at", "NULLIF(visitor_id,'') AS unit_id", ...unitColumns].join(",")}
+  FROM projected GROUP BY ${[...groupBy, "NULLIF(visitor_id,'')"].join(",")}
+)`
+    : "";
   const ctes = `${source.cte},
 bounded AS MATERIALIZED (
   SELECT e.*, (SELECT source FROM events WHERE event_pk=e.event_pk) AS fact_source,
@@ -328,7 +355,7 @@ bounded AS MATERIALIZED (
 ), projected AS MATERIALIZED (
   SELECT fe.linked_visit,fe.session_id,fe.visitor_id${statistics.length ? ",fe.occurred_at,fe.event_id" : ""}${projectedFields.length ? "," + projectedFields.join(",") : ""}
   FROM bounded fe ${input.grain === "visit" ? "WHERE fe.linked_visit IS NOT NULL" : ""}
-)`;
+)${unitCte}`;
   const aggregateFields = [
     ...dimensionNames,
     ...measures,
@@ -336,10 +363,6 @@ bounded AS MATERIALIZED (
     ...malformed.map((f, i) => f + " AS bad" + i),
     ...longValues.map((f, i) => f + " AS len" + i),
   ];
-  const groupBy = dimensionNames.flatMap((name) => [
-    `json_extract(${name},'$.t')`,
-    `json_extract(${name},'$.v')`,
-  ]);
   const aggregateSql = `SELECT ${aggregateFields.join(",")} FROM projected
     ${groupBy.length ? "GROUP BY " + groupBy.join(",") : ""} LIMIT ${MAX_GROUPS + 1}`;
   const aggregateColumns = aggregateFields.map(
@@ -372,8 +395,8 @@ bounded AS MATERIALIZED (
           aggregateColumns,
           groupBy,
           dimensions: dimensionNames,
-          from: "projected",
-          chronological: "occurred_at,event_id",
+          from: rollup ? "stat_units" : "projected",
+          chronological: rollup ? "first_at,unit_id" : "occurred_at,event_id",
           values: statisticValues,
           onGroup: (values) => JSON.stringify(rawDims(values)),
         },
@@ -576,6 +599,7 @@ export async function queryEventExploreFromD1(
     dimensions: input.dimensions,
     measures: input.measures,
     statistics: input.statistics,
+    statisticRollup: input.statisticRollup,
     interval: input.interval,
     sort: input.sort,
     page: input.page
@@ -679,6 +703,7 @@ export async function queryEventExploreFromD1(
     input.dimensions,
     input.measures,
     ...(input.statistics?.length ? [input.statistics] : []),
+    ...(input.statisticRollup ? [input.statisticRollup] : []),
     input.interval,
     input.sort,
     input.comparison,

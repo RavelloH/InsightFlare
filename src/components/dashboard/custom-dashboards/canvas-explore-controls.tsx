@@ -68,6 +68,9 @@ const statisticChoices = [
   ...distributions,
 ] as const;
 const binChoices = ["6", "8", "10", "12", "16", "20", "24", "32"] as const;
+/** Reduce each visitor's values first, then the statistic runs across visitors. */
+const rollupOperations = ["count", "sum", "avg", "min", "max"] as const;
+const rollupChoices = ["none", ...rollupOperations] as const;
 const DEFAULT_BINS = 12;
 
 type ValueType = (typeof valueTypes)[number];
@@ -380,7 +383,11 @@ function EventControls({
   };
   const applyStatistic = (choice: string, path: string) => {
     if (choice === "none") {
-      apply({ statistics: undefined, measures: fallbackMeasures() });
+      apply({
+        statistics: undefined,
+        statisticRollup: undefined,
+        measures: fallbackMeasures(),
+      });
       return;
     }
     if (!requirePath(path)) return;
@@ -482,6 +489,20 @@ function EventControls({
         values={statisticChoices}
         onChange={(choice) => applyStatistic(choice, valuePath)}
       />
+      {statChoice !== "none" ? (
+        <Value
+          label={copy("statisticRollup")}
+          value={definition.statisticRollup?.operation ?? "none"}
+          values={rollupChoices}
+          onChange={(choice) =>
+            apply({
+              statisticRollup: isOneOf(rollupOperations, choice)
+                ? { by: "visitor", operation: choice }
+                : undefined,
+            })
+          }
+        />
+      ) : null}
       {showValuePath || statChoice !== "none" ? (
         <Path
           label={copy("valueProperty")}

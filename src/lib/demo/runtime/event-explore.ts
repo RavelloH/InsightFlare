@@ -72,6 +72,8 @@ import {
   demoNumericStatisticSample,
   demoStatisticCellBudget,
   demoStatistics,
+  demoStatisticUnits,
+  demoUnitStatisticReader,
   resolveDemoStatisticEdges,
 } from "./explore-statistics";
 
@@ -311,10 +313,18 @@ function rowsFor(siteId: string, input: EventExploreQuery): EventExploreRow[] {
   }
   if (!demoStatisticCellBudget(input.statistics ?? [], groups.size))
     throw new BudgetError();
+  const rollup = input.statisticRollup;
+  const unitsOf = (facts: readonly Fact[]) =>
+    demoStatisticUnits(facts, rollup, (fact) => fact.visit?.visitorId);
+  const readUnit = demoUnitStatisticReader(
+    rollup,
+    (fact: Fact, field: EventFieldRef) =>
+      demoNumericStatisticSample(project(fact, field)),
+  );
   const statistics = resolveDemoStatisticEdges(
     input.statistics,
-    [...groups.values()].flatMap((group) => group.facts),
-    (fact, field) => demoNumericStatisticSample(project(fact, field)),
+    [...groups.values()].flatMap((group) => unitsOf(group.facts)),
+    readUnit,
   );
   return orderEventExploreRows(
     [...groups].map(([key, group]) => {
@@ -359,16 +369,18 @@ function rowsFor(siteId: string, input: EventExploreQuery): EventExploreRow[] {
       const stats = demoStatistics(
         statistics,
         statistics?.length
-          ? [...group.facts].sort((a, b) => {
-              const delta =
-                (a.event?.occurredAt ?? a.visit?.startedAt ?? 0) -
-                (b.event?.occurredAt ?? b.visit?.startedAt ?? 0);
-              const left = a.event?.eventId ?? a.visit?.visitId ?? "";
-              const right = b.event?.eventId ?? b.visit?.visitId ?? "";
-              return delta || (left < right ? -1 : left > right ? 1 : 0);
-            })
+          ? unitsOf(
+              [...group.facts].sort((a, b) => {
+                const delta =
+                  (a.event?.occurredAt ?? a.visit?.startedAt ?? 0) -
+                  (b.event?.occurredAt ?? b.visit?.startedAt ?? 0);
+                const left = a.event?.eventId ?? a.visit?.visitId ?? "";
+                const right = b.event?.eventId ?? b.visit?.visitId ?? "";
+                return delta || (left < right ? -1 : left > right ? 1 : 0);
+              }),
+            )
           : [],
-        (fact, field) => demoNumericStatisticSample(project(fact, field)),
+        readUnit,
       );
       return {
         key,

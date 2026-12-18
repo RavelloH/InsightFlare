@@ -4125,6 +4125,7 @@ customDashboards:
       groupProperty: "グループ化プロパティ"
       valueType: "値の型"
       bins: "ビン数"
+      statisticRollup: "訪問者ごとに先に集計"
       valuePathRequired: "先に集計するイベントプロパティ（例: /amount）を入力してください。"
       retentionStartEvent: "開始イベント"
       retentionReturnEvent: "再訪イベント"

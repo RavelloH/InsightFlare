@@ -4109,6 +4109,7 @@ customDashboards:
       groupProperty: "分组属性"
       valueType: "值类型"
       bins: "分箱数"
+      statisticRollup: "先按访客汇总"
       valuePathRequired: "请先填写要统计的事件属性，例如 /amount。"
       retentionStartEvent: "起始事件"
       retentionReturnEvent: "回访事件"

@@ -14,6 +14,8 @@ import {
   type ExploreStatistic,
   exploreStatisticFields,
   type ExploreStatisticResults,
+  type ExploreStatisticRollup,
+  exploreStatisticRollupSchema,
   exploreStatisticSchema,
   type scalarExploreStatisticSchema,
   validateExploreStatistics,
@@ -164,6 +166,7 @@ export const EventExploreBaseParamsSchema = z
       .array(exploreStatisticSchema(eventStatisticField))
       .max(5)
       .optional(),
+    statisticRollup: exploreStatisticRollupSchema.optional(),
     dimensions: z.array(EventDimensionSchema).max(3).default([]),
     interval: z.enum(["minute", "hour", "day", "week", "month"]).optional(),
     page: z
@@ -184,6 +187,12 @@ export const EventExploreBaseParamsSchema = z
 export const EventExploreParamsSchema =
   EventExploreBaseParamsSchema.superRefine((query, context) => {
     validateExploreStatistics(query, context);
+    if (query.statisticRollup && !query.statistics?.length)
+      context.addIssue({
+        code: "custom",
+        path: ["statisticRollup"],
+        message: "A statistic rollup requires at least one statistic.",
+      });
     const ids = [
       ...(query.statistics ?? []).map(({ id }) => id),
       ...query.measures.map((measure) => measure.id),
@@ -331,6 +340,18 @@ export const EventExploreParamsSchema =
           "Exact minor-unit statistics support first, last, and range only.",
       });
 
+    if (
+      mayContainSystemRevenue &&
+      statisticalMoneyFields &&
+      query.statisticRollup?.operation === "avg"
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["statisticRollup"],
+        message:
+          "Minor-unit amounts cannot be averaged per visitor; use sum, min, or max.",
+      });
+
     if (query.comparison && query.page?.cursor) {
       context.addIssue({
         code: "custom",
@@ -358,6 +379,8 @@ export interface EventExploreQuery extends BaseQuery {
   readonly grain: "event" | "visit";
   readonly measures: readonly EventMeasure[];
   readonly statistics?: readonly ExploreStatistic<EventExploreStatisticField>[];
+  /** Reduce facts per visitor before the statistics; see the contract. */
+  readonly statisticRollup?: ExploreStatisticRollup;
   readonly dimensions?: readonly EventDimension[];
   readonly interval?: EventExploreInterval;
   readonly page?: PageRequest;

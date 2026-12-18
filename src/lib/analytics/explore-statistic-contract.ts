@@ -105,6 +105,18 @@ export type ExploreStatistic<F> = (
   | { readonly operation: "box_summary" }
 ) & { readonly id: string; readonly field: F };
 
+/** Optional per-visitor rollup: each visitor's facts in a group are first
+ * reduced (count of values, sum, avg, min, max), then every statistic is
+ * computed across visitors, e.g. purchases per visitor. Facts without a
+ * visitor form one missing observation per group. */
+export const exploreStatisticRollupSchema = z.strictObject({
+  by: z.literal("visitor"),
+  operation: z.enum(["count", "sum", "avg", "min", "max"]),
+});
+export type ExploreStatisticRollup = z.infer<
+  typeof exploreStatisticRollupSchema
+>;
+
 export function exploreStatisticFields<F>(
   statistics: readonly ExploreStatistic<F>[] = [],
 ) {

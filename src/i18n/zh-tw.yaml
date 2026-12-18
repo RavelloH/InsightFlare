@@ -4112,6 +4112,7 @@ customDashboards:
       groupProperty: "分組屬性"
       valueType: "值類型"
       bins: "分箱數"
+      statisticRollup: "先按訪客彙總"
       valuePathRequired: "請先填寫要統計的事件屬性，例如 /amount。"
       retentionStartEvent: "起始事件"
       retentionReturnEvent: "回訪事件"

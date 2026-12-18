@@ -266,6 +266,7 @@ export function describeExplore(principal: ScopePrincipal) {
       "OAuth event payload projection/filtering needs analytics_detail:read and event_schema:read. Saved filters require analysis:read.",
       "System purchase/refund amounts are exact minor-unit text. Select only registered system revenue events and group by currency. Statistics on those amounts support first, last and range; do not substitute an approximate mean or FX conversion.",
       "Every statistical operand, including a weight or the second paired field, must be authorized. Event statistics require numeric payload access and Event grain, not linked Visit grain.",
+      'Event statistics accept statisticRollup {by:"visitor",operation:count|sum|avg|min|max}: each visitor\'s values in a group are reduced first, then every statistic runs across visitors (e.g. a histogram of purchases per visitor). count counts non-null values; facts with no visitor become one missing observation per group.',
       "Queries exceeding bounded range, candidate or result limits fail instead of returning truncated totals.",
       "Validate/explain do not read facts and do not promise the query fits a cost budget.",
     ],
