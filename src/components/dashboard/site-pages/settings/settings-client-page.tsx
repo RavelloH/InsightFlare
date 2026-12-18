@@ -335,7 +335,7 @@ export function SettingsClientPage({
   );
 
   const [pluginSettings, setPluginSettings] = useState(() =>
-    normalizeTrackerFeatureSettings(undefined),
+    normalizeTrackerFeatureSettings(initialData?.config?.trackerFeatures),
   );
   const [savedPlugins, setSavedPlugins] = useState(pluginSettings);
   const [savingPlugins, setSavingPlugins] = useState(false);
@@ -618,7 +618,7 @@ export function SettingsClientPage({
   }
 
   async function handleSavePlugins() {
-    if (settingsLocked || !site.domain.trim()) return;
+    if (settingsLocked || browserTrackingDisabled) return;
     setSavingPlugins(true);
     try {
       await persistTrackingSettings({ trackerFeatures: pluginSettings });
@@ -1495,7 +1495,7 @@ export function SettingsClientPage({
             JSON.stringify(pluginSettings) !== JSON.stringify(savedPlugins)
           }
           saving={savingPlugins}
-          disabled={!site.domain.trim()}
+          disabled={browserTrackingDisabled}
           unavailable={copy.plugins.unavailable}
           ready={!settingsLocked}
           saveLabel={copy.plugins.save}
@@ -1503,7 +1503,7 @@ export function SettingsClientPage({
           fields={copy.plugins.fields}
           invalid={copy.plugins.invalid}
         />
-        {site.domain.trim() && (
+        {!browserTrackingDisabled && (
           <>
             <Card className="h-full">
               <CardHeader>
