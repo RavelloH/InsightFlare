@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   CanvasBasicPlot,
@@ -15,6 +15,14 @@ import {
 } from "@/lib/analytics/dataset";
 import { presetVisualizationSchema } from "@/lib/custom-dashboards/contract/visualization-v2";
 import type { AppMessages } from "@/lib/i18n/messages";
+
+/** Radix tabs switch on mouse down, not on click. */
+/** A tab change swaps its rows in after the old ones fade out. */
+const cells = (el: Element) =>
+  Array.from(el.querySelectorAll("td"), (td) => td.textContent);
+
+const pressTab = (tab?: Element) =>
+  tab?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
 
 const messages = {
   common: { noData: "Empty", change: "Change" },
@@ -47,7 +55,7 @@ const dimension = (id: string): DatasetColumn => ({
 });
 
 describe("Canvas Focus details and pivot totals", () => {
-  it("lets the viewer open exact source and comparison values without joining rows", () => {
+  it("lets the viewer open exact source and comparison values without joining rows", async () => {
     const meta = {
       factSource: "fixed",
       precision: "exact",
@@ -104,14 +112,14 @@ describe("Canvas Focus details and pivot totals", () => {
         (button) => button.textContent === "Current 2",
       );
       expect(next).toBeDefined();
-      act(() => next?.click());
-      expect(el.querySelector("td")?.textContent).toBe("17");
+      act(() => pressTab(next));
+      await vi.waitFor(() => expect(cells(el)).toContain("17"));
       const previous = Array.from(el.querySelectorAll("button")).find(
         (button) => button.textContent === "Comparison 3",
       );
       expect(previous).toBeDefined();
-      act(() => previous?.click());
-      expect(el.querySelector("td")?.textContent).toBe("29");
+      act(() => pressTab(previous));
+      await vi.waitFor(() => expect(cells(el)).toContain("29"));
     } finally {
       act(() => root.unmount());
       el.remove();
@@ -463,7 +471,7 @@ describe("Canvas presets in the V1 anatomy", () => {
       "tall",
       rows,
     );
-    expect(table).not.toContain("background-size");
+    expect(table).not.toContain("background-size:");
     expect(table).toContain("text-right font-mono");
   });
 });

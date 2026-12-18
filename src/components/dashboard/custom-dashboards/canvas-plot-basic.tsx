@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DonutChart, MetricAreaChart } from "@insightflare/product-ui/charts";
-import { Button } from "@insightflare/ui/button";
 import { ChartContainer } from "@insightflare/ui/chart";
+import {
+  type TabbedDataTableColumn,
+  type TabbedDataTableSortState,
+  type TabbedDataTableTab,
+  TabbedDataTableView,
+} from "@insightflare/ui/tabbed-table";
 import {
   Table,
   TableBody,
@@ -75,6 +80,7 @@ import {
   hasCanvasCompletePartition,
   sameCanvasDataset,
 } from "./canvas-view-model";
+import { CARD_TABLE_CLASS } from "./category-table";
 import { HoverHint } from "./hover-hint";
 import { comparisonColorAt } from "./palette";
 import {
@@ -1237,17 +1243,68 @@ function rawGrid(
 /** A ranking's previous length: a thin gold line along the row's foot. */
 const TABLE_REFERENCE = canvasComparisonColor(0, 1);
 
+/** Canvas tables size each value column to its content, so a narrow card
+ * keeps room for the labels; the shared card tables fix their widths. */
+const FIT_COLUMN = "w-px whitespace-nowrap";
+
+interface CanvasTableRow {
+  readonly key: string;
+  readonly row: DatasetRow;
+}
+
+/** A cell's text, with its exact number on hover when the shown text is
+ * rounded or cut short. */
+function CanvasTableText({
+  field,
+  row,
+  model,
+  locale,
+}: {
+  readonly field: CanvasBoundField;
+  readonly row: DatasetRow;
+  readonly model: CanvasPlotProps["model"];
+  readonly locale: CanvasPlotProps["locale"];
+}) {
+  const cell = canvasFieldValue(field, row);
+  const text = formatCanvasFieldCell(cell, locale, field, model.visual);
+  const exact = canvasRawNumericLabel(cell, field);
+  return (
+    <HoverHint
+      content={exact ?? text}
+      whenTruncated={exact == null || exact === text}
+    >
+      <span data-value-state={cell.kind} className="block truncate">
+        {text}
+      </span>
+    </HoverHint>
+  );
+}
+
+/**
+ * The ranking and data table presets, and every card's data view, in the
+ * same card table as the analysis rankings: sticky sortable header, share
+ * bar with the previous period's gold line, change columns under the
+ * header comparison, click-to-filter and rows added as the end scrolls
+ * into view.
+ */
 export function CanvasDataTable({
   model,
   locale,
   messages,
   focus = false,
   size,
-}: Pick<CanvasPlotProps, "model" | "locale" | "messages" | "focus"> & {
+  onSelect,
+}: Pick<
+  CanvasPlotProps,
+  "model" | "locale" | "messages" | "focus" | "onSelect"
+> & {
   readonly size?: CanvasPlotProps["size"];
 }) {
   const [shown, setShown] = useState(TABLE_BATCH);
   const [group, setGroup] = useState("");
+  const [sort, setSort] = useState<TabbedDataTableSortState<string> | null>(
+    null,
+  );
   const groups = useMemo(
     () => [
       ...groupTableFields(tableFields(model, false), false),
@@ -1264,12 +1321,10 @@ export function CanvasDataTable({
     "zh-tw": ["\u76ee\u524d", "\u6bd4\u8f03"],
     ja: ["\u73fe\u5728", "\u6bd4\u8f03"],
   }[locale];
+  const rank = model.presetId === "ranking";
   const rows = useMemo(
-    () =>
-      dataset && fields
-        ? rawGrid(dataset, fields, model.presetId === "ranking")
-        : [],
-    [dataset, fields, model.presetId],
+    () => (dataset && fields ? rawGrid(dataset, fields, rank) : []),
+    [dataset, fields, rank],
   );
   // Under the header comparison each measure gains a change column; a
   // one-column card keeps only the first so the values stay readable.
@@ -1289,196 +1344,177 @@ export function CanvasDataTable({
       ? model.visual.options.displayLimit
       : undefined;
   const limited = displayLimit && !focus ? rows.slice(0, displayLimit) : rows;
-  const more = limited.length > shown;
-  const sentinel = useRevealSentinel(more, shown, () =>
-    setShown((n) => n + TABLE_BATCH),
-  );
-  if (!dataset || !fields || !rows.length)
+  if (!active || !dataset || !fields?.length || !rows.length)
     return (
       <p className="px-4 text-sm text-muted-foreground">
         {messages.common.noData}
       </p>
     );
+  const tabs = groups.map((g, i) => ({
+    value: g.id,
+    label: `${sideLabels[g.reference ? 1 : 0]} ${i + 1}`,
+  })) as unknown as readonly [
+    TabbedDataTableTab<string>,
+    ...TabbedDataTableTab<string>[],
+  ];
   // A ranking shades each row by its first measure, like the V1 tables.
-  const barField =
-    model.presetId === "ranking"
-      ? fields.find((f) => f.column.role === "measure")
-      : undefined;
-  const barValue = (row: DatasetRow) => {
-    if (!barField) return 0;
-    const n = canvasNumber(canvasFieldValue(barField, row), barField.column);
-    return n && n.value > 0 ? n.value : 0;
+  const barField = rank
+    ? fields.find((f) => f.column.role === "measure")
+    : undefined;
+  const measureOf = (f: CanvasBoundField, row: DatasetRow) =>
+    canvasNumber(canvasFieldValue(f, row), f.column)?.value;
+  const priorOf = (f: CanvasBoundField, key: string) =>
+    previous.get(f.ref.fieldId)?.get(key);
+  const changeOf = (f: CanvasBoundField, row: CanvasTableRow) => {
+    const current = measureOf(f, row.row);
+    const prior = priorOf(f, row.key)?.value;
+    return current != null && prior ? (current - prior) / Math.abs(prior) : NaN;
   };
-  const barPrevious = (row: DatasetRow) => {
-    const cell = barField
-      ? previous.get(barField.ref.fieldId)?.get(createDatasetKey(row.key))
-      : undefined;
-    return cell && cell.value > 0 ? cell.value : 0;
-  };
-  const barMax = barField
-    ? Math.max(
-        0,
-        ...limited.flatMap((row) => [barValue(row), barPrevious(row)]),
-      )
-    : 0;
   // Each compared measure is followed by its change column.
-  const columns = fields.flatMap((f, index) => [
-    { key: f.ref.fieldId, field: f, index, change: false },
-    ...(previous.has(f.ref.fieldId)
-      ? [{ key: `${f.ref.fieldId}:change`, field: f, index, change: true }]
-      : []),
-  ]);
-  const edge = (index: number) =>
-    index === 0
-      ? "pl-4 pr-2"
-      : index === columns.length - 1
-        ? "pl-2 pr-4"
-        : "px-2";
-  const barStyle = (row: DatasetRow) => {
-    if (barMax <= 0) return undefined;
-    const share = (value: number) => ((value / barMax) * 100).toFixed(2);
-    const prior = barPrevious(row);
-    const muted = "linear-gradient(90deg, var(--muted) 0%, var(--muted) 100%)";
-    const gold = `linear-gradient(90deg, ${TABLE_REFERENCE} 0%, ${TABLE_REFERENCE} 100%)`;
-    return prior > 0
-      ? {
-          backgroundImage: `${gold}, ${muted}`,
-          backgroundSize: `${share(prior)}% 2px, ${share(barValue(row))}% 100%`,
-          backgroundPosition: "left bottom, left top",
-          backgroundRepeat: "no-repeat",
-        }
-      : {
-          backgroundImage: muted,
-          backgroundSize: `${share(barValue(row))}% 100%`,
-          backgroundPosition: "left top",
-          backgroundRepeat: "no-repeat",
-        };
-  };
-  // The ui table in a masked vertical scroll, like the V1 ranking cards:
-  // every row is reachable by scrolling, so there is no pager; long tables
-  // add rows in batches as the end comes into view.
+  const [labelField, ...valueFields] = fields;
+  const labelChange = previous.has(labelField.ref.fieldId);
+  const columns: TabbedDataTableColumn<CanvasTableRow>[] = [
+    ...(labelChange ? [{ field: labelField, change: true }] : []),
+    ...valueFields.flatMap((field) => [
+      { field, change: false },
+      ...(previous.has(field.ref.fieldId) ? [{ field, change: true }] : []),
+    ]),
+  ].map(({ field: f, change }): TabbedDataTableColumn<CanvasTableRow> => {
+    if (change)
+      return {
+        key: `${f.ref.fieldId}:change`,
+        widthClassName: FIT_COLUMN,
+        label: messages.common.change,
+        getValue: (row) => changeOf(f, row),
+        format: (_value, row) => {
+          const prior = priorOf(f, row.key);
+          return (
+            <CanvasReferenceChange
+              current={measureOf(f, row.row)}
+              reference={prior?.value}
+              label={
+                prior
+                  ? `${messages.dashboardHeader.previousPeriod} ${prior.text}`
+                  : undefined
+              }
+              fresh={messages.customDashboards.card.newInPeriod}
+              polarity={canvasMetricPolarity(f, model.visual, model.legacy)}
+            />
+          );
+        },
+      };
+    const measure = f.column.role === "measure";
+    return {
+      key: f.ref.fieldId,
+      label: f.column.label,
+      getValue: (row) => (measure ? (measureOf(f, row.row) ?? NaN) : NaN),
+      sortable: measure,
+      widthClassName: FIT_COLUMN,
+      align: measure ? "end" : "start",
+      className: measure ? "font-mono tabular-nums" : undefined,
+      format: (_value, row) => (
+        <CanvasTableText
+          field={f}
+          row={row.row}
+          model={model}
+          locale={locale}
+        />
+      ),
+    };
+  });
+  // A ranking keeps its rank order under its first measure; other tables
+  // keep the source order until a header is pressed.
+  const applied: TabbedDataTableSortState<string> | null =
+    sort ??
+    (rank && barField
+      ? { key: barField.ref.fieldId, direction: "desc" }
+      : null);
+  const appliedColumn = applied
+    ? columns.find((column) => column.key === applied.key)
+    : undefined;
+  const tableRows = limited.map((row) => ({
+    key: createDatasetKey(row.key),
+    row,
+  }));
+  const sorted = appliedColumn
+    ? [...tableRows].sort((a, b) => {
+        const left = appliedColumn.getValue(a, "");
+        const right = appliedColumn.getValue(b, "");
+        // Missing values stay last in either direction.
+        if (Number.isNaN(left) || Number.isNaN(right))
+          return Number(Number.isNaN(left)) - Number(Number.isNaN(right));
+        return (left - right) * (applied?.direction === "asc" ? 1 : -1);
+      })
+    : tableRows;
+  const filterable =
+    onSelect &&
+    (rank || model.presetId === "table") &&
+    !active.reference &&
+    labelField.column.role === "dimension" &&
+    labelField.column.type !== "instant"
+      ? onSelect
+      : undefined;
   return (
     <div className="flex min-h-0 flex-1 flex-col pb-3">
-      {groups.length > 1 ? (
-        <div className="flex flex-wrap gap-1 px-4 py-1">
-          {groups.map((g, i) => (
-            <Button
-              type="button"
-              key={g.id}
-              size="xs"
-              variant={g.id === active?.id ? "secondary" : "outline"}
-              aria-pressed={g.id === active?.id}
-              onClick={() => {
-                setGroup(g.id);
-                setShown(TABLE_BATCH);
-              }}
-            >
-              {sideLabels[g.reference ? 1 : 0]} {i + 1}
-            </Button>
-          ))}
-        </div>
-      ) : null}
-      <VerticalScrollMask
-        className="min-h-0 flex-1"
-        maskClassName="from-card via-card/80 to-transparent"
-        syncKey={`${active?.id}:${Math.min(shown, limited.length)}`}
-      >
-        <Table className="tabular-nums" aria-rowcount={rows.length + 1}>
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              {columns.map(({ key, field: f, index, change }, at) => (
-                <TableHead
-                  key={key}
-                  scope="col"
-                  className={cn(
-                    "h-8",
-                    edge(at),
-                    change || (f.column.role === "measure" && index > 0)
-                      ? "text-right text-muted-foreground"
-                      : "text-left",
-                  )}
-                >
-                  {change ? messages.common.change : f.column.label}
-                </TableHead>
-              ))}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {limited.slice(0, shown).map((row) => (
-              <TableRow key={createDatasetKey(row.key)} style={barStyle(row)}>
-                {columns.map(({ key, field: f, index, change }, at) => {
-                  const cell = canvasFieldValue(f, row);
-                  if (change) {
-                    const prior = previous
-                      .get(f.ref.fieldId)
-                      ?.get(createDatasetKey(row.key));
-                    return (
-                      <TableCell
-                        key={key}
-                        adjustCheckboxPadding={false}
-                        className={cn("py-2 text-right leading-5", edge(at))}
-                      >
-                        <CanvasReferenceChange
-                          current={canvasNumber(cell, f.column)?.value}
-                          reference={prior?.value}
-                          label={
-                            prior
-                              ? `${messages.dashboardHeader.previousPeriod} ${prior.text}`
-                              : undefined
-                          }
-                          fresh={messages.customDashboards.card.newInPeriod}
-                          polarity={canvasMetricPolarity(
-                            f,
-                            model.visual,
-                            model.legacy,
-                          )}
-                        />
-                      </TableCell>
-                    );
-                  }
-                  const text = formatCanvasFieldCell(
-                    cell,
-                    locale,
-                    f,
-                    model.visual,
-                  );
-                  const exact = canvasRawNumericLabel(cell, f);
-                  return (
-                    <HoverHint
-                      key={key}
-                      content={exact ?? text}
-                      whenTruncated={exact == null || exact === text}
-                    >
-                      <TableCell
-                        data-value-state={cell.kind}
-                        adjustCheckboxPadding={false}
-                        className={cn(
-                          "max-w-60 truncate py-2 leading-5",
-                          edge(at),
-                          f.column.role === "measure" &&
-                            index > 0 &&
-                            "text-right font-mono",
-                        )}
-                      >
-                        {text}
-                      </TableCell>
-                    </HoverHint>
-                  );
-                })}
-              </TableRow>
-            ))}
-            {more ? (
-              <TableRow aria-hidden className="border-0 hover:bg-transparent">
-                <TableCell
-                  ref={sentinel}
-                  colSpan={columns.length}
-                  className="h-px p-0"
-                />
-              </TableRow>
-            ) : null}
-          </TableBody>
-        </Table>
-      </VerticalScrollMask>
+      <TabbedDataTableView
+        tabs={tabs}
+        value={active.id}
+        onValueChange={(next) => {
+          setGroup(next);
+          setShown(TABLE_BATCH);
+          setSort(null);
+        }}
+        headerHidden={groups.length < 2}
+        columns={columns}
+        rows={sorted.slice(0, shown)}
+        state="ready"
+        labelColumnLabel={labelField.column.label}
+        loadingLabel={messages.common.loading}
+        emptyLabel={messages.common.noData}
+        sortByTab={applied ? { [active.id]: applied } : undefined}
+        defaultSort={
+          applied ?? { key: labelField.ref.fieldId, direction: "desc" }
+        }
+        sortIdle={!applied}
+        onSortChange={(_tab, next) => {
+          setSort(next);
+          setShown(TABLE_BATCH);
+        }}
+        hasMore={sorted.length > shown}
+        onLoadMore={() => setShown((n) => n + TABLE_BATCH)}
+        progress={barField ? barField.ref.fieldId : false}
+        progressBasis="max"
+        progressReference={
+          barField ? (row) => priorOf(barField, row.key)?.value : undefined
+        }
+        progressReferenceColor={TABLE_REFERENCE}
+        className={cn(
+          "min-h-0 flex-1",
+          CARD_TABLE_CLASS,
+          "[&_table]:table-auto [&_thead_button>span]:hidden",
+        )}
+        viewportClassName="min-h-0 flex-1 max-h-none"
+        getRowKey={(row) => row.key}
+        getRowInteractive={() => filterable !== undefined}
+        onRowClick={
+          filterable
+            ? (row) =>
+                filterable({
+                  kind: "category",
+                  field: labelField.ref,
+                  values: [canvasFieldValue(labelField, row.row)],
+                })
+            : undefined
+        }
+        renderLabel={(row) => (
+          <CanvasTableText
+            field={labelField}
+            row={row.row}
+            model={model}
+            locale={locale}
+          />
+        )}
+      />
     </div>
   );
 }
