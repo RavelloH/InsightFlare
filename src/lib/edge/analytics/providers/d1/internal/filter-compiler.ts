@@ -125,7 +125,7 @@ function directColumn(
   // Name strings address ordinary site names only; system events (negative
   // ids) are never matched by a name, even a historical "@purchase".
   if (strategy === "event.name")
-    return `CASE WHEN ${compiler.eventAlias}.event_system = 0 THEN ${compiler.eventAlias}.event_name END`;
+    return `CASE WHEN ${compiler.eventAlias}.event_system = 0 THEN ${compiler.eventAlias}.event_name WHEN ${compiler.eventAlias}.event_name = '#outbound_click' THEN 'outbound_click' END`;
   if (strategy === "event.key") return eventKeySql(compiler.eventAlias);
   if (strategy === "event.source") return `${compiler.eventAlias}.event_source`;
   if (strategy === "derived.trafficChannel") {
@@ -298,6 +298,12 @@ function storedComparisonValue(
   value: string | number,
   operator: FilterOperator,
 ): string | number {
+  if (
+    field.id === "event.key" &&
+    value === "custom:outbound_click" &&
+    ["eq", "neq", "in", "notIn"].includes(operator)
+  )
+    return "system:#outbound_click";
   return field.profile === "direct-referrer" &&
     value === "__direct__" &&
     ["eq", "neq", "in", "notIn"].includes(operator)
@@ -438,18 +444,20 @@ function comparison(
     if (operator === "between") {
       return `${normalized} BETWEEN ${push(compiler, fieldScalar(field, value[0]!))} AND ${push(compiler, fieldScalar(field, value[1]!))}`;
     }
-    const storedValues =
-      field.profile === "direct-referrer"
-        ? value.map((item) => (item === "__direct__" ? "" : item))
-        : value;
     return setComparison(
       compiler,
       normalized,
       operator,
-      storedValues.map((item) => fieldScalar(field, item)),
+      value.map((item) =>
+        storedComparisonValue(field, fieldScalar(field, item), operator),
+      ),
     );
   }
-  const binding = fieldScalar(field, value as FilterValue);
+  const binding = storedComparisonValue(
+    field,
+    fieldScalar(field, value as FilterValue),
+    operator,
+  );
   if (
     operator === "contains" ||
     operator === "startsWith" ||

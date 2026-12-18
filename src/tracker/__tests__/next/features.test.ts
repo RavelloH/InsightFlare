@@ -408,7 +408,7 @@ describe("declarative tracking", () => {
     const records = await t.records();
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({
-      name: "outbound_click",
+      name: "#outbound_click",
       properties: {
         url: "https://other.example/path?q=1",
         domain: "other.example",

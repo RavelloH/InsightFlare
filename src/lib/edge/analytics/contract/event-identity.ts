@@ -24,22 +24,27 @@ export interface SystemEventTarget {
   readonly name: string;
 }
 
-/** A bare string always addresses an ordinary (per-site) event name. */
+/** Bare names address ordinary events, except the migrated outbound alias. */
 export type EventTargetInput = string | SystemEventTarget;
 
 export function eventTargetName(target: EventTargetInput): string {
+  if (target === "outbound_click") return "#outbound_click";
   return typeof target === "string" ? target : target.name;
 }
 
 export function eventTargetIsSystem(
   target: EventTargetInput | undefined,
 ): boolean {
-  return typeof target === "object" && target.system;
+  return (
+    target === "outbound_click" || (typeof target === "object" && target.system)
+  );
 }
 
 export function eventTargetFromKey(key: string): EventTargetInput | null {
   const parsed = parseEventKey(key);
   if (!parsed) return null;
+  if (!parsed.system && parsed.name === "outbound_click")
+    return { system: true, name: "#outbound_click" };
   return parsed.system ? { system: true, name: parsed.name } : parsed.name;
 }
 

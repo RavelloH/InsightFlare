@@ -1,0 +1,54 @@
+-- insightflare: requires-quiescent-upgrade
+-- P9 outbound identity. Keep legacy per-site dictionary rows as read-only
+-- identity aliases; ingress normalizes the old wire name in the Registry.
+-- Set-based updates preserve raw fact IDs and retained rollup JSON verbatim.
+-- Ambiguous overlapping rollups cannot be added (distincts and coverage).
+SELECT CASE WHEN EXISTS (
+  SELECT 1 FROM event_hourly_rollups legacy
+  JOIN event_names name ON name.id = legacy.event_name_id AND name.site_pk = legacy.site_pk
+  JOIN event_hourly_rollups canonical
+    ON canonical.site_pk = legacy.site_pk AND canonical.hour_bucket = legacy.hour_bucket
+      AND canonical.event_name_id = -100
+  WHERE name.name = 'outbound_click'
+) THEN json('outbound_rollup_collision') ELSE 1 END;
+
+INSERT INTO event_property_definitions
+  (site_pk, event_name_id, path_id, value_type, discovered_at, enum_state, numeric_rollup_from_hour)
+SELECT d.site_pk, -100, d.path_id, d.value_type, d.discovered_at, d.enum_state, d.numeric_rollup_from_hour
+FROM event_property_definitions d
+JOIN event_names n ON n.id = d.event_name_id AND n.site_pk = d.site_pk
+WHERE n.name = 'outbound_click';
+
+UPDATE event_property_value_catalog AS c SET event_name_id = -100
+WHERE (c.site_pk, c.event_name_id) IN (
+  SELECT site_pk, id FROM event_names WHERE name = 'outbound_click' AND site_pk IS NOT NULL
+);
+
+DELETE FROM event_property_definitions AS d
+WHERE (d.site_pk, d.event_name_id) IN (
+  SELECT site_pk, id FROM event_names WHERE name = 'outbound_click' AND site_pk IS NOT NULL
+);
+
+UPDATE event_hourly_rollups AS r SET event_name_id = -100
+WHERE (r.site_pk, r.event_name_id) IN (
+  SELECT site_pk, id FROM event_names WHERE name = 'outbound_click' AND site_pk IS NOT NULL
+);
+
+-- Physical payload indexes may embed a literal old name ID. Refuse to
+-- silently leave an enabled stale index; preflight must retire it first.
+SELECT CASE WHEN EXISTS (
+  SELECT 1 FROM event_payload_indexes i JOIN event_names n
+    ON n.id = i.event_name_id AND n.site_pk = i.site_pk
+  WHERE n.name = 'outbound_click' AND i.physical_status <> 'absent'
+) THEN json('outbound_payload_index_requires_retirement') ELSE 1 END;
+
+UPDATE event_payload_indexes AS i SET event_name_id = -100
+WHERE (i.site_pk, i.event_name_id) IN (
+  SELECT site_pk, id FROM event_names WHERE name = 'outbound_click' AND site_pk IS NOT NULL
+);
+
+UPDATE events AS e SET event_name_id = -100
+WHERE (e.site_pk, e.event_name_id) IN (
+  SELECT site_pk, id FROM event_names WHERE name = 'outbound_click' AND site_pk IS NOT NULL
+);
+

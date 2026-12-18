@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { DetailModal } from "@insightflare/product-ui/detail-drawer";
+import { Button } from "@insightflare/ui/button";
 import { MetricSummaryGrid } from "@insightflare/ui/metric-summary-grid";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 
@@ -414,6 +415,15 @@ export function EventsClientPage({
         messages={messages}
         title={messages.events.title}
         subtitle={messages.events.subtitle}
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => openEventType("system:#outbound_click")}
+          >
+            #outbound_click
+          </Button>
+        }
       />
 
       <MetricSummaryGrid

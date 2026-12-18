@@ -10,7 +10,7 @@ listen("click", "outbound", (event) => {
     );
     const domain = url.hostname;
     if (/^https?:$/.test(url.protocol) && domain != location.hostname)
-      api.track("outbound_click", { url: cleanUrl(url), domain });
+      api.track("#outbound_click", { url: cleanUrl(url), domain });
   } catch {
     // Not an outbound HTTP link.
   }
