@@ -29,7 +29,7 @@ const cases = [
   ["burst", 16, 0],
   ["mixed", 12, 3],
 ];
-const sites = cases.flatMap(([kind]) => ["v1-" + kind, "v2-" + kind]);
+const sites = cases.map(([kind]) => "v2-" + kind);
 const config = {
   name,
   main: "worker.mjs",
@@ -42,8 +42,6 @@ const config = {
   },
   migrations: [{ tag: "v1", new_sqlite_classes: ["CostProbe"] }],
   vars: {
-    INGEST_ENGINE: "v2",
-    INGEST_ENGINE_V2_SITES: sites.filter((s) => s.startsWith("v2")).join(","),
     DAILY_SALT_SECRET: "isolated-test-only",
     SESSION_WINDOW_MINUTES: "30",
     INSIGHTFLARE_E2E: "1",
@@ -317,75 +315,69 @@ try {
     console.log("LOGDO_CLOUD_ROUTE_READY", name);
     let failures = 0;
     for (const [kind, count, events] of cases) {
-      for (const version of ["v1", "v2"]) {
-        const site = version + "-" + kind;
-        activeSites.add(site);
-        try {
-          const warm = await request(site, { mode: "warm" }).catch(
-            async (error) => {
-              console.warn("LOGDO_CLOUD_WARM_RETRY", site, String(error));
-              return request(site, { mode: "warm" });
-            },
-          );
-          if (version === "v2")
-            assert.equal(warm.diagnostic.logdo?.engine, "v2");
-          else assert.notEqual(warm.diagnostic.logdo?.engine, "v2");
-          const ingress = [],
-            alarms = [];
-          for (let offset = 0; offset < count; offset += 4) {
-            const res = await request(site, {
-              mode: "ingest",
-              offset,
-              count: Math.min(4, count - offset),
-              events,
-            });
-            ingress.push(...res.records);
-            alarms.push(...res.alarms);
-          }
-          // V1's forced maintenance is bounded (custom events in small
-          // batches), unlike the V2 force-drain helper. Count every flush
-          // until the SAME business completion criterion is satisfied.
-          const flushRecords = [];
-          let row;
-          for (let round = 0; round < 8; round++) {
-            const flush = await request(site, { mode: "flush" });
-            assert.equal(
-              flush.records.length,
-              1,
-              "Missing flush invocation measurement",
-            );
-            flushRecords.push(...flush.records);
-            alarms.push(...flush.alarms);
-            row = await request(site, { mode: "verify" });
-            if (row.pv === count && row.events === count * events) break;
-          }
-          assert.equal(
-            ingress.length,
-            count * (events + 2),
-            "Missing ingest invocation measurements",
-          );
-          assert.deepEqual(row, { pv: count, events: count * events });
-          const sum = summarize([...ingress, ...flushRecords, ...alarms]);
-          console.log(
-            "LOGDO_CLOUD_COST",
-            JSON.stringify({
-              site,
-              count,
-              events,
-              warm: summarize(warm.records),
-              ingress: summarize(ingress),
-              flush: summarize(flushRecords),
-              observedAlarms: alarms.length,
-              total: sum,
-              verified: row,
-            }),
-          );
-          await request(site, { mode: "cleanup" });
-          activeSites.delete(site);
-        } catch (error) {
-          failures++;
-          console.error("LOGDO_CLOUD_CASE_FAILED", site, String(error));
+      const site = "v2-" + kind;
+      activeSites.add(site);
+      try {
+        const warm = await request(site, { mode: "warm" }).catch(
+          async (error) => {
+            console.warn("LOGDO_CLOUD_WARM_RETRY", site, String(error));
+            return request(site, { mode: "warm" });
+          },
+        );
+        assert.equal(warm.diagnostic.logdo?.engine, "v2");
+        const ingress = [],
+          alarms = [];
+        for (let offset = 0; offset < count; offset += 4) {
+          const res = await request(site, {
+            mode: "ingest",
+            offset,
+            count: Math.min(4, count - offset),
+            events,
+          });
+          ingress.push(...res.records);
+          alarms.push(...res.alarms);
         }
+        // Count every flush until the business completion criterion is satisfied.
+        const flushRecords = [];
+        let row;
+        for (let round = 0; round < 8; round++) {
+          const flush = await request(site, { mode: "flush" });
+          assert.equal(
+            flush.records.length,
+            1,
+            "Missing flush invocation measurement",
+          );
+          flushRecords.push(...flush.records);
+          alarms.push(...flush.alarms);
+          row = await request(site, { mode: "verify" });
+          if (row.pv === count && row.events === count * events) break;
+        }
+        assert.equal(
+          ingress.length,
+          count * (events + 2),
+          "Missing ingest invocation measurements",
+        );
+        assert.deepEqual(row, { pv: count, events: count * events });
+        const sum = summarize([...ingress, ...flushRecords, ...alarms]);
+        console.log(
+          "LOGDO_CLOUD_COST",
+          JSON.stringify({
+            site,
+            count,
+            events,
+            warm: summarize(warm.records),
+            ingress: summarize(ingress),
+            flush: summarize(flushRecords),
+            observedAlarms: alarms.length,
+            total: sum,
+            verified: row,
+          }),
+        );
+        await request(site, { mode: "cleanup" });
+        activeSites.delete(site);
+      } catch (error) {
+        failures++;
+        console.error("LOGDO_CLOUD_CASE_FAILED", site, String(error));
       }
     }
     if (failures) throw new Error(`${failures} cloud cost cases failed`);
