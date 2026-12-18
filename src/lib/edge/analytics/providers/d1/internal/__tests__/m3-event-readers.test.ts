@@ -217,6 +217,20 @@ describe("M3 event readers", () => {
         source,
       ).toEqual(["system-outbound"]);
     }
+    const shareRows = await queryEventTypeAggregate(
+      env,
+      SITE,
+      WINDOW,
+      EMPTY_FILTER_DOCUMENT,
+      20,
+      undefined,
+      { ordinaryOnly: true, includeMigratedOutbound: true },
+    );
+    const targets = shareRows.map((row) => [row.value, row.system ?? 0]);
+    expect(targets).toContainEqual(["#outbound_click", 1]);
+    expect(targets).toContainEqual(["#outbound_click", 0]);
+    expect(targets).not.toContainEqual(["@purchase", 1]);
+    expect(targets).toContainEqual(["@purchase", 0]);
     const customPage = await recordPage(
       parseFilterDsl(
         'event.key eq "custom:#outbound_click"',

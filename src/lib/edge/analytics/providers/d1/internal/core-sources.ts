@@ -19,6 +19,7 @@ import {
   sitePksFromSiteIdsSql,
 } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
+import { OUTBOUND_EVENT_ID, OUTBOUND_EVENT_NAME } from "@/lib/events/registry";
 
 import { buildEventFilterSql, usesSessionBoundaryFilter } from "./core-filters";
 import type { FilterDocument, QueryWindow } from "./core-types";
@@ -183,6 +184,7 @@ export function buildEventAnalyticsSourceCte(options?: {
    * analytics keeps system events as separate identities.
    */
   ordinaryOnly?: boolean;
+  includeMigratedOutbound?: boolean;
 }): string {
   const cteName = options?.cteName ?? "event_source";
   const selectColumns =
@@ -265,7 +267,9 @@ target_event_names AS MATERIALIZED (
       ? "ce.event_name_id IN (SELECT id FROM target_event_names) AND"
       : options?.ordinaryOnly
         ? // Unary + keeps the (site_pk, occurred_at) window index as the entry.
-          "+ce.event_name_id > 0 AND"
+          options.includeMigratedOutbound
+          ? `(+ce.event_name_id > 0 OR ce.event_name_id = ${OUTBOUND_EVENT_ID}) AND`
+          : "+ce.event_name_id > 0 AND"
         : "";
   const targetIdentity =
     options?.visitTarget === "session"
@@ -295,6 +299,7 @@ export function buildEventFilteredSourceCte(
      * events as separate identities; only ordinary-name consumers set this.
      */
     ordinaryOnly?: boolean;
+    includeMigratedOutbound?: boolean;
   },
 ): {
   cte: string;
@@ -312,7 +317,9 @@ export function buildEventFilteredSourceCte(
     const eventNameClause = eventName
       ? `WHERE es.event_system = ${eventTargetIsSystem(eventName) ? 1 : 0} AND TRIM(COALESCE(es.event_name, '')) = ?`
       : options?.ordinaryOnly
-        ? "WHERE es.event_system = 0"
+        ? options.includeMigratedOutbound
+          ? `WHERE (es.event_system = 0 OR (es.event_system = 1 AND es.event_name = '${OUTBOUND_EVENT_NAME}'))`
+          : "WHERE es.event_system = 0"
         : "";
     return {
       cte: `
@@ -338,6 +345,7 @@ filtered_events ${options?.materialize ? "AS MATERIALIZED" : "AS"} (
     buildEventAnalyticsSourceCte({
       eventName,
       ordinaryOnly: options?.ordinaryOnly,
+      includeMigratedOutbound: options?.includeMigratedOutbound,
     }),
   ]
     .filter(Boolean)

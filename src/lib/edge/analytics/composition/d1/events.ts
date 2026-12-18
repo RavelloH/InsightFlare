@@ -67,6 +67,8 @@ export function registerEventProviders(
         // events would expose new facts such as order counts.
         const typeOptions = {
           ordinaryOnly: request.context.policy.audience === "public-share",
+          includeMigratedOutbound:
+            request.context.policy.audience === "public-share",
         };
         const cursor = await decodeEventTypeCursor(
           options.env,

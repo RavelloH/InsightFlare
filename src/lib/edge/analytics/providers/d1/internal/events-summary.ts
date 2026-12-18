@@ -43,6 +43,8 @@ export interface EventTypeReadOptions {
    * addresses ordinary names only, so system identities are never offered.
    */
   readonly ordinaryOnly?: boolean;
+  /** Public reports keep the previously ordinary outbound observation, not business events. */
+  readonly includeMigratedOutbound?: boolean;
   /** Key suggestions include tagged names; never suggest unknown system names. */
   readonly taggedKeys?: boolean;
 }
@@ -81,7 +83,13 @@ function eventTypeCursorBinding(
 ): Promise<string> {
   return paginationBindingForWindow(window, [
     "analytics-event-types-v2",
-    options?.ordinaryOnly ? "ordinary" : options?.taggedKeys ? "tagged" : "all",
+    options?.includeMigratedOutbound
+      ? "ordinary-with-outbound"
+      : options?.ordinaryOnly
+        ? "ordinary"
+        : options?.taggedKeys
+          ? "tagged"
+          : "all",
     audience,
     siteId,
     window.startMs,
@@ -131,7 +139,10 @@ async function queryCustomEventNamesFromD1(
     window,
     filters,
     undefined,
-    { ordinaryOnly: options?.ordinaryOnly },
+    {
+      ordinaryOnly: options?.ordinaryOnly,
+      includeMigratedOutbound: options?.includeMigratedOutbound,
+    },
   );
   const limitClause = limit > 0 ? "\nLIMIT ?" : "";
   const sql = `
@@ -209,7 +220,10 @@ export async function queryEventTypePageFromD1(
     window,
     filters,
     undefined,
-    { ordinaryOnly: options?.ordinaryOnly },
+    {
+      ordinaryOnly: options?.ordinaryOnly,
+      includeMigratedOutbound: options?.includeMigratedOutbound,
+    },
   );
   const pattern = searchPattern(search);
   const cursorClause = cursor

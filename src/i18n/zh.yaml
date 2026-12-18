@@ -1402,6 +1402,13 @@ sessionDetail:
   performanceTitle: 当前会话性能
   range: 范围
 events:
+  outbound:
+    title: "外链分析"
+    subtitle: "查看外部链接点击情况。关闭跟踪不会隐藏历史数据。"
+    domains: "目标域名"
+    urls: "目标网址"
+    empty: "此时间段内无外链点击。"
+    settings: "配置外链跟踪"
   revenue:
     title: "收入"
     subtitle: "按币种统计服务端上报的已确认购买与退款。为分析口径，并非会计账目。"
@@ -2179,7 +2186,7 @@ siteSettings:
   autoTrackGroupTitle: 自动跟踪
   autoTrackGroupDescription: 控制自动事件捕获行为。
   autoTrackOutboundLinksLabel: 自动跟踪外链点击
-  autoTrackOutboundLinksHint: 开启后，点击指向外部域名的链接将自动上报 outbound_click 事件。
+  autoTrackOutboundLinksHint: 开启后，点击指向外部域名的链接将自动上报 #outbound_click 事件。
   performanceGroupTitle: 性能跟踪
   performanceGroupDescription: 通过采样率控制 Web 性能指标采集。
   performanceSampleRateLabel: 性能采样率（%）

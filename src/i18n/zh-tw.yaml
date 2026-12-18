@@ -1405,6 +1405,13 @@ sessionDetail:
   performanceTitle: 目前工作階段效能
   range: 範圍
 events:
+  outbound:
+    title: "外部連結分析"
+    subtitle: "查看外部連結的點擊情況。關閉追蹤不會隱藏歷史資料。"
+    domains: "目標網域"
+    urls: "目標網址"
+    empty: "此期間沒有外部連結點擊。"
+    settings: "設定外部連結追蹤"
   revenue:
     title: "收入"
     subtitle: "依幣別統計伺服器回報的已確認購買與退款。為分析口徑，並非會計帳目。"
@@ -2182,7 +2189,7 @@ siteSettings:
   autoTrackGroupTitle: 自動追蹤
   autoTrackGroupDescription: 控制自動事件捕獲行為。
   autoTrackOutboundLinksLabel: 自動追蹤外鏈點選
-  autoTrackOutboundLinksHint: 開啟後，點選指向外部網域的連結將自動回報 outbound_click 事件。
+  autoTrackOutboundLinksHint: 開啟後，點選指向外部網域的連結將自動回報 #outbound_click 事件。
   performanceGroupTitle: 效能追蹤
   performanceGroupDescription: 透過取樣率控制 Web 效能指標採集。
   performanceSampleRateLabel: 效能取樣率（%）

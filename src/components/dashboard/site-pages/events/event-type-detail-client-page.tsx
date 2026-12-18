@@ -24,6 +24,7 @@ import { OverviewPagesSection } from "@/components/dashboard/site-pages/overview
 import {
   fetchEventTypeContextCards,
   fetchEventTypeDetail,
+  fetchEventTypeFieldValues,
   type OverviewTabRows,
 } from "@/lib/dashboard/client/data/index";
 import { useLiveSearchParams } from "@/lib/dashboard/client/history";
@@ -31,6 +32,11 @@ import { resolveDashboardComparisonQuery } from "@/lib/dashboard/comparison-quer
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { EventTypeDetailData } from "@/lib/dashboard-api/client/edge";
+import {
+  eventTargetFromKey,
+  eventTargetKey,
+  OUTBOUND_EVENT_KEY,
+} from "@/lib/edge/analytics/contract/event-identity";
 import type { FilterDocument, FilterScope } from "@/lib/filter-contract/index";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -41,6 +47,74 @@ interface EventTypeDetailClientPageProps {
   siteDomain: string;
   pathname: string;
   eventName: string;
+}
+function OutboundBreakdown({
+  siteId,
+  filters,
+  window,
+  path,
+  title,
+  empty,
+  count,
+}: {
+  siteId: string;
+  filters: FilterDocument;
+  window: TimeWindow;
+  path: "/domain" | "/url";
+  title: string;
+  empty: string;
+  count: string;
+}) {
+  const query = useQuery({
+    enabled: typeof globalThis.window !== "undefined",
+    queryKey: [
+      "outbound-destination",
+      siteId,
+      window,
+      filterQueryKey(filters),
+      path,
+    ],
+    queryFn: ({ signal }) =>
+      fetchEventTypeFieldValues(
+        siteId,
+        window,
+        OUTBOUND_EVENT_KEY,
+        path,
+        "string",
+        filters,
+        { signal, limit: 10 },
+      ),
+  });
+  const rows = query.data?.data.items ?? [];
+  return (
+    <Card aria-busy={query.isPending}>
+      <CardHeader>
+        <CardTitle>{title}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        {rows.length ? (
+          <ul className="space-y-2">
+            {rows.map(({ value, events }) => (
+              <li
+                key={String(value)}
+                className="flex justify-between gap-3 text-sm"
+              >
+                <span className="break-all">{String(value)}</span>
+                <span
+                  className="shrink-0 tabular-nums"
+                  aria-label={`${count}: ${events}`}
+                >
+                  {events}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : query.isPending ? null : (
+          <p className="text-sm text-muted-foreground">{empty}</p>
+        )}
+      </CardContent>
+    </Card>
+  );
 }
 function emptyEventTypeDetail(eventName: string): EventTypeDetailData {
   return {
@@ -366,6 +440,9 @@ export const EventTypeDetailClientPage = memo(
       enabled: typeof window !== "undefined" && Boolean(eventName),
     });
     const detail = data?.current ?? emptyEventTypeDetail(eventName);
+    const isOutbound =
+      eventTargetKey(eventTargetFromKey(eventName) ?? eventName) ===
+      OUTBOUND_EVENT_KEY;
     const comparisonDetail = data?.comparison;
     const comparisonLabel = comparisonLabelForEventDetail(
       messages,
@@ -525,8 +602,14 @@ export const EventTypeDetailClientPage = memo(
       <div className="mx-auto w-full max-w-[1400px] space-y-6 p-4 md:p-6">
         <EventPageHeader
           messages={messages}
-          title={detail.eventName || eventName}
-          subtitle={messages.events.typeDetailSubtitle}
+          title={
+            isOutbound ? labels.outbound.title : detail.eventName || eventName
+          }
+          subtitle={
+            isOutbound
+              ? labels.outbound.subtitle
+              : messages.events.typeDetailSubtitle
+          }
           backHref={eventsPath}
           backLabel={messages.events.backToEvents}
           onBack={modalClose ?? undefined}
@@ -598,6 +681,31 @@ export const EventTypeDetailClientPage = memo(
               />
             </CardContent>
           </Card>
+
+          {isOutbound ? (
+            <div className="grid gap-4 md:grid-cols-2">
+              <OutboundBreakdown
+                {...{ siteId, filters: requestFilters, window: requestWindow }}
+                path="/domain"
+                title={labels.outbound.domains}
+                empty={labels.outbound.empty}
+                count={labels.triggerCount}
+              />
+              <OutboundBreakdown
+                {...{ siteId, filters: requestFilters, window: requestWindow }}
+                path="/url"
+                title={labels.outbound.urls}
+                empty={labels.outbound.empty}
+                count={labels.triggerCount}
+              />
+              <a
+                className="text-sm underline underline-offset-4"
+                href={`${siteBasePath}/settings#site-settings-plugins`}
+              >
+                {labels.outbound.settings}
+              </a>
+            </div>
+          ) : null}
 
           <OverviewPagesSection
             key={requestKey}

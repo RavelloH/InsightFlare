@@ -1403,6 +1403,13 @@ sessionDetail:
   performanceTitle: 現在のセッションパフォーマンス
   range: 範囲
 events:
+  outbound:
+    title: "外部リンク分析"
+    subtitle: "外部リンクのクリックを確認します。トラッキングをオフにしても過去のデータは表示されます。"
+    domains: "リンク先ドメイン"
+    urls: "リンク先 URL"
+    empty: "この期間に外部リンクのクリックはありません。"
+    settings: "外部リンクのトラッキング設定"
   revenue:
     title: "収益"
     subtitle: "サーバーから報告された確定済みの購入と返金を通貨別に集計します。会計帳簿ではなく分析用の値です。"
@@ -2188,7 +2195,7 @@ siteSettings:
   autoTrackGroupTitle: 自動トラッキング
   autoTrackGroupDescription: 自動イベント取得の挙動を制御します。
   autoTrackOutboundLinksLabel: 外部リンククリックを自動追跡
-  autoTrackOutboundLinksHint: 有効にすると、外部ドメインへのリンククリックで outbound_click イベントを自動送信します。
+  autoTrackOutboundLinksHint: 有効にすると、外部ドメインへのリンククリックで #outbound_click イベントを自動送信します。
   performanceGroupTitle: パフォーマンストラッキング
   performanceGroupDescription: サンプリング率で Web パフォーマンス指標の収集を制御します。
   performanceSampleRateLabel: パフォーマンスサンプリング率（%）

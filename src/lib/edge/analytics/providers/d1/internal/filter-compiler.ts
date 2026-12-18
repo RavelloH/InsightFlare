@@ -1,6 +1,14 @@
 import { buildTrafficChannelSqlExpression } from "@/lib/analytics/traffic-channel-rules";
 import { browserEngineCaseSql } from "@/lib/browser-engine";
-import { eventKeySql } from "@/lib/edge/analytics/contract/event-identity";
+import {
+  eventKeySql,
+  LEGACY_OUTBOUND_EVENT_KEY,
+  OUTBOUND_EVENT_KEY,
+} from "@/lib/edge/analytics/contract/event-identity";
+import {
+  LEGACY_OUTBOUND_EVENT_NAME,
+  OUTBOUND_EVENT_NAME,
+} from "@/lib/events/registry";
 import {
   analyticsFilterDefinition,
   analyticsFilterRegistry,
@@ -126,7 +134,7 @@ function directColumn(
   // Name strings address ordinary site names only; system events (negative
   // ids) are never matched by a name, even a historical "@purchase".
   if (strategy === "event.name")
-    return `CASE WHEN ${compiler.eventAlias}.event_system = 0 THEN ${compiler.eventAlias}.event_name WHEN ${compiler.eventAlias}.event_name = '#outbound_click' THEN 'outbound_click' END`;
+    return `CASE WHEN ${compiler.eventAlias}.event_system = 0 THEN ${compiler.eventAlias}.event_name WHEN ${compiler.eventAlias}.event_name = '${OUTBOUND_EVENT_NAME}' THEN '${LEGACY_OUTBOUND_EVENT_NAME}' END`;
   if (strategy === "event.key") return eventKeySql(compiler.eventAlias);
   if (strategy === "event.source") return `${compiler.eventAlias}.event_source`;
   if (strategy === "derived.trafficChannel") {
@@ -301,10 +309,10 @@ function storedComparisonValue(
 ): string | number {
   if (
     field.id === "event.key" &&
-    value === "custom:outbound_click" &&
+    value === LEGACY_OUTBOUND_EVENT_KEY &&
     ["eq", "neq", "in", "notIn"].includes(operator)
   )
-    return "system:#outbound_click";
+    return OUTBOUND_EVENT_KEY;
   return field.profile === "direct-referrer" &&
     value === "__direct__" &&
     ["eq", "neq", "in", "notIn"].includes(operator)
@@ -322,7 +330,7 @@ function matchesLegacyOutboundKey(
     (operator === "contains" ||
       operator === "startsWith" ||
       operator === "endsWith") &&
-    matchFilterString("custom:outbound_click", value, operator, field.id)
+    matchFilterString(LEGACY_OUTBOUND_EVENT_KEY, value, operator, field.id)
   );
 }
 
@@ -491,7 +499,7 @@ function comparison(
     );
     // Retain old pattern predicates without relabeling any result rows.
     return matchesLegacyOutboundKey(field, String(binding), operator)
-      ? `(${predicate} OR ${source} = 'system:#outbound_click')`
+      ? `(${predicate} OR ${source} = '${OUTBOUND_EVENT_KEY}')`
       : predicate;
   }
   const sqlOperator: Record<string, string> = {

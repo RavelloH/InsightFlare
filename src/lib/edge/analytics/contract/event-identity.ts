@@ -14,6 +14,8 @@
 import {
   type EventNamespace,
   eventNamespace,
+  LEGACY_OUTBOUND_EVENT_NAME,
+  OUTBOUND_EVENT_NAME,
   systemEventRegistry,
 } from "@/lib/events/registry";
 
@@ -28,7 +30,7 @@ export interface SystemEventTarget {
 export type EventTargetInput = string | SystemEventTarget;
 
 export function eventTargetName(target: EventTargetInput): string {
-  if (target === "outbound_click") return "#outbound_click";
+  if (target === LEGACY_OUTBOUND_EVENT_NAME) return OUTBOUND_EVENT_NAME;
   return typeof target === "string" ? target : target.name;
 }
 
@@ -36,15 +38,16 @@ export function eventTargetIsSystem(
   target: EventTargetInput | undefined,
 ): boolean {
   return (
-    target === "outbound_click" || (typeof target === "object" && target.system)
+    target === LEGACY_OUTBOUND_EVENT_NAME ||
+    (typeof target === "object" && target.system)
   );
 }
 
 export function eventTargetFromKey(key: string): EventTargetInput | null {
   const parsed = parseEventKey(key);
   if (!parsed) return null;
-  if (!parsed.system && parsed.name === "outbound_click")
-    return { system: true, name: "#outbound_click" };
+  if (!parsed.system && parsed.name === LEGACY_OUTBOUND_EVENT_NAME)
+    return { system: true, name: OUTBOUND_EVENT_NAME };
   return parsed.system ? { system: true, name: parsed.name } : parsed.name;
 }
 
@@ -85,6 +88,12 @@ export interface EventIdentity {
 export function eventIdentity(name: string, system: boolean): EventIdentity {
   return { kind: eventKindOf(name, system), eventKey: eventKey(name, system) };
 }
+
+export const OUTBOUND_EVENT_KEY = eventKey(OUTBOUND_EVENT_NAME, true);
+export const LEGACY_OUTBOUND_EVENT_KEY = eventKey(
+  LEGACY_OUTBOUND_EVENT_NAME,
+  false,
+);
 
 /** SQL expression of the identity key over an alias exposing the event columns. */
 export function eventKeySql(alias = ""): string {

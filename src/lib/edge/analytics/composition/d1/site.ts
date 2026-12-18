@@ -688,6 +688,8 @@ export function registerSiteContractProviders(
               {
                 ordinaryOnly:
                   request.context.policy.audience === "public-share",
+                includeMigratedOutbound:
+                  request.context.policy.audience === "public-share",
               },
             );
             return { value: { items: mapEventDimensionRows(rows) } };

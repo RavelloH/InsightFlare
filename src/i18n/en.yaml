@@ -1408,6 +1408,13 @@ sessionDetail:
   performanceTitle: Current session performance
   range: Range
 events:
+  outbound:
+    title: "Outbound links"
+    subtitle: "Review clicks on external links. Turning off tracking does not hide past clicks."
+    domains: "Destination domains"
+    urls: "Destination URLs"
+    empty: "No outbound clicks in this period."
+    settings: "Configure outbound tracking"
   revenue:
     title: "Revenue"
     subtitle: "Confirmed purchases and refunds reported by your server, per currency. Analytics totals, not an accounting ledger."
@@ -2242,7 +2249,7 @@ siteSettings:
   autoTrackGroupDescription: Control automatic event capture behavior.
   autoTrackOutboundLinksLabel: Auto-track outbound link clicks
   autoTrackOutboundLinksHint: When enabled, clicking links to external domains
-    automatically reports outbound_click events.
+    automatically reports #outbound_click events.
   performanceGroupTitle: Performance Tracking
   performanceGroupDescription: Control Web performance metric collection with a sampling rate.
   performanceSampleRateLabel: Performance Sample Rate (%)

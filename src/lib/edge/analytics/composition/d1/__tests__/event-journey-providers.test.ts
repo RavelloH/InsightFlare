@@ -574,11 +574,12 @@ describe("D1 journey provider routing", () => {
     ).resolves.toEqual({ value: null });
   });
 
-  it("lists system event identities only for private audiences", async () => {
+  it("limits shared event identities to ordinary events and migrated outbound observations", async () => {
     const value = registry(registerEventProviders);
     await value.resolve("event-types")!.execute(input());
     expect(vi.mocked(queryEventTypePageFromD1).mock.calls[0]?.[8]).toEqual({
       ordinaryOnly: true,
+      includeMigratedOutbound: true,
     });
     const privateContext = siteQueryContext(siteId, "private-dashboard");
     await value
@@ -586,6 +587,7 @@ describe("D1 journey provider routing", () => {
       .execute(input({ context: privateContext }));
     expect(vi.mocked(queryEventTypePageFromD1).mock.calls[1]?.[8]).toEqual({
       ordinaryOnly: false,
+      includeMigratedOutbound: false,
     });
   });
 

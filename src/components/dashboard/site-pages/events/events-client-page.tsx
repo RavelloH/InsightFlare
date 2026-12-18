@@ -46,6 +46,7 @@ import type {
   EventsSummaryData,
   EventsTrendData,
 } from "@/lib/dashboard-api/client/edge";
+import { OUTBOUND_EVENT_KEY } from "@/lib/edge/analytics/contract/event-identity";
 import type { FilterDocument } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -419,9 +420,9 @@ export function EventsClientPage({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => openEventType("system:#outbound_click")}
+            onClick={() => openEventType(OUTBOUND_EVENT_KEY)}
           >
-            #outbound_click
+            {messages.events.outbound.title}
           </Button>
         }
       />
