@@ -1,4 +1,4 @@
-import * as React from "react";
+import type * as React from "react";
 import { RiArrowRightSLine, RiCheckLine } from "@remixicon/react";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 
