@@ -85,7 +85,6 @@ import {
 import { normalizeTrackerFeatureSettings } from "@/lib/tracker-settings";
 import { cn } from "@/lib/utils";
 
-import { TrackerPlugins } from "./tracker-plugins";
 import { BlockingRuleEditorCard } from "./blocking-rule-controls";
 import {
   BLOCKING_RULE_FIELD_DEFINITIONS,
@@ -99,6 +98,7 @@ import {
   resolveSiteSlug,
   type SiteSettingsClientPageProps,
 } from "./settings-model";
+import { TrackerPlugins } from "./tracker-plugins";
 function SettingsSection({
   id,
   title,

@@ -60,7 +60,6 @@ import {
   normalizeWebDomain,
 } from "@/lib/project-type";
 import { DEFAULT_SITE_SCRIPT_SETTINGS } from "@/lib/site-settings";
-
 import { isTrackerFeatureSettings } from "@/lib/tracker-settings";
 
 function database(env: Env) {
