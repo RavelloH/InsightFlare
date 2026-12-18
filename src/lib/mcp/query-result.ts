@@ -1,3 +1,30 @@
+import type { ComparisonBreakdownResult } from "@/lib/edge/analytics/contract";
+
+type BreakdownMetric = "views" | "sessions" | "visitors";
+
+/** The provider needs all three counts to sort and encode cursor keys. Project
+ * only after it returns the authorized, paginated result. */
+export function projectComparisonBreakdown(
+  data: ComparisonBreakdownResult,
+  metrics: readonly BreakdownMetric[],
+): ComparisonBreakdownResult {
+  return {
+    ...data,
+    items: data.items.map((item) => {
+      const select = <T>(
+        source: Readonly<Partial<Record<BreakdownMetric, T>>>,
+      ) =>
+        Object.fromEntries(metrics.map((metric) => [metric, source[metric]]));
+      return {
+        ...item,
+        current: select(item.current),
+        reference: select(item.reference),
+        change: select(item.change),
+      };
+    }),
+  };
+}
+
 /** Project only a previously authorized and audience-filtered response.
  * Pagination is retained even when the caller selects no result fields. */
 export function projectQueryResult(

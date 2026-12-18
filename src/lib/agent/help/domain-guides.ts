@@ -123,7 +123,7 @@ export const helpTopics: Topic[] = [
   },
   {
     id: "system",
-    summary: "Task run diagnostics.",
+    summary: "Scheduled task runs: status, duration and failure impact.",
     tools: ["query_system", "get_system_detail"],
     requires: "query_system",
   },
@@ -213,8 +213,8 @@ const sharedNotes: Record<string, string[]> = {
     "These identifiers are pseudonymous. Records exclude sensitive identity fields; do not attempt to identify individuals.",
   ],
   system: [
-    "query_system(type=tasks) summarizes performance; task_runs discovers individual IDs. get_system_detail reads a run.",
-    "System access requires administrator permissions. Status and duration are not proof of the cause of a failure; private logs are excluded.",
+    "query_system(type=tasks) summarizes scheduled task status and run duration; task_runs lists individual run IDs; get_system_detail reads one run. Task performance here means run duration, not website speed: use query(type=performance) for Web Vitals.",
+    "System access requires administrator permissions. MCP returns status and duration only, never error names, messages or logs, so status alone does not prove the cause of a failure.",
   ],
   authorization: [
     "OAuth connection permissions can be edited without reconnecting; explicitly downscoped credentials may remain restricted. Actual access depends on the resource and current role.",
@@ -235,10 +235,13 @@ const sharedNotes: Record<string, string[]> = {
   metrics: [
     "Views count page views. Distinct visitors and sessions must not be added across time buckets or dimension cells.",
     "Team totals sum site-level counts; do not claim cross-site deduplication. Report units, filters, precision and actual range.",
+    "Ratios use combined numerators and denominators, not unweighted averages. A zero denominator is undefined. Compare the same query semantics: Visit Explore bounce eligibility differs from Pages entry bounce rate. avgDurationMs in comparison is totalDurationMs divided by sessions.",
+    "Inspect source and approximateVisitors metadata. Rollup and raw results may have different coverage; never infer data quality from one discrepancy without checking range and scope.",
   ],
   errors: [
     "invalid_input/invalid_params: consult the relevant schema and correct the invalid fields. conflict: fetch the latest version and reassess.",
     "unavailable: inspect accessible resources and permissions without probing hidden IDs. response_too_large: reduce page or batch size. invalid_topic: return to the Help directory.",
+    "budget_exceeded: check query_batch budget and per-query execution weights; split the batch and retry failed items only. deadline_exceeded or query_too_expensive: reduce range, dimensions or complexity. Never treat failures as zero values.",
   ],
 };
 const trackingNotes: Record<string, string[]> = {

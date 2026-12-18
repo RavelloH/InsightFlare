@@ -1,0 +1,399 @@
+import { analyticsFilterRegistry } from "@/lib/filter-contract/filter-registry";
+
+import {
+  comparisonBreakdownMetric,
+  comparisonParams,
+  fields,
+  performanceMetric,
+  type QueryType,
+  registry,
+  type ScopePrincipal,
+} from "./contract";
+import { describeExplore } from "./explore-help";
+
+type CatalogUse = {
+  queryType: QueryType;
+  role: "input" | "result";
+  source?: "visit" | "event";
+  fieldKind?: "visit" | "event";
+  path?: string;
+  meaning?: string;
+  grains?: readonly ("visit" | "event")[];
+  nullable?: boolean;
+};
+type CatalogEntry = {
+  id: string;
+  category: string;
+  valueType: string;
+  unit?: string;
+  aggregation?: string;
+  additive?: boolean;
+  nullable?: boolean;
+  uses: CatalogUse[];
+  help: { topic: string; item: string };
+};
+
+const trafficCounts = ["views", "sessions", "visitors"] as const;
+const rawTraffic = [
+  ...trafficCounts,
+  "bounces",
+  "totalDurationMs",
+  "durationViews",
+];
+const conversionMetrics = ["total", "converted", "conversionRate"] as const;
+
+function metricMetadata(id: string) {
+  const ratio = [
+    "bounceRate",
+    "conversionRate",
+    "stepConversionRate",
+    "overallConversionRate",
+    "dropOffRate",
+    "shareOfAllEvents",
+    "rate",
+  ].includes(id);
+  const average = [
+    "avgDurationMs",
+    "viewsPerSession",
+    "avgEventsPerSession",
+  ].includes(id);
+  const performance = (performanceMetric.options as readonly string[]).includes(
+    id,
+  );
+  const distinct = [
+    "visitors",
+    "sessions",
+    "bounces",
+    "eventTypes",
+    "total",
+    "converted",
+    "totalProgressions",
+    "convertedProgressions",
+    "dropOffCount",
+    "count",
+    "activeNow",
+    "occurrences",
+    "samples",
+  ].includes(id);
+  const unit = ratio
+    ? "ratio"
+    : id === "cls" || id === "viewsPerSession" || id === "avgEventsPerSession"
+      ? "decimal"
+      : performance || id.endsWith("Ms")
+        ? "ms"
+        : "count";
+  const category = performance
+    ? "performance"
+    : id === "activeNow"
+      ? "realtime"
+      : [
+            "events",
+            "eventTypes",
+            "avgEventsPerSession",
+            "shareOfAllEvents",
+            "totalEvents",
+            "occurrences",
+          ].includes(id)
+        ? "event"
+        : [
+              ...conversionMetrics,
+              "stepConversionRate",
+              "overallConversionRate",
+              "dropOffRate",
+              "dropOffCount",
+              "totalProgressions",
+              "convertedProgressions",
+            ].some((metric) => metric === id)
+          ? "conversion"
+          : "traffic";
+  return {
+    category,
+    unit,
+    valueType: ratio || average || performance ? "decimal" : "integer",
+    aggregation: ratio
+      ? "ratio"
+      : average
+        ? "average"
+        : performance
+          ? "distribution"
+          : distinct
+            ? "distinct_or_scope_dependent"
+            : "sum",
+    // Only assert additive for known observation counts, and only over disjoint observations.
+    additive: !ratio && !average && !performance && !distinct,
+  };
+}
+
+function dimensionMetadata(id: string) {
+  const field = analyticsFilterRegistry.get(
+    id as Parameters<typeof analyticsFilterRegistry.get>[0],
+  );
+  const category =
+    field?.group ??
+    (id === "eventKey" || id === "key" || id === "source" || id === "occurredAt"
+      ? "event"
+      : "visit");
+  return {
+    category,
+    valueType:
+      id === "visitedAt" || id === "occurredAt"
+        ? "integer"
+        : id === "value"
+          ? "scalar"
+          : (field?.valueKind ?? "string"),
+    ...(id === "visitedAt" || id === "occurredAt"
+      ? { unit: "epoch-ms", nullable: false }
+      : field
+        ? { nullable: field.nullable }
+        : {}),
+  };
+}
+
+export function analyticCatalog(
+  type: "metric" | "dimension",
+  principal: ScopePrincipal,
+  eligible: readonly QueryType[],
+  source?: "visit" | "event",
+): (CatalogEntry & { supportedSubjects: string[] })[] {
+  const entries = new Map<string, CatalogEntry>();
+  const add = (ids: readonly string[], use: CatalogUse) => {
+    if (!eligible.includes(use.queryType) || (source && use.source !== source))
+      return;
+    for (const id of ids) {
+      const entry = entries.get(id);
+      const contextualUse =
+        type === "dimension" && use.queryType === "explore"
+          ? {
+              ...use,
+              nullable: use.fieldKind !== "event" && id !== "visitedAt",
+            }
+          : use;
+      if (entry) entry.uses.push(contextualUse);
+      else
+        entries.set(id, {
+          id,
+          ...(type === "metric" ? metricMetadata(id) : dimensionMetadata(id)),
+          uses: [contextualUse],
+          help: { topic: "query", item: use.queryType },
+        });
+    }
+  };
+  const input = (ids: readonly string[], queryType: QueryType, path?: string) =>
+    add(ids, { queryType, role: "input", ...(path ? { path } : {}) });
+  const result = (
+    ids: readonly string[],
+    queryType: QueryType,
+    path?: string,
+    meaning?: string,
+  ) =>
+    add(ids, {
+      queryType,
+      role: "result",
+      ...(path ? { path } : {}),
+      ...(meaning ? { meaning } : {}),
+    });
+  if (type === "metric") {
+    input(
+      comparisonParams.shape.metrics.unwrap().element.options,
+      "comparison",
+      "params.metrics[]",
+    );
+    result(
+      comparisonParams.shape.metrics.unwrap().element.options,
+      "comparison",
+      "data.current / data.reference",
+    );
+    input(
+      comparisonBreakdownMetric.options,
+      "comparison_breakdown",
+      "params.metrics[]",
+    );
+    result(
+      comparisonBreakdownMetric.options,
+      "comparison_breakdown",
+      "data.items[].current / reference",
+    );
+    input(performanceMetric.options, "performance_breakdown", "params.metric");
+    result(
+      performanceMetric.options,
+      "performance",
+      "data.metrics / data.series",
+      "Selected vital has avg, p50, p75, p95 and samples; statistic can be null.",
+    );
+    result(
+      ["samples"],
+      "performance",
+      "data.metrics / data.series",
+      "Web vital sample count, per metric and bucket.",
+    );
+    result(["views", "samples"], "performance_breakdown", "data.items[]");
+    result(rawTraffic, "overview", "data.current");
+    result(rawTraffic, "timeseries", "data.points[]");
+    result(rawTraffic, "team_sites", "data.items[].metrics");
+    for (const query of [
+      "breakdown",
+      "cross_breakdown",
+      "channels",
+      "referrers",
+    ] as const)
+      result(trafficCounts, query);
+    result(["views", "sessions"], "pages", "data.items[]");
+    result(
+      ["occurrences"],
+      "filter_values",
+      "data.data.items[]",
+      "Occurrences of a candidate value, not unique visitors.",
+    );
+    result(
+      ["views"],
+      "event_types",
+      "data.items[]",
+      "Event occurrences, not page views.",
+    );
+    result(
+      ["sessions", "visitors"],
+      "event_types",
+      "data.items[]",
+      "Sessions and visitors containing the event.",
+    );
+    result(["events", "sessions", "visitors"], "event_trend", "data.series[]");
+    result(["totalEvents"], "event_trend", "data.data[]");
+    for (const query of ["event_fields", "event_field_values"] as const) {
+      result(
+        ["events"],
+        query,
+        "data.items[]",
+        "Events containing this field or value; one event may contain multiple fields.",
+      );
+      result(
+        ["occurrences"],
+        query,
+        "data.items[]",
+        "Field or value occurrences, not necessarily distinct events.",
+      );
+    }
+    result(
+      ["activeNow"],
+      "realtime",
+      "data.activeNow",
+      "Current active visitor estimate; not a historical or additive count.",
+    );
+    result(
+      ["events", "eventTypes", "sessions", "visitors", "avgEventsPerSession"],
+      "events",
+    );
+    result(
+      [
+        "events",
+        "eventTypes",
+        "sessions",
+        "visitors",
+        "avgEventsPerSession",
+        "shareOfAllEvents",
+      ],
+      "event_detail",
+      "data.summary",
+    );
+    for (const query of ["goal_summary", "goal_timeseries"] as const) {
+      for (const basis of ["sessions", "visitors"])
+        result(
+          conversionMetrics,
+          query,
+          query === "goal_summary"
+            ? "data.summary." + basis
+            : "data.timeseries[]." + basis,
+        );
+    }
+    result(
+      [
+        "count",
+        "conversionRate",
+        "stepConversionRate",
+        "dropOffCount",
+        "dropOffRate",
+      ],
+      "funnel",
+      "data.analysis.steps[].progression",
+    );
+    result(
+      ["totalProgressions", "convertedProgressions", "overallConversionRate"],
+      "funnel",
+      "data.analysis.summary",
+    );
+    result(["visitors", "rate"], "retention", "data.cohorts[].periods[]");
+  } else {
+    for (const query of [
+      "breakdown",
+      "cross_breakdown",
+      "comparison_breakdown",
+    ] as const)
+      input(
+        fields,
+        query,
+        query === "cross_breakdown"
+          ? "params.primaryDimension / secondaryDimension"
+          : "params.dimension",
+      );
+    input(fields, "filter_values", "params.field");
+    input(["geo.country"], "performance_breakdown", "params.dimension");
+    result(["siteId"], "team_sites", "data.items[]");
+    result(["pathname"], "pages", "data.items[]");
+    result(["channel"], "channels", "data.items[]");
+    result(["eventKey", "kind"], "event_types", "data.items[]");
+    result(["path", "valueType"], "event_fields", "data.items[]");
+    result(
+      ["value"],
+      "event_field_values",
+      "data.items[]",
+      "Typed scalar value or null; actual type is selected by fieldValueType.",
+    );
+  }
+  if (eligible.includes("explore")) {
+    const { visit, event } = describeExplore(principal).sources;
+    if (type === "metric")
+      add(visit.metrics, {
+        queryType: "explore",
+        role: "input",
+        source: "visit",
+        path: "params.measures[].metric",
+      });
+    else {
+      add(visit.dimensions, {
+        queryType: "explore",
+        role: "input",
+        source: "visit",
+        fieldKind: "visit",
+        grains: ["visit"],
+        path: "params.dimensions[].field.field",
+      });
+      add(event.dimensions.event, {
+        queryType: "explore",
+        role: "input",
+        source: "event",
+        fieldKind: "event",
+        grains: ["event"],
+        path: "params.dimensions[].field.field",
+      });
+      add(event.dimensions.linkedVisit, {
+        queryType: "explore",
+        role: "input",
+        source: "event",
+        fieldKind: "visit",
+        grains: ["event", "visit"],
+        path: "params.dimensions[].field.field",
+      });
+    }
+  }
+  return [...entries.values()].map((entry) => ({
+    ...entry,
+    supportedSubjects: [
+      ...new Set(
+        entry.uses.flatMap(({ queryType }) =>
+          registry[queryType].subject === "both"
+            ? ["site", "team"]
+            : [registry[queryType].subject],
+        ),
+      ),
+    ],
+  }));
+}

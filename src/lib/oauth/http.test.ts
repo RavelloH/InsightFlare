@@ -2912,9 +2912,35 @@ for (const method of ["none", "client_secret_post"]) {
         expect(await tool("query", { type: "timeseries", subject })).toContain(
           "resolvedRange",
         );
-        expect(
-          await tool("get_help", { topic: "query", detail: "schema" }),
-        ).toContain("schema");
+        const rootQuerySchema = await callResult("get_help", {
+          topic: "query",
+          detail: "schema",
+        });
+        expect(rootQuerySchema.schema.properties).toHaveProperty("params");
+        expect(rootQuerySchema).not.toHaveProperty("params");
+        const querySchema = await callResult("get_help", {
+          topic: "query",
+          detail: "schema",
+          limit: 3,
+        });
+        expect(querySchema.schema).toEqual(rootQuerySchema.schema);
+        expect(querySchema.queries.items).toHaveLength(3);
+        expect(querySchema.queries.hasMore).toBe(true);
+        const nextQuerySchema = await callResult("get_help", {
+          topic: "query",
+          detail: "schema",
+          limit: 3,
+          cursor: querySchema.queries.cursor,
+        });
+        expect(nextQuerySchema.queries.items[0].id).not.toBe(
+          querySchema.queries.items[0].id,
+        );
+        const exploreSchema = await callResult("get_help", {
+          topic: "query",
+          item: "explore",
+          detail: "schema",
+        });
+        expect(exploreSchema.params).toBeTruthy();
         expect(
           await tool("query_batch", {
             queries: [

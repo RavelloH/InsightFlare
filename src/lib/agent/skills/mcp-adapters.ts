@@ -170,6 +170,9 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
     steps: [
       "Discover an authorized whole team for creation; preview and execute with an idempotency key. For update, read metadata/version and preview the patch. MCP does not support deleting sites.",
     ],
+    limitations: [
+      "MCP supports site read/create/update, but not deletion. Use a separately authorized API operation if required.",
+    ],
   },
   site_settings_management: {
     tools: ["get_resource", "update_site", "update_site_settings"],
@@ -180,7 +183,8 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
   batch_reporting: {
     tools: ["query_batch"],
     steps: [
-      "Select up to eight independent queries, each with unique ID and valid parameters. Report partial failures individually.",
+      "Read query_batch full help for the actual budget and discover capability execution weights. Select independent queries with unique IDs whose combined weight fits the budget. Explore is not batch eligible.",
+      "Select only needed resultFields when responses are large; do not assume projection reduces provider cost. Inspect each result and retry only failed reads.",
     ],
   },
   tracker_installation_and_ingestion: {

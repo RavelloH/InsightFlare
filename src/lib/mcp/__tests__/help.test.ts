@@ -34,6 +34,7 @@ import {
 } from "@/lib/custom-dashboards/server/card-data-capabilities";
 import { assertAnalyticsFilterAccess } from "@/lib/edge/analytics/contract/filter-access";
 import { normalizeExploreEventTarget } from "@/lib/edge/analytics/contract/operations/explore";
+import { SCHEDULED_TASKS } from "@/lib/edge/scheduled-tasks/registry";
 import { STORED_EVENT_SOURCES } from "@/lib/events/registry";
 import { FILTER_DSL_SYNTAX } from "@/lib/filter-contract/filter-dsl";
 import {
@@ -43,6 +44,7 @@ import {
   validateQueryHelpParams,
   visible,
 } from "@/lib/mcp/analytics";
+import { MCP_BATCH_POLICY, mcpQueryExecution } from "@/lib/mcp/batch-policy";
 import {
   createSavedFilterSchema,
   updateSavedFilterSchema,
@@ -65,7 +67,10 @@ const principal = {
   ],
 };
 const basic = { kind: "oauth" as const, scopes: ["analytics:read"] };
-function help(args: object, p = principal) {
+function help(
+  args: object,
+  p: Parameters<typeof describeMcpTool>[0] = principal,
+) {
   return describeMcpTool(p, args) as Record<string, any>;
 }
 function schemaKeys(schema: {
@@ -179,6 +184,56 @@ describe("agent help contracts", () => {
       }
     }
   });
+  it("keeps query schema discovery paginated and within the actual MCP transport budget", () => {
+    for (const p of [
+      basic,
+      principal,
+      { ...principal, kind: "apiKey" as const },
+    ]) {
+      const args = { topic: "query", detail: "schema", limit: 3 };
+      const seen: string[] = [];
+      function checkBudget(response: unknown, label: string) {
+        const bytes = Buffer.byteLength(
+          JSON.stringify({
+            structuredContent: response,
+            content: [{ type: "text", text: JSON.stringify(response) }],
+          }),
+          "utf8",
+        );
+        expect(bytes, label).toBeLessThan(60000);
+      }
+      const root = help({ topic: "query", detail: "schema", limit: 100 }, p);
+      checkBudget(root, "all directory entries");
+      expect(root.schema.properties).toHaveProperty("params");
+      expect(root).not.toHaveProperty("params");
+      let cursor: string | undefined;
+      do {
+        const response = help({ ...args, ...(cursor ? { cursor } : {}) }, p);
+        checkBudget(response, "schema page");
+        expect(response.queries.items.length).toBeLessThanOrEqual(3);
+        for (const entry of response.queries.items) {
+          expect(entry.help).toEqual({
+            topic: "query",
+            item: entry.id,
+            detail: "schema",
+          });
+          expect(seen).not.toContain(entry.id);
+          seen.push(entry.id);
+          const item = help(entry.help, p);
+          expect(item.params).toBeTruthy();
+          checkBudget(item, entry.id);
+        }
+        cursor = response.queries.cursor ?? undefined;
+      } while (cursor);
+      expect(seen).toEqual(
+        root.queries.items.map((entry: { id: string }) => entry.id),
+      );
+      expect(seen).toContain("explore");
+      expect(seen.includes("event_field_values")).toBe(
+        p.kind === "oauth" && p.scopes.includes("analytics_detail:read"),
+      );
+    }
+  });
   it("covers every query with required parameter examples", () => {
     const types = schemas.query.shape.type.options;
     expect(Object.keys(queryGuides).sort()).toEqual([...types].sort());
@@ -203,6 +258,25 @@ describe("agent help contracts", () => {
       for (const key of schema.required ?? [])
         expect(h.example.params, item).toHaveProperty(key);
     }
+  });
+  it("rejects unsupported comparison breakdown metrics rather than silently losing them", () => {
+    const reference = { kind: "preset", preset: "last_7_days" };
+    for (const metric of ["events", "bounceRate", "avgDurationMs"]) {
+      const params = { reference, dimension: "geo.country", metrics: [metric] };
+      expect(validateQueryHelpParams("comparison_breakdown", params)).toBe(
+        false,
+      );
+      expect(
+        validateQueryHelpParams("comparison", { reference, metrics: [metric] }),
+      ).toBe(true);
+    }
+    expect(
+      validateQueryHelpParams("comparison_breakdown", {
+        reference,
+        dimension: "geo.country",
+        metrics: ["views", "visitors", "sessions"],
+      }),
+    ).toBe(true);
   });
   it("documents Explore examples, tagged identities and operation-specific filter access", () => {
     const full = help(
@@ -239,7 +313,7 @@ describe("agent help contracts", () => {
     ).toBe(true);
     const discovered = describeMcpDiscovery("capability", basic, {
       subject: { type: "site", id: "s" },
-      search: "explore",
+      queryType: "explore",
       limit: 100,
     }) as Record<string, any>;
     expect(
@@ -398,6 +472,82 @@ describe("agent help contracts", () => {
     ).toBe(true);
     expect(() => help({ cursor: "not-a-topic" })).toThrow("invalid_cursor");
   });
+  it("searches tools, skills and queries from the root directory", () => {
+    const ids = (group?: { items: { id: string }[] }) =>
+      group?.items.map((entry) => entry.id) ?? [];
+    const performance = help({ search: "performance" });
+    expect(ids(performance.matches.skills)).toContain("performance_analysis");
+    expect(ids(performance.matches.queries)).toContain("performance");
+    expect(
+      performance.matches.tools.map((entry: { id: string }) => entry.id),
+    ).toContain("query_system");
+    for (const search of ["web vitals", "Core Web Vitals", "性能"])
+      expect(ids(help({ search }).matches.skills), search).toContain(
+        "performance_analysis",
+      );
+    expect(
+      ids(help({ search: "scheduled task failure" }).matches.skills),
+    ).toContain("system_diagnostics");
+    expect(help({ search: "no-such-help-entry" }).matches).toEqual({});
+    expect(help({}).matches).toBeUndefined();
+    expect(help({ search: "performance" }, basic).matches.tools ?? []).toEqual(
+      expect.not.arrayContaining([
+        expect.objectContaining({ id: "query_system" }),
+      ]),
+    );
+  });
+  it("searches every word of a multi-word query inside topic directories", () => {
+    const skills = (search: string) =>
+      help({ topic: "skills", search }).skills.items.map(
+        (entry: { id: string }) => entry.id,
+      );
+    expect(skills("web vitals")).toContain("performance_analysis");
+    expect(skills("LCP")).toContain("performance_analysis");
+    expect(skills("cron")).toContain("system_diagnostics");
+    expect(
+      help({ topic: "query", search: "web vitals" }).queries.items.map(
+        (entry: { id: string }) => entry.id,
+      ),
+    ).toContain("performance");
+  });
+  it("says when search does not apply to the requested help", () => {
+    expect(help({ topic: "system", search: "failure" }).searchIgnored).toEqual(
+      expect.any(String),
+    );
+    expect(help({ topic: "skills", search: "bounce" }).searchIgnored).toBe(
+      undefined,
+    );
+    expect(help({ topic: "system" }).searchIgnored).toBeUndefined();
+  });
+  it("lists only MCP-capable skills in the MCP skill directory", () => {
+    const listed = help({ topic: "skills", limit: 100 }).skills.items.map(
+      (entry: { id: string }) => entry.id,
+    );
+    expect(listed.sort()).toEqual(
+      skillDirectory()
+        .filter((entry) => entry.interfaces.mcp)
+        .map((entry) => entry.id)
+        .sort(),
+    );
+    expect(listed).not.toContain("revenue_analysis");
+  });
+  it("derives system help from the scheduled task registry", () => {
+    const brief = help({ topic: "system" });
+    expect(brief.tasks.map((task: { key: string }) => task.key)).toEqual(
+      SCHEDULED_TASKS.map((task) => task.key),
+    );
+    for (const task of brief.tasks) {
+      expect(task.ifFailing, task.key).toEqual(expect.any(String));
+      expect(task.description, task.key).toBeUndefined();
+    }
+    expect(brief.failureDetails).toContain("error name and message");
+    expect(
+      help({ topic: "system", detail: "full" }).tasks.map(
+        (task: { description: string }) => task.description,
+      ),
+    ).toEqual(SCHEDULED_TASKS.map((task) => task.description));
+    expect(() => help({ topic: "system" }, basic)).toThrow("invalid_topic");
+  });
 });
 
 describe("shared agent skills", () => {
@@ -436,6 +586,23 @@ describe("shared agent skills", () => {
     expect(full.mcp.steps.length).toBeGreaterThan(2);
     expect(full.missingTools).toContain("save_resource");
     expect(full.availableTools).toContain("query");
+    expect(
+      help({ topic: "skills", search: "explore" }).skills.items.map(
+        (x: { id: string }) => x.id,
+      ),
+    ).toEqual(
+      expect.arrayContaining(["exploratory_analysis", "event_analysis"]),
+    );
+    expect(
+      help({ topic: "skills", search: "DSL" }).skills.items.map(
+        (x: { id: string }) => x.id,
+      ),
+    ).toContain("filter_construction");
+    expect(
+      help({ topic: "skills", search: "bounce" }).skills.items.map(
+        (x: { id: string }) => x.id,
+      ),
+    ).toContain("data_quality_diagnostics");
     expect(() => help({ topic: "skills", item: "missing" })).toThrow(
       "invalid_topic",
     );
@@ -494,6 +661,159 @@ describe("runtime capability discovery", () => {
     expect(() =>
       describeMcpDiscovery("metric", principal, { cursor: "unknown" }),
     ).toThrow("invalid_cursor");
+  });
+  it("discovers only query-compatible metrics and dimensions for a target", () => {
+    const catalog = (
+      type: string,
+      input: Parameters<typeof describeMcpDiscovery>[2] = {},
+    ) =>
+      describeMcpDiscovery(type, principal, { limit: 100, ...input }) as Record<
+        string,
+        any
+      >;
+    const ids = (
+      type: string,
+      input: Parameters<typeof describeMcpDiscovery>[2] = {},
+    ) => catalog(type, input).items.map((entry: { id: string }) => entry.id);
+    expect(ids("metric", { queryType: "comparison_breakdown" })).toEqual([
+      "views",
+      "sessions",
+      "visitors",
+    ]);
+    expect(ids("metric", { queryType: "explore", source: "visit" })).toContain(
+      "viewsPerSession",
+    );
+    expect(ids("metric", { queryType: "explore", source: "event" })).toEqual(
+      [],
+    );
+    expect(
+      catalog("metric", { queryType: "explore", source: "event" })
+        .measureOperations,
+    ).toContain("sum");
+    expect(
+      ids("dimension", { queryType: "explore", source: "visit" }),
+    ).toContain("country");
+    expect(
+      ids("dimension", { queryType: "explore", source: "visit" }),
+    ).not.toContain("geo.country");
+    expect(ids("dimension", { queryType: "performance_breakdown" })).toEqual([
+      "geo.country",
+    ]);
+    expect(ids("metric", { subject: { type: "team", id: "t" } })).not.toContain(
+      "lcp",
+    );
+    expect(
+      ids("metric", {
+        subject: { type: "team", id: "t" },
+        queryType: "performance",
+      }),
+    ).toEqual([]);
+    expect(ids("metric", { queryType: "goal_summary" })).toContain(
+      "conversionRate",
+    );
+    for (const queryType of schemas.query.shape.type.options) {
+      if (queryType === "explore") continue;
+      expect(ids("metric", { queryType }), queryType).not.toEqual([]);
+    }
+    expect(
+      catalog("metric", { queryType: "event_types" }).items.find(
+        (entry: { id: string }) => entry.id === "views",
+      ),
+    ).toMatchObject({
+      uses: [{ role: "result", meaning: "Event occurrences, not page views." }],
+    });
+    expect(catalog("metric", { queryType: "realtime" }).items[0]).toMatchObject(
+      {
+        id: "activeNow",
+        additive: false,
+      },
+    );
+    expect(
+      catalog("metric", { queryType: "explore", source: "visit" }),
+    ).toMatchObject({
+      numericFields: ["durationMs"],
+    });
+    expect(
+      catalog("metric", { queryType: "explore", source: "event" }),
+    ).toMatchObject({
+      countEntities: ["event", "visit", "session", "visitor"],
+    });
+    expect(
+      catalog("dimension", {
+        queryType: "explore",
+        source: "visit",
+      }).items.find((entry: { id: string }) => entry.id === "visitedAt"),
+    ).toMatchObject({
+      valueType: "integer",
+      unit: "epoch-ms",
+      nullable: false,
+    });
+    expect(
+      catalog("dimension", {
+        queryType: "explore",
+        source: "event",
+      }).items.find((entry: { id: string }) => entry.id === "country"),
+    ).toMatchObject({ uses: [{ grains: ["event", "visit"], nullable: true }] });
+    expect(catalog("dimension", { queryType: "filter_values" }).items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "geo.country",
+          uses: [
+            expect.objectContaining({ role: "input", path: "params.field" }),
+          ],
+        }),
+      ]),
+    );
+    expect(() => catalog("metric", { source: "visit" })).toThrow(
+      "invalid_input",
+    );
+    expect(() => catalog("filter_field", { queryType: "explore" })).toThrow(
+      "invalid_input",
+    );
+    expect(
+      catalog("metric", { queryType: "comparison" }).items.find(
+        (x: { id: string }) => x.id === "bounceRate",
+      ),
+    ).toMatchObject({ unit: "ratio", additive: false });
+    expect(
+      catalog("dimension", {
+        queryType: "explore",
+        source: "event",
+      }).items.find((x: { id: string }) => x.id === "key"),
+    ).toMatchObject({
+      uses: [
+        {
+          queryType: "explore",
+          source: "event",
+          fieldKind: "event",
+          grains: ["event"],
+          nullable: false,
+          role: "input",
+        },
+      ],
+    });
+  });
+  it("keeps capability listing compact and publishes real batch scheduling weights", () => {
+    const listed = describeMcpDiscovery("capability", principal, {
+      limit: 100,
+    }) as Record<string, any>;
+    expect(
+      listed.items.find((item: { id: string }) => item.id === "explore"),
+    ).not.toHaveProperty("capabilities");
+    for (const type of schemas.query.shape.type.options) {
+      expect(
+        listed.items.find((item: { id: string }) => item.id === type).execution,
+      ).toEqual(mcpQueryExecution(type));
+      expect(help({ topic: "query", item: type }).execution).toEqual(
+        mcpQueryExecution(type),
+      );
+    }
+    expect(help({ topic: "query_batch", detail: "full" }).budget).toEqual(
+      MCP_BATCH_POLICY,
+    );
+    expect(
+      help({ topic: "query", item: "batching", detail: "full" }).budget,
+    ).toEqual(MCP_BATCH_POLICY);
   });
   it("returns only paged field and capability metadata", () => {
     const fields = describeMcpDiscovery("filter_field", basic, {
