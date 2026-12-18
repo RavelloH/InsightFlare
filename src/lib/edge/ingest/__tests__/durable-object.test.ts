@@ -197,10 +197,10 @@ const M3_EVENT_DDL = readFileSync("docs/schema.sql", "utf8")
   .map((statement) => statement.replace(/^--.*\n/gm, "").trim())
   .filter((statement) => {
     const match =
-      /^(?:CREATE TABLE|CREATE (?:UNIQUE )?INDEX \S+ ON|INSERT INTO) (\w+)/.exec(
+      /^(?:CREATE TABLE|CREATE (?:UNIQUE )?INDEX \S+ ON|INSERT INTO) ("?)(\w+)\1(?=\s|\()/.exec(
         statement,
       );
-    return match !== null && M3_EVENT_TABLES.has(match[1]!);
+    return match !== null && M3_EVENT_TABLES.has(match[2]!);
   })
   .map((statement) => statement + ";")
   .join("\n");
