@@ -413,7 +413,6 @@ function MetricPlot(props: CanvasPlotProps) {
   const comparisonColor = model.legacy
     ? CANVAS_LEGACY_COMPARISON_COLOR
     : resolveCanvasColor({ kind: "semanticRole", role: "comparison" });
-  const area = plotOptions.trend !== "sparkline";
   const allExact =
     trend.length > 1 &&
     trend.every((point) => point.value !== null && !point.approximate);
@@ -523,7 +522,10 @@ function MetricPlot(props: CanvasPlotProps) {
   const trendColor = rating ? performanceStatusColor(rating) : color;
   const showTrend = trueTrend.length > 1 && plotOptions.trend !== "off";
   const trendPlot = showTrend ? (
-    allExact && area && isBucket && trendField && lead ? (
+    // A tile's trend has no axes, so it is always a filled area (spec rule
+    // 1); "sparkline" only differs by fitting the value range, which the
+    // non-count domain below already does.
+    allExact && isBucket && trendField && lead ? (
       <div className="mt-3 min-h-12 flex-1">
         <MetricAreaChart
           points={trueTrend}
@@ -554,7 +556,7 @@ function MetricPlot(props: CanvasPlotProps) {
       </div>
     ) : (
       <div className="mt-3 flex min-h-10 flex-1 flex-col justify-end">
-        <Sparkline points={trend} color={trendColor} area={area} />
+        <Sparkline points={trend} color={trendColor} />
       </div>
     )
   ) : null;
@@ -725,11 +727,9 @@ function metricHistory(
 function Sparkline({
   points,
   color,
-  area,
 }: {
   readonly points: readonly MetricPoint[];
   readonly color: string;
-  readonly area: boolean;
 }) {
   const first = points[0],
     last = points.at(-1);
@@ -771,7 +771,7 @@ function Sparkline({
         const stroke = segment.map(([x, y]) => x + "," + y).join(" ");
         return (
           <g key={i} data-canvas-mark="history-segment">
-            {area && segment.length > 1 ? (
+            {segment.length > 1 ? (
               <polygon
                 points={start[0] + ",24 " + stroke + " " + end[0] + ",24"}
                 fill={color}
