@@ -1,6 +1,16 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { DonutChart, MetricAreaChart } from "@insightflare/product-ui/charts";
+import { Button } from "@insightflare/ui/button";
 import { ChartContainer } from "@insightflare/ui/chart";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableFooter,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@insightflare/ui/table";
 import { VerticalScrollMask } from "@insightflare/ui/vertical-scroll-mask";
 import { PolarAngleAxis, PolarGrid, Radar, RadarChart } from "recharts";
 
@@ -1130,7 +1140,8 @@ function RadialPlot(props: CanvasPlotProps) {
   return <NoPlot props={props} />;
 }
 
-const PAGE = 30;
+/** Rows a data table adds each time its end scrolls into view. */
+const TABLE_BATCH = 50;
 
 function tableFields(
   model: CanvasPlotProps["model"],
@@ -1235,7 +1246,7 @@ export function CanvasDataTable({
 }: Pick<CanvasPlotProps, "model" | "locale" | "messages" | "focus"> & {
   readonly size?: CanvasPlotProps["size"];
 }) {
-  const [page, setPage] = useState(0);
+  const [shown, setShown] = useState(TABLE_BATCH);
   const [group, setGroup] = useState("");
   const groups = useMemo(
     () => [
@@ -1278,9 +1289,9 @@ export function CanvasDataTable({
       ? model.visual.options.displayLimit
       : undefined;
   const limited = displayLimit && !focus ? rows.slice(0, displayLimit) : rows;
-  const actualPage = Math.min(
-    page,
-    Math.max(0, Math.ceil(limited.length / PAGE) - 1),
+  const more = limited.length > shown;
+  const sentinel = useRevealSentinel(more, shown, () =>
+    setShown((n) => n + TABLE_BATCH),
   );
   if (!dataset || !fields || !rows.length)
     return (
@@ -1343,58 +1354,58 @@ export function CanvasDataTable({
           backgroundRepeat: "no-repeat",
         };
   };
+  // The ui table in a masked vertical scroll, like the V1 ranking cards:
+  // every row is reachable by scrolling, so there is no pager; long tables
+  // add rows in batches as the end comes into view.
   return (
-    <div className="min-h-0 flex-1 overflow-auto pb-3">
+    <div className="flex min-h-0 flex-1 flex-col pb-3">
       {groups.length > 1 ? (
         <div className="flex flex-wrap gap-1 px-4 py-1">
           {groups.map((g, i) => (
-            <button
+            <Button
               type="button"
               key={g.id}
+              size="xs"
+              variant={g.id === active?.id ? "secondary" : "outline"}
               aria-pressed={g.id === active?.id}
-              className="border border-border px-2 py-1 text-xs"
               onClick={() => {
                 setGroup(g.id);
-                setPage(0);
+                setShown(TABLE_BATCH);
               }}
             >
               {sideLabels[g.reference ? 1 : 0]} {i + 1}
-            </button>
+            </Button>
           ))}
         </div>
       ) : null}
-      <table
-        className="w-full border-collapse text-left text-xs tabular-nums"
-        aria-rowcount={rows.length + 1}
+      <VerticalScrollMask
+        className="min-h-0 flex-1"
+        maskClassName="from-card via-card/80 to-transparent"
+        syncKey={`${active?.id}:${Math.min(shown, limited.length)}`}
       >
-        <thead>
-          <tr>
-            {columns.map(({ key, field: f, index, change }, at) => (
-              <th
-                key={key}
-                scope="col"
-                className={cn(
-                  "sticky top-0 z-[1] h-8 whitespace-nowrap border-b border-border bg-card font-medium",
-                  edge(at),
-                  change || (f.column.role === "measure" && index > 0)
-                    ? "text-right text-muted-foreground"
-                    : "text-left",
-                )}
-              >
-                {change ? messages.common.change : f.column.label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {limited
-            .slice(actualPage * PAGE, (actualPage + 1) * PAGE)
-            .map((row) => (
-              <tr
-                key={createDatasetKey(row.key)}
-                className="border-b border-border transition-colors last:border-0 hover:bg-muted/50"
-                style={barStyle(row)}
-              >
+        <Table className="tabular-nums" aria-rowcount={rows.length + 1}>
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              {columns.map(({ key, field: f, index, change }, at) => (
+                <TableHead
+                  key={key}
+                  scope="col"
+                  className={cn(
+                    "h-8",
+                    edge(at),
+                    change || (f.column.role === "measure" && index > 0)
+                      ? "text-right text-muted-foreground"
+                      : "text-left",
+                  )}
+                >
+                  {change ? messages.common.change : f.column.label}
+                </TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {limited.slice(0, shown).map((row) => (
+              <TableRow key={createDatasetKey(row.key)} style={barStyle(row)}>
                 {columns.map(({ key, field: f, index, change }, at) => {
                   const cell = canvasFieldValue(f, row);
                   if (change) {
@@ -1402,8 +1413,9 @@ export function CanvasDataTable({
                       .get(f.ref.fieldId)
                       ?.get(createDatasetKey(row.key));
                     return (
-                      <td
+                      <TableCell
                         key={key}
+                        adjustCheckboxPadding={false}
                         className={cn("py-2 text-right leading-5", edge(at))}
                       >
                         <CanvasReferenceChange
@@ -1421,7 +1433,7 @@ export function CanvasDataTable({
                             model.legacy,
                           )}
                         />
-                      </td>
+                      </TableCell>
                     );
                   }
                   const text = formatCanvasFieldCell(
@@ -1437,8 +1449,9 @@ export function CanvasDataTable({
                       content={exact ?? text}
                       whenTruncated={exact == null || exact === text}
                     >
-                      <td
+                      <TableCell
                         data-value-state={cell.kind}
+                        adjustCheckboxPadding={false}
                         className={cn(
                           "max-w-60 truncate py-2 leading-5",
                           edge(at),
@@ -1448,40 +1461,54 @@ export function CanvasDataTable({
                         )}
                       >
                         {text}
-                      </td>
+                      </TableCell>
                     </HoverHint>
                   );
                 })}
-              </tr>
+              </TableRow>
             ))}
-        </tbody>
-      </table>
-      <div className="flex items-center justify-end gap-2 px-4 py-1 text-xs text-muted-foreground">
-        <button
-          type="button"
-          className="px-2"
-          aria-label="←"
-          disabled={actualPage === 0}
-          onClick={() => setPage(actualPage - 1)}
-        >
-          ‹
-        </button>
-        <span>
-          {actualPage * PAGE + 1}–
-          {Math.min((actualPage + 1) * PAGE, limited.length)} / {rows.length}
-        </span>
-        <button
-          type="button"
-          className="px-2"
-          aria-label="→"
-          disabled={(actualPage + 1) * PAGE >= limited.length}
-          onClick={() => setPage(actualPage + 1)}
-        >
-          ›
-        </button>
-      </div>
+            {more ? (
+              <TableRow aria-hidden className="border-0 hover:bg-transparent">
+                <TableCell
+                  ref={sentinel}
+                  colSpan={columns.length}
+                  className="h-px p-0"
+                />
+              </TableRow>
+            ) : null}
+          </TableBody>
+        </Table>
+      </VerticalScrollMask>
     </div>
   );
+}
+
+/** Calls `onReach` when the returned ref's element is in view while
+ * `enabled`, so a long table can add its next batch of rows. A new `step`
+ * observes again, so a sentinel still in view after a batch asks again. */
+function useRevealSentinel(
+  enabled: boolean,
+  step: number,
+  onReach: () => void,
+) {
+  const [node, setNode] = useState<HTMLElement | null>(null);
+  const latest = useRef(onReach);
+  useEffect(() => {
+    latest.current = onReach;
+  });
+  useEffect(() => {
+    if (!enabled || !node || typeof IntersectionObserver === "undefined")
+      return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) latest.current();
+      },
+      { rootMargin: "0px 0px 120px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [enabled, node, step]);
+  return setNode;
 }
 
 function provenSubtotal(
@@ -1510,11 +1537,12 @@ function provenSubtotal(
     : datasetValue(undefined);
 }
 
-/** Pivot headers share the data table's sticky 32px header. */
-const PIVOT_HEAD =
-  "sticky top-0 z-[1] h-8 whitespace-nowrap border-b border-border bg-card px-2 font-medium";
+/** Pivot headers share the data table's 32px header height. */
+const PIVOT_HEAD = "h-8";
 
-function PivotPlot(props: CanvasPlotProps) {
+/** Pivots the card's rows into row × column cells, or undefined when the
+ * roles are missing, a cell repeats or the grid would be too large. */
+function pivotGrid(props: CanvasPlotProps) {
   const rowFields = props.model.roles.rows ?? [],
     colFields = props.model.roles.columns ?? [];
   const valueFields = props.model.roles.values ?? [];
@@ -1524,7 +1552,7 @@ function PivotPlot(props: CanvasPlotProps) {
     ...valueFields,
   ]);
   if (!dataset || !rowFields.length || !colFields.length || !valueFields.length)
-    return <NoPlot props={props} />;
+    return undefined;
   const pivRows = new Map<
     string,
     {
@@ -1543,7 +1571,7 @@ function PivotPlot(props: CanvasPlotProps) {
       cells: new Map(),
       keys: new Map(),
     };
-    if (entry.cells.has(ck)) return <NoPlot props={props} />;
+    if (entry.cells.has(ck)) return undefined;
     entry.cells.set(
       ck,
       valueFields.map((f) => canvasFieldValue(f, row)),
@@ -1559,13 +1587,25 @@ function PivotPlot(props: CanvasPlotProps) {
         .join(" · "),
     );
     if (pivRows.size * pivCols.size * valueFields.length > 32000)
-      return <NoPlot props={props} />;
+      return undefined;
   }
-  const cols = [...pivCols.entries()];
+  return { rowFields, valueFields, pivRows, pivCols };
+}
+
+function PivotPlot(props: CanvasPlotProps) {
+  const [shown, setShown] = useState(TABLE_BATCH);
+  const pivot = pivotGrid(props);
+  const more = (pivot?.pivRows.size ?? 0) > shown;
+  const sentinel = useRevealSentinel(more, shown, () =>
+    setShown((n) => n + TABLE_BATCH),
+  );
+  if (!pivot) return <NoPlot props={props} />;
+  const { rowFields, valueFields, pivRows, pivCols } = pivot;
+  const showCols = [...pivCols.entries()];
   const proof = valueFields.map(hasCanvasCompletePartition);
   const totals = proof.includes(true);
-  const showCols = cols.slice(0, props.focus ? 50 : 12);
-  const showRows = [...pivRows.entries()].slice(0, props.focus ? 100 : 30);
+  // Rows arrive in batches as the table scrolls; columns scroll sideways.
+  const showRows = [...pivRows.entries()].slice(0, shown);
   // Under the header comparison a cell's tooltip carries its previous value.
   const previous = valueFields.map((f) => referenceByRow(props, f));
   const previousHint = (
@@ -1596,155 +1636,175 @@ function PivotPlot(props: CanvasPlotProps) {
     );
   };
   return (
-    <div className="min-h-0 flex-1 overflow-auto pb-3">
-      <table
-        className="w-full border-collapse text-xs tabular-nums [&_tr>*:first-child]:pl-4 [&_tr>*:last-child]:pr-4"
-        aria-rowcount={pivRows.size + (totals ? 2 : 1)}
-        aria-colcount={
-          1 + (pivCols.size + (totals ? 1 : 0)) * valueFields.length
-        }
+    <div className="flex min-h-0 flex-1 flex-col pb-3">
+      <VerticalScrollMask
+        className="min-h-0 flex-1"
+        maskClassName="from-card via-card/80 to-transparent"
+        syncKey={showRows.length}
       >
-        <thead>
-          <tr>
-            <th scope="col" className={cn(PIVOT_HEAD, "text-left")}>
-              {rowFields.map(({ column }) => column.label).join(" · ")}
-            </th>
-            {showCols.flatMap(([key, label]) =>
-              valueFields.map((f) => (
-                <th
-                  key={`${key}${f.ref.fieldId}`}
-                  scope="col"
-                  className={cn(PIVOT_HEAD, "text-right text-muted-foreground")}
-                >
-                  {label} · {f.column.label}
-                </th>
-              )),
-            )}
-            {totals
-              ? valueFields.map((f) => (
-                  <th
-                    key={"subtotal-" + f.ref.fieldId}
+        <Table
+          className="tabular-nums [&_tr>*:first-child]:pl-4 [&_tr>*:last-child]:pr-4"
+          aria-rowcount={pivRows.size + (totals ? 2 : 1)}
+          aria-colcount={
+            1 + (pivCols.size + (totals ? 1 : 0)) * valueFields.length
+          }
+        >
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead scope="col" className={PIVOT_HEAD}>
+                {rowFields.map(({ column }) => column.label).join(" · ")}
+              </TableHead>
+              {showCols.flatMap(([key, label]) =>
+                valueFields.map((f) => (
+                  <TableHead
+                    key={`${key}${f.ref.fieldId}`}
                     scope="col"
                     className={cn(
                       PIVOT_HEAD,
                       "text-right text-muted-foreground",
                     )}
                   >
-                    {"\u03a3 " + f.column.label}
-                  </th>
-                ))
-              : null}
-          </tr>
-        </thead>
-        <tbody>
-          {showRows.map(([key, row]) => (
-            <tr
-              key={key}
-              className="border-b border-border transition-colors hover:bg-muted/50"
-            >
-              <th
-                scope="row"
-                className="px-2 py-2 text-left font-normal leading-5"
-              >
-                {row.label}
-              </th>
-              {showCols.flatMap(([ck]) =>
-                valueFields.map((f, i) => {
-                  const cell = row.cells.get(ck)?.[i] ?? {
-                    kind: "missing" as const,
-                  };
-                  return (
-                    <HoverHint
-                      key={`${ck}${f.ref.fieldId}`}
-                      content={previousHint(f, i, cell, row.keys.get(ck))}
+                    {label} · {f.column.label}
+                  </TableHead>
+                )),
+              )}
+              {totals
+                ? valueFields.map((f) => (
+                    <TableHead
+                      key={"subtotal-" + f.ref.fieldId}
+                      scope="col"
+                      className={cn(
+                        PIVOT_HEAD,
+                        "text-right text-muted-foreground",
+                      )}
                     >
-                      <td
-                        data-value-state={cell.kind}
-                        className="px-2 py-2 text-right leading-5"
+                      {"\u03a3 " + f.column.label}
+                    </TableHead>
+                  ))
+                : null}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {showRows.map(([key, row]) => (
+              <TableRow key={key}>
+                <TableHead
+                  scope="row"
+                  className="h-auto py-2 font-normal leading-5"
+                >
+                  {row.label}
+                </TableHead>
+                {showCols.flatMap(([ck]) =>
+                  valueFields.map((f, i) => {
+                    const cell = row.cells.get(ck)?.[i] ?? {
+                      kind: "missing" as const,
+                    };
+                    return (
+                      <HoverHint
+                        key={`${ck}${f.ref.fieldId}`}
+                        content={previousHint(f, i, cell, row.keys.get(ck))}
+                      >
+                        <TableCell
+                          adjustCheckboxPadding={false}
+                          data-value-state={cell.kind}
+                          className="text-right leading-5"
+                        >
+                          {formatCanvasFieldCell(
+                            cell,
+                            props.locale,
+                            f,
+                            props.model.visual,
+                          )}
+                        </TableCell>
+                      </HoverHint>
+                    );
+                  }),
+                )}
+                {totals
+                  ? valueFields.map((f, i) => (
+                      <TableCell
+                        key={"subtotal-" + f.ref.fieldId}
+                        adjustCheckboxPadding={false}
+                        className="border-l border-border text-right leading-5"
                       >
                         {formatCanvasFieldCell(
-                          cell,
+                          provenSubtotal(
+                            f,
+                            row.cells.values(),
+                            i,
+                            proof[i] === true,
+                          ),
                           props.locale,
                           f,
                           props.model.visual,
                         )}
-                      </td>
-                    </HoverHint>
-                  );
-                }),
-              )}
-              {totals
-                ? valueFields.map((f, i) => (
-                    <td
-                      key={"subtotal-" + f.ref.fieldId}
-                      className="border-l border-border px-2 py-2 text-right leading-5"
-                    >
-                      {formatCanvasFieldCell(
-                        provenSubtotal(
+                      </TableCell>
+                    ))
+                  : null}
+              </TableRow>
+            ))}
+            {more ? (
+              <TableRow aria-hidden className="border-0 hover:bg-transparent">
+                <TableCell
+                  ref={sentinel}
+                  adjustCheckboxPadding={false}
+                  colSpan={
+                    1 +
+                    (showCols.length + (totals ? 1 : 0)) * valueFields.length
+                  }
+                  className="h-px p-0"
+                />
+              </TableRow>
+            ) : null}
+          </TableBody>
+          {totals ? (
+            <TableFooter className="bg-transparent">
+              <TableRow className="hover:bg-transparent">
+                <TableHead scope="row" className="h-auto py-2">
+                  {"\u03a3"}
+                </TableHead>
+                {showCols.flatMap(([key]) =>
+                  valueFields.map((f, i) => {
+                    const entries = [...pivRows.values()].flatMap((row) => {
+                      const values = row.cells.get(key);
+                      return values ? [values] : [];
+                    });
+                    return (
+                      <TableCell
+                        key={key + "-total-" + f.ref.fieldId}
+                        adjustCheckboxPadding={false}
+                        className="text-right leading-5"
+                      >
+                        {formatCanvasFieldCell(
+                          provenSubtotal(f, entries, i, proof[i] === true),
+                          props.locale,
                           f,
-                          row.cells.values(),
-                          i,
-                          proof[i] === true,
-                        ),
-                        props.locale,
-                        f,
-                        props.model.visual,
-                      )}
-                    </td>
-                  ))
-                : null}
-            </tr>
-          ))}
-        </tbody>
-        {totals ? (
-          <tfoot>
-            <tr className="border-t border-border font-medium">
-              <th scope="row" className="px-2 py-2 text-left">
-                {"\u03a3"}
-              </th>
-              {showCols.flatMap(([key]) =>
-                valueFields.map((f, i) => {
-                  const entries = [...pivRows.values()].flatMap((row) => {
-                    const values = row.cells.get(key);
-                    return values ? [values] : [];
-                  });
-                  return (
-                    <td
-                      key={key + "-total-" + f.ref.fieldId}
-                      className="px-2 py-2 text-right leading-5"
-                    >
-                      {formatCanvasFieldCell(
-                        provenSubtotal(f, entries, i, proof[i] === true),
-                        props.locale,
-                        f,
-                        props.model.visual,
-                      )}
-                    </td>
-                  );
-                }),
-              )}
-              {valueFields.map((f, i) => (
-                <td
-                  key={"grand-" + f.ref.fieldId}
-                  className="border-l border-border px-2 py-2 text-right leading-5"
-                >
-                  {formatCanvasFieldCell(
-                    proof[i] === true
-                      ? canvasScalar(f)
-                      : datasetValue(undefined),
-                    props.locale,
-                    f,
-                    props.model.visual,
-                  )}
-                </td>
-              ))}
-            </tr>
-          </tfoot>
-        ) : null}
-      </table>
-      <p className="text-right text-xs text-muted-foreground">
-        {showRows.length}/{pivRows.size} × {showCols.length}/{pivCols.size}
-      </p>
+                          props.model.visual,
+                        )}
+                      </TableCell>
+                    );
+                  }),
+                )}
+                {valueFields.map((f, i) => (
+                  <TableCell
+                    key={"grand-" + f.ref.fieldId}
+                    adjustCheckboxPadding={false}
+                    className="border-l border-border text-right leading-5"
+                  >
+                    {formatCanvasFieldCell(
+                      proof[i] === true
+                        ? canvasScalar(f)
+                        : datasetValue(undefined),
+                      props.locale,
+                      f,
+                      props.model.visual,
+                    )}
+                  </TableCell>
+                ))}
+              </TableRow>
+            </TableFooter>
+          ) : null}
+        </Table>
+      </VerticalScrollMask>
     </div>
   );
 }
