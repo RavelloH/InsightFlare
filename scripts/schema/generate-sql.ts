@@ -1,5 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
+import { SYSTEM_EVENTS } from "../../src/lib/events/registry";
+
 import type { SchemaObject } from "./introspect";
 
 interface MasterRow {
@@ -105,24 +107,24 @@ export function generateSchemaSql(
     if (object.name === "event_names") {
       const seeds = db
         .prepare(
-          "SELECT id, site_pk, name, created_at FROM event_names ORDER BY id",
+          "SELECT id, site_pk, name, quote(name) AS sql_name, created_at FROM event_names ORDER BY id",
         )
         .all();
+      const expected = [...SYSTEM_EVENTS].sort((a, b) => a.id - b.id);
       if (
-        seeds.length !== 2 ||
-        seeds[0]?.id !== -2 ||
-        seeds[0]?.site_pk !== null ||
-        seeds[0]?.name !== "@refund" ||
-        seeds[0]?.created_at !== 0 ||
-        seeds[1]?.id !== -1 ||
-        seeds[1]?.site_pk !== null ||
-        seeds[1]?.name !== "@purchase" ||
-        seeds[1]?.created_at !== 0
+        seeds.length !== expected.length ||
+        seeds.some(
+          (seed, index) =>
+            seed.id !== expected[index]?.id ||
+            seed.site_pk !== null ||
+            seed.name !== expected[index]?.name ||
+            seed.created_at !== 0,
+        )
       ) {
         throw new Error("Unreviewed event name seed data");
       }
       sections.push(
-        "INSERT INTO event_names (id, site_pk, name, created_at) VALUES (-2, NULL, '@refund', 0), (-1, NULL, '@purchase', 0);",
+        `INSERT INTO event_names (id, site_pk, name, created_at) VALUES ${seeds.map((seed) => `(${seed.id}, NULL, ${seed.sql_name}, 0)`).join(", ")};`,
       );
       continue;
     }

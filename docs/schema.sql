@@ -299,7 +299,7 @@ CREATE TABLE event_property_value_catalog (
     REFERENCES event_property_definitions(site_pk, event_name_id, path_id, value_type)
 ) WITHOUT ROWID;
 
-CREATE TABLE events (
+CREATE TABLE "events" (
   event_pk INTEGER PRIMARY KEY,
   site_pk INTEGER NOT NULL REFERENCES site_identities(site_pk) CHECK (site_pk > 0),
   event_id TEXT NOT NULL CHECK (length(event_id) BETWEEN 1 AND 128),
@@ -321,17 +321,7 @@ CREATE TABLE events (
       THEN json_extract(properties_json, '$.amountMinor') END) VIRTUAL,
   UNIQUE (site_pk, event_id),
   FOREIGN KEY (name_owner_scope, event_name_id) REFERENCES event_names(owner_scope, id),
-  CHECK (visit_id IS NULL OR (session_id IS NULL AND visitor_id IS NULL AND user_id IS NULL)),
-  -- System facts always carry typed business keys so the partial UNIQUE
-  -- indexes below can never be bypassed by NULL keys.
-  CHECK (event_name_id >= 0
-    OR (event_name_id = -1 AND json_type(properties_json, '$.orderId') IS 'text'
-      AND json_type(properties_json, '$.amountMinor') IS 'integer'
-      AND json_type(properties_json, '$.currency') IS 'text')
-    OR (event_name_id = -2 AND json_type(properties_json, '$.refundId') IS 'text'
-      AND json_type(properties_json, '$.orderId') IS 'text'
-      AND json_type(properties_json, '$.amountMinor') IS 'integer'
-      AND json_type(properties_json, '$.currency') IS 'text'))
+  CHECK (visit_id IS NULL OR (session_id IS NULL AND visitor_id IS NULL AND user_id IS NULL))
 );
 
 CREATE INDEX idx_events_direct_session_time ON events(site_pk, session_id, occurred_at) WHERE visit_id IS NULL AND session_id IS NOT NULL;
@@ -843,7 +833,7 @@ CREATE TABLE widgets (
 
 CREATE INDEX idx_widgets_site_type ON widgets(site_id, type);
 
-INSERT INTO event_names (id, site_pk, name, created_at) VALUES (-2, NULL, '@refund', 0), (-1, NULL, '@purchase', 0);
+INSERT INTO event_names (id, site_pk, name, created_at) VALUES (-100, NULL, '#outbound_click', 0), (-2, NULL, '@refund', 0), (-1, NULL, '@purchase', 0);
 
 INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error", "schedule_json", "schedule_anchor_at") VALUES ('background_upgrade', 1, 0, NULL, NULL, NULL, NULL, '{}', unixepoch());
 
@@ -919,4 +909,6 @@ INSERT INTO d1_migrations (name) VALUES
   ('0059_event_m3_foundation.sql'),
   ('0060_mcp_site_onboarding.sql'),
   ('0061_oauth_dynamic_authorization.sql'),
-  ('0062_project_model.sql');
+  ('0062_project_model.sql'),
+  ('0063_generic_negative_event_ids.sql'),
+  ('0064_outbound_event_identity.sql');
