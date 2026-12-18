@@ -189,12 +189,39 @@ function MetricPlot(props: CanvasPlotProps) {
       .join(" · ");
     if (model.presetId === "gauge")
       return (
-        <div className="flex min-h-0 flex-1 flex-col justify-center px-4 pb-3 text-center">
+        <div className="flex min-h-0 flex-1 flex-col gap-2 px-4 pb-3">
+          <div className="flex flex-wrap items-end gap-x-1.5 gap-y-1">
+            <HoverHint content={exactActual}>
+              <strong
+                data-canvas-scalar
+                className="min-w-0 break-all font-mono text-2xl font-semibold tracking-tight tabular-nums"
+                aria-label={exactActual}
+              >
+                <span
+                  data-canvas-scalar-display
+                  aria-hidden={exactActual ? true : undefined}
+                >
+                  {actualText}
+                </span>
+                {exactActual ? (
+                  <span className="sr-only">{exactActual}</span>
+                ) : null}
+              </strong>
+            </HoverHint>
+            {priorBadge}
+          </div>
+          <span className="-mt-1 text-xs text-muted-foreground">
+            {domain.min} – {domain.max}
+            {targetText != null ? ` · ${targetText}` : ""}
+          </span>
           <HoverHint content={valueLabel}>
             <svg
               viewBox="0 0 120 65"
               role="img"
               aria-label={valueLabel}
+              // The figure sits at the top like every tile; the arc fills the
+              // rest and rests on the bottom edge.
+              preserveAspectRatio="xMidYMax meet"
               className="min-h-0 w-full flex-1"
             >
               <path
@@ -258,39 +285,17 @@ function MetricPlot(props: CanvasPlotProps) {
                 : null}
             </svg>
           </HoverHint>
-          <div className="flex flex-wrap items-end justify-center gap-x-1.5 gap-y-1">
-            <HoverHint content={exactActual}>
-              <strong
-                data-canvas-scalar
-                className="min-w-0 break-all font-mono text-2xl font-semibold leading-none tracking-tight tabular-nums"
-                aria-label={exactActual}
-              >
-                <span
-                  data-canvas-scalar-display
-                  aria-hidden={exactActual ? true : undefined}
-                >
-                  {actualText}
-                </span>
-                {exactActual ? (
-                  <span className="sr-only">{exactActual}</span>
-                ) : null}
-              </strong>
-            </HoverHint>
-            {priorBadge}
-          </div>
-          <span className="mt-1.5 text-xs text-muted-foreground">
-            {domain.min} – {domain.max}
-            {targetText != null ? ` · ${targetText}` : ""}
-          </span>
         </div>
       );
     return (
-      <div className="flex min-h-0 flex-1 flex-col justify-center gap-2 px-4 pb-3">
+      // The figure stays at the top like every tile; the bar rests on the
+      // bottom edge.
+      <div className="flex min-h-0 flex-1 flex-col gap-2 px-4 pb-3">
         <div className="flex flex-wrap items-end gap-x-1.5 gap-y-1">
           <HoverHint content={exactActual}>
             <strong
               data-canvas-scalar
-              className="min-w-0 break-all font-mono text-2xl font-semibold leading-none tracking-tight tabular-nums"
+              className="min-w-0 break-all font-mono text-2xl font-semibold tracking-tight tabular-nums"
             >
               <span
                 data-canvas-scalar-display
@@ -318,7 +323,9 @@ function MetricPlot(props: CanvasPlotProps) {
             viewBox="0 0 100 12"
             preserveAspectRatio="none"
             className={
-              model.presetId === "bullet" ? "h-3 w-full" : "h-2 w-full"
+              model.presetId === "bullet"
+                ? "mt-auto h-3 w-full shrink-0"
+                : "mt-auto h-2 w-full shrink-0"
             }
           >
             <rect width={100} height={12} fill="var(--muted)" />
@@ -582,21 +589,31 @@ function MetricPlot(props: CanvasPlotProps) {
     row.current !== undefined &&
     row.reference !== undefined &&
     row.base !== null;
-  // The V1 tile: value and change top-left, the trend flush below it.
+  // With neither trend nor bars, one muted line keeps the bottom from
+  // standing empty: the window the figure covers and the previous value.
+  const covered = lead?.dataset.metadata.window;
+  const footnote =
+    trendPlot || referenceBars
+      ? null
+      : [
+          covered && covered.toMs > covered.fromMs
+            ? new Intl.DateTimeFormat(props.locale, {
+                month: "short",
+                day: "numeric",
+                timeZone: covered.timeZone,
+              }).formatRange(covered.fromMs, covered.toMs - 1)
+            : null,
+          row.base !== null
+            ? `${props.messages.dashboardHeader?.previousPeriod ?? ""} ${row.base}`.trim()
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" · ") || null;
+  // The V1 tile: value and change top-left at the same height on every
+  // tile, the trend flush below it.
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="px-4">
-        <HoverHint content={model.legacy ? null : row.label} whenTruncated>
-          <span
-            className={
-              model.legacy
-                ? "sr-only"
-                : "mb-1.5 block min-w-0 truncate text-xs text-muted-foreground"
-            }
-          >
-            {row.label}
-          </span>
-        </HoverHint>
         <p className="flex flex-wrap items-end gap-x-1.5 gap-y-1">
           {scalar(
             row,
@@ -615,6 +632,19 @@ function MetricPlot(props: CanvasPlotProps) {
             />
           ) : null}
         </p>
+        {/* The field name follows the figure, so the figure sits where the
+            preset tiles put theirs. */}
+        <HoverHint content={model.legacy ? null : row.label} whenTruncated>
+          <span
+            className={
+              model.legacy
+                ? "sr-only"
+                : "mt-1.5 block min-w-0 truncate text-xs text-muted-foreground"
+            }
+          >
+            {row.label}
+          </span>
+        </HoverHint>
       </div>
       {trendPlot}
       {referenceBars ? (
@@ -636,6 +666,11 @@ function MetricPlot(props: CanvasPlotProps) {
             },
           ]}
         />
+      ) : null}
+      {footnote ? (
+        <p className="mt-auto truncate px-4 pb-3 text-xs text-muted-foreground">
+          {footnote}
+        </p>
       ) : null}
     </div>
   );
