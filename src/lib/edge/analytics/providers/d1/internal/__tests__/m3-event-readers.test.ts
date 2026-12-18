@@ -5,7 +5,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
-import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
+import { createD1SiteQueryRuntime } from "@/lib/edge/analytics/composition/d1/create-site-runtime";
+import {
+  createQueryTime,
+  EMPTY_FILTER_DOCUMENT,
+  siteQueryContext,
+} from "@/lib/edge/analytics/contract";
 import { mapEventRecord } from "@/lib/edge/analytics/providers/d1/internal/core-mappers";
 import { queryEventFieldsFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-fields";
 import { queryEventTypeOverviewFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-overview";
@@ -208,7 +213,6 @@ describe("M3 event readers", () => {
       'event.key contains "custom:outbound"',
       'event.key endsWith "ustom:outbound_click"',
       'event.key startsWith "custom:outbound_" OR event.key startsWith "nope:"',
-      'EVENT { $.key eq "custom:outbound_click" } exists AND event.key eq "system:#outbound_click"',
     ]) {
       const page = await recordPage(
         parseFilterDsl(source, analyticsFilterRegistry),
@@ -217,6 +221,42 @@ describe("M3 event readers", () => {
         page.rows.map(({ eventId }) => eventId),
         source,
       ).toEqual(["system-outbound"]);
+    }
+    // Nested Event collections are supported through scoped Explore, not the
+    // legacy scalar record-list provider.
+    const runtime = createD1SiteQueryRuntime({ env, siteId: SITE });
+    for (const key of [
+      "custom:outbound_click",
+      "system:#outbound_click",
+      "custom:#outbound_click",
+    ]) {
+      expect(
+        await runtime.execute("explore", {
+          source: "event",
+          context: siteQueryContext(SITE, "private-dashboard"),
+          authorizationFingerprint: "fixture-authorized-principal",
+          time: createQueryTime(
+            WINDOW.startMs,
+            WINDOW.endExclusiveMs,
+            "UTC",
+            WINDOW.nowMs,
+          ),
+          filters: parseFilterDsl(
+            `EVENT { $.key eq "${key}" } exists`,
+            analyticsFilterRegistry,
+          ),
+          grain: "event",
+          eventTargets: [{ system: true, name: "#outbound_click" }],
+          measures: [{ id: "events", operation: "count", entity: "event" }],
+        }),
+      ).toMatchObject({
+        ok: true,
+        data: {
+          rows: [
+            { measures: { events: key === "custom:#outbound_click" ? 0 : 1 } },
+          ],
+        },
+      });
     }
     const customPage = await recordPage(
       parseFilterDsl(
