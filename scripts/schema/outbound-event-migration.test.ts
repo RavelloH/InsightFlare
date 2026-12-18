@@ -268,6 +268,44 @@ describe("outbound identity migration", () => {
     },
   );
 
+  it("retains old outbound rollup when a claim has not read any of its expired facts", () => {
+    const { db, migrate } = fixture();
+    try {
+      const hour = Math.floor(1_700_000_000_000 / HOUR_MS);
+      db.prepare(
+        `
+        INSERT INTO event_hourly_rollups
+          (site_pk,event_name_id,hour_bucket,event_count,input_cutoff_ms)
+        SELECT 1,id,?,15,1800000000000 FROM event_names
+        WHERE site_pk=1 AND name='outbound_click'
+      `,
+      ).run(hour);
+      db.exec(
+        "DELETE FROM events WHERE site_pk=1 AND event_name_id IN (SELECT id FROM event_names WHERE site_pk=1 AND name='outbound_click')",
+      );
+      db.prepare(
+        `
+        INSERT INTO event_hourly_aggregation_state
+          (site_pk,aggregated_until_hour,claim_hour,claim_mode,claim_token,lease_expires_at,phase)
+        VALUES(1,?,?,'repair','prior',9999999999999,'compute')
+      `,
+      ).run(hour, hour);
+      expect(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM events e JOIN event_names n ON n.id=e.event_name_id WHERE e.site_pk=1 AND n.name='outbound_click'",
+          )
+          .get(),
+      ).toEqual({ n: 0 });
+      expect(migrate).toThrow();
+      expect(
+        db.prepare("SELECT event_count FROM event_hourly_rollups").get(),
+      ).toEqual({ event_count: 15 });
+    } finally {
+      db.close();
+    }
+  });
+
   it("rejects overlap instead of summing non-additive history", () => {
     const { db, migrate } = fixture();
     try {

@@ -29,7 +29,7 @@ SELECT CASE WHEN EXISTS (
     AND EXISTS (
       SELECT 1 FROM event_names old
       WHERE old.site_pk = state.site_pk AND old.name = 'outbound_click'
-        AND (EXISTS (
+        AND (r.event_name_id = old.id OR EXISTS (
           SELECT 1 FROM events e
           WHERE e.site_pk = state.site_pk AND e.event_name_id = old.id
             AND e.occurred_at >= state.claim_hour * 3600000
