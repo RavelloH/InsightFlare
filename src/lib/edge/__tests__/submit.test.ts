@@ -607,11 +607,17 @@ describe("POST /submit private stage is invisible to the client", () => {
       else fetchMock.mockRejectedValue(new Error("down"));
       const init = { origin: "https://example.com" };
       const body = await batch();
-      const describeResponse = async (response: Response) => ({
-        status: response.status,
-        body: await response.text(),
-        headers: Array.from(response.headers.entries()),
-      });
+      const describeResponse = async (response: Response) => {
+        const headers: Record<string, string> = {};
+        response.headers.forEach((value, key) => {
+          headers[key] = value;
+        });
+        return {
+          status: response.status,
+          body: await response.text(),
+          headers,
+        };
+      };
       const eligible = await describeResponse(await submit(req(body, init)));
       const attempted = fetchMock.mock.calls.length;
       fetchMock.mockClear();
