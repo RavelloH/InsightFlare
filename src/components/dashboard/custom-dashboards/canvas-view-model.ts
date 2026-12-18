@@ -301,7 +301,11 @@ export function buildCanvasViewModel(
         (field.dataset.metadata.legacyCategoryShare ||
           !field.dataset.rows.length)
           ? { additivity: "additive", completePartition: true }
-          : { completePartition: hasCanvasCompletePartition(field) }),
+          : {
+              // No rows leaves nothing to partition, so the card reads as empty rather than mis-bound.
+              completePartition:
+                !field.dataset.rows.length || hasCanvasCompletePartition(field),
+            }),
       }
     );
   };

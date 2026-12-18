@@ -54,6 +54,38 @@ interface CanvasRenderProps {
 
 const EMPTY_DATASETS: readonly TypedDataset[] = [];
 
+/** Single-value meters whose scalar total is shown against a range or target. */
+const METER_PRESETS = new Set(["gauge", "bullet", "progress"]);
+
+/** A scalar total that matched nothing: counts are 0 and every other measure is null. */
+function matchedNothing(dataset: TypedDataset): boolean {
+  const [row, ...rest] = dataset.rows;
+  if (dataset.kind !== "table" || !row || rest.length || row.key.length)
+    return false;
+  return dataset.columns.every(({ id, aggregation }) => {
+    const cell = row.values[id];
+    return (
+      !cell ||
+      cell.kind !== "value" ||
+      (aggregation === "count" && cell.value === 0)
+    );
+  });
+}
+
+/** Whether a built canvas draws, reports an error or shows the shared no-data notice. */
+export function canvasReadyStatus(
+  model: CanvasViewModel,
+  datasets: readonly TypedDataset[],
+): "ready" | "error" | "empty" {
+  if (model.issues.length) return "error";
+  if (model.family === "content") return "ready";
+  return datasets.every(({ rows }) => !rows.length) ||
+    (METER_PRESETS.has(model.presetId ?? "") &&
+      datasets.every((set) => !set.rows.length || matchedNothing(set)))
+    ? "empty"
+    : "ready";
+}
+
 function PlotLoading({ messages }: Pick<CanvasPlotProps, "messages">) {
   return (
     <div
@@ -163,11 +195,7 @@ export function CanvasRender({
       : focus || width >= 520
         ? "detailed"
         : "standard";
-  const readyStatus = model.issues.length
-    ? "error"
-    : model.family !== "content" && datasets.every(({ rows }) => !rows.length)
-      ? "empty"
-      : "ready";
+  const readyStatus = canvasReadyStatus(model, datasets);
   const returnedShare =
     model.legacy &&
     (model.presetId === "donut" || model.presetId === "ratio-bar") &&
