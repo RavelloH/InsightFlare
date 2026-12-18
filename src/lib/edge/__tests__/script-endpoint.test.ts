@@ -13,14 +13,6 @@ import {
 import type { Env } from "@/lib/edge/types";
 import type { SiteTrackingConfig } from "@/lib/site-settings";
 
-vi.mock("@/tracker/sdk.min", () => ({
-  SDK_MIN: '"use strict";full-sdk',
-}));
-
-vi.mock("@/tracker/sdk.no-perf.min", () => ({
-  SDK_MIN: "no-perf-sdk",
-}));
-
 vi.mock("@/lib/edge/sites/settings-store", async () => {
   const actual = await vi.importActual<typeof SiteSettingsStoreModule>(
     "@/lib/edge/sites/settings-store",
@@ -154,7 +146,7 @@ describe("edge script endpoint", () => {
     expect(response.status).toBe(404);
   });
 
-  it("v6 rollback: injects site settings into the full SDK and writes cache entries", async () => {
+  it("v7: injects site settings into the full SDK and writes cache entries", async () => {
     const cache = {
       match: vi.fn().mockResolvedValue(null),
       put: vi.fn().mockResolvedValue(undefined),
@@ -193,10 +185,13 @@ describe("edge script endpoint", () => {
     );
     expect(response.headers.get("access-control-allow-origin")).toBe("*");
     expect(response.headers.get("cache-control")).toBe("private, no-store");
-    expect(script).toMatch(
-      /^"use strict";globalThis\["__insightflare_tracker_runtime_config__"\] = \{"siteId":"site-1","isEUMode":true,"trackQueryParams":false,"trackHash":true,"ignoreDoNotTrack":false,"autoTrackOutboundLinks":true,"performanceSampleRate":100,"sessionWindowMs":1800000,"collectToken":"eyJ/,
-    );
-    expect(script).toMatch(/\nfull-sdk$/);
+    expect(script).toContain('"site":"site-1"');
+    expect(script).toContain('"query":false');
+    expect(script).toContain('"hash":true');
+    expect(script).toContain('"window":1800000');
+    expect(script).toContain('"vitals":100');
+    expect(script).toContain('"token":"eyJ');
+    expect(response.headers.get("x-insightflare-sdk")).toContain("outbound");
     expect(storage.open).toHaveBeenCalledWith("insightflare-script-cache");
     expect(cache.match).toHaveBeenCalledTimes(1);
     expect(cache.put).toHaveBeenCalledTimes(1);
@@ -233,7 +228,7 @@ describe("edge script endpoint", () => {
     expect(cache.put).not.toHaveBeenCalled();
   });
 
-  it("v6 rollback: serves no-perf scripts and clamps weak-mode cache/session settings", async () => {
+  it("v7: serves no-perf scripts and clamps weak-mode cache/session settings", async () => {
     readSiteTrackingConfigMock.mockResolvedValueOnce(
       makeSettings({
         trackingStrength: "weak",
@@ -253,13 +248,14 @@ describe("edge script endpoint", () => {
       }),
     );
 
-    await expect(response.text()).resolves.toMatch(
-      /^globalThis\["__insightflare_tracker_runtime_config__"\] = \{"siteId":"site-1","isEUMode":true,"trackQueryParams":true,"trackHash":false,"ignoreDoNotTrack":true,"autoTrackOutboundLinks":false,"performanceSampleRate":0,"sessionWindowMs":86400000,"collectToken":"eyJ/,
-    );
+    const script = await response.text();
+    expect(script).toContain('"window":86400000');
+    expect(script).not.toContain("PerformanceObserver");
+    expect(response.headers.get("x-insightflare-sdk")).not.toContain("visitor");
     expect(response.headers.get("cache-control")).toBe("private, no-store");
   });
 
-  it("v6 rollback: forces strong-mode non-EU scripts and ignores unavailable caches", async () => {
+  it("v7: forces strong-mode non-EU scripts and ignores unavailable caches", async () => {
     vi.stubGlobal("caches", {
       open: vi.fn().mockRejectedValue(new Error("cache unavailable")),
     });
@@ -280,7 +276,7 @@ describe("edge script endpoint", () => {
       }),
     );
 
-    await expect(response.text()).resolves.toContain('"isEUMode":false');
+    expect(response.headers.get("x-insightflare-sdk")).toContain("visitor");
     expect(response.headers.get("cache-control")).toBe("private, no-store");
   });
 
@@ -455,7 +451,7 @@ describe("edge script endpoint", () => {
       );
     });
 
-    it("keeps v6 by default and when LogDO is explicitly rolled back", async () => {
+    it("serves v7 even with obsolete rollout settings", async () => {
       const url = "https://example.com/script.js?siteId=site-1&if_refresh=1";
       for (const rollout of [
         {},
@@ -467,12 +463,12 @@ describe("edge script endpoint", () => {
           makeRequest({ url }),
           makeEnv({ MAIN_SECRET: "main-secret", ...rollout }),
         );
-        expect(response.headers.get("x-insightflare-sdk")).toBe("6");
+        expect(response.headers.get("x-insightflare-sdk")).toMatch(/^7;/);
         expect(response.headers.has("x-insightflare-collect-token")).toBe(
-          false,
+          true,
         );
       }
-      expect(readDirect).not.toHaveBeenCalled();
+      expect(readDirect).toHaveBeenCalledTimes(4);
     });
 
     it("keys the cache by build and feature selection", async () => {

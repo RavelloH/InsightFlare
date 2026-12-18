@@ -167,46 +167,20 @@ beforeEach(() => {
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });
 
-describe("/submit rollout", () => {
+describe("/submit version-independent contract", () => {
   it.each([
     {},
     { TRACKER_SDK: "v6" },
     { TRACKER_SDK: "v7", INGEST_ENGINE: "v1" },
-    { TRACKER_SDK: "v7", INGEST_ENGINE_V2_SITES: " , " },
-  ])(
-    "closes POST before validation when no rollout is available: %j",
-    async (rollout) => {
-      const disabled = { ...env, TRACKER_SDK: undefined, ...rollout } as never;
-      const response = await handleSubmitRequest(req("not JSON"), disabled);
-      const preflight = await handleSubmitOptionsRequest(
-        new Request("https://collector.test/submit", { method: "OPTIONS" }),
-        disabled,
-      );
-      expect(response.status).toBe(404);
-      expect(preflight.status).toBe(404);
-      expect(readSettings).not.toHaveBeenCalled();
-      expect(fetchMock).not.toHaveBeenCalled();
-    },
-  );
-
-  it("requires a valid token before checking site eligibility", async () => {
-    const rollout = { ...env, INGEST_ENGINE_V2_SITES: "another-site" } as never;
-    const admitted = await handleSubmitRequest(req(await batch()), rollout);
-    const unauthenticated = await handleSubmitRequest(
-      req(await batch(records(), { collectToken: "invalid" })),
-      rollout,
+    { TRACKER_SDK: "v7", INGEST_ENGINE_V2_SITES: "another-site" },
+  ])("keeps preflight and authenticated submits available: %j", async (legacy) => {
+    const config = { ...env, TRACKER_SDK: undefined, ...legacy } as never;
+    const preflight = await handleSubmitOptionsRequest(
+      new Request("https://collector.test/submit", { method: "OPTIONS" }),
+      config,
     );
-    expect(admitted.status).toBe(404);
-    expect(unauthenticated.status).toBe(401);
-    expect(readSettings).not.toHaveBeenCalled();
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("accepts a site explicitly selected for LogDO", async () => {
-    const response = await handleSubmitRequest(req(await batch()), {
-      ...env,
-      INGEST_ENGINE_V2_SITES: "another-site, site-1",
-    } as never);
+    expect(preflight.status).toBe(204);
+    const response = await handleSubmitRequest(req(await batch()), config);
     expect(response.status).toBe(204);
     expect(fetchMock).toHaveBeenCalledTimes(6);
   });

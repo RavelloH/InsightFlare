@@ -3,7 +3,6 @@ import {
   issueCollectToken,
   requestIp,
 } from "@/lib/edge/auth/collect-token";
-import { trackerV7Enabled } from "@/lib/edge/collector/tracker-rollout";
 import {
   normalizeSiteSettingsKey,
   readSiteTrackingConfig,
@@ -21,13 +20,9 @@ import {
   TRACKER_BUILD,
   TRACKER_FRAGMENTS,
 } from "@/tracker/next/fragments.generated";
-import { SDK_MIN as SDK_FULL } from "@/tracker/sdk.min";
-import { SDK_MIN as SDK_NO_PERF } from "@/tracker/sdk.no-perf.min";
 const SCRIPT_RESPONSE_CACHE_NAME = "insightflare-script-cache";
 const SCRIPT_RESPONSE_CACHE_TTL_SECONDS = 10 * 60;
-const SCRIPT_CACHE_VERSION = "sdk-prebuilt-v1";
 const MAX_SCRIPT_RESPONSE_CACHE_TTL_SECONDS = 24 * 60 * 60;
-const TRACKER_RUNTIME_CONFIG_KEY = "__insightflare_tracker_runtime_config__";
 function isEUCountry(request: Request): boolean {
   const cf = (request as Request & { cf?: { isEUCountry?: boolean } }).cf;
   return Boolean(cf?.isEUCountry);
@@ -70,26 +65,6 @@ function determineEuMode(
   if (trackingStrength === "strong") return false;
   if (trackingStrength === "weak") return true;
   return requestEuMode;
-}
-function applyConfigToSdk(
-  template: string,
-  config: {
-    siteId: string;
-    isEUMode: boolean;
-    trackQueryParams: boolean;
-    trackHash: boolean;
-    ignoreDoNotTrack: boolean;
-    autoTrackOutboundLinks: boolean;
-    performanceSampleRate: number;
-    sessionWindowMs: number;
-    collectToken: string;
-  },
-): string {
-  const assignment = `globalThis[${JSON.stringify(TRACKER_RUNTIME_CONFIG_KEY)}] = ${JSON.stringify(config)};\n`;
-  const strictDirective = '"use strict";';
-  return template.startsWith(strictDirective)
-    ? `${strictDirective}${assignment}${template.slice(strictDirective.length)}`
-    : `${assignment}${template}`;
 }
 function settingsFingerprint(input: {
   trackingStrength: "strong" | "smart" | "weak";
@@ -165,8 +140,7 @@ export async function handleTrackerScriptRequest(
     return responseBadRequest("Missing siteId");
   }
 
-  const legacy = !trackerV7Enabled(env, siteId);
-  const refresh = !legacy && incomingUrl.searchParams.get("if_refresh") === "1";
+  const refresh = incomingUrl.searchParams.get("if_refresh") === "1";
   let settings;
   try {
     settings = await (
@@ -193,18 +167,16 @@ export async function handleTrackerScriptRequest(
   const trackerFeatures =
     settings.trackerFeatures ?? DEFAULT_TRACKER_FEATURE_SETTINGS;
   const fingerprint = [
-    legacy ? SCRIPT_CACHE_VERSION : `sdk-v7-${TRACKER_BUILD}`,
-    legacy ? "" : JSON.stringify(trackerFeatures),
-    legacy
-      ? ""
-      : JSON.stringify([
-          settings.allowedHostnames,
-          settings.domainWhitelist,
-          settings.pathBlacklist,
-          settings.blockingRules,
-          settings.botProtectionEnabled,
-          settings.hostingProxyBlockingEnabled,
-        ]),
+    `sdk-v7-${TRACKER_BUILD}`,
+    JSON.stringify(trackerFeatures),
+    JSON.stringify([
+      settings.allowedHostnames,
+      settings.domainWhitelist,
+      settings.pathBlacklist,
+      settings.blockingRules,
+      settings.botProtectionEnabled,
+      settings.hostingProxyBlockingEnabled,
+    ]),
     settingsFingerprint({
       ...settings,
       autoTrackOutboundLinks: settings.autoTrackOutboundLinks,
@@ -243,44 +215,27 @@ export async function handleTrackerScriptRequest(
   }
 
   let script: string;
-  let sdkHeader: string;
-  let policy = "";
-  if (legacy) {
-    const sdkTemplate = performanceSampleRate > 0 ? SDK_FULL : SDK_NO_PERF;
-    script = applyConfigToSdk(sdkTemplate, {
-      siteId,
-      isEUMode: euMode,
-      trackQueryParams: settings.trackQueryParams,
-      trackHash: settings.trackHash,
-      ignoreDoNotTrack: settings.ignoreDoNotTrack,
-      autoTrackOutboundLinks: settings.autoTrackOutboundLinks,
-      performanceSampleRate,
-      sessionWindowMs,
-      collectToken,
+  let policy: string;
+  const plan = planTrackerBuild({
+    siteId,
+    collectToken,
+    settings: { ...settings, performanceSampleRate },
+    features: trackerFeatures,
+    euMode,
+    sessionWindowMs,
+  });
+  try {
+    policy = (
+      await sha256Hex(JSON.stringify([siteId, euMode, fingerprint]))
+    ).slice(0, 32);
+    script = assembleTracker(TRACKER_FRAGMENTS, plan.features, {
+      ...plan.config,
+      policy,
     });
-    sdkHeader = "6";
-  } else {
-    const plan = planTrackerBuild({
-      siteId,
-      collectToken,
-      settings: { ...settings, performanceSampleRate },
-      features: trackerFeatures,
-      euMode,
-      sessionWindowMs,
-    });
-    try {
-      policy = (
-        await sha256Hex(JSON.stringify([siteId, euMode, fingerprint]))
-      ).slice(0, 32);
-      script = assembleTracker(TRACKER_FRAGMENTS, plan.features, {
-        ...plan.config,
-        policy,
-      });
-    } catch {
-      return responseInternalServerError("tracker_assembly_failed");
-    }
-    sdkHeader = `7; build=${TRACKER_BUILD}; features=${plan.features.join(",")}`;
+  } catch {
+    return responseInternalServerError("tracker_assembly_failed");
   }
+  const sdkHeader = `7; build=${TRACKER_BUILD}; features=${plan.features.join(",")}`;
 
   const response = new Response(script, {
     status: 200,

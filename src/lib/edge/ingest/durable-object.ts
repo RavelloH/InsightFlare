@@ -43,9 +43,7 @@ import {
   prepareV1Migration,
   readMigrationMarker,
 } from "./v2/migrate-v1";
-import { rollbackToV1 } from "./v2/rollback-v1";
 import { createLogDoRuntime, instrumentLogDoStorage } from "./v2/runtime-host";
-import { isLogDoEnabled, wantsLogDo } from "./v2/selection";
 import {
   attachPerformanceToVisit as attachPerformanceToVisitInBufferStore,
   findRecentVisitorSession as findRecentVisitorSessionInBufferStore,
@@ -212,59 +210,15 @@ export class IngestDurableObject extends DurableObject {
       throw new Error("LogDO namespace site mismatch");
     // Some legacy wakeups have only the opaque object ID. Recover the
     // authoritative site from existing V1 rows, not a request payload.
-    const siteId =
-      marker?.siteId ??
-      name ??
-      (isLogDoEnabled(this.doEnv) ? this.readLegacySiteId() : undefined);
-    const desired = !!siteId && wantsLogDo(this.doEnv, siteId);
+    const siteId = marker?.siteId ?? name ?? this.readLegacySiteId();
 
     if (marker?.phase === "v2") {
       this.logdo = createLogDoRuntime(this.doState, this.doEnv, marker.siteId);
-      if (!desired) {
-        try {
-          const db = createDatabaseRuntime(this.doEnv.DB);
-          const sitePk = await resolveSitePk(
-            { env: this.doEnv, sitePks: this.sitePks },
-            marker.siteId,
-          );
-          await rollbackToV1({
-            storage,
-            engine: this.logdo.storageEngine,
-            db,
-            siteId: marker.siteId,
-            sitePk,
-            now: Date.now(),
-            confirmEpoch: () => this.doState.storage.sync(),
-          });
-        } catch (error) {
-          // Rollback may already have fenced the prior coordinator. Restore
-          // a fresh V2 owner only if the authoritative marker still says V2.
-          if (readMigrationMarker(storage)?.phase !== "v2") throw error;
-          console.warn("LogDO rollback deferred", errorLogData(error));
-          this.deferEngineTransition();
-          this.logdo = createLogDoRuntime(
-            this.doState,
-            this.doEnv,
-            marker.siteId,
-          );
-          await this.logdo.reconcile();
-          return;
-        }
-        // Never fall back to V2 after the export transaction committed.
-        await this.doState.storage.sync();
-        this.logdo = null;
-        this.sql.initializeSchema();
-        await this.reconcileAlarm(
-          createInvocationLogger({ source: "do", trigger: "alarm" }),
-          true,
-        );
-        return;
-      }
       await this.logdo.reconcile();
       return;
     }
 
-    if (!desired || !siteId) {
+    if (!siteId) {
       // A crash after committing the V1 marker but before scheduling the
       // exported pending work must not leave that work without an alarm.
       if (marker?.phase === "v1") {
@@ -294,8 +248,7 @@ export class IngestDurableObject extends DurableObject {
       // A failed preparation/transaction leaves V1 authoritative.
       if (readMigrationMarker(storage)?.phase === "v2") throw error;
       console.warn("LogDO activation deferred", errorLogData(error));
-      this.deferEngineTransition();
-      return;
+      throw error;
     }
     await this.doState.storage.sync();
     this.logdo = createLogDoRuntime(this.doState, this.doEnv, siteId, true);

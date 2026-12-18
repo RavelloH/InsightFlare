@@ -6,7 +6,6 @@ import {
   collectNoContent,
   prepareCollectForward,
 } from "@/lib/edge/collector/collect";
-import { trackerV7Enabled } from "@/lib/edge/collector/tracker-rollout";
 import { expandCustomEventData } from "@/lib/edge/ingest/custom-event-json";
 import { resolveTrustedClientTimestamp } from "@/lib/edge/ingest/normalize";
 import type { InvocationLogger } from "@/lib/edge/observability/logger";
@@ -102,21 +101,11 @@ function hostnameOf(origin: string | null): string {
   }
 }
 
-function submitNotFound(origin: string | null): Response {
-  return new Response("Not Found", {
-    status: 404,
-    headers: collectCorsHeaders(origin),
-  });
-}
-
 export async function handleSubmitOptionsRequest(
   request: Request,
-  env: Env,
+  _env: Env,
 ): Promise<Response> {
-  const origin = originOf(request);
-  return trackerV7Enabled(env)
-    ? collectNoContent(origin)
-    : submitNotFound(origin);
+  return collectNoContent(originOf(request));
 }
 
 function performanceFromMetrics(
@@ -346,7 +335,6 @@ export async function handleSubmitRequest(
 ): Promise<Response> {
   const origin = originOf(request);
 
-  if (!trackerV7Enabled(env)) return submitNotFound(origin);
 
   // Stage 1: public validation. All-or-nothing for the whole batch.
   const read = await readBatch(request);
@@ -368,7 +356,6 @@ export async function handleSubmitRequest(
     return publicError(origin, { status: 401, code: "invalid_collect_token" });
   }
   // Site selection is public only to the holder of a valid site token.
-  if (!trackerV7Enabled(env, siteId)) return submitNotFound(origin);
   const dataIssues: CollectPublicIssue[] = [];
   batch.records.forEach((record, index) => {
     if (record.kind !== "event") return;
