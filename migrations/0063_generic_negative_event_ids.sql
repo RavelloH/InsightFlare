@@ -7,6 +7,12 @@ SELECT count(*) FROM sqlite_schema
 -- DROP TABLE also drops table-owned triggers; never silently discard them.
 WHERE tbl_name = 'events' AND sql IS NOT NULL
   AND (type = 'trigger' OR (type = 'index' AND name NOT IN ('idx_events_site_time', 'idx_events_site_name_time', 'idx_events_site_visit_time', 'idx_events_direct_session_time', 'idx_events_direct_visitor_time', 'idx_events_direct_user_time', 'idx_events_purchase_order', 'idx_events_refund_id', 'idx_events_purchase_currency')));
+-- Dropping a table can cascade deletes into extension tables. Do not accept
+-- any incoming foreign key unless this migration explicitly preserves it.
+INSERT INTO p9_event_rebuild_guard
+SELECT count(*) FROM sqlite_schema AS t
+JOIN pragma_foreign_key_list(t.name) AS fk
+WHERE t.type = 'table' AND fk.[table] = 'events' COLLATE NOCASE;
 DROP TABLE p9_event_rebuild_guard;
 
 INSERT INTO event_names (id, site_pk, name, created_at)

@@ -71,6 +71,29 @@ describe("P9 general negative event identity migration", () => {
     ).toBeUndefined();
   });
 
+  it("rejects an external foreign key before it can cascade on table rebuild", () => {
+    using db = fixture();
+    db.exec(`
+      CREATE TABLE custom_event_annotation (
+        event_pk INTEGER NOT NULL REFERENCES "EVENTS"(event_pk) ON DELETE CASCADE
+      );
+      INSERT INTO custom_event_annotation SELECT event_pk FROM events;
+    `);
+    const before = db.prepare("SELECT * FROM custom_event_annotation").all();
+    expect(before).toHaveLength(1);
+    expect(() => db.exec("BEGIN;" + migration + "COMMIT;")).toThrow(
+      /unsupported_schema_objects/,
+    );
+    db.exec("ROLLBACK");
+    expect(db.prepare("SELECT * FROM custom_event_annotation").all()).toEqual(
+      before,
+    );
+    expect(db.prepare("SELECT event_id FROM events").get()).toEqual({
+      event_id: "existing",
+    });
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+
   it("fails closed instead of removing an existing dynamic index", () => {
     using db = fixture();
     db.exec(
