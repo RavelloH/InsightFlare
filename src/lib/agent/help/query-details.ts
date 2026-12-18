@@ -167,6 +167,8 @@ export const queryDetails = {
         "Named measures for the source. Choose 1–5 measures and statistics combined. Supply measures: [] for a statistics-only query.",
       statistics:
         "Optional {id,operation,field,...} projections on numeric facts. Visit supports durationMs; Event grain supports authorized numeric payload fields, not linked Visit grain. Use capability listing for arguments, constraints and examples.",
+      statisticRollup:
+        'Event statistics only: optional {by:"visitor",operation:count|sum|avg|min|max}. Each visitor\'s values in a group are reduced first, then every statistic runs across those per-visitor values.',
       dimensions:
         "At most three named dimensions supported by the source and permission-aware capability list. IDs must not collide with measures or statistics.",
       interval:
