@@ -131,7 +131,7 @@ export async function fetchEventsTrend(
     limit: options?.limit ?? 8,
   };
   const eventName = options?.eventName?.trim();
-  if (eventName) params.eventName = eventName;
+  if (eventName) Object.assign(params, eventSelectorParams(eventName));
   const requestParams = withFilters(params, filters);
   const request =
     options?.signal || options?.transport
@@ -183,6 +183,15 @@ export async function fetchEventsTrend(
       fallbackUnlessAborted(error, () => emptyEventsTrend(window.interval)),
     );
 }
+// The built-in report and its historical link both address one system event.
+function eventSelectorParams(eventName: string): Record<string, string> {
+  return eventName === "system:#outbound_click" ||
+    eventName === "custom:outbound_click" ||
+    eventName === "outbound_click"
+    ? { eventKey: "system:#outbound_click" }
+    : { eventName };
+}
+
 export async function fetchEventsRecords(
   siteId: string,
   window: TimeWindow,
@@ -213,7 +222,7 @@ export async function fetchEventsRecords(
   const search = options?.search?.trim();
   if (search) params.search = search;
   const eventName = options?.eventName?.trim();
-  if (eventName) params.eventName = eventName;
+  if (eventName) Object.assign(params, eventSelectorParams(eventName));
   const requestParams = withFilters(params, filters);
   const request =
     options?.signal || options?.transport
@@ -276,7 +285,7 @@ export async function fetchEventTypeDetail(
       to: window.to,
       timeZone: window.timeZone,
       interval: window.interval,
-      eventName: normalizedEventName,
+      ...eventSelectorParams(normalizedEventName),
       includeContext: "false",
       includeBreakdowns: "false",
     },
@@ -320,7 +329,9 @@ export async function fetchEventTypeFields(
           from: window.from,
           to: window.to,
           timeZone: window.timeZone,
-          ...(normalizedEventName ? { eventName: normalizedEventName } : {}),
+          ...(normalizedEventName
+            ? eventSelectorParams(normalizedEventName)
+            : {}),
         },
         options,
         100,
@@ -375,7 +386,7 @@ export async function fetchEventTypeContextCards(
         to: window.to,
         timeZone: window.timeZone,
         interval: window.interval,
-        eventName: normalizedEventName,
+        ...eventSelectorParams(normalizedEventName),
         cards: normalizedCards,
       },
       filters,
@@ -413,7 +424,9 @@ export async function fetchEventTypeFieldValues(
           from: window.from,
           to: window.to,
           timeZone: window.timeZone,
-          ...(normalizedEventName ? { eventName: normalizedEventName } : {}),
+          ...(normalizedEventName
+            ? eventSelectorParams(normalizedEventName)
+            : {}),
           fieldPath: normalizedFieldPath,
           fieldValueType,
           ...(options?.search?.trim() ? { search: options.search.trim() } : {}),

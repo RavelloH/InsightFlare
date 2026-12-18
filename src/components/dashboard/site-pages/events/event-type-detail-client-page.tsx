@@ -525,7 +525,7 @@ export const EventTypeDetailClientPage = memo(
       <div className="mx-auto w-full max-w-[1400px] space-y-6 p-4 md:p-6">
         <EventPageHeader
           messages={messages}
-          title={eventName}
+          title={detail.eventName || eventName}
           subtitle={messages.events.typeDetailSubtitle}
           backHref={eventsPath}
           backLabel={messages.events.backToEvents}
