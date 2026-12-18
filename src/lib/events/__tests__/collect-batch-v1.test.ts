@@ -93,6 +93,26 @@ describe("shared browser CollectBatchV1 contract", () => {
       ),
     ).toEqual(result);
   });
+  it.each(["#outbound_click", "outbound_click"])(
+    "accepts authorized outbound observation %s with a matching hostname",
+    (name) => {
+      const event = collectBatchFixture.records[0];
+      const result = validateCollectBatchV1(
+        batch([
+          {
+            ...event,
+            name,
+            properties: {
+              url: "https://example.net/path",
+              domain: "example.net",
+            },
+          },
+        ]),
+        now,
+      );
+      expect(result.ok).toBe(true);
+    },
+  );
   it("validates the entire batch and rejects reserved names, forged source, dual identities, duplicate ID and invalid revision", () => {
     const event = collectBatchFixture.records[0] as Extract<
       CollectRecordV1,
@@ -121,7 +141,7 @@ describe("shared browser CollectBatchV1 contract", () => {
         issues: expect.arrayContaining([
           { index: 1, field: "recordId", code: "duplicate_record_id" },
           { index: 1, field: "name", code: "reserved_event_name" },
-          { index: 2, field: "name", code: "reserved_event_name" },
+          { index: 2, field: "properties", code: "invalid_properties" },
           { index: 3, field: "record", code: "unknown_field" },
           { index: 4, field: "identity", code: "invalid_field" },
           { index: 5, field: "revision", code: "invalid_field" },
