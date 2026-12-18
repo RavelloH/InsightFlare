@@ -1,7 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { SYSTEM_EVENTS } from "../../src/lib/events/registry";
-
 import type { SchemaObject } from "./introspect";
 
 interface MasterRow {

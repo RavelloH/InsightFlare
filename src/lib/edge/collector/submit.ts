@@ -1,4 +1,3 @@
-import { resolveEventName } from "@/lib/events/registry";
 import { readBoundedBody } from "@/lib/api-v1/application/request-budget";
 import { requestIp, verifyCollectToken } from "@/lib/edge/auth/collect-token";
 import {
@@ -27,6 +26,7 @@ import {
   validateCollectBatchV1,
 } from "@/lib/events/collect-batch-v1";
 import { type EventEnvelopeV1, jsonNodeCount } from "@/lib/events/protocol";
+import { resolveEventName } from "@/lib/events/registry";
 import { parseStrictJsonObject } from "@/lib/events/strict-json";
 import { jsonResponse } from "@/lib/response";
 import { visitorDailySaltSecret } from "@/lib/secrets";
