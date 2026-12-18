@@ -3344,6 +3344,53 @@ describe("private admin edge handler", () => {
   });
 
   describe("site config and script snippet routes", () => {
+    it("checks plugin writes before saving and excludes projects without a domain", async () => {
+      setSession(adminSession);
+      const makeEnv = (domain: string) =>
+        createEnv([
+          statement({ first: userRow() }),
+          statement({ first: { team_id: "team-1" } }),
+          statement({ first: { domain } }),
+        ]).env;
+      const post = (env: Env, trackerFeatures: unknown) =>
+        dispatch(
+          "/api/private/admin/site-config",
+          env,
+          jsonInit({
+            siteId: "site-1",
+            config: { trackerFeatures },
+          }),
+        );
+      const trackerFeatures = {
+        visitor: true,
+        hints: true,
+        pageview: true,
+        spa: false,
+        lifecycle: true,
+        click: false,
+        form: false,
+        debug: false,
+        queue: false,
+        deferred: false,
+      };
+      expect(
+        (
+          await post(makeEnv("site.example.test"), {
+            ...trackerFeatures,
+            schema: true,
+          })
+        ).status,
+      ).toBe(422);
+      expect((await post(makeEnv(""), trackerFeatures)).status).toBe(422);
+      expect(upsertSiteTrackingConfigMock).not.toHaveBeenCalled();
+      const env = makeEnv("site.example.test");
+      expect((await post(env, trackerFeatures)).status).toBe(200);
+      expect(upsertSiteTrackingConfigMock).toHaveBeenCalledWith(env, "site-1", {
+        siteDomain: "site.example.test",
+        settings: { trackerFeatures },
+      });
+    });
+
     it("loads default script settings for readable sites", async () => {
       setSession(userSession);
       readSiteTrackingConfigMock.mockResolvedValue(null);

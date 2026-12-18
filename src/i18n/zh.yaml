@@ -1847,6 +1847,29 @@ performance:
   statusColumn: 状态
 share: {}
 siteSettings:
+  plugins:
+    title: 插件
+    description: 配置此站点的浏览器采集。缓存刷新后，下次加载脚本时生效。
+    unavailable: 浏览器插件仅适用于配置了域名的项目。
+    save: 保存插件
+    invalid: 投递设置无效，请输入有效范围内的整数。
+    fields:
+      max: 最大记录数
+      ttlSeconds: 有效期（秒）
+      batch: 批量大小
+      waitMs: 等待时间（毫秒）
+      retries: 重试次数
+    labels:
+      visitor: 访客标识
+      hints: 浏览器客户端提示
+      pageview: 页面访问
+      spa: 单页应用导航
+      lifecycle: 页面生命周期
+      click: 点击采集
+      form: 表单采集
+      debug: 调试
+      deferred: 延迟采集
+      queue: 内存队列
   title: "项目设置"
   subtitle: "管理项目信息、数据采集和公开分享。"
   sections:

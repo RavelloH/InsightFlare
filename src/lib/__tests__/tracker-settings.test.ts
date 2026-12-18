@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { normalizeSiteTrackingConfig } from "@/lib/site-settings";
 import {
   DEFAULT_TRACKER_FEATURE_SETTINGS,
+  isTrackerFeatureSettings,
   normalizeTrackerFeatureSettings,
   planTrackerBuild,
 } from "@/lib/tracker-settings";
@@ -20,6 +21,34 @@ describe("tracker feature settings", () => {
     expect(normalizeTrackerFeatureSettings(undefined)).toEqual(
       DEFAULT_TRACKER_FEATURE_SETTINGS,
     );
+  });
+
+  it("rejects invalid writes while preserving independent delivery choices", () => {
+    const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
+    expect(isTrackerFeatureSettings(base)).toBe(true);
+    const deferred = { max: 1, ttlSeconds: 3 };
+    const queue = { batch: 2, waitMs: 0, retries: 0, max: 3 };
+    for (const allowDeferred of [false, deferred]) {
+      for (const allowQueue of [false, queue]) {
+        expect(
+          isTrackerFeatureSettings({
+            ...base,
+            deferred: allowDeferred,
+            queue: allowQueue,
+          }),
+        ).toBe(true);
+      }
+    }
+    expect(
+      isTrackerFeatureSettings({ ...base, queue: { ...queue, max: 1 } }),
+    ).toBe(false);
+    expect(isTrackerFeatureSettings({ ...base, queue: true })).toBe(false);
+    expect(
+      isTrackerFeatureSettings({ ...base, queue: { ...queue, waitMs: NaN } }),
+    ).toBe(false);
+    expect(isTrackerFeatureSettings({ ...base, spa: "false" })).toBe(false);
+    expect(isTrackerFeatureSettings({ ...base, flag: true })).toBe(false);
+    expect(isTrackerFeatureSettings({ ...base, click: undefined })).toBe(false);
   });
 
   it("keeps explicit false and clamps delivery options", () => {

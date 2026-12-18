@@ -82,8 +82,10 @@ import {
   type SiteSettingsConfig,
   type TrackingStrength,
 } from "@/lib/site-settings";
+import { normalizeTrackerFeatureSettings } from "@/lib/tracker-settings";
 import { cn } from "@/lib/utils";
 
+import { TrackerPlugins } from "./tracker-plugins";
 import { BlockingRuleEditorCard } from "./blocking-rule-controls";
 import {
   BLOCKING_RULE_FIELD_DEFINITIONS,
@@ -332,7 +334,18 @@ export function SettingsClientPage({
     [blockingInputs],
   );
 
+  const [pluginSettings, setPluginSettings] = useState(() =>
+    normalizeTrackerFeatureSettings(undefined),
+  );
+  const [savedPlugins, setSavedPlugins] = useState(pluginSettings);
+  const [savingPlugins, setSavingPlugins] = useState(false);
+
   function applyTrackerSettings(raw: unknown) {
+    const plugins = normalizeTrackerFeatureSettings(
+      (raw as SiteSettingsConfig | null)?.trackerFeatures,
+    );
+    setPluginSettings(plugins);
+    setSavedPlugins(plugins);
     const normalized = normalizeSiteScriptSettings(raw);
     setPersistedSettings(normalized);
     setTrackingStrength(normalized.trackingStrength);
@@ -600,6 +613,20 @@ export function SettingsClientPage({
     }
   }
 
+  async function handleSavePlugins() {
+    if (settingsLocked || !site.domain.trim()) return;
+    setSavingPlugins(true);
+    try {
+      await persistTrackingSettings({ trackerFeatures: pluginSettings });
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : copy.toasts.saveFailed,
+      );
+    } finally {
+      setSavingPlugins(false);
+    }
+  }
+
   async function handleSaveAutoTracking() {
     if (settingsLocked) return;
     if (!hasAutoTrackingChanges) return;
@@ -775,6 +802,9 @@ export function SettingsClientPage({
         </div>
       ) : null}
       <PageHeading title={copy.title} subtitle={copy.subtitle} />
+      <Button asChild variant="outline" size="sm">
+        <a href="#site-settings-plugins">{copy.plugins.title}</a>
+      </Button>
 
       <SettingsSection
         id="site-settings-basic-info"
@@ -1446,237 +1476,267 @@ export function SettingsClientPage({
             </AutoResizer>
           </CardContent>
         </Card>
+      </SettingsSection>
 
-        <Card className="h-full">
-          <CardHeader>
-            <CardTitle className="inline-flex items-center gap-2">
-              <RiRouteLine className="size-4" />
-              {copy.autoTrackGroupTitle}
-            </CardTitle>
-            <CardDescription>{copy.autoTrackGroupDescription}</CardDescription>
-          </CardHeader>
-          <CardContent className="flex h-full flex-col gap-4">
-            <AutoResizer initial={false}>
-              <AutoTransition
-                initial={false}
-                duration={0.2}
-                transitionKey={
-                  loadingSettings
-                    ? "loading"
-                    : settingsUnavailable
-                      ? "error"
-                      : "ready"
-                }
-              >
-                {settingsLocked ? (
-                  <div className="flex h-28 items-center justify-center gap-2 text-sm text-muted-foreground">
-                    {settingsUnavailable ? (
-                      copy.toasts.settingsLoadFailed
+      <SettingsSection
+        id="site-settings-plugins"
+        title={copy.plugins.title}
+        description={copy.plugins.description}
+      >
+        <TrackerPlugins
+          value={pluginSettings}
+          onChange={setPluginSettings}
+          onSave={() => void handleSavePlugins()}
+          dirty={
+            JSON.stringify(pluginSettings) !== JSON.stringify(savedPlugins)
+          }
+          saving={savingPlugins}
+          disabled={!site.domain.trim()}
+          unavailable={copy.plugins.unavailable}
+          ready={!settingsLocked}
+          saveLabel={copy.plugins.save}
+          labels={copy.plugins.labels}
+          fields={copy.plugins.fields}
+          invalid={copy.plugins.invalid}
+        />
+        {site.domain.trim() && (
+          <>
+            <Card className="h-full">
+              <CardHeader>
+                <CardTitle className="inline-flex items-center gap-2">
+                  <RiRouteLine className="size-4" />
+                  {copy.autoTrackGroupTitle}
+                </CardTitle>
+                <CardDescription>
+                  {copy.autoTrackGroupDescription}
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex h-full flex-col gap-4">
+                <AutoResizer initial={false}>
+                  <AutoTransition
+                    initial={false}
+                    duration={0.2}
+                    transitionKey={
+                      loadingSettings
+                        ? "loading"
+                        : settingsUnavailable
+                          ? "error"
+                          : "ready"
+                    }
+                  >
+                    {settingsLocked ? (
+                      <div className="flex h-28 items-center justify-center gap-2 text-sm text-muted-foreground">
+                        {settingsUnavailable ? (
+                          copy.toasts.settingsLoadFailed
+                        ) : (
+                          <Spinner
+                            className="size-5"
+                            aria-label={messages.common.loading}
+                          />
+                        )}
+                      </div>
                     ) : (
-                      <Spinner
-                        className="size-5"
-                        aria-label={messages.common.loading}
-                      />
-                    )}
-                  </div>
-                ) : (
-                  <div className="flex h-full flex-col gap-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="site-settings-auto-track-outbound">
-                        {copy.autoTrackOutboundLinksLabel}
-                      </Label>
-                      <Select
-                        value={autoTrackOutboundLinks ? "true" : "false"}
-                        onValueChange={(value) => {
-                          setAutoTrackOutboundLinks(value === "true");
-                        }}
-                        disabled={
-                          saving ||
-                          trackingSaving ||
-                          transferring ||
-                          deleting ||
-                          settingsLocked
-                        }
-                      >
-                        <SelectTrigger
-                          id="site-settings-auto-track-outbound"
-                          className="w-full"
+                      <div className="flex h-full flex-col gap-4">
+                        <div className="space-y-2">
+                          <Label htmlFor="site-settings-auto-track-outbound">
+                            {copy.autoTrackOutboundLinksLabel}
+                          </Label>
+                          <Select
+                            value={autoTrackOutboundLinks ? "true" : "false"}
+                            onValueChange={(value) => {
+                              setAutoTrackOutboundLinks(value === "true");
+                            }}
+                            disabled={
+                              saving ||
+                              trackingSaving ||
+                              transferring ||
+                              deleting ||
+                              settingsLocked
+                            }
+                          >
+                            <SelectTrigger
+                              id="site-settings-auto-track-outbound"
+                              className="w-full"
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="true">
+                                {copy.booleanOn}
+                              </SelectItem>
+                              <SelectItem value="false">
+                                {copy.booleanOff}
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                          <p className="text-xs text-muted-foreground">
+                            {copy.autoTrackOutboundLinksHint}
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          className="mt-auto self-start"
+                          onClick={() => {
+                            void handleSaveAutoTracking();
+                          }}
+                          disabled={
+                            saving ||
+                            trackingSaving ||
+                            transferring ||
+                            deleting ||
+                            settingsLocked ||
+                            !hasAutoTrackingChanges
+                          }
                         >
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="true">{copy.booleanOn}</SelectItem>
-                          <SelectItem value="false">
-                            {copy.booleanOff}
-                          </SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <p className="text-xs text-muted-foreground">
-                        {copy.autoTrackOutboundLinksHint}
-                      </p>
-                    </div>
-                    <Button
-                      type="button"
-                      className="mt-auto self-start"
-                      onClick={() => {
-                        void handleSaveAutoTracking();
-                      }}
-                      disabled={
-                        saving ||
-                        trackingSaving ||
-                        transferring ||
-                        deleting ||
-                        settingsLocked ||
-                        !hasAutoTrackingChanges
-                      }
-                    >
-                      <AutoTransition
-                        initial={false}
-                        className="inline-flex items-center gap-[var(--button-content-gap)]"
-                      >
-                        {savingAutoTracking ? (
-                          <span
-                            key="saving-auto-tracking"
+                          <AutoTransition
+                            initial={false}
                             className="inline-flex items-center gap-[var(--button-content-gap)]"
                           >
-                            <Spinner data-icon="inline-start" />
-                            {copy.savingTracking}
-                          </span>
-                        ) : (
-                          <span
-                            key="save-auto-tracking"
-                            className="inline-flex items-center gap-[var(--button-content-gap)]"
-                          >
-                            <RiSave3Line data-icon="inline-start" />
-                            {copy.saveTracking}
-                          </span>
-                        )}
-                      </AutoTransition>
-                    </Button>
-                  </div>
-                )}
-              </AutoTransition>
-            </AutoResizer>
-          </CardContent>
-        </Card>
-
-        <Card className="h-full">
-          <CardHeader>
-            <CardTitle className="inline-flex items-center gap-2">
-              <RiSpeedUpLine className="size-4" />
-              {copy.performanceGroupTitle}
-            </CardTitle>
-            <CardDescription>
-              {copy.performanceGroupDescription}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex h-full flex-col gap-4">
-            <AutoResizer initial={false}>
-              <AutoTransition
-                initial={false}
-                duration={0.2}
-                transitionKey={
-                  loadingSettings
-                    ? "loading"
-                    : settingsUnavailable
-                      ? "error"
-                      : "ready"
-                }
-              >
-                {settingsLocked ? (
-                  <div className="flex h-28 items-center justify-center gap-2 text-sm text-muted-foreground">
-                    {settingsUnavailable ? (
-                      copy.toasts.settingsLoadFailed
-                    ) : (
-                      <Spinner
-                        className="size-5"
-                        aria-label={messages.common.loading}
-                      />
+                            {savingAutoTracking ? (
+                              <span
+                                key="saving-auto-tracking"
+                                className="inline-flex items-center gap-[var(--button-content-gap)]"
+                              >
+                                <Spinner data-icon="inline-start" />
+                                {copy.savingTracking}
+                              </span>
+                            ) : (
+                              <span
+                                key="save-auto-tracking"
+                                className="inline-flex items-center gap-[var(--button-content-gap)]"
+                              >
+                                <RiSave3Line data-icon="inline-start" />
+                                {copy.saveTracking}
+                              </span>
+                            )}
+                          </AutoTransition>
+                        </Button>
+                      </div>
                     )}
-                  </div>
-                ) : (
-                  <div className="flex h-full flex-col gap-4">
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between gap-3">
-                        <Label htmlFor="site-settings-performance-sample-rate">
-                          {copy.performanceSampleRateLabel}
-                        </Label>
-                        <span className="text-xs tabular-nums text-muted-foreground">
-                          {formatSampleRateValue(
-                            normalizedPerformanceSampleRate,
-                          )}
-                        </span>
-                      </div>
-                      <Slider
-                        id="site-settings-performance-sample-rate"
-                        min={0}
-                        max={100}
-                        step={1}
-                        value={[normalizedPerformanceSampleRate]}
-                        onValueChange={(value) => {
-                          setPerformanceSampleRate(value[0] ?? 0);
-                        }}
-                        aria-label={copy.performanceSampleRateLabel}
-                        disabled={
-                          saving ||
-                          trackingSaving ||
-                          transferring ||
-                          deleting ||
-                          settingsLocked
-                        }
-                      />
-                      <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                        <span>0%</span>
-                        <span>100%</span>
-                      </div>
-                      <p className="text-xs text-muted-foreground">
-                        {copy.performanceSampleRateHint}
-                      </p>
-                    </div>
-                    <Button
-                      type="button"
-                      className="mt-auto self-start"
-                      onClick={() => {
-                        void handleSavePerformanceTracking();
-                      }}
-                      disabled={
-                        saving ||
-                        trackingSaving ||
-                        transferring ||
-                        deleting ||
-                        settingsLocked ||
-                        !hasPerformanceTrackingChanges
-                      }
-                    >
-                      <AutoTransition
-                        initial={false}
-                        className="inline-flex items-center gap-[var(--button-content-gap)]"
-                      >
-                        {savingPerformanceTracking ? (
-                          <span
-                            key="saving-performance"
-                            className="inline-flex items-center gap-[var(--button-content-gap)]"
-                          >
-                            <Spinner data-icon="inline-start" />
-                            {copy.savingTracking}
-                          </span>
+                  </AutoTransition>
+                </AutoResizer>
+              </CardContent>
+            </Card>
+
+            <Card className="h-full">
+              <CardHeader>
+                <CardTitle className="inline-flex items-center gap-2">
+                  <RiSpeedUpLine className="size-4" />
+                  {copy.performanceGroupTitle}
+                </CardTitle>
+                <CardDescription>
+                  {copy.performanceGroupDescription}
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex h-full flex-col gap-4">
+                <AutoResizer initial={false}>
+                  <AutoTransition
+                    initial={false}
+                    duration={0.2}
+                    transitionKey={
+                      loadingSettings
+                        ? "loading"
+                        : settingsUnavailable
+                          ? "error"
+                          : "ready"
+                    }
+                  >
+                    {settingsLocked ? (
+                      <div className="flex h-28 items-center justify-center gap-2 text-sm text-muted-foreground">
+                        {settingsUnavailable ? (
+                          copy.toasts.settingsLoadFailed
                         ) : (
-                          <span
-                            key="save-performance"
+                          <Spinner
+                            className="size-5"
+                            aria-label={messages.common.loading}
+                          />
+                        )}
+                      </div>
+                    ) : (
+                      <div className="flex h-full flex-col gap-4">
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between gap-3">
+                            <Label htmlFor="site-settings-performance-sample-rate">
+                              {copy.performanceSampleRateLabel}
+                            </Label>
+                            <span className="text-xs tabular-nums text-muted-foreground">
+                              {formatSampleRateValue(
+                                normalizedPerformanceSampleRate,
+                              )}
+                            </span>
+                          </div>
+                          <Slider
+                            id="site-settings-performance-sample-rate"
+                            min={0}
+                            max={100}
+                            step={1}
+                            value={[normalizedPerformanceSampleRate]}
+                            onValueChange={(value) => {
+                              setPerformanceSampleRate(value[0] ?? 0);
+                            }}
+                            aria-label={copy.performanceSampleRateLabel}
+                            disabled={
+                              saving ||
+                              trackingSaving ||
+                              transferring ||
+                              deleting ||
+                              settingsLocked
+                            }
+                          />
+                          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                            <span>0%</span>
+                            <span>100%</span>
+                          </div>
+                          <p className="text-xs text-muted-foreground">
+                            {copy.performanceSampleRateHint}
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          className="mt-auto self-start"
+                          onClick={() => {
+                            void handleSavePerformanceTracking();
+                          }}
+                          disabled={
+                            saving ||
+                            trackingSaving ||
+                            transferring ||
+                            deleting ||
+                            settingsLocked ||
+                            !hasPerformanceTrackingChanges
+                          }
+                        >
+                          <AutoTransition
+                            initial={false}
                             className="inline-flex items-center gap-[var(--button-content-gap)]"
                           >
-                            <RiSave3Line data-icon="inline-start" />
-                            {copy.saveTracking}
-                          </span>
-                        )}
-                      </AutoTransition>
-                    </Button>
-                  </div>
-                )}
-              </AutoTransition>
-            </AutoResizer>
-          </CardContent>
-        </Card>
+                            {savingPerformanceTracking ? (
+                              <span
+                                key="saving-performance"
+                                className="inline-flex items-center gap-[var(--button-content-gap)]"
+                              >
+                                <Spinner data-icon="inline-start" />
+                                {copy.savingTracking}
+                              </span>
+                            ) : (
+                              <span
+                                key="save-performance"
+                                className="inline-flex items-center gap-[var(--button-content-gap)]"
+                              >
+                                <RiSave3Line data-icon="inline-start" />
+                                {copy.saveTracking}
+                              </span>
+                            )}
+                          </AutoTransition>
+                        </Button>
+                      </div>
+                    )}
+                  </AutoTransition>
+                </AutoResizer>
+              </CardContent>
+            </Card>
+          </>
+        )}
       </SettingsSection>
 
       <SettingsSection

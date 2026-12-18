@@ -1879,6 +1879,29 @@ performance:
   statusColumn: Status
 share: {}
 siteSettings:
+  plugins:
+    title: Plugins
+    description: Configure browser collection for this site. Changes apply on the next script load after caches refresh.
+    unavailable: Browser plugins need a project with a domain.
+    save: Save plugins
+    invalid: Invalid delivery settings. Enter whole numbers within the supported ranges.
+    fields:
+      max: Maximum records
+      ttlSeconds: Expiry (seconds)
+      batch: Batch size
+      waitMs: Wait (ms)
+      retries: Retries
+    labels:
+      visitor: Visitor identity
+      hints: User-Agent Client Hints
+      pageview: Pageviews
+      spa: SPA navigation
+      lifecycle: Page lifecycle
+      click: Click collection
+      form: Form collection
+      debug: Debug
+      deferred: Deferred collection
+      queue: Memory queue
   title: "Project settings"
   subtitle: "Configure project details, tracking, and sharing."
   sections:

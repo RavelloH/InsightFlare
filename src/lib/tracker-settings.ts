@@ -49,7 +49,7 @@ export const DEFAULT_QUEUE = {
   max: 200,
 } as const;
 
-const BOOLEAN_FEATURES = [
+export const TRACKER_BOOLEAN_FEATURES = [
   "visitor",
   "hints",
   "pageview",
@@ -92,7 +92,7 @@ export function normalizeTrackerFeatureSettings(
       ? (input as Record<string, unknown>)
       : {};
   const result = { ...DEFAULT_TRACKER_FEATURE_SETTINGS };
-  for (const feature of BOOLEAN_FEATURES) {
+  for (const feature of TRACKER_BOOLEAN_FEATURES) {
     result[feature] = bool(source[feature], result[feature]);
   }
   result.deferred = option(source.deferred, DEFAULT_DEFERRED, (value) => ({
@@ -114,6 +114,43 @@ export function normalizeTrackerFeatureSettings(
     };
   });
   return result;
+}
+
+/** Strict writes, tolerant reads for historical settings. */
+export function isTrackerFeatureSettings(
+  input: unknown,
+): input is TrackerFeatureSettings {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return false;
+  const source = input as Record<string, unknown>;
+  const normalized = normalizeTrackerFeatureSettings(source);
+  if (Object.keys(source).length !== TRACKER_BOOLEAN_FEATURES.length + 2)
+    return false;
+  if (
+    !TRACKER_BOOLEAN_FEATURES.every(
+      (feature) => typeof source[feature] === "boolean",
+    )
+  )
+    return false;
+  for (const key of ["deferred", "queue"] as const) {
+    const candidate = source[key];
+    const expected = normalized[key];
+    if (candidate === false) continue;
+    if (
+      !candidate ||
+      typeof candidate !== "object" ||
+      Array.isArray(candidate) ||
+      !expected
+    )
+      return false;
+    const fields = Object.entries(expected);
+    const record = candidate as Record<string, unknown>;
+    if (
+      Object.keys(record).length !== fields.length ||
+      !fields.every(([field, value]) => record[field] === value)
+    )
+      return false;
+  }
+  return true;
 }
 
 export interface TrackerBuildPlan {

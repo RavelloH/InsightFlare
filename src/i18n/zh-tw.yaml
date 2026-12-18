@@ -1850,6 +1850,29 @@ performance:
   statusColumn: 狀態
 share: {}
 siteSettings:
+  plugins:
+    title: 外掛
+    description: 設定此網站的瀏覽器資料收集。快取更新後，下次載入指令碼時生效。
+    unavailable: 瀏覽器外掛僅適用於已設定網域的專案。
+    save: 儲存外掛
+    invalid: 傳送設定無效，請輸入有效範圍內的整數。
+    fields:
+      max: 記錄數上限
+      ttlSeconds: 有效期限（秒）
+      batch: 批次大小
+      waitMs: 等待時間（毫秒）
+      retries: 重試次數
+    labels:
+      visitor: 訪客識別
+      hints: 瀏覽器用戶端提示
+      pageview: 頁面瀏覽
+      spa: 單頁應用程式導覽
+      lifecycle: 頁面生命週期
+      click: 點擊收集
+      form: 表單收集
+      debug: 除錯
+      deferred: 延遲收集
+      queue: 記憶體佇列
   title: "專案設定"
   subtitle: "管理專案資訊、資料蒐集和公開分享。"
   sections:

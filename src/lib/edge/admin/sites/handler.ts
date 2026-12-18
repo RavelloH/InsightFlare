@@ -61,6 +61,8 @@ import {
 } from "@/lib/project-type";
 import { DEFAULT_SITE_SCRIPT_SETTINGS } from "@/lib/site-settings";
 
+import { isTrackerFeatureSettings } from "@/lib/tracker-settings";
+
 function database(env: Env) {
   return createD1DatabaseClient(env.DB);
 }
@@ -481,6 +483,16 @@ export async function handleSiteConfigAdmin(
     const cfg = (
       body.config && typeof body.config === "object" ? body.config : {}
     ) as JsonRecord;
+    if (
+      cfg.trackerFeatures !== undefined &&
+      !isTrackerFeatureSettings(cfg.trackerFeatures)
+    ) {
+      return jsonResponseFor(
+        req,
+        { ok: false, error: "Invalid tracker feature settings" },
+        422,
+      );
+    }
     try {
       const sites = scan(schema.sites);
       const siteRows = filter(sites, eq(sites.columns.id, param(siteId)));
@@ -489,6 +501,13 @@ export async function handleSiteConfigAdmin(
         compileD1Query(limit(siteDomain, 1), { tag: "admin.sites.first" }),
       );
       if (!site) return nf("Site not found", undefined, req);
+      if (cfg.trackerFeatures !== undefined && !site.domain.trim()) {
+        return jsonResponseFor(
+          req,
+          { ok: false, error: "Browser plugins require a site domain" },
+          422,
+        );
+      }
       const next = await upsertSiteTrackingConfig(env, siteId, {
         siteDomain: site.domain,
         settings: cfg,

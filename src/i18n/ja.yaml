@@ -1852,6 +1852,29 @@ performance:
   statusColumn: 状態
 share: {}
 siteSettings:
+  plugins:
+    title: プラグイン
+    description: このサイトのブラウザー計測を設定します。キャッシュ更新後、次回のスクリプト読み込み時に反映されます。
+    unavailable: ブラウザープラグインにはプロジェクトのドメインが必要です。
+    save: プラグインを保存
+    invalid: 配信設定が無効です。有効範囲内の整数を入力してください。
+    fields:
+      max: 最大レコード数
+      ttlSeconds: 有効期限（秒）
+      batch: バッチサイズ
+      waitMs: 待機時間（ミリ秒）
+      retries: 再試行回数
+    labels:
+      visitor: 訪問者識別
+      hints: クライアントヒント
+      pageview: ページビュー
+      spa: SPA ナビゲーション
+      lifecycle: ページのライフサイクル
+      click: クリック計測
+      form: フォーム計測
+      debug: デバッグ
+      deferred: 遅延計測
+      queue: メモリキュー
   title: "プロジェクト設定"
   subtitle: "プロジェクトの情報、計測、公開共有を管理します。"
   sections:
