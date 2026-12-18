@@ -84,6 +84,7 @@ import type {
 import { resolveTimeWindow } from "@/lib/dashboard/query-state";
 import { EVENT_EXPLORE_DEADLINE_MS } from "@/lib/edge/analytics/application/event-explore-policy";
 import type { AnalyticsResult } from "@/lib/edge/analytics/contract";
+import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
 import type { ExploreResult } from "@/lib/edge/analytics/contract/operations/explore";
 import type { ExploreFactBrush } from "@/lib/edge/analytics/contract/operations/explore-fact-brush";
@@ -1263,11 +1264,21 @@ export async function readDashboardCardData(
         } else if (definitionId === "retention.cohorts") {
           const granularity =
             slot.type.semanticParams.granularity === "day" ? "day" : "week";
+          const { startEvent, returnEvent } = slot.type.semanticParams;
           const response = retentionResponse.parse(
             await query({
               ...args,
               type: "retention",
-              params: { granularity },
+              params: {
+                granularity,
+                ...(typeof startEvent === "string" && parseEventKey(startEvent)
+                  ? { startEvent }
+                  : {}),
+                ...(typeof returnEvent === "string" &&
+                parseEventKey(returnEvent)
+                  ? { returnEvent }
+                  : {}),
+              },
             }),
           );
           results.push({

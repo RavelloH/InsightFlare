@@ -4557,6 +4557,14 @@
                                                     "granularity": {
                                                       "type": "string",
                                                       "maxLength": 2000
+                                                    },
+                                                    "startEvent": {
+                                                      "type": "string",
+                                                      "maxLength": 2000
+                                                    },
+                                                    "returnEvent": {
+                                                      "type": "string",
+                                                      "maxLength": 2000
                                                     }
                                                   },
                                                   "additionalProperties": false
@@ -6313,6 +6321,14 @@
                                                       "maxLength": 2000
                                                     },
                                                     "granularity": {
+                                                      "type": "string",
+                                                      "maxLength": 2000
+                                                    },
+                                                    "startEvent": {
+                                                      "type": "string",
+                                                      "maxLength": 2000
+                                                    },
+                                                    "returnEvent": {
                                                       "type": "string",
                                                       "maxLength": 2000
                                                     }
@@ -9341,6 +9357,14 @@
                                               "granularity": {
                                                 "type": "string",
                                                 "maxLength": 2000
+                                              },
+                                              "startEvent": {
+                                                "type": "string",
+                                                "maxLength": 2000
+                                              },
+                                              "returnEvent": {
+                                                "type": "string",
+                                                "maxLength": 2000
                                               }
                                             },
                                             "additionalProperties": false
@@ -11097,6 +11121,14 @@
                                                 "maxLength": 2000
                                               },
                                               "granularity": {
+                                                "type": "string",
+                                                "maxLength": 2000
+                                              },
+                                              "startEvent": {
+                                                "type": "string",
+                                                "maxLength": 2000
+                                              },
+                                              "returnEvent": {
                                                 "type": "string",
                                                 "maxLength": 2000
                                               }

@@ -1,3 +1,5 @@
+import type { DemoCustomEventFact } from "@/lib/demo/realtime/events-facts";
+import { createDemoSiteEventFacts } from "@/lib/demo/realtime/events-facts";
 import {
   applyDemoFilters,
   buildDemoFactDataset,
@@ -9,6 +11,10 @@ import {
   findDemoTimeBucketIndex,
   parseDemoTimeZone,
 } from "@/lib/demo/realtime/shared";
+import {
+  eventKey,
+  parseEventKey,
+} from "@/lib/edge/analytics/contract/event-identity";
 type DemoRetentionGranularity = "minute" | "hour" | "day" | "week" | "month";
 function parseDemoRetentionGranularity(
   value: string | number | undefined,
@@ -39,6 +45,18 @@ export function generateDemoRetention(
   const filters = parseDemoFilters(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
   const filtered = applyDemoFilters(dataset, filters);
+  const startEvent = demoRetentionEventKey(params.startEvent);
+  const returnEvent = demoRetentionEventKey(params.returnEvent);
+  if (startEvent || returnEvent) {
+    return demoEventRetention(
+      createDemoSiteEventFacts(siteId, filtered.visits, from, to),
+      buckets,
+      granularity,
+      (ids) => weightedVisitorCount(dataset, ids),
+      startEvent,
+      returnEvent,
+    );
+  }
 
   const cohortByVisitor = new Map<string, number>();
   for (const visit of filtered.visits) {
@@ -101,4 +119,76 @@ export function generateDemoRetention(
     granularity,
     cohorts,
   };
+}
+
+function demoRetentionEventKey(
+  value: string | number | undefined,
+): string | undefined {
+  return typeof value === "string" && parseEventKey(value) ? value : undefined;
+}
+
+/** Event cohorts, matching the D1 provider: first start event joins, later return events count. */
+function demoEventRetention(
+  events: readonly DemoCustomEventFact[],
+  buckets: ReturnType<typeof buildDemoTimeBuckets>,
+  granularity: DemoRetentionGranularity,
+  weight: (visitorIds: Iterable<string>) => number,
+  startEvent: string | undefined,
+  returnEvent: string | undefined,
+): Record<string, unknown> {
+  const located = events.flatMap((event) => {
+    const visitorId = event.visit.visitorId.trim();
+    const bucket = findDemoTimeBucketIndex(buckets, event.occurredAt);
+    if (!visitorId || bucket === null) return [];
+    return [
+      { visitorId, bucket, key: eventKey(event.eventName, !!event.system) },
+    ];
+  });
+
+  const cohortByVisitor = new Map<string, number>();
+  for (const { visitorId, bucket, key } of located) {
+    if (startEvent && key !== startEvent) continue;
+    const current = cohortByVisitor.get(visitorId);
+    if (current === undefined || bucket < current)
+      cohortByVisitor.set(visitorId, bucket);
+  }
+
+  const membersByCohort = new Map<number, Set<string>>();
+  for (const [visitorId, cohortBucket] of cohortByVisitor) {
+    const members = membersByCohort.get(cohortBucket) ?? new Set<string>();
+    members.add(visitorId);
+    membersByCohort.set(cohortBucket, members);
+  }
+
+  const periodsByCohort = new Map<number, Map<number, Set<string>>>();
+  for (const { visitorId, bucket, key } of located) {
+    if (returnEvent && key !== returnEvent) continue;
+    const cohortBucket = cohortByVisitor.get(visitorId);
+    if (cohortBucket === undefined || bucket < cohortBucket) continue;
+    const periods =
+      periodsByCohort.get(cohortBucket) ?? new Map<number, Set<string>>();
+    const visitors = periods.get(bucket - cohortBucket) ?? new Set<string>();
+    visitors.add(visitorId);
+    periods.set(bucket - cohortBucket, visitors);
+    periodsByCohort.set(cohortBucket, periods);
+  }
+
+  const cohorts = Array.from(membersByCohort.entries())
+    .sort(([left], [right]) => left - right)
+    .map(([bucket, members]) => {
+      const size = Math.max(0, Math.round(weight(members)));
+      return {
+        bucket: buckets[bucket]?.timestampMs ?? 0,
+        size,
+        periods: Array.from(periodsByCohort.get(bucket)?.entries() ?? [])
+          .sort(([left], [right]) => left - right)
+          .map(([index, visitorIds]) => {
+            const visitors = Math.max(0, Math.round(weight(visitorIds)));
+            return { index, visitors, rate: size > 0 ? visitors / size : 0 };
+          }),
+      };
+    })
+    .filter((cohort) => cohort.size > 0);
+
+  return { ok: true, granularity, cohorts };
 }

@@ -3185,6 +3185,12 @@ paths:
                                                   granularity:
                                                     type: string
                                                     maxLength: 2000
+                                                  startEvent:
+                                                    type: string
+                                                    maxLength: 2000
+                                                  returnEvent:
+                                                    type: string
+                                                    maxLength: 2000
                                                 additionalProperties: false
                                             required:
                                               - id
@@ -4463,6 +4469,12 @@ paths:
                                                     type: string
                                                     maxLength: 2000
                                                   granularity:
+                                                    type: string
+                                                    maxLength: 2000
+                                                  startEvent:
+                                                    type: string
+                                                    maxLength: 2000
+                                                  returnEvent:
                                                     type: string
                                                     maxLength: 2000
                                                 additionalProperties: false
@@ -6689,6 +6701,12 @@ paths:
                                             granularity:
                                               type: string
                                               maxLength: 2000
+                                            startEvent:
+                                              type: string
+                                              maxLength: 2000
+                                            returnEvent:
+                                              type: string
+                                              maxLength: 2000
                                           additionalProperties: false
                                       required:
                                         - id
@@ -7967,6 +7985,12 @@ paths:
                                               type: string
                                               maxLength: 2000
                                             granularity:
+                                              type: string
+                                              maxLength: 2000
+                                            startEvent:
+                                              type: string
+                                              maxLength: 2000
+                                            returnEvent:
                                               type: string
                                               maxLength: 2000
                                           additionalProperties: false

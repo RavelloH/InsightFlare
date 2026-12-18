@@ -17,6 +17,7 @@ import {
   siteQueryContext,
   teamQueryContext,
 } from "@/lib/edge/analytics/contract";
+import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 import { previousComparableRange } from "@/lib/edge/analytics/contract/helpers";
 import { assertSitesBelongToTeam } from "@/lib/edge/auth/member-site-access";
 import type { EdgeSessionClaims } from "@/lib/edge/auth/session-auth";
@@ -321,6 +322,8 @@ export function readPrivateCanvasCardData(
             {
               ...base,
               granularity: z.enum(["day", "week"]).parse(params.granularity),
+              startEvent: retentionEventKey(params.startEvent),
+              returnEvent: retentionEventKey(params.returnEvent),
             },
             execution,
           ),
@@ -426,4 +429,9 @@ export function readPrivateCanvasCardData(
     executeExplore,
     signal: request.signal,
   });
+}
+
+/** Retention start/return events travel as event keys; anything else is ignored. */
+function retentionEventKey(value: unknown): string | undefined {
+  return typeof value === "string" && parseEventKey(value) ? value : undefined;
 }

@@ -50,6 +50,9 @@ const knownSemanticParams = z.strictObject({
   basis: z.string().max(2_000).optional(),
   statistic: z.string().max(2_000).optional(),
   granularity: z.string().max(2_000).optional(),
+  /** Retention cohort events, as `custom:<name>` / `system:<name>` keys. */
+  startEvent: z.string().max(2_000).optional(),
+  returnEvent: z.string().max(2_000).optional(),
 });
 const knownSourceParams = z.strictObject({
   goalId: fieldValue.optional(),
