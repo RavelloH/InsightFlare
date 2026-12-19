@@ -1,7 +1,11 @@
-import { useMemo, useState } from "react";
-import { DonutChart } from "@insightflare/product-ui/charts";
-import { ChartContainer } from "@insightflare/ui/chart";
-import { PolarAngleAxis, PolarGrid, Radar, RadarChart } from "recharts";
+import { useCallback, useMemo } from "react";
+import {
+  CanvasChartEmpty,
+  CanvasLegacyCategoryBarChart,
+  CanvasLegacyRadarChart,
+  CanvasLegacyShareChart,
+  type CanvasLegacyShareSlice,
+} from "@insightflare/product-ui/canvas-charts";
 
 import {
   type DatasetRow,
@@ -18,25 +22,16 @@ import {
   numberFormat,
   percentFormatWithOneDecimal,
 } from "@/lib/dashboard/format";
-import { cn } from "@/lib/utils";
 
-import { ChartLegend } from "./canvas-chart-chrome";
 import type { CanvasPlotProps } from "./canvas-render";
 import {
   type CanvasBoundField,
   canvasFieldValue,
   sameCanvasDataset,
 } from "./canvas-view-model";
-import { CategoryLabel, useCategoryPresentation } from "./category-labels";
+import { useCategoryPresentation } from "./category-labels";
 import { CategoryTable } from "./category-table";
-import { HoverHint } from "./hover-hint";
-import {
-  distributionColor,
-  MAX_NAMED_SLICES,
-  SINGLE_SERIES_COLOR,
-  sourceColors,
-} from "./palette";
-import { useFitCount } from "./use-fit-count";
+import { distributionColor, sourceColors } from "./palette";
 
 const TABLE_MEASURES = ["views", "visitors", "sessions"] as const;
 
@@ -264,7 +259,12 @@ export function CanvasLegacyCategoryTable(
   );
 }
 
-const RATIO_NAMED = { cube: 3, fat: 3, tall: 8, bigCube: 8 } as const;
+/** Hands the card's selection callback to a chart as an opaque-token callback. */
+function selectToken(onSelect: CanvasPlotProps["onSelect"]) {
+  return onSelect
+    ? (token: unknown) => onSelect(token as Parameters<typeof onSelect>[0])
+    : undefined;
+}
 
 export function CanvasLegacyCategoryShare(props: CanvasPlotProps) {
   const { model, messages, locale, size, onSelect } = props;
@@ -276,204 +276,55 @@ export function CanvasLegacyCategoryShare(props: CanvasPlotProps) {
     locale,
     messages,
   );
-  const [highlight, setHighlight] = useState<string | null>(null);
-  const [legendRef, fit] = useFitCount<HTMLUListElement>(
-    28,
-    RATIO_NAMED[size] + 1,
-  );
-  const ratio = model.presetId === "ratio-bar";
-  const named = ratio
-    ? Math.max(1, Math.min(RATIO_NAMED[size], MAX_NAMED_SLICES, fit - 1))
-    : MAX_NAMED_SLICES;
-  const slices = useMemo(
-    () =>
+  const slicesFor = useCallback(
+    (named: number): CanvasLegacyShareSlice[] =>
       legacyCanvasCategorySlices(
         category,
         weight,
         named,
         copy.other,
         copy.fullCategoryOther,
-      ).map((item, index) => ({
-        ...item,
-        presentation: item.synthetic
+      ).map((item, index) => {
+        const presentation = item.synthetic
           ? { label: item.label, icon: null, mono: false }
-          : present(item.label),
-        color: distributionColor(index, item.synthetic),
-      })),
-    [category, weight, named, copy.other, copy.fullCategoryOther, present],
+          : present(item.label);
+        return {
+          ...item,
+          presentation,
+          color: distributionColor(index, item.synthetic),
+          valueText: numberFormat(locale, item.value),
+          shareText: percentFormatWithOneDecimal(locale, item.share),
+          select:
+            category && !item.synthetic && item.key
+              ? {
+                  kind: "category",
+                  field: category.ref,
+                  values: [datasetValue(item.key)],
+                }
+              : undefined,
+        };
+      }),
+    [category, weight, copy.other, copy.fullCategoryOther, present, locale],
   );
-  const chartData = useMemo(
-    () => slices.map((item) => ({ ...item, label: item.presentation.label })),
-    [slices],
-  );
-
-  if (!category || !weight || !slices.length)
-    return (
-      <p className="px-4 text-sm text-muted-foreground">
-        {messages.common.noData}
-      </p>
-    );
+  if (!category || !weight)
+    return <CanvasChartEmpty text={messages.common.noData} />;
 
   const definitions = copy.definitions as Readonly<Record<string, string>>;
   const rawDefinition = weight.column.aggregation;
   const valueLabel =
     (rawDefinition ? definitions[rawDefinition] : undefined) ??
     weight.column.label;
-  const centered = slices.find(({ key }) => key === highlight) ?? slices[0];
-  const ring = (
-    <DonutChart
-      data={chartData}
-      locale={locale}
-      valueLabel={valueLabel}
-      innerRadius="68%"
-      outerRadius="96%"
-      highlightedKey={highlight}
-      onHighlightChange={setHighlight}
-      className="aspect-square h-full w-full"
-    />
-  );
-  const legend = (
-    <ul
-      ref={ratio ? legendRef : undefined}
-      className={
-        ratio
-          ? "min-h-0 flex-1 overflow-hidden text-xs"
-          : "min-w-0 flex-1 self-center text-xs"
-      }
-    >
-      {slices.map((slice) => {
-        const selected = onSelect && !slice.synthetic && slice.key;
-        const content = (
-          <>
-            <span
-              className="size-2 shrink-0"
-              style={{ background: slice.color }}
-            />
-            <CategoryLabel
-              presentation={slice.presentation}
-              className="flex-1"
-            />
-            {ratio ? (
-              <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
-                {numberFormat(locale, slice.value)}
-              </span>
-            ) : null}
-            <span
-              className={
-                ratio
-                  ? "w-12 shrink-0 text-right font-mono font-medium tabular-nums"
-                  : "shrink-0 font-mono tabular-nums text-muted-foreground"
-              }
-            >
-              {percentFormatWithOneDecimal(locale, slice.share)}
-            </span>
-          </>
-        );
-        const className = "flex h-7 w-full items-center gap-2 px-1 text-start";
-        return (
-          <li
-            key={slice.key}
-            data-canvas-legacy-other={slice.synthetic || undefined}
-            onMouseEnter={ratio ? undefined : () => setHighlight(slice.key)}
-            onMouseLeave={ratio ? undefined : () => setHighlight(null)}
-            className={cn(
-              "transition-opacity",
-              !ratio && highlight && highlight !== slice.key && "opacity-50",
-            )}
-          >
-            {selected ? (
-              <button
-                type="button"
-                className={className}
-                onClick={() =>
-                  onSelect?.({
-                    kind: "category",
-                    field: category.ref,
-                    values: [datasetValue(slice.key)],
-                  })
-                }
-              >
-                {content}
-              </button>
-            ) : (
-              <div className={className}>{content}</div>
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
-  if (ratio) {
-    return (
-      <div className="flex h-full min-h-0 flex-col gap-3 px-4 pb-3">
-        <div className="flex h-5 w-full shrink-0 gap-px overflow-hidden">
-          {slices.map((slice) => (
-            <HoverHint
-              key={slice.key}
-              content={
-                slice.presentation.label +
-                ": " +
-                percentFormatWithOneDecimal(locale, slice.share)
-              }
-            >
-              <div
-                data-canvas-mark="legacy-ratio-segment"
-                className="h-full transition-[width] duration-300 ease-out motion-reduce:transition-none"
-                style={{
-                  width: slice.share * 100 + "%",
-                  background: slice.color,
-                }}
-              />
-            </HoverHint>
-          ))}
-        </div>
-        {legend}
-      </div>
-    );
-  }
-  if (size === "cube" && !props.focus) {
-    return (
-      <div
-        className="flex h-full min-h-0 items-center justify-center px-4 pb-4"
-        style={{ containerType: "size" }}
-      >
-        <div
-          className="relative aspect-square"
-          style={{ width: "min(100cqw, 100cqh)" }}
-        >
-          {ring}
-          {centered ? (
-            <div className="pointer-events-none absolute inset-[22%] flex flex-col items-center justify-center gap-0.5 text-center">
-              <span className="line-clamp-2 max-w-full break-words text-[11px] leading-tight text-muted-foreground">
-                {centered.presentation.label}
-              </span>
-              <span className="font-mono text-sm font-semibold tabular-nums">
-                {percentFormatWithOneDecimal(locale, centered.share)}
-              </span>
-            </div>
-          ) : null}
-        </div>
-      </div>
-    );
-  }
   return (
-    <div
-      className={cn(
-        "flex h-full min-h-0 gap-4 px-4 pb-4",
-        size === "tall" ? "flex-col" : "items-center",
-      )}
-      style={{ containerType: "size" }}
-    >
-      <div
-        className="aspect-square shrink-0 self-center"
-        style={{
-          width: size === "tall" ? "min(100cqw, 55cqh)" : "min(48cqw, 100cqh)",
-        }}
-      >
-        {ring}
-      </div>
-      {legend}
-    </div>
+    <CanvasLegacyShareChart
+      ratio={model.presetId === "ratio-bar"}
+      size={size}
+      focus={props.focus}
+      locale={locale}
+      slices={slicesFor}
+      valueLabel={valueLabel}
+      empty={messages.common.noData}
+      onSelect={selectToken(onSelect)}
+    />
   );
 }
 
@@ -559,85 +410,41 @@ export function CanvasLegacyCategoryBar(props: CanvasPlotProps) {
   const data = useMemo(() => legacyCanvasBarRows(model, size), [model, size]);
   const present = useCategoryPresentation(data?.dimension, locale, messages);
   if (!data?.rows.length)
-    return (
-      <p className="px-4 text-sm text-muted-foreground">
-        {messages.common.noData}
-      </p>
-    );
+    return <CanvasChartEmpty text={messages.common.noData} />;
   const colors = sourceColors(data.sources.length);
-  const max = Math.max(
-    1,
-    ...data.rows.flatMap(({ values }) => values.map((value) => value ?? 0)),
-  );
   return (
-    <div
-      className="flex h-full min-h-0 flex-col overflow-hidden pb-3"
-      data-canvas-orientation="horizontal"
-    >
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden px-4">
-        {data.rows.map((row) => {
-          const presentation = present(row.label);
-          return (
-            <div key={row.key} className="min-h-0 flex-1 space-y-1">
-              {onSelect && row.key ? (
-                <button
-                  type="button"
-                  className="flex w-full cursor-pointer gap-2 text-start text-xs hover:text-foreground"
-                  onClick={() =>
-                    onSelect({
-                      kind: "category",
-                      field: data.category.ref,
-                      values: [datasetValue(row.key)],
-                    })
-                  }
-                >
-                  <CategoryLabel presentation={presentation} />
-                </button>
-              ) : (
-                <div className="text-xs">
-                  <CategoryLabel presentation={presentation} />
-                </div>
-              )}
-              {row.values.map((value, index) => (
-                <div
-                  key={data.sources[index]?.dataset.id ?? index}
-                  className="flex items-center gap-2"
-                >
-                  <div className="h-2 min-w-0 flex-1 bg-muted/60">
-                    {value !== null ? (
-                      <div
-                        data-canvas-mark="legacy-category-bar"
-                        className="h-full transition-[width] duration-300 ease-out motion-reduce:transition-none"
-                        style={{
-                          width: (value / max) * 100 + "%",
-                          background: colors[index],
-                        }}
-                      />
-                    ) : null}
-                  </div>
-                  <span
-                    className="w-16 shrink-0 text-right font-mono text-xs tabular-nums"
-                    data-value-state={value === null ? "missing" : "value"}
-                  >
-                    {value === null ? "\u2014" : numberFormat(locale, value)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          );
-        })}
-      </div>
-      {/* Every chart names its colours in the same bottom legend. */}
-      {data.sources.length > 1 ? (
-        <ChartLegend
-          items={data.sources.map((field, index) => ({
-            key: field.dataset.id,
-            label: legacySourceLabels?.[field.dataset.id] ?? field.column.label,
-            color: colors[index] ?? "",
-          }))}
-        />
-      ) : null}
-    </div>
+    <CanvasLegacyCategoryBarChart
+      rows={data.rows.map((row) => ({
+        key: row.key,
+        presentation: present(row.label),
+        values: row.values,
+        valueTexts: row.values.map((value) =>
+          value === null ? "—" : numberFormat(locale, value),
+        ),
+        select: row.key
+          ? {
+              kind: "category",
+              field: data.category.ref,
+              values: [datasetValue(row.key)],
+            }
+          : undefined,
+      }))}
+      series={data.sources.map((field, index) => ({
+        key: field.dataset.id,
+        color: colors[index] ?? "",
+      }))}
+      legend={
+        data.sources.length > 1
+          ? data.sources.map((field, index) => ({
+              key: field.dataset.id,
+              label:
+                legacySourceLabels?.[field.dataset.id] ?? field.column.label,
+              color: colors[index] ?? "",
+            }))
+          : []
+      }
+      onSelect={selectToken(onSelect)}
+    />
   );
 }
 
@@ -677,34 +484,11 @@ export function CanvasLegacyCategoryRadar(props: CanvasPlotProps) {
     [data, present],
   );
   if (rows.length < 3)
-    return (
-      <p className="px-4 text-sm text-muted-foreground">
-        {messages.common.noData}
-      </p>
-    );
+    return <CanvasChartEmpty text={messages.common.noData} />;
   return (
-    <>
-      <ChartContainer
-        config={{}}
-        className="aspect-auto h-full min-h-0 w-full px-2 pb-3"
-      >
-        <RadarChart data={rows} outerRadius="68%">
-          <PolarGrid stroke="var(--color-border)" />
-          <PolarAngleAxis
-            dataKey="label"
-            tick={{ fontSize: 10, fill: "var(--color-muted-foreground)" }}
-          />
-          <Radar
-            dataKey="value"
-            stroke={SINGLE_SERIES_COLOR}
-            strokeWidth={1.5}
-            fill={SINGLE_SERIES_COLOR}
-            fillOpacity={0.2}
-            isAnimationActive={false}
-          />
-        </RadarChart>
-      </ChartContainer>
-      <span className="sr-only">{numberFormat(locale, rows.length)}</span>
-    </>
+    <CanvasLegacyRadarChart
+      rows={rows}
+      summary={numberFormat(locale, rows.length)}
+    />
   );
 }

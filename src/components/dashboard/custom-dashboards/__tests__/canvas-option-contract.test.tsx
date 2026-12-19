@@ -42,6 +42,7 @@ import type { DashboardCardV2 } from "@/lib/custom-dashboards/contract/config-v2
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import {
   type CanvasOptionKey,
+  type CanvasPreset,
   type CanvasPresetOptions,
   compileCanvasVisualization,
   getCanvasPreset,
@@ -148,7 +149,7 @@ it("every declared option and field style changes the rendered chart", async () 
     map.set(check, outcome);
     results.set(presetId, map);
   };
-  for (const preset of P3_PRESETS) {
+  for (const preset of P3_PRESETS as readonly CanvasPreset[]) {
     if (!PLOTS[preset.family]) continue;
     const size: CardSize = preset.allowedSizes.includes("bigCube")
       ? "bigCube"
