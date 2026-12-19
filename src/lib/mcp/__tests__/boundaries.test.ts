@@ -442,6 +442,24 @@ describe("MCP resource validation", () => {
     insert.run("a", "i-a", 2);
     insert.run("b", "i-b", 2);
     insert.run("c", "i-c", 1);
+    db.prepare(
+      "UPDATE scheduled_task_runs SET error_name = ?, error_message = ? WHERE id = ?",
+    ).run("TimeoutError", "private diagnostic text", "a");
+    const detail = await runExtra(
+      "get_system_detail",
+      { id: "a" },
+      env,
+      "t",
+      async () => {},
+      new AbortController().signal,
+      now,
+      "g",
+      ["system:read"],
+      "u",
+    );
+    expect(detail).toMatchObject({ data: { reason_category: "timeout" } });
+    expect(JSON.stringify(detail)).not.toContain("private diagnostic text");
+
     const query = {
       type: "task_runs",
       taskKey: "cleanup",

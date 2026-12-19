@@ -331,6 +331,12 @@ export function toolsForUser(
         configuration: settings.data === null ? "missing" : "present",
         recentAnalytics,
         recentAnalyticsStatus,
+        analyticsEvidence: {
+          kind: "historical_aggregate",
+          requestedWindow: { preset: "last_7_days", timeZone: "UTC" },
+          provesCurrentInstallation: false,
+          lastReceivedAt: null,
+        },
         clientInstallation: "unverified",
         testTrafficSent: false,
       };

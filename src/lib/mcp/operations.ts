@@ -33,7 +33,9 @@ import {
   validateGoalConfigForWrite,
 } from "@/lib/edge/analytics/contract";
 import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
+import { reportWindow } from "@/lib/edge/performance-report/ae";
 import { collectScheduledTaskPerformance } from "@/lib/edge/performance-report/tasks";
+import { SCHEDULED_TASKS } from "@/lib/edge/scheduled-tasks/registry";
 import type { Env } from "@/lib/edge/types";
 import {
   decodePageCursor,
@@ -368,12 +370,43 @@ export async function runExtra(
     }
     const data = await collectScheduledTaskPerformance(env, now);
     if (data.status === "failed") throw Error("unavailable");
-    return { data };
+    const { from, to } = reportWindow(now);
+    const { results } = await createDatabaseRuntime(env.DB).all<{
+      taskKey: string;
+      status: string;
+      runs: number;
+    }>({
+      sql: "SELECT task_key AS taskKey,status,COUNT(*) AS runs FROM scheduled_task_runs WHERE scope_type='system' AND started_at_ms >= ? AND started_at_ms < ? GROUP BY task_key,status",
+      bindings: [from, to],
+    });
+    return {
+      data: {
+        ...data,
+        window: { fromMs: from, toExclusiveMs: to, timeZone: "UTC" },
+        configuredTasks: SCHEDULED_TASKS.map((task) => {
+          const runs = results
+            .filter((row) => row.taskKey === task.key)
+            .map(({ status, runs }) => ({ status, runs }));
+          return {
+            taskKey: task.key,
+            schedule: task.schedule,
+            observations: runs.length ? "recorded" : "no_runs_in_window",
+            runs,
+          };
+        }),
+      },
+    };
   }
   if (name === "get_system_detail") {
     const { id } = extra.get_system_detail.schema.parse(args);
     const data = await createDatabaseRuntime(env.DB).first({
-      sql: "SELECT id,task_key,status,started_at_ms,finished_at_ms,duration_ms FROM scheduled_task_runs WHERE id=? AND scope_type='system'",
+      sql: `SELECT id,task_key,status,started_at_ms,finished_at_ms,duration_ms,
+        CASE WHEN status NOT IN ('failed','partial','skipped') THEN NULL
+          WHEN error_name = 'StaleRun' THEN 'stale_run'
+          WHEN error_name = 'TimeoutError' THEN 'timeout'
+          ELSE 'not_reported'
+        END AS reason_category
+        FROM scheduled_task_runs WHERE id=? AND scope_type='system'`,
       bindings: [id],
     });
     if (!data) throw Error("unavailable");
