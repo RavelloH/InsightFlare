@@ -6,5 +6,6 @@
  * Unstable: this entry point may change in any release until it is declared
  * stable; it is not covered by semver.
  */
+export * from "./basic-chart";
 export * from "./pairs-chart";
 export * from "./plot-kit";

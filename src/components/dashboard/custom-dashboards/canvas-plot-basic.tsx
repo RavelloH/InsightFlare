@@ -1,23 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { DonutChart, MetricAreaChart } from "@insightflare/product-ui/charts";
-import { ChartContainer } from "@insightflare/ui/chart";
+import { useMemo, useState } from "react";
+import {
+  CanvasMeterChart,
+  CanvasMetricTileChart,
+  CanvasPivotTableChart,
+  CanvasRadarChart,
+  CanvasShareRingChart,
+  CanvasTextBlock,
+} from "@insightflare/product-ui/canvas-charts";
+import { MetricAreaChart } from "@insightflare/product-ui/charts";
 import {
   type TabbedDataTableColumn,
   type TabbedDataTableSortState,
   type TabbedDataTableTab,
   TabbedDataTableView,
 } from "@insightflare/ui/tabbed-table";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableFooter,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@insightflare/ui/table";
-import { VerticalScrollMask } from "@insightflare/ui/vertical-scroll-mask";
-import { PolarAngleAxis, PolarGrid, Radar, RadarChart } from "recharts";
 
 import {
   arithmeticCanvasNumeric,
@@ -36,10 +32,6 @@ import { percentFormatWithOneDecimal } from "@/lib/dashboard/format";
 import type { DashboardInterval } from "@/lib/dashboard/query-state";
 import { cn } from "@/lib/utils";
 
-import {
-  CHART_COMPARISON_DASH,
-  CHART_STROKE_WIDTH,
-} from "./canvas-chart-chrome";
 import {
   CANVAS_LEGACY_COMPARISON_COLOR,
   CanvasChangeBadge,
@@ -203,205 +195,27 @@ function MetricPlot(props: CanvasPlotProps) {
     ]
       .filter((v) => v != null)
       .join(" · ");
-    if (model.presetId === "gauge")
-      return (
-        <div className="flex min-h-0 flex-1 flex-col gap-2 px-4 pb-3">
-          <div className="flex flex-wrap items-end gap-x-1.5 gap-y-1">
-            <HoverHint content={exactActual}>
-              <strong
-                data-canvas-scalar
-                className="min-w-0 break-all font-mono text-2xl font-semibold tracking-tight tabular-nums"
-                aria-label={exactActual}
-              >
-                <span
-                  data-canvas-scalar-display
-                  aria-hidden={exactActual ? true : undefined}
-                >
-                  {actualText}
-                </span>
-                {exactActual ? (
-                  <span className="sr-only">{exactActual}</span>
-                ) : null}
-              </strong>
-            </HoverHint>
-            {priorBadge}
-          </div>
-          <span className="-mt-1 text-xs text-muted-foreground">
-            {domain.min} – {domain.max}
-            {targetText != null ? ` · ${targetText}` : ""}
-          </span>
-          <HoverHint content={valueLabel}>
-            <svg
-              viewBox="0 0 120 65"
-              role="img"
-              aria-label={valueLabel}
-              // The figure sits at the top like every tile; the arc fills the
-              // rest and rests on the bottom edge.
-              preserveAspectRatio="xMidYMax meet"
-              className="min-h-0 w-full flex-1"
-            >
-              <path
-                d="M 12 58 A 48 48 0 0 1 108 58"
-                pathLength={100}
-                fill="none"
-                stroke="var(--border)"
-                strokeWidth={8}
-              />
-              <path
-                d="M 12 58 A 48 48 0 0 1 108 58"
-                pathLength={100}
-                fill="none"
-                stroke={resolveCanvasColor()}
-                strokeWidth={8}
-                strokeDasharray={`${clamped * 100} 100`}
-              />
-              {(plotOptions.threshold ?? []).flatMap(({ value, color }, i) => {
-                const t = (value - domain.min) / (domain.max - domain.min);
-                if (!(t >= 0 && t <= 1)) return [];
-                const cos = Math.cos(t * Math.PI);
-                const sin = Math.sin(t * Math.PI);
-                return [
-                  <line
-                    key={i}
-                    data-canvas-threshold
-                    x1={60 - 41 * cos}
-                    y1={58 - 41 * sin}
-                    x2={60 - 55 * cos}
-                    y2={58 - 55 * sin}
-                    stroke={resolveCanvasColor(color)}
-                    strokeWidth={1.5}
-                  />,
-                ];
-              })}
-              {targetRatio != null && targetRatio >= 0 && targetRatio <= 1 ? (
-                <circle
-                  cx={60 - 48 * Math.cos(targetRatio * Math.PI)}
-                  cy={58 - 48 * Math.sin(targetRatio * Math.PI)}
-                  r={3}
-                  // A target is the card's own goal, drawn like the bullet and
-                  // progress target lines; gold means period comparison only.
-                  fill="var(--foreground)"
-                />
-              ) : null}
-              {priorMark !== null
-                ? (() => {
-                    // A small gold pointer outside the arc, tip inward.
-                    const cos = Math.cos(priorMark * Math.PI);
-                    const sin = Math.sin(priorMark * Math.PI);
-                    const at = (r: number, side: number) =>
-                      `${60 - r * cos + side * 2.75 * sin},${58 - r * sin - side * 2.75 * cos}`;
-                    return (
-                      <polygon
-                        data-canvas-reference
-                        points={`${at(52.5, 0)} ${at(58, 1)} ${at(58, -1)}`}
-                        fill={priorColor}
-                      />
-                    );
-                  })()
-                : null}
-            </svg>
-          </HoverHint>
-        </div>
-      );
     return (
-      // The figure stays at the top like every tile; the bar rests on the
-      // bottom edge.
-      <div className="flex min-h-0 flex-1 flex-col gap-2 px-4 pb-3">
-        <div className="flex flex-wrap items-end gap-x-1.5 gap-y-1">
-          <HoverHint content={exactActual}>
-            <strong
-              data-canvas-scalar
-              className="min-w-0 break-all font-mono text-2xl font-semibold tracking-tight tabular-nums"
-            >
-              <span
-                data-canvas-scalar-display
-                aria-hidden={exactActual ? true : undefined}
-              >
-                {actualText}
-              </span>
-              {exactActual ? (
-                <span className="sr-only">{exactActual}</span>
-              ) : null}
-              {targetText != null ? (
-                <span className="text-sm font-normal tracking-normal text-muted-foreground">
-                  {" "}
-                  / {targetText}
-                </span>
-              ) : null}
-            </strong>
-          </HoverHint>
-          {priorBadge}
-        </div>
-        <HoverHint content={valueLabel}>
-          <svg
-            role="img"
-            aria-label={valueLabel}
-            viewBox="0 0 100 12"
-            preserveAspectRatio="none"
-            className={
-              model.presetId === "bullet"
-                ? "mt-auto h-3 w-full shrink-0"
-                : "mt-auto h-2 w-full shrink-0"
-            }
-          >
-            <rect width={100} height={12} fill="var(--muted)" />
-            <rect
-              y={model.presetId === "bullet" ? 3 : 0}
-              width={clamped * 100}
-              height={model.presetId === "bullet" ? 6 : 12}
-              fill={resolveCanvasColor()}
-              className="transition-[width] duration-300 ease-out motion-reduce:transition-none"
-            />
-            {/* Thresholds sit above the fill so they stay visible once passed. */}
-            {(plotOptions.threshold ?? []).flatMap(({ value, color }, i) => {
-              const x = (value - domain.min) / (domain.max - domain.min);
-              return x < 0 || x > 1
-                ? []
-                : [
-                    <line
-                      key={i}
-                      data-canvas-threshold
-                      x1={x * 100}
-                      x2={x * 100}
-                      y1={0}
-                      y2={12}
-                      stroke={resolveCanvasColor(color)}
-                      strokeWidth={2}
-                      vectorEffect="non-scaling-stroke"
-                    />,
-                  ];
-            })}
-            {targetRatio != null && targetRatio >= 0 && targetRatio <= 1 ? (
-              <line
-                x1={targetRatio * 100}
-                x2={targetRatio * 100}
-                y1={0}
-                y2={12}
-                stroke="var(--foreground)"
-                strokeWidth={2}
-                vectorEffect="non-scaling-stroke"
-              />
-            ) : null}
-            {priorMark !== null ? (
-              <line
-                data-canvas-reference
-                x1={priorMark * 100}
-                x2={priorMark * 100}
-                y1={0}
-                y2={12}
-                stroke={priorColor}
-                strokeWidth={CHART_STROKE_WIDTH}
-                vectorEffect="non-scaling-stroke"
-              />
-            ) : null}
-          </svg>
-        </HoverHint>
-        {(ratio < 0 || ratio > 1) && (
-          <span className="text-xs text-muted-foreground">
-            {domain.min} – {domain.max}
-          </span>
-        )}
-      </div>
+      <CanvasMeterChart
+        kind={model.presetId}
+        actualText={actualText}
+        exactActual={exactActual}
+        targetText={targetText}
+        valueLabel={valueLabel}
+        badge={priorBadge}
+        min={domain.min}
+        max={domain.max}
+        clamped={clamped}
+        outOfRange={ratio < 0 || ratio > 1}
+        targetRatio={targetRatio}
+        priorMark={priorMark}
+        priorColor={priorColor}
+        color={resolveCanvasColor()}
+        thresholds={(plotOptions.threshold ?? []).map(({ value, color }) => ({
+          value,
+          color: resolveCanvasColor(color),
+        }))}
+      />
     );
   }
   const trendField = roles.trend?.[0];
@@ -487,25 +301,56 @@ function MetricPlot(props: CanvasPlotProps) {
       reference: sameUnit ? prevNum : undefined,
     };
   });
-  const scalar = (row: (typeof rows)[number], className: string) => (
-    <HoverHint content={row.exact}>
-      <strong
-        data-canvas-scalar
-        className={cn(
-          "min-w-0 break-all font-mono font-semibold leading-none tracking-tight tabular-nums",
-          className,
-        )}
-      >
-        <span
-          data-canvas-scalar-display
-          aria-hidden={row.exact ? true : undefined}
-        >
-          {row.text}
-        </span>
-        {row.exact ? <span className="sr-only">{row.exact}</span> : null}
-      </strong>
-    </HoverHint>
-  );
+  // Migrated Web Vitals tiles read like V1: rated icon, rated trend colour.
+  const rating =
+    model.legacy &&
+    model.presetId !== "metric-list" &&
+    rows.length === 1 &&
+    lead?.column.aggregation
+      ? performanceStatusOf(lead.column.aggregation, rows[0]?.current ?? null)
+      : null;
+  const trendColor = rating ? performanceStatusColor(rating) : color;
+  const showTrend = trueTrend.length > 1 && plotOptions.trend !== "off";
+  // A tile's trend has no axes, so it is always a filled area (spec rule
+  // 1); "sparkline" only differs by fitting the value range, which the
+  // non-count domain below already does.
+  const areaTrend =
+    showTrend && allExact && isBucket && trendField && lead ? (
+      <MetricAreaChart
+        points={trueTrend}
+        color={trendColor}
+        locale={locale}
+        label={lead.column.label}
+        timeZone={trendField.dataset.metadata.window?.timeZone ?? "UTC"}
+        interval={interval}
+        valueDomain={lead.column.unit === "count" ? "zero" : "data"}
+        edgeFade={false}
+        animationKey={createDatasetKey([
+          datasetValue(trendField.dataset.id),
+          datasetValue(trend[0]?.timestampMs),
+        ])}
+        comparisonPoints={comparable ? previous : undefined}
+        comparisonColor={comparisonColor}
+        comparisonLabel={props.messages.dashboardHeader?.previousPeriod}
+        formatValue={(value) =>
+          canvasMetricDisplay(
+            datasetValue(value),
+            locale,
+            lead,
+            model.visual,
+            model.legacy,
+          )
+        }
+      />
+    ) : undefined;
+  const trendProps = {
+    trendArea: areaTrend,
+    sparkline:
+      showTrend && !areaTrend
+        ? { points: trend, color: trendColor }
+        : undefined,
+  };
+  const list = model.presetId === "metric-list" || rows.length > 1;
   const delta = (row: (typeof rows)[number], small: boolean) =>
     row.change !== null && row.base !== null ? (
       <CanvasChangeBadge
@@ -517,92 +362,28 @@ function MetricPlot(props: CanvasPlotProps) {
     ) : row.base !== null ? (
       <span className="shrink-0 text-xs text-muted-foreground">{row.base}</span>
     ) : null;
-  // Migrated Web Vitals tiles read like V1: rated icon, rated trend colour.
-  const rating =
-    model.legacy &&
-    model.presetId !== "metric-list" &&
-    rows.length === 1 &&
-    lead?.column.aggregation
-      ? performanceStatusOf(lead.column.aggregation, rows[0]?.current ?? null)
-      : null;
-  const trendColor = rating ? performanceStatusColor(rating) : color;
-  const showTrend = trueTrend.length > 1 && plotOptions.trend !== "off";
-  const trendPlot = showTrend ? (
-    // A tile's trend has no axes, so it is always a filled area (spec rule
-    // 1); "sparkline" only differs by fitting the value range, which the
-    // non-count domain below already does.
-    allExact && isBucket && trendField && lead ? (
-      <div className="mt-3 min-h-12 flex-1">
-        <MetricAreaChart
-          points={trueTrend}
-          color={trendColor}
-          locale={locale}
-          label={lead.column.label}
-          timeZone={trendField.dataset.metadata.window?.timeZone ?? "UTC"}
-          interval={interval}
-          valueDomain={lead.column.unit === "count" ? "zero" : "data"}
-          edgeFade={false}
-          animationKey={createDatasetKey([
-            datasetValue(trendField.dataset.id),
-            datasetValue(trend[0]?.timestampMs),
-          ])}
-          comparisonPoints={comparable ? previous : undefined}
-          comparisonColor={comparisonColor}
-          comparisonLabel={props.messages.dashboardHeader?.previousPeriod}
-          formatValue={(value) =>
-            canvasMetricDisplay(
-              datasetValue(value),
-              locale,
-              lead,
-              model.visual,
-              model.legacy,
-            )
-          }
-        />
-      </div>
-    ) : (
-      <div className="mt-3 flex min-h-10 flex-1 flex-col justify-end">
-        <Sparkline points={trend} color={trendColor} />
-      </div>
-    )
-  ) : null;
-  const list = model.presetId === "metric-list" || rows.length > 1;
-  if (list) {
+  const sceneRows = rows.map((row) => ({
+    key: row.key,
+    label: row.label,
+    text: row.text,
+    exact: row.exact,
+    delta: delta(row, list),
+  }));
+  if (list)
     // The V1 metric list: one row per value, label then value and change.
-    const stacked = props.size !== "fat";
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <ul className="flex min-h-0 flex-1 flex-col px-4 pb-1">
-          {rows.map((row) => (
-            <li
-              key={row.key}
-              className={cn(
-                "flex min-h-0 flex-1 border-b border-border/60 last:border-0",
-                stacked
-                  ? "flex-col justify-center gap-0.5"
-                  : "items-center justify-between gap-2",
-              )}
-            >
-              <HoverHint content={row.label} whenTruncated>
-                <span className="min-w-0 truncate text-xs text-muted-foreground">
-                  {row.label}
-                </span>
-              </HoverHint>
-              <span className="flex shrink-0 items-baseline gap-1.5">
-                {scalar(row, stacked && !compact ? "text-lg" : "text-base")}
-                {delta(row, true)}
-              </span>
-            </li>
-          ))}
-        </ul>
-        {trendPlot}
-      </div>
+      <CanvasMetricTileChart
+        layout="list"
+        rows={sceneRows}
+        compact={compact}
+        stacked={props.size !== "fat"}
+        {...trendProps}
+      />
     );
-  }
   const row = rows[0];
   if (!row) return <NoPlot props={props} />;
   const referenceBars =
-    !trendPlot &&
+    !showTrend &&
     row.change !== null &&
     row.current !== undefined &&
     row.reference !== undefined &&
@@ -611,7 +392,7 @@ function MetricPlot(props: CanvasPlotProps) {
   // standing empty: the window the figure covers and the previous value.
   const covered = lead?.dataset.metadata.window;
   const footnote =
-    trendPlot || referenceBars
+    showTrend || referenceBars
       ? null
       : [
           covered && covered.toMs > covered.fromMs
@@ -627,70 +408,47 @@ function MetricPlot(props: CanvasPlotProps) {
         ]
           .filter(Boolean)
           .join(" · ") || null;
-  // The V1 tile: value and change top-left at the same height on every
-  // tile, the trend flush below it.
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="px-4">
-        <p className="flex flex-wrap items-end gap-x-1.5 gap-y-1">
-          {scalar(
-            row,
-            compact
-              ? "text-lg"
-              : props.size === "bigCube"
-                ? "text-3xl"
-                : "text-2xl",
-          )}
-          {delta(row, false)}
-          {rating ? (
-            <PerformanceStatusIcon
-              status={rating}
-              messages={props.messages}
-              className="ml-auto self-center"
-            />
-          ) : null}
-        </p>
-        {/* The field name follows the figure, so the figure sits where the
-            preset tiles put theirs. */}
-        <HoverHint content={model.legacy ? null : row.label} whenTruncated>
-          <span
-            className={
-              model.legacy
-                ? "sr-only"
-                : "mt-1.5 block min-w-0 truncate text-xs text-muted-foreground"
-            }
-          >
-            {row.label}
-          </span>
-        </HoverHint>
-      </div>
-      {trendPlot}
-      {referenceBars ? (
-        <CanvasReferenceBars
-          rows={[
-            {
-              key: "current",
-              label: copy.card?.currentPeriod ?? "",
-              value: row.current!,
-              text: row.text,
-              color,
-            },
-            {
-              key: "reference",
-              label: props.messages.dashboardHeader?.previousPeriod ?? "",
-              value: row.reference!,
-              text: row.base!,
-              color: comparisonColor,
-            },
-          ]}
-        />
-      ) : null}
-      {footnote ? (
-        <p className="mt-auto truncate px-4 pb-3 text-xs text-muted-foreground">
-          {footnote}
-        </p>
-      ) : null}
-    </div>
+    <CanvasMetricTileChart
+      layout="tile"
+      rows={sceneRows.slice(0, 1)}
+      compact={compact}
+      bigCube={props.size === "bigCube"}
+      legacy={model.legacy}
+      rating={
+        rating ? (
+          <PerformanceStatusIcon
+            status={rating}
+            messages={props.messages}
+            className="ml-auto self-center"
+          />
+        ) : null
+      }
+      {...trendProps}
+      referenceBars={
+        referenceBars ? (
+          <CanvasReferenceBars
+            rows={[
+              {
+                key: "current",
+                label: copy.card?.currentPeriod ?? "",
+                value: row.current!,
+                text: row.text,
+                color,
+              },
+              {
+                key: "reference",
+                label: props.messages.dashboardHeader?.previousPeriod ?? "",
+                value: row.reference!,
+                text: row.base!,
+                color: comparisonColor,
+              },
+            ]}
+          />
+        ) : null
+      }
+      footnote={footnote}
+    />
   );
 }
 
@@ -728,78 +486,6 @@ function metricHistory(
     });
   }
   return rows.sort((a, b) => a.timestampMs - b.timestampMs);
-}
-
-function Sparkline({
-  points,
-  color,
-}: {
-  readonly points: readonly MetricPoint[];
-  readonly color: string;
-}) {
-  const first = points[0],
-    last = points.at(-1);
-  if (!first || !last || last.timestampMs <= first.timestampMs) return null;
-  let hi = -Infinity,
-    lo = Infinity;
-  for (const point of points)
-    if (point.value !== null) {
-      hi = Math.max(hi, point.value);
-      lo = Math.min(lo, point.value);
-    }
-  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return null;
-  const segments: [number, number][][] = [];
-  let current: [number, number][] = [];
-  for (const point of points) {
-    if (point.value === null) {
-      if (current.length) segments.push(current);
-      current = [];
-      continue;
-    }
-    const x =
-      ((point.timestampMs - first.timestampMs) /
-        (last.timestampMs - first.timestampMs)) *
-      100;
-    const y = 24 - ((point.value - lo) / (hi - lo || 1)) * 24;
-    current.push([x, y]);
-  }
-  if (current.length) segments.push(current);
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 100 24"
-      preserveAspectRatio="none"
-      className="h-full min-h-9 w-full"
-    >
-      {segments.map((segment, i) => {
-        const start = segment[0]!,
-          end = segment.at(-1)!;
-        const stroke = segment.map(([x, y]) => x + "," + y).join(" ");
-        return (
-          <g key={i} data-canvas-mark="history-segment">
-            {segment.length > 1 ? (
-              <polygon
-                points={start[0] + ",24 " + stroke + " " + end[0] + ",24"}
-                fill={color}
-                fillOpacity={0.18}
-              />
-            ) : null}
-            {segment.length > 1 ? (
-              <polyline
-                points={stroke}
-                fill="none"
-                stroke={color}
-                strokeWidth={1.2}
-                vectorEffect="non-scaling-stroke"
-              />
-            ) : (
-              <circle cx={start[0]} cy={start[1]} r={1} fill={color} />
-            )}
-          </g>
-        );
-      })}
-    </svg>
-  );
 }
 
 function radialData(props: CanvasPlotProps, reference = false) {
@@ -855,8 +541,6 @@ function ShareRing({
   readonly comparisonData: ReturnType<typeof radialData>;
 }) {
   const { model, locale, size } = props;
-  const [highlight, setHighlight] = useState<string | null>(null);
-  const pie = model.presetId === "pie";
   const previous = new Map(
     comparisonData.map(({ key, value }) => [key, value] as const),
   );
@@ -864,120 +548,30 @@ function ShareRing({
   const polarity = weight
     ? canvasMetricPolarity(weight, model.visual, model.legacy)
     : "neutral";
-  const ring = (
-    <DonutChart
-      data={data}
+  return (
+    <CanvasShareRingChart
+      slices={data.map((slice) => ({
+        ...slice,
+        shareText: percentFormatWithOneDecimal(locale, slice.share),
+        change: (
+          <CanvasReferenceChange
+            current={slice.value}
+            reference={previous.get(slice.key)}
+            label={props.messages.customDashboards.comparedToPrevious}
+            fresh={props.messages.customDashboards.card?.newInPeriod}
+            polarity={polarity}
+          />
+        ),
+      }))}
       comparisonData={comparisonData}
+      pie={model.presetId === "pie"}
+      size={size}
+      focus={props.focus}
+      locale={locale}
+      valueLabel={weight?.column.label ?? ""}
       currentLabel={props.messages.customDashboards.card?.currentPeriod}
       comparisonLabel={props.messages.dashboardHeader?.previousPeriod}
-      innerRadius={pie ? 0 : "68%"}
-      outerRadius="96%"
-      locale={locale}
-      valueLabel={model.roles.weight?.[0]?.column.label ?? ""}
-      highlightedKey={highlight}
-      onHighlightChange={setHighlight}
-      className="aspect-square h-full w-full"
     />
-  );
-  // Every slice is listed; a list longer than its room scrolls under the
-  // fading masks instead of folding the rest into "+N".
-  const list = (compact: boolean) => (
-    <VerticalScrollMask
-      className={cn(
-        "min-w-0 text-xs",
-        compact ? "max-h-[4.5rem] shrink-0" : "max-h-full min-h-0",
-      )}
-      maskClassName="from-card via-card/80 to-transparent"
-      syncKey={data.length}
-    >
-      <ul>
-        {data.map((slice) => (
-          <li
-            key={slice.key}
-            onMouseEnter={() => setHighlight(slice.key)}
-            onMouseLeave={() => setHighlight(null)}
-            className={cn(
-              "flex w-full items-center gap-2 px-1 transition-opacity",
-              compact ? "h-6" : "h-7",
-              highlight && highlight !== slice.key && "opacity-50",
-            )}
-          >
-            <span
-              className="size-2 shrink-0"
-              style={{ background: slice.color }}
-            />
-            <HoverHint content={slice.label} whenTruncated>
-              <span className="min-w-0 flex-1 truncate">{slice.label}</span>
-            </HoverHint>
-            <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
-              {percentFormatWithOneDecimal(locale, slice.share)}
-            </span>
-            {comparisonData.length && !compact ? (
-              <CanvasReferenceChange
-                current={slice.value}
-                reference={previous.get(slice.key)}
-                label={props.messages.customDashboards.comparedToPrevious}
-                fresh={props.messages.customDashboards.card?.newInPeriod}
-                polarity={polarity}
-              />
-            ) : null}
-          </li>
-        ))}
-      </ul>
-    </VerticalScrollMask>
-  );
-  if (size === "cube" && !props.focus) {
-    const centered = pie
-      ? undefined
-      : (data.find(({ key }) => key === highlight) ?? data[0]);
-    // No room beside the ring: the full list sits under it.
-    return (
-      <div className="flex h-full min-h-0 w-full flex-1 flex-col px-2 pb-3">
-        <div
-          className="flex min-h-0 flex-1 items-center justify-center px-2"
-          style={{ containerType: "size" }}
-        >
-          <div
-            className="relative aspect-square"
-            style={{ width: "min(100cqw, 100cqh)" }}
-          >
-            {ring}
-            {centered ? (
-              <div className="pointer-events-none absolute inset-[22%] flex flex-col items-center justify-center gap-0.5 text-center">
-                <span className="line-clamp-2 max-w-full break-words text-[11px] leading-tight text-muted-foreground">
-                  {centered.label}
-                </span>
-                <span className="font-mono text-sm font-semibold tabular-nums">
-                  {percentFormatWithOneDecimal(locale, centered.share)}
-                </span>
-              </div>
-            ) : null}
-          </div>
-        </div>
-        {list(true)}
-      </div>
-    );
-  }
-  return (
-    <div
-      className={cn(
-        "flex h-full min-h-0 w-full flex-1 gap-4 px-4 pb-4",
-        size === "tall" ? "flex-col" : "items-center",
-      )}
-      style={{ containerType: "size" }}
-    >
-      <div
-        className="aspect-square shrink-0 self-center"
-        style={{
-          width: size === "tall" ? "min(100cqw, 55cqh)" : "min(48cqw, 100cqh)",
-        }}
-      >
-        {ring}
-      </div>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col justify-center self-stretch">
-        {list(false)}
-      </div>
-    </div>
   );
 }
 
@@ -1084,63 +678,15 @@ function RadialPlot(props: CanvasPlotProps) {
     // The V1 radar anatomy: hairline grid, 10px muted ticks, a 1.5px line
     // over a light fill; several series add a legend underneath.
     return (
-      <div className="flex min-h-0 w-full flex-1 flex-col">
-        <ChartContainer
-          config={{}}
-          className="aspect-auto min-h-0 w-full flex-1 px-2 pb-3"
-        >
-          <RadarChart data={[...byDimension.values()]} outerRadius="68%">
-            <PolarGrid stroke="var(--color-border)" />
-            <PolarAngleAxis
-              dataKey="label"
-              tick={{ fontSize: 10, fill: "var(--color-muted-foreground)" }}
-            />
-            {lines.flatMap(({ key }, i) =>
-              compared.has(key)
-                ? [
-                    <Radar
-                      key={`${key}Reference`}
-                      data-canvas-reference
-                      dataKey={`${key}Reference`}
-                      fill="none"
-                      stroke={canvasComparisonColor(i, lines.length)}
-                      strokeWidth={CHART_STROKE_WIDTH}
-                      strokeDasharray={CHART_COMPARISON_DASH}
-                      isAnimationActive={false}
-                    />,
-                  ]
-                : [],
-            )}
-            {lines.map(({ key, color }) => (
-              <Radar
-                key={key}
-                dataKey={key}
-                fill={color}
-                stroke={color}
-                strokeWidth={1.5}
-                fillOpacity={lines.length > 1 ? 0.12 : 0.2}
-                isAnimationActive={false}
-              />
-            ))}
-          </RadarChart>
-        </ChartContainer>
-        {lines.length > 1 ? (
-          <div className="flex shrink-0 flex-wrap gap-x-3 gap-y-1 px-4 pb-3 text-xs text-muted-foreground">
-            {lines.map(({ key, color, label }) => (
-              <span
-                key={key}
-                className="inline-flex min-w-0 items-center gap-1.5"
-              >
-                <span
-                  className="size-2 shrink-0"
-                  style={{ background: color }}
-                />
-                <span className="truncate">{label}</span>
-              </span>
-            ))}
-          </div>
-        ) : null}
-      </div>
+      <CanvasRadarChart
+        rows={[...byDimension.values()]}
+        lines={lines.map((line, i) => ({
+          ...line,
+          referenceColor: compared.has(line.key)
+            ? canvasComparisonColor(i, lines.length)
+            : undefined,
+        }))}
+      />
     );
   }
   return <NoPlot props={props} />;
@@ -1519,34 +1065,6 @@ export function CanvasDataTable({
   );
 }
 
-/** Calls `onReach` when the returned ref's element is in view while
- * `enabled`, so a long table can add its next batch of rows. A new `step`
- * observes again, so a sentinel still in view after a batch asks again. */
-function useRevealSentinel(
-  enabled: boolean,
-  step: number,
-  onReach: () => void,
-) {
-  const [node, setNode] = useState<HTMLElement | null>(null);
-  const latest = useRef(onReach);
-  useEffect(() => {
-    latest.current = onReach;
-  });
-  useEffect(() => {
-    if (!enabled || !node || typeof IntersectionObserver === "undefined")
-      return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) latest.current();
-      },
-      { rootMargin: "0px 0px 120px 0px" },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [enabled, node, step]);
-  return setNode;
-}
-
 function provenSubtotal(
   field: CanvasBoundField,
   entries: Iterable<readonly DatasetValue[]>,
@@ -1572,9 +1090,6 @@ function provenSubtotal(
     ? datasetValue(canvasNumericValue(result.value))
     : datasetValue(undefined);
 }
-
-/** Pivot headers share the data table's 32px header height. */
-const PIVOT_HEAD = "h-8";
 
 /** Pivots the card's rows into row × column cells, or undefined when the
  * roles are missing, a cell repeats or the grid would be too large. */
@@ -1631,12 +1146,9 @@ function pivotGrid(props: CanvasPlotProps) {
 function PivotPlot(props: CanvasPlotProps) {
   const [shown, setShown] = useState(TABLE_BATCH);
   const pivot = pivotGrid(props);
-  const more = (pivot?.pivRows.size ?? 0) > shown;
-  const sentinel = useRevealSentinel(more, shown, () =>
-    setShown((n) => n + TABLE_BATCH),
-  );
   if (!pivot) return <NoPlot props={props} />;
   const { rowFields, valueFields, pivRows, pivCols } = pivot;
+  const more = pivRows.size > shown;
   const showCols = [...pivCols.entries()];
   const proof = valueFields.map(hasCanvasCompletePartition);
   const totals = proof.includes(true);
@@ -1671,177 +1183,86 @@ function PivotPlot(props: CanvasPlotProps) {
       </span>
     );
   };
+  const text = (cell: DatasetValue, f: CanvasBoundField) =>
+    formatCanvasFieldCell(cell, props.locale, f, props.model.visual);
   return (
-    <div className="flex min-h-0 flex-1 flex-col pb-3">
-      <VerticalScrollMask
-        className="min-h-0 flex-1"
-        maskClassName="from-card via-card/80 to-transparent"
-        syncKey={showRows.length}
-      >
-        <Table
-          className="tabular-nums [&_tr>*:first-child]:pl-4 [&_tr>*:last-child]:pr-4"
-          aria-rowcount={pivRows.size + (totals ? 2 : 1)}
-          aria-colcount={
-            1 + (pivCols.size + (totals ? 1 : 0)) * valueFields.length
-          }
-        >
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead scope="col" className={PIVOT_HEAD}>
-                {rowFields.map(({ column }) => column.label).join(" · ")}
-              </TableHead>
-              {showCols.flatMap(([key, label]) =>
-                valueFields.map((f) => (
-                  <TableHead
-                    key={`${key}${f.ref.fieldId}`}
-                    scope="col"
-                    className={cn(
-                      PIVOT_HEAD,
-                      "text-right text-muted-foreground",
-                    )}
-                  >
-                    {label} · {f.column.label}
-                  </TableHead>
-                )),
-              )}
-              {totals
-                ? valueFields.map((f) => (
-                    <TableHead
-                      key={"subtotal-" + f.ref.fieldId}
-                      scope="col"
-                      className={cn(
-                        PIVOT_HEAD,
-                        "text-right text-muted-foreground",
-                      )}
-                    >
-                      {"\u03a3 " + f.column.label}
-                    </TableHead>
-                  ))
-                : null}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {showRows.map(([key, row]) => (
-              <TableRow key={key}>
-                <TableHead
-                  scope="row"
-                  className="h-auto py-2 font-normal leading-5"
-                >
-                  {row.label}
-                </TableHead>
-                {showCols.flatMap(([ck]) =>
-                  valueFields.map((f, i) => {
-                    const cell = row.cells.get(ck)?.[i] ?? {
-                      kind: "missing" as const,
-                    };
-                    return (
-                      <HoverHint
-                        key={`${ck}${f.ref.fieldId}`}
-                        content={previousHint(f, i, cell, row.keys.get(ck))}
-                      >
-                        <TableCell
-                          adjustCheckboxPadding={false}
-                          data-value-state={cell.kind}
-                          className="text-right leading-5"
-                        >
-                          {formatCanvasFieldCell(
-                            cell,
-                            props.locale,
-                            f,
-                            props.model.visual,
-                          )}
-                        </TableCell>
-                      </HoverHint>
-                    );
-                  }),
-                )}
-                {totals
-                  ? valueFields.map((f, i) => (
-                      <TableCell
-                        key={"subtotal-" + f.ref.fieldId}
-                        adjustCheckboxPadding={false}
-                        className="border-l border-border text-right leading-5"
-                      >
-                        {formatCanvasFieldCell(
-                          provenSubtotal(
-                            f,
-                            row.cells.values(),
-                            i,
-                            proof[i] === true,
-                          ),
-                          props.locale,
-                          f,
-                          props.model.visual,
-                        )}
-                      </TableCell>
-                    ))
-                  : null}
-              </TableRow>
-            ))}
-            {more ? (
-              <TableRow aria-hidden className="border-0 hover:bg-transparent">
-                <TableCell
-                  ref={sentinel}
-                  adjustCheckboxPadding={false}
-                  colSpan={
-                    1 +
-                    (showCols.length + (totals ? 1 : 0)) * valueFields.length
-                  }
-                  className="h-px p-0"
-                />
-              </TableRow>
-            ) : null}
-          </TableBody>
-          {totals ? (
-            <TableFooter className="bg-transparent">
-              <TableRow className="hover:bg-transparent">
-                <TableHead scope="row" className="h-auto py-2">
-                  {"\u03a3"}
-                </TableHead>
-                {showCols.flatMap(([key]) =>
-                  valueFields.map((f, i) => {
-                    const entries = [...pivRows.values()].flatMap((row) => {
-                      const values = row.cells.get(key);
-                      return values ? [values] : [];
-                    });
-                    return (
-                      <TableCell
-                        key={key + "-total-" + f.ref.fieldId}
-                        adjustCheckboxPadding={false}
-                        className="text-right leading-5"
-                      >
-                        {formatCanvasFieldCell(
-                          provenSubtotal(f, entries, i, proof[i] === true),
-                          props.locale,
-                          f,
-                          props.model.visual,
-                        )}
-                      </TableCell>
-                    );
-                  }),
-                )}
-                {valueFields.map((f, i) => (
-                  <TableCell
-                    key={"grand-" + f.ref.fieldId}
-                    adjustCheckboxPadding={false}
-                    className="border-l border-border text-right leading-5"
-                  >
-                    {formatCanvasFieldCell(
-                      proof[i] === true
-                        ? canvasScalar(f)
-                        : datasetValue(undefined),
-                      props.locale,
+    <CanvasPivotTableChart
+      rowHeader={rowFields.map(({ column }) => column.label).join(" · ")}
+      columnHeaders={showCols.flatMap(([key, label]) =>
+        valueFields.map((f) => ({
+          key: `${key}${f.ref.fieldId}`,
+          label: `${label} · ${f.column.label}`,
+        })),
+      )}
+      subtotalHeaders={
+        totals
+          ? valueFields.map((f) => ({
+              key: "subtotal-" + f.ref.fieldId,
+              label: "Σ " + f.column.label,
+            }))
+          : []
+      }
+      rows={showRows.map(([key, row]) => ({
+        key,
+        label: row.label,
+        cells: showCols.flatMap(([ck]) =>
+          valueFields.map((f, i) => {
+            const cell = row.cells.get(ck)?.[i] ?? {
+              kind: "missing" as const,
+            };
+            return {
+              key: `${ck}${f.ref.fieldId}`,
+              text: text(cell, f),
+              state: cell.kind,
+              hint: previousHint(f, i, cell, row.keys.get(ck)),
+            };
+          }),
+        ),
+        subtotals: totals
+          ? valueFields.map((f, i) => ({
+              key: "subtotal-" + f.ref.fieldId,
+              text: text(
+                provenSubtotal(f, row.cells.values(), i, proof[i] === true),
+                f,
+              ),
+            }))
+          : [],
+      }))}
+      footer={
+        totals
+          ? {
+              label: "Σ",
+              cells: showCols.flatMap(([key]) =>
+                valueFields.map((f, i) => {
+                  const entries = [...pivRows.values()].flatMap((row) => {
+                    const values = row.cells.get(key);
+                    return values ? [values] : [];
+                  });
+                  return {
+                    key: key + "-total-" + f.ref.fieldId,
+                    text: text(
+                      provenSubtotal(f, entries, i, proof[i] === true),
                       f,
-                      props.model.visual,
-                    )}
-                  </TableCell>
-                ))}
-              </TableRow>
-            </TableFooter>
-          ) : null}
-        </Table>
-      </VerticalScrollMask>
-    </div>
+                    ),
+                  };
+                }),
+              ),
+              grand: valueFields.map((f, i) => ({
+                key: "grand-" + f.ref.fieldId,
+                text: text(
+                  proof[i] === true ? canvasScalar(f) : datasetValue(undefined),
+                  f,
+                ),
+              })),
+            }
+          : undefined
+      }
+      ariaRowCount={pivRows.size + (totals ? 2 : 1)}
+      ariaColCount={1 + (pivCols.size + (totals ? 1 : 0)) * valueFields.length}
+      more={more}
+      step={shown}
+      onLoadMore={() => setShown((n) => n + TABLE_BATCH)}
+    />
   );
 }
 
@@ -1868,11 +1289,13 @@ export function CanvasBasicPlot(props: CanvasPlotProps) {
       );
     case "content":
       return (
-        <p className="h-full overflow-auto whitespace-pre-wrap break-words px-3 pb-3 text-sm text-foreground/90">
-          {model.visual.mode === "preset"
-            ? model.visual.options.text
-            : model.contentText}
-        </p>
+        <CanvasTextBlock
+          text={
+            model.visual.mode === "preset"
+              ? model.visual.options.text
+              : model.contentText
+          }
+        />
       );
     default:
       return <NoPlot props={props} />;
