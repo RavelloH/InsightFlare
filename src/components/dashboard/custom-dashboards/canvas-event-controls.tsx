@@ -49,7 +49,13 @@ const SCALAR_STATS = {
   iqr: { operation: "iqr" },
   range: { operation: "range" },
 } as const;
-const DISTRIBUTIONS = ["histogram", "density", "cdf", "box_summary"] as const;
+const DISTRIBUTIONS = [
+  "histogram",
+  "density",
+  "cdf",
+  "box_summary",
+  "histogram_2d",
+] as const;
 const BINNED = ["histogram", "density", "cdf"] as const;
 const STAT_KINDS = [...Object.keys(SCALAR_STATS), ...DISTRIBUTIONS];
 const BINS = [6, 8, 10, 12, 16, 20, 24, 32];
@@ -76,6 +82,11 @@ interface StatRow {
   readonly kind: string;
   readonly path: string;
   readonly bins: number;
+  /** Explicit bin edges as typed ("0, 100, 500"); empty uses `bins`. */
+  readonly edges: string;
+  /** histogram_2d: the second property and its edges. */
+  readonly yPath: string;
+  readonly yEdges: string;
   /** A statistic the form has no controls for stays in the query untouched. */
   readonly raw?: NonNullable<EventDefinition["statistics"]>[number];
 }
@@ -162,11 +173,29 @@ function toMeasure(
     : null;
 }
 
-function statRow(stat: NonNullable<EventDefinition["statistics"]>[number]) {
+/** "0, 100, 500" as numbers; null when it is not a list of numbers. */
+export function parseEdges(text: string): number[] | null {
+  const parts = text
+    .split(/[s,]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (!parts.length) return null;
+  const values = parts.map(Number);
+  return values.every(Number.isFinite) ? values : null;
+}
+const edgesText = (edges: readonly number[] | undefined) =>
+  edges ? edges.join(", ") : "";
+
+function statRow(
+  stat: NonNullable<EventDefinition["statistics"]>[number],
+): StatRow {
   const base = {
     id: stat.id,
     path: stat.field.path,
     bins: DEFAULT_BINS,
+    edges: "",
+    yPath: "",
+    yEdges: "",
   };
   const key = (Object.entries(SCALAR_STATS) as [string, object][]).find(
     ([, spec]) => {
@@ -181,13 +210,25 @@ function statRow(stat: NonNullable<EventDefinition["statistics"]>[number]) {
   )?.[0];
   if (key) return { ...base, kind: key };
   if (
-    (stat.operation === "histogram" ||
-      stat.operation === "density" ||
-      stat.operation === "cdf") &&
-    stat.edges === undefined
+    stat.operation === "histogram" ||
+    stat.operation === "density" ||
+    stat.operation === "cdf"
   )
-    return { ...base, kind: stat.operation, bins: stat.bins ?? DEFAULT_BINS };
+    return {
+      ...base,
+      kind: stat.operation,
+      bins: stat.bins ?? DEFAULT_BINS,
+      edges: edgesText(stat.edges),
+    };
   if (stat.operation === "box_summary") return { ...base, kind: "box_summary" };
+  if (stat.operation === "histogram_2d" && stat.y.kind === "property")
+    return {
+      ...base,
+      kind: "histogram_2d",
+      edges: edgesText(stat.edges),
+      yPath: stat.y.path,
+      yEdges: edgesText(stat.yEdges),
+    };
   return { ...base, kind: stat.operation, raw: stat };
 }
 function toStat(
@@ -205,18 +246,41 @@ function toStat(
     };
   if (row.kind === "box_summary")
     return { id: row.id, field, operation: "box_summary" };
-  if ((BINNED as readonly string[]).includes(row.kind))
+  if ((BINNED as readonly string[]).includes(row.kind)) {
+    const edges = row.edges.trim() ? parseEdges(row.edges) : null;
+    if (row.edges.trim() && !edges) return null;
     return {
       id: row.id,
       field,
       operation: row.kind as (typeof BINNED)[number],
-      bins: row.bins,
+      ...(edges ? { edges } : { bins: row.bins }),
     };
+  }
+  if (row.kind === "histogram_2d") {
+    const yPath = propertyPath(row.yPath);
+    const edges = parseEdges(row.edges);
+    const yEdges = parseEdges(row.yEdges);
+    if (yPath.length < 2 || !edges || !yEdges) return null;
+    return {
+      id: row.id,
+      field,
+      operation: "histogram_2d",
+      y: { kind: "property", path: yPath, valueType: "number" },
+      edges,
+      yEdges,
+    };
+  }
   return null;
 }
 const isDistribution = (row: StatRow) =>
   (DISTRIBUTIONS as readonly string[]).includes(row.kind) ||
   row.raw?.operation === "histogram_2d";
+const updateStat = (rows: Rows, id: string, patch: Partial<StatRow>): Rows => ({
+  ...rows,
+  stats: rows.stats.map((item) =>
+    item.id === id ? { ...item, ...patch } : item,
+  ),
+});
 
 function dimRow(dim: EventDefinition["dimensions"][number]): DimRow {
   return { id: dim.id, field: fromRef(dim.field) };
@@ -624,7 +688,8 @@ export function EventControls({
                         ),
                       }),
                   )}
-                  {(BINNED as readonly string[]).includes(row.kind) ? (
+                  {(BINNED as readonly string[]).includes(row.kind) &&
+                  !row.edges.trim() ? (
                     <Choice
                       hideLabel
                       label={copy("bins")}
@@ -634,16 +699,37 @@ export function EventControls({
                         label: `${bins}`,
                       }))}
                       onChange={(bins) =>
-                        commit({
-                          ...rows,
-                          stats: rows.stats.map((item) =>
-                            item.id === row.id
-                              ? { ...item, bins: Number(bins) }
-                              : item,
-                          ),
-                        })
+                        commit(updateStat(rows, row.id, { bins: Number(bins) }))
                       }
                     />
+                  ) : null}
+                  {(BINNED as readonly string[]).includes(row.kind) ||
+                  row.kind === "histogram_2d" ? (
+                    <TextField
+                      label={`${copy("binEdges")} · ${index + 1}`}
+                      value={row.edges}
+                      placeholder="0, 100, 500, 1000"
+                      onChange={(edges) =>
+                        commit(updateStat(rows, row.id, { edges }))
+                      }
+                    />
+                  ) : null}
+                  {row.kind === "histogram_2d" ? (
+                    <>
+                      {pathField(
+                        `${copy("secondProperty")} · ${index + 1}`,
+                        row.yPath,
+                        (yPath) => commit(updateStat(rows, row.id, { yPath })),
+                      )}
+                      <TextField
+                        label={`${copy("secondBinEdges")} · ${index + 1}`}
+                        value={row.yEdges}
+                        placeholder="0, 10, 20"
+                        onChange={(yEdges) =>
+                          commit(updateStat(rows, row.id, { yEdges }))
+                        }
+                      />
+                    </>
                   ) : null}
                 </div>
               )}
@@ -693,6 +779,9 @@ export function EventControls({
                         kind: "median",
                         path: "",
                         bins: DEFAULT_BINS,
+                        edges: "",
+                        yPath: "",
+                        yEdges: "",
                       },
                     ],
                   })

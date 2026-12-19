@@ -48,6 +48,7 @@ export function CanvasQueryEditor({
   readonly onRemove: () => void;
 }) {
   const [filterOpen, setFilterOpen] = useState(false);
+  const [operandOpen, setOperandOpen] = useState(false);
   const copy = (key: Parameters<typeof canvasCopy>[1]) =>
     canvasCopy(locale, key);
   const siteId = query.source.type === "site" ? query.source.siteId : undefined;
@@ -343,6 +344,63 @@ export function CanvasQueryEditor({
               </p>
             ) : null}
           </Reveal>
+          {/* A V1 calculation operand keeps its own condition on top of the
+              query's filter; it stays editable and removable. */}
+          {context.operandFilterDsl ? (
+            <div className="flex min-w-0 flex-col gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <span className="text-xs font-medium">
+                  {copy("operandFilter")}
+                </span>
+                <code className="min-w-0 break-all text-xs text-muted-foreground">
+                  {context.operandFilterDsl}
+                </code>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  aria-expanded={operandOpen}
+                  onClick={() => setOperandOpen(!operandOpen)}
+                >
+                  {copy("editFilter")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    const { operandFilterDsl: _removed, ...rest } = context;
+                    onChange({ ...query, context: rest });
+                    setOperandOpen(false);
+                  }}
+                >
+                  {copy("clearFilter")}
+                </Button>
+              </div>
+              {operandOpen ? (
+                <FilterEditor
+                  audience="private-dashboard"
+                  id={`canvas-operand-filter-${query.id}`}
+                  initialFilterDsl={context.operandFilterDsl}
+                  messages={messages}
+                  siteId={siteId}
+                  onApply={(operandFilterDsl) => {
+                    const { operandFilterDsl: _old, ...rest } = context;
+                    onChange({
+                      ...query,
+                      context: operandFilterDsl
+                        ? { ...rest, operandFilterDsl }
+                        : rest,
+                    });
+                    setOperandOpen(false);
+                  }}
+                  onCancel={() => setOperandOpen(false)}
+                  applyLabel={copy("apply")}
+                  cancelLabel={messages.customDashboards.actions.cancel}
+                />
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </Disclosure>
     </section>

@@ -21,21 +21,7 @@ import { showcaseCardCases } from "./canvas-showcase-cases";
  * covered by the preset declarations (E1); `legacyPalette` is written only
  * by the V1 migration, whose cards are not built from blank. */
 const NO_CONTROL = new Set([
-  "override:axis",
-  "override:lineStyle",
-  "override:polarity",
-  "override:color",
   "source:sites",
-  "context:operandFilterDsl",
-  "fixed.param:basis",
-  "fixed.param:statistic",
-  "fixed.param:granularity",
-  "fixed.param:startEvent",
-  "fixed.param:returnEvent",
-  "explore.stat:histogram_2d",
-  "explore.stat:edges",
-  "explore.visit:statistics",
-  "transform:formula.multiInput",
   "spec.mark:arc",
   "spec.mark:tick",
   "spec.mark:symbol",
@@ -94,31 +80,7 @@ function features(card: DashboardCardV2): string[] {
 }
 
 /** Showcase cards that use features without a control (E0 baseline). */
-const KNOWN_CONSTRUCTION_GAPS: Record<string, string[]> = {
-  combo: ["override:axis"],
-  histogram: ["explore.stat:edges"],
-  cdf: ["explore.stat:edges"],
-  density: ["explore.stat:edges"],
-  "histogram-2d": ["explore.stat:edges", "explore.stat:histogram_2d"],
-  retention: ["fixed.param:granularity"],
-  density_violin: ["explore.stat:edges"],
-  "density_violin-single": ["explore.stat:edges"],
-  retention_error: ["fixed.param:granularity"],
-  line_two_compare: ["override:axis"],
-  line_three_compare: ["override:axis"],
-  "metric-list_polarity": ["override:polarity"],
-  "time-bar_two_compare": ["override:axis"],
-  area_two_compare: ["override:axis"],
-  "line_line-styles": ["override:axis", "override:lineStyle"],
-  "line_legacy-palette": ["override:axis"],
-  "time-bar_legacy-palette": ["override:axis"],
-  line_colours: ["override:axis", "override:color"],
-  lollipop_colour: ["override:color"],
-  "time-bar_colour": ["override:color"],
-  area_colour: ["override:color"],
-  histogram_series: ["explore.stat:edges"],
-  density_group: ["explore.stat:edges"],
-};
+const KNOWN_CONSTRUCTION_GAPS: Record<string, string[]> = {};
 
 it("every showcase card uses only features the editor can set", () => {
   const gaps: Record<string, string[]> = {};
@@ -156,4 +118,20 @@ it("every showcase card compiles against its preset declaration", () => {
       );
   }
   expect(problems).toEqual({});
+});
+
+/**
+ * Features V1-migrated cards carry that the editor keeps but cannot edit
+ * yet. The cards still round-trip unchanged (see the round-trip test); this
+ * list may only shrink.
+ */
+const KNOWN_V1_UNEDITABLE: string[] = [];
+
+it("lists the V1 features the editor keeps but cannot edit", () => {
+  const found = new Set<string>();
+  for (const item of showcaseCardCases())
+    if (item.id.startsWith("v1:"))
+      for (const key of features(item.card))
+        if (NO_CONTROL.has(key)) found.add(key);
+  expect([...found].sort()).toEqual(KNOWN_V1_UNEDITABLE);
 });

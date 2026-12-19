@@ -33,6 +33,7 @@ const familySchema = z.enum(RENDER_FAMILIES);
 export type RenderFamily = (typeof RENDER_FAMILIES)[number];
 export type RoleKind =
   "numeric" | "instant" | "interval" | "geo" | "dimension" | "any";
+export type CanvasFieldStyle = "axis" | "lineStyle" | "color";
 export interface PresetRole {
   readonly min: number;
   readonly max: number;
@@ -52,6 +53,11 @@ export interface CanvasPreset {
    * offers these, so an option is never set without effect.
    */
   readonly options: PresetOptionSupport;
+  /**
+   * Per-field styles beyond name, unit and number format that the renderer
+   * draws: which axis a value uses, its line style, its colour.
+   */
+  readonly fieldStyles?: readonly CanvasFieldStyle[];
   readonly legacy?: true;
   readonly requiresAdditivePartition?: true;
   readonly statistical?: true;
@@ -130,6 +136,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "fat",
+    fieldStyles: ["axis", "lineStyle", "color"],
     options: {
       legacyPalette: true,
       stack: ["none", "stacked", "percent"],
@@ -152,6 +159,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "fat",
+    fieldStyles: ["axis", "lineStyle", "color"],
     options: {
       legacyPalette: true,
       stack: ["none", "stacked", "percent", "stream"],
@@ -174,6 +182,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "fat",
+    fieldStyles: ["axis", "lineStyle", "color"],
     options: {
       legacyPalette: true,
       stack: ["none", "grouped", "stacked", "percent"],
@@ -195,6 +204,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
+    fieldStyles: ["axis", "lineStyle", "color"],
     options: {
       labels: true,
       legend: true,
@@ -213,6 +223,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "fat",
+    fieldStyles: ["axis", "lineStyle", "color"],
     options: { legend: true, zeroBaseline: true, interpolation: true },
     roles: {
       time: { min: 1, max: 1, kind: "instant" },
@@ -228,6 +239,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
+    fieldStyles: ["axis", "lineStyle", "color"],
     options: { legend: true, interpolation: true },
     roles: {
       time: { min: 1, max: 1, kind: "instant" },
@@ -242,6 +254,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "fat",
+    fieldStyles: ["axis", "lineStyle", "color"],
     options: {
       legacyPalette: true,
       orientation: true,
@@ -279,6 +292,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "tall",
+    fieldStyles: ["color"],
     options: { pairLayout: true, displayLimit: true },
     roles: {
       category: { min: 1, max: 1, kind: "dimension" },
@@ -293,6 +307,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "tall",
+    fieldStyles: ["color"],
     options: { displayLimit: true },
     roles: {
       category: { min: 1, max: 1, kind: "dimension" },
@@ -319,6 +334,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "fat",
+    fieldStyles: ["color"],
     options: { displayLimit: true },
     roles: {
       category: { min: 1, max: 1, kind: "dimension" },
@@ -1649,6 +1665,18 @@ export function compileCanvasVisualization(
     code: VisualIssue["code"],
     suggestion: string,
   ) => issues.push({ path, code, suggestion });
+  const drawnStyles: readonly CanvasFieldStyle[] =
+    input.mode === "preset"
+      ? (presetsById.get(input.presetId)?.fieldStyles ?? [])
+      : ["axis", "lineStyle", "color"];
+  for (const [index, { style }] of input.overrides.entries())
+    for (const key of ["axis", "lineStyle", "color"] as const)
+      if (style[key] !== undefined && !drawnStyles.includes(key))
+        issue(
+          ["overrides", index, "style", key],
+          "INVALID_LAYOUT",
+          "This chart does not draw this field style.",
+        );
   for (const [index, { ref, style }] of input.overrides.entries()) {
     if (!style.displayUnit) continue;
     const field = resolve?.(ref);

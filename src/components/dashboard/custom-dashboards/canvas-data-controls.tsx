@@ -22,6 +22,10 @@ import {
   DATA_DEFINITIONS,
   type DataDefinition,
 } from "@/lib/custom-dashboards/contract/definitions";
+import {
+  PERFORMANCE_STATISTICS,
+  performanceStatistic,
+} from "@/lib/custom-dashboards/query/domains";
 import { fetchFunnels } from "@/lib/dashboard/client/data";
 import {
   VISIT_EXPLORE_DIMENSIONS,
@@ -36,8 +40,9 @@ import {
   canvasValueLabel,
 } from "./canvas-editor-copy";
 import { Growing, Reveal, Row } from "./canvas-editor-motion";
-import { EventControls } from "./canvas-event-controls";
-import { Choice } from "./canvas-form-parts";
+import { EventControls, parseEdges } from "./canvas-event-controls";
+import { Choice, TextField } from "./canvas-form-parts";
+import { CanvasRetentionEventControls } from "./canvas-retention-controls";
 import { siteGoalsQueryOptions } from "./card-data";
 
 export type Explore = Extract<DashboardQueryV2, { kind: "explore" }>;
@@ -65,6 +70,107 @@ export const dataKind = (query: DashboardQueryV2): DataKind =>
     : query.kind === "fixed"
       ? "fixed"
       : "realtime";
+
+const DURATION_AGGREGATES = ["sum", "avg", "min", "max"] as const;
+const DURATION_DISTRIBUTIONS = [
+  "none",
+  "histogram",
+  "density",
+  "cdf",
+  "box_summary",
+] as const;
+const DISTRIBUTION_BINS = [6, 8, 10, 12, 16, 20, 24, 32];
+type VisitStatistic = NonNullable<VisitDefinition["statistics"]>[number];
+
+/**
+ * How visit duration is distributed: a histogram, density, cumulative curve
+ * or box summary over the grouped visits. A distribution is its query's
+ * whole result, so choosing one replaces the metrics.
+ */
+function DurationDistribution({
+  definition,
+  locale,
+  onChange,
+}: {
+  readonly definition: VisitDefinition;
+  readonly locale: Locale;
+  readonly onChange: (statistic: VisitStatistic | undefined) => void;
+}) {
+  const copy = (key: Parameters<typeof canvasCopy>[1]) =>
+    canvasCopy(locale, key);
+  const current = definition.statistics?.[0];
+  const operation =
+    current &&
+    (DURATION_DISTRIBUTIONS as readonly string[]).includes(current.operation)
+      ? current.operation
+      : "none";
+  const binned =
+    current &&
+    (current.operation === "histogram" ||
+      current.operation === "density" ||
+      current.operation === "cdf")
+      ? current
+      : undefined;
+  const [edges, setEdges] = useState(binned?.edges?.join(", ") ?? "");
+  const make = (
+    next: string,
+    bins = binned?.bins ?? 12,
+    edgeText = edges,
+  ): VisitStatistic | undefined => {
+    if (next === "none") return undefined;
+    const field = { kind: "visit", field: "durationMs" } as const;
+    if (next === "box_summary")
+      return { id: current?.id ?? "duration", field, operation: "box_summary" };
+    const values = edgeText.trim() ? parseEdges(edgeText) : null;
+    return {
+      id: current?.id ?? "duration",
+      field,
+      operation: next as "histogram" | "density" | "cdf",
+      ...(values ? { edges: values } : { bins }),
+    };
+  };
+  return (
+    <fieldset className="grid min-w-0 gap-3 sm:grid-cols-2">
+      <legend className="mb-2 text-xs font-medium">
+        {copy("durationDistribution")}
+      </legend>
+      <Choice
+        label={copy("statisticKind")}
+        value={operation}
+        options={DURATION_DISTRIBUTIONS.map((id) => ({
+          id,
+          label: id === "none" ? copy("none") : canvasValueLabel(id, locale),
+        }))}
+        onChange={(next) => onChange(make(next))}
+      />
+      {binned && !edges.trim() ? (
+        <Choice
+          label={copy("bins")}
+          value={String(binned.bins ?? 12)}
+          options={DISTRIBUTION_BINS.map((bins) => ({
+            id: String(bins),
+            label: String(bins),
+          }))}
+          onChange={(bins) => onChange(make(operation, Number(bins)))}
+        />
+      ) : null}
+      {binned ? (
+        <TextField
+          label={copy("binEdges")}
+          value={edges}
+          placeholder="0, 10000, 60000, 300000"
+          onChange={(text) => {
+            setEdges(text);
+            if (!text.trim() || parseEdges(text)) {
+              const next = make(operation, binned.bins ?? 12, text);
+              if (next) onChange(next);
+            }
+          }}
+        />
+      ) : null}
+    </fieldset>
+  );
+}
 
 /**
  * Site visits, explored: up to five metrics side by side, up to three
@@ -152,11 +258,38 @@ function VisitControls({
                         });
                     }}
                   />
-                ) : (
+                ) : measure.operation === "count_distinct" ? (
                   <p className="truncate border border-border px-2.5 py-1.5 text-sm">
                     {canvasValueLabel(measure.operation, locale)} ·{" "}
                     {canvasValueLabel(measure.field.field, locale)}
                   </p>
+                ) : (
+                  // Visit duration, aggregated: which aggregate is editable.
+                  <Choice
+                    hideLabel
+                    label={`${copy("metric")} ${index + 1}`}
+                    value={measure.operation}
+                    options={DURATION_AGGREGATES.map((id) => ({
+                      id,
+                      label: `${canvasValueLabel(id, locale)} · ${canvasValueLabel(
+                        measure.field.field,
+                        locale,
+                      )}`,
+                    }))}
+                    onChange={(value) => {
+                      const operation = DURATION_AGGREGATES.find(
+                        (item) => item === value,
+                      );
+                      if (operation)
+                        apply({
+                          measures: definition.measures.map((item) =>
+                            item.id === measure.id
+                              ? { ...measure, operation }
+                              : item,
+                          ),
+                        });
+                    }}
+                  />
                 )}
               </div>
               <Button
@@ -164,7 +297,10 @@ function VisitControls({
                 size="icon-sm"
                 variant="ghost"
                 aria-label={`${copy("remove")} · ${copy("metric")} ${index + 1}`}
-                disabled={definition.measures.length <= 1}
+                disabled={
+                  definition.measures.length <= 1 &&
+                  !definition.statistics?.length
+                }
                 onClick={() =>
                   apply({
                     measures: definition.measures.filter(
@@ -365,6 +501,29 @@ function VisitControls({
           </div>
         ) : null}
       </Reveal>
+      <DurationDistribution
+        definition={definition}
+        locale={locale}
+        onChange={(statistic) =>
+          apply(
+            statistic
+              ? // A distribution is the whole result of its query.
+                { measures: [], statistics: [statistic], sort: undefined }
+              : {
+                  statistics: undefined,
+                  measures: definition.measures.length
+                    ? definition.measures
+                    : [
+                        {
+                          id: freeId("views"),
+                          operation: "metric",
+                          metric: "views",
+                        },
+                      ],
+                },
+          )
+        }
+      />
       {issue ? (
         <p role="alert" className="text-xs text-destructive">
           {issue}
@@ -426,14 +585,31 @@ function FixedControls({
             const shape = next?.shapes.includes(query.shape)
               ? query.shape
               : next?.shapes[0];
-            if (next && shape)
-              onChange({
-                ...query,
-                definitionId: next.id,
-                shape,
-                semanticParams: {},
-                sourceParams: {},
-              });
+            if (!next || !shape) return;
+            // Settings the new metric also takes carry over; the rest belong
+            // to the metric being left.
+            const nextParams = next.params ?? [];
+            const keep = <T extends Record<string, unknown>>(
+              from: T,
+              keys: readonly string[],
+            ) =>
+              Object.fromEntries(
+                Object.entries(from).filter(([key]) => keys.includes(key)),
+              );
+            onChange({
+              ...query,
+              definitionId: next.id,
+              shape,
+              semanticParams: keep(query.semanticParams, [
+                ...(shape === "category-series" ? ["dimension"] : []),
+                ...(nextParams.includes("goal-basis") ? ["basis"] : []),
+                ...(nextParams.includes("statistic") ? ["statistic"] : []),
+              ]),
+              sourceParams: keep(query.sourceParams, [
+                ...(nextParams.includes("goal") ? ["goalId"] : []),
+                ...(nextParams.includes("funnel") ? ["funnelId"] : []),
+              ]),
+            });
           }}
         >
           <SelectTrigger aria-label={copy("metric")} className="w-full">
@@ -510,6 +686,96 @@ function FixedControls({
           />
         );
       })}
+      {params.includes("goal-basis") ? (
+        <Choice
+          label={editor.basis}
+          value={
+            query.semanticParams.basis === "visitors" ? "visitors" : "sessions"
+          }
+          options={[
+            { id: "sessions", label: editor.basisSessions },
+            { id: "visitors", label: editor.basisVisitors },
+          ]}
+          onChange={(basis) =>
+            onChange({
+              ...query,
+              semanticParams: {
+                ...query.semanticParams,
+                basis: basis === "visitors" ? "visitors" : "sessions",
+              },
+            })
+          }
+        />
+      ) : null}
+      {params.includes("statistic") ? (
+        <Choice
+          label={editor.statistic}
+          value={performanceStatistic(query.semanticParams.statistic)}
+          options={PERFORMANCE_STATISTICS.map((id) => ({
+            id,
+            label: id.toUpperCase(),
+          }))}
+          onChange={(statistic) => {
+            const next = PERFORMANCE_STATISTICS.find((id) => id === statistic);
+            if (next)
+              onChange({
+                ...query,
+                semanticParams: { ...query.semanticParams, statistic: next },
+              });
+          }}
+        />
+      ) : null}
+      {query.shape === "cohort-matrix" ? (
+        <>
+          <Choice
+            label={editor.granularity}
+            value={query.semanticParams.granularity === "day" ? "day" : "week"}
+            options={[
+              { id: "day", label: editor.granularityDay },
+              { id: "week", label: editor.granularityWeek },
+            ]}
+            onChange={(granularity) =>
+              onChange({
+                ...query,
+                semanticParams: {
+                  ...query.semanticParams,
+                  granularity: granularity === "day" ? "day" : "week",
+                },
+              })
+            }
+          />
+          <div className="sm:col-span-2">
+            <CanvasRetentionEventControls
+              locale={locale}
+              value={{
+                startEvent:
+                  typeof query.semanticParams.startEvent === "string"
+                    ? query.semanticParams.startEvent
+                    : undefined,
+                returnEvent:
+                  typeof query.semanticParams.returnEvent === "string"
+                    ? query.semanticParams.returnEvent
+                    : undefined,
+              }}
+              onChange={({ startEvent, returnEvent }) => {
+                const {
+                  startEvent: _start,
+                  returnEvent: _return,
+                  ...rest
+                } = query.semanticParams;
+                onChange({
+                  ...query,
+                  semanticParams: {
+                    ...rest,
+                    ...(startEvent ? { startEvent } : {}),
+                    ...(returnEvent ? { returnEvent } : {}),
+                  },
+                });
+              }}
+            />
+          </div>
+        </>
+      ) : null}
       {query.source.type !== "site" ? (
         <p className="text-xs text-muted-foreground sm:col-span-2">
           {editor.teamNotice}

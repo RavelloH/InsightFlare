@@ -1,7 +1,11 @@
 import { Disclosure } from "@insightflare/ui/disclosure";
 
 import type { ColumnRef } from "@/lib/analytics/dataset";
-import { presetVisualizationSchema } from "@/lib/custom-dashboards/contract/visualization-v2";
+import {
+  type ColorReference,
+  getCanvasPreset,
+  presetVisualizationSchema,
+} from "@/lib/custom-dashboards/contract/visualization-v2";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
@@ -27,6 +31,48 @@ const FORMATS: readonly Format[] = [
   "integer",
 ];
 const DECIMALS = ["auto", "0", "1", "2", "3", "4", "6"] as const;
+const LINE_STYLES = ["solid", "dash", "dot"] as const;
+const POLARITIES = ["auto", "positive-up", "negative-up", "neutral"] as const;
+const PRIMARY_TOKENS = [
+  "chart-1",
+  "chart-2",
+  "chart-3",
+  "chart-4",
+  "chart-5",
+] as const;
+const SECONDARY_TOKENS = [
+  "chart-secondary-1",
+  "chart-secondary-2",
+  "chart-secondary-3",
+  "chart-secondary-4",
+  "chart-secondary-5",
+] as const;
+const COLOR_ROLES = ["positive", "negative", "neutral"] as const;
+
+/** A colour reference as one select value, and back. */
+function colorKey(color: ColorReference | undefined): string {
+  if (!color || color.kind === "auto") return "auto";
+  if (color.kind === "seriesSlot") return "slot:" + color.slot;
+  if (color.kind === "semanticRole") return "role:" + color.role;
+  return "token:" + color.token;
+}
+function colorFromKey(
+  key: string,
+  current: ColorReference | undefined,
+): ColorReference | undefined {
+  if (key === "auto") return undefined;
+  if (key === colorKey(current)) return current;
+  const [kind, value = ""] = key.split(":");
+  if (kind === "slot") return { kind: "seriesSlot", slot: Number(value) };
+  if (kind === "role")
+    return COLOR_ROLES.find((role) => role === value)
+      ? { kind: "semanticRole", role: value as (typeof COLOR_ROLES)[number] }
+      : undefined;
+  const token = [...PRIMARY_TOKENS, ...SECONDARY_TOKENS].find(
+    (item) => item === value,
+  );
+  return token ? { kind: "approvedThemeToken", token } : undefined;
+}
 
 const sameRef = (a: ColumnRef, b: ColumnRef) =>
   a.datasetId === b.datasetId && a.fieldId === b.fieldId;
@@ -53,6 +99,37 @@ export function FieldDisplay({
     canvasCopy(locale, key);
   const messages: AppMessages = getRuntimeMessages(locale);
   const formats = messages.customDashboards.canvas.formats;
+  const axes = messages.customDashboards.canvas.spec.axes;
+  // Only the styles this chart draws are offered.
+  const drawn = getCanvasPreset(visual.presetId)?.fieldStyles ?? [];
+  const colorOptions = (current: ColorReference | undefined) => {
+    const options = [
+      { id: "auto", label: formats.auto },
+      ...Array.from({ length: 10 }, (_, slot) => ({
+        id: "slot:" + slot,
+        label: formatI18nTemplate(copy("colorSlot"), { index: slot + 1 }),
+      })),
+      ...PRIMARY_TOKENS.map((token, index) => ({
+        id: "token:" + token,
+        label: formatI18nTemplate(copy("colorPrimaryToken"), {
+          index: index + 1,
+        }),
+      })),
+      ...SECONDARY_TOKENS.map((token, index) => ({
+        id: "token:" + token,
+        label: formatI18nTemplate(copy("colorSecondaryToken"), {
+          index: index + 1,
+        }),
+      })),
+      { id: "role:positive", label: copy("colorPositive") },
+      { id: "role:negative", label: copy("colorNegative") },
+      { id: "role:neutral", label: copy("colorNeutral") },
+    ];
+    const key = colorKey(current);
+    return options.some((option) => option.id === key)
+      ? options
+      : [...options, { id: key, label: key.split(":")[1] ?? key }];
+  };
   const bound = Object.values(visual.bindings)
     .flat()
     .filter(
@@ -170,7 +247,78 @@ export function FieldDisplay({
                       })
                     }
                   />
+                  <Choice
+                    label={`${copy("fieldPolarity")} · ${heading}`}
+                    value={style.polarity ?? "auto"}
+                    options={POLARITIES.map((id) => ({
+                      id,
+                      label:
+                        id === "auto"
+                          ? formats.auto
+                          : copy(
+                              id === "positive-up"
+                                ? "polarityPositiveUp"
+                                : id === "negative-up"
+                                  ? "polarityNegativeUp"
+                                  : "polarityNeutral",
+                            ),
+                    }))}
+                    onChange={(polarity) => {
+                      const next = POLARITIES.find((item) => item === polarity);
+                      if (next)
+                        setStyle(ref, {
+                          polarity: next === "auto" ? undefined : next,
+                        });
+                    }}
+                  />
                 </>
+              ) : null}
+              {numeric && drawn.includes("axis") ? (
+                <Choice
+                  label={`${copy("fieldAxis")} · ${heading}`}
+                  value={style.axis ?? "left"}
+                  options={(["left", "right"] as const).map((id) => ({
+                    id,
+                    label: axes[id],
+                  }))}
+                  onChange={(axis) =>
+                    setStyle(ref, {
+                      axis: axis === "right" ? "right" : undefined,
+                    })
+                  }
+                />
+              ) : null}
+              {numeric && drawn.includes("lineStyle") ? (
+                <Choice
+                  label={`${copy("fieldLineStyle")} · ${heading}`}
+                  value={style.lineStyle ?? "solid"}
+                  options={LINE_STYLES.map((id) => ({
+                    id,
+                    label: copy(
+                      id === "solid"
+                        ? "lineSolid"
+                        : id === "dash"
+                          ? "lineDash"
+                          : "lineDot",
+                    ),
+                  }))}
+                  onChange={(lineStyle) => {
+                    const next = LINE_STYLES.find((item) => item === lineStyle);
+                    setStyle(ref, {
+                      lineStyle: next === "solid" ? undefined : next,
+                    });
+                  }}
+                />
+              ) : null}
+              {numeric && drawn.includes("color") ? (
+                <Choice
+                  label={`${copy("fieldColor")} · ${heading}`}
+                  value={colorKey(style.color)}
+                  options={colorOptions(style.color)}
+                  onChange={(key) =>
+                    setStyle(ref, { color: colorFromKey(key, style.color) })
+                  }
+                />
               ) : null}
             </div>
           </fieldset>

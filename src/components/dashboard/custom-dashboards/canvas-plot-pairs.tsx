@@ -94,6 +94,8 @@ export interface CanvasPairsRow {
 
 export interface CanvasPairsScene {
   readonly mode: "slope" | "dumbbell" | "lollipop" | "range-bar";
+  /** The measure's colour: its field colour override, else the primary. */
+  readonly primary: string;
   readonly rows: readonly CanvasPairsRow[];
   readonly axis: {
     readonly domain: [number, number];
@@ -164,6 +166,10 @@ export function canvasPairsScene(
     return a == null || b == null ? [] : [{ row, a, b }];
   });
   if (mode === "range-bar" && all.some(({ a, b }) => a > b)) return null;
+  // A colour the user gave the measure (the "after" end of a pair) wins.
+  const primary = resolveCanvasColor(
+    canvasFieldOverride(after ?? before, props.model.visual)?.color,
+  );
   const shown = all.slice(0, dataCap(props, 16));
   // Lollipop and range bar take the header comparison; slope and dumbbell
   // already compare two sides of their own.
@@ -214,6 +220,7 @@ export function canvasPairsScene(
   };
   return {
     mode,
+    primary,
     // Nice-rounded only, as before: latency ranges should not dip below 0.
     // Four steps fit beside the category labels without thinning.
     axis: plotValueAxis(domain, 4, false),
@@ -238,7 +245,7 @@ export function canvasPairsScene(
               [canvasFieldValue(cat, row)],
               { index, count: shown.length },
             ).color
-          : PRIMARY;
+          : primary;
       const title = label(props, cat, row);
       const tip = tipOf(props, title, row, [before, after], color);
       const extra = tipRows(row, a, b);
@@ -316,7 +323,7 @@ function pairShape(
             y={y}
             width={Math.max(1, width)}
             height={current}
-            fill={PRIMARY}
+            fill={payload.color}
           />
           {previous ? (
             <rect
@@ -334,7 +341,7 @@ function pairShape(
     const cy = y + height / 2;
     const ax = at(payload.a),
       bx = payload.a === payload.b ? ax : at(payload.b);
-    const stem = paired ? NEUTRAL : PRIMARY;
+    const stem = paired ? NEUTRAL : payload.color;
     return (
       <g>
         <line
@@ -356,7 +363,9 @@ function pairShape(
           />
         ) : null}
         <circle cx={ax} cy={cy} r={DOT} fill={stem} />
-        {paired ? <circle cx={bx} cy={cy} r={DOT} fill={PRIMARY} /> : null}
+        {paired ? (
+          <circle cx={bx} cy={cy} r={DOT} fill={payload.color} />
+        ) : null}
       </g>
     );
   };
@@ -558,7 +567,7 @@ function pairsLegend(props: CanvasPlotProps, scene: CanvasPairsScene) {
   if (scene.mode === "dumbbell" && scene.paired)
     return [
       { key: "before", label: scene.sides[0], color: NEUTRAL },
-      { key: "after", label: scene.sides[1], color: PRIMARY },
+      { key: "after", label: scene.sides[1], color: scene.primary },
     ];
   const previous = props.messages.dashboardHeader?.previousPeriod;
   if (!previous || !scene.rows.some((row) => row.reference)) return [];
@@ -566,7 +575,7 @@ function pairsLegend(props: CanvasPlotProps, scene: CanvasPairsScene) {
     {
       key: "current",
       label: scene.sides.filter(Boolean).join(" – "),
-      color: PRIMARY,
+      color: scene.primary,
     },
     { key: "previous", label: previous, color: COMPARISON },
   ];
