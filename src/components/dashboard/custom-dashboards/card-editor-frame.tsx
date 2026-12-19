@@ -73,6 +73,7 @@ export function CardEditorFrame({
   description,
   headerAside,
   labels,
+  rail,
   configure,
   preview,
   footer,
@@ -87,6 +88,11 @@ export function CardEditorFrame({
   /** Shown beside the title on wide screens and under it on narrow ones. */
   readonly headerAside?: ReactNode;
   readonly labels: { readonly configure: string; readonly preview: string };
+  /**
+   * A third column before the form (the card editor's chart types). Wide
+   * screens show three columns; narrower ones put it above the form.
+   */
+  readonly rail?: ReactNode;
   readonly configure: ReactNode;
   readonly preview: ReactNode;
   readonly footer: ReactNode;
@@ -102,7 +108,10 @@ export function CardEditorFrame({
     <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
       <ResponsiveDialogContent
         className="flex flex-col overflow-hidden p-0"
-        desktopClassName="max-h-[min(860px,calc(100dvh-1rem))] max-w-6xl"
+        desktopClassName={cn(
+          "max-h-[min(900px,calc(100dvh-1rem))]",
+          rail ? "max-w-[min(90rem,calc(100vw-2rem))]" : "max-w-6xl",
+        )}
         drawerClassName="h-[85dvh] max-h-[85dvh]"
       >
         <div className="shrink-0 border-b p-4 sm:p-6">
@@ -121,7 +130,12 @@ export function CardEditorFrame({
             ) : null}
           </div>
         </div>
-        <FramePanes labels={labels} configure={configure} preview={preview} />
+        <FramePanes
+          labels={labels}
+          rail={rail}
+          configure={configure}
+          preview={preview}
+        />
         {notice ? (
           <div className="max-h-40 shrink-0 overflow-y-auto border-t px-4 py-3 sm:px-6">
             {notice}
@@ -140,10 +154,12 @@ export function CardEditorFrame({
 
 function FramePanes({
   labels,
+  rail,
   configure,
   preview,
 }: {
   readonly labels: { readonly configure: string; readonly preview: string };
+  readonly rail?: ReactNode;
   readonly configure: ReactNode;
   readonly preview: ReactNode;
 }) {
@@ -177,7 +193,24 @@ function FramePanes({
         </div>
       </div>
       <ResponsiveDialogBody className="flex-1 p-4 sm:p-6">
-        <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div
+          className={cn(
+            "grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]",
+            rail &&
+              "xl:grid-cols-[12.5rem_minmax(0,1fr)_minmax(0,1fr)] xl:gap-5",
+          )}
+        >
+          {rail ? (
+            <nav
+              aria-label={labels.configure}
+              className={cn(
+                "min-w-0 lg:col-span-2 xl:sticky xl:top-0 xl:col-span-1 xl:max-h-[calc(min(900px,100dvh-1rem)-12rem)] xl:self-start xl:overflow-y-auto xl:border-r xl:pr-3",
+                pane === "preview" && "hidden lg:block",
+              )}
+            >
+              {rail}
+            </nav>
+          ) : null}
           <div
             className={cn(
               "min-w-0 space-y-5",

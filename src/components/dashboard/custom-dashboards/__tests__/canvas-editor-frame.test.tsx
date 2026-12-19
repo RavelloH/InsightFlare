@@ -199,13 +199,18 @@ it("uses the shared card editor frame with one form beside a live preview", asyn
   // One form for every card: no mode switch and no JSON fields.
   expect(node.querySelector('[aria-pressed][class*="h-7 px-3"]')).toBeNull();
   expect(node.querySelector("textarea")).toBeNull();
-  for (const section of [canvas.sources, canvas.transforms, canvas.mapping])
+  // Further queries and calculation steps sit in the collapsed pipeline.
+  for (const section of [canvas.sources, canvas.pipeline, canvas.mapping])
     expect(node.textContent).toContain(section);
   expect(node.querySelector(`[aria-label="${canvas.chartType}"]`)).toBeTruthy();
-  const footerLabels = Array.from(node.querySelectorAll("footer button")).map(
-    (button) => button.textContent,
-  );
+  const footerLabels = Array.from(
+    node.querySelectorAll("footer button:not([aria-label])"),
+  ).map((button) => button.textContent);
   expect(footerLabels).toEqual([editor.cancel, editor.apply]);
+  // Undo and redo sit apart, at the start of the footer.
+  expect(
+    node.querySelector(`footer [aria-label="${canvas.undo}"]`),
+  ).toBeTruthy();
 
   // No button press: the preview reads as soon as the editor opens.
   await vi.waitFor(
@@ -245,9 +250,9 @@ it("starts a new card from a working example on the dashboard's site", async () 
   const readHost = host();
   const node = await open(readHost, false);
   expect(node.querySelector("h2")?.textContent).toBe(editor.addTitle);
-  const footerLabels = Array.from(node.querySelectorAll("footer button")).map(
-    (button) => button.textContent,
-  );
+  const footerLabels = Array.from(
+    node.querySelectorAll("footer button:not([aria-label])"),
+  ).map((button) => button.textContent);
   expect(footerLabels).toEqual([editor.cancel, editor.add]);
   // The example query reads at once, so the preview is never blank.
   await vi.waitFor(() => expect(readHost.read).toHaveBeenCalled(), {
@@ -257,5 +262,11 @@ it("starts a new card from a working example on the dashboard's site", async () 
   expect(JSON.stringify(draft?.cards.at(-1)?.queries)).toContain(
     '"siteId":"site"',
   );
+  // Adding more data is part of the pipeline, opened on demand.
+  const pipeline = Array.from(node.querySelectorAll("button")).find((button) =>
+    button.textContent?.startsWith(canvas.pipeline),
+  );
+  expect(pipeline).toBeTruthy();
+  await act(async () => pipeline!.click());
   expect(node.textContent).toContain(canvas.addQuery);
 }, 30_000);
