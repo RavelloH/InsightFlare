@@ -30,7 +30,7 @@ import {
   visible,
 } from "./contract";
 import { dashboardWriteSchemas } from "./dashboard-resource";
-import { describeExplore } from "./explore-help";
+import { describeExplore, exploreHelpParams } from "./explore-help";
 import {
   type Extra,
   extra,
@@ -197,7 +197,7 @@ function describeHelp(
     };
   }
   const mcpSkills = () =>
-    skillDirectory().filter((entry) => entry.interfaces.mcp);
+    skillDirectory("mcp").filter((entry) => entry.interfaces.mcp);
   const rootSearchMatches = (search: string) => {
     const group = <T>(entries: T[], more: object) => ({
       items: entries.slice(0, ROOT_SEARCH_LIMIT),
@@ -323,7 +323,12 @@ function describeHelp(
         ]),
       ],
       ...(detail === "schema"
-        ? { params: z.toJSONSchema(options[key], { io: "input" }) }
+        ? {
+            params:
+              key === "explore"
+                ? exploreHelpParams(principal)
+                : z.toJSONSchema(options[key], { io: "input" }),
+          }
         : {}),
       scope: registry[key].scope,
       summary: guide.summary,

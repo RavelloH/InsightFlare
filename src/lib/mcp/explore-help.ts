@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 import {
   EVENT_EXPLORE_DEADLINE_MS,
   eventExploreProjectionDenied,
@@ -7,6 +9,7 @@ import { siteQueryContext } from "@/lib/edge/analytics/contract";
 import { analyticsFilterFieldsForPrincipal } from "@/lib/edge/analytics/contract/filter-access";
 import { EventFieldRefSchema } from "@/lib/edge/analytics/contract/operations/events";
 import {
+  ExploreParamsSchema,
   VISIT_EXPLORE_DIMENSIONS,
   VISIT_EXPLORE_METRICS,
   VISIT_EXPLORE_NUMERIC_FIELDS,
@@ -14,6 +17,34 @@ import {
 import { STORED_EVENT_SOURCES } from "@/lib/events/registry";
 
 import type { ScopePrincipal } from "./contract";
+
+/** Keep the shared runtime schema intact; advertise the effective MCP audience. */
+export function exploreHelpParams(principal: ScopePrincipal) {
+  const schema = z.toJSONSchema(ExploreParamsSchema, { io: "input" });
+  const allowed = analyticsFilterFieldsForPrincipal(principal, "explore");
+  const hidden = new Set(
+    ["region", "city"].filter((field) => !allowed.has(`geo.${field}`)),
+  );
+  function restrict(node: unknown) {
+    if (!node || typeof node !== "object") return;
+    const p = (
+      node as {
+        properties?: {
+          kind?: { const?: string };
+          field?: { enum?: unknown[] };
+        };
+      }
+    ).properties;
+    if (p?.kind?.const === "visit" && p.field?.enum) {
+      p.field.enum = p.field.enum.filter(
+        (field) => typeof field !== "string" || !hidden.has(field),
+      );
+    }
+    for (const child of Object.values(node)) restrict(child);
+  }
+  restrict(schema);
+  return schema;
+}
 
 export function describeExplore(principal: ScopePrincipal) {
   const context = siteQueryContext("<site id>", "api-v1");
